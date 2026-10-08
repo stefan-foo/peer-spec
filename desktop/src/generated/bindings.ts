@@ -672,15 +672,6 @@ export type DiscussionFilter = "All" |
 /**  Inline discussions without a verified current location for their passage. */
 "Unattached" | "Resolved";
 
-/**
- *  The discussions of a specification that a listing or Resolve all covers: one scope, or both
- *  together (the single list of the desktop interface). Each discussion keeps its own
- *  [`DiscussionScope`]; this only selects.
- */
-export type DiscussionListScope = "Global" | "Inline" | 
-/**  Global and inline discussions together, in one order. */
-"All";
-
 /**  One page of discussions in the requested order. */
 export type DiscussionPage = {
 	items: DiscussionSummary[],

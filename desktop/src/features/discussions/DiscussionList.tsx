@@ -33,7 +33,7 @@ const draftPreviewCharacters = 80;
  * The list half of the Discussions pane (`conversations-review.md` §2): New and Resolve all, the
  * status filter, the rows and More discussions. One list holds the specification's global and
  * inline discussions together (`discussions-direction.md` item 2): the core orders, filters and
- * pages them across both scopes (`All`), and each row shows its kind as its icon and, for an
+ * pages them across both scopes, and each row shows its kind as its icon and, for an
  * inline discussion, the file and lines where the core finds its passage now. Selecting an inline
  * discussion whose passage is located shows it there (the reader scrolls to the block and opens
  * its card) instead of repeating the thread in the pane; one that cannot be located opens in the
@@ -44,7 +44,7 @@ const draftPreviewCharacters = 80;
 export function DiscussionList() {
   const discussions = useDiscussions();
   const { specificationId, filter, selectedId, selectedDraftId, anchors, drafts } = discussions;
-  const list = useDiscussionList(specificationId, "All", filter);
+  const list = useDiscussionList(specificationId, filter);
   const queuePositions = useQueuePositions(specificationId);
   const now = useMinuteClock();
   const [resolvingAll, setResolvingAll] = useState(false);
@@ -60,10 +60,8 @@ export function DiscussionList() {
   ];
 
   const selectPosted = (id: string) => {
-    const summary = list.items.find((item) => item.id === id);
     const anchor = anchors.anchors.get(id);
-    const located =
-      summary?.scope === "Inline" && anchor !== undefined && attachmentOf(anchor).kind === "attached";
+    const located = anchor !== undefined && attachmentOf(anchor).kind === "attached";
     if (located) discussions.selectAtPassage(id);
     else discussions.select(id);
   };
@@ -189,7 +187,6 @@ export function DiscussionList() {
       {resolvingAll && specificationId !== null && (
         <ResolveAllDialog
           specificationId={specificationId}
-          scope="All"
           onResolved={() => {
             setResolvingAll(false);
           }}

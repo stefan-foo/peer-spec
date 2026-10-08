@@ -3,7 +3,6 @@ import type {
   AgentRun,
   ChangeNotice,
   ConversationSnapshot,
-  DiscussionScope,
   ProposalSummary,
 } from "../../generated/bindings";
 import { calendarDaysBetween, relativeTime, sentenceStart } from "../../components/localTime";
@@ -24,7 +23,6 @@ export interface AgentNotification {
   id: string;
   conversationId: string;
   specificationId: string;
-  scope: DiscussionScope;
   /** The discussion's title. */
   title: string;
   /** What the run produced. */
@@ -171,7 +169,6 @@ export class AgentNotificationStore {
         id: runId,
         conversationId: run.conversation_id,
         specificationId: run.specification_id,
-        scope: discussion.conversation.scope,
         title: discussion.conversation.title,
         detail: completionDetail(action.intent, action.intent === "RequestEdit" ? proposal : null),
         recordedAt: this.now(),

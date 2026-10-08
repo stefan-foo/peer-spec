@@ -3,7 +3,7 @@ import { type KeyboardEvent, useRef, useState } from "react";
 import { Button, Icon, SplitView } from "../../components";
 import { DiscussionList } from "./DiscussionList";
 import { useDiscussions } from "./DiscussionsContext";
-import { rowLocation } from "./discussionModel";
+import { attachmentOf, rowLocation } from "./discussionModel";
 import { DiscussionThread } from "./DiscussionThread";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
 
@@ -97,7 +97,8 @@ export function DiscussionsPanel({
  */
 function ShownAtPassage({ conversationId }: { conversationId: string }) {
   const discussions = useDiscussions();
-  const location = rowLocation("Inline", discussions.anchors.anchors.get(conversationId));
+  const anchor = discussions.anchors.anchors.get(conversationId);
+  const location = rowLocation(anchor, anchor === undefined ? undefined : attachmentOf(anchor));
   return (
     <div className="discussion-at-passage" role="status">
       <Icon name="inlineDiscussion" size={24} />

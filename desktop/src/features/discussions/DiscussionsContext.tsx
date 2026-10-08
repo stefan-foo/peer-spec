@@ -10,8 +10,7 @@ import {
 } from "react";
 
 import type { DiscussionAnchor, DiscussionFilter, Draft, SubmitReceipt } from "../../generated/bindings";
-import { startChatDraft } from "../../ipc/composer";
-import { describeFailure } from "../../ipc/host";
+import { startNewDiscussion } from "../../ipc/composer";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
 import { AgentModelsProvider } from "../composer/AgentModels";
 import { ComposerSessionsProvider, useComposerRegistry } from "../composer/ComposerSessions";
@@ -286,16 +285,15 @@ function DiscussionsStateProvider({
   const newDiscussion = useCallback(() => {
     if (specificationId === null) return;
     setCreationFailure(null);
-    startChatDraft(specificationId, crypto.randomUUID()).then(
-      (draft) => {
-        addDraft(draft);
-        selectDraft(draft.id);
+    void startNewDiscussion(specificationId).then((composer) => {
+      if (composer.kind === "ready") {
+        addDraft(composer.draft);
+        selectDraft(composer.draft.id);
         setPanelOpen(true);
-      },
-      (error: unknown) => {
-        setCreationFailure(`A new discussion could not be started: ${describeFailure(error)}`);
-      },
-    );
+      } else {
+        setCreationFailure(composer.failure);
+      }
+    });
   }, [specificationId, addDraft, selectDraft]);
 
   const { posted } = drafts;
