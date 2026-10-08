@@ -194,6 +194,12 @@ a block rejects its whole suggestion across all files; already accepted blocks s
 no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor
 to retain the reading position. Source mode has no slots.
 
+The desktop finds a specification's suggestions through the core's `outstanding_proposals` read
+(current pending or conflicted versions and the files they still change, including resolved
+discussions, from one database snapshot and without reading source), not through discussion
+attention. The same read puts the change dots on the title bar's file strip. Focused check:
+`pwsh scripts/test-core.ps1 -p peer-spec-core outstanding_proposals`.
+
 The pinned review bar names core preview changes by file, for example “4 changes in requirements.md
 · 2 changes in design.md”. **Previous** and **Next** move through core span order within document
 inventory order, opening another document when needed. `[` and `]` do the same when focus is in

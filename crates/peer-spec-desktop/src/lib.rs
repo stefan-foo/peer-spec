@@ -224,6 +224,7 @@ pub fn run() {
             commands::editing_activity::revise_queued_edit,
             commands::editing_activity::preview_proposal,
             commands::review::list_proposals,
+            commands::review::outstanding_proposals,
             commands::review::latest_proposal,
             commands::review::proposal_presentation,
             commands::review::accept_reviewed_proposal,

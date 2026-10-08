@@ -1,7 +1,8 @@
 /**
  * Several content frames post to the one app window (the document and each message of an open
- * discussion card). A channel judges only its own frame's envelopes, leaves its siblings' alone and
- * still rejects an envelope from anything else.
+ * discussion card). A channel judges only its own frame's envelopes, leaves its siblings' alone (also
+ * one closed or removed with envelopes still in flight) and still rejects an envelope from any other
+ * live window.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -42,7 +43,7 @@ describe("ContentFrameChannel", () => {
     card.channel.dispose();
   });
 
-  it("rejects an envelope from a window that is no live content frame", async () => {
+  it("rejects an envelope from a window that was never a content frame", async () => {
     const documentFrame = {} as Window;
     const closedFrame = {} as Window;
     const reader = channel(documentFrame);
@@ -50,9 +51,11 @@ describe("ContentFrameChannel", () => {
 
     await reader.channel.receive(message({} as Window, envelope));
     await reader.channel.receive(message(closedFrame, envelope));
+    await reader.channel.receive(message(null, envelope));
     await reader.channel.receive(message({} as Window, { unrelated: true }));
 
-    expect(reader.diagnostics.map((diagnostic) => diagnostic.kind)).toEqual(["rejected", "rejected"]);
+    expect(reader.diagnostics.map((diagnostic) => diagnostic.kind)).toEqual(["rejected"]);
+    expect(reader.check).not.toHaveBeenCalled();
     reader.channel.dispose();
   });
 
