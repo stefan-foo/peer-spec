@@ -612,8 +612,9 @@ struct OwnerInput {
 /// inventory; the repository walk and templates come from `admission`, prepared without the
 /// writer and revalidated here. A preparation error surfaces where the walk used to run.
 ///
-/// A project discussion's run requires an opened project, takes only Ask turns (Agent mode and
-/// worker requests are refused with `InvalidInput`) and is never applied automatically.
+/// A project discussion's run requires an opened project, takes Ask and Agent turns (an Agent turn
+/// may end with a creation proposal; worker requests are refused with `InvalidInput`) and is never
+/// applied automatically.
 pub(super) fn freeze_prepared(
     state: &WriterSection<'_>,
     conversation_id: &str,

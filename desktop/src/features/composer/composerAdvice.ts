@@ -23,9 +23,8 @@ export const composerModes: ReadonlyArray<{ value: DiscussionComposerMode; label
 ];
 
 /**
- * The modes the composer offers: the core leaves Agent out where it is not available (a project
- * discussion until creation proposals exist). The current mode always stays listed, so a saved
- * choice is shown as it is and its send is judged by the core.
+ * The modes the composer offers: the core leaves Agent out where it is not available. The current
+ * mode always stays listed, so a saved choice is shown as it is and its send is judged by the core.
  */
 export function offeredModes(
   mode: DiscussionComposerMode,
@@ -44,15 +43,21 @@ export function modeLabel(mode: DiscussionComposerMode, state: ComposerState | n
 
 /**
  * What the empty input suggests for the mode (an improvement over the native composer, which has
- * none): what the next message will do, in the words of the mode.
+ * none): what the next message will do, in the words of the mode. In a project discussion Agent
+ * proposes a new specification (SPEC-014 T8) rather than changes.
  */
-export function placeholderFor(mode: DiscussionComposerMode, state: ComposerState | null): string {
+export function placeholderFor(
+  mode: DiscussionComposerMode,
+  state: ComposerState | null,
+  inProject = false,
+): string {
   switch (mode) {
     case "comment":
       return "Add a comment";
     case "ask":
       return "Ask Codex about this";
     case "agent":
+      if (inProject) return "Describe the specification you want";
       return state?.editing_action === "SubmitWork"
         ? "Describe the work to hand over"
         : "Describe the change you want";

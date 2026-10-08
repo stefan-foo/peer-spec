@@ -19,6 +19,7 @@ import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
 import { transcriptKey } from "../reader/readerState";
+import { CreationProposals } from "../review/CreationProposals";
 import { ProposalSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
@@ -82,7 +83,8 @@ export interface PageThreadChrome {
  * (`useReadAcknowledgement`), which the core turns into the list's unread state. The detached window shows the pane's thread over the full window, as the
  * native app's discussion window does, without what needs the main window's reader (Show in
  * document, Reattach, document links). Under the transcript of every presentation are the
- * discussion’s suggestions (`ProposalSuggestions`) and its composer (`ThreadComposer`), where a
+ * discussion’s proposed specifications (`CreationProposals`, from Agent turns in a project
+ * discussion), its suggestions (`ProposalSuggestions`) and its composer (`ThreadComposer`), where a
  * reply is written, saved and sent.
  */
 export function DiscussionThread({
@@ -575,6 +577,7 @@ export function DiscussionThread({
           onEndInView={setEndVisible}
         />
       </div>
+      <CreationProposals conversationId={selectedId} presentation={presentation} />
       <ProposalSuggestions
         conversationId={selectedId}
         presentation={presentation}

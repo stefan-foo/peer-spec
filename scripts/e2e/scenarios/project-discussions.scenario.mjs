@@ -7,7 +7,7 @@ import { FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "project-discussions";
 export const description =
-  "check Send waits for a project on Home, add the project through the composer's Open project…, post a Comment, find it on the project page, open it from the list, and keep an unsent draft across a restart";
+  "check Send waits for a project on Home, add the project through the composer's Open project…, offer Comment, Ask and Agent, post a Comment, find it on the project page, open it from the list, and keep an unsent draft across a restart";
 
 const HOME_ROW = "button.sidebar-home-row";
 const PROJECT_BUTTON = ".home-project-button";
@@ -89,8 +89,9 @@ export async function run(app) {
     (await startText(window))?.includes(FIRST_COMMENT) === true,
   );
   const modes = await offeredModes(window);
-  if (modes.includes("agent") || !modes.includes("comment") || !modes.includes("ask")) {
-    throw new StepFailure(`A project discussion offers the modes ${JSON.stringify(modes)}; expected Comment and Ask only.`);
+  // Agent proposes a new specification in a project discussion (SPEC-014 T8).
+  if (JSON.stringify(modes) !== JSON.stringify(["comment", "ask", "agent"])) {
+    throw new StepFailure(`A project discussion offers the modes ${JSON.stringify(modes)}; expected Comment, Ask and Agent.`);
   }
   await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
   await window.screenshot("02-project-page-text-moved");
@@ -134,7 +135,7 @@ export async function run(app) {
   const threadModes = await window.evaluate(
     `[...document.querySelectorAll(${JSON.stringify(`${THREAD} select[aria-label="Message mode"] option`)})].map((option) => option.value)`,
   );
-  if (threadModes.includes("agent")) throw new StepFailure("The project discussion's thread composer offers Agent.");
+  if (!threadModes.includes("agent")) throw new StepFailure("The project discussion's thread composer does not offer Agent.");
   await window.screenshot("04-project-thread");
 
   // Back to the project's page: the discussion is listed there, from the project's inbox.
