@@ -274,7 +274,7 @@ fn populated_baseline(scratch: &Scratch) {
 }
 
 #[test]
-fn a_populated_schema_11_store_upgrades_to_13_preserving_data_with_projects_trusted() {
+fn a_populated_schema_11_store_upgrades_to_current_preserving_data_with_projects_trusted() {
     let scratch = Scratch::new("upgrade");
     populated_baseline(&scratch);
     assert_eq!(
@@ -290,7 +290,7 @@ fn a_populated_schema_11_store_upgrades_to_13_preserving_data_with_projects_trus
             .connection
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        13
+        SCHEMA_VERSION
     );
     // D42: the discussion keeps no follow-ups yet; its follow-up tables exist and are empty.
     assert_eq!(
@@ -395,5 +395,106 @@ fn a_failed_upgrade_leaves_the_schema_11_store_unmodified() {
     assert!(
         !trust_column,
         "the trust column rolled back with the failed step"
+    );
+}
+
+/// A populated schema 13 store, before the inbox indexes exist. Reuses the frozen baseline and
+/// its prior upgrades, rather than synthesizing schema 13 by downgrading a newer store.
+fn populated_schema_13(scratch: &Scratch) {
+    populated_baseline(scratch);
+    let db = database(&scratch.0);
+    let tx = db.unchecked_transaction().unwrap();
+    upgrade_to_12(&tx).unwrap();
+    upgrade_to_13(&tx).unwrap();
+    tx.execute_batch("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,state,input,digest,reconciliation_run_id)
+        VALUES('r1','s1','d1','SingleWorker',2,3,'Queued','{\"immutable\":true}','digest','reconciliation');
+        INSERT INTO discussion_follow_ups(id,conversation_id,body,mode) VALUES('f1','d1','Preserve this','Ask');
+        PRAGMA user_version=13;").unwrap();
+    tx.commit().unwrap();
+}
+
+#[test]
+fn schema_13_inbox_index_upgrade_preserves_jobs_runs_and_follow_ups() {
+    let scratch = Scratch::new("inbox-index-upgrade");
+    populated_schema_13(&scratch);
+    let before = database(&scratch.0)
+        .query_row("SELECT snapshot FROM agent_runs WHERE id='r1'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap();
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        14
+    );
+    assert_eq!(
+        db.query_row("SELECT snapshot FROM agent_runs WHERE id='r1'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        before
+    );
+    let job = db.query_row("SELECT state,input,digest,reconciliation_run_id,ordinal FROM editing_jobs WHERE id='r1'",[],|row|
+        Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,i64>(4)?))).unwrap();
+    assert_eq!(
+        job,
+        (
+            "Queued".into(),
+            "{\"immutable\":true}".into(),
+            "digest".into(),
+            "reconciliation".into(),
+            3
+        )
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT body FROM discussion_follow_ups WHERE id='f1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Preserve this"
+    );
+    assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name IN('editing_jobs_conversation_state','editing_jobs_reconciliation_run')",[],|row|row.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(
+        db.pragma_query_value(None, "quick_check", |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+}
+
+#[test]
+fn failed_schema_13_inbox_index_upgrade_rolls_back_the_first_index_and_version() {
+    let scratch = Scratch::new("inbox-index-rollback");
+    populated_schema_13(&scratch);
+    database(&scratch.0)
+        .execute_batch("CREATE INDEX editing_jobs_reconciliation_run ON editing_jobs(mode);")
+        .unwrap();
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        13
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name='editing_jobs_conversation_state'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT body FROM discussion_follow_ups WHERE id='f1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Preserve this"
     );
 }

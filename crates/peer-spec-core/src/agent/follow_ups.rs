@@ -79,6 +79,8 @@ END;";
 
 /// The most follow-ups one discussion keeps.
 const MAX_FOLLOW_UPS: usize = 20;
+/// SQL condition for a follow-up `f` eligible for automatic delivery. Held messages are not queued.
+pub(crate) const WAITING_FOLLOW_UP: &str = "f.hold_reason IS NULL";
 /// The most text one follow-up holds: what a person's message may hold, since it is posted as one.
 const MAX_FOLLOW_UP_BYTES: usize = 64 * 1024;
 /// Delivery attempts after the first waiting follow-up changed while its turn was prepared.
@@ -769,6 +771,12 @@ pub(crate) fn publish_follow_ups(
             version,
         },
     ))?;
+    let specification_id: String = state.store.connection.query_row(
+        "SELECT specification_id FROM conversations WHERE id=?1",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    crate::conversations::publish_groups(state, &specification_id, Some(conversation_id))?;
     Ok(())
 }
 

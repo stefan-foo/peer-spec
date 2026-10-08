@@ -6,19 +6,25 @@ mod actor;
 pub(crate) mod deletion;
 mod drafts;
 mod export;
+mod inbox;
 pub(crate) mod preferences;
 mod snapshot;
 mod summaries;
 pub use actor::Actor;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
 pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
+pub use inbox::{
+    DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
+    DiscussionInboxRow,
+};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
-pub(crate) use summaries::publish_attention;
+pub(crate) use summaries::publish_groups;
 pub use summaries::{
     DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention, DiscussionCursor,
-    DiscussionFilter, DiscussionPage, DiscussionPreview, DiscussionSort, DiscussionSummary,
+    DiscussionFilter, DiscussionGroup, DiscussionPage, DiscussionPreview, DiscussionSort,
+    DiscussionSummary,
 };
 
 pub(crate) const SCHEMA: &str = "
@@ -986,22 +992,28 @@ pub(crate) fn required_conversation(
 }
 
 /// Publishes `ConversationChanged` with the discussion's committed change version. Call inside
-/// the writer section whose transaction changed it, after the commit.
+/// the writer section whose transaction changed it, after the commit. Also derives group changes;
+/// an unreadable committed row announces Resync, preserving the feed's recovery contract.
 pub(crate) fn publish_changed(
     state: &WriterSection<'_>,
     conversation_id: &str,
 ) -> Result<(), WorkbenchError> {
-    let version = state.store.connection.query_row(
-        "SELECT version FROM conversations WHERE id=?1",
+    let row = state.store.connection.query_row(
+        "SELECT version,specification_id FROM conversations WHERE id=?1",
         [conversation_id],
-        |row| row.get(0),
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
     );
-    state.publish(ChangeKind::committed(version, |version| {
+    let Ok((version, specification_id)) = row else {
+        state.publish(ChangeKind::Resync)?;
+        return Ok(());
+    };
+    state.publish(ChangeKind::committed(Ok(version), |version| {
         ChangeKind::ConversationChanged {
             conversation_id: conversation_id.to_owned(),
             version,
         }
     }))?;
+    publish_groups(state, &specification_id, Some(conversation_id))?;
     Ok(())
 }
 

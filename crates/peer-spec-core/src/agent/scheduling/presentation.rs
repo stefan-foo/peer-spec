@@ -22,6 +22,10 @@ pub(super) const HOLDS_QUEUE_UNTIL_SKIPPED: &str =
 /// names, which is every state [`blocker`] reports. The state list and the predicate change together.
 pub(crate) const HOLDS_PAUSED_QUEUE: &str = "e.paused=1 AND e.effective_mode!='ParallelSessions' AND j.mode!='ParallelSessions' AND j.state IN('Failed','Rejected','NeedsClarification','RecoveryRequired','NeedsResubmission')";
 
+/// SQL condition for an editing job `j` that is waiting for dispatch or executing a request.
+/// Review and held/terminal jobs are not working; active reconciliation is represented by its run.
+pub(crate) const WORKING_JOB: &str = "j.state IN('Queued','Running')";
+
 /// The SQL form of [`EditingJobState::revisable`]; the two lists change together.
 pub(super) const REVISABLE: &str = "state IN('Queued','NeedsResubmission','Failed','Rejected','Cancelled','RecoveryRequired','NeedsClarification')";
 
