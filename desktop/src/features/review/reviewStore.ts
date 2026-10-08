@@ -151,6 +151,20 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
     void this.refresh();
   }
 
+  /** Loads every history page and outstanding presentation for the specification's reader. */
+  async collectOutstanding(): Promise<void> {
+    await this.refresh();
+    while (this.view.hasMore && this.view.loadFailure === null) {
+      this.pages += 1;
+      await this.refresh();
+    }
+    await Promise.all(
+      this.view.rows
+        .filter((row) => row.is_outstanding && !this.view.presentations.has(row.proposal_id))
+        .map((row) => this.readPresentation(row.proposal_id)),
+    );
+  }
+
   /**
    * Reads the history again (as many pages as are loaded). The newest suggestion is read apart
    * only when older history is not loaded completely; otherwise it is among the rows read.
@@ -306,19 +320,23 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
    * Sends `decision` on the displayed presentation when the core's decisions for that evidence
    * allow it. Afterwards the presentation is read again, since a decision command returns only the
    * evidence; when the command failed, the read shows whether the decision took effect anyway.
+   * Returns true only after a successful command and read; callers stop bulk work on any refusal
+   * or uncertain reply, even if a follow-up read reconciles its outcome.
    */
-  async decide(displayed: ProposalPresentation, decision: Decision): Promise<void> {
+  async decide(displayed: ProposalPresentation, decision: Decision): Promise<boolean> {
     const request = decisionRequest(displayed, decision);
     const proposalId = displayed.detail.summary.proposal_id;
     const accepting = decision.kind !== "reject";
-    if (request === null || this.view.deciding !== null) return;
-    if (accepting && this.view.acceptUnavailable.has(proposalId)) return;
+    if (request === null || this.view.deciding !== null) return false;
+    if (accepting && this.view.acceptUnavailable.has(proposalId)) return false;
+    let confirmed = false;
     this.set({ deciding: proposalId, failure: null });
     try {
       await this.api.decide(request);
       this.set({ acceptUnavailable: without(this.view.acceptUnavailable, proposalId) });
       try {
         await this.fetchPresentation(proposalId);
+        confirmed = true;
       } catch (error: unknown) {
         // The shown evidence is out of date, so it is not shown; the failure offers another read.
         this.set({
@@ -362,6 +380,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
       this.set({ deciding: null });
     }
     void this.refresh();
+    return confirmed;
   }
 
   /** Dismisses the shown failure. */

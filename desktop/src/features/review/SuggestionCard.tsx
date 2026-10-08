@@ -1,26 +1,21 @@
-import { type ReactElement, useEffect, useRef, useState } from "react";
+import { type ReactElement, useEffect, useRef } from "react";
 
-import { Button, Icon, IconButton, InlineNotice } from "../../components";
-import type { ProposalDetail, ProposalPresentation, ProposalRow } from "../../generated/bindings";
-import { fileCount, sourceNotes, statusLabels, suggestionTitle } from "./reviewModel";
-import { DecisionButtons } from "./DecisionButtons";
+import { Button, InlineNotice } from "../../components";
+import type { ProposalDetail, ProposalRow } from "../../generated/bindings";
+import { passageId, suggestionRecord } from "./inlineReviewModel";
+import { useReviewNavigation } from "./ReviewNavigation";
+import { sourceNotes, statusLabels, suggestionTitle } from "./reviewModel";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
-import { SuggestionFile } from "./SuggestionFile";
 import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
-/** Changes the discussion's resolution from a suggestion, as the thread header does. */
+/** Discussion resolution remains independent of source decisions. */
 export interface SuggestionResolution {
   resolved: boolean;
   busy: boolean;
   onToggle: () => void;
 }
 
-/**
- * The source notes of a suggestion (`ProposalSourceNotice`): how many blocks were accepted and a
- * warning about affected files that changed since it was made. Then the run's diagnostic (a
- * conflict or reconciliation outcome the core recorded) and, when the core refused an acceptance
- * as unavailable, that accepting is unavailable here with its reason (SCN-217).
- */
+/** Core source notes and refusals, shared by exact-source review and the thread record. */
 export function SuggestionNotices({
   detail,
   diagnostic,
@@ -45,20 +40,11 @@ export function SuggestionNotices({
   );
 }
 
-/**
- * One suggestion in a discussion (`InlineProposalSuggestion`, `conversations-review.md` §11.1).
- * The header toggles it and names its state and file count; Full review opens the whole
- * suggestion. Expanded, it shows the rationale, the source notes, each file's changed passages
- * with Accept per block, and, while the core says the transcript offers decisions, Refresh, Reject
- * and Accept all. The core's presentation decides whether it starts collapsed and which decisions
- * are possible; the person's own choice wins until deciding or continuing the discussion collapses
- * it again. A decided suggestion is read only when it is expanded.
- */
+/** One-line publication record: review happens in the document or the retained exact-source dialog. */
 export function SuggestionCard({
   row,
   view,
   review,
-  resolution,
   onFullReview,
 }: {
   row: ProposalRow;
@@ -68,119 +54,79 @@ export function SuggestionCard({
   onFullReview: (proposalId: string) => void;
 }): ReactElement {
   const id = row.proposal_id;
-  const presentation: ProposalPresentation | undefined = view.presentations.get(id);
-  const readFailure = view.readFailures.get(id) ?? null;
-  const [userExpansion, setUserExpansion] = useState<boolean | null>(null);
-  const expanded =
-    userExpansion ??
-    (presentation === undefined ? row.is_outstanding : !presentation.transcript.starts_collapsed);
-  const needsPresentation = row.is_outstanding || expanded;
+  const presentation = view.presentations.get(id);
+  const navigation = useReviewNavigation();
+  const record = useRef<HTMLElement>(null);
   useEffect(() => {
-    if (needsPresentation) review.want(id);
-  }, [needsPresentation, review, id]);
-
-  // Deciding or continuing the discussion collapses the suggestion again; the reader may reopen it.
-  const startsCollapsed = presentation?.transcript.starts_collapsed;
-  const previousCollapsed = useRef(startsCollapsed);
+    review.want(id);
+  }, [review, id]);
+  const request = navigation?.discussion;
   useEffect(() => {
-    if (previousCollapsed.current === false && startsCollapsed === true) setUserExpansion(null);
-    previousCollapsed.current = startsCollapsed;
-  }, [startsCollapsed]);
-
-  const title = suggestionTitle(row.status);
-  const status = statusLabels[row.status];
-  const busy = view.deciding !== null;
-  const offersDecisions = presentation?.transcript.offers_inline_decisions === true;
-  const acceptUnavailable = view.acceptUnavailable.get(id) ?? null;
+    if (request?.proposalId === id && request.conversationId === row.conversation_id) {
+      record.current?.scrollIntoView({ block: "nearest", behavior: "instant" });
+      record.current?.focus({ preventScroll: true });
+    }
+  }, [request, id, row.conversation_id]);
+  const firstFile = presentation?.files.find(
+    (file) => "Placed" in file.placement && file.placement.Placed.passages.length > 0,
+  );
+  const firstPassage =
+    firstFile !== undefined && "Placed" in firstFile.placement
+      ? firstFile.placement.Placed.passages[0]
+      : undefined;
   const failure = view.failure?.proposalId === id ? view.failure.message : null;
-
   return (
-    <section className="proposal-card" aria-label={`${title}, ${status}`}>
-      <div className="proposal-card-header">
-        <button
-          type="button"
-          className="proposal-card-toggle"
-          aria-expanded={expanded}
-          aria-label={`${expanded ? "Collapse" : "Expand"} ${title.toLowerCase()}, ${status}`}
-          onClick={() => {
-            setUserExpansion(!expanded);
-          }}
-        >
-          <Icon name={expanded ? "disclosureExpanded" : "disclosure"} size={12} />
-          <span>{title}</span>
-          <span className="proposal-secondary">{status}</span>
-          <span className="proposal-secondary">· {fileCount(row.affected_paths.length)}</span>
-        </button>
-        <IconButton
+    <section
+      ref={record}
+      tabIndex={-1}
+      className="proposal-card"
+      aria-label={`${suggestionTitle(row.status)}, ${statusLabels[row.status]}`}
+    >
+      <div className="proposal-record">
+        <span className="proposal-record-text">
+          {presentation === undefined ? suggestionTitle(row.status) : suggestionRecord(presentation.detail)}
+        </span>
+        <span className="proposal-secondary">{statusLabels[row.status]}</span>
+        {firstFile !== undefined && firstPassage !== undefined && navigation?.canOpenDocument === true && (
+          <Button
+            variant="borderless"
+            disabled={view.deciding !== null}
+            onClick={() => {
+              navigation.show(
+                row.specification_id,
+                firstFile.relative_path,
+                passageId(id, firstFile.relative_path, firstPassage.block_id),
+              );
+            }}
+          >
+            Show in document
+          </Button>
+        )}
+        <Button
           variant="borderless"
-          size="small"
-          label="Full review"
-          title="Full diff, source and preview"
-          icon={<Icon name="openExternally" size={14} />}
           onClick={() => {
             onFullReview(id);
           }}
-        />
+        >
+          Review exact source
+        </Button>
       </div>
-      {expanded && (
-        <>
-          {presentation !== undefined && (
-            <>
-              <p className="proposal-rationale">{presentation.detail.summary.rationale}</p>
-              <SuggestionNotices
-                detail={presentation.detail}
-                diagnostic={null}
-                acceptUnavailable={acceptUnavailable}
-              />
-              {presentation.detail.files.map((file) => (
-                <SuggestionFile
-                  key={file.relative_path}
-                  file={file}
-                  presentation={presentation}
-                  review={review}
-                  showsDecisions={offersDecisions}
-                  acceptUnavailable={acceptUnavailable}
-                  busy={busy}
-                />
-              ))}
-              {offersDecisions && (
-                <DecisionButtons
-                  presentation={presentation}
-                  review={review}
-                  busy={busy}
-                  acceptUnavailable={acceptUnavailable}
-                  layout="inline"
-                />
-              )}
-              {resolution !== null && (
-                <div className="proposal-decisions">
-                  <span className="proposal-decisions-spacer" />
-                  <Button
-                    size="small"
-                    disabled={resolution.busy}
-                    title="Change discussion status without accepting or rejecting source changes"
-                    onClick={resolution.onToggle}
-                  >
-                    <Icon name={resolution.resolved ? "reopen" : "selected"} size={12} />
-                    {resolution.resolved ? "Reopen" : "Resolve"}
-                  </Button>
-                </div>
-              )}
-              {row.diagnostic !== null && <InlineNotice severity="warning">{row.diagnostic}</InlineNotice>}
-            </>
-          )}
-          {presentation === undefined && (
-            <SuggestionUnavailable
-              proposalId={id}
-              review={review}
-              readFailure={readFailure}
-              busy={busy}
-              size="small"
-            />
-          )}
-          {failure !== null && <SuggestionFailure message={failure} review={review} />}
-        </>
+      {presentation === undefined && (
+        <SuggestionUnavailable
+          proposalId={id}
+          review={review}
+          readFailure={view.readFailures.get(id) ?? null}
+          busy={view.deciding !== null}
+          size="small"
+        />
       )}
+      {view.acceptUnavailable.has(id) && (
+        <InlineNotice title="Accepting is unavailable" severity="warning">
+          {view.acceptUnavailable.get(id)}
+        </InlineNotice>
+      )}
+      {row.diagnostic !== null && <InlineNotice severity="warning">{row.diagnostic}</InlineNotice>}
+      {failure !== null && <SuggestionFailure message={failure} review={review} />}
     </section>
   );
 }

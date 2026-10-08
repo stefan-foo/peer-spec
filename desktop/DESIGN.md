@@ -690,6 +690,23 @@ Each is a deliberate departure, with its reason:
     The Swift app's installed-editor and Other application choices remain a later Settings task.
     The menu names the actions that work today and keeps the existing toolbar footprint.
 
+65. **Suggestions live in the document, with a specification review bar** (2026-10-08,
+    experience direction increment 3). Core-placed markup appears after its source block in Read;
+    compact 22 px host buttons share the inline discussion card's coordinate system. Accept carries
+    the displayed block evidence when offered, otherwise the whole suggestion's; Reject acts on
+    the whole suggestion because the core has no block rejection. In discussion opens its record.
+    The pinned bar names outstanding core preview changes per file, Previous/Next traverses spans
+    in document inventory order, and Accept all/Reject all explicitly act on this specification.
+    Unplaceable suggestions keep an exact-source review action. Source has no slots and offers
+    Show in Read. The thread keeps one publication line and Show in document, rather than a second
+    expanded diff. Slot changes use the renderer's live-refresh anchor (item 63). This brings the
+    desktop to Swift's in-place review and adds the review bar, which Swift lacks. Bracket shortcuts
+    work in host reader controls, excluding text fields; forwarding them from the sandboxed document
+    frame needs a protocol change. Detached threads retain exact-source review; cross-window document
+    navigation is not available. Focused validation, from `desktop/`:
+    `npx vitest run src/features/review src/features/reader src/features/discussions`.
+    Real-window appearance, resizing and focus remain unverified.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |

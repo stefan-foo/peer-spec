@@ -125,11 +125,6 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
   );
 }
 
-/** Documents open in the main window, so this window has no document to select. */
-function openNoDocument(): void {
-  return undefined;
-}
-
 function DiscussionPage({
   conversationId,
   specificationId,
@@ -167,7 +162,7 @@ function DiscussionPage({
   );
 
   return (
-    <DiscussionsProvider specificationId={specificationId} openDocument={openNoDocument}>
+    <DiscussionsProvider specificationId={specificationId}>
       <ReaderControlsProvider document={transcript}>
         <div ref={scope} className="discussion-window-page">
           {registration.failure !== null && (
