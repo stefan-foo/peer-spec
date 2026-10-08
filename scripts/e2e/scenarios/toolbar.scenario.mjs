@@ -1,5 +1,8 @@
-// The title bar: the specification title and file strip, the View menu, and Home's bare bar, at the
+// The title bar: the specification title and document tabs, the View menu, and Home's bare bar, at the
 // default size (1200 x 800) and maximized.
+
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import {
@@ -13,7 +16,7 @@ import {
 } from "./fixture-project.mjs";
 
 export const name = "toolbar";
-export const description = "read the title bar's specification title, file strip and View menu, then Home's bare title bar";
+export const description = "read the title bar's specification title, document tabs, document switcher and View menu, then Home's bare title bar";
 
 /** The title, the strip's tabs and which of them the strip's box cuts off, read in the page. */
 const titleBarLayout = `(() => {
@@ -31,7 +34,7 @@ const titleBarLayout = `(() => {
   };
 })()`;
 
-/** The title is whole and the strip lists the specification's files, whole, with the shown one selected. */
+/** The title is whole and the tabs list the quick documents and the switcher, whole, with the shown one selected. */
 async function checkTitleBar(window, shown) {
   const layout = await window.evaluate(titleBarLayout);
   if (layout.title !== FIXTURE_SPECIFICATION) {
@@ -39,11 +42,11 @@ async function checkTitleBar(window, shown) {
   }
   if (layout.titleCut) throw new StepFailure("The specification title ends in an ellipsis.");
   if (JSON.stringify(layout.tabs) !== JSON.stringify(FIXTURE_FILE_TABS)) {
-    throw new StepFailure(`The file strip reads ${layout.tabs.join(" · ")}; expected ${FIXTURE_FILE_TABS.join(" · ")} (no More: everything fits).`);
+    throw new StepFailure(`The document tabs read ${layout.tabs.join(" · ")}; expected ${FIXTURE_FILE_TABS.join(" · ")} (everything fits).`);
   }
-  if (layout.clipped.length > 0) throw new StepFailure(`The file strip clips ${layout.clipped.join(", ")}.`);
+  if (layout.clipped.length > 0) throw new StepFailure(`The document tabs clip ${layout.clipped.join(", ")}.`);
   const selected = await selectedFileTab(window);
-  if (selected !== shown) throw new StepFailure(`The file strip selects ${JSON.stringify(selected)}; expected ${JSON.stringify(shown)}.`);
+  if (selected !== shown) throw new StepFailure(`The document tabs select ${JSON.stringify(selected)}; expected ${JSON.stringify(shown)}.`);
   return layout;
 }
 
@@ -80,28 +83,74 @@ async function checkViewMenu(window) {
   return entries;
 }
 
-/** Arrow keys move between tabs, Enter opens one, and Ctrl+Tab and Ctrl+Shift+Tab step through the files. */
+/** Arrow keys move between tabs, Enter opens one, and Ctrl+Tab and Ctrl+Shift+Tab step through the documents. */
 async function checkFileKeys(window) {
   await window.clickByName("Requirements", { role: "tab" });
   await window.press("ArrowRight");
   const focused = await window.evaluate(`document.activeElement?.getAttribute("role") === "tab" ? document.activeElement.textContent : null`);
-  if (focused !== "Tasks") throw new StepFailure(`ArrowRight moved the focus to ${JSON.stringify(focused)}; expected "Tasks".`);
+  if (focused !== "Design") throw new StepFailure(`ArrowRight moved the focus to ${JSON.stringify(focused)}; expected "Design".`);
   if ((await selectedFileTab(window)) !== "Requirements") throw new StepFailure("An arrow key opened a file; only Enter or Space may.");
   await window.press("Enter");
-  await window.waitUntil("Tasks to be selected", async () => (await selectedFileTab(window)) === "Tasks");
+  await window.waitUntil("Design to be selected", async () => (await selectedFileTab(window)) === "Design");
   await window.press("Tab", { ctrl: true, shift: true });
   await window.waitUntil("Ctrl+Shift+Tab to select Requirements", async () => (await selectedFileTab(window)) === "Requirements");
   // The strip's commands are re-registered after the render that shows the new tab; a key sent in
   // that gap steps from the previous file (about one frame; no person is that fast).
   await new Promise((resolve) => setTimeout(resolve, 250));
   await window.press("Tab", { ctrl: true });
-  await window.waitUntil("Ctrl+Tab to select Tasks", async () => (await selectedFileTab(window)) === "Tasks");
+  await window.waitUntil("Ctrl+Tab to select Design", async () => (await selectedFileTab(window)) === "Design");
+  await window.clickByName("Requirements", { role: "tab" });
+  await window.waitUntil("Requirements to be selected", async () => (await selectedFileTab(window)) === "Requirements");
+}
+
+/** Extra documents of another format beside the conventional three, so the switcher has folders and a filter. */
+const EXTRA_DOCUMENTS = ["api.md", "data-model.md", "glossary.md", "adrs/ADR-001-opening.md", "adrs/ADR-002-closing.md", "openapi.yaml", "notes/overview.md"];
+
+function addExtraDocuments(app) {
+  const specification = join(app.projectDirectory, ".specs", FIXTURE_SPECIFICATION);
+  for (const path of EXTRA_DOCUMENTS) {
+    const file = join(specification, ...path.split("/"));
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, path.endsWith(".md") ? `# ${path}\n\nA fixture document.\n` : "openapi: 3.0.0\n");
+  }
+}
+
+/** The switcher's menu entries as drawn: label, whether disabled and whether checked. */
+const switcherEntries = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
+  label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+  disabled: item.disabled,
+  checked: item.getAttribute("aria-checked") === "true",
+}))`;
+
+/** The switcher lists every document by section, filters, and opens a file named on its button. */
+async function checkSwitcher(window) {
+  await window.clickByName("All documents", { role: "tab" });
+  await window.waitForSelector(".ps-menu-filter-field");
+  const entries = await window.evaluate(switcherEntries);
+  const expected = [
+    "requirements.md", "design.md", "tasks.md", "api.md", "data-model.md", "glossary.md",
+    "adrs/", "ADR-001-opening.md", "ADR-002-closing.md", "notes/", "overview.md", "Other files", "openapi.yaml",
+  ];
+  if (JSON.stringify(entries.map((entry) => entry.label)) !== JSON.stringify(expected)) {
+    throw new StepFailure(`The switcher lists ${entries.map((entry) => entry.label).join(" · ")}; expected ${expected.join(" · ")}.`);
+  }
+  if (entries.find((entry) => entry.checked)?.label !== "requirements.md") throw new StepFailure("The switcher does not check the shown document.");
+  await window.screenshot("05-document-switcher");
+  await window.click(".ps-menu-filter-field");
+  await window.type("adr");
+  await window.waitUntil("the switcher to filter", async () => (await window.evaluate(switcherEntries)).length === 3);
+  await window.screenshot("06-document-switcher-filtered");
+  await window.press("Enter");
+  await window.waitUntil("the reader to show ADR-001", () => window.evaluate(`document.querySelector(".file-strip-switcher .file-strip-label")?.textContent === "adrs/ADR-001-opening.md"`));
+  if ((await selectedFileTab(window)) !== "adrs/ADR-001-opening.md") throw new StepFailure("The switcher does not name the opened document as the selected tab.");
+  await window.screenshot("07-switcher-names-document");
   await window.clickByName("Requirements", { role: "tab" });
   await window.waitUntil("Requirements to be selected", async () => (await selectedFileTab(window)) === "Requirements");
 }
 
 export async function run(app) {
   const { window } = app;
+  addExtraDocuments(app);
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   await window.waitForSelector('.titlebar-content .file-strip [role="tab"]');
@@ -112,6 +161,7 @@ export async function run(app) {
   const entries = await checkViewMenu(window);
   console.log(`    View menu: ${entries.map((entry) => entry.detail ?? entry.label).join(" · ")}`);
   await checkFileKeys(window);
+  await checkSwitcher(window);
 
   const width = await window.evaluate("innerWidth");
   await window.clickByName("Maximize", { role: "button" });

@@ -106,6 +106,15 @@
   white-space: nowrap;
 }
 
+/*
+ * While the switcher names a document, the tabs need room for the quick tabs, that name and
+ * Discussions; the title gives way (it ends in an ellipsis, its folder stays the tooltip) rather
+ * than the name. With a quick tab shown the switcher is an icon and the title stays whole.
+ */
+.toolbar-middle:has(.file-strip-switcher .file-strip-label) {
+  min-width: 24rem;
+}
+
 /* The files could not be listed; the sidebar says why. */
 .toolbar-note {
   font-size: var(--font-size-callout);
@@ -115,7 +124,7 @@
 
 /*
  * Narrow windows: the least used tools leave first, instead of an overflow menu hiding arbitrary
- * items; the file strip collapses its own tabs (FileStrip.tsx) and the title truncates last.
+ * items; the document switcher (FileStrip.tsx) truncates its file name and the title truncates last.
  */
 @container content (width < 640px) {
   .toolbar-group-panels {
