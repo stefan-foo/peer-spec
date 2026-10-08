@@ -12,6 +12,7 @@ import {
   parseBlockPlacement,
 } from "./blockPlacement";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
+import { type DiscussionRailHost, DiscussionRailHostContext } from "./discussionRail";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
 import {
@@ -23,6 +24,7 @@ import {
 } from "./hostScrolling";
 import type { DocumentKey, ReadingPositions } from "./readerState";
 import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
+import { parseScrollOverview, type ScrollOverviewReport } from "./scrollOverview";
 
 /** Diagnostics kept on screen; older ones are dropped. */
 const shownDiagnostics = 3;
@@ -63,6 +65,11 @@ export interface ContentDiscussions {
    * `null` when no card is wanted. It reaches the frame through `useBlockCardHost`.
    */
   card: ReactNode;
+  /**
+   * The rail of the document's discussions in the margin beside the text, or `null`. It lies in
+   * the scroll content like the card and reaches its blocks' extents through `useDiscussionRailHost`.
+   */
+  rail?: ReactNode;
 }
 
 /** Core inert markup in flow, with host controls in a separately reserved, unscaled slot. */
@@ -182,6 +189,7 @@ export function ContentSurface({
   const [slotReport, setSlotReport] = useState<{ generation: string; slots: readonly SlotRect[] } | null>(
     null,
   );
+  const [overviewReport, setOverviewReport] = useState<ScrollOverviewReport | null>(null);
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
   const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight, onEndInView });
@@ -384,6 +392,9 @@ export function ContentSurface({
             setDiagramReport(parseDiagramReport(payload));
           } else if (name === "inlineSlots") {
             setSlotReport(parseInlineSlots(payload));
+          } else if (name === "scrollOverview") {
+            const overview = parseScrollOverview(payload);
+            if (overview?.generation === channelRef.current?.generation) setOverviewReport(overview);
           } else if (name === "documentHeight") {
             const reported = parseDocumentHeight(payload);
             if (reported !== null) applyDocumentHeight(reported);
@@ -434,13 +445,18 @@ export function ContentSurface({
     }
     const generation = channel.beginGeneration();
     setSlotReport(null);
+    setOverviewReport(null);
     // The same document again (its markup changed): keep the place in it. Another document: the
     // position it was left at, if any. The renderer asks the surface to scroll there.
     const shown = renderedRef.current;
     const sameDocument =
       shown?.specificationId === content.document.specificationId && shown.path === content.document.path;
     const render = async () => {
-      await channel.call("setOverviewScrolling", { enabled: false, endSpans: {} });
+      // The renderer measures the marked blocks (`scrollOverview`) for the discussion rail.
+      await channel.call("setOverviewScrolling", {
+        enabled: latest.current.discussions !== undefined,
+        endSpans: latest.current.discussions?.markers ?? {},
+      });
       // The place in the same document is found from what is visible now.
       syncViewport();
       const result = await channel.call("render", {
@@ -632,6 +648,33 @@ export function ContentSurface({
       );
   }, [ready, rendered, content, discussionReveal, markers, onMarkerRevealed, report]);
 
+  // Markers that changed without a new render are measured again; a render sends them first.
+  const overviewEnabled = discussions !== undefined;
+  const overviewEndSpans = JSON.stringify(markers ?? {});
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!ready || channel === null || rendered === null) return;
+    channel
+      .call("setOverviewScrolling", {
+        enabled: overviewEnabled,
+        endSpans: JSON.parse(overviewEndSpans) as Record<string, number>,
+      })
+      .catch(failureOf(report, "The discussion rail could not be updated"));
+  }, [ready, rendered, overviewEnabled, overviewEndSpans, report]);
+
+  // What the rail beside the text needs of the frame: its blocks' extents in the shown render.
+  const railHost = useMemo<DiscussionRailHost>(
+    () => ({
+      extents:
+        !hidden && overviewReport !== null && overviewReport.generation === renderedGeneration
+          ? overviewReport.markers
+          : null,
+      frameHeight: () => frameRef.current?.offsetHeight ?? 0,
+      zoom,
+    }),
+    [hidden, overviewReport, renderedGeneration, zoom],
+  );
+
   // The control that starts a discussion on a block, offered only while the app asks for one.
   const creating = discussions?.onStart != null;
   useEffect(() => {
@@ -777,6 +820,11 @@ export function ContentSurface({
             })}
           {diagramReport !== null && (
             <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
+          )}
+          {discussions?.rail != null && (
+            <DiscussionRailHostContext.Provider value={railHost}>
+              {discussions.rail}
+            </DiscussionRailHostContext.Provider>
           )}
           {discussions?.card != null && focused !== null && (
             <div className="discussion-card-layer">

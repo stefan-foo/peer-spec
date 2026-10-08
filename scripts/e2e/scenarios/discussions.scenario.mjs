@@ -64,6 +64,54 @@ const transcriptShows = (window, text) =>
 const readerScrollTop = (window) =>
   window.evaluate(`document.querySelector(${JSON.stringify(READER_SCROLLER)})?.scrollTop ?? null`);
 
+const RAIL_ENTRY = `${DOCUMENT_VIEW} .discussion-rail-entry`;
+
+/**
+ * The discussion rail (desktop/DESIGN.md improvement 69) at the window's current size: the block
+ * discussion's entry in the margin, in `mode`, beside the text and level with its block; a click on
+ * it opens the card at the block without moving the reading position.
+ */
+async function checkRail(window, mode, shot) {
+  await window.evaluate(`document.querySelector(${JSON.stringify(READER_SCROLLER)}).scrollTop = 0`);
+  await window.waitForSelector(RAIL_ENTRY);
+  const rail = await window.evaluate(`(() => {
+    const entry = document.querySelector(${JSON.stringify(RAIL_ENTRY)});
+    const frame = document.querySelector(${JSON.stringify(`${DOCUMENT_VIEW} iframe.content-surface-frame`)});
+    return {
+      mode: entry.closest(".discussion-rail").dataset.mode,
+      left: entry.getBoundingClientRect().left - frame.getBoundingClientRect().left,
+      top: entry.getBoundingClientRect().top - frame.getBoundingClientRect().top,
+      title: entry.querySelector(".discussion-rail-title")?.textContent ?? null,
+    };
+  })()`);
+  const block = await window.evaluateInFrame(READER_FRAME, `(() => {
+    const marker = document.querySelector("button.discussion-marker");
+    const text = document.querySelector("p").getBoundingClientRect();
+    return { textRight: text.right, markerTop: marker?.getBoundingClientRect().top ?? null };
+  })()`);
+  if (rail.mode !== mode) throw new StepFailure(`The rail shows ${String(rail.mode)}; expected ${mode}.`);
+  if (rail.left < block.textRight) {
+    throw new StepFailure(`The rail starts at ${String(rail.left)} px, inside the text ending at ${String(block.textRight)} px.`);
+  }
+  if (mode === "entries" && rail.title !== "E2E block comment") {
+    throw new StepFailure(`The rail entry is titled ${JSON.stringify(rail.title)}.`);
+  }
+  if (block.markerTop !== null && Math.abs(rail.top - block.markerTop) > 40) {
+    throw new StepFailure(`The rail entry is at ${String(rail.top)} px, its block's marker at ${String(block.markerTop)} px.`);
+  }
+  await window.screenshot(`${shot}-rail`);
+  const before = await readerScrollTop(window);
+  await window.click(RAIL_ENTRY);
+  await window.waitForSelector(".inline-card .discussion-card-header");
+  const pressed = await window.evaluate(`document.querySelector(${JSON.stringify(RAIL_ENTRY)}).getAttribute("aria-pressed")`);
+  if (pressed !== "true") throw new StepFailure("The rail entry of the open card is not marked open.");
+  const after = await readerScrollTop(window);
+  if (Math.abs(after - before) > 1) throw new StepFailure(`Opening from the rail moved the reader from ${String(before)} to ${String(after)}.`);
+  await window.screenshot(`${shot}-rail-card`);
+  await window.press("Escape");
+  await window.waitUntil("the card to close", async () => (await window.evaluate(`document.querySelector(".inline-card") === null`)));
+}
+
 export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
@@ -90,6 +138,8 @@ export async function run(app) {
   const prose = await window.evaluateInFrame(READER_FRAME, `document.querySelector("p")?.getBoundingClientRect().width ?? 0`);
   if (prose > 720.5) throw new StepFailure(`The prose column is ${String(prose)} px wide; expected at most 720.`);
   await window.screenshot("01-document");
+  // The rail: a narrow margin at 1200 x 800 shows markers only.
+  await checkRail(window, "markers", "01b-1200");
 
   // A reading position to keep: scroll the reader part of the way down.
   await window.evaluate(`(() => {
@@ -158,8 +208,10 @@ export async function run(app) {
   }
 
   try {
-    // 5. 1500 x 1000: a wide list, the thread title whole.
+    // 5. 1500 x 1000: the rail shows the titled entry in the margin; then a wide list, the thread title whole.
     await viewport(window, 1500, 1000);
+    await checkRail(window, "entries", "05a-1500");
+    await window.focusApplicationPage();
     await window.press("d", { ctrl: true, shift: true });
     await window.waitUntil("the Discussions view", () => viewShown(window, DISCUSSIONS_VIEW));
     const wide = await window.evaluate(`({
