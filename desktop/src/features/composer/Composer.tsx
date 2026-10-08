@@ -284,7 +284,7 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Comment"
-        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state)}
+        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null)}
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}

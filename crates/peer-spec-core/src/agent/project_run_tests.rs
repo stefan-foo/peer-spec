@@ -571,16 +571,16 @@ fn project_skills_are_discovered_at_the_repository_root_and_mentions_validate() 
 }
 
 #[test]
-fn a_project_composer_offers_comment_and_ask_and_judges_the_provider_at_the_repository_root() {
+fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repository_root() {
     use crate::conversations::{ComposerPreferences, DiscussionComposerMode};
     let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
     let app = fixture.app();
     let draft = fixture.draft("What should we specify first?");
 
-    // A new project discussion is a comment, never queued, and Agent mode is not offered (T6).
+    // A new project discussion is a comment, never queued; Agent mode proposes a specification (T8).
     let state = app.composer_state_for_draft(&draft.id).unwrap();
     assert_eq!(state.mode, DiscussionComposerMode::Comment);
-    assert!(!state.agent_mode_available);
+    assert!(state.agent_mode_available);
     assert!(!state.next_submission_queued);
     assert_eq!(state.waiting_job_id, None);
     assert_eq!(state.send_unavailable, None);
@@ -613,6 +613,18 @@ fn a_project_composer_offers_comment_and_ask_and_judges_the_provider_at_the_repo
         .submit_and_act(submit(&comment, SubmitMode::Post, None))
         .unwrap();
     let state = app.composer_state(&receipt.conversation_id).unwrap();
-    assert!(!state.agent_mode_available);
+    assert!(state.agent_mode_available);
+    assert_eq!(state.send_unavailable, None);
+
+    // Agent mode is judged like Ask (never queued: a project has no editing queue).
+    let agent = ComposerPreferences {
+        mode: DiscussionComposerMode::Agent,
+        model: None,
+        automatically_apply_edits: None,
+    };
+    app.save_composer_preferences(&draft.id, agent).unwrap();
+    let state = app.composer_state_for_draft(&draft.id).unwrap();
+    assert_eq!(state.mode, DiscussionComposerMode::Agent);
+    assert!(!state.next_submission_queued);
     assert_eq!(state.send_unavailable, None);
 }

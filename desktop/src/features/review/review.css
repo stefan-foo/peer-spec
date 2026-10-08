@@ -263,3 +263,107 @@
   overflow: hidden;
   clip-path: inset(50%);
 }
+
+/* Proposed specifications of a discussion (SPEC-014 T8): one-line records like the suggestions. */
+.creation-card-title {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.creation-card[data-status="Superseded"],
+.creation-card[data-status="Rejected"] {
+  background: transparent;
+}
+
+/* The creation review: 1000 x 720 at most, the file list beside the shown file. */
+.creation-review {
+  --modal-width: 1000px;
+  height: min(720px, calc(100vh - 2 * var(--space-6)));
+}
+
+.creation-review .proposal-review-title {
+  min-width: 0;
+}
+
+.creation-review-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.creation-review-status[data-status="Pending"] {
+  color: var(--color-text);
+}
+
+.creation-review-body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(150px, 220px) minmax(0, 1fr);
+  gap: 10px;
+  min-height: 160px;
+}
+
+.creation-review-body > .ps-list {
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.creation-review-file {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.creation-review-file > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.creation-review-document {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: 0;
+}
+
+.creation-review-file-bar {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.creation-review-surface {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.creation-destination {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.creation-destination-label {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.creation-decided {
+  flex: 0 0 auto;
+}

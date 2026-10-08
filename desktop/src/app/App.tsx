@@ -59,6 +59,9 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
   const openDocument = useCallback((specificationId: string, path: string) => {
     setSelection({ kind: "document", specificationId, path });
   }, []);
+  const openSpecification = useCallback((specificationId: string) => {
+    setSelection({ kind: "specification", id: specificationId });
+  }, []);
 
   // Whose discussions the window shows: the shown specification's, or the shown project page's.
   const discussionsSpecificationId =
@@ -78,7 +81,11 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
     <WorkbenchDataProvider>
       <OpenDocumentsProvider>
         <AppearanceSync appearance={appearance} />
-        <DiscussionsProvider owner={discussionsOwner} openDocument={openDocument}>
+        <DiscussionsProvider
+          owner={discussionsOwner}
+          openDocument={openDocument}
+          openSpecification={openSpecification}
+        >
           <HomeProvider>
             <ReaderControlsProvider document={readerDocument}>
               <ActivityPresenterProvider>

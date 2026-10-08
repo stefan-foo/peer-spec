@@ -6,6 +6,7 @@ import type { ComposerSession, ComposerSnapshot } from "../composer/composerSess
 import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
 import { EnforcementTag } from "./ContainmentMatrix";
+import { useDiscussionCreations } from "../review/creationStore";
 import { RunDetails } from "./RunDetails";
 import {
   isActiveStatus,
@@ -105,10 +106,7 @@ export function AgentRunArea({
           )}
           {shown.error !== null && <InlineNotice>{shown.error}</InlineNotice>}
           {outcome !== null && suggestedNothing(outcome.intent, shown.status, outcome.proposal) && (
-            <p className="agent-run-caption">
-              <Icon name="information" size={12} />
-              No changes were suggested
-            </p>
+            <NothingSuggested run={shown} />
           )}
           {active && questionFailure !== null && (
             <InlineNotice title="Couldn’t read the questions">{questionFailure}</InlineNotice>
@@ -254,5 +252,21 @@ function SteeringLines({
         )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The caption of a completed Request edit run that suggested no change. A project discussion's
+ * Agent turn proposes a specification instead (its card is the result), so the caption waits for
+ * the discussion's creation proposals and stays away when one came from this run.
+ */
+function NothingSuggested({ run }: { run: AgentRun }): ReactElement | null {
+  const { rows, loaded } = useDiscussionCreations(run.conversation_id);
+  if (!loaded || rows.some((row) => row.run_id === run.run_id)) return null;
+  return (
+    <p className="agent-run-caption">
+      <Icon name="information" size={12} />
+      No changes were suggested
+    </p>
   );
 }

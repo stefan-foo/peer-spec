@@ -8,6 +8,7 @@ import {
   hasComposerActiveRun,
   modeLabel,
   offeredModes,
+  placeholderFor,
   sendAdvice,
   sendUnavailableMessage,
 } from "./composerAdvice";
@@ -228,10 +229,15 @@ describe("wording", () => {
     expect(modeLabel("ask", null)).toBe("Ask");
   });
 
+  it("asks for a specification in a project discussion's Agent mode", () => {
+    expect(placeholderFor("agent", readyState, true)).toBe("Describe the specification you want");
+    expect(placeholderFor("agent", readyState)).toBe("Describe the change you want");
+  });
+
   it("offers Agent only where the core offers it, and keeps a saved Agent choice listed", () => {
     const values = (modes: ReturnType<typeof offeredModes>) => modes.map((mode) => mode.value);
     expect(values(offeredModes("comment", readyState))).toEqual(["comment", "ask", "agent"]);
-    // A project discussion: Comment and Ask until creation proposals exist.
+    // Where the core withholds Agent, a saved Agent choice still stays listed.
     const project = { ...readyState, agent_mode_available: false };
     expect(values(offeredModes("comment", project))).toEqual(["comment", "ask"]);
     expect(values(offeredModes("agent", project))).toEqual(["comment", "ask", "agent"]);
