@@ -815,6 +815,28 @@ Each is a deliberate departure, with its reason:
     `npx vitest run src/features/review src/features/reader src/features/discussions`.
     Real-window appearance, resizing and focus remain unverified.
 
+69. **Where things are: overview marks and file-strip change dots** (2026-10-08, experience direction
+    increment 5 and discussions layout increment 2, SPEC-014 T2.2). The core reads a specification's
+    outstanding proposals directly (`Workbench::outstanding_proposals`: current Pending or Conflicted
+    versions, resolved discussions included, and the files they still change, from one read
+    snapshot without reading source; host command `outstanding_proposals`). The review collector
+    discovers suggestions from it instead of discussions whose attention is Review, so a suggestion
+    in a resolved discussion is still collected. The title-bar file strip shows a small change dot
+    on each file the core lists, on its folder tab and on More (whose menu names it). The Document
+    view draws a 14 px overview track beside the reader's scroll bar from the shared renderer's
+    `scrollOverview` extents (enabled with each passage's last span, as Swift does): an accent bar
+    per open block discussion (a dot when it needs the person, the core's NeedsInput or
+    ReadyForReview group) and a warning-coloured diamond per placed suggestion slot. Marks are
+    buttons named by their discussion or suggestion, the track's label counts both, a click reveals
+    the card or slot through the existing reveal path (no animation), and a wheel over the track
+    scrolls the reader. Swift instead replaces its scroller with the overview and has no
+    suggestion marks or file change dots. Running the review scenario for the first time found
+    two defects of item 68, fixed with it: inline slot ids were JSON text, which the renderer's
+    identifier alphabet refuses (no slot was placed), and envelopes of message frames removed
+    after posting were shown as rejected messages. Not built: per-file discussion counts on the
+    strip's tabs. Focused validation: `npx vitest run src/features/review src/features/reader src/app`
+    in `desktop/`, `node scripts/e2e/run.mjs review`.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |

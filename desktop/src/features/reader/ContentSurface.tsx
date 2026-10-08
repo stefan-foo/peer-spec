@@ -23,6 +23,8 @@ import {
 } from "./hostScrolling";
 import type { DocumentKey, ReadingPositions } from "./readerState";
 import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
+import { ReaderOverview, type OverviewMark } from "./ReaderOverview";
+import { parseScrollOverview, type ScrollOverviewReport } from "./scrollOverview";
 
 /** Diagnostics kept on screen; older ones are dropped. */
 const shownDiagnostics = 3;
@@ -49,6 +51,12 @@ export interface AnchorReveal {
 export interface ContentDiscussions {
   /** Marker id (a discussion id) to the index of the source span it is on. */
   markers: Readonly<Record<string, number>>;
+  /** Marker id to the index of the last source span its passage covers (overview extents). */
+  endSpans?: Readonly<Record<string, number>>;
+  /** The markers shown on the overview track, with their names and whether they need the person. */
+  overviewMarkers?: readonly { id: string; label: string; needsYou: boolean }[];
+  /** Opens the discussion of an overview mark. */
+  onOverviewMarker?: (id: string) => void;
   /** The marker of the open discussion, or `null`. */
   focused: string | null;
   /** Bring this discussion's block into view once `path` is shown; `serial` tells repeats apart. */
@@ -67,7 +75,15 @@ export interface ContentDiscussions {
 
 /** Core inert markup in flow, with host controls in a separately reserved, unscaled slot. */
 export interface ContentSuggestions {
-  slots: readonly { id: string; spanIndex: number; markup: string; controls: ReactNode }[];
+  /** `label` names the slot's overview mark; `onOpen` reveals the slot from it. */
+  slots: readonly {
+    id: string;
+    spanIndex: number;
+    markup: string;
+    controls: ReactNode;
+    label?: string;
+    onOpen?: () => void;
+  }[];
   reveal: { id: string; serial: number } | null;
   onRevealed: (serial: number) => void;
 }
@@ -179,6 +195,7 @@ export function ContentSurface({
   const [rendered, setRendered] = useState<DocumentKey | null>(null);
   const [renderedGeneration, setRenderedGeneration] = useState<string | null>(null);
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
+  const [overviewReport, setOverviewReport] = useState<ScrollOverviewReport | null>(null);
   const [slotReport, setSlotReport] = useState<{ generation: string; slots: readonly SlotRect[] } | null>(
     null,
   );
@@ -384,6 +401,9 @@ export function ContentSurface({
             setDiagramReport(parseDiagramReport(payload));
           } else if (name === "inlineSlots") {
             setSlotReport(parseInlineSlots(payload));
+          } else if (name === "scrollOverview") {
+            const overview = parseScrollOverview(payload);
+            if (overview?.generation === channelRef.current?.generation) setOverviewReport(overview);
           } else if (name === "documentHeight") {
             const reported = parseDocumentHeight(payload);
             if (reported !== null) applyDocumentHeight(reported);
@@ -434,13 +454,17 @@ export function ContentSurface({
     }
     const generation = channel.beginGeneration();
     setSlotReport(null);
+    setOverviewReport(null);
     // The same document again (its markup changed): keep the place in it. Another document: the
     // position it was left at, if any. The renderer asks the surface to scroll there.
     const shown = renderedRef.current;
     const sameDocument =
       shown?.specificationId === content.document.specificationId && shown.path === content.document.path;
     const render = async () => {
-      await channel.call("setOverviewScrolling", { enabled: false, endSpans: {} });
+      await channel.call("setOverviewScrolling", {
+        enabled: latest.current.discussions !== undefined,
+        endSpans: latest.current.discussions?.endSpans ?? latest.current.discussions?.markers ?? {},
+      });
       // The place in the same document is found from what is visible now.
       syncViewport();
       const result = await channel.call("render", {
@@ -559,6 +583,19 @@ export function ContentSurface({
 
   // Markers that changed without a new render (a discussion changed, an anchor moved).
   const markers = discussions?.markers;
+  // Passage ends for the overview that changed without a new render; a render sends them first.
+  const overviewEnabled = discussions !== undefined;
+  const overviewEndSpans = JSON.stringify(discussions?.endSpans ?? markers ?? {});
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!ready || channel === null || rendered === null) return;
+    channel
+      .call("setOverviewScrolling", {
+        enabled: overviewEnabled,
+        endSpans: JSON.parse(overviewEndSpans) as Record<string, number>,
+      })
+      .catch(failureOf(report, "The document overview could not be updated"));
+  }, [ready, rendered, overviewEnabled, overviewEndSpans, report]);
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || rendered === null || markers === undefined) return;
@@ -729,6 +766,41 @@ export function ContentSurface({
       });
   };
 
+  const overviewMarks: OverviewMark[] = [];
+  if (overviewReport !== null && overviewReport.generation === renderedGeneration && !hidden) {
+    for (const marker of discussions?.overviewMarkers ?? []) {
+      const extent = overviewReport.markers[marker.id];
+      if (extent === undefined || markers?.[marker.id] === undefined) continue;
+      overviewMarks.push({
+        ...marker,
+        ...extent,
+        kind: "discussion",
+        label: `Block discussion: ${marker.label}${marker.needsYou ? " · Needs you" : ""}`,
+        onOpen: () => {
+          discussions?.onOverviewMarker?.(marker.id);
+        },
+      });
+    }
+    if (
+      appliedSlots?.generation === renderedGeneration &&
+      appliedSlots.definitions === slotDefinitions &&
+      slotReport?.generation === renderedGeneration
+    ) {
+      for (const slot of suggestions?.slots ?? []) {
+        const rect = slotReport.slots.find((rect) => rect.id === slot.id);
+        if (rect === undefined || slot.onOpen === undefined) continue;
+        overviewMarks.push({
+          id: slot.id,
+          kind: "suggestion",
+          label: slot.label ?? "Suggested change",
+          start: Math.min(1, Math.max(0, rect.top / overviewReport.height)),
+          end: Math.min(1, Math.max(0, (rect.top + rect.height) / overviewReport.height)),
+          onOpen: slot.onOpen,
+        });
+      }
+    }
+  }
+
   return (
     <div className="content-surface" data-hidden={hidden || undefined}>
       {diagnostics.length > 0 && (
@@ -740,52 +812,57 @@ export function ContentSurface({
           ))}
         </div>
       )}
-      <div ref={scrollerRef} className="content-surface-scroller" onScroll={scrolled}>
-        <div className="content-surface-canvas">
-          <iframe
-            ref={frameRef}
-            className="content-surface-frame"
-            style={{ colorScheme: theme }}
-            title={title}
-            src={rendererDocumentUrl()}
-            sandbox="allow-scripts"
-            referrerPolicy="no-referrer"
-            tabIndex={hidden ? -1 : 0}
-          />
-          <div ref={trailingRef} className="content-surface-trailing-space" />
-          {!hidden &&
-            appliedSlots?.definitions === slotDefinitions &&
-            appliedSlots.generation === renderedGeneration &&
-            slotReport?.generation === appliedSlots.generation &&
-            suggestions?.slots.map((slot) => {
-              const rect = slotReport.slots.find((rect) => rect.id === `${slot.id}-actions`);
-              return rect === undefined ? null : (
-                <div
-                  key={slot.id}
-                  className="reader-suggestion-control-slot"
-                  style={{
-                    position: "absolute",
-                    left: rect.left,
-                    top: rect.top,
-                    width: rect.width,
-                    height: rect.height,
-                  }}
-                >
-                  {slot.controls}
-                </div>
-              );
-            })}
-          {diagramReport !== null && (
-            <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
-          )}
-          {discussions?.card != null && focused !== null && (
-            <div className="discussion-card-layer">
-              <BlockCardHostContext.Provider value={cardHost}>
-                {discussions.card}
-              </BlockCardHostContext.Provider>
-            </div>
-          )}
+      <div className="content-surface-reading-area">
+        <div ref={scrollerRef} className="content-surface-scroller" onScroll={scrolled}>
+          <div className="content-surface-canvas">
+            <iframe
+              ref={frameRef}
+              className="content-surface-frame"
+              style={{ colorScheme: theme }}
+              title={title}
+              src={rendererDocumentUrl()}
+              sandbox="allow-scripts"
+              referrerPolicy="no-referrer"
+              tabIndex={hidden ? -1 : 0}
+            />
+            <div ref={trailingRef} className="content-surface-trailing-space" />
+            {!hidden &&
+              appliedSlots?.definitions === slotDefinitions &&
+              appliedSlots.generation === renderedGeneration &&
+              slotReport?.generation === appliedSlots.generation &&
+              suggestions?.slots.map((slot) => {
+                const rect = slotReport.slots.find((rect) => rect.id === `${slot.id}-actions`);
+                return rect === undefined ? null : (
+                  <div
+                    key={slot.id}
+                    className="reader-suggestion-control-slot"
+                    style={{
+                      position: "absolute",
+                      left: rect.left,
+                      top: rect.top,
+                      width: rect.width,
+                      height: rect.height,
+                    }}
+                  >
+                    {slot.controls}
+                  </div>
+                );
+              })}
+            {diagramReport !== null && (
+              <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
+            )}
+            {discussions?.card != null && focused !== null && (
+              <div className="discussion-card-layer">
+                <BlockCardHostContext.Provider value={cardHost}>
+                  {discussions.card}
+                </BlockCardHostContext.Provider>
+              </div>
+            )}
+          </div>
         </div>
+        {discussions !== undefined && !hidden && (
+          <ReaderOverview marks={overviewMarks} scroller={() => scrollerRef.current} />
+        )}
       </div>
     </div>
   );
