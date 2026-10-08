@@ -492,3 +492,14 @@ source = "https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_
 maintenance = "tauri-apps; the plug-in the Tauri NSIS template uses to find and close the running application, replace strings and start the application as the user. It is embedded in every installer ($PLUGINSDIR), so its licence notice belongs with the installer's third-party notices (open item for the T5.2 and T5.3 legal review)"
 purpose = "Process and string helpers of the Tauri NSIS installer template (T5.2)"
 approval = "user, 2026-10-06 (downloaded with NSIS by the Tauri bundler)"
+
+[[dependency]]
+name = "mdns-sd"
+ecosystem = "cargo"
+version = "0.21.4"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io; direct dependency of peer-spec-core (workspace pin =0.21.4) with default features off (no async, no logging). Brings flume 0.12.0 (Apache-2.0/MIT), spin 0.9.9 (MIT), if-addrs 0.15.0 (MIT OR BSD-3-Clause), socket-pktinfo 0.4.1 (MIT); fastrand, mio, socket2 and lock_api are locked through other crates. 0.21.4 is the newest release at least two weeks old on 2026-10-08 (released 2026-09-21); 0.21.5 (2026-10-05) fixes timer, TTL-after-sleep and multicast-join retry bugs, not a security issue, and is taken after the two-week soak"
+maintenance = "keepsimple (single maintainer plus contributors); crate since 2021, about 5.9 million downloads, 0.21.x releases roughly weekly since August 2026; 0.x API; 0.21.2 fixed a parser out-of-bounds panic found by fuzzing; no RustSec advisories; forbids unsafe code in the crate"
+purpose = "DNS-SD advertisement and browsing of _peerspec._tcp on Windows, macOS and Linux (SPEC-009 D6, protocol section 2.3; core module collaboration::discovery)"
+approval = "user, 2026-10-08 (SPEC-009 D7: approved on the condition that it is safe and widely used)"
