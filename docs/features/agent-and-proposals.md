@@ -6,6 +6,8 @@ Codex integration, prompts, skills, refinement, diagram repair and proposal revi
 
 Provider model discovery begins at app startup, while agent turns still require Ask agent or Request edit.
 
+In the desktop app (SPEC-014 D12) the app starts one model discovery when it opens (and after Retry or Start fresh), in the background; quitting cancels it. Every window uses that result: a composer opened while it runs shows "Loading models…" and then the models, without a Choose model step and without starting Codex a second time, and a window opened later has them at once. When Codex cannot start, the composer shows the reason as before. **Refresh models** stays manual, and its result is what later windows show. Opening a view never starts a discovery. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery` (Windows), and from `desktop/` `npx vitest run src/features/composer`.
+
 ## Codex executable discovery
 
 Codex executable discovery runs without a shell, in a fixed order: the saved path, `$CODEX_INSTALL_DIR/codex`, the official installer locations, the app process’s `PATH`, package-manager locations, then the npm package layout.
@@ -13,9 +15,9 @@ Codex executable discovery runs without a shell, in a fixed order: the saved pat
 - **macOS:** the official locations are `~/.local/bin/codex`, the Codex app bundle and then the ChatGPT app bundle. Both bundles support the current `Contents/Resources/codex-cli/bin/codex` entrypoint and the legacy `Contents/Resources/codex` location. The package-manager locations are `/opt/homebrew/bin/codex` and `/usr/local/bin/codex`. Candidates must be absolute executable files.
 - **Windows:** the official location is the Codex desktop app’s package (`app\resources\codex.exe`), newest installed version first. Only `codex.exe` counts on `PATH`. For an npm install (`%APPDATA%\npm` or `NPM_CONFIG_PREFIX`), the native `codex.exe` is found through the `@openai/codex` package’s own metadata. The `codex.cmd`, `codex.bat`, `codex.ps1` and extensionless npm launchers are never run or read, and a saved path naming one is refused. A candidate must be a native executable for the computer’s architecture.
 
-Saved paths take precedence. A missing saved app-bundle binary first follows the relocated entrypoint in the same app; a saved path inside a Codex desktop app package that an update replaced is searched again. Other custom paths remain authoritative, including when unavailable. Discovery updates the setup selection; the normal configure action persists it.
+Saved paths take precedence. A missing saved app-bundle binary first follows the relocated entrypoint in the same app; a saved path inside a Codex desktop app package that an update replaced is searched again. Other custom paths remain authoritative, including when unavailable. Discovery, the composer's send check, agent turns, skill listing and prompt refinement all use the executable this resolution finds, so a composer no longer reports "Codex is unavailable" for a moved Codex that discovery found. The saved path in `settings.toml` is not rewritten; the normal configure action persists a new one.
 
-When the selected Codex cannot load your Codex configuration (for example a `config.toml` written by a newer Codex), discovery and agent turns are refused with guidance to update Codex or choose a newer executable; a newer installation further down the order is not used automatically. Focused validation: `./scripts/test-core.sh -p peer-spec-core agent::executable` (macOS) or `cargo test -p peer-spec-core --lib -- agent::executable platform::windows::programs` (Windows).
+When the selected Codex cannot load your Codex configuration (for example a `config.toml` written by a newer Codex), discovery and agent turns are refused with guidance to update Codex or choose a newer executable; a newer installation further down the order is not used automatically. Focused validation: `./scripts/test-core.sh -p peer-spec-core agent::executable` (macOS) or `cargo test -p peer-spec-core --lib -- agent::executable platform::windows::programs readers_resolve_a_moved_saved_executable` (Windows).
 
 ## Agent file access
 
