@@ -53,6 +53,7 @@ pub const COMMANDS: &[&str] = &[
     "project_specification_selections",
     "save_project_specification_selection",
     "discussion_summaries",
+    "discussion_inbox",
     "conversation_snapshot",
     "message_page",
     "read_conversation_anchor",
