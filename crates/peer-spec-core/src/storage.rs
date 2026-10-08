@@ -431,9 +431,6 @@ impl Store {
                 warnings,
                 catalog_generation,
                 trust,
-                // A filesystem fact, not a stored value: `catalog::attach_cloud_sync` sets it
-                // before a catalog is published.
-                cloud_synced: None,
             });
         }
         let mut query = self.connection.prepare(
@@ -449,7 +446,6 @@ impl Store {
                 available: r.get(5)?,
                 modified_at: r.get(6)?,
                 last_activity_at: r.get(7)?,
-                cloud_synced: None,
             })
         })?;
         for row in rows {

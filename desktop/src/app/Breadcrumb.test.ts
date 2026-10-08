@@ -15,7 +15,6 @@ const specification: SpecificationRow = {
   available: true,
   modified_at: null,
   last_activity_at: null,
-  cloud_synced: null,
 };
 
 const project: ProjectRow = {
@@ -27,7 +26,6 @@ const project: ProjectRow = {
   warnings: [],
   catalog_generation: 1,
   trust: "Trusted",
-  cloud_synced: null,
 };
 
 describe("Breadcrumb", () => {

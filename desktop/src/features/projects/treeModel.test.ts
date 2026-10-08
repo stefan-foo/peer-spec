@@ -18,7 +18,6 @@ function specification(id: string, projectId: string | null): SpecificationRow {
     available: true,
     modified_at: null,
     last_activity_at: null,
-    cloud_synced: null,
   };
 }
 
@@ -32,7 +31,6 @@ function project(id: string, count: number, warnings: string[] = []): ProjectRow
     warnings,
     catalog_generation: 1,
     trust: "Trusted",
-    cloud_synced: null,
   };
 }
 

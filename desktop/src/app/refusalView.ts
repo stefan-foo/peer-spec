@@ -57,16 +57,6 @@ function viewOf(refusal: StoreRefusal): RefusalView {
       canStartFresh: false,
     };
   }
-  if (refusal.CloudProviderRoot !== undefined) {
-    return {
-      title: "Data folder in a cloud-synced location",
-      explanation:
-        "This data folder is inside a cloud-storage folder such as OneDrive or iCloud Drive, which can sync or evict its files while Peer Spec uses them. Use a folder outside it.",
-      detail: [refusal.CloudProviderRoot.path],
-      canRetry: false,
-      canStartFresh: false,
-    };
-  }
   if (refusal.NeedsFreshStart !== undefined) {
     return {
       title: "Earlier data cannot be opened",

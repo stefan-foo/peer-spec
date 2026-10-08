@@ -149,13 +149,6 @@ pub(crate) fn make_case_sensitive(dir: &Path) -> std::io::Result<()> {
     }
 }
 
-/// A dataless (online-only) file needs a file provider; the platform modules report every Unix
-/// entry as local until the macOS `SF_DATALESS` check exists (SPEC-008 T1.12). Returns `false`
-/// and changes nothing.
-pub(crate) fn make_online_only(_path: &Path) -> bool {
-    false
-}
-
 /// Creates a FIFO at the free path `path`, whose reads block until a writer
 /// opens it. Returns whether one was created; Unix always creates it.
 pub(crate) fn create_fifo(path: &Path) -> bool {
