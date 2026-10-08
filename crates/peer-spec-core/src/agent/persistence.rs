@@ -2,6 +2,7 @@
 use super::{
     AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches, ModelRef,
     ProviderKind, capture::FrozenInput, ownership::RunLease, policy::RunContainment,
+    providers::codex::executable::configured_executable,
 };
 use crate::recovery::RunRecoveryFailure;
 use crate::{ChangeKind, WorkbenchError, WriterSection, storage::Store};
@@ -163,9 +164,16 @@ pub(super) struct ProviderSettings {
     pub switches: AgentSwitches,
 }
 
-/// Reads the user-editable provider section before falling back to the legacy local database.
+/// Reads the user-editable provider section before falling back to the legacy local database,
+/// with the saved executable resolved ([`settings_at`]).
 pub(super) fn settings(store: &Store) -> Result<ProviderSettings, WorkbenchError> {
     settings_at(&store.directory, || Ok(&store.connection))
+}
+
+/// The provider section exactly as saved, for the writers that keep part of it: a save never
+/// replaces the person's executable with a resolved one.
+fn saved_settings(store: &Store) -> Result<ProviderSettings, WorkbenchError> {
+    saved_settings_at(&store.directory, || Ok(&store.connection))
 }
 
 /// The saved model selection ([`settings`]), `None` until a default model is saved.
@@ -175,7 +183,28 @@ pub(super) fn configuration(store: &Store) -> Result<Option<AgentConfiguration>,
 
 /// [`settings`] for callers without the writer: the settings file is read first, and the legacy
 /// row through a connection borrowed only when the file is absent.
+///
+/// The saved executable path is resolved by the one executable rule
+/// ([`configured_executable`]): a saved Codex that an update moved (a version-stamped Windows app
+/// package, a relocated macOS bundle) reads as the installation that replaced it. Every reader
+/// (discovery, composer state, admission, skills, refinement) therefore judges and starts the
+/// same executable; the saved file is not rewritten.
 pub(super) fn settings_at<C: std::ops::Deref<Target = Connection>>(
+    directory: &std::path::Path,
+    connection: impl FnOnce() -> Result<C, WorkbenchError>,
+) -> Result<ProviderSettings, WorkbenchError> {
+    let mut settings = saved_settings_at(directory, connection)?;
+    if let Some(configuration) = &mut settings.configuration {
+        configuration.executable_path =
+            configured_executable(Some(std::path::Path::new(&configuration.executable_path)))?
+                .to_string_lossy()
+                .into_owned();
+    }
+    Ok(settings)
+}
+
+/// [`settings_at`] without resolving the saved executable.
+fn saved_settings_at<C: std::ops::Deref<Target = Connection>>(
     directory: &std::path::Path,
     connection: impl FnOnce() -> Result<C, WorkbenchError>,
 ) -> Result<ProviderSettings, WorkbenchError> {
@@ -220,7 +249,7 @@ pub(super) fn save_configuration(
     store: &Store,
     configuration: &AgentConfiguration,
 ) -> Result<(), WorkbenchError> {
-    let stored = settings(store)?;
+    let stored = saved_settings(store)?;
     let first_save =
         stored.configuration.is_none() && !store.directory.join(SETTINGS_FILE).try_exists()?;
     let switches = if first_save {
@@ -238,7 +267,7 @@ pub(super) fn save_configuration(
 /// Atomically saves the switches, keeping the saved model selection as it is. Without a saved
 /// model the file holds the switches alone.
 pub(super) fn save_switches(store: &Store, switches: AgentSwitches) -> Result<(), WorkbenchError> {
-    let saved = settings(store)?
+    let saved = saved_settings(store)?
         .configuration
         .map(|saved| saved.with_switches(switches));
     write_settings(store, saved.as_ref(), &switches)
@@ -641,7 +670,10 @@ mod tests {
             debug_diagnostics: true,
         };
         save_configuration(&store, &expected).unwrap();
-        assert_eq!(configuration(&store).unwrap(), Some(expected));
+        assert_eq!(
+            saved_settings(&store).unwrap().configuration,
+            Some(expected)
+        );
         let source = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
         assert!(source.contains("[provider]"));
         assert!(source.contains("mcp_servers_enabled = false"));
@@ -723,6 +755,67 @@ mod tests {
         assert!(
             parse_settings(&source.replace("model = \"gpt-6-astra\"\n", "")).is_err(),
             "a selection without its model is refused, not read as switches only"
+        );
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Regression (2026-10-08): the composer refused "Codex is unavailable" while discovery found
+    /// Codex, because discovery resolved the saved executable and the composer judged the saved
+    /// path as written. A saved Codex app path whose version-stamped package an update replaced
+    /// now reads, for every reader, as the one executable rule resolves it, and the settings file
+    /// keeps the person's saved path through a later save.
+    #[test]
+    fn readers_resolve_a_moved_saved_executable_and_writers_keep_the_saved_path() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-moved-codex-{}", uuid::Uuid::new_v4()));
+        let store =
+            Store::open(crate::storage::DataDirectory::acquire(&directory, "test").unwrap())
+                .unwrap();
+        // A Codex app package version that is no longer installed (Windows relocates it; other
+        // systems keep it as saved).
+        let moved = directory
+            .join("WindowsApps")
+            .join("OpenAI.Codex_0.0.0.1_x64__2p2nqsd0c76g0")
+            .join("app")
+            .join("resources")
+            .join("codex.exe");
+        let saved = AgentConfiguration {
+            executable_path: moved.to_string_lossy().into_owned(),
+            model: ModelRef::codex("gpt-6-astra"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        save_configuration(&store, &saved).unwrap();
+        let resolved = configured_executable(Some(&moved)).unwrap();
+        assert_eq!(
+            cfg!(windows),
+            crate::platform::codex_relocation(&moved).is_some(),
+            "only Windows knows how a Codex app package moves"
+        );
+        for read in [
+            settings(&store).unwrap().configuration,
+            configuration(&store).unwrap(),
+            configuration_at(&directory, || Ok(&store.connection)).unwrap(),
+        ] {
+            assert_eq!(
+                read.unwrap().executable_path,
+                resolved.to_string_lossy(),
+                "every reader judges the executable discovery starts"
+            );
+        }
+        save_switches(&store, AgentSwitches::default()).unwrap();
+        assert_eq!(
+            saved_settings(&store)
+                .unwrap()
+                .configuration
+                .unwrap()
+                .executable_path,
+            saved.executable_path,
+            "a save never replaces the saved path with the resolved one"
         );
         drop(store);
         std::fs::remove_dir_all(directory).unwrap();
