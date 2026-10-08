@@ -142,7 +142,7 @@ impl Workbench {
                 };
                 let range = crate::anchors::utf16_range_to_utf8(&inline.source, selection)
                     .map_err(crate::anchor_error)?;
-                if existing.draft.specification_id != specification_id
+                if existing.draft.specification_id.as_deref() != Some(specification_id)
                     || inline.anchor.relative_path() != relative_path
                     || inline.anchor.original_revision() != expected_revision
                     || inline.anchor.range() != range
@@ -181,7 +181,8 @@ impl Workbench {
             composer_preferences: Default::default(),
             scope: crate::conversations::DiscussionScope::Inline,
             id: draft_id.to_owned(),
-            specification_id: specification_id.to_owned(),
+            specification_id: Some(specification_id.to_owned()),
+            project_id: None,
             conversation_id: None,
             revision: 1,
             title: String::new(),
@@ -219,7 +220,7 @@ impl Workbench {
                     return Ok(None);
                 };
                 (
-                    transient.draft.specification_id.clone(),
+                    transient.draft.require_specification()?.to_owned(),
                     inline.anchor.clone(),
                     inline.source.clone(),
                 )
@@ -239,7 +240,7 @@ impl Workbench {
                 };
                 let source = retained_source(&state.store.directory, &revision)?;
                 (
-                    draft.specification_id,
+                    draft.require_specification()?.to_owned(),
                     SourceAnchor::decode(&evidence, &digest, &source)?,
                     source,
                 )

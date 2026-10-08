@@ -5,6 +5,7 @@ import type {
   ComposerPreferences,
   ComposerState,
   DiscussionAnchor,
+  DiscussionOwner,
   DocumentSelection,
   Draft,
   LocatedSkillMention,
@@ -14,9 +15,14 @@ import type {
 } from "../generated/bindings";
 import { call, describeFailure } from "./host";
 
+/** The owner of a specification's discussions and drafts (`DiscussionOwner`). */
+function specificationOwner(specificationId: string): DiscussionOwner {
+  return { Specification: { specification_id: specificationId } };
+}
+
 /** `start_chat_draft`: an empty specification-wide composer; repeating the `draftId` returns the same one. */
 export function startChatDraft(specificationId: string, draftId: string): Promise<Draft> {
-  return call("start_chat_draft", { specification_id: specificationId, draft_id: draftId });
+  return call("start_chat_draft", { owner: specificationOwner(specificationId), draft_id: draftId });
 }
 
 /** An unposted global composer, or the failure shown wherever a new discussion is started. */
@@ -60,7 +66,7 @@ export function readDraft(draftId: string): Promise<Draft> {
 
 /** `list_drafts`: up to 50 saved composers of a specification after `afterId` (empty for the first page). */
 export function listDrafts(specificationId: string, afterId: string): Promise<Draft[]> {
-  return call("list_drafts", { specification_id: specificationId, after_id: afterId });
+  return call("list_drafts", { owner: specificationOwner(specificationId), after_id: afterId });
 }
 
 /** `read_draft_anchor`: the source evidence of an inline composer and where the core finds it now. */

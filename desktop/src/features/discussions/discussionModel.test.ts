@@ -43,6 +43,7 @@ const attachedAt = (
 const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   id: "c1",
   specification_id: "s",
+  project_id: null,
   scope: "Inline",
   title: "t",
   ordinal: 1,

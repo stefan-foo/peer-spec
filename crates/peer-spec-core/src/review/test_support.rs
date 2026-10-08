@@ -48,7 +48,11 @@ impl ProposalFixture {
             )
             .unwrap()
         } else {
-            app.start_chat_draft(&spec.id, &draft_id).unwrap()
+            app.start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&spec.id),
+                &draft_id,
+            )
+            .unwrap()
         };
         let draft = app
             .save_draft(&draft.id, draft.revision, "Review", "Suggest exact changes")

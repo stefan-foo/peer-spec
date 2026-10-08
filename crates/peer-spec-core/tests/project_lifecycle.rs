@@ -393,7 +393,10 @@ fn filesystem_update_and_posted_activity_are_independent_and_durable() {
     assert_eq!(spec.modified_at, Some(epoch));
     assert_eq!(spec.last_activity_at, None);
     let draft = app
-        .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&spec.id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Discussion", "Posted comment")

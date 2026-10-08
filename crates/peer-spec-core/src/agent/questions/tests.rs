@@ -21,7 +21,10 @@ impl Fixture {
             .open_specification(root.join("spec").to_str().unwrap())
             .unwrap();
         let draft = app
-            .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+            .start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&spec.id),
+                &uuid::Uuid::new_v4().to_string(),
+            )
             .unwrap();
         let draft = app
             .save_draft(

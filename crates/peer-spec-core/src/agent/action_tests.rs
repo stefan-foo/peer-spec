@@ -559,7 +559,10 @@ fn ask_and_request_edit_share_context_but_explicit_reset_and_other_discussions_d
         first.context_id
     );
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(
