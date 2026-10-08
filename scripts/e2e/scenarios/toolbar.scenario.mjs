@@ -159,15 +159,71 @@ async function checkSwitcher(window) {
   await window.waitUntil("Requirements to be selected", async () => (await selectedFileTab(window)) === "Requirements");
 }
 
+/** Emulates a window of `width` x `height` CSS pixels, so the layout responds as at that size. */
+async function viewport(window, width, height) {
+  await window.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+  await window.waitUntil(`the window to lay out at ${String(width)} px`, async () => (await window.evaluate("innerWidth")) === width);
+}
+
+/** The bar's parts at the current size: which are drawn, and whether any overflows the bar or overlaps the next. */
+const barLayout = `(() => {
+  const bar = document.querySelector(".titlebar-content .toolbar");
+  const right = bar.getBoundingClientRect().right;
+  const boxes = [...bar.children]
+    .map((item) => ({ name: item.className, box: item.getBoundingClientRect() }))
+    .filter(({ box }) => box.width > 0)
+    .sort((a, b) => a.box.left - b.box.left);
+  const problems = [];
+  boxes.forEach(({ name, box }, index) => {
+    if (box.right > right + 0.5) problems.push(name + " overflows the bar");
+    const next = boxes[index + 1];
+    if (next !== undefined && next.box.left < box.right - 0.5) problems.push(name + " overlaps " + next.name);
+  });
+  const strip = document.querySelector(".titlebar-content .file-strip").getBoundingClientRect();
+  const tabs = [...document.querySelectorAll('.titlebar-content .file-strip [role="tab"]')];
+  for (const tab of tabs) if (tab.getBoundingClientRect().right > strip.right + 0.5) problems.push("tab " + tab.textContent + " is cut by the strip");
+  return {
+    problems,
+    appName: document.querySelector(".titlebar-content .toolbar-app-name")?.getBoundingClientRect().width > 0,
+    title: document.querySelector(".titlebar-content .toolbar-title")?.getBoundingClientRect().width > 0,
+    presentation: document.querySelector(".titlebar-content .toolbar-group-presentation")?.getBoundingClientRect().width > 0,
+    tabs: tabs.map((tab) => tab.textContent),
+  };
+})()`;
+
+/** The title bar at 1200 x 800 and 900 x 700, dark and light: its parts shorten or leave, none overflows the bar. */
+async function checkNarrowTitleBar(window) {
+  const theme = await window.evaluate(`document.documentElement.dataset.theme ?? "dark"`);
+  try {
+    for (const [width, height] of [[1200, 800], [1000, 700], [900, 700]]) {
+      await viewport(window, width, height);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      const state = await window.evaluate(barLayout);
+      if (state.problems.length > 0) {
+        throw new StepFailure(`At ${String(width)} px the title bar: ${state.problems.join("; ")}.`);
+      }
+      console.log(`    ${String(width)} px: app name ${String(state.appName)}, title ${String(state.title)}, presentation ${String(state.presentation)}, tabs ${state.tabs.join(" · ")}`);
+      await window.screenshot(`08-toolbar-${String(width)}`);
+      await window.evaluate(`document.documentElement.dataset.theme = "light"`);
+      await window.screenshot(`08-toolbar-${String(width)}-light`);
+      await window.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+    }
+  } finally {
+    await window.send("Emulation.clearDeviceMetricsOverride");
+    await window.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
+  }
+}
+
 export async function run(app) {
   const { window } = app;
   addExtraDocuments(app);
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   await window.waitForSelector('.titlebar-content .file-strip [role="tab"]');
+  // Taken first, so a failed check below leaves the bar it judged.
+  await window.screenshot("01-toolbar");
   const normal = await checkTitleBar(window, "Requirements");
   console.log(`    default size: ${normal.title} · ${normal.tabs.join(" · ")}`);
-  await window.screenshot("01-toolbar");
 
   // The agent status opens one popover with its sections and the shown specification's footer.
   await window.click(".titlebar-content .agent-status-button");
@@ -194,6 +250,8 @@ export async function run(app) {
   await window.screenshot("03-toolbar-maximized");
   await window.clickByName("Restore", { role: "button" });
   await window.waitForName("Maximize", { role: "button" });
+
+  await checkNarrowTitleBar(window);
 
   // A reopened window returns to the specification it last showed (the home scenario checks that);
   // choosing the Home row shows Home, whose title bar has no document tools.
