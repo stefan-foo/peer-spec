@@ -755,6 +755,23 @@ Each is a deliberate departure, with its reason:
       Tasks (a core-owned order would fix that). Native app: the breadcrumb, the zoom group and the
       Open split button (see `mac-session.md` §25).
 
+67. **One agent status, from durable inbox state** (2026-10-08, SPEC-014 T3 / REQ-078,
+    experience direction C). One trailing title-bar item replaces both the bell and Activity:
+    a quiet glyph while idle, Working with the core's Working count, or an accent "N need you"
+    pill from `BellPage.attention_count` (NeedsInput + ReadyForReview, also Home's count).
+    Its popover shares Home's row component and Question / Review / Failed / Paused wording:
+    Needs you, Working (Stop on active runs), and unread agent Replies. Mark replies read sends
+    displayed message versions in one core transaction; later replies stay unread. No session
+    completion list or Clear all. A reply never opens a discussion or takes focus. Reduce Motion
+    substitutes a static glyph for the spinner. Rows use Home's existing destination path,
+    including block discussions at their passage. For the shown specification only, the footer
+    offers Agent mode, Pause / Resume and Edit history…; the existing queue, history, options
+    and job details are retained in a dialog, and Settings retains mode and pause controls.
+    Native app: the separate bell and Activity remain until adoption (`mac-session.md` §28).
+    Seen on screen only empty (toolbar e2e). Number 67 was next free at
+    this branch's merge base (through item 66); reconcile numbering if another UI increment
+    claims it during merge.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |
