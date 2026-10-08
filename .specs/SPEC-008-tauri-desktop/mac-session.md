@@ -719,3 +719,25 @@ schema-16 data directory; the Mac checks below remain open (SPEC-014 T9).
   readable; a later Ask has specification cwd/source, and native specification/block discussions
   and quitting with live drafts still work. Run `./scripts/test-native-conversations.sh` after
   binding/switch adoption. Real Codex and on-screen checks remain deliberate follow-ups.
+
+## 35. 2026-10-09: Optional Collaboration capability and schema 17 (SPEC-009 P1)
+
+- Core exposes `Workbench::collaboration_state()` and `set_collaboration_enabled(bool)`;
+  Disabled, EnabledIdle, Active, ShuttingDown and typed Failed snapshots require no provider.
+  Enabling opens no network resources. Shutdown fences and stops registered resources before
+  releasing storage. All session/discovery entry points require an enabled installation.
+- Schema 16→17 transactionally adds the disabled capability/generation row, installation UUID,
+  and bounded known people/hosts. Schema-16 builds refuse upgraded state. The UUID replaces the
+  path-derived credential namespace: P0 credentials need one-time re-pairing. Directory copies
+  and restored trust records do not establish resumable authority.
+- FFI maps `CollaborationChanged` to the existing `Resync`, so no generated Swift enum changes
+  are needed to compile. No files under `macOS/` were edited. Native capability APIs/Settings
+  are deferred: export the two core operations and DTOs through UniFFI, regenerate bindings,
+  add provider-independent Settings controls/help, and adopt the notice. Do not start resources
+  while rendering or auto-resume on launch. Follow the core registration contract.
+- Verify on Mac: `./scripts/test-core.sh -p peer-spec-core --lib -- storage collaboration
+  change_feed wire`; `./scripts/test-core.sh -p peer-spec-core --test baseline_store`;
+  `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`. After native Settings adoption,
+  check the real app with no Codex: toggle/help accessibility, local navigation/drafts, restart,
+  disable while active, small windows and both appearances. Windows validation is recorded in
+  SPEC-009 `tasks.md`; no Mac build, native Settings or mounted-app visual claim was made.

@@ -53,7 +53,7 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   if (kind === "Resync") {
     return { kind: "resync" };
   }
-  if (kind === "CollaborationChanged") {
+  if ("CollaborationChanged" in kind) {
     return { kind: "entity", key: entityKeys.collaboration, version: null };
   }
   if ("CatalogChanged" in kind) {
