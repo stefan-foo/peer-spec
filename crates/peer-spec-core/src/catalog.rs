@@ -40,8 +40,8 @@ fn attach_cloud_sync_with(
     previous: Option<&CatalogSnapshot>,
     mut check: impl FnMut(&Path) -> std::io::Result<bool>,
 ) {
-    let mut synced = |path: &str, earlier: Option<Option<bool>>| {
-        if let Some(earlier) = earlier.filter(Option::is_some) {
+    let mut synced = |path: &str, earlier: Option<bool>| {
+        if earlier.is_some() {
             return earlier;
         }
         match check(Path::new(path)) {
@@ -56,27 +56,48 @@ fn attach_cloud_sync_with(
         }
     };
     for project in &mut catalog.projects {
-        let earlier = previous
-            .and_then(|previous| previous.projects.iter().find(|p| p.id == project.id))
-            .filter(|prior| prior.path == project.path)
-            .map(|prior| prior.cloud_synced);
+        let earlier = earlier_cloud_sync(
+            previous.iter().flat_map(|previous| {
+                previous
+                    .projects
+                    .iter()
+                    .map(|row| (row.id.as_str(), row.path.as_str(), row.cloud_synced))
+            }),
+            &project.id,
+            &project.path,
+        );
         project.cloud_synced = synced(&project.path, earlier);
         for specification in &mut project.specifications {
             specification.cloud_synced = project.cloud_synced;
         }
     }
     for specification in &mut catalog.standalone_specs {
-        let earlier = previous
-            .and_then(|previous| {
+        let earlier = earlier_cloud_sync(
+            previous.iter().flat_map(|previous| {
                 previous
                     .standalone_specs
                     .iter()
-                    .find(|s| s.id == specification.id)
-            })
-            .filter(|prior| prior.path == specification.path)
-            .map(|prior| prior.cloud_synced);
+                    .map(|row| (row.id.as_str(), row.path.as_str(), row.cloud_synced))
+            }),
+            &specification.id,
+            &specification.path,
+        );
         specification.cloud_synced = synced(&specification.path, earlier);
     }
+}
+
+/// The earlier `cloud_synced` of the row with `id` among `prior` rows (`id`, `path`,
+/// `cloud_synced`), provided its folder is still `path`. `None` means "check again": the row is
+/// new, moved, or its earlier check failed.
+fn earlier_cloud_sync<'a>(
+    mut prior: impl Iterator<Item = (&'a str, &'a str, Option<bool>)>,
+    id: &str,
+    path: &str,
+) -> Option<bool> {
+    prior
+        .find(|(prior_id, _, _)| *prior_id == id)
+        .filter(|(_, prior_path, _)| *prior_path == path)
+        .and_then(|(_, _, synced)| synced)
 }
 
 pub(crate) fn filter(catalog: &CatalogSnapshot, query: &str) -> CatalogSnapshot {
