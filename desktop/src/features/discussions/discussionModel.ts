@@ -2,7 +2,6 @@ import type {
   Actor,
   DiscussionAnchor,
   DiscussionAttention,
-  DiscussionFilter,
   DiscussionPreview,
   DiscussionScope,
   DiscussionSummary,
@@ -18,21 +17,6 @@ import { calendarDaysBetween, shortDate } from "../../components/localTime";
  * the core's; this file only words what the core reported, formats times and maps a verified
  * location to the renderer's source spans.
  */
-
-/**
- * The status filters of the list, in the native menu's order with Needs attention after All; Open
- * is the default.
- */
-export const statusFilters: ReadonlyArray<{ value: DiscussionFilter; label: string }> = [
-  { value: "All", label: "All" },
-  { value: "NeedsAttention", label: "Needs attention" },
-  { value: "Open", label: "Open" },
-  { value: "Unread", label: "Unread" },
-  { value: "Unattached", label: "Unattached" },
-  { value: "Resolved", label: "Resolved" },
-];
-
-export const defaultStatusFilter: DiscussionFilter = "Open";
 
 /** Where the core found an inline discussion’s passage in the current source of its file. */
 export type Attachment =
@@ -245,24 +229,6 @@ export function activityTime(recordedAt: string | null, now: Date): { text: stri
   else if (days === 1) text = "Yesterday";
   else text = shortDate(instant, now);
   return { text, full };
-}
-
-/** What an empty list says, for the filter that left it empty. */
-export function emptyListText(filter: DiscussionFilter): string {
-  switch (filter) {
-    case "All":
-      return "No discussions yet";
-    case "NeedsAttention":
-      return "Nothing needs your attention";
-    case "Open":
-      return "No open discussions";
-    case "Unread":
-      return "No unread discussions";
-    case "Unattached":
-      return "No unattached discussions";
-    case "Resolved":
-      return "No resolved discussions";
-  }
 }
 
 /** The name of a message's author: the person, or the provider ("Codex"). */

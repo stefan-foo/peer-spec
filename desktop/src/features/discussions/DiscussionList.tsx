@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type KeyboardEvent, type MouseEvent, useEffect, useState } from "react";
 
 import {
   Button,
@@ -9,99 +9,151 @@ import {
   SelectableList,
   useMinuteClock,
 } from "../../components";
-import type { DiscussionFilter, DiscussionSummary, Draft } from "../../generated/bindings";
+import type { Draft } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useQueuePositions } from "../editing/QueueBadge";
 import { PostedDiscussionRow } from "./DiscussionRow";
 import { useDiscussions } from "./DiscussionsContext";
-import { attachmentOf, emptyListText, rowIcon, statusFilters } from "./discussionModel";
+import { attachmentOf, rowIcon } from "./discussionModel";
+import {
+  type DiscussionEntry,
+  discussionEntries,
+  draftEntryId,
+  draftIdOf,
+  entryId,
+  firstEntryId,
+  groupHeadingAt,
+} from "./discussionsViewModel";
 import { ResolveAllDialog } from "./ResolveAllDialog";
-import { useDiscussionList } from "./useDiscussionList";
-
-/** A row of the list: a posted discussion, or an unposted one that has no message yet. */
-type Entry = { kind: "draft"; draft: Draft } | { kind: "posted"; summary: DiscussionSummary };
-
-const draftPrefix = "draft:";
-
-const entryId = (entry: Entry): string =>
-  entry.kind === "draft" ? `${draftPrefix}${entry.draft.id}` : entry.summary.id;
+import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
 
 /** The longest first line of an unposted discussion’s text shown in its row. */
 const draftPreviewCharacters = 80;
 
+/** What the Show pop-up lists besides Needs you and Open. */
+type ListShows = "open" | "withResolved";
+
+const listShowsOptions: ReadonlyArray<{ value: ListShows; label: string }> = [
+  { value: "open", label: "Open" },
+  { value: "withResolved", label: "Open and resolved" },
+];
+
 /**
- * The list half of the Discussions pane (`conversations-review.md` §2): New and Resolve all, the
- * status filter, the rows and More discussions. One list holds the specification's global and
- * inline discussions together (`discussions-direction.md` item 2): the core orders, filters and
- * pages them across both scopes, and each row shows its kind as its icon and, for an
- * inline discussion, the file and lines where the core finds its passage now. Selecting an inline
- * discussion whose passage is located shows it there (the reader scrolls to the block and opens
- * its card) instead of repeating the thread in the pane; one that cannot be located opens in the
- * pane, where it can be reattached. Unposted discussions (composers without a message yet,
- * including those saved before a restart) come first, as in the native list; they are new and
- * open, so they appear under All and Open only. New starts a specification-wide one.
+ * The list column of the Discussions view (desktop/DESIGN.md, improvement 67): the start field of a
+ * specification-wide discussion (SPEC-014 D8: the only place one starts), then every discussion of
+ * the specification, block and specification-wide, from every file, in one list with one row
+ * vocabulary (`PostedDiscussionRow`): "Needs you" (the core's `NeedsAttention` pages), "Open" (the
+ * core's `Open` pages without those), and "Resolved" when Show includes it. The core decides
+ * membership and order; the list only removes a discussion an earlier group already holds. The
+ * arrow keys select and show a thread without moving the document; Enter and a click on a row call
+ * `onOpen` (the view moves to the thread's composer, or to the thread column when it is one
+ * column). With no selection the
+ * first row is selected, so the thread column is never empty while there are rows.
+ * `needsYou` is the caller's reading of the `NeedsAttention` filter, which the toolbar counts too.
  */
-export function DiscussionList() {
+export function DiscussionList({
+  needsYou,
+  shown,
+  onOpen,
+}: {
+  needsYou: LoadedList;
+  /** The view is on screen; the first row is selected only then. */
+  shown: boolean;
+  /** The selected row was opened, by Enter or by a click. */
+  onOpen: (via: "keyboard" | "pointer") => void;
+}) {
   const discussions = useDiscussions();
-  const { specificationId, filter, selectedId, selectedDraftId, anchors, drafts } = discussions;
-  const list = useDiscussionList(specificationId, filter);
+  const { specificationId, showResolved, selectedId, selectedDraftId, anchors, drafts } = discussions;
+  const open = useDiscussionList(specificationId, "Open");
+  const resolved = useDiscussionList(showResolved ? specificationId : null, "Resolved");
   const queuePositions = useQueuePositions(specificationId);
   const now = useMinuteClock();
   const [resolvingAll, setResolvingAll] = useState(false);
 
-  const showsDrafts = filter === "All" || filter === "Open";
-  const entries: Entry[] = [
-    ...(showsDrafts
-      ? drafts.drafts
-          .filter((draft) => draft.conversation_id === null)
-          .map((draft): Entry => ({ kind: "draft", draft }))
-      : []),
-    ...list.items.map((summary): Entry => ({ kind: "posted", summary })),
-  ];
+  const entries = discussionEntries(
+    needsYou.items,
+    open.items,
+    showResolved ? resolved.items : null,
+    drafts.drafts,
+  );
+  const selectedEntryId =
+    selectedDraftId === null ? (selectedId ?? undefined) : draftEntryId(selectedDraftId);
+  const loading = needsYou.loading || open.loading;
+  const failures = [needsYou.failure, open.failure, showResolved ? resolved.failure : null].filter(
+    (failure): failure is string => failure !== null,
+  );
 
-  const selectPosted = (id: string) => {
-    const anchor = anchors.anchors.get(id);
-    const located = anchor !== undefined && attachmentOf(anchor).kind === "attached";
-    if (located) discussions.selectAtPassage(id);
-    else discussions.select(id);
+  const choose = (id: string) => {
+    const draftId = draftIdOf(id);
+    if (draftId === null) discussions.select(id);
+    else discussions.selectDraft(draftId);
+  };
+
+  // The view is never an empty "choose a discussion" state: with nothing selected, the first row is.
+  const first = firstEntryId(entries);
+  const unselected = selectedEntryId === undefined;
+  useEffect(() => {
+    if (!shown || !unselected || loading || first === null) return;
+    const draftId = draftIdOf(first);
+    if (draftId === null) discussions.select(first);
+    else discussions.selectDraft(draftId);
+  }, [shown, unselected, loading, first, discussions]);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const inList = event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
+    if (inList && event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      onOpen("keyboard");
+    }
+  };
+  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.target instanceof Element && event.target.closest('[role="option"]') !== null)
+      onOpen("pointer");
+  };
+
+  const hasMore = open.hasMore || (showResolved && resolved.hasMore);
+  const loadMore = () => {
+    if (open.hasMore) open.loadMore();
+    else resolved.loadMore();
   };
 
   return (
-    <div className="discussion-list">
+    <div className="discussion-list" onKeyDown={handleKeyDown} onClick={handleClick}>
       <div className="discussion-list-header">
-        <h2 className="discussion-list-title">Discussions</h2>
+        <button
+          type="button"
+          className="discussion-start-field"
+          disabled={specificationId === null}
+          onClick={discussions.newDiscussion}
+        >
+          <Icon name="newDiscussion" size={12} />
+          <span>Start a discussion about this specification…</span>
+        </button>
         <div className="discussion-list-actions">
+          {/* The pop-up is named by its own label; the visible caption is not a second name. */}
+          <div className="discussion-filter">
+            <span aria-hidden="true">Show</span>
+            <PopUpButton<ListShows>
+              label="Show"
+              size="small"
+              options={listShowsOptions}
+              value={showResolved ? "withResolved" : "open"}
+              onChange={(value) => {
+                discussions.setShowResolved(value === "withResolved");
+              }}
+            />
+          </div>
           <Button
             size="small"
+            variant="borderless"
             disabled={specificationId === null}
-            title="Start a discussion about the whole specification"
-            onClick={discussions.newDiscussion}
-          >
-            <Icon name="newDiscussion" size={12} />
-            New
-          </Button>
-          <Button
-            size="small"
-            disabled={specificationId === null}
-            title="Resolve all open discussions of the specification, global and inline"
+            title="Resolve all open discussions of the specification, specification-wide and block"
             onClick={() => {
               setResolvingAll(true);
             }}
           >
-            <Icon name="selected" size={12} />
-            Resolve all
+            Resolve all…
           </Button>
-        </div>
-        {/* The pop-up is named by its own label; the visible caption is not a second name. */}
-        <div className="discussion-filter">
-          <span aria-hidden="true">Show</span>
-          <PopUpButton<DiscussionFilter>
-            label="Show"
-            size="small"
-            options={statusFilters}
-            value={filter}
-            onChange={discussions.setFilter}
-          />
         </div>
       </div>
       {discussions.creationFailure !== null && (
@@ -116,11 +168,11 @@ export function DiscussionList() {
           <InlineNotice severity="warning">{drafts.failure}</InlineNotice>
         </div>
       )}
-      {list.failure !== null && (
-        <div className="discussion-list-notice">
-          <InlineNotice title="Couldn’t load discussions">{list.failure}</InlineNotice>
+      {failures.map((failure) => (
+        <div key={failure} className="discussion-list-notice">
+          <InlineNotice title="Couldn’t load discussions">{failure}</InlineNotice>
         </div>
-      )}
+      ))}
       {anchors.failure !== null && (
         <div className="discussion-list-notice">
           <InlineNotice severity="warning" title="Some passages could not be located">
@@ -128,39 +180,26 @@ export function DiscussionList() {
           </InlineNotice>
         </div>
       )}
-      <SelectableList<Entry>
+      <SelectableList<DiscussionEntry>
         label="Discussions"
         items={entries}
         getId={entryId}
-        selectedId={selectedDraftId === null ? (selectedId ?? undefined) : `${draftPrefix}${selectedDraftId}`}
-        onSelect={(id) => {
-          if (id.startsWith(draftPrefix)) discussions.selectDraft(id.slice(draftPrefix.length));
-          else selectPosted(id);
-        }}
+        selectedId={selectedEntryId}
+        onSelect={choose}
+        groupHeading={(_entry, index) => groupHeadingAt(entries, index)}
         emptyContent={
-          list.loading ? (
+          loading ? (
             <span className="discussion-list-empty" role="status">
               Loading…
             </span>
           ) : (
             <span className="discussion-list-empty">
               <Icon name="discussions" size={24} />
-              {emptyListText(filter)}
-              {(filter === "All" || filter === "Open") && (
-                <span className="discussion-list-empty-actions">
-                  <Button
-                    size="small"
-                    disabled={specificationId === null}
-                    onClick={discussions.newDiscussion}
-                  >
-                    New discussion
-                  </Button>
-                  <InfoButton
-                    title="About inline discussions"
-                    details="To discuss a passage, hover a paragraph in the document and choose +."
-                  />
-                </span>
-              )}
+              No discussions yet
+              <InfoButton
+                title="About block discussions"
+                details="To discuss a passage, hover a paragraph in the document and choose +."
+              />
             </span>
           )
         }
@@ -177,9 +216,14 @@ export function DiscussionList() {
           )
         }
       />
-      {list.hasMore && (
+      {hasMore && (
         <div className="discussion-list-footer">
-          <Button variant="borderless" size="small" disabled={list.loading} onClick={list.loadMore}>
+          <Button
+            variant="borderless"
+            size="small"
+            disabled={open.loading || (showResolved && resolved.loading)}
+            onClick={loadMore}
+          >
             More discussions
           </Button>
         </div>

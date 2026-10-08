@@ -2,7 +2,7 @@ import { type KeyboardEvent, useCallback, useLayoutEffect, useMemo, useRef, useS
 
 import { Icon, type MenuAction, type MenuItemAction, MenuPopup, nextIndexForKey } from "../components";
 import type { DocumentEntry } from "../generated/bindings";
-import { useAppCommand } from "./appCommands";
+import { commandShortcutLabel, useAppCommand } from "./appCommands";
 import {
   type FileStripModel,
   type StripFile,
@@ -18,12 +18,26 @@ import "./FileStrip.css";
 /** The space between neighbouring tabs; FileStrip.css sets the same. */
 const tabGap = 2;
 
+const discussionsShortcut = commandShortcutLabel("toggle_discussions");
+
+/** The trailing Discussions tab: the specification's other view (desktop/DESIGN.md, improvement 67). */
+export interface DiscussionsTab {
+  /** The Discussions view is shown; no file tab is selected then. */
+  selected: boolean;
+  /** The count of discussions that need the person, or `null` for no pill. */
+  count: string | null;
+  onShow: () => void;
+}
+
 interface FileStripProps {
   /** The specification's documents in the core's inventory order. */
   documents: readonly DocumentEntry[];
   /** The specification-relative path of the document the reader shows, if any. */
   shownPath: string | null;
+  /** Shows a file in Document. */
   onOpen: (path: string) => void;
+  /** The trailing Discussions tab, after the files and More. */
+  discussions: DiscussionsTab;
 }
 
 /** What the strip measured: the width of each tab and of More, and the room it has. */
@@ -128,8 +142,12 @@ function MenuTab({ label, detail, selected, tabStop, actions }: MenuTabProps) {
  * copy of every tab, so a label is never cut mid-word (`visibleTabCount`). Ctrl+Tab and
  * Ctrl+Shift+Tab (the `next_file` and `previous_file` commands, also in the host's View menu) move
  * to the next and previous file of the strip.
+ *
+ * After the files, outside the measured part so it never collapses into More, is the Discussions
+ * tab: it shows the specification's Discussions view, with a pill counting the discussions that need
+ * the person. While Discussions is shown it is the selected tab and no file is.
  */
-export function FileStrip({ documents, shownPath, onOpen }: FileStripProps) {
+export function FileStrip({ documents, shownPath, onOpen, discussions }: FileStripProps) {
   const model = useMemo<FileStripModel>(() => fileStripModel(documents), [documents]);
   const stripRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
@@ -196,10 +214,19 @@ export function FileStrip({ documents, shownPath, onOpen }: FileStripProps) {
   const moreSelected =
     model.others.some((file) => file.path === shownPath) || collapsed.some((tab) => tabHolds(tab, shownPath));
 
-  // The selected tab is the tab stop; with none selected, the first.
+  // The selected tab is the tab stop; with none selected, the first. While Discussions is shown,
+  // it is the only selected tab.
   const visible = model.tabs.slice(0, visibleCount);
-  const selectedIndex = visible.findIndex((tab) => tabHolds(tab, shownPath));
-  const stopIndex = selectedIndex >= 0 ? selectedIndex : moreSelected && showMore ? visible.length : 0;
+  const selectedPath = discussions.selected ? null : shownPath;
+  const selectedIndex = visible.findIndex((tab) => tabHolds(tab, selectedPath));
+  const moreHoldsSelected = moreSelected && !discussions.selected;
+  const stopIndex = discussions.selected
+    ? -1
+    : selectedIndex >= 0
+      ? selectedIndex
+      : moreHoldsSelected && showMore
+        ? visible.length
+        : 0;
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')];
@@ -211,60 +238,83 @@ export function FileStrip({ documents, shownPath, onOpen }: FileStripProps) {
     tabs[next]?.focus();
   };
 
-  if (model.tabs.length === 0 && !hasOthers) {
-    return null;
-  }
   return (
-    <div className="file-strip" ref={stripRef}>
-      <div className="file-strip-tabs" role="tablist" aria-label="Files" onKeyDown={onKeyDown}>
-        {visible.map((tab, index) =>
-          tab.kind === "file" ? (
-            <button
-              key={tab.file.path}
-              type="button"
-              role="tab"
-              className="file-strip-tab"
-              aria-selected={tab.file.path === shownPath}
-              tabIndex={index === stopIndex ? 0 : -1}
-              title={tab.file.detail}
-              onClick={() => {
-                onOpen(tab.file.path);
-              }}
-            >
-              <TabFace label={tab.file.label} menu={false} />
-            </button>
-          ) : (
+    <div className="file-strip-row" role="tablist" aria-label="Files and discussions" onKeyDown={onKeyDown}>
+      <div className="file-strip" ref={stripRef}>
+        <div className="file-strip-tabs">
+          {visible.map((tab, index) =>
+            tab.kind === "file" ? (
+              <button
+                key={tab.file.path}
+                type="button"
+                role="tab"
+                className="file-strip-tab"
+                aria-selected={tab.file.path === selectedPath}
+                tabIndex={index === stopIndex ? 0 : -1}
+                title={tab.file.detail}
+                onClick={() => {
+                  onOpen(tab.file.path);
+                }}
+              >
+                <TabFace label={tab.file.label} menu={false} />
+              </button>
+            ) : (
+              <MenuTab
+                key={`folder:${tab.folder}`}
+                label={tab.label}
+                detail={tab.detail}
+                selected={tabHolds(tab, selectedPath)}
+                tabStop={index === stopIndex}
+                actions={tab.files.map((file) => fileAction(file, shownPath, onOpen))}
+              />
+            ),
+          )}
+          {showMore && (
             <MenuTab
-              key={`folder:${tab.folder}`}
-              label={tab.label}
-              detail={tab.detail}
-              selected={tabHolds(tab, shownPath)}
-              tabStop={index === stopIndex}
-              actions={tab.files.map((file) => fileAction(file, shownPath, onOpen))}
+              label="More"
+              detail="More files"
+              selected={moreHoldsSelected}
+              tabStop={stopIndex === visible.length}
+              actions={moreActions}
             />
-          ),
-        )}
-        {showMore && (
-          <MenuTab
-            label="More"
-            detail="More files"
-            selected={moreSelected}
-            tabStop={stopIndex === visible.length}
-            actions={moreActions}
-          />
-        )}
-      </div>
-      {/* A hidden copy of every tab and More, only to measure; it takes no space and no focus. */}
-      <div className="file-strip-measure" ref={measureRef} aria-hidden="true">
-        {model.tabs.map((tab) => (
-          <span key={tab.kind === "file" ? tab.file.path : `folder:${tab.folder}`} className="file-strip-tab">
-            <TabFace label={tab.kind === "file" ? tab.file.label : tab.label} menu={tab.kind === "folder"} />
+          )}
+        </div>
+        {/* A hidden copy of every tab and More, only to measure; it takes no space and no focus. */}
+        <div className="file-strip-measure" ref={measureRef} aria-hidden="true">
+          {model.tabs.map((tab) => (
+            <span
+              key={tab.kind === "file" ? tab.file.path : `folder:${tab.folder}`}
+              className="file-strip-tab"
+            >
+              <TabFace
+                label={tab.kind === "file" ? tab.file.label : tab.label}
+                menu={tab.kind === "folder"}
+              />
+            </span>
+          ))}
+          <span className="file-strip-tab">
+            <TabFace label="More" menu />
           </span>
-        ))}
-        <span className="file-strip-tab">
-          <TabFace label="More" menu />
-        </span>
+        </div>
       </div>
+      <span className="file-strip-divider" aria-hidden="true" />
+      <button
+        type="button"
+        role="tab"
+        className="file-strip-tab file-strip-discussions"
+        aria-selected={discussions.selected}
+        tabIndex={discussions.selected ? 0 : -1}
+        title={`Discussions of this specification (${discussionsShortcut})`}
+        onClick={discussions.onShow}
+      >
+        <span className="file-strip-label">Discussions</span>
+        {discussions.count !== null && (
+          <span className="file-strip-count">
+            <span aria-hidden="true">{discussions.count}</span>
+            <span className="ps-visually-hidden">, {discussions.count} need you</span>
+          </span>
+        )}
+      </button>
     </div>
   );
 }
