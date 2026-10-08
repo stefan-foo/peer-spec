@@ -234,12 +234,12 @@ export function InlineDiscussionCard({
             key={subject.conversationId}
             conversationId={subject.conversationId}
             presentation="inline"
-            shown
+            shown={discussions.view === "document"}
             scope={root}
             onOpenDocument={onOpenDocument}
             inline={{
               onClose: close,
-              onShowInPane: () => {
+              onOpenInDiscussions: () => {
                 openDiscussion(subject.conversationId);
               },
               tabs: tabStrip,
@@ -250,7 +250,7 @@ export function InlineDiscussionCard({
           <InlineDraftThread
             key={subject.draft.id}
             draft={subject.draft}
-            chrome={{ onClose: close, onShowInPane: close, tabs: tabStrip, onReady: reveal }}
+            chrome={{ onClose: close, onOpenInDiscussions: close, tabs: tabStrip, onReady: reveal }}
           />
         )}
       </div>

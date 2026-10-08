@@ -20,7 +20,7 @@ const titleBarLayout = `(() => {
   const title = document.querySelector(".titlebar-content .toolbar-title");
   const strip = document.querySelector(".titlebar-content .file-strip");
   const stripRight = strip?.getBoundingClientRect().right ?? 0;
-  const tabs = [...document.querySelectorAll('.titlebar-content .file-strip [role="tablist"] [role="tab"]')];
+  const tabs = [...document.querySelectorAll('.titlebar-content .file-strip [role="tab"]')];
   return {
     title: title?.textContent ?? null,
     titleCut: title !== null && title.scrollWidth > title.clientWidth,

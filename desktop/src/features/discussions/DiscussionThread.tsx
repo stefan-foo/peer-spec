@@ -13,6 +13,8 @@ import {
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
+import { currentPlatform } from "../../theme/platform";
+
 import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
@@ -20,7 +22,7 @@ import { transcriptKey } from "../reader/readerState";
 import { ProposalSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
-import { attachmentOf, displayTitle } from "./discussionModel";
+import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadComposer } from "./ThreadComposer";
 import { transcriptMarkup } from "./transcriptMarkup";
@@ -30,6 +32,9 @@ import { useTranscript } from "./useTranscript";
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
 
+/** Show in document's shortcut in the Discussions view (`DiscussionsView` handles it). */
+const showInDocumentShortcut = currentPlatform === "macos" ? "⌥Return" : "Alt+Enter";
+
 /** How long "Copied" stays after copying the discussion. */
 const copiedStatusMilliseconds = 2000;
 
@@ -37,9 +42,9 @@ const copiedStatusMilliseconds = 2000;
 const inlineTranscriptMaximumHeight = 250;
 
 /**
- * Where a thread is shown; the presentations share this component, as the native editor does. The
- * pane and the detached window's page are the standard presentation (title, actions, source
- * evidence, transcript); the card is the compact one.
+ * Where a thread is shown; the presentations share this component, as the native editor does.
+ * `pane` is the thread column of the Discussions view; it and the detached window's page are the
+ * standard presentation (title, actions, source evidence, transcript); the card is the compact one.
  */
 export type ThreadPresentation = "pane" | "inline" | "page";
 
@@ -47,8 +52,8 @@ export type ThreadPresentation = "pane" | "inline" | "page";
 export interface InlineThreadChrome {
   /** Closes the card (the header's close button). */
   onClose: () => void;
-  /** Opens the discussion in the Discussions pane, where renaming, copying and its source are. */
-  onShowInPane: () => void;
+  /** Opens the discussion in the Discussions view, where renaming, copying and its source are. */
+  onOpenInDiscussions: () => void;
   /** The tab strip of the discussions on the same block, when there are several. */
   tabs: ReactNode;
   /** The thread is read and shown, so the card can be revealed at its measured height. */
@@ -64,11 +69,13 @@ export interface PageThreadChrome {
 }
 
 /**
- * One discussion’s thread (`conversations-review.md` §3, §4, §5, §9), in the Discussions pane, in
- * a detached window or in the inline card under its block. The pane shows the title with Rename, the actions (Show in
- * document, Edit comment, Copy, Resolve or Reopen, Delete), for an inline discussion its source
- * evidence and attachment with Reattach, a find bar, and the transcript. The card shows a compact
- * header (close, Resolve or Reopen, Delete), the block's tabs, a find bar and a transcript at most
+ * One discussion’s thread (`conversations-review.md` §3, §4, §5, §9), in the Discussions view, in
+ * a detached window or in the inline card under its block. The view shows the title with Rename,
+ * the actions (Edit comment, Copy, Open in window, Resolve or Reopen, Delete), for a block
+ * discussion the quoted passage with its location and Show in document (Alt+Enter, which switches
+ * to Document and opens the card at the block), its source evidence and attachment with Reattach,
+ * a find bar, and the transcript. The card shows a compact
+ * header (close, Resolve or Reopen, Delete, Open in Discussions, Open in window), the block's tabs, a find bar and a transcript at most
  * 250 px tall. All messages are one document in the shared content surface, so find, selection and
  * the reading position work across them; the reading position of each discussion is kept while
  * another is shown. A discussion is acknowledged as read once its newest message was seen
@@ -87,7 +94,7 @@ export function DiscussionThread({
   inline,
   page,
 }: {
-  /** The discussion to show; `null` shows the pane's empty state. */
+  /** The discussion to show; `null` shows an empty thread. */
   conversationId: string | null;
   presentation: ThreadPresentation;
   /** Whether the thread is on screen; only a shown thread can acknowledge its messages as read. */
@@ -273,7 +280,7 @@ export function DiscussionThread({
   if (selectedId === null) {
     return (
       <div className="discussion-thread discussion-thread-empty">
-        <p className="empty-state">Choose a discussion</p>
+        <p className="empty-state">No discussion selected</p>
       </div>
     );
   }
@@ -425,18 +432,6 @@ export function DiscussionThread({
             )}
           </div>
           <div className="discussion-actions">
-            {presentation === "pane" && attachment?.kind === "attached" && (
-              <Button
-                size="small"
-                title="Open this discussion at its passage in the document"
-                onClick={() => {
-                  discussions.showInDocument(selectedId);
-                }}
-              >
-                <Icon name="showInDocument" size={12} />
-                Show in document
-              </Button>
-            )}
             <span className="discussion-actions-spacer" />
             {editable !== undefined && (
               <Button
@@ -494,6 +489,15 @@ export function DiscussionThread({
             />
           </div>
         </header>
+      )}
+      {presentation === "pane" && anchor !== undefined && attachment !== undefined && (
+        <PassageHeader
+          anchor={anchor}
+          attachment={attachment}
+          onShowInDocument={() => {
+            discussions.showInDocument(selectedId);
+          }}
+        />
       )}
       {standard && anchor !== undefined && conversation !== null && specificationId !== null && (
         <SourceEvidence
@@ -618,6 +622,49 @@ export function DiscussionThread({
 }
 
 /**
+ * The passage a block discussion is about, at the top of its thread in the Discussions view: the
+ * quoted `selected_source` (three lines, then a fade), where the core locates it now, and Show in
+ * document (Alt+Enter), which switches to Document and opens the card at the block. A passage the
+ * core cannot locate offers no Show in document; the source evidence below says why.
+ */
+function PassageHeader({
+  anchor,
+  attachment,
+  onShowInDocument,
+}: {
+  anchor: DiscussionAnchor;
+  attachment: Attachment;
+  onShowInDocument: () => void;
+}) {
+  const location = rowLocation(anchor, attachment);
+  return (
+    <div className="discussion-passage">
+      <blockquote className="discussion-passage-quote" translate="no">
+        {anchor.original.selected_source}
+      </blockquote>
+      <div className="discussion-passage-footer">
+        {location !== null && (
+          <span className="discussion-passage-location" translate="no">
+            {location}
+          </span>
+        )}
+        <span className="discussion-actions-spacer" />
+        {attachment.kind === "attached" && (
+          <Button
+            size="small"
+            title={`Open this discussion at its passage in the document (${showInDocumentShortcut})`}
+            onClick={onShowInDocument}
+          >
+            <Icon name="showInDocument" size={12} />
+            Show in document
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
  * An inline discussion’s source: its exact selected passage and original revision, and where the
  * core finds the passage now. A passage the core cannot place is a visible warning with Reattach,
  * which asks the reader for a new block (the core appends it as evidence).
@@ -695,7 +742,7 @@ export function SourceEvidence({
 /**
  * The header of an inline card (`conversations-review.md` §4): close, the discussion’s title when
  * the card has no tabs, and the borderless Resolve or Reopen, Delete, Show in pane and Open in
- * window actions. The pane's rename, copy and source evidence stay in the pane, one action away.
+ * window actions. Rename, copy and the source evidence are in the Discussions view, one action away.
  */
 function InlineThreadHeader({
   chrome,
@@ -744,9 +791,9 @@ function InlineThreadHeader({
       <IconButton
         variant="borderless"
         size="small"
-        label="Show in Discussions pane"
+        label="Open in Discussions"
         icon={<Icon name="discussions" size={12} />}
-        onClick={chrome.onShowInPane}
+        onClick={chrome.onOpenInDiscussions}
       />
       <IconButton
         variant="borderless"
