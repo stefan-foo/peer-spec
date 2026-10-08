@@ -173,6 +173,7 @@ pub fn run() {
             commands::composer::refine_prompt,
             commands::composer::agent_configuration,
             commands::composer::discover_agent,
+            commands::composer::latest_agent_setup,
             commands::composer::discover_skills,
             commands::composer::validate_skill_mentions,
             commands::composer::rank_skills,
@@ -254,7 +255,11 @@ pub fn run() {
                     .stop(window.label());
             }
         })
-        .setup(|app| Ok(app_windows::create_main(app)?))
+        .setup(|app| {
+            // D12: the launch, not a view, starts model discovery once the runtime runs.
+            app.state::<state::LaunchedWorkbench>().discover_provider();
+            Ok(app_windows::create_main(app)?)
+        })
         .build(context)
         .expect("the Tauri application starts")
         .run(|app, event| match event {
