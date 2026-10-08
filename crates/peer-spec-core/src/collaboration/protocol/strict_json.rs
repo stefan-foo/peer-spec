@@ -187,7 +187,7 @@ impl<'de> Visitor<'de> for Key {
 /// `skip_serializing_if = "Option::is_none"`.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): absent optional fields are omitted,
 // never `null`.
-pub(super) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
     T: Deserialize<'de>,

@@ -25,6 +25,7 @@ mod app_windows;
 mod bindings;
 mod commands;
 mod content;
+mod exit_deadline;
 mod instance;
 mod launch;
 mod log;
@@ -86,6 +87,7 @@ pub fn run() {
     }
     builder
         .manage(launched)
+        .manage(exit_deadline::ExitDeadline::default())
         .manage(commands::changes::ChangeFeeds::default())
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
@@ -269,7 +271,21 @@ pub fn run() {
         .build(context)
         .expect("the Tauri application starts")
         .run(|app, event| match event {
-            tauri::RunEvent::ExitRequested { .. } => window_state::on_exit_requested(app),
+            tauri::RunEvent::ExitRequested { .. } => {
+                window_state::on_exit_requested(app);
+                // Only once nothing is held: an exit that skipped the core's close (Quit anyway,
+                // a window closed before the quit flow mounted) leaves the workbench's own drop
+                // its full bound to stop workers.
+                if !app
+                    .state::<state::LaunchedWorkbench>()
+                    .holds_data_directory()
+                {
+                    app.state::<exit_deadline::ExitDeadline>().arm();
+                }
+            }
+            tauri::RunEvent::Exit => app
+                .state::<exit_deadline::ExitDeadline>()
+                .event_loop_ended(),
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen {
                 has_visible_windows,
