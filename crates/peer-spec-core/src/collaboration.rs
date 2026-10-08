@@ -1,7 +1,7 @@
 //! LAN collaboration (SPEC-009): sessions shared between Peer Spec installations on one network.
 //!
-//! What exists is the P0 foundation, with nothing in the crate calling it yet and no listener,
-//! storage or session runtime:
+//! What exists is the P0 foundation, with nothing in the crate calling it yet and no storage,
+//! interface binding or content runtime:
 //! - [`protocol`]: the version-1 control-protocol codec (SPEC-009 D5);
 //! - [`discovery`]: DNS-SD advertisement and browsing of `_peerspec._tcp` (protocol §2.3, D7);
 //! - [`identity`]: the installation's device key, self-signed certificate and key pins, kept in
@@ -11,13 +11,21 @@
 //!   exchange over TLS (protocol §3);
 //! - [`pairing`]: the Secured comparison code with its nonce commitment (protocol §2.5);
 //! - [`invitation`]: invitation links and the host's single-use secrets (protocol §2.6);
-//! - [`trust`]: known people, known hosts and the admission route (protocol §2.7, D9).
+//! - [`trust`]: known people, known hosts and the admission route (protocol §2.7, D9);
+//! - [`enrollment`]: the pairing messages of the enrollment listener (protocol §2.4);
+//! - [`group`]: connection-group attach messages and tokens (protocol §3);
+//! - [`host`]: a hosted session's listeners, admission, groups, revocation and Stop sharing;
+//! - [`guest`]: joining a session by invitation or discovery up to an open connection group.
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
 //! on `mdns-sd`; the other modules on `protocol`, `platform` (credential store), `rustls`, `ring`
-//! and `rcgen`. The future session runtime, storage and interface bindings will depend on this
-//! module, never the reverse.
+//! and `rcgen`; `host` and `guest` on the modules above except `discovery`. The future session
+//! runtime, storage and interface bindings will depend on this module, never the reverse.
 pub mod discovery;
+pub mod enrollment;
+pub mod group;
+pub mod guest;
+pub mod host;
 pub mod identity;
 pub mod invitation;
 pub mod lifecycle;

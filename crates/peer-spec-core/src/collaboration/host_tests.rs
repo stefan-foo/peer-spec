@@ -1,0 +1,714 @@
+//! Host and guest over real `127.0.0.1` sockets with std threads: Secured and Open joins, known
+//! people, refusals, the pending bound, invitations, the data listener's key gate, connection
+//! groups, revocation, Stop sharing and deadlines against silent or slow peers.
+use super::*;
+use crate::collaboration::guest::{
+    self, GuestConnection, JoinError, JoinRequest, JoinTarget, JoinTimings, JoinedSession,
+};
+use crate::collaboration::invitation::INVITATION_LIFETIME;
+use crate::collaboration::protocol::hello::PROTOCOL_MINOR;
+use crate::collaboration::tls::HostKeyExpectation;
+use crate::collaboration::trust::KnownHosts;
+use std::io::{Read, Write};
+
+/// Upper bound for anything the tests wait for; real waits are milliseconds.
+const WAIT: Duration = Duration::from_secs(10);
+
+fn new_uuid() -> WireUuid {
+    WireUuid(uuid::Uuid::new_v4())
+}
+
+fn name(text: &str) -> DisplayName {
+    DisplayName::new(text).unwrap()
+}
+
+struct Host {
+    session: HostSession,
+    pin: KeyPin,
+    known_people: Arc<Mutex<KnownPeople>>,
+}
+
+fn start_host(
+    identity: &DeviceIdentity,
+    known_people: Arc<Mutex<KnownPeople>>,
+    mode: JoinMode,
+    timings: HostTimings,
+) -> Host {
+    let config = HostConfig {
+        session: new_uuid(),
+        epoch: new_uuid(),
+        mode,
+        host_name: name("Alice"),
+        interfaces: vec![IpAddr::from([127, 0, 0, 1])],
+        enrollment_port: 0,
+        data_port: 0,
+        timings,
+    };
+    Host {
+        session: HostSession::start(identity, Arc::clone(&known_people), config).unwrap(),
+        pin: identity.pin(),
+        known_people,
+    }
+}
+
+fn host(mode: JoinMode) -> Host {
+    host_with(mode, HostTimings::default())
+}
+
+fn host_with(mode: JoinMode, timings: HostTimings) -> Host {
+    start_host(
+        &DeviceIdentity::ephemeral(),
+        Arc::new(Mutex::new(KnownPeople::new())),
+        mode,
+        timings,
+    )
+}
+
+struct Guest {
+    identity: Arc<DeviceIdentity>,
+    known_hosts: Arc<Mutex<KnownHosts>>,
+}
+
+impl Guest {
+    fn new() -> Self {
+        Self {
+            identity: Arc::new(DeviceIdentity::ephemeral()),
+            known_hosts: Arc::new(Mutex::new(KnownHosts::new())),
+        }
+    }
+
+    fn pin(&self) -> KeyPin {
+        self.identity.pin()
+    }
+
+    /// Joins on a new thread; the result carries every comparison code the guest showed.
+    fn join(&self, label: &str, target: JoinTarget) -> JoinHandle<JoinOutcome> {
+        let identity = Arc::clone(&self.identity);
+        let known_hosts = Arc::clone(&self.known_hosts);
+        let label = name(label);
+        thread::spawn(move || {
+            let mut codes = Vec::new();
+            let result = guest::join(
+                JoinRequest {
+                    identity: &identity,
+                    name: &label,
+                    target: &target,
+                    timings: JoinTimings::default(),
+                },
+                &known_hosts,
+                &mut |code| codes.push(code),
+                &AtomicBool::new(false),
+            );
+            (result, codes)
+        })
+    }
+
+    /// Joins by discovery and has the host admit the request with `role`.
+    fn admitted(&self, host: &HostSession, label: &str, role: MemberRole) -> JoinedSession {
+        let joining = self.join(label, discovered(host, None));
+        let request = wait_until(|| {
+            host.pending()
+                .into_iter()
+                .find(|pending| pending.pin == self.pin())
+        });
+        host.admit(request.id, role).unwrap();
+        joining.join().unwrap().0.unwrap()
+    }
+}
+
+type JoinOutcome = (Result<JoinedSession, JoinError>, Vec<ComparisonCode>);
+
+fn discovered(host: &HostSession, mode_hint: Option<JoinMode>) -> JoinTarget {
+    JoinTarget::Discovered {
+        session: host.session(),
+        endpoints: host.enrollment_addresses().to_vec(),
+        mode_hint,
+    }
+}
+
+fn wait_until<T>(mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "condition not reached");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn wait_event(host: &HostSession, wanted: impl Fn(&HostEvent) -> bool) -> HostEvent {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let event = host.wait_event(remaining).expect("event not reached");
+        if wanted(&event) {
+            return event;
+        }
+    }
+}
+
+/// Asserts that the host closes `connection` within `bound`.
+fn assert_closed(connection: &mut GuestConnection, bound: Duration) {
+    let deadline = Instant::now() + bound;
+    loop {
+        match connection.receive(deadline) {
+            // An error frame may precede the close.
+            Ok(_) => {}
+            Err(TransportError::TimedOut) => panic!("the connection is still open"),
+            Err(_) => return,
+        }
+    }
+}
+
+/// Asserts that the host closes a raw socket within `bound`.
+fn assert_peer_closes(socket: &mut TcpStream, bound: Duration) {
+    socket.set_read_timeout(Some(bound)).unwrap();
+    let mut buffer = [0; 256];
+    loop {
+        match socket.read(&mut buffer) {
+            Ok(0) => return,
+            Ok(_) => {}
+            Err(error) => {
+                assert!(
+                    !matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ),
+                    "the socket is still open"
+                );
+                return;
+            }
+        }
+    }
+}
+
+fn join_error(outcome: JoinHandle<JoinOutcome>) -> JoinError {
+    outcome.join().unwrap().0.unwrap_err()
+}
+
+#[test]
+fn a_secured_join_shows_equal_codes_and_opens_a_group_of_three() {
+    let host = host(JoinMode::Secured);
+    let guest = Guest::new();
+    let invitation = host.session.invite(wall_clock_ms()).unwrap();
+    let joining = guest.join("Bob", JoinTarget::Invitation(invitation));
+
+    let request = wait_until(|| {
+        host.session
+            .pending()
+            .into_iter()
+            .find(|pending| pending.guest_code_shown)
+    });
+    assert_eq!(
+        (
+            request.label.as_str(),
+            request.pin,
+            request.arrival,
+            request.needs_code
+        ),
+        ("Bob", guest.pin(), Arrival::Invitation, true)
+    );
+    // The guest shows its code, but the host app has not: Admit stays unavailable.
+    assert_eq!(
+        host.session.admit(request.id, MemberRole::Contributor),
+        Err(AdmitError::CodeNotShown)
+    );
+    let code = host.session.show_code(request.id).unwrap();
+    let admission = host
+        .session
+        .admit(request.id, MemberRole::Contributor)
+        .unwrap();
+
+    let (joined, codes) = joining.join().unwrap();
+    let mut joined = joined.unwrap();
+    assert_eq!(codes, vec![code]);
+    assert_eq!(joined.admission, admission);
+    assert_eq!(joined.admission.role, MemberRole::Contributor);
+    assert_eq!(
+        (joined.host, joined.host_name.as_deref()),
+        (host.pin, Some("Alice"))
+    );
+    for connection in [
+        &joined.group.control,
+        &joined.group.objects,
+        &joined.group.presence,
+    ] {
+        assert_eq!(connection.peer(), host.pin);
+        assert_eq!(connection.negotiated().minor, PROTOCOL_MINOR);
+    }
+    let member = wait_until(|| {
+        host.session
+            .members()
+            .into_iter()
+            .find(|member| member.connected)
+    });
+    assert_eq!(
+        (member.member, member.pin, member.role),
+        (admission.member, guest.pin(), MemberRole::Contributor)
+    );
+    wait_event(
+        &host.session,
+        |event| matches!(event, HostEvent::Admitted { member, .. } if *member == admission.member),
+    );
+    assert_eq!(
+        host.session.membership(&guest.pin()).map(|m| m.role),
+        Ok(MemberRole::Contributor)
+    );
+    assert_eq!(
+        host.known_people
+            .lock()
+            .unwrap()
+            .get(&guest.pin())
+            .map(|person| person.last_role),
+        Some(MemberRole::Contributor)
+    );
+    assert_eq!(
+        guest
+            .known_hosts
+            .lock()
+            .unwrap()
+            .expectation(host.session.session(), None),
+        Ok(HostKeyExpectation::Pinned(host.pin))
+    );
+
+    // Queued control content reaches the guest over its control path.
+    host.session
+        .queue_control(admission.member, &Heartbeat {})
+        .unwrap();
+    let frame = joined.group.control.receive(Instant::now() + WAIT).unwrap();
+    assert_eq!(frame.kind, FrameKind::Heartbeat);
+}
+
+#[test]
+fn an_open_join_needs_only_admit_and_a_weaker_mode_is_refused() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    // The listing claimed Secured; the authoritative offer says Open.
+    assert!(matches!(
+        join_error(guest.join("Bob", discovered(&host.session, Some(JoinMode::Secured)))),
+        JoinError::ModeDowngraded {
+            expected: JoinMode::Secured,
+            offered: JoinMode::Open
+        }
+    ));
+
+    let joining = guest.join("Bob", discovered(&host.session, Some(JoinMode::Open)));
+    let request = wait_until(|| host.session.pending().pop());
+    assert_eq!(
+        (request.arrival, request.needs_code),
+        (Arrival::Discovery, false)
+    );
+    assert_eq!(host.session.show_code(request.id), Err(AdmitError::NoCode));
+    host.session.admit(request.id, MemberRole::Viewer).unwrap();
+    let (joined, codes) = joining.join().unwrap();
+    assert_eq!(joined.unwrap().admission.role, MemberRole::Viewer);
+    assert!(codes.is_empty());
+}
+
+#[test]
+fn a_known_person_joins_directly_with_the_last_role() {
+    let identity = DeviceIdentity::ephemeral();
+    let known_people = Arc::new(Mutex::new(KnownPeople::new()));
+    let guest = Guest::new();
+    let first = start_host(
+        &identity,
+        Arc::clone(&known_people),
+        JoinMode::Open,
+        HostTimings::default(),
+    );
+    guest.admitted(&first.session, "Bob", MemberRole::Contributor);
+    first.session.stop().unwrap();
+
+    // A later Secured session of the same host: no code, no Admit.
+    let second = start_host(
+        &identity,
+        known_people,
+        JoinMode::Secured,
+        HostTimings::default(),
+    );
+    let (joined, codes) = guest
+        .join(
+            "Bobby",
+            discovered(&second.session, Some(JoinMode::Secured)),
+        )
+        .join()
+        .unwrap();
+    let joined = joined.unwrap();
+    assert!(codes.is_empty());
+    assert_eq!(joined.admission.role, MemberRole::Contributor);
+    let joined_event = wait_event(&second.session, |event| {
+        matches!(event, HostEvent::Joined { .. })
+    });
+    assert_eq!(
+        joined_event,
+        HostEvent::Joined {
+            member: joined.admission.member,
+            label: "Bob".into(),
+            pin: guest.pin(),
+            role: MemberRole::Contributor,
+        }
+    );
+    assert!(second.session.pending().is_empty());
+}
+
+#[test]
+fn a_known_name_on_another_key_is_refused_with_a_warning() {
+    let host = host(JoinMode::Open);
+    let known_pin = KeyPin::from([9; 32]);
+    host.known_people
+        .lock()
+        .unwrap()
+        .remember(known_pin, "Bob", MemberRole::Viewer, 1)
+        .unwrap();
+    let guest = Guest::new();
+    assert!(matches!(
+        join_error(guest.join("BOB", discovered(&host.session, None))),
+        JoinError::Denied(DenyReason::NameConflict)
+    ));
+    assert_eq!(
+        wait_event(&host.session, |event| matches!(
+            event,
+            HostEvent::NameConflictRefused { .. }
+        )),
+        HostEvent::NameConflictRefused {
+            presented_label: "BOB".into(),
+            presented_pin: guest.pin(),
+            known_label: "Bob".into(),
+            known_pin,
+        }
+    );
+    assert!(host.session.pending().is_empty());
+    assert!(host.session.members().is_empty());
+}
+
+#[test]
+fn a_sixth_pending_request_is_refused() {
+    let host = host(JoinMode::Open);
+    let guests: Vec<_> = (0..MAX_PENDING_REQUESTS).map(|_| Guest::new()).collect();
+    let joins: Vec<_> = guests
+        .iter()
+        .enumerate()
+        .map(|(index, guest)| {
+            guest.join(&format!("Guest {index}"), discovered(&host.session, None))
+        })
+        .collect();
+    let pending = wait_until(|| {
+        let pending = host.session.pending();
+        (pending.len() == MAX_PENDING_REQUESTS).then_some(pending)
+    });
+
+    assert!(matches!(
+        join_error(Guest::new().join("Sixth", discovered(&host.session, None))),
+        JoinError::Denied(DenyReason::PendingLimit)
+    ));
+    for request in pending {
+        host.session.decline(request.id).unwrap();
+    }
+    for joining in joins {
+        assert!(matches!(join_error(joining), JoinError::Declined));
+    }
+    assert!(host.session.members().is_empty());
+}
+
+#[test]
+fn expired_and_consumed_invitations_are_refused() {
+    let host = host(JoinMode::Open);
+    let issued_long_ago = wall_clock_ms() - INVITATION_LIFETIME.as_millis() as u64 - 1000;
+    let expired = host.session.invite(issued_long_ago).unwrap();
+    assert!(matches!(
+        join_error(Guest::new().join("Bob", JoinTarget::Invitation(expired))),
+        JoinError::Denied(DenyReason::InvitationExpired)
+    ));
+
+    let invitation = host.session.invite(wall_clock_ms()).unwrap();
+    let first = Guest::new();
+    let joining = first.join("Bob", JoinTarget::Invitation(invitation.clone()));
+    let request = wait_until(|| host.session.pending().pop());
+    assert_eq!(request.arrival, Arrival::Invitation);
+    host.session.admit(request.id, MemberRole::Viewer).unwrap();
+    joining.join().unwrap().0.unwrap();
+
+    assert!(matches!(
+        join_error(Guest::new().join("Carol", JoinTarget::Invitation(invitation))),
+        JoinError::Denied(DenyReason::InvitationConsumed)
+    ));
+}
+
+#[test]
+fn an_unknown_device_cannot_reach_the_data_listener() {
+    let host = host(JoinMode::Open);
+    let stranger = DeviceIdentity::ephemeral();
+    let admission = Admission {
+        member: new_uuid(),
+        role: MemberRole::Contributor,
+        session: host.session.session(),
+        epoch: host.session.epoch(),
+        membership_version: Sequence(1),
+        data_port: host.session.data_addresses()[0].port(),
+    };
+    let refused = guest::attach(
+        &stranger,
+        host.pin,
+        host.session.data_addresses()[0],
+        &admission,
+        GroupPath::Control,
+        None,
+        JoinTimings::default(),
+    )
+    .unwrap_err();
+    assert!(matches!(refused, JoinError::Transport(_)), "{refused:?}");
+    wait_until(|| (host.session.open_connections() == 0).then_some(()));
+}
+
+#[test]
+fn group_tokens_expire_bind_to_the_key_and_a_new_group_fences_the_old() {
+    let window = Duration::from_millis(1500);
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            attach_window: window,
+            ..HostTimings::default()
+        },
+    );
+    let alice = Guest::new();
+    let bob = Guest::new();
+    let mut first = alice.admitted(&host.session, "Alice", MemberRole::Viewer);
+    let bob_joined = bob.admitted(&host.session, "Bob", MemberRole::Viewer);
+    let timings = JoinTimings::default();
+
+    // A new control attach makes a new group and closes the old group's sockets.
+    let issued = Instant::now();
+    let (_control, token) = guest::attach(
+        &alice.identity,
+        host.pin,
+        first.data_address,
+        &first.admission,
+        GroupPath::Control,
+        None,
+        timings,
+    )
+    .unwrap();
+    for connection in [
+        &mut first.group.control,
+        &mut first.group.objects,
+        &mut first.group.presence,
+    ] {
+        assert_closed(connection, Duration::from_secs(2));
+    }
+
+    // Bob, a member with his own key, cannot use Alice's token.
+    let foreign = guest::attach(
+        &bob.identity,
+        host.pin,
+        bob_joined.data_address,
+        &bob_joined.admission,
+        GroupPath::Objects,
+        token.clone(),
+        timings,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(foreign, JoinError::Refused(ErrorCategory::NotAdmitted)),
+        "{foreign:?}"
+    );
+    assert!(issued.elapsed() < window, "the test machine is too slow");
+
+    // After the attach window the token admits nothing.
+    thread::sleep(window.saturating_sub(issued.elapsed()) + Duration::from_millis(100));
+    let late = guest::attach(
+        &alice.identity,
+        host.pin,
+        first.data_address,
+        &first.admission,
+        GroupPath::Objects,
+        token,
+        timings,
+    )
+    .unwrap_err();
+    assert!(
+        matches!(late, JoinError::Refused(ErrorCategory::NotAdmitted)),
+        "{late:?}"
+    );
+}
+
+#[test]
+fn revocation_closes_every_path_promptly_and_rejoining_needs_admit() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Contributor);
+    let member = joined.admission.member;
+    wait_until(|| {
+        host.session
+            .members()
+            .into_iter()
+            .find(|summary| summary.connected)
+    });
+
+    let revoked_at = Instant::now();
+    assert!(host.session.revoke(member, false));
+    for connection in [
+        &mut joined.group.control,
+        &mut joined.group.objects,
+        &mut joined.group.presence,
+    ] {
+        assert_closed(connection, Duration::from_secs(1));
+    }
+    assert!(revoked_at.elapsed() < Duration::from_secs(1));
+    assert_eq!(
+        host.session.membership(&guest.pin()),
+        Err(MembershipRefusal::Revoked)
+    );
+    assert_eq!(
+        host.session.queue_control(member, &Heartbeat {}),
+        Err(QueueError::NotMember)
+    );
+    assert!(matches!(
+        guest::attach(
+            &guest.identity,
+            host.pin,
+            joined.data_address,
+            &joined.admission,
+            GroupPath::Control,
+            None,
+            JoinTimings::default(),
+        ),
+        Err(JoinError::Transport(_))
+    ));
+
+    // Still a known person, but revoked in this session: a fresh Admit is required.
+    assert!(
+        host.known_people
+            .lock()
+            .unwrap()
+            .get(&guest.pin())
+            .is_some()
+    );
+    let rejoining = guest.join("Bob", discovered(&host.session, None));
+    let request = wait_until(|| host.session.pending().pop());
+    let readmitted = host.session.admit(request.id, MemberRole::Viewer).unwrap();
+    rejoining.join().unwrap().0.unwrap();
+
+    assert!(host.session.revoke(readmitted.member, true));
+    assert!(
+        host.known_people
+            .lock()
+            .unwrap()
+            .get(&guest.pin())
+            .is_none()
+    );
+}
+
+#[test]
+fn stop_closes_every_connection_and_joins_every_thread_promptly() {
+    let host = host(JoinMode::Secured);
+    let member = Guest::new();
+    let invitation = host.session.invite(wall_clock_ms()).unwrap();
+    let joining = member.join("Bob", JoinTarget::Invitation(invitation.clone()));
+    let request = wait_until(|| {
+        host.session
+            .pending()
+            .into_iter()
+            .find(|pending| pending.guest_code_shown)
+    });
+    host.session.show_code(request.id).unwrap();
+    host.session.admit(request.id, MemberRole::Viewer).unwrap();
+    let mut joined = joining.join().unwrap().0.unwrap();
+    let waiting = Guest::new().join("Carol", discovered(&host.session, None));
+    wait_until(|| host.session.pending().pop());
+    let enrollment = host.session.enrollment_addresses()[0];
+    let mut silent = TcpStream::connect(enrollment).unwrap();
+    wait_until(|| (host.session.open_connections() == 5).then_some(()));
+
+    let stopping = Instant::now();
+    host.session.stop().unwrap();
+    assert!(stopping.elapsed() < Duration::from_secs(2));
+
+    for connection in [
+        &mut joined.group.control,
+        &mut joined.group.objects,
+        &mut joined.group.presence,
+    ] {
+        assert_closed(connection, Duration::from_secs(1));
+    }
+    let refused = join_error(waiting);
+    assert!(matches!(refused, JoinError::Transport(_)), "{refused:?}");
+    assert_peer_closes(&mut silent, Duration::from_secs(1));
+    assert!(TcpStream::connect_timeout(&enrollment, Duration::from_millis(500)).is_err());
+    // The invitation's listener is gone with the session.
+    assert!(matches!(
+        join_error(Guest::new().join("Dave", JoinTarget::Invitation(invitation))),
+        JoinError::Unreachable(_)
+    ));
+}
+
+#[test]
+fn a_silent_or_slow_peer_releases_its_slot_at_the_deadline() {
+    let preface = Duration::from_millis(400);
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            preface,
+            ..HostTimings::default()
+        },
+    );
+    let enrollment = host.session.enrollment_addresses()[0];
+    let opened = Instant::now();
+    let mut silent = TcpStream::connect(enrollment).unwrap();
+    let mut slow = TcpStream::connect(enrollment).unwrap();
+    let trickle = thread::spawn(move || {
+        // A TLS record header, then one byte every 50 ms: never a complete ClientHello.
+        let mut bytes = vec![0x16, 0x03, 0x01, 0x02, 0x00];
+        bytes.extend(std::iter::repeat_n(0, 40));
+        for byte in bytes {
+            if slow.write_all(&[byte]).is_err() {
+                return;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    });
+    wait_until(|| (host.session.open_connections() == 2).then_some(()));
+    wait_until(|| (host.session.open_connections() == 0).then_some(()));
+    let released = opened.elapsed();
+    assert!(released >= preface && released < preface + Duration::from_secs(2));
+    assert_peer_closes(&mut silent, Duration::from_secs(1));
+    trickle.join().unwrap();
+}
+
+#[test]
+fn enrollment_connections_beyond_the_bound_are_closed_at_once() {
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            preface: Duration::from_secs(3),
+            ..HostTimings::default()
+        },
+    );
+    let enrollment = host.session.enrollment_addresses()[0];
+    let held: Vec<_> = (0..MAX_ENROLLMENT_CONNECTIONS)
+        .map(|_| TcpStream::connect(enrollment).unwrap())
+        .collect();
+    wait_until(|| (host.session.open_connections() == MAX_ENROLLMENT_CONNECTIONS).then_some(()));
+    let mut extra = TcpStream::connect(enrollment).unwrap();
+    assert_peer_closes(&mut extra, Duration::from_secs(1));
+    assert_eq!(host.session.open_connections(), MAX_ENROLLMENT_CONNECTIONS);
+    drop(held);
+}
+
+#[test]
+fn a_member_joining_again_keeps_its_membership_and_gets_a_new_group() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut first = guest.admitted(&host.session, "Bob", MemberRole::Contributor);
+    let (again, codes) = guest
+        .join("Bob", discovered(&host.session, None))
+        .join()
+        .unwrap();
+    let again = again.unwrap();
+    assert!(codes.is_empty());
+    assert_eq!(again.admission.member, first.admission.member);
+    assert_eq!(again.admission.role, MemberRole::Contributor);
+    assert_eq!(again.host_name, None);
+    assert_eq!(host.session.members().len(), 1);
+    assert_closed(&mut first.group.control, Duration::from_secs(2));
+}
