@@ -3,15 +3,15 @@
 use crate::platform::FilesystemKind;
 use crate::platform::windows::metadata::query;
 use crate::platform::windows::nt::wide_path;
+use crate::platform::windows::placeholders::RECALL;
 use std::fs::OpenOptions;
 use std::io;
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use windows_sys::Win32::Storage::FileSystem::{
-    FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
-    FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO, FILE_ATTRIBUTE_UNPINNED,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, GetDriveTypeW,
-    GetVolumePathNameW,
+    FILE_ATTRIBUTE_PINNED, FILE_ATTRIBUTE_REPARSE_POINT, FILE_ATTRIBUTE_TAG_INFO,
+    FILE_ATTRIBUTE_UNPINNED, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_READ_ATTRIBUTES, GetDriveTypeW, GetVolumePathNameW,
 };
 use windows_sys::Win32::System::SystemServices::{IO_REPARSE_TAG_CLOUD, IO_REPARSE_TAG_CLOUD_MASK};
 use windows_sys::Win32::System::WindowsProgramming::DRIVE_REMOTE;
@@ -68,13 +68,7 @@ fn carries_cloud_attributes(path: &Path) -> io::Result<bool> {
 fn is_cloud_entry(attributes: u32, tag: u32) -> bool {
     let cloud_tag = attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
         && tag & !IO_REPARSE_TAG_CLOUD_MASK == IO_REPARSE_TAG_CLOUD;
-    cloud_tag
-        || attributes
-            & (FILE_ATTRIBUTE_PINNED
-                | FILE_ATTRIBUTE_UNPINNED
-                | FILE_ATTRIBUTE_RECALL_ON_OPEN
-                | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS)
-            != 0
+    cloud_tag || attributes & (RECALL | FILE_ATTRIBUTE_PINNED | FILE_ATTRIBUTE_UNPINNED) != 0
 }
 
 /// Whether the filesystem holding `path` is local to this computer. UNC paths (`\\server\share`,
@@ -116,6 +110,9 @@ fn is_unc(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    };
 
     #[test]
     fn unc_paths_are_network_and_drive_paths_are_local() {
