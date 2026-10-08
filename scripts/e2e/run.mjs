@@ -34,7 +34,7 @@ async function runScenario(scenario) {
     failures.push(error.stack ?? String(error));
   }
   if (app !== null) {
-    const errors = app.window.consoleErrors;
+    const errors = app.consoleErrors;
     for (const error of errors.filter((candidate) => knownConsoleError(candidate) !== undefined)) {
       console.log(`    known console error (${knownConsoleError(error).reason}): ${error.slice(0, 160)}…`);
     }
