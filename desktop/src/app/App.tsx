@@ -7,6 +7,7 @@ import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
 import { DiscussionsPanel, discussionsPaneMinimum } from "../features/discussions/DiscussionsPanel";
+import { CommandPalette } from "../features/palette/CommandPalette";
 import { HomeProvider } from "../features/home/HomeState";
 import { HomeView } from "../features/home/HomeView";
 import { type CatalogSelection, activeSpecificationId } from "../features/projects/treeModel";
@@ -240,6 +241,11 @@ function Workbench({
         ]}
       />
       <QuitFlowDialogs />
+      <CommandPalette
+        onOpenSpecification={(id) => {
+          onSelectionChange({ kind: "specification", id });
+        }}
+      />
       {settingsOpen && (
         <SettingsDialog
           appearance={appearance}

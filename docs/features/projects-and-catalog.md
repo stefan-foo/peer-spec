@@ -12,6 +12,18 @@ the Projects menu and Ctrl+N (Cmd+N on macOS), as well as the native File menu o
 Focused checks from `desktop/`: `npx vitest run src/app/entityCache.test.ts
 src/app/Breadcrumb.test.ts src/app/appCommands.test.ts`.
 
+## Command palette (desktop)
+
+Ctrl+K (Cmd+K on macOS) opens a compact palette with one field. Type to find, ranked best first, a
+command (its shortcut shown at the right), a specification (with its project) or a discussion of the
+shown specification; every typed word must match, and letters typed in order also match. Up and Down
+move through the results, Return runs or opens the highlighted one, Escape closes, and focus goes
+back to where it was. A command runs only when the control that handles it is on screen, so
+unavailable ones are not listed; Quit is never listed. The palette reads the catalog and discussion
+list the app already keeps and starts no scan or agent. It is keyboard-only for now: the native
+menu does not list it yet, and the Swift app has no palette. Focused checks from `desktop/`:
+`npx vitest run src/features/palette src/app/appCommands.test.ts`.
+
 ## Specification discovery and catalog search
 
 V1's sidebar automatically discovers specs under **`.specs` and `specs`** in each added project. Directories are configurable per project. In Specification locations, press **Tab** to complete project-relative folders, including `.specs`, and continue into nested folders. For ambiguous matches, Tab completes the shared prefix; another Tab opens native choices with arrow-key/Return selection and Escape dismissal. Shift-Tab moves focus backward; Save applies the locations. Native search covers **all projects and specifications** without a scope selector, retains parent context and never changes the open document or draft merely because a row is filtered out.
