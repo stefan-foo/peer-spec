@@ -55,7 +55,6 @@ fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts 
         worker_override: None,
         waiting_job_id: None,
         has_active_personal_run: false,
-        agent_mode_available: true,
         provider: discovered(),
     }
 }

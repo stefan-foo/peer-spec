@@ -15,10 +15,9 @@
 //!
 //! **Project discussions** (SPEC-014 T5). A project discussion has no specification editing
 //! state: its turns are never queued (T4b), which is how a Parallel sessions specification admits
-//! them, and its provider readiness is read for the project's repository root. Agent mode creates
-//! specifications there and is not offered until creation proposals exist (T6), so
-//! [`ComposerState::agent_mode_available`] is false and an Agent submission is refused at
-//! admission.
+//! them, and its provider readiness is read for the project's repository root. Agent mode there
+//! proposes a new specification for review (a creation proposal, SPEC-014 T6–T8), so it is
+//! offered as in a specification's discussion.
 //!
 //! **No process starts.** Provider readiness comes from the discovery cache
 //! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
@@ -107,9 +106,9 @@ pub struct ComposerState {
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
     pub send_unavailable: Option<SendUnavailableReason>,
-    /// The composer offers Agent mode. False in a project discussion until creation proposals
-    /// exist (SPEC-014 T6): its Agent submissions are refused at admission, so the mode is not
-    /// offered; Comment and Ask are always offered.
+    /// The composer offers Agent mode. Every discussion offers it: a specification's proposes
+    /// edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
+    /// offer from the core rather than assume it.
     pub agent_mode_available: bool,
 }
 
@@ -145,8 +144,6 @@ pub(super) struct ComposerFacts {
     pub waiting_job_id: Option<String>,
     /// The discussion has a personal provider turn in progress (a Single worker's runs do not count).
     pub has_active_personal_run: bool,
-    /// Agent mode is offered: a specification's discussion, not a project's (see the module).
-    pub agent_mode_available: bool,
     pub provider: Provider,
 }
 
@@ -200,7 +197,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         waiting_job_id: facts.waiting_job_id.clone(),
         selection,
         send_unavailable,
-        agent_mode_available: facts.agent_mode_available,
+        agent_mode_available: true,
     }
 }
 
@@ -382,7 +379,6 @@ impl Workbench {
     fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
         let provider = self.provider_facts(&rows.owner)?;
         Ok(compose(&ComposerFacts {
-            agent_mode_available: matches!(rows.owner, DiscussionOwner::Specification { .. }),
             preferences: rows.preferences,
             selected_mode: rows.selected_mode,
             effective_mode: rows.effective_mode,
