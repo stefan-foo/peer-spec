@@ -63,7 +63,8 @@ export function waitingStrip(
 /** One row of the strip as it is drawn and spoken. */
 export interface WaitingRow {
   id: string;
-  specificationId: string;
+  /** `null` for a project discussion, which belongs to no specification. */
+  specificationId: string | null;
   scope: DiscussionSummary["scope"];
   icon: IconName;
   title: string;

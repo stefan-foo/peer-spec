@@ -12,6 +12,7 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
   discussion: {
     id,
     specification_id: "s",
+    project_id: null,
     scope: "Global",
     title: `Discussion ${id}`,
     ordinal: 1,

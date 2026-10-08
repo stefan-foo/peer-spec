@@ -522,7 +522,9 @@ export type Conversation = {
 	scope: DiscussionScope,
 	read_message_version: number,
 	id: string,
-	specification_id: string,
+	/**  Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]). */
+	specification_id: string | null,
+	project_id: string | null,
 	title: string,
 	ordinal: number,
 	message_version: number,
@@ -650,7 +652,9 @@ export type DiscussionCursor = string;
 /**  Exact local discussion scope and retained evidence, protected by an opaque optimistic token. */
 export type DiscussionDeletionPreview = {
 	conversation_id: string,
-	specification_id: string,
+	/**  The discussion's owner columns: exactly one is set. */
+	specification_id: string | null,
+	project_id: string | null,
 	title: string,
 	scope: DiscussionScope,
 	message_count: number,
@@ -723,6 +727,18 @@ export type DiscussionInboxRow = {
 	specification_title: string | null,
 };
 
+/**
+ *  Who a discussion and its drafts belong to: exactly one specification or one project
+ *  (SPEC-014 DD-01). A project discussion has scope [`DiscussionScope::Global`] and no anchor.
+ *  DTOs mirror the store's two owner columns; [`Conversation::owner`] and [`Draft::owner`] give
+ *  this value. As a command input it refuses unknown fields.
+ */
+export type DiscussionOwner = ({ Specification: {
+	specification_id: string,
+} }) & { Project?: never } | ({ Project: {
+	project_id: string,
+} }) & { Specification?: never };
+
 /**  One page of discussions in the requested order. */
 export type DiscussionPage = {
 	items: DiscussionSummary[],
@@ -752,7 +768,9 @@ export type DiscussionSort =
 /**  The persisted state a discussion list row shows. */
 export type DiscussionSummary = {
 	id: string,
-	specification_id: string,
+	/**  The discussion's owner columns: exactly one is set ([`DiscussionSummary::owner`]). */
+	specification_id: string | null,
+	project_id: string | null,
 	scope: DiscussionScope,
 	title: string,
 	/**  Creation order of the discussion. */
@@ -822,7 +840,9 @@ export type Draft = {
 	composer_preferences: ComposerPreferences,
 	scope: DiscussionScope,
 	id: string,
-	specification_id: string,
+	/**  Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]). */
+	specification_id: string | null,
+	project_id: string | null,
 	conversation_id: string | null,
 	revision: number,
 	title: string,
@@ -1853,7 +1873,9 @@ export type SettingsArea =
  */
 export type ShutdownDraft = {
 	draft_id: string,
-	specification_id: string,
+	/**  The composer's owner columns: exactly one is set. */
+	specification_id: string | null,
+	project_id: string | null,
 	conversation_id: string | null,
 };
 

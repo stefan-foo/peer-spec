@@ -86,7 +86,7 @@ describe("quitWarning", () => {
         editing_queues: [
           { specification_id: "s1", running_job_ids: ["j1"], queued_job_ids: ["j2", "j3"], paused: false },
         ],
-        unsaved_drafts: [{ draft_id: "d1", specification_id: "s1", conversation_id: null }],
+        unsaved_drafts: [{ draft_id: "d1", specification_id: "s1", project_id: null, conversation_id: null }],
       }),
     );
     expect(warning).toEqual({
