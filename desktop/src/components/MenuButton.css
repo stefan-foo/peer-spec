@@ -8,6 +8,11 @@
   flex: 0 0 auto;
 }
 
+/* The wrapper of an open menu (MenuPopup): the panels are fixed, so it takes no space. */
+.ps-menu-popup {
+  display: contents;
+}
+
 /* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. A submenu is a sibling panel of the menu in the DOM, not a child: the menu's backdrop filter would otherwise be the containing block of its fixed position. */
 .ps-menu {
   position: fixed;
@@ -75,6 +80,18 @@
   text-overflow: ellipsis;
 }
 
+/* A value shown with the entry ("125%"); it keeps its secondary color on a disabled entry, which then reads as a row title. */
+.ps-menu-detail {
+  flex: 0 0 auto;
+  margin-left: var(--space-6);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.ps-menu-item:disabled .ps-menu-label {
+  color: var(--color-text-secondary);
+}
+
 .ps-menu-shortcut {
   flex: 0 0 auto;
   margin-left: var(--space-6);
@@ -91,6 +108,8 @@
 
 .ps-menu-item:hover:not(:disabled) .ps-menu-shortcut,
 .ps-menu-item:focus-visible .ps-menu-shortcut,
+.ps-menu-item:hover:not(:disabled) .ps-menu-detail,
+.ps-menu-item:focus-visible .ps-menu-detail,
 .ps-menu-item:hover:not(:disabled) .ps-menu-submenu-indicator,
 .ps-menu-item:focus-visible .ps-menu-submenu-indicator,
 .ps-menu-item[aria-expanded="true"] .ps-menu-submenu-indicator {
