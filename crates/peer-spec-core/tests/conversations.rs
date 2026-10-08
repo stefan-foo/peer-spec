@@ -1614,7 +1614,7 @@ impl Drop for ProjectFixture {
     }
 }
 
-/// An Ask (or Agent) submission of `draft`, which T4a refuses in a project discussion.
+/// An Ask or Agent submission of `draft`.
 fn turn_request(
     draft: &peer_spec_core::conversations::Draft,
     mode: peer_spec_core::agent::SubmitMode,
@@ -1634,8 +1634,8 @@ fn turn_request(
 /// SPEC-014 REQ-079.1, 079.2 and 079.6 (T4a): a discussion owned by a project is drafted,
 /// posted, replied to, corrected, renamed, read, resolved, exported and deleted through the same
 /// commands as a specification discussion; it is never listed as one of a specification's; its
-/// Ask and Agent turns are refused before anything is posted until T4b; and it hides and
-/// reappears with its project.
+/// Agent mode is refused before anything is posted until T6 (T4b); and it hides and reappears
+/// with its project.
 #[test]
 fn project_discussions_support_discussion_commands_and_follow_their_project() {
     use peer_spec_core::ProjectTrust;
@@ -1685,13 +1685,12 @@ fn project_discussions_support_discussion_commands_and_follow_their_project() {
             .is_empty()
     );
 
-    // Ask and Agent turns are refused before anything is posted.
-    for mode in [SubmitMode::Ask, SubmitMode::Agent] {
-        assert!(matches!(
-            app.submit_and_act(turn_request(&saved, mode)),
-            Err(WorkbenchError::Unavailable(message)) if message.contains("project discussions")
-        ));
-    }
+    // Agent mode creates specifications in a project discussion and is refused until creation
+    // proposals exist (T6), before anything is posted.
+    assert!(matches!(
+        app.submit_and_act(turn_request(&saved, SubmitMode::Agent)),
+        Err(WorkbenchError::InvalidInput(message)) if message.contains("Agent mode in project discussions")
+    ));
     assert_eq!(app.read_draft(&saved.id).unwrap().conversation_id, None);
 
     // Posting creates the discussion with the draft's owner.
@@ -1800,7 +1799,7 @@ fn project_discussions_support_discussion_commands_and_follow_their_project() {
 }
 
 /// Drafting in an untrusted project is allowed (trust governs agents, D39); its turns are refused
-/// before any provider or posting.
+/// with `ProjectNotTrusted` before any provider or posting (SCN-273).
 #[test]
 fn an_untrusted_project_takes_project_drafts_but_no_turns() {
     use peer_spec_core::ProjectTrust;
@@ -1814,9 +1813,12 @@ fn an_untrusted_project_takes_project_drafts_but_no_turns() {
     let saved = app
         .save_draft(&draft.id, draft.revision, "", "An idea")
         .unwrap();
-    assert!(matches!(
-        app.submit_and_act(turn_request(&saved, SubmitMode::Ask)),
-        Err(WorkbenchError::Unavailable(_))
-    ));
+    let refused = app
+        .submit_and_act(turn_request(&saved, SubmitMode::Ask))
+        .unwrap_err();
+    assert!(
+        matches!(refused, WorkbenchError::ProjectNotTrusted(_)),
+        "{refused:?}"
+    );
     assert_eq!(app.read_draft(&saved.id).unwrap().conversation_id, None);
 }

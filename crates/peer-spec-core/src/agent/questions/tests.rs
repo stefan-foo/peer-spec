@@ -40,7 +40,8 @@ impl Fixture {
         let run = AgentRun {
             run_id: uuid::Uuid::new_v4().to_string(),
             conversation_id: receipt.conversation_id,
-            specification_id: spec.id,
+            specification_id: Some(spec.id),
+            project_id: None,
             captured_message_version: 1,
             context_id: uuid::Uuid::new_v4().to_string(),
             status: AgentRunStatus::WaitingForAnswers,

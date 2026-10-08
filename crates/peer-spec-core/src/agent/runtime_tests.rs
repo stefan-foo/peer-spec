@@ -40,7 +40,7 @@ fn runtime_drop_is_bounded_when_a_worker_ignores_cancellation() {
         "wedged-worker".into(),
         ActiveRun {
             conversation_id: "discussion".into(),
-            specification_id: "specification".into(),
+            specification_id: Some("specification".into()),
             editing_worker: false,
             cancellation: cancellation.clone(),
             commands,
