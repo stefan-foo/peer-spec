@@ -129,11 +129,13 @@ impl From<core::DiscussionGroup> for DiscussionGroup {
         }
     }
 }
-impl From<core::DiscussionSummary> for DiscussionSummary {
-    fn from(value: core::DiscussionSummary) -> Self {
-        Self {
+impl TryFrom<core::DiscussionSummary> for DiscussionSummary {
+    type Error = crate::WorkbenchError;
+    /// Refuses a project discussion ([`crate::conversations::owning_specification`]).
+    fn try_from(value: core::DiscussionSummary) -> Result<Self, Self::Error> {
+        Ok(Self {
             id: value.id,
-            specification_id: value.specification_id,
+            specification_id: crate::conversations::owning_specification(value.specification_id)?,
             scope: value.scope.into(),
             title: value.title,
             ordinal: value.ordinal,
@@ -150,7 +152,7 @@ impl From<core::DiscussionSummary> for DiscussionSummary {
             }),
             attention: value.attention.map(Into::into),
             group: value.group.map(Into::into),
-        }
+        })
     }
 }
 
@@ -162,13 +164,18 @@ pub struct DiscussionPage {
     pub next_cursor: Option<String>,
     pub has_more: bool,
 }
-impl From<core::DiscussionPage> for DiscussionPage {
-    fn from(value: core::DiscussionPage) -> Self {
-        Self {
-            items: value.items.into_iter().map(Into::into).collect(),
+impl TryFrom<core::DiscussionPage> for DiscussionPage {
+    type Error = crate::WorkbenchError;
+    fn try_from(value: core::DiscussionPage) -> Result<Self, Self::Error> {
+        Ok(Self {
+            items: value
+                .items
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
             next_cursor: value.next_cursor.map(|cursor| cursor.as_str().to_owned()),
             has_more: value.has_more,
-        }
+        })
     }
 }
 
@@ -185,15 +192,16 @@ pub struct ConversationSnapshot {
     pub latest_run_id: Option<String>,
     pub newer_containment_policy: Option<crate::agent::ContainmentPolicyNotice>,
 }
-impl From<core::ConversationSnapshot> for ConversationSnapshot {
-    fn from(value: core::ConversationSnapshot) -> Self {
-        Self {
-            conversation: value.conversation.into(),
+impl TryFrom<core::ConversationSnapshot> for ConversationSnapshot {
+    type Error = crate::WorkbenchError;
+    fn try_from(value: core::ConversationSnapshot) -> Result<Self, Self::Error> {
+        Ok(Self {
+            conversation: value.conversation.try_into()?,
             editable_message_id: value.editable_message_id,
             active_run_id: value.active_run_id,
             latest_run_id: value.latest_run_id,
             newer_containment_policy: value.newer_containment_policy.map(Into::into),
-        }
+        })
     }
 }
 
@@ -266,7 +274,7 @@ impl Workbench {
     ) -> Result<DiscussionPage, WorkbenchError> {
         let inner = self.inner.clone();
         let cursor = cursor.map(core::DiscussionCursor::new);
-        Ok(run(Lane::Interactive, move |_| {
+        run(Lane::Interactive, move |_| {
             inner.discussion_summaries(
                 &specification_id,
                 Some(scope.into()),
@@ -276,7 +284,7 @@ impl Workbench {
             )
         })
         .await?
-        .into())
+        .try_into()
     }
 
     /// A conversation with its editable message, read in one consistent snapshot.
@@ -285,11 +293,11 @@ impl Workbench {
         conversation_id: String,
     ) -> Result<ConversationSnapshot, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(run(Lane::Interactive, move |_| {
+        run(Lane::Interactive, move |_| {
             inner.conversation_snapshot(&conversation_id)
         })
         .await?
-        .into())
+        .try_into()
     }
 
     /// One transcript page after the message with ordinal `after` (0 for the first page).
