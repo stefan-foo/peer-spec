@@ -7,6 +7,7 @@ import type {
   ComposerState,
   ConversationSnapshot,
   DiscussionComposerMode,
+  DiscussionOwner,
   Draft,
   FollowUp,
   FollowUpMode,
@@ -72,8 +73,8 @@ export interface ComposerApi extends SubmissionApi {
   agentSteering: (requestId: string) => Promise<AgentSteering | null>;
   messagePageContaining: (conversationId: string, messageId: string) => Promise<MessagePage>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
-  validateSkillMentions: (operationId: string, specificationId: string, body: string) => Promise<unknown>;
-  refinePrompt: (operationId: string, specificationId: string, draft: string) => Promise<string>;
+  validateSkillMentions: (operationId: string, owner: DiscussionOwner, body: string) => Promise<unknown>;
+  refinePrompt: (operationId: string, owner: DiscussionOwner, draft: string) => Promise<string>;
   cancelOperation: (operationId: string) => Promise<unknown>;
 }
 
@@ -94,15 +95,13 @@ export interface ComposerDeps {
 export const autosaveMilliseconds = 200;
 
 /**
- * The specification a composer's draft belongs to. Project discussions have no composer in the
- * interface yet (SPEC-014 gate G2), so a project draft is refused instead of being treated as a
- * specification's.
+ * Who a composer's draft belongs to: its specification, or its project for a project discussion.
+ * The core keeps exactly one of the two owner columns set.
  */
-export function draftSpecificationId(draft: Draft): string {
-  if (draft.specification_id === null) {
-    throw new Error("Project discussions have no composer yet.");
-  }
-  return draft.specification_id;
+export function draftOwner(draft: Draft): DiscussionOwner {
+  if (draft.specification_id !== null) return { Specification: { specification_id: draft.specification_id } };
+  if (draft.project_id !== null) return { Project: { project_id: draft.project_id } };
+  throw new Error("The draft names neither a specification nor a project.");
 }
 
 /** The state of the prompt refinement of the draft. */
@@ -279,7 +278,7 @@ export class ComposerSession {
   constructor(
     draft: Draft,
     private readonly deps: ComposerDeps,
-    private readonly specificationId: string,
+    private readonly owner: DiscussionOwner,
   ) {
     this.savedPreferences = draft.composer_preferences;
     this.current = {
@@ -593,7 +592,7 @@ export class ComposerSession {
     try {
       const located = await this.deps.api.locateSkillMentions(body);
       if (located.length > 0) {
-        await this.deps.api.validateSkillMentions(this.deps.newId(), this.specificationId, body);
+        await this.deps.api.validateSkillMentions(this.deps.newId(), this.owner, body);
       }
       return true;
     } catch (error: unknown) {
@@ -1021,7 +1020,7 @@ export class ComposerSession {
     const edits = this.edits;
     this.refinementOperation = operation;
     this.patch({ refinement: { kind: "running" }, refinementFailure: null });
-    this.deps.api.refinePrompt(operation, this.specificationId, text).then(
+    this.deps.api.refinePrompt(operation, this.owner, text).then(
       async (refined) => {
         if (this.refinementOperation !== operation || this.edits !== edits) return;
         const located = await this.locateOrNone(refined);

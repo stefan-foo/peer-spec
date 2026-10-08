@@ -7,6 +7,7 @@ import {
   canResumeConversation,
   hasComposerActiveRun,
   modeLabel,
+  offeredModes,
   sendAdvice,
   sendUnavailableMessage,
 } from "./composerAdvice";
@@ -30,6 +31,7 @@ const readyState: ComposerState = {
   waiting_job_id: null,
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
+  agent_mode_available: true,
 };
 
 function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
@@ -224,5 +226,16 @@ describe("wording", () => {
     expect(modeLabel("agent", { ...readyState, editing_action: "SubmitWork" })).toBe("Submit work");
     expect(modeLabel("agent", readyState)).toBe("Agent");
     expect(modeLabel("ask", null)).toBe("Ask");
+  });
+
+  it("offers Agent only where the core offers it, and keeps a saved Agent choice listed", () => {
+    const values = (modes: ReturnType<typeof offeredModes>) => modes.map((mode) => mode.value);
+    expect(values(offeredModes("comment", readyState))).toEqual(["comment", "ask", "agent"]);
+    // A project discussion: Comment and Ask until creation proposals exist.
+    const project = { ...readyState, agent_mode_available: false };
+    expect(values(offeredModes("comment", project))).toEqual(["comment", "ask"]);
+    expect(values(offeredModes("agent", project))).toEqual(["comment", "ask", "agent"]);
+    // Before the core answered nothing is withheld.
+    expect(values(offeredModes("ask", null))).toEqual(["comment", "ask", "agent"]);
   });
 });
