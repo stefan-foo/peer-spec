@@ -22,6 +22,63 @@ pub(crate) fn sort_specs(specs: &mut [SpecificationRow]) {
             .then(a.id.cmp(&b.id))
     });
 }
+/// Sets `cloud_synced` on every project and standalone specification of a catalog about to be
+/// published (SPEC-008 D26, DR-24), by the data directory's cloud-location rule. A row whose
+/// folder is unchanged since `previous` keeps its earlier value, so a publish checks only new or
+/// moved folders; specifications inside a project take the project's value. Reads attributes of
+/// the folder and its ancestors only. A failed check leaves `None` and is logged without the path.
+pub(crate) fn attach_cloud_sync(catalog: &mut CatalogSnapshot, previous: Option<&CatalogSnapshot>) {
+    attach_cloud_sync_with(
+        catalog,
+        previous,
+        crate::storage::data_directory::is_cloud_synced_folder,
+    );
+}
+
+fn attach_cloud_sync_with(
+    catalog: &mut CatalogSnapshot,
+    previous: Option<&CatalogSnapshot>,
+    mut check: impl FnMut(&Path) -> std::io::Result<bool>,
+) {
+    let mut synced = |path: &str, earlier: Option<Option<bool>>| {
+        if let Some(earlier) = earlier.filter(Option::is_some) {
+            return earlier;
+        }
+        match check(Path::new(path)) {
+            Ok(synced) => Some(synced),
+            Err(error) => {
+                crate::diagnostics_log::warning(
+                    "catalog.cloud_sync",
+                    format_args!("a folder's cloud-sync check failed ({:?}).", error.kind()),
+                );
+                None
+            }
+        }
+    };
+    for project in &mut catalog.projects {
+        let earlier = previous
+            .and_then(|previous| previous.projects.iter().find(|p| p.id == project.id))
+            .filter(|prior| prior.path == project.path)
+            .map(|prior| prior.cloud_synced);
+        project.cloud_synced = synced(&project.path, earlier);
+        for specification in &mut project.specifications {
+            specification.cloud_synced = project.cloud_synced;
+        }
+    }
+    for specification in &mut catalog.standalone_specs {
+        let earlier = previous
+            .and_then(|previous| {
+                previous
+                    .standalone_specs
+                    .iter()
+                    .find(|s| s.id == specification.id)
+            })
+            .filter(|prior| prior.path == specification.path)
+            .map(|prior| prior.cloud_synced);
+        specification.cloud_synced = synced(&specification.path, earlier);
+    }
+}
+
 pub(crate) fn filter(catalog: &CatalogSnapshot, query: &str) -> CatalogSnapshot {
     let tokens: Vec<String> = query.split_whitespace().map(folded).collect();
     if tokens.is_empty() {
@@ -466,6 +523,79 @@ pub(crate) fn publish_project_scan(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn specification(id: &str, path: &str, project_id: Option<&str>) -> SpecificationRow {
+        SpecificationRow {
+            id: id.into(),
+            project_id: project_id.map(Into::into),
+            title: id.into(),
+            path: path.into(),
+            relative_path: String::new(),
+            available: true,
+            modified_at: None,
+            last_activity_at: None,
+            cloud_synced: None,
+        }
+    }
+
+    fn cloud_catalog(project_path: &str) -> CatalogSnapshot {
+        CatalogSnapshot {
+            projects: vec![ProjectRow {
+                id: "project".into(),
+                label: "Project".into(),
+                path: project_path.into(),
+                roots: Vec::new(),
+                specifications: vec![specification(
+                    "inner",
+                    &format!("{project_path}/inner"),
+                    Some("project"),
+                )],
+                warnings: Vec::new(),
+                catalog_generation: 1,
+                trust: ProjectTrust::Trusted,
+                cloud_synced: None,
+            }],
+            standalone_specs: vec![specification("alone", "/local/alone", None)],
+        }
+    }
+
+    /// DR-24: each published folder is checked once by the cloud-location rule; unchanged
+    /// folders keep their value, a moved folder and a failed check are checked again.
+    #[test]
+    fn cloud_sync_is_checked_for_new_or_moved_folders_and_inherited_by_project_specifications() {
+        let mut checked = Vec::new();
+        let mut first = cloud_catalog("/cloud/project");
+        attach_cloud_sync_with(&mut first, None, |path| {
+            checked.push(path.to_owned());
+            Ok(path.starts_with("/cloud"))
+        });
+        assert_eq!(checked.len(), 2);
+        assert_eq!(first.projects[0].cloud_synced, Some(true));
+        assert_eq!(first.projects[0].specifications[0].cloud_synced, Some(true));
+        assert_eq!(first.standalone_specs[0].cloud_synced, Some(false));
+
+        let mut unchanged = cloud_catalog("/cloud/project");
+        attach_cloud_sync_with(&mut unchanged, Some(&first), |_| {
+            panic!("unchanged folders are not checked again")
+        });
+        assert_eq!(unchanged.projects[0].cloud_synced, Some(true));
+        assert_eq!(unchanged.standalone_specs[0].cloud_synced, Some(false));
+
+        let mut moved = cloud_catalog("/local/project");
+        let mut failed = Vec::new();
+        attach_cloud_sync_with(&mut moved, Some(&unchanged), |path| {
+            failed.push(path.to_owned());
+            Err(std::io::Error::other("attributes unreadable"))
+        });
+        assert_eq!(failed, [std::path::PathBuf::from("/local/project")]);
+        assert_eq!(moved.projects[0].cloud_synced, None);
+        assert_eq!(moved.projects[0].specifications[0].cloud_synced, None);
+        let mut retried = cloud_catalog("/local/project");
+        attach_cloud_sync_with(&mut retried, Some(&moved), |path| {
+            Ok(path.starts_with("/cloud"))
+        });
+        assert_eq!(retried.projects[0].cloud_synced, Some(false));
+    }
 
     #[test]
     fn discovery_root_name_warnings_leave_other_candidates_available_and_collisions_incomplete() {

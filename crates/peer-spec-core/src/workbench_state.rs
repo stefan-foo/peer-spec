@@ -421,6 +421,7 @@ impl<'a> WriterSection<'a> {
             }
         }
         adjust(&mut catalog);
+        crate::catalog::attach_cloud_sync(&mut catalog, Some(&*previous));
         let generation = self.core.catalog.replace(catalog);
         self.core
             .changes
