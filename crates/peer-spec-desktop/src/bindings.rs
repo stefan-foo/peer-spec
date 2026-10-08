@@ -24,9 +24,9 @@ use peer_spec_core::agent::{
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
-    ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
+    BellPage, ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
     DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
-    Draft, Message, MessagePage, ResolutionTarget,
+    Draft, Message, MessagePage, ReadTarget, ResolutionTarget,
 };
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
@@ -109,6 +109,8 @@ fn types() -> Types {
         .register::<DiscussionInboxCursor>()
         .register::<DiscussionInboxFilter>()
         .register::<DiscussionInboxPage>()
+        .register::<BellPage>()
+        .register::<ReadTarget>()
         .register::<Conversation>()
         .register::<ConversationSnapshot>()
         .register::<Message>()

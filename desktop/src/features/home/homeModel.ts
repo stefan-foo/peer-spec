@@ -70,7 +70,7 @@ export interface WaitingRow {
   /** What the discussion needs, when the core says so; unread alone shows only the dot. */
   badge: AttentionBadge | null;
   unread: boolean;
-  /** `null` when the core names no specification for the discussion. */
+  /** The specification's title, else its project's; `null` when the core names neither. */
   specificationTitle: string | null;
   /** Relative time of the last activity; `null` when the core reported none. */
   time: { text: string; full: string } | null;
@@ -84,7 +84,9 @@ export function waitingRow(item: DiscussionInboxRow, now: Date): WaitingRow {
   const title = displayTitle(discussion.title);
   const badge = discussion.attention === null ? null : attentionBadge(discussion.attention);
   const time = activityTime(discussion.last_activity_at, now);
-  const status = badge?.description ?? (discussion.is_unread ? "Unread messages" : null);
+  const status =
+    badge?.description ??
+    (discussion.group === "Working" ? "Working" : discussion.is_unread ? "Unread messages" : null);
   return {
     id: discussion.id,
     specificationId: discussion.specification_id,
@@ -93,7 +95,7 @@ export function waitingRow(item: DiscussionInboxRow, now: Date): WaitingRow {
     title,
     badge,
     unread: discussion.is_unread,
-    specificationTitle: item.specification_title,
+    specificationTitle: item.specification_title ?? item.project_title,
     time,
     spoken: [title, item.specification_title, status, time?.full ?? null]
       .filter((part) => part !== null)

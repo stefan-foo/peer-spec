@@ -255,6 +255,8 @@ pub struct DiscussionSummary {
     pub latest_message_ordinal: Option<i64>,
     /// Messages exist beyond the version the person last read.
     pub is_unread: bool,
+    /// Unread messages exist and the newest message's current author is an agent.
+    pub has_unread_agent_reply: bool,
     /// When the newest message was first committed (its first version's `recorded_at`, UTC
     /// `YYYY-MM-DDTHH:MM:SS.sssZ`); corrections do not move it, as they do not move the order.
     /// Absent without a message: the store keeps no creation time for a discussion.
@@ -276,6 +278,17 @@ pub struct DiscussionPage {
     /// Present exactly when `has_more` is true; pass it back to continue.
     pub next_cursor: Option<DiscussionCursor>,
     pub has_more: bool,
+}
+
+/// Durable attention and unread agent replies across the open catalog. Items are bounded,
+/// while `attention_count` covers every NeedsInput and ReadyForReview discussion.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct BellPage {
+    pub items: Vec<DiscussionInboxRow>,
+    pub attention_count: u64,
 }
 
 /// The sort key of one row: activity (a constant 0 outside `LatestActivity`) and creation order.
@@ -365,6 +378,43 @@ impl DiscussionFilter {
 }
 
 impl Workbench {
+    /// Reads attention groups first (NeedsInput, ReadyForReview), then unread agent replies,
+    /// newest activity first within each section. Resolved/deleted discussions never appear.
+    /// Count and items share one read transaction; no files or providers are read. A zero limit
+    /// returns just the count. Reading the bell never acknowledges replies.
+    pub fn bell(&self, limit: u32) -> Result<BellPage, WorkbenchError> {
+        let ids = super::inbox::catalog_ids(self)?;
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        let scoped = format!(
+            "SELECT * FROM ({}) WHERE resolved=0
+            AND specification_id IN (SELECT value FROM json_each(?1))",
+            *SUMMARY_ROWS
+        );
+        let attention_count = transaction.query_row(
+            &format!(
+                "SELECT COUNT(*) AS attention_count FROM ({scoped}) WHERE inbox_group IN (0,1)"
+            ),
+            [&ids],
+            |row| super::inbox::count(row, "attention_count"),
+        )?;
+        let items = {
+            let mut query = transaction.prepare(&format!(
+                "SELECT * FROM ({scoped}) WHERE inbox_group IN (0,1) OR has_unread_agent_reply=1
+                 ORDER BY CASE WHEN inbox_group IN (0,1) THEN inbox_group ELSE 2 END,
+                          activity DESC,ordinal DESC LIMIT ?2"
+            ))?;
+            query
+                .query_map(params![ids, limit], super::inbox::inbox_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        transaction.commit()?;
+        Ok(BellPage {
+            items,
+            attention_count,
+        })
+    }
+
     /// One page of the posted discussions of `specification_id` in `scope`, filtered and ordered.
     /// With `None` global and inline discussions share one order. Pass the
     /// previous page's `next_cursor` to continue; a cursor from another sort is invalid.
@@ -441,7 +491,9 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
                 head.actor AS preview_author,{attention} AS attention,{group} AS inbox_group,
                 COALESCE(m.ordinal,-1) AS activity,s.title AS specification_title,
-                s.project_id,p.label AS project_title
+                s.project_id,p.label AS project_title,
+                CASE WHEN c.message_version>c.read_message_version AND head.actor!='local-human'
+                     THEN 1 ELSE 0 END AS has_unread_agent_reply
          FROM conversations c JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=s.project_id
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
@@ -470,6 +522,7 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
         preview,
         row.get(13)?,
         row.get(14)?,
+        row.get("has_unread_agent_reply")?,
     ))
 }
 
@@ -536,18 +589,24 @@ pub(crate) fn publish_groups(
 #[path = "summaries_tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "bell_tests.rs"]
+mod bell_tests;
+
 fn summary(
     conversation: Conversation,
     last_activity_at: Option<String>,
     preview: Option<DiscussionPreview>,
     attention: Option<DiscussionAttention>,
     group: Option<DiscussionGroup>,
+    has_unread_agent_reply: bool,
 ) -> DiscussionSummary {
     DiscussionSummary {
         last_activity_at,
         preview,
         attention,
         group,
+        has_unread_agent_reply,
         is_unread: conversation.message_version > conversation.read_message_version,
         id: conversation.id,
         specification_id: conversation.specification_id,

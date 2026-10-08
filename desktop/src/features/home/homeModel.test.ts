@@ -21,6 +21,7 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
     resolved: false,
     latest_message_ordinal: 1,
     is_unread: true,
+    has_unread_agent_reply: false,
     last_activity_at: null,
     preview: null,
     attention: null,
