@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useWorkbenchData } from "../../app/workbenchData";
-import type { DiscussionAnchor, Draft } from "../../generated/bindings";
-import { listDrafts, readDraftAnchor, startReplyDraft } from "../../ipc/composer";
+import type { DiscussionAnchor, DiscussionOwner, Draft } from "../../generated/bindings";
+import { listDrafts, ownerKey, readDraftAnchor, startReplyDraft } from "../../ipc/composer";
 import { describeFailure } from "../../ipc/host";
 
 /** Anchor reads in flight at once; each reads the discussion's current source file. */
@@ -13,8 +13,8 @@ const draftPageSize = 50;
 
 const none: ReadonlyMap<string, DiscussionAnchor> = new Map();
 
-/** The saved composers of one specification, as far as this window knows them. */
-export interface SpecificationDrafts {
+/** The saved composers of one specification or project, as far as this window knows them. */
+export interface DiscussionDrafts {
   /** Every composer the core listed, and those this window started. */
   drafts: ReadonlyArray<Draft>;
   /** The unposted inline composers' source evidence and where the core finds it now, by draft id. */
@@ -33,16 +33,19 @@ export interface SpecificationDrafts {
 }
 
 /**
- * The composers of `specificationId` (SPEC-008 T3.2). A composer is a draft: an unposted
+ * The composers of `owner`, a specification or a project (SPEC-008 T3.2, SPEC-014 project
+ * discussions). A composer is a draft: an unposted
  * discussion (global or inline) that has text, or the reply composer of a posted discussion. The
  * core lists the saved ones (`list_drafts`), which is how an unsent discussion and its text come
  * back after a restart; empty composers exist only in the window that started them. A posted
  * discussion without a saved composer gets one when it is first shown.
  */
-export function useSpecificationDrafts(specificationId: string | null): SpecificationDrafts {
+export function useDiscussionDrafts(owner: DiscussionOwner | null): DiscussionDrafts {
   const { ready } = useWorkbenchData();
+  // Callers keep `owner` stable while it names the same owner; the key compares it by value.
+  const key = owner === null ? null : ownerKey(owner);
   const [state, setState] = useState<{
-    specificationId: string;
+    key: string;
     drafts: ReadonlyArray<Draft>;
     anchors: ReadonlyMap<string, DiscussionAnchor>;
     /** The core's list of saved composers was read (or could not be). */
@@ -52,13 +55,14 @@ export function useSpecificationDrafts(specificationId: string | null): Specific
   const replies = useRef(new Map<string, Promise<Draft>>());
 
   useEffect(() => {
-    if (!ready || specificationId === null) return;
+    const listed = owner;
+    if (!ready || key === null || listed === null) return;
     let current = true;
     const read = async () => {
       const found: Draft[] = [];
       let after = "";
       for (;;) {
-        const page = await listDrafts(specificationId, after);
+        const page = await listDrafts(listed, after);
         found.push(...page);
         const last = page.at(-1);
         if (last === undefined || page.length < draftPageSize) break;
@@ -83,15 +87,12 @@ export function useSpecificationDrafts(specificationId: string | null): Specific
         if (!current) return;
         // Composers this window started while the list was being read stay.
         setState((previous) => {
-          const started = previous?.specificationId === specificationId ? previous.drafts : [];
+          const started = previous?.key === key ? previous.drafts : [];
           const known = new Set(found.map((draft) => draft.id));
           return {
-            specificationId,
+            key,
             drafts: [...found, ...started.filter((draft) => !known.has(draft.id))],
-            anchors:
-              previous?.specificationId === specificationId
-                ? new Map([...anchors, ...previous.anchors])
-                : anchors,
+            anchors: previous?.key === key ? new Map([...anchors, ...previous.anchors]) : anchors,
             listed: true,
             failure: null,
           };
@@ -100,9 +101,9 @@ export function useSpecificationDrafts(specificationId: string | null): Specific
       (error: unknown) => {
         if (current) {
           setState((previous) => ({
-            specificationId,
-            drafts: previous?.specificationId === specificationId ? previous.drafts : [],
-            anchors: previous?.specificationId === specificationId ? previous.anchors : none,
+            key,
+            drafts: previous?.key === key ? previous.drafts : [],
+            anchors: previous?.key === key ? previous.anchors : none,
             // Composers can still be used; a saved one the list would have shown stays out of sight.
             listed: true,
             failure: `Saved discussions in progress could not be read: ${describeFailure(error)}`,
@@ -113,10 +114,10 @@ export function useSpecificationDrafts(specificationId: string | null): Specific
     return () => {
       current = false;
     };
-  }, [ready, specificationId]);
+  }, [ready, key, owner]);
 
-  const forThisSpecification = state?.specificationId === specificationId ? state : null;
-  const loaded = forThisSpecification?.listed === true;
+  const forThisOwner = key !== null && state?.key === key ? state : null;
+  const loaded = forThisOwner?.listed === true;
 
   const update = useCallback(
     (
@@ -128,16 +129,14 @@ export function useSpecificationDrafts(specificationId: string | null): Specific
         anchors: ReadonlyMap<string, DiscussionAnchor>;
       },
     ) => {
-      if (specificationId === null) return;
+      if (key === null) return;
       setState((previous) => {
         const base =
-          previous?.specificationId === specificationId
-            ? previous
-            : { specificationId, drafts: [], anchors: none, listed: false, failure: null };
+          previous?.key === key ? previous : { key, drafts: [], anchors: none, listed: false, failure: null };
         return { ...base, ...change(base.drafts, base.anchors) };
       });
     },
-    [specificationId],
+    [key],
   );
 
   const add = useCallback(
@@ -175,7 +174,7 @@ export function useSpecificationDrafts(specificationId: string | null): Specific
     [update],
   );
 
-  const known = forThisSpecification?.drafts;
+  const known = forThisOwner?.drafts;
   const replyDraft = useCallback(
     (conversationId: string): Promise<Draft> => {
       const saved = known?.find((draft) => draft.conversation_id === conversationId);
@@ -201,15 +200,15 @@ export function useSpecificationDrafts(specificationId: string | null): Specific
 
   return useMemo(
     () => ({
-      drafts: forThisSpecification?.drafts ?? [],
-      anchors: forThisSpecification?.anchors ?? none,
+      drafts: forThisOwner?.drafts ?? [],
+      anchors: forThisOwner?.anchors ?? none,
       loaded,
-      failure: forThisSpecification?.failure ?? null,
+      failure: forThisOwner?.failure ?? null,
       add,
       remove,
       posted,
       replyDraft,
     }),
-    [forThisSpecification, loaded, add, remove, posted, replyDraft],
+    [forThisOwner, loaded, add, remove, posted, replyDraft],
   );
 }

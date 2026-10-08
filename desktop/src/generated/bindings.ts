@@ -499,6 +499,12 @@ export type ComposerState = {
 	/**  The choice the next submission would use; absent while no provider is configured. */
 	selection: ComposerSelection | null,
 	send_unavailable: SendUnavailableReason | null,
+	/**
+	 *  The composer offers Agent mode. False in a project discussion until creation proposals
+	 *  exist (SPEC-014 T6): its Agent submissions are refused at admission, so the mode is not
+	 *  offered; Comment and Ask are always offered.
+	 */
+	agent_mode_available: boolean,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */

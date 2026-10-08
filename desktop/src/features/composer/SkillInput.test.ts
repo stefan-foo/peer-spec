@@ -50,7 +50,7 @@ function offlineSession(): ComposerSession {
       newId: () => "id",
       later: () => () => undefined,
     },
-    "s1",
+    { Specification: { specification_id: "s1" } },
   );
 }
 
