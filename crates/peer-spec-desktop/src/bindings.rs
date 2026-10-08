@@ -25,8 +25,8 @@ use peer_spec_core::agent::{
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
     ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
-    DiscussionDeletionPreview, DiscussionFilter, DiscussionListScope, DiscussionPage,
-    DiscussionScope, DiscussionSort, Draft, Message, MessagePage, ResolutionTarget,
+    DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
+    Draft, Message, MessagePage, ResolutionTarget,
 };
 use peer_spec_core::discussions::DiscussionAnchor;
 use peer_spec_core::preferences::{
@@ -98,7 +98,6 @@ fn types() -> Types {
         .register::<CreationPlan>()
         .register::<ProjectSpecificationSelection>()
         .register::<DiscussionScope>()
-        .register::<DiscussionListScope>()
         .register::<DiscussionFilter>()
         .register::<DiscussionSort>()
         .register::<DiscussionCursor>()

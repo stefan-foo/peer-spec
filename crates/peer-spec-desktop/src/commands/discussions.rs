@@ -7,7 +7,7 @@
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
     Conversation, ConversationSnapshot, DiscussionCursor, DiscussionDeletionPreview,
-    DiscussionFilter, DiscussionListScope, DiscussionPage, DiscussionSort, Message, MessagePage,
+    DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort, Message, MessagePage,
     ResolutionTarget,
 };
 use peer_spec_core::discussions::{DiscussionAnchor, ReattachmentRequest};
@@ -20,14 +20,14 @@ use super::{failure, submit, workbench};
 use crate::app_windows;
 use crate::state::LaunchedWorkbench;
 
-/// One page of the posted discussions of `specification_id` in `scope` (one scope or `All`),
+/// One page of the posted discussions of `specification_id` in `scope` (`None` for both scopes),
 /// already filtered and ordered by the core. Pass the previous page's `next_cursor` with the same `sort` to continue.
 /// The Unattached filter reads current source files.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn discussion_summaries(
     launched: State<'_, LaunchedWorkbench>,
     specification_id: String,
-    scope: DiscussionListScope,
+    scope: Option<DiscussionScope>,
     filter: DiscussionFilter,
     sort: DiscussionSort,
     cursor: Option<DiscussionCursor>,
@@ -191,7 +191,7 @@ pub async fn set_conversation_resolved(
 pub async fn resolve_discussions(
     launched: State<'_, LaunchedWorkbench>,
     specification_id: String,
-    scope: DiscussionListScope,
+    scope: Option<DiscussionScope>,
     targets: Vec<ResolutionTarget>,
 ) -> Result<Vec<Conversation>, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
@@ -284,8 +284,7 @@ pub async fn open_discussion_window<R: Runtime>(
 mod tests {
     use peer_spec_core::anchors::AnchorKind;
     use peer_spec_core::conversations::{
-        DiscussionCursor, DiscussionFilter, DiscussionListScope, DiscussionScope, DiscussionSort,
-        ResolutionTarget,
+        DiscussionCursor, DiscussionFilter, DiscussionScope, DiscussionSort, ResolutionTarget,
     };
     use serde_json::json;
 
@@ -299,9 +298,14 @@ mod tests {
         );
         // The listing and Resolve all also take both scopes together.
         assert_eq!(
-            serde_json::from_value::<DiscussionListScope>(json!("All")).unwrap(),
-            DiscussionListScope::All
+            serde_json::from_value::<Option<DiscussionScope>>(json!(null)).unwrap(),
+            None
         );
+        assert_eq!(
+            serde_json::from_value::<Option<DiscussionScope>>(json!("Inline")).unwrap(),
+            Some(DiscussionScope::Inline)
+        );
+        assert!(serde_json::from_value::<Option<DiscussionScope>>(json!("All")).is_err());
         assert_eq!(
             serde_json::from_value::<DiscussionFilter>(json!("Unattached")).unwrap(),
             DiscussionFilter::Unattached

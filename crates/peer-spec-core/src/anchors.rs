@@ -484,7 +484,7 @@ impl SourceLines {
         let first = breaks(&bytes[..start]) + 1;
         // The last byte selected decides the last line, so a selection ending in its line break
         // stays on that line.
-        let last = breaks(&bytes[..end.saturating_sub(1).max(start)]) + 1;
+        let last = first + breaks(&bytes[start..end.saturating_sub(1).max(start)]);
         Self { first, last }
     }
 }

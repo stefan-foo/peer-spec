@@ -78,20 +78,19 @@ describe("row details", () => {
 
   it("says where an inline discussion is: the file and lines the core located, else the file it began in", () => {
     const located = anchorWith(attachedAt(0, 1, "r2", { first: 21, last: 28 }));
-    expect(rowLocation("Inline", located)).toBe("design.md · Lines 21–28");
-    expect(rowLocation("Inline", anchorWith(attachedAt(0, 1)))).toBe("design.md · Line 3");
-    expect(rowLocation("Inline", anchorWith({ Located: { Unattached: "RemovedContent" } }))).toBe(
-      "design.md",
-    );
-    expect(rowLocation("Global", located)).toBeNull();
-    expect(rowLocation("Inline", undefined)).toBeNull();
+    const location = (anchor: DiscussionAnchor | undefined) =>
+      rowLocation(anchor, anchor === undefined ? undefined : attachmentOf(anchor));
+    expect(location(located)).toBe("design.md · Lines 21–28");
+    expect(location(anchorWith(attachedAt(0, 1)))).toBe("design.md · Line 3");
+    expect(location(anchorWith({ Located: { Unattached: "RemovedContent" } }))).toBe("design.md");
+    expect(location(undefined)).toBeNull();
     expect(linesLabel(4, 4)).toBe("Line 4");
     // The location sits between what is unusual and the newest message.
     expect(
       rowSecondLine(
         summary({ resolved: true, preview: { author: "LocalHuman", text: "Why?" } }),
         attachmentOf(located),
-        rowLocation("Inline", located),
+        location(located),
       ),
     ).toBe("Resolved · design.md · Lines 21–28 · Why?");
   });
