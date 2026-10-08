@@ -1,37 +1,55 @@
-// Home: with nothing selected the reader's place holds the Home composer and its specification chip.
+// Home: the start page and the sidebar's Home row, and a reopened window going back to the
+// specification it last showed.
 
 import { StepFailure } from "../window.mjs";
 import { addFixtureProject, FIXTURE_SPECIFICATION } from "./fixture-project.mjs";
 
 export const name = "home";
-export const description = "reopen the app with nothing selected and start a discussion on Home";
+export const description = "show Home, leave it for a specification, reopen the app on that specification and return Home";
 
-const CHIP = 'select[aria-label="Specification"]';
-const COMPOSER = 'main.home textarea[placeholder="Start a discussion…"]';
+const HOME_ROW = "button.sidebar-home-row";
+const homeSelected = (window) =>
+  window.evaluate(`document.querySelector(${JSON.stringify(HOME_ROW)})?.getAttribute("data-selected") === "true"`);
+const homeShown = (window) => window.evaluate(`document.querySelector("main.home") !== null`);
 
 export async function run(app) {
   await addFixtureProject(app);
-  // Selection is window state: a reopened app starts with nothing selected, so Home shows.
+  // Nothing is selected after adding a project, and nothing was shown before: Home.
   await app.restart();
-  const { window } = app;
+  let { window } = app;
   await window.waitForSelector("main.home", { timeout: 20_000 });
-  await window.waitForText("Start a discussion");
-  await window.waitForSelector(CHIP);
+  await window.waitForText("New specification…");
   await window.screenshot("01-home");
-
-  const chipText = `document.querySelector(${JSON.stringify(CHIP)}).selectedOptions[0]?.textContent ?? ""`;
-  const chosen = await window.evaluate(chipText);
-  if (!chosen.startsWith(FIXTURE_SPECIFICATION)) {
-    // The chip is a native pop-up: focus it and step to the specification with the keyboard, as
-    // its open menu is a separate system popup the protocol cannot click into.
-    await window.evaluate(`document.querySelector(${JSON.stringify(CHIP)}).focus()`);
-    await window.press("ArrowDown");
-  }
-  await window.waitUntil(`the chip to show ${FIXTURE_SPECIFICATION}`, () =>
-    window.evaluate(`(${chipText}).startsWith(${JSON.stringify(FIXTURE_SPECIFICATION)})`),
+  if (!(await homeSelected(window))) throw new StepFailure("the sidebar's Home row is not selected on Home");
+  // Home has no composer or destination pop-ups, and with nothing waiting no strip.
+  const extras = await window.evaluate(
+    `document.querySelectorAll("main.home textarea, main.home select, .home-waiting").length`,
   );
-  await window.waitForSelector(COMPOSER, { timeout: 20_000 });
-  const cut = await window.truncatedTexts(".home-chip select, .home-title");
+  if (extras !== 0) throw new StepFailure(`Home shows a composer, a pop-up or an empty strip (${String(extras)} elements)`);
+  const cut = await window.truncatedTexts(".home-title, .sidebar-home-row");
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
-  await window.screenshot("02-home-specification");
+
+  // Show a specification: Home leaves, and the Home row is no longer selected.
+  await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
+  await window.waitUntil("Home to give way to the specification", async () => !(await homeShown(window)));
+  if (await homeSelected(window)) throw new StepFailure("the Home row stays selected beside a specification");
+
+  // A reopened window returns to the specification it last showed, not to Home.
+  await app.restart();
+  ({ window } = app);
+  await window.waitForSelector(HOME_ROW, { timeout: 20_000 });
+  // The catalog is read first; Home shows until the window has restored its specification.
+  await window.waitUntil(
+    "the reopened window to leave Home for its last specification",
+    async () => !(await homeSelected(window)),
+    { timeout: 20_000 },
+  );
+  if (await homeShown(window)) throw new StepFailure("the reopened window shows Home instead of its last specification");
+  await window.screenshot("02-reopened-on-specification");
+
+  // The Home row clears the selection.
+  await window.click(HOME_ROW);
+  await window.waitForSelector("main.home");
+  if (!(await homeSelected(window))) throw new StepFailure("the Home row is not selected after choosing it");
+  await window.screenshot("03-home-again");
 }

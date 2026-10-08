@@ -41,6 +41,10 @@ const glyphs = {
   discussion: "Chat", // bubble.left
   inlineDiscussion: "ChatText", // text.bubble
   newDiscussion: "NotePencil", // square.and.pencil
+  // Home is a house (Phosphor `House`, SF `house`). `House` is not vendored yet and its paths may
+  // only be copied unmodified from the package (see phosphor.ts), so the start-page glyph stands
+  // in until it is: change this entry to "House" after vendoring it.
+  home: "NotePencil",
   rename: "PencilSimple", // pencil
   copy: "Copy", // doc.on.doc
   delete: "Trash", // trash
