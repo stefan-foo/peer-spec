@@ -75,6 +75,24 @@ This is the starting point for the design. Each line is **Verify** until the des
 | 15 | Can the reconciliation decision use the same structured-result path as proof 2 (`--json-schema` or a validated block), in the same turn as the proposed edits? | REQ-067.10 | Open, added 2026-10-05. The fallback treats a missing decision as InsufficientEvidence. |
 | 16 | Which token-usage and context-window values does the streamed `result` message report per turn, and are rate-limit states reported without a separate process? | REQ-068.4 | Open, added 2026-10-05; not researched yet. Unreported values stay unavailable. For comparison, Codex reports `thread/tokenUsage/updated` with a nullable `modelContextWindow` (upstream `SPEC-012-session-context-provider-usage/evidence/provider-protocol.md`). |
 
+## Reference design: TasteCode multi-provider integration
+
+Added 2026-10-06 at the user's request, for future reference. [TasteCode](https://github.com/Leonxlnx/tastecode) (TypeScript/Node, Apache-2.0, beta 0.1.x) is a local desktop workspace that runs Codex, Claude Code and Grok as agent providers. Its provider model is described in `docs/PROVIDERS.md` and `SECURITY.md`. Only those documents were read, not its adapter source. The user approved using its ideas and, during debugging, looking at how its adapters work (E10).
+
+Scope (E10): the first delivery supports **Codex and Claude Code only**. The items below marked *later* are recorded so the provider seam does not block them. They are not requirements.
+
+| TasteCode idea | How it applies to Peer Spec |
+|---|---|
+| It separates **agent engines** (the provider owns the coding loop, tools and sessions) from **model connections** (inference APIs only, with TasteCode running the tool loop). | Codex and Claude Code are both agent engines. Model connections are out of scope, because they would need Peer Spec to own a tool loop and store API keys (E1). *Later:* keep the SPEC-008 provider seam (REQ-062) engine-shaped, so that a model connection becomes a separate kind of provider instead of a variant of an engine. |
+| There is one adapter per **protocol family**, not one per vendor: app-server (Codex), structured CLI with `stream-json` (Claude Code, Cursor), Agent Client Protocol (ACP, for example `kimi acp`), and HTTP/SSE (OpenCode). | First delivery: the Codex app-server transport and a Claude Code structured-CLI transport (E2). *Later:* an ACP transport could cover several providers at once. TasteCode's documents do not say how Grok is integrated, so verify that in its source before planning Grok. |
+| Each provider **reports its capabilities**. The UI hides or explains unsupported controls and never fakes them. | Same rule as REQ-067.3 (steering), REQ-067.9 (Compact unavailable) and REQ-068.4 (unreported usage). The design should express these as one per-provider capability set from the compatibility check (REQ-069), not as per-feature special cases. |
+| Resume and fork come from local history. The product does not claim vendor-hosted history, subscription usage or mid-generation steering that a provider lacks. | Matches REQ-065.3 (a new provider context is seeded from posted messages) and E7 (steering is not presented as in-turn steering). |
+| Provider-specific request fields are **capability-gated transport options**, not fields of the shared thread model. | The provider-neutral SPEC-007 types stay neutral. Claude Code-only flags stay in the invocation contract. |
+| Credentials are kept only in Windows Credential Manager or macOS Keychain. The UI sees connection names and status, never secret values. | Not needed for Codex or Claude Code: Peer Spec never handles their credentials (E1, REQ-064). *Later:* this is the pattern to use if a provider that needs a stored API key is ever approved. |
+| An integration is **done** when it can start and continue a real session, stream normalized items, interrupt safely, report capabilities, keep credentials out of logs and storage, and pass captured contract tests on Windows and macOS. | Use this as the exit check for the Claude Code provider, together with REQ-070 (fake provider) and the parity ledger (SPEC-007 REQ-071). Captured contract tests correspond to fake-provider fixtures recorded from real `stream-json` output of the tested versions. |
+
+When a Claude Code proof fails or behaves unexpectedly (open proofs 1, 2, 6, 13 and 14), compare with TasteCode's Claude Code CLI adapter, which is already in production. Its behavior is evidence to check against the installed version. It does not replace the proof.
+
 ## Dependency on SPEC-008 and SPEC-007
 
 SPEC-010 needs these deliverables first:
