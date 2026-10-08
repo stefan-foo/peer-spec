@@ -496,3 +496,15 @@ fn saved_question_answers_refuse_unknown_fields() {
         .is_err()
     );
 }
+
+#[test]
+fn outstanding_proposals_wire_shape_is_additive() {
+    let value = crate::review::OutstandingProposals {
+        proposals: vec![],
+        affected_paths: vec!["requirements.md".into()],
+    };
+    assert_eq!(
+        serde_json::to_value(value).unwrap(),
+        serde_json::json!({"proposals": [], "affected_paths": ["requirements.md"]})
+    );
+}

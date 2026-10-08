@@ -140,6 +140,10 @@ export function useReaderReview(
             id: entry.id,
             spanIndex: entry.passage.span_index,
             markup: entry.passage.markup,
+            label: `Suggested change in ${path}: ${entry.presentation.detail.summary.rationale}`,
+            onOpen: () => {
+              go(entry);
+            },
             controls: (
               <InlineSuggestionActions
                 entry={entry}

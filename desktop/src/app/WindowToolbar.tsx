@@ -11,7 +11,7 @@ import { needsYouCountLabel } from "../features/discussions/discussionsViewModel
 import { useDiscussionList } from "../features/discussions/useDiscussionList";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
-import { FileStrip } from "./FileStrip";
+import { SpecificationFileStrip } from "./FileStrip";
 import { useSpecificationDocuments } from "./useSpecificationDocuments";
 import { ViewMenu } from "./ViewMenu";
 import { WindowControls } from "./WindowControls";
@@ -144,7 +144,8 @@ export function WindowToolbar({
         )}
         <div className="toolbar-middle">
           {documents.kind === "loaded" && specification !== null && (
-            <FileStrip
+            <SpecificationFileStrip
+              specificationId={specification.id}
               documents={documents.entries}
               shownPath={shownPath}
               onOpen={openFile}

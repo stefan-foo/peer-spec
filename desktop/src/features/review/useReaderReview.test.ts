@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import { EntityCache } from "../../app/entityCache";
 import { click, mount, query } from "../../components/mountForTest";
 import { CommandError } from "../../ipc/host";
-import { reviewDiscussionPage, reviewDocuments, reviewPresentation, reviewRow } from "./reviewFixtures";
+import { reviewDocuments, reviewPresentation, reviewRow } from "./reviewFixtures";
 import { ReviewStore } from "./reviewStore";
 import { SpecificationReview } from "./specificationReview";
 import { useReaderReview } from "./useReaderReview";
@@ -34,7 +34,8 @@ describe("reader decision failure", () => {
       decide,
     });
     const collector = new SpecificationReview("spec", cache, reviews, {
-      discussions: () => Promise.resolve(reviewDiscussionPage()),
+      outstanding: () =>
+        Promise.resolve({ proposals: [presentation.detail.summary], affected_paths: ["requirements.md"] }),
       documents: () => Promise.resolve(reviewDocuments),
     });
     mocks.state.mockImplementation(() => ({

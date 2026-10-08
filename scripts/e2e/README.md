@@ -49,7 +49,7 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 | `home` | Adds the project, restarts the app (Home with its Home row selected, no composer, no document tools in the title bar), expands the project and shows the specification, restarts again (the window reopens on that specification, its project expanded), then chooses the Home row |
 | `discussions` | Posts a block comment (from the reader's start control) and a specification-wide one (the start field), then checks Document and Discussions: no discussion column beside the reader, one list with both kinds (Needs you first when present), the block thread's passage and Show in document opening its card, the reading position after Ctrl+Shift+D twice, and the layout at 1500 x 1000 and 900 x 700 (emulated viewport; one column with Back) |
 | `toolbar` | The title bar: the whole specification title, the file strip (Design, Requirements, Tasks, none cut, the shown one selected, arrow keys, Enter, Ctrl+Tab), the open View menu (zoom value, zoom in and out, Open in editor, Reveal; screenshot), at the default size and maximized, then Home's bare title bar |
-| `review` | Publishes two changes through the scripted fake provider; checks inline slots, Previous/Next across documents, block acceptance, Accept all and exact saved source |
+| `review` | Posts a block comment, publishes two changes through the scripted fake provider; checks inline slots, the reader's overview marks (a discussion bar and a suggestion diamond, their accessible summary, a wheel over the track scrolling the reader, the discussion mark opening its card) and the file strip's change dots, Previous/Next across documents, block acceptance, Accept all, exact saved source, the dots gone and no reader diagnostics |
 
 `review` additionally requires the existing `fake-codex.exe` binary target of `peer-spec-core`,
 built with the Windows MSVC/reviewed SQLite environment. Set `PEER_SPEC_E2E_FAKE_CODEX` if it is
@@ -57,8 +57,7 @@ not in `%LOCALAPPDATA%\peerspec-target\debug`. A focused core test invocation wi
 such as `pwsh scripts/test-core.ps1 -p peer-spec-core provider_cache`, builds that binary. The
 scenario copies it and its scripted JSON next to the disposable app state; it never calls a real
 model service or writes proposal rows directly. Its probe response is simulated exactly as in
-the core provider tests and does not validate containment. This scenario was added without
-running the app or harness.
+the core provider tests and does not validate containment.
 
 ## How it reaches the window
 

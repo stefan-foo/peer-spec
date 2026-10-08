@@ -556,3 +556,28 @@ Swift should adopt:
   the focused suite passed 20 files and 86 tests before the lint/type corrections (only failed
   checks were repeated). The e2e scenario also passed `node --check`. No app or e2e harness was run; mounted
   light/dark, resizing, focus, accessibility and reading-position checks remain required.
+
+## 30. 2026-10-08: Outstanding proposals read, file-strip change dots and overview marks (experience direction increment 5, SPEC-014 T2.2 increment 2)
+
+The core gained `Workbench::outstanding_proposals(specification_id) -> OutstandingProposals`
+(`proposals`: current Pending or Conflicted versions in creation order, resolved discussions
+included, superseded versions and deleted discussions excluded; `affected_paths`: the files they
+still change, after partial block acceptance only the remaining ones; one read transaction, no
+source read, no provider). The desktop uses it through the `outstanding_proposals` command; it is
+not exposed through the FFI. Swift should adopt:
+
+- **Discovery:** collect a specification's suggestions from this read instead of discussions whose
+  attention is Review (expose it through `peer-spec-ffi`), so suggestions in resolved discussions
+  are not missed.
+- **File change dots:** wherever Swift lists the specification's files, mark those in
+  `affected_paths` (folders and overflow menus too), refreshed on proposal and discussion notices.
+- **Overview marks:** Swift's `ReaderScrollOverview` already draws discussion extents. Add a
+  suggestion mark per placed inline slot (a distinct shape), a needs-you dot for discussions whose
+  group is NeedsInput or ReadyForReview, accessible names per mark and a summary for the track.
+- **Renderer:** unchanged. The desktop enables `setOverviewScrolling` with each passage's last
+  span, as Swift does. Desktop fixes that touch only the desktop: inline slot ids are now built in
+  the renderer's identifier alphabet (the earlier JSON ids were refused, so no slot was placed),
+  and envelopes from frames that were removed after posting are ignored instead of shown as
+  rejected messages.
+- **Verify:** `./scripts/test-core.sh -p peer-spec-core outstanding_proposals` on macOS (not run;
+  Windows ran the same tests). On Windows the `review` e2e scenario passed on screen.
