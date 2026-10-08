@@ -20,6 +20,8 @@ const hostApi: CreationApi = { list: listCreationProposals, read: readCreationPr
 export interface CreationView {
   /** The core's list, decided proposals included, in creation order. */
   rows: readonly CreationProposalSummary[];
+  /** The list has been read once, so an empty `rows` means the discussion has no proposals. */
+  loaded: boolean;
   loadFailure: string | null;
   /** The detail (files and plan) of each proposal a view asked for, as last read. */
   details: ReadonlyMap<string, CreationProposalDetail>;
@@ -27,7 +29,13 @@ export interface CreationView {
   readFailures: ReadonlyMap<string, string>;
 }
 
-const emptyView: CreationView = { rows: [], loadFailure: null, details: new Map(), readFailures: new Map() };
+const emptyView: CreationView = {
+  rows: [],
+  loaded: false,
+  loadFailure: null,
+  details: new Map(),
+  readFailures: new Map(),
+};
 
 /**
  * One discussion's creation proposals (SPEC-014 T8), shared by its thread's cards and the
@@ -54,13 +62,16 @@ export class DiscussionCreations extends ChangeFollowingStore<CreationView> {
   private concerns(notice: ChangeNotice): boolean {
     const { kind } = notice;
     if (kind === "Resync") return true;
-    return "CreationProposalChanged" in kind && kind.CreationProposalChanged.conversation_id === this.conversationId;
+    return (
+      "CreationProposalChanged" in kind &&
+      kind.CreationProposalChanged.conversation_id === this.conversationId
+    );
   }
 
   protected async read(): Promise<void> {
     try {
       const rows = await this.api.list(this.conversationId);
-      this.set({ rows, loadFailure: null });
+      this.set({ rows, loaded: true, loadFailure: null });
     } catch (error: unknown) {
       this.set({ loadFailure: describeFailure(error) });
       return;
@@ -145,7 +156,9 @@ function creationStoreFor(cache: EntityCache): CreationStore {
  * Follows the creation proposals of discussion `conversationId` once the change feed is ready.
  * Every view of the same discussion in this window shares one store.
  */
-export function useDiscussionCreations(conversationId: string): CreationView & { store: DiscussionCreations } {
+export function useDiscussionCreations(
+  conversationId: string,
+): CreationView & { store: DiscussionCreations } {
   const { cache, ready } = useWorkbenchData();
   const store = creationStoreFor(cache).of(conversationId);
   const view = useSyncExternalStore(store.subscribe, store.getSnapshot);

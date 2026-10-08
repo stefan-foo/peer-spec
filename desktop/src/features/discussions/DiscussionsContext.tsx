@@ -95,7 +95,8 @@ export interface DiscussionsState {
    * selected in its list. `null` where the window cannot select a specification (a discussion's
    * own window).
    */
-  openCreatedSpecification: ((specificationId: string, conversationId: string, path: string | null) => void) | null;
+  openCreatedSpecification:
+    ((specificationId: string, conversationId: string, path: string | null) => void) | null;
   /** The inline discussions of the specification with their current attachment. */
   anchors: SpecificationAnchors;
   /** The composers of the owner: unposted discussions and the reply composers of posted ones. */

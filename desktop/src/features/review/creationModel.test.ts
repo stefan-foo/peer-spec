@@ -36,7 +36,12 @@ function summary(
 }
 
 function file(relativePath: string, markdown = true): CreationProposalFile {
-  return { relative_path: relativePath, source: "# Text\n", html: markdown ? "<h1>Text</h1>" : null, revision: "r" };
+  return {
+    relative_path: relativePath,
+    source: "# Text\n",
+    html: markdown ? "<h1>Text</h1>" : null,
+    revision: "r",
+  };
 }
 
 function detail(row: CreationProposalSummary): CreationProposalDetail {
@@ -77,7 +82,9 @@ describe("creation proposal presentation", () => {
       kind,
       size: 1,
     });
-    expect(createdSpecificationDocument([entry("design.md"), entry("requirements.md")])).toBe("requirements.md");
+    expect(createdSpecificationDocument([entry("design.md"), entry("requirements.md")])).toBe(
+      "requirements.md",
+    );
     expect(createdSpecificationDocument([entry("notes.txt", "SourceText"), entry("adrs/ADR-001.md")])).toBe(
       "adrs/ADR-001.md",
     );
@@ -107,12 +114,16 @@ describe("a discussion's creation proposals", () => {
     });
 
     // Another discussion's notice reads nothing.
-    cache.apply([{ sequence: 1, kind: { CreationProposalChanged: { conversation_id: "c2", proposal_id: "x" } } }]);
+    cache.apply([
+      { sequence: 1, kind: { CreationProposalChanged: { conversation_id: "c2", proposal_id: "x" } } },
+    ]);
     expect(api.list).toHaveBeenCalledTimes(1);
 
     // A revision supersedes the first proposal: the list and the superseded detail are read again.
     rows = [summary("a", null, "Superseded"), summary("b", "a")];
-    cache.apply([{ sequence: 2, kind: { CreationProposalChanged: { conversation_id: "c1", proposal_id: "b" } } }]);
+    cache.apply([
+      { sequence: 2, kind: { CreationProposalChanged: { conversation_id: "c1", proposal_id: "b" } } },
+    ]);
     await vi.waitFor(() => {
       expect(store.getSnapshot().details.get("a")?.status).toBe("Superseded");
     });

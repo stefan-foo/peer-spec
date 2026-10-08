@@ -173,9 +173,10 @@ export function CreationReviewDialog({
           <span className="creation-review-name">{row.title}</span>
         </h3>
         <span className="proposal-caption">
-          {[`Revision ${String(revision)}`, ...(detail === undefined ? [] : [fileCount(detail.files.length)])].join(
-            " · ",
-          )}
+          {[
+            `Revision ${String(revision)}`,
+            ...(detail === undefined ? [] : [fileCount(detail.files.length)]),
+          ].join(" · ")}
         </span>
         <span className="proposal-decisions-spacer" />
         <span className="proposal-caption creation-review-status" data-status={row.status}>
@@ -188,7 +189,9 @@ export function CreationReviewDialog({
           {row.rationale}
         </p>
       )}
-      {detail === undefined && readFailure === null && <LoadingStatus>Reading the proposed files…</LoadingStatus>}
+      {detail === undefined && readFailure === null && (
+        <LoadingStatus>Reading the proposed files…</LoadingStatus>
+      )}
       {readFailure !== null && (
         <InlineNotice title="Couldn’t read the proposed files">
           {readFailure}{" "}
@@ -340,7 +343,8 @@ function ProposedFiles({ detail }: { detail: CreationProposalDetail }): ReactEle
   const [chosen, setChosen] = useState<string | null>(null);
   const [presentation, setPresentation] = useState<Presentation>("read");
   const [linkNotice, setLinkNotice] = useState(false);
-  const path = chosen !== null && items.some((item) => item.path === chosen) ? chosen : (items[0]?.path ?? null);
+  const path =
+    chosen !== null && items.some((item) => item.path === chosen) ? chosen : (items[0]?.path ?? null);
   const file = detail.files.find((candidate) => candidate.relative_path === path);
   return (
     <div className="creation-review-body">
