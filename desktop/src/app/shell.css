@@ -58,6 +58,32 @@ body {
   background: var(--color-content);
 }
 
+/*
+ * A specification's two views, Document and Discussions, share the content column (DESIGN.md,
+ * improvement 67). Both fill it; the one not shown stays laid out at the same size but invisible and
+ * inert, so the reader keeps its reading position without reflowing.
+ */
+.content-views {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.content-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.content-view[data-inactive] {
+  visibility: hidden;
+}
+
 .reader {
   display: flex;
   flex: 1 1 auto;

@@ -23,7 +23,7 @@ export function countLabel(count: number): string {
 /** Rows the strip shows before "Show all". */
 export const waitingCollapsedCount = 5;
 
-/** Rows the expanded strip asks the core for; a larger list belongs to the Discussions pane. */
+/** Rows the expanded strip asks the core for; a larger list belongs to the Discussions view. */
 export const waitingExpandedLimit = 200;
 
 /** What the strip draws: the rows and which of its two controls are offered. */
