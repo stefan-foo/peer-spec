@@ -589,3 +589,62 @@ fn outstanding_proposals_wire_shape_is_additive() {
         serde_json::json!({"proposals": [], "affected_paths": ["requirements.md"]})
     );
 }
+
+#[test]
+fn creation_notice_and_decision_wire_shapes_are_pinned() {
+    pinned(
+        ChangeKind::CreationProposalChanged {
+            conversation_id: "discussion".into(),
+            proposal_id: "creation".into(),
+        },
+        json!({"CreationProposalChanged":{"conversation_id":"discussion","proposal_id":"creation"}}),
+    );
+    pinned(
+        crate::review::CreationProposalStatus::Superseded,
+        json!("Superseded"),
+    );
+    let file = crate::review::CreationProposalFile {
+        relative_path: "requirements.md".into(),
+        source: "# Requirements\n".into(),
+        html: None,
+        revision: "digest".into(),
+    };
+    assert_eq!(
+        serde_json::to_value(file).unwrap(),
+        json!({"relative_path":"requirements.md","source":"# Requirements\n","html":null,"revision":"digest"})
+    );
+}
+
+#[test]
+fn creation_review_wire_shapes_are_pinned() {
+    let summary = crate::review::CreationProposalSummary {
+        ordinal: 1,
+        proposal_id: "creation".into(),
+        predecessor_id: None,
+        conversation_id: "discussion".into(),
+        project_id: "project".into(),
+        run_id: "run".into(),
+        rationale: "Rationale".into(),
+        title: "Title".into(),
+        root: "specs".into(),
+        folder: "New".into(),
+        group_digest: "digest".into(),
+        after_message_id: Some("run".into()),
+        status: crate::review::CreationProposalStatus::Pending,
+        specification_id: None,
+        decided_at: None,
+    };
+    let expected = json!({"ordinal":1,"proposal_id":"creation","predecessor_id":null,"conversation_id":"discussion","project_id":"project","run_id":"run","rationale":"Rationale","title":"Title","root":"specs","folder":"New","group_digest":"digest","after_message_id":"run","status":"Pending","specification_id":null,"decided_at":null});
+    assert_eq!(serde_json::to_value(&summary).unwrap(), expected);
+    let detail = crate::review::CreationProposalDetail {
+        summary,
+        status: crate::review::CreationProposalStatus::Pending,
+        files: vec![],
+        plan: None,
+        diagnostic: Some("Conflict".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(detail).unwrap(),
+        json!({"summary":expected,"status":"Pending","files":[],"plan":null,"diagnostic":"Conflict"})
+    );
+}

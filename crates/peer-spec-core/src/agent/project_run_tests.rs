@@ -156,17 +156,6 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
     fixture.configure_fake();
     let app = fixture.app();
 
-    // Agent mode creates specifications and is refused until creation proposals exist (T6).
-    let agent = fixture.draft("Draft a specification for exports");
-    let refused = app
-        .submit_and_act(submit(&agent, SubmitMode::Agent, None))
-        .unwrap_err();
-    assert!(
-        matches!(&refused, WorkbenchError::InvalidInput(message) if message.contains("Agent mode in project discussions")),
-        "{refused:?}"
-    );
-    assert_eq!(app.read_draft(&agent.id).unwrap().conversation_id, None);
-
     let draft = fixture.draft("What should we specify first?");
     let receipt = app
         .submit_and_act(submit(&draft, SubmitMode::Ask, None))
@@ -256,10 +245,6 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
         mode,
         choice: None,
     };
-    assert!(matches!(
-        app.queue_follow_up(follow_up(FollowUpMode::Agent)),
-        Err(WorkbenchError::InvalidInput(_))
-    ));
     assert!(matches!(
         app.queue_follow_up(follow_up(FollowUpMode::Ask)).unwrap(),
         FollowUpReceipt::Queued { .. }

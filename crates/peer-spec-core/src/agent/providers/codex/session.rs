@@ -44,10 +44,11 @@ pub(in crate::agent) fn drive_turn(
     transport: Transport,
     thread_id: String,
     start_id: u64,
-) -> Result<output::CompletedOutput, WorkbenchError> {
+) -> Result<output::FinalOutput, WorkbenchError> {
     run.status = AgentRunStatus::Running;
     persist(state, run)?;
     let mut session = TurnSession::new(transport, thread_id, start_id);
+    session.creation_output = capture.uses_creation()?;
     let result = session.drive(state, run, capture, stop, commands);
     if result.is_err() {
         session.decode_preview(run);
@@ -60,7 +61,7 @@ enum Received {
     Frame(Frame),
     Idle,
     /// The provider disconnected after a confirmed terminal event and acknowledgement.
-    Finished(output::CompletedOutput),
+    Finished(output::FinalOutput),
 }
 
 /// The pinned provider's live user-input request. Required turn identities cannot be omitted.
@@ -110,6 +111,7 @@ struct TurnSession {
     pending_async_answers: HashMap<u64, (String, Instant)>,
     terminal_received: bool,
     output: OutputStream,
+    creation_output: bool,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
     steering_wanted: bool,
@@ -170,6 +172,7 @@ impl TurnSession {
             pending_async_answers: HashMap::new(),
             terminal_received: false,
             output: OutputStream::default(),
+            creation_output: false,
             live: LiveRun {
                 last_persisted: Instant::now(),
                 preview_stale: false,
@@ -188,7 +191,7 @@ impl TurnSession {
         capture: &Capture,
         stop: &StopCheckpoint,
         commands: &mpsc::Receiver<Command>,
-    ) -> Result<output::CompletedOutput, WorkbenchError> {
+    ) -> Result<output::FinalOutput, WorkbenchError> {
         loop {
             self.stop_if_cancelled(stop)?;
             self.flush_preview(state, run)?;
@@ -575,7 +578,7 @@ impl TurnSession {
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
-    ) -> Result<Option<output::CompletedOutput>, WorkbenchError> {
+    ) -> Result<Option<output::FinalOutput>, WorkbenchError> {
         if !self.terminal_received
             || !self.is_acknowledged()
             || self.steering_receipt_is_pending()
@@ -593,7 +596,7 @@ impl TurnSession {
         persistence::save_published(&guard, run)?;
         drop(guard);
         self.persisted();
-        let completed = self.output.finish()?;
+        let completed = self.output.finish_for(self.creation_output)?;
         self.transport.terminate();
         Ok(Some(completed))
     }
@@ -690,7 +693,7 @@ impl TurnSession {
         &mut self,
         state: &Arc<CoreState>,
         run: &mut AgentRun,
-    ) -> Result<output::CompletedOutput, WorkbenchError> {
+    ) -> Result<output::FinalOutput, WorkbenchError> {
         // A confirmed answer remains valid if only a later steering receipt was lost.
         self.decode_preview(run);
         let guard = state
@@ -702,7 +705,7 @@ impl TurnSession {
         run.status = AgentRunStatus::Running;
         persistence::save_published(&guard, run)?;
         drop(guard);
-        let completed = self.output.finish()?;
+        let completed = self.output.finish_for(self.creation_output)?;
         self.transport.terminate();
         Ok(completed)
     }

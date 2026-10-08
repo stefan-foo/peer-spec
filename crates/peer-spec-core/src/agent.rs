@@ -10,7 +10,7 @@ mod choice;
 mod composer;
 mod continuity;
 mod follow_ups;
-mod output;
+pub(crate) mod output;
 mod ownership;
 mod persistence;
 mod policy;
