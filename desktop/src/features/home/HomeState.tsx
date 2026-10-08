@@ -1,99 +1,30 @@
-import {
-  type ReactNode,
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { type ReactNode, createContext, useContext, useMemo, useState } from "react";
 
-import { type NewDiscussionComposer, startNewDiscussion } from "../../ipc/composer";
-import { useComposerRegistry } from "../composer/ComposerSessions";
-
-/** Home's composer of one specification: its unposted global discussion, or why it could not start. */
-export type HomeComposer = NewDiscussionComposer;
+import { waitingCollapsedCount, waitingExpandedLimit } from "./homeModel";
+import { type WaitingForYou, useWaitingForYou } from "./useWaitingForYou";
 
 /** What Home keeps while it is not shown. */
 export interface HomeState {
-  /** The specification the person chose in the chip, or `null` before any choice. */
-  chosen: string | null;
-  choose: (specificationId: string) => void;
-  /** The specification most recently shown in this window. */
-  lastViewed: string | null;
-  /** The composer of `specificationId`, once started; `undefined` while it starts. */
-  composerOf: (specificationId: string) => HomeComposer | undefined;
-  /** Starts the composer of `specificationId` unless it exists or is starting. */
-  startComposer: (specificationId: string) => void;
+  /** What waits for the person across the catalog: the strip's rows and the sidebar's count. */
+  waiting: WaitingForYou;
+  /** The strip shows every waiting discussion instead of the first few. */
+  waitingExpanded: boolean;
+  setWaitingExpanded: (expanded: boolean) => void;
 }
 
 const HomeContext = createContext<HomeState | null>(null);
 
 /**
- * Home's state for the window's lifetime, so navigating to a specification and back keeps the
- * chip's choice and every unsent text. Each specification has its own Home composer: an unposted
- * specification-wide discussion started with the core's `start_chat_draft` (saved by the core once
- * it has text, so it also appears in that specification's list and survives a restart there).
- * Switching the chip shows the other specification's composer and leaves this one's text in
- * place. When a Home composer posts its first message, wherever it was shown, it became a
- * discussion and Home starts a fresh composer for that specification next time.
- * `viewedSpecificationId` is the specification the window shows now, or `null`.
+ * Home's state for the window's lifetime. It owns the window's single read of the discussions
+ * that wait (`useWaitingForYou`), because the sidebar's Home row counts them while Home itself is
+ * not shown, and keeps whether the strip is expanded across navigation.
  */
-export function HomeProvider({
-  viewedSpecificationId,
-  children,
-}: {
-  viewedSpecificationId: string | null;
-  children: ReactNode;
-}) {
-  const [chosen, setChosen] = useState<string | null>(null);
-  const [lastViewed, setLastViewed] = useState<string | null>(viewedSpecificationId);
-  if (viewedSpecificationId !== null && viewedSpecificationId !== lastViewed) {
-    setLastViewed(viewedSpecificationId);
-  }
-  const [composers, setComposers] = useState<ReadonlyMap<string, HomeComposer>>(new Map());
-  // Specifications whose composer was started or is starting, so a repeated request is ignored
-  // until its composer posts.
-  const requested = useRef(new Set<string>());
-  const registry = useComposerRegistry();
-
-  const startComposer = useCallback((specificationId: string) => {
-    if (requested.current.has(specificationId)) return;
-    requested.current.add(specificationId);
-    void startNewDiscussion(specificationId).then((composer) => {
-      setComposers((current) => new Map(current).set(specificationId, composer));
-    });
-  }, []);
-
-  // A Home composer that posted its first message is a discussion now; forget it. The updater
-  // only repeats idempotent removals, so a replayed update stays correct.
-  useEffect(
-    () =>
-      registry.observePosted((draftId) => {
-        setComposers((current) => {
-          const entry = [...current].find(
-            ([, composer]) => composer.kind === "ready" && composer.draft.id === draftId,
-          );
-          if (entry === undefined) return current;
-          requested.current.delete(entry[0]);
-          const next = new Map(current);
-          next.delete(entry[0]);
-          return next;
-        });
-      }),
-    [registry],
-  );
-
+export function HomeProvider({ children }: { children: ReactNode }) {
+  const [waitingExpanded, setWaitingExpanded] = useState(false);
+  const waiting = useWaitingForYou(waitingExpanded ? waitingExpandedLimit : waitingCollapsedCount);
   const value = useMemo<HomeState>(
-    () => ({
-      chosen,
-      choose: setChosen,
-      lastViewed,
-      composerOf: (specificationId) => composers.get(specificationId),
-      startComposer,
-    }),
-    [chosen, lastViewed, composers, startComposer],
+    () => ({ waiting, waitingExpanded, setWaitingExpanded }),
+    [waiting, waitingExpanded],
   );
   return <HomeContext.Provider value={value}>{children}</HomeContext.Provider>;
 }
