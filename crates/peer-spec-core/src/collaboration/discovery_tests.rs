@@ -624,6 +624,37 @@ fn the_listing_set_is_bounded_and_known_listings_still_update() {
 
 // ---- the library thread (ignored: binds UDP sockets, needs multicast) ----
 
+#[test]
+fn disabled_discovery_refuses_before_starting_any_radio_and_reenable_does_not_restart_it() {
+    let installation = super::super::test_fixture::Installation::new();
+    installation.set_collaboration_enabled(false).unwrap();
+    let policy = InterfacePolicy::named(["no such interface"]);
+    assert!(matches!(
+        Browser::start(&installation, &policy),
+        Err(DiscoveryError::Capability(_))
+    ));
+    let advertisement = Advertisement::new(
+        SessionLabel::sanitize("Spec").unwrap(),
+        session_id(),
+        host(),
+        JoinModeHint::Open,
+        NonZeroU16::new(4433).unwrap(),
+    );
+    assert!(matches!(
+        advertisement.start(&installation, &policy),
+        Err(DiscoveryError::Capability(_))
+    ));
+    assert_eq!(
+        installation.collaboration_state().unwrap().phase,
+        super::super::lifecycle::CollaborationPhase::Disabled
+    );
+    installation.set_collaboration_enabled(true).unwrap();
+    assert_eq!(
+        installation.collaboration_state().unwrap().phase,
+        super::super::lifecycle::CollaborationPhase::EnabledIdle
+    );
+}
+
 fn poll_until(
     browser: &mut Browser,
     seconds: u64,
@@ -643,6 +674,7 @@ fn poll_until(
 #[test]
 #[ignore = "starts the mdns-sd thread, which binds UDP on all interfaces (Windows Firewall or macOS Local Network prompt) and needs multicast over loopback; run with --ignored"]
 fn an_advertisement_is_found_on_this_host_and_withdrawn_when_stopped() {
+    let installation = super::super::test_fixture::Installation::new();
     const PORT: u16 = 47353;
     let policy = InterfacePolicy::loopback_only();
     let advertisement = Advertisement::new(
@@ -652,14 +684,16 @@ fn an_advertisement_is_found_on_this_host_and_withdrawn_when_stopped() {
         JoinModeHint::Open,
         NonZeroU16::new(4433).unwrap(),
     );
-    let mut handle = advertisement.start_on_port(&policy, PORT).unwrap();
+    let mut handle = advertisement
+        .start_on_port(&installation, &policy, PORT)
+        .unwrap();
     assert!(matches!(
-        handle.network_status(),
+        handle.network_status().unwrap(),
         NetworkStatus::Ready { .. }
     ));
-    let mut browser = Browser::start_on_port(&policy, PORT).unwrap();
+    let mut browser = Browser::start_on_port(&installation, &policy, PORT).unwrap();
     assert!(matches!(
-        browser.network_status(),
+        browser.network_status().unwrap(),
         NetworkStatus::Ready { .. }
     ));
 
@@ -684,7 +718,7 @@ fn an_advertisement_is_found_on_this_host_and_withdrawn_when_stopped() {
             .endpoints
             .contains(&"127.0.0.1:4433".parse().unwrap())
     );
-    assert_eq!(browser.sessions().count(), 1);
+    assert_eq!(browser.sessions().unwrap().len(), 1);
 
     handle.stop().unwrap();
     let updates = poll_until(&mut browser, 10, |all| {
@@ -695,17 +729,21 @@ fn an_advertisement_is_found_on_this_host_and_withdrawn_when_stopped() {
         updates.iter().any(|update| matches!(update, BrowseUpdate::Withdrawn { instance } if *instance == session.instance)),
         "the goodbye did not withdraw the listing within 10 s: {updates:?}"
     );
-    assert_eq!(browser.sessions().count(), 0);
+    assert_eq!(browser.sessions().unwrap().len(), 0);
     browser.stop().unwrap();
 }
 
 #[test]
 #[ignore = "starts the mdns-sd thread, which binds UDP on all interfaces (Windows Firewall or macOS Local Network prompt); run with --ignored"]
 fn no_admitted_interface_is_reported_apart_from_nothing_found() {
+    let installation = super::super::test_fixture::Installation::new();
     const PORT: u16 = 47354;
     let policy = InterfacePolicy::named(["no such interface"]);
-    let mut browser = Browser::start_on_port(&policy, PORT).unwrap();
-    assert_eq!(browser.network_status(), NetworkStatus::NoEligibleInterface);
+    let mut browser = Browser::start_on_port(&installation, &policy, PORT).unwrap();
+    assert_eq!(
+        browser.network_status().unwrap(),
+        NetworkStatus::NoEligibleInterface
+    );
     assert_eq!(browser.poll(Duration::from_millis(100)), Ok(Vec::new()));
     browser.stop().unwrap();
 
@@ -716,23 +754,31 @@ fn no_admitted_interface_is_reported_apart_from_nothing_found() {
         JoinModeHint::Secured,
         NonZeroU16::new(4433).unwrap(),
     );
-    let mut handle = advertisement.start_on_port(&policy, PORT).unwrap();
-    assert_eq!(handle.network_status(), NetworkStatus::NoEligibleInterface);
+    let mut handle = advertisement
+        .start_on_port(&installation, &policy, PORT)
+        .unwrap();
+    assert_eq!(
+        handle.network_status().unwrap(),
+        NetworkStatus::NoEligibleInterface
+    );
     handle.stop().unwrap();
 }
 
 #[test]
 #[ignore = "starts the mdns-sd thread, which binds UDP on all interfaces (Windows Firewall or macOS Local Network prompt); run with --ignored"]
 fn dropping_a_handle_ends_its_thread_and_frees_the_port() {
+    let installation = super::super::test_fixture::Installation::new();
     const PORT: u16 = 47355;
     let policy = InterfacePolicy::named(["no such interface"]);
     for _ in 0..3 {
-        let browser = Browser::start_on_port(&policy, PORT).unwrap();
+        let browser = Browser::start_on_port(&installation, &policy, PORT).unwrap();
         drop(browser);
     }
-    let mut browser = Browser::start_on_port(&policy, PORT).unwrap();
+    let mut browser = Browser::start_on_port(&installation, &policy, PORT).unwrap();
     assert_eq!(browser.poll(Duration::ZERO), Ok(Vec::new()));
-    assert_eq!(browser.finish(), Ok(()));
-    assert_eq!(browser.finish(), Ok(()));
-    assert_eq!(browser.poll(Duration::ZERO), Err(DiscoveryError::Stopped));
+    installation.set_collaboration_enabled(false).unwrap();
+    assert!(matches!(
+        browser.poll(Duration::ZERO),
+        Err(DiscoveryError::Capability(_))
+    ));
 }
