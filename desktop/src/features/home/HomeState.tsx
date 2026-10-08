@@ -53,34 +53,34 @@ export function HomeProvider({
     setLastViewed(viewedSpecificationId);
   }
   const [composers, setComposers] = useState<ReadonlyMap<string, HomeComposer>>(new Map());
-  // The same map as `composers`, for callbacks that must stay stable across its changes.
-  const heldComposers = useRef(composers);
-  const starting = useRef(new Set<string>());
+  // Specifications whose composer was started or is starting, so a repeated request is ignored
+  // until its composer posts.
+  const requested = useRef(new Set<string>());
   const registry = useComposerRegistry();
 
   const startComposer = useCallback((specificationId: string) => {
-    if (heldComposers.current.has(specificationId) || starting.current.has(specificationId)) return;
-    starting.current.add(specificationId);
+    if (requested.current.has(specificationId)) return;
+    requested.current.add(specificationId);
     void startNewDiscussion(specificationId).then((composer) => {
-      starting.current.delete(specificationId);
-      const next = new Map(heldComposers.current).set(specificationId, composer);
-      heldComposers.current = next;
-      setComposers(next);
+      setComposers((current) => new Map(current).set(specificationId, composer));
     });
   }, []);
 
-  // A Home composer that posted its first message is a discussion now; forget it.
+  // A Home composer that posted its first message is a discussion now; forget it. The updater
+  // only repeats idempotent removals, so a replayed update stays correct.
   useEffect(
     () =>
       registry.observePosted((draftId) => {
-        const entry = [...heldComposers.current].find(
-          ([, composer]) => composer.kind === "ready" && composer.draft.id === draftId,
-        );
-        if (entry === undefined) return;
-        const next = new Map(heldComposers.current);
-        next.delete(entry[0]);
-        heldComposers.current = next;
-        setComposers(next);
+        setComposers((current) => {
+          const entry = [...current].find(
+            ([, composer]) => composer.kind === "ready" && composer.draft.id === draftId,
+          );
+          if (entry === undefined) return current;
+          requested.current.delete(entry[0]);
+          const next = new Map(current);
+          next.delete(entry[0]);
+          return next;
+        });
       }),
     [registry],
   );
