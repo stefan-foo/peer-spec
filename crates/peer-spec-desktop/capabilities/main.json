@@ -49,6 +49,8 @@
     "allow-set-project-roots",
     "allow-preview-creation",
     "allow-create-specification",
+    "allow-create-specification-from-proposal",
+    "allow-specification-origin",
     "allow-list-creation-proposals",
     "allow-read-creation-proposal",
     "allow-preview-creation-proposal",

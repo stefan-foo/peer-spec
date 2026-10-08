@@ -21,6 +21,48 @@ pub use preferences::{ComposerPreferences, DiscussionComposerMode};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
 pub(crate) use summaries::publish_groups;
+
+/// Moves a project discussion exactly once during its own specification registration.
+/// The caller owns the registration transaction; immutable messages and run evidence stay put.
+pub(crate) fn move_to_specification(
+    connection: &Connection,
+    conversation: &str,
+    project: &str,
+    specification: &str,
+) -> Result<(), WorkbenchError> {
+    deletion::require_live(connection, conversation)?;
+    if connection.execute("UPDATE conversations SET specification_id=?3,project_id=NULL WHERE id=?1 AND project_id=?2 AND specification_id IS NULL", params![conversation,project,specification])? != 1 {
+        return Err(WorkbenchError::RecoveryRequired("The originating discussion is no longer owned by this project; the published folder is retained.".into()));
+    }
+    connection.execute(
+        "UPDATE drafts SET specification_id=?2,project_id=NULL WHERE conversation_id=?1",
+        params![conversation, specification],
+    )?;
+    connection.execute("UPDATE specifications SET last_activity_at=(SELECT MAX(v.recorded_at) FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version WHERE m.conversation_id=?1) WHERE id=?2", params![conversation,specification])?;
+    Ok(())
+}
+
+/// Updates unsaved reply ownership and publishes both sides of a committed move.
+pub(crate) fn publish_move(
+    state: &mut WriterSection<'_>,
+    conversation: &str,
+    project: &str,
+    specification: &str,
+) -> Result<(), WorkbenchError> {
+    for draft in state
+        .transient_drafts
+        .values_mut()
+        .filter(|d| d.draft.conversation_id.as_deref() == Some(conversation))
+    {
+        draft.draft.specification_id = Some(specification.into());
+        draft.draft.project_id = None;
+    }
+    state.publish(ChangeKind::DiscussionGroupChanged {
+        project_id: Some(project.into()),
+        specification_id: None,
+    })?;
+    publish_changed(state, conversation)
+}
 pub use summaries::{
     BellPage, DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention,
     DiscussionCursor, DiscussionFilter, DiscussionGroup, DiscussionPage, DiscussionPreview,

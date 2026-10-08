@@ -24,6 +24,28 @@ list the app already keeps and starts no scan or agent. It is keyboard-only for 
 menu does not list it yet, and the Swift app has no palette. Focused checks from `desktop/`:
 `npx vitest run src/features/palette src/app/appCommands.test.ts`.
 
+## Create specification from a proposal
+
+The core and desktop host can **Create specification** from a reviewed project-discussion
+[creation proposal](agent-and-proposals.md#creation-proposals-spec-014-t6). Preview shows the
+destination and missing parents; an edited folder needs a fresh preview. Create installs the
+whole reviewed manifest through a private stage and one exclusive directory rename. An existing
+folder is a conflict naming that folder; its files stay intact and the proposal stays Pending.
+The proposed title becomes the specification's manual title. Add specification uses this same
+journal with its escaped `README.md` as a one-file manifest. Review controls arrive with T8.
+
+Each folder and file has intent and completion rows with observed identities; every file is
+reopened and verified before publication. On restart, a published folder is registered; a fully
+verified stage with publication intent is published; an owned partial stage is removed. Unknown
+or replaced entries produce a failed creation offering Discard, which removes only journal-owned
+entries and keeps user files. Failed creations do not block other creation or project closure.
+`specification_origin` retains the original proposal, run, discussion and file revisions.
+
+Focused core checks: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- creation recovery
+journal review::creation conversations`, then `--test project_lifecycle --test workbench_flows
+--test baseline_store`. On Mac use `./scripts/test-core.sh` with those same arguments. No UI or
+real-provider verification is implied by these core checks.
+
 ## Specification discovery and catalog search
 
 V1's sidebar automatically discovers specs under **`.specs` and `specs`** in each added project. Directories are configurable per project. In Specification locations, press **Tab** to complete project-relative folders, including `.specs`, and continue into nested folders. For ambiguous matches, Tab completes the shared prefix; another Tab opens native choices with arrow-key/Return selection and Escape dismissal. Shift-Tab moves focus backward; Save applies the locations. Native search covers **all projects and specifications** without a scope selector, retains parent context and never changes the open document or draft merely because a row is filtered out.

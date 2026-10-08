@@ -216,7 +216,7 @@ struct FeedState {
     published: HashMap<VersionKey, u64>,
     /// The derived attention and group last announced per discussion, for
     /// [`ChangeKind::DiscussionGroupChanged`]. Bounded like `published`.
-    attention: HashMap<String, (Option<DiscussionAttention>, Option<DiscussionGroup>)>,
+    attention: HashMap<String, GroupObservation>,
     waiters: Vec<(u64, Waker)>,
     next_waiter: u64,
     /// Set once by [`ChangeFeed::close`]; every wait then fails with [`WorkbenchError::Closed`].
@@ -230,6 +230,16 @@ enum VersionKey {
     Steering(String),
     FollowUps(String),
     Editing(String),
+}
+
+/// The last announced owner and derived groups of a discussion. An owner move changes both
+/// lists even when a resolved discussion has no attention or group.
+#[derive(PartialEq, Eq)]
+struct GroupObservation {
+    project_id: Option<String>,
+    specification_id: Option<String>,
+    attention: Option<DiscussionAttention>,
+    group: Option<DiscussionGroup>,
 }
 
 impl ChangeKind {
@@ -301,7 +311,7 @@ impl ChangeFeed {
 
     /// Records the group and attention just derived from committed rows for discussions of one
     /// owner (`specification_id`, or a project discussion's `project_id` alone) and appends one [`ChangeKind::DiscussionGroupChanged`] when any of
-    /// them differs from the value last announced for it, or was never announced. Returns whether
+    /// its owner or derived value differs from what was last announced, or was never announced. Returns whether
     /// a notice was appended.
     pub(crate) fn publish_groups(
         &self,
@@ -312,7 +322,12 @@ impl ChangeFeed {
         let mut state = recover_lock(&self.state);
         let mut changed = false;
         for (conversation_id, attention, group) in observed {
-            let derived = (attention, group);
+            let derived = GroupObservation {
+                project_id: project_id.clone(),
+                specification_id: specification_id.map(str::to_owned),
+                attention,
+                group,
+            };
             if state.attention.get(&conversation_id) != Some(&derived) {
                 if state.attention.len() >= REMEMBERED_VERSIONS {
                     state.attention.clear();

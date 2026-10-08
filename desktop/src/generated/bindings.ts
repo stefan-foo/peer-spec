@@ -2112,6 +2112,14 @@ export type SourceSpan = {
 /**  A renderer location is either text with UTF-16 endpoints or a complete diagram source block. */
 export type SourceSpanKind = "Text" | "Diagram";
 
+/**  Immutable first source history of a specification created from a project discussion. */
+export type SpecificationOrigin = {
+	creation_proposal_id: string,
+	conversation_id: string,
+	run_id: string,
+	files: ([string, string])[],
+};
+
 /**  A catalog identity that survives temporary source unavailability. */
 export type SpecificationRow = {
 	id: string,

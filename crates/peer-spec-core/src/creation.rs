@@ -5,9 +5,10 @@
 //! preceded by a committed `operation_steps` intent row with its project-relative path and
 //! followed by a completion row with the identity it observed: `Reserved` (with the
 //! `creation_operations` row), `ParentIntent`/`ParentCreated` per absent parent,
-//! `StagingIntent`/`StagingCreated` (`<root>/.peer-spec-create-<id>`), `StageIntent`/`Staged`
-//! (its `README.md`), `PublishIntent`/`Published` (exclusive rename to the destination), then
-//! `SettleIntent`/`Settled` with the catalog registration.
+//! `StagingIntent`/`StagingCreated` (`<root>/.peer-spec-create-<id>`), `FolderIntent`/`FolderCreated`
+//! for manifest subfolders, `StageIntent`/`Staged` for each object, `Verified` after rereading,
+//! `PublishIntent`/`Published` (exclusive rename), then `SettleIntent`/`Settled` with registration
+//! and the originating discussion's atomic move. Manual creation is a one-README manifest.
 //!
 //! States: `preparing` (in flight, the only state that fences its project), `complete`,
 //! `failed` (needs a decision: Discard) and `abandoned`. Classification, after a failed step and
@@ -16,8 +17,8 @@
 //! | Observation | Outcome |
 //! |---|---|
 //! | the destination is the journaled staging directory (published) | register, `complete` |
-//! | the stage holds only the expected README (OS metadata ignored) and publication was journaled, destination absent | publish, register, `complete` |
-//! | the stage holds only an unpublished, partial or unexpected-for-publication README | remove the stage, `abandoned` |
+//! | the stage exactly matches the verified manifest and publication was journaled, destination absent | publish, register, `complete` |
+//! | the stage holds only journal-owned partial or unverified entries | remove the stage, `abandoned` |
 //! | neither stage nor own destination exists | `abandoned` |
 //! | anything else, or the project cannot be observed | `failed`, Discard offered |
 use crate::journal::{Observation, StepKind, Steps, Writer};
@@ -32,8 +33,36 @@ use std::path::Path;
 
 const README: &str = "README.md";
 
+/// Immutable first source history of a specification created from a project discussion.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SpecificationOrigin {
+    pub creation_proposal_id: String,
+    pub conversation_id: String,
+    pub run_id: String,
+    pub files: Vec<(String, String)>,
+}
+
+/// Publishes an origin only after the catalog, proposal decision and move have committed.
+fn publish_origin(
+    state: &mut crate::WriterSection<'_>,
+    record: &CreationRecord,
+    specification: &str,
+) -> Result<(), WorkbenchError> {
+    if let (Some(proposal), Some(conversation)) =
+        (&record.creation_proposal_id, &record.conversation_id)
+    {
+        state.publish(crate::ChangeKind::CreationProposalChanged {
+            conversation_id: conversation.clone(),
+            proposal_id: proposal.clone(),
+        })?;
+        crate::conversations::publish_move(state, conversation, &record.project_id, specification)?;
+    }
+    Ok(())
+}
+
 /// Sorted object references used by creation and recovery.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ManifestEntry {
     pub relative_path: String,
     pub digest: String,
@@ -173,13 +202,15 @@ pub(crate) struct CreationRecord {
     pub parents: Vec<(String, Option<String>)>,
     pub title: String,
     pub manifest: Vec<ManifestEntry>,
+    pub creation_proposal_id: Option<String>,
+    pub conversation_id: Option<String>,
 }
 
 impl CreationRecord {
     fn read(connection: &rusqlite::Connection, id: &str) -> Result<Self, WorkbenchError> {
         let row = connection
             .query_row(
-                "SELECT id,project_id,target,stage,parents,title,manifest FROM creation_operations WHERE id=?1",
+                "SELECT o.id,o.project_id,o.target,o.stage,o.parents,o.title,o.manifest,o.creation_proposal_id,p.conversation_id FROM creation_operations o LEFT JOIN creation_proposals p ON p.id=o.creation_proposal_id WHERE o.id=?1",
                 [id],
                 |r| {
                     Ok((
@@ -190,12 +221,24 @@ impl CreationRecord {
                         r.get::<_, String>(4)?,
                         r.get::<_, String>(5)?,
                         r.get::<_, String>(6)?,
+                        r.get::<_, Option<String>>(7)?,
+                        r.get::<_, Option<String>>(8)?,
                     ))
                 },
             )
             .optional()?
             .ok_or_else(|| WorkbenchError::Unavailable("The creation is not retained.".into()))?;
-        let (id, project_id, target, stage, parents, title, manifest) = row;
+        let (
+            id,
+            project_id,
+            target,
+            stage,
+            parents,
+            title,
+            manifest,
+            creation_proposal_id,
+            conversation_id,
+        ) = row;
         let parents = serde_json::from_str(&parents).map_err(|error| {
             WorkbenchError::RecoveryRequired(format!(
                 "The creation journal's parent plan is unreadable: {error}"
@@ -208,6 +251,8 @@ impl CreationRecord {
             stage,
             parents,
             title,
+            creation_proposal_id,
+            conversation_id,
             manifest: serde_json::from_str(&manifest).map_err(|e| {
                 WorkbenchError::RecoveryRequired(format!(
                     "The creation manifest is unreadable: {e}"
@@ -219,6 +264,41 @@ impl CreationRecord {
     fn stage_name(&self) -> Result<String, WorkbenchError> {
         file_name(&self.stage)
     }
+}
+
+/// Verifies the retained operation manifest against immutable proposal evidence.
+pub(crate) fn origin(
+    connection: &rusqlite::Connection,
+    operation: &str,
+    proposal: &crate::review::creation::CreationProposal,
+    specification: &str,
+) -> Result<SpecificationOrigin, WorkbenchError> {
+    let record = CreationRecord::read(connection, operation)?;
+    let manifest = proposal
+        .files
+        .iter()
+        .map(|f| ManifestEntry {
+            relative_path: f.relative_path.clone(),
+            digest: f.digest.clone(),
+        })
+        .collect::<Vec<_>>();
+    if manifest != record.manifest
+        || proposal.summary.status != crate::review::CreationProposalStatus::Created
+        || proposal.summary.specification_id.as_deref() != Some(specification)
+    {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The specification origin does not match its retained proposal.".into(),
+        ));
+    }
+    Ok(SpecificationOrigin {
+        creation_proposal_id: proposal.summary.proposal_id.clone(),
+        conversation_id: proposal.summary.conversation_id.clone(),
+        run_id: proposal.summary.run_id.clone(),
+        files: manifest
+            .into_iter()
+            .map(|f| (f.relative_path, f.digest))
+            .collect(),
+    })
 }
 
 fn file_name(relative: &str) -> Result<String, WorkbenchError> {
@@ -243,6 +323,7 @@ pub(crate) fn create(
     project: &ProjectRow,
     prepared: &PreparedCreation,
     title: &str,
+    manifest: Vec<ManifestEntry>,
 ) -> Result<String, WorkbenchError> {
     let title = title.trim();
     validate_title(title)?;
@@ -254,6 +335,11 @@ pub(crate) fn create(
     }
     let root_path = SpecPath::parse(&prepared.root)?;
     let operation = uuid::Uuid::new_v4().to_string();
+    let origin = prepared
+        .creation_proposal_id
+        .as_deref()
+        .map(|id| crate::review::creation::load(&*core.reads()?, id))
+        .transpose()?;
     let record = CreationRecord {
         target: root_path.join(&prepared.folder)?.into_string(),
         stage: root_path
@@ -263,10 +349,9 @@ pub(crate) fn create(
         project_id: project.id.clone(),
         parents: prepared.parents.clone(),
         title: title.into(),
-        manifest: vec![ManifestEntry {
-            relative_path: README.into(),
-            digest: files::digest(&initial_readme(title)),
-        }],
+        manifest,
+        creation_proposal_id: prepared.creation_proposal_id.clone(),
+        conversation_id: origin.as_ref().map(|p| p.summary.conversation_id.clone()),
     };
     {
         let state = core.writer()?;
@@ -285,7 +370,36 @@ pub(crate) fn create(
         state
             .checkouts
             .require_unreserved(Path::new(&project.path))?;
-        transaction.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,manifest) VALUES(?1,?2,?3,?4,'preparing',?5,?6,?7)",params![record.id,record.project_id,record.target,record.stage,serde_json::to_string(&record.parents)?,record.title,serde_json::to_string(&record.manifest)?])?;
+        if let Some(id) = &record.creation_proposal_id {
+            let proposal = crate::review::creation::load(&transaction, id)?;
+            crate::review::creation::require_pending(&transaction, &proposal)?;
+            let expected_manifest = proposal
+                .files
+                .iter()
+                .map(|f| ManifestEntry {
+                    relative_path: f.relative_path.clone(),
+                    digest: f.digest.clone(),
+                })
+                .collect::<Vec<_>>();
+            if proposal.summary.project_id != record.project_id
+                || proposal.summary.root != prepared.root
+                || proposal.summary.title.trim() != title
+                || expected_manifest != record.manifest
+            {
+                return Err(WorkbenchError::Conflict(
+                    "The creation no longer matches its reviewed proposal.".into(),
+                ));
+            }
+            let reserved: bool = transaction.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1)",
+                [&proposal.summary.conversation_id],
+                |r| r.get(0),
+            )?;
+            if reserved {
+                return Err(WorkbenchError::Conflict("An agent run owns this discussion. Finish or stop it before creating the specification.".into()));
+            }
+        }
+        transaction.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,manifest,creation_proposal_id) VALUES(?1,?2,?3,?4,'preparing',?5,?6,?7,?8)",params![record.id,record.project_id,record.target,record.stage,serde_json::to_string(&record.parents)?,record.title,serde_json::to_string(&record.manifest)?,record.creation_proposal_id])?;
         crate::journal::record(
             &transaction,
             &state.store.directory,
@@ -305,6 +419,7 @@ pub(crate) fn create(
             match register(&state.store, project, &record, &identity) {
                 Ok(id) => {
                     state.publish_catalog()?;
+                    publish_origin(&mut state, &record, &id)?;
                     return Ok(id);
                 }
                 Err(error) => error,
@@ -374,32 +489,79 @@ fn build(
         Some(&record.stage),
         &Observation::identity(stage_identity.clone()),
     )?;
-    let readme_path = format!("{}/{README}", record.stage);
+    for relative in manifest_folders(record)? {
+        let path = SpecPath::parse(&relative)?;
+        let containing = match path.parent() {
+            Some(parent) => files::open_relative(&stage, &parent, true)?,
+            None => stage.try_clone()?,
+        };
+        let journal_path = format!("{}/{relative}", record.stage);
+        writer.record(
+            &record.id,
+            StepKind::FolderIntent,
+            Some(&journal_path),
+            &Observation::default(),
+        )?;
+        mkdir(&containing, path.file_name())?;
+        let directory = files::open_child(&containing, path.file_name(), true)?;
+        writer.record(
+            &record.id,
+            StepKind::FolderCreated,
+            Some(&journal_path),
+            &Observation::identity(files::identity(&directory)?),
+        )?;
+    }
+    let objects = writer.with_store(|store| Ok(store.directory.clone()))?;
+    for entry in &record.manifest {
+        let path = SpecPath::parse(&entry.relative_path)?;
+        let containing = match path.parent() {
+            Some(parent) => files::open_relative(&stage, &parent, true)?,
+            None => stage.try_clone()?,
+        };
+        let bytes = crate::review::creation::object(&objects, &entry.digest)?;
+        let journal_path = format!("{}/{}", record.stage, entry.relative_path);
+        writer.record(
+            &record.id,
+            StepKind::StageIntent,
+            Some(&journal_path),
+            &Observation::default(),
+        )?;
+        let mut file = platform::create_new_child_file(
+            &containing,
+            path.file_name().as_ref(),
+            AccessMode::SHARED_FILE,
+        )?;
+        file.write_all(&bytes)?;
+        file.sync_all()?;
+        platform::sync_directory(&containing)?;
+        let identity = files::identity(&file)?;
+        // Windows requires every staged file to be closed before the directory rename.
+        drop(file);
+        writer.record(
+            &record.id,
+            StepKind::Staged,
+            Some(&journal_path),
+            &Observation {
+                identity: Some(identity),
+                digest: Some(entry.digest.clone()),
+                ..Observation::default()
+            },
+        )?;
+    }
+    let steps = writer.steps(&record.id)?;
+    for entry in &record.manifest {
+        if !file_matches(&stage, record, entry, &steps)? {
+            return Err(WorkbenchError::Conflict(
+                "A staged creation file changed before verification.".into(),
+            ));
+        }
+    }
     writer.record(
         &record.id,
-        StepKind::StageIntent,
-        Some(&readme_path),
-        &Observation::default(),
+        StepKind::Verified,
+        Some(&record.stage),
+        &Observation::identity(stage_identity.clone()),
     )?;
-    // Exclusively creates a fixed ordinary filename in the owned staging directory.
-    let mut file =
-        platform::create_new_child_file(&stage, README.as_ref(), AccessMode::SHARED_FILE)?;
-    file.write_all(&initial_readme(&record.title))?;
-    file.sync_all()?;
-    platform::sync_directory(&stage)?;
-    writer.record(
-        &record.id,
-        StepKind::Staged,
-        Some(&readme_path),
-        &Observation {
-            identity: Some(files::identity(&file)?),
-            digest: Some(record.manifest[0].digest.clone()),
-            ..Observation::default()
-        },
-    )?;
-    // Close the README before the stage moves: Windows refuses to rename a directory while a
-    // file inside it is open.
-    drop(file);
     verify_parents(project, expected, &recorded)?;
     publish(writer, &parent, record, &stage_identity)?;
     verify_parents(project, expected, &recorded)?;
@@ -459,6 +621,60 @@ fn initial_readme(title: &str) -> Vec<u8> {
     format!("# {escaped}\n").into_bytes()
 }
 
+/// Installs the manual creation's escaped README before the common journal starts.
+pub(crate) fn readme_manifest(
+    core: &CoreState,
+    title: &str,
+) -> Result<Vec<ManifestEntry>, WorkbenchError> {
+    validate_title(title.trim())?;
+    let bytes = initial_readme(title.trim());
+    let digest = files::digest(&bytes);
+    core.objects().install(&digest, &bytes)?;
+    Ok(vec![ManifestEntry {
+        relative_path: README.into(),
+        digest,
+    }])
+}
+
+/// Validates retained paths and returns their directories in parent-first order.
+fn manifest_folders(record: &CreationRecord) -> Result<Vec<String>, WorkbenchError> {
+    let mut paths = std::collections::BTreeSet::new();
+    let mut folders = std::collections::BTreeSet::new();
+    if record.manifest.is_empty() || record.manifest.len() > 2000 {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The creation manifest has an invalid file count.".into(),
+        ));
+    }
+    for entry in &record.manifest {
+        let path = SpecPath::parse(&entry.relative_path)?;
+        if path.as_str() != entry.relative_path
+            || path.depth() > 20
+            || path.names().any(reserved_name)
+            || !paths.insert(crate::spec_path::folded_name(path.as_str()))
+        {
+            return Err(WorkbenchError::RecoveryRequired(
+                "The creation manifest has an invalid or duplicate path.".into(),
+            ));
+        }
+        let mut parent = path.parent();
+        while let Some(path) = parent {
+            folders.insert(path.as_str().to_owned());
+            parent = path.parent();
+        }
+    }
+    if folders
+        .iter()
+        .any(|f| paths.contains(&crate::spec_path::folded_name(f)))
+    {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The creation manifest has a file/folder clash.".into(),
+        ));
+    }
+    let mut folders = folders.into_iter().collect::<Vec<_>>();
+    folders.sort_by_key(|f| (f.split('/').count(), f.clone()));
+    Ok(folders)
+}
+
 /// Reopens every recorded parent through the project root with identity `expected`.
 fn verify_parents(
     project: &ProjectRow,
@@ -498,6 +714,42 @@ fn register(
         "UPDATE specifications SET title=?1,title_is_manual=1 WHERE id=?2",
         params![record.title, id],
     )?;
+    if let (Some(proposal), Some(conversation)) =
+        (&record.creation_proposal_id, &record.conversation_id)
+    {
+        let evidence = crate::review::creation::load(&transaction, proposal)?;
+        let expected_manifest = evidence
+            .files
+            .iter()
+            .map(|f| ManifestEntry {
+                relative_path: f.relative_path.clone(),
+                digest: f.digest.clone(),
+            })
+            .collect::<Vec<_>>();
+        if evidence.summary.conversation_id != *conversation
+            || evidence.summary.project_id != record.project_id
+            || expected_manifest != record.manifest
+            || evidence.summary.title.trim() != record.title
+            || parent_path(&record.target)?.as_str() != evidence.summary.root
+        {
+            return Err(WorkbenchError::RecoveryRequired(
+                "The creation origin does not match its discussion.".into(),
+            ));
+        }
+        crate::conversations::move_to_specification(
+            &transaction,
+            conversation,
+            &record.project_id,
+            &id,
+        )?;
+        if transaction.execute("UPDATE creation_proposals SET status='Created',specification_id=?2,decided_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id=?1 AND status='Pending'", params![proposal,id])? != 1 {
+            return Err(WorkbenchError::RecoveryRequired("The creation proposal is no longer Pending; the published folder is retained.".into()));
+        }
+    } else if record.creation_proposal_id.is_some() || record.conversation_id.is_some() {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The creation origin is incomplete.".into(),
+        ));
+    }
     for kind in [StepKind::SettleIntent, StepKind::Settled] {
         crate::journal::record(
             &transaction,
@@ -509,8 +761,8 @@ fn register(
         )?;
     }
     store.connection.execute(
-        "UPDATE creation_operations SET state='complete',diagnostic=NULL WHERE id=?1",
-        [&record.id],
+        "UPDATE creation_operations SET state='complete',diagnostic=NULL,specification_id=?2 WHERE id=?1",
+        params![record.id,id],
     )?;
     transaction.commit()?;
     crate::journal::committed(
@@ -546,212 +798,314 @@ enum Settled {
     Failed(String),
 }
 
-/// What an observation of the destination and stage found.
+/// Disk facts used to settle a bounded manifest tree.
 enum Observed {
-    /// The destination is the journaled stage folder.
     Published(String),
-    /// The stage holds only the expected README and publication was journaled.
-    ReadyToPublish {
-        identity: String,
-        metadata_names: Vec<String>,
-    },
-    /// The stage is app-owned and holds only an unpublishable README (or nothing).
-    RemovableStage {
-        has_readme: bool,
-        metadata_names: Vec<String>,
-    },
-    /// Neither the stage nor an own destination exists.
+    ReadyToPublish(String),
+    RemovableStage,
     Nothing,
     Blocked(String),
 }
 
-/// Observes a creation from its journal and the project folder. Never writes.
-fn observe(record: &CreationRecord, steps: &Steps, root: Result<File, WorkbenchError>) -> Observed {
-    let root = match root {
-        Ok(root) => root,
-        Err(error) => {
-            return Observed::Blocked(format!("The project folder cannot be observed: {error}"));
-        }
-    };
-    let staged = steps
-        .last(StepKind::StagingCreated, None)
-        .and_then(|step| step.observed.identity.clone());
-    let target = match SpecPath::parse(&record.target)
-        .and_then(|target| files::open_relative(&root, &target, true))
-    {
-        Ok(target) => Some(target),
-        Err(WorkbenchError::NotFound(_)) => None,
-        Err(error) => {
-            return Observed::Blocked(format!("The destination cannot be observed: {error}"));
-        }
-    };
-    if let (Some(target), Some(staged)) = (&target, &staged) {
-        match files::identity(target) {
-            Ok(identity) if &identity == staged => return Observed::Published(identity),
-            Ok(_) => {}
-            Err(error) => {
-                return Observed::Blocked(format!("The destination cannot be observed: {error}"));
+fn file_matches(
+    stage: &File,
+    record: &CreationRecord,
+    entry: &ManifestEntry,
+    steps: &Steps,
+) -> Result<bool, WorkbenchError> {
+    let file = files::read_verified_file_with_cancellation(
+        stage,
+        &SpecPath::parse(&entry.relative_path)?,
+        files::TEXT_LIMIT,
+        &Cancellation::new(),
+    )?;
+    let path = format!("{}/{}", record.stage, entry.relative_path);
+    Ok(steps.last(StepKind::Staged, Some(&path)).is_some_and(|s| {
+        s.observed.identity.as_deref() == Some(file.identity.as_str())
+            && s.observed.digest.as_deref() == Some(entry.digest.as_str())
+    }) && files::digest(&file.bytes) == entry.digest)
+}
+
+/// Observes only expected directories, rejecting unknown or replaced entries.
+fn inspect_tree(
+    stage: &File,
+    record: &CreationRecord,
+    steps: &Steps,
+) -> Result<bool, WorkbenchError> {
+    let folders = manifest_folders(record)?;
+    let mut complete = true;
+    let mut pending = vec![String::new()];
+    let (mut file_count, mut folder_count) = (0, 0);
+    while let Some(relative) = pending.pop() {
+        let directory = if relative.is_empty() {
+            stage.try_clone()?
+        } else {
+            files::open_relative(stage, &SpecPath::parse(&relative)?, true)?
+        };
+        for name in files::names_with_cancellation(&directory, &Cancellation::new())? {
+            if platform::is_os_metadata(&name) {
+                continue;
+            }
+            let child = if relative.is_empty() {
+                name
+            } else {
+                format!("{relative}/{name}")
+            };
+            let journal_path = format!("{}/{}", record.stage, child);
+            let entry = record.manifest.iter().find(|f| f.relative_path == child);
+            let directory = folders.contains(&child);
+            if !directory && entry.is_none() {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "The stage contains an unjournaled entry; it is retained.".into(),
+                ));
+            }
+            let (intent, done) = if directory {
+                (StepKind::FolderIntent, StepKind::FolderCreated)
+            } else {
+                (StepKind::StageIntent, StepKind::Staged)
+            };
+            if !steps.has(intent, Some(&journal_path)) {
+                return Err(WorkbenchError::RecoveryRequired(
+                    "A stage entry has no journaled intent; it is retained.".into(),
+                ));
+            }
+            let file = files::open_relative(stage, &SpecPath::parse(&child)?, directory)?;
+            let identity = files::identity(&file)?;
+            if let Some(done) = steps.last(done, Some(&journal_path)) {
+                if done.observed.identity.as_deref() != Some(identity.as_str()) {
+                    return Err(WorkbenchError::RecoveryRequired(
+                        "A stage entry was replaced; it is retained.".into(),
+                    ));
+                }
+            } else {
+                complete = false;
+            }
+            drop(file);
+            if directory {
+                folder_count += 1;
+                pending.push(child);
+            } else if let Some(entry) = entry {
+                file_count += 1;
+                complete &= file_matches(stage, record, entry, steps)?;
             }
         }
     }
-    let stage = match SpecPath::parse(&record.stage)
-        .and_then(|stage| files::open_relative(&root, &stage, true))
-    {
-        Ok(stage) => stage,
-        Err(WorkbenchError::NotFound(_)) => return Observed::Nothing,
-        Err(error) => {
-            return Observed::Blocked(format!("The private stage cannot be observed: {error}"));
+    Ok(complete && file_count == record.manifest.len() && folder_count == folders.len())
+}
+
+/// Publication is recognized by identity, never by timing or a rename intent alone.
+fn observe(record: &CreationRecord, steps: &Steps, root: Result<File, WorkbenchError>) -> Observed {
+    let observe = || -> Result<Observed, WorkbenchError> {
+        let root = root?;
+        let staged = steps
+            .last(StepKind::StagingCreated, None)
+            .and_then(|s| s.observed.identity.as_deref());
+        match files::open_relative(&root, &SpecPath::parse(&record.target)?, true) {
+            Ok(target) => {
+                let identity = files::identity(&target)?;
+                return Ok(if staged == Some(identity.as_str()) {
+                    Observed::Published(identity)
+                } else {
+                    Observed::Blocked(
+                        "The destination has another identity; its files are retained.".into(),
+                    )
+                });
+            }
+            Err(WorkbenchError::NotFound(_)) => {}
+            Err(error) => return Err(error),
         }
-    };
-    match (&staged, files::identity(&stage)) {
-        (Some(staged), Ok(identity)) if &identity != staged => {
-            return Observed::Blocked(
-                "The private stage folder was replaced; its contents are retained.".into(),
-            );
-        }
-        (None, Ok(_)) if !steps.has(StepKind::StagingIntent, None) => {
-            return Observed::Blocked("A stage folder exists without its journaled intent.".into());
-        }
-        (_, Err(error)) => {
-            return Observed::Blocked(format!("The private stage cannot be observed: {error}"));
-        }
-        _ => {}
-    }
-    let names = match files::names_with_cancellation(&stage, &Cancellation::new()) {
-        Ok(names) => names,
-        Err(error) => {
-            return Observed::Blocked(format!("The private stage cannot be read: {error}"));
-        }
-    };
-    let metadata_names = names
-        .iter()
-        .filter(|name| platform::is_os_metadata(name))
-        .cloned()
-        .collect();
-    let has_readme = names.iter().any(|name| name == README);
-    if names
-        .iter()
-        .any(|name| name != README && !platform::is_os_metadata(name))
-    {
-        return Observed::Blocked(
-            "The private stage folder contains files the creation did not write; they are retained."
-                .into(),
-        );
-    }
-    let complete_readme = has_readme && readme_matches(&stage, record, steps);
-    if let (true, Some(identity), None) = (
-        complete_readme && steps.has(StepKind::PublishIntent, None),
-        staged,
-        &target,
-    ) {
-        return Observed::ReadyToPublish {
-            identity,
-            metadata_names,
+        let stage = match files::open_relative(&root, &SpecPath::parse(&record.stage)?, true) {
+            Ok(stage) => stage,
+            Err(WorkbenchError::NotFound(_)) => return Ok(Observed::Nothing),
+            Err(error) => return Err(error),
         };
-    }
-    Observed::RemovableStage {
-        has_readme,
-        metadata_names,
-    }
-}
-
-/// The stage README is the creation's own complete file: its journaled identity (when recorded)
-/// and the expected digest.
-fn readme_matches(stage: &File, record: &CreationRecord, steps: &Steps) -> bool {
-    let Ok(current) = SpecPath::name(README).and_then(|readme| {
-        files::read_verified_file_with_cancellation(
-            stage,
-            &readme,
-            files::TEXT_LIMIT,
-            &Cancellation::new(),
-        )
-    }) else {
-        return false;
+        let identity = files::identity(&stage)?;
+        if staged.is_some_and(|s| s != identity)
+            || (staged.is_none() && !steps.has(StepKind::StagingIntent, Some(&record.stage)))
+        {
+            return Ok(Observed::Blocked(
+                "The private stage was replaced or has no intent; it is retained.".into(),
+            ));
+        }
+        let complete = inspect_tree(&stage, record, steps)?;
+        // Legacy manual README journals predate Verified. Recovery rereads their complete bytes;
+        // proposal creations always require Verified before publication.
+        let legacy = record.creation_proposal_id.is_none()
+            && record.manifest.len() == 1
+            && record.manifest[0].relative_path == README;
+        if complete
+            && staged.is_some()
+            && (steps.has(StepKind::Verified, Some(&record.stage)) || legacy)
+            && steps.has(StepKind::PublishIntent, Some(&record.target))
+        {
+            Ok(Observed::ReadyToPublish(identity))
+        } else {
+            Ok(Observed::RemovableStage)
+        }
     };
-    let recorded = steps
-        .last(StepKind::Staged, None)
-        .and_then(|step| step.observed.identity.as_deref());
-    record.manifest.first().is_some_and(|entry| {
-        entry.relative_path == README && files::digest(&current.bytes) == entry.digest
-    }) && recorded.is_none_or(|identity| identity == current.identity)
+    match observe() {
+        Ok(observed) => observed,
+        Err(error) => Observed::Blocked(format!("The creation cannot be safely observed: {error}")),
+    }
 }
 
-/// Settles one creation from its observation: registers a published folder, publishes a ready
-/// stage, removes an app-owned stage, or records `failed` with a diagnostic.
+/// Registers published content and its origin atomically, or removes owned partial staging.
 fn classify(
     writer: Writer<'_>,
     project: &ProjectRow,
     record: &CreationRecord,
 ) -> Result<Settled, WorkbenchError> {
     let steps = writer.steps(&record.id)?;
-    let expected = writer.with_store(|store| store.project_identity(&project.id))?;
+    let expected = writer.with_store(|s| s.project_identity(&project.id))?;
     let open = || files::open_root(Path::new(&project.path), Some(&expected));
-    let settled = match observe(record, &steps, open()) {
-        Observed::Published(identity) => {
-            let id = writer.with_store(|store| register(store, project, record, &identity))?;
-            Settled::Registered(id)
-        }
-        Observed::ReadyToPublish { identity, .. } => {
+    match observe(record, &steps, open()) {
+        Observed::Published(identity) => Ok(Settled::Registered(
+            writer.with_store(|s| register(s, project, record, &identity))?,
+        )),
+        Observed::ReadyToPublish(identity) => {
             let root = open()?;
             let parent = files::open_relative(&root, &parent_path(&record.stage)?, true)?;
             match publish(writer, &parent, record, &identity) {
-                Ok(()) => {
-                    let id =
-                        writer.with_store(|store| register(store, project, record, &identity))?;
-                    Settled::Registered(id)
-                }
-                Err(error) => fail(
-                    writer,
-                    &record.id,
-                    format!("Publishing the new folder failed: {error}"),
-                )?,
+                Ok(()) => Ok(Settled::Registered(
+                    writer.with_store(|s| register(s, project, record, &identity))?,
+                )),
+                Err(e) => fail(writer, &record.id, format!("Publishing failed: {e}")),
             }
         }
-        Observed::RemovableStage {
-            has_readme,
-            metadata_names,
-        } => match remove_stage(open()?, record, has_readme, &metadata_names) {
+        Observed::RemovableStage => match remove_owned_stage(open()?, record, &steps) {
             Ok(()) => abandon(
                 writer,
                 &record.id,
                 &UNSETTLED,
                 "The interrupted creation was cleaned up; nothing was published.".into(),
-            )?,
-            Err(error) => fail(
-                writer,
-                &record.id,
-                format!("The private stage could not be removed: {error}"),
-            )?,
+            ),
+            Err(e) => fail(writer, &record.id, format!("Stage cleanup failed: {e}")),
         },
         Observed::Nothing => abandon(
             writer,
             &record.id,
             &UNSETTLED,
             "The interrupted creation left no folder; nothing was published.".into(),
-        )?,
-        Observed::Blocked(diagnostic) => fail(writer, &record.id, diagnostic)?,
-    };
-    Ok(settled)
+        ),
+        Observed::Blocked(diagnostic) => fail(writer, &record.id, diagnostic),
+    }
 }
 
-/// Removes the app-owned stage: its README and observed OS metadata, then the empty folder.
-fn remove_stage(
+/// Rechecks journaled ancestor identities before cleanup touches a descendant.
+fn owned_parent(
+    stage: &File,
+    record: &CreationRecord,
+    steps: &Steps,
+    path: &SpecPath,
+) -> Result<Option<File>, WorkbenchError> {
+    let mut current = stage.try_clone()?;
+    if let Some(parent) = path.parent() {
+        let mut relative = String::new();
+        for name in parent.names() {
+            relative = if relative.is_empty() {
+                name.into()
+            } else {
+                format!("{relative}/{name}")
+            };
+            let journal_path = format!("{}/{}", record.stage, relative);
+            if !steps.has(StepKind::FolderIntent, Some(&journal_path)) {
+                return Ok(None);
+            }
+            let next = match files::open_child(&current, name, true) {
+                Ok(next) => next,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(error.into()),
+            };
+            if let Some(done) = steps.last(StepKind::FolderCreated, Some(&journal_path)) {
+                if done.observed.identity.as_deref() != Some(files::identity(&next)?.as_str()) {
+                    return Ok(None);
+                }
+            }
+            current = next;
+        }
+    }
+    Ok(Some(current))
+}
+
+/// Deletes only journal-owned entries; unknown/replaced files and nonempty folders remain.
+fn remove_owned_stage(
     root: File,
     record: &CreationRecord,
-    has_readme: bool,
-    metadata_names: &[String],
+    steps: &Steps,
 ) -> Result<(), WorkbenchError> {
     let parent = files::open_relative(&root, &parent_path(&record.stage)?, true)?;
-    let stage = files::open_child(&parent, &record.stage_name()?, true)?;
-    if has_readme {
-        files::remove_entry(&stage, README, false)?;
+    let stage = match files::open_child(&parent, &record.stage_name()?, true) {
+        Ok(stage) => stage,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    if let Some(done) = steps.last(StepKind::StagingCreated, Some(&record.stage)) {
+        if done.observed.identity.as_deref() != Some(files::identity(&stage)?.as_str()) {
+            return Ok(());
+        }
+    } else if !steps.has(StepKind::StagingIntent, Some(&record.stage)) {
+        return Ok(());
     }
-    for name in metadata_names {
-        files::remove_entry(&stage, name, false)?;
+    let mut entries = record
+        .manifest
+        .iter()
+        .map(|f| (f.relative_path.clone(), false))
+        .collect::<Vec<_>>();
+    entries.extend(
+        manifest_folders(record)?
+            .into_iter()
+            .rev()
+            .map(|f| (f, true)),
+    );
+    for (relative, directory) in entries {
+        let path = SpecPath::parse(&relative)?;
+        let journal_path = format!("{}/{}", record.stage, relative);
+        let (intent, done) = if directory {
+            (StepKind::FolderIntent, StepKind::FolderCreated)
+        } else {
+            (StepKind::StageIntent, StepKind::Staged)
+        };
+        if !steps.has(intent, Some(&journal_path)) {
+            continue;
+        }
+        let Some(parent) = owned_parent(&stage, record, steps, &path)? else {
+            continue;
+        };
+        let file = match files::open_child(&parent, path.file_name(), directory) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => continue,
+        };
+        if let Some(done) = steps.last(done, Some(&journal_path)) {
+            if done.observed.identity.as_deref() != Some(files::identity(&file)?.as_str()) {
+                continue;
+            }
+        }
+        if directory {
+            remove_metadata(&file)?;
+            if !files::names_with_cancellation(&file, &Cancellation::new())?.is_empty() {
+                continue;
+            }
+        }
+        drop(file);
+        files::remove_entry(&parent, path.file_name(), directory)?;
+        platform::sync_directory(&parent)?;
     }
-    platform::sync_directory(&stage)?;
-    files::remove_entry(&parent, &record.stage_name()?, true)?;
-    platform::sync_directory(&parent)?;
+    remove_metadata(&stage)?;
+    if files::names_with_cancellation(&stage, &Cancellation::new())?.is_empty() {
+        drop(stage);
+        files::remove_entry(&parent, &record.stage_name()?, true)?;
+        platform::sync_directory(&parent)?;
+    }
+    Ok(())
+}
+fn remove_metadata(directory: &File) -> Result<(), WorkbenchError> {
+    for name in files::names_with_cancellation(directory, &Cancellation::new())? {
+        if platform::is_os_metadata(&name) {
+            files::remove_entry(directory, &name, false)?;
+        }
+    }
+    platform::sync_directory(directory)?;
     Ok(())
 }
 
@@ -831,7 +1185,9 @@ fn settle_failure(
     let writer = Writer::Shared(core);
     match classify(writer, project, record) {
         Ok(Settled::Registered(id)) => {
-            core.writer()?.publish_catalog()?;
+            let mut state = core.writer()?;
+            state.publish_catalog()?;
+            publish_origin(&mut state, record, &id)?;
             Ok(id)
         }
         Ok(Settled::Abandoned(diagnostic)) => Err(error.with_diagnostic(&diagnostic)),
@@ -897,8 +1253,8 @@ pub(crate) fn recover(
     Ok(unrecorded)
 }
 
-/// Discards a failed creation (REQ-049.3): its private stage is removed when it still holds only
-/// the creation's own README (and Finder metadata); anything else is kept as found. The creation
+/// Discards a failed creation (REQ-049.3): only journal-owned manifest entries are removed;
+/// anything else is kept as found. The creation
 /// is then `abandoned`. A creation in progress or already settled is refused.
 pub(crate) fn discard(
     core: &CoreState,
@@ -950,20 +1306,10 @@ pub(crate) fn discard(
     };
     let steps = writer.steps(&record.id)?;
     let open = || files::open_root(Path::new(&project_path), Some(&expected));
-    let contents = match observe(&record, &steps, open()) {
-        Observed::RemovableStage {
-            has_readme,
-            metadata_names,
-        } => Some((has_readme, metadata_names)),
-        Observed::ReadyToPublish { metadata_names, .. } => Some((true, metadata_names)),
-        Observed::Published(_) | Observed::Nothing | Observed::Blocked(_) => None,
-    };
-    let removal = contents.and_then(|(has_readme, metadata_names)| {
-        open()
-            .and_then(|root| remove_stage(root, &record, has_readme, &metadata_names))
-            .err()
-            .map(|error| format!(" The private stage was kept: {error}."))
-    });
+    let removal = open()
+        .and_then(|root| remove_owned_stage(root, &record, &steps))
+        .err()
+        .map(|error| format!(" The private stage was kept: {error}."));
     let diagnostic = format!(
         "Discarded by the user; any files that remain were kept as found.{}",
         removal.unwrap_or_default()
@@ -1003,5 +1349,7 @@ pub(crate) fn blockers(
     Ok(rows)
 }
 
+#[cfg(test)]
+mod proposal_tests;
 #[cfg(test)]
 mod tests;

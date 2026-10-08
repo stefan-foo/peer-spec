@@ -108,6 +108,10 @@ fn an_interrupted_schema_15_readme_creation_recovers_after_the_manifest_upgrade(
     let db = rusqlite::Connection::open(fixture.root.join("state/workbench.sqlite")).unwrap();
     db.execute_batch(
         "BEGIN IMMEDIATE;
+        DROP TRIGGER operation_steps_no_delete;
+        DELETE FROM operation_steps WHERE kind='Verified';
+        CREATE TRIGGER operation_steps_no_delete BEFORE DELETE ON operation_steps
+        BEGIN SELECT RAISE(ABORT,'Operation steps are append-only.'); END;
         ALTER TABLE creation_operations ADD COLUMN readme_digest TEXT NOT NULL DEFAULT '';
         UPDATE creation_operations SET readme_digest=json_extract(manifest,'$[0].digest');
         ALTER TABLE creation_operations DROP COLUMN manifest;
