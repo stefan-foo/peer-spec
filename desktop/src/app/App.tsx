@@ -6,7 +6,7 @@ import { AgentNotificationsProvider } from "../features/agent/NotificationInbox"
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
-import { DiscussionsPanel, discussionsPaneMinimum } from "../features/discussions/DiscussionsPanel";
+import { DiscussionsView } from "../features/discussions/DiscussionsView";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
 import { HomeProvider } from "../features/home/HomeState";
@@ -23,14 +23,7 @@ import type { AppearanceModel } from "../theme/useAppearance";
 import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
-import {
-  readerMinimum,
-  sidebarFitsBesideDiscussions,
-  sidebarMaximum,
-  sidebarMaximumBesideDiscussions,
-  sidebarMinimum,
-  useWindowWidth,
-} from "./discussionsRoom";
+import { readerMinimum, sidebarMaximum, sidebarMinimum } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
@@ -98,11 +91,8 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
 }
 
 /**
- * The window layout inside the providers. The reader needs 360 px and the open Discussions pane
- * 480 px, more than the window minimum leaves beside a sidebar, so while Discussions is open and
- * the window has no room for all three the sidebar gives way (the native split view also drops a
- * column that no longer fits) and returns when Discussions closes; showing it meanwhile closes
- * Discussions.
+ * The window layout inside the providers: the sidebar and the content column. The Discussions view
+ * takes the content column's place, never the sidebar's (desktop/DESIGN.md, improvement 67).
  */
 function Workbench({
   appearance,
@@ -122,10 +112,8 @@ function Workbench({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
-  const { panelOpen, setPanelOpen, openDiscussionIn } = useDiscussions();
+  const { openDiscussionIn } = useDiscussions();
   const openDiscussionAtPassageIn = useOpenAtPassage();
-  const windowWidth = useWindowWidth();
-  const roomForSidebar = sidebarFitsBesideDiscussions(windowWidth);
 
   useEffect(() => {
     let current = true;
@@ -139,20 +127,9 @@ function Workbench({
     };
   }, []);
 
-  // The sidebar the person wants (`sidebarVisible`) and the one shown: it gives way while Discussions
-  // is open in a window too narrow for both, and returns when Discussions closes.
-  const gaveWay = panelOpen && !roomForSidebar;
-  const sidebarShown = sidebarVisible && !gaveWay;
-
   const toggleSidebar = useCallback(() => {
-    if (gaveWay) {
-      // No room for both: showing the sidebar closes Discussions.
-      setPanelOpen(false);
-      setSidebarVisible(true);
-    } else {
-      setSidebarVisible((visible) => !visible);
-    }
-  }, [gaveWay, setPanelOpen]);
+    setSidebarVisible((visible) => !visible);
+  }, []);
 
   // The commands of the keymap (Ctrl+Alt+S shows or hides the sidebar, like View > Show or hide
   // sidebar) reach the controls that registered them from the keyboard and the host menu.
@@ -163,8 +140,8 @@ function Workbench({
   }, []);
   useAppCommand("open_settings", openSettings);
 
-  // A notification opens its discussion in the Discussions pane, showing its specification first
-  // (a document of the same specification stays shown).
+  // A notification opens its discussion in the Discussions view, showing its specification first
+  // (a document of the same specification stays shown in Document).
   const openNotification = useCallback(
     (notification: AgentNotification) => {
       if (activeSpecificationId(selection) !== notification.specificationId) {
@@ -175,7 +152,8 @@ function Workbench({
     [selection, onSelectionChange, openDiscussionIn],
   );
   // A discussion chosen in Home's "Waiting for you" opens where it lives: a specification
-  // discussion in its specification's Discussions pane, a block discussion at its passage.
+  // discussion selected in its specification's Discussions view, a block discussion at its passage
+  // card in Document.
   const openWaiting = useCallback(
     ({ discussion }: WaitingDiscussion) => {
       onSelectionChange({ kind: "specification", id: discussion.specification_id });
@@ -198,8 +176,8 @@ function Workbench({
             label: "Projects sidebar",
             defaultSize: 310,
             minSize: sidebarMinimum,
-            maxSize: panelOpen ? sidebarMaximumBesideDiscussions(windowWidth) : sidebarMaximum,
-            collapsed: !sidebarShown,
+            maxSize: sidebarMaximum,
+            collapsed: !sidebarVisible,
             content: (
               <div className="shell-sidebar">
                 <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleSidebar} />
@@ -236,7 +214,7 @@ function Workbench({
               <div className="shell-content">
                 <WindowToolbar
                   chrome={chrome}
-                  sidebarVisible={sidebarShown}
+                  sidebarVisible={sidebarVisible}
                   onToggleSidebar={toggleSidebar}
                   selected={shownEntry}
                   onSelect={onSelectionChange}
@@ -276,9 +254,11 @@ function Workbench({
 }
 
 /**
- * The content column under the toolbar: the reader (Home while nothing is selected), and the
- * Discussions pane to its right while it is shown. The pane stays mounted once opened, so its list, selection and transcript keep their
- * state; it is hidden, not unmounted, when closed.
+ * The content column under the toolbar: Home while nothing is selected, else one of the selected
+ * specification's two views over the whole column, Document (the reader) or Discussions. Both stay
+ * mounted once shown and the hidden one is only made invisible and inert, so the reader keeps its
+ * reading position and the Discussions view its selection, list scroll and transcripts while the
+ * other is shown.
  */
 function ContentArea({
   host,
@@ -294,32 +274,29 @@ function ContentArea({
   onOpenDocument: (specificationId: string, path: string) => void;
   onOpenWaiting: (item: WaitingDiscussion) => void;
 }) {
-  const { panelOpen } = useDiscussions();
+  const { specificationId, view } = useDiscussions();
+  const showsDiscussions = specificationId !== null && view === "discussions" && !showsHome;
+  // Nothing is read for the Discussions view before it is first shown; after that it stays mounted.
+  const [discussionsOpened, setDiscussionsOpened] = useState(false);
+  if (showsDiscussions && !discussionsOpened) setDiscussionsOpened(true);
+
+  if (host.kind === "ready" && showsHome) {
+    return <HomeView onOpen={onOpenWaiting} />;
+  }
   return (
-    <SplitView
-      orientation="horizontal"
-      panes={[
-        {
-          id: "reader",
-          label: "Reader",
-          minSize: readerMinimum,
-          content:
-            host.kind === "ready" && showsHome ? (
-              <HomeView onOpen={onOpenWaiting} />
-            ) : (
-              <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />
-            ),
-        },
-        {
-          id: "discussions",
-          label: "Discussions",
-          defaultSize: 640,
-          minSize: discussionsPaneMinimum,
-          maxSize: 960,
-          collapsed: !panelOpen,
-          content: <DiscussionsPanel onOpenDocument={onOpenDocument} />,
-        },
-      ]}
-    />
+    <div className="content-views">
+      <div className="content-view" data-inactive={showsDiscussions || undefined} inert={showsDiscussions}>
+        <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />
+      </div>
+      {discussionsOpened && specificationId !== null && (
+        <div
+          className="content-view"
+          data-inactive={!showsDiscussions || undefined}
+          inert={!showsDiscussions}
+        >
+          <DiscussionsView shown={showsDiscussions} onOpenDocument={onOpenDocument} />
+        </div>
+      )}
+    </div>
   );
 }

@@ -51,7 +51,7 @@ const NotificationsContext = createContext<AgentNotificationStore | null>(null);
 export function AgentNotificationsProvider({ children }: { children: ReactNode }) {
   const { cache } = useWorkbenchData();
   const registry = useComposerRegistry();
-  const { panelOpen, selectedId, inline } = useDiscussions();
+  const { view, selectedId, inline } = useDiscussions();
   const [store] = useState(() => new AgentNotificationStore(hostApi));
 
   useEffect(
@@ -79,9 +79,10 @@ export function AgentNotificationsProvider({ children }: { children: ReactNode }
     [registry, store],
   );
 
-  // A discussion that is open needs no notification, and opening one dismisses the results it had.
-  const shownId = panelOpen ? selectedId : null;
-  const inlineId = inline?.conversationId ?? null;
+  // A discussion on screen (selected in the Discussions view, or its card open in Document) needs no
+  // notification, and showing one dismisses the results it had.
+  const shownId = view === "discussions" ? selectedId : null;
+  const inlineId = view === "document" ? (inline?.conversationId ?? null) : null;
   useEffect(() => {
     store.setShown((conversationId) => conversationId === shownId || conversationId === inlineId);
     if (shownId !== null) store.clearFor(shownId);
