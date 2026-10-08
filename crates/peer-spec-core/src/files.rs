@@ -162,8 +162,9 @@ pub(crate) struct DirectoryListing {
 pub(crate) fn online_only(relative: &SpecPath) -> WorkbenchError {
     WorkbenchError::Unavailable(online_only_message(relative))
 }
-fn online_only_message(relative: &SpecPath) -> String {
-    format!("{relative}: {}", OpenRefusal::OnlineOnly)
+/// The one online-only guidance line for the entry named `label`.
+fn online_only_message(label: impl std::fmt::Display) -> String {
+    format!("{label}: {}", OpenRefusal::OnlineOnly)
 }
 
 /// Why a listed entry cannot be addressed safely. Inventory and discovery render these into
@@ -619,9 +620,7 @@ fn inspect_folder(
         }
         let label = entry_label(location, &name);
         if listing.online_only.contains(&name) {
-            result
-                .warnings
-                .push(format!("{label}: {}", OpenRefusal::OnlineOnly));
+            result.warnings.push(online_only_message(label));
             continue;
         }
         let child = match open_child(dir, &name, false) {
