@@ -1,24 +1,22 @@
 import { useEffect, useState } from "react";
 
 import { Button, InlineNotice, ModalDialog } from "../../components";
-import type { DiscussionCursor, DiscussionListScope, ResolutionTarget } from "../../generated/bindings";
+import type { DiscussionCursor, ResolutionTarget } from "../../generated/bindings";
 import { discussionSummaries, resolveDiscussions } from "../../ipc/discussions";
 import { describeFailure } from "../../ipc/host";
 
 /**
  * Resolve all (native: a button; here with the count first, an improvement over the native app that
- * resolves without asking). It reads every open discussion of the scope (or of both scopes), whatever page the list
+ * resolves without asking). It reads every open discussion of both scopes, whatever page the list
  * shows, and resolves exactly those at the versions it read: the core refuses all of them if any
  * changed. Drafts, source and history are not touched.
  */
 export function ResolveAllDialog({
   specificationId,
-  scope,
   onResolved,
   onClose,
 }: {
   specificationId: string;
-  scope: DiscussionListScope;
   onResolved: () => void;
   onClose: () => void;
 }) {
@@ -32,7 +30,7 @@ export function ResolveAllDialog({
       const found: ResolutionTarget[] = [];
       let cursor: DiscussionCursor | null = null;
       for (;;) {
-        const page = await discussionSummaries(specificationId, scope, "Open", "OldestCreated", cursor);
+        const page = await discussionSummaries(specificationId, null, "Open", "OldestCreated", cursor);
         for (const item of page.items) {
           found.push({
             conversation_id: item.id,
@@ -55,13 +53,13 @@ export function ResolveAllDialog({
     return () => {
       current = false;
     };
-  }, [specificationId, scope]);
+  }, [specificationId]);
 
   const resolve = () => {
     if (targets === null) return;
     setResolving(true);
     setFailure(null);
-    resolveDiscussions(specificationId, scope, targets).then(
+    resolveDiscussions(specificationId, null, targets).then(
       () => {
         setResolving(false);
         onResolved();
@@ -73,11 +71,9 @@ export function ResolveAllDialog({
     );
   };
 
-  // Both scopes together need no qualifier: "Resolve all discussions?".
-  const kind = scope === "Global" ? "global " : scope === "Inline" ? "inline " : "";
   const count = targets?.length ?? 0;
   return (
-    <ModalDialog title={`Resolve all ${kind}discussions?`} onCancel={onClose} busy={resolving}>
+    <ModalDialog title="Resolve all discussions?" onCancel={onClose} busy={resolving}>
       <div className="dialog-form">
         {/* One status line from counting to the result; a failed count shows only the notice. */}
         {(targets !== null || failure === null) && (
@@ -85,8 +81,8 @@ export function ResolveAllDialog({
             {targets === null
               ? "Counting open discussions…"
               : count === 0
-                ? `There are no open ${kind}discussions.`
-                : `${String(count)} open ${kind}${count === 1 ? "discussion" : "discussions"} will be resolved, including those the list has not loaded. Source files and history stay unchanged.`}
+                ? "There are no open discussions."
+                : `${String(count)} open ${count === 1 ? "discussion" : "discussions"} will be resolved, including those the list has not loaded. Source files and history stay unchanged.`}
           </p>
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}

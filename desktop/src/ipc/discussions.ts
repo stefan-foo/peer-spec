@@ -4,7 +4,7 @@ import type {
   DiscussionAnchor,
   DiscussionDeletionPreview,
   DiscussionFilter,
-  DiscussionListScope,
+  DiscussionScope,
   DiscussionPage,
   DiscussionSort,
   DocumentSelection,
@@ -17,12 +17,12 @@ import { call } from "./host";
 
 /**
  * `discussion_summaries`: one page of the posted discussions of a specification in one scope, or
- * in both together (`All`), filtered and ordered by the core. Continue with the page's
+ * in both together (`null`), filtered and ordered by the core. Continue with the page's
  * `next_cursor` and the same sort.
  */
 export function discussionSummaries(
   specificationId: string,
-  scope: DiscussionListScope,
+  scope: DiscussionScope | null,
   filter: DiscussionFilter,
   sort: DiscussionSort,
   cursor: string | null,
@@ -116,10 +116,10 @@ export function setConversationResolved(
   });
 }
 
-/** `resolve_discussions`: resolves the observed discussions of one scope (or `All`) together, or none. */
+/** `resolve_discussions`: resolves the observed discussions of one scope (`null` for both) together, or none. */
 export function resolveDiscussions(
   specificationId: string,
-  scope: DiscussionListScope,
+  scope: DiscussionScope | null,
   targets: ResolutionTarget[],
 ): Promise<Conversation[]> {
   return call("resolve_discussions", { specification_id: specificationId, scope, targets });
