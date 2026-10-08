@@ -432,9 +432,11 @@ export type ChangeKind =
 } }) & { CatalogChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
 /**
  *  The exclusive group or attention of one or more discussions changed. Re-read the inbox,
- *  counts and the destination's discussion lists. Optional specification allows later project
- *  discussions; standalone specifications have no project. Not versioned; published only when a derived value differs from the one
- *  last announced (or was not announced yet in this session).
+ *  counts and the destination's discussion lists. The fields name the owner: a specification
+ *  (with its project, none for a standalone specification) for specification and block
+ *  discussions, or only the owning project for project discussions. Not versioned; published
+ *  only when a derived value differs from the one last announced (or was not announced yet in
+ *  this session).
  */
 ({ DiscussionGroupChanged: {
 	project_id: string | null,
@@ -731,9 +733,10 @@ export type DiscussionInboxPage = {
 };
 
 /**
- *  A posted discussion and its catalog destination. Standalone specifications have no project;
- *  specification identity/title are optional so project discussions can join this query later.
- *  This increment returns specification and block discussions only.
+ *  A posted discussion and where it lives in the catalog. `project_id` and `project_title` (the
+ *  project's label) name the owning project of a project discussion or the project of a
+ *  specification; a standalone specification has none. A project discussion has no
+ *  specification, so `specification_id` and `specification_title` are absent.
  */
 export type DiscussionInboxRow = {
 	discussion: DiscussionSummary,

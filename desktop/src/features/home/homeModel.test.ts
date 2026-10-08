@@ -88,6 +88,19 @@ describe("Home's waiting strip", () => {
     expect(unread.spoken).toContain("Unread messages");
   });
 
+  it("names a project discussion's project where a specification's title would be", () => {
+    const row = waitingRow(
+      {
+        ...waiting("p1", { specification_id: null, project_id: "p" }),
+        specification_id: null,
+        specification_title: null,
+      },
+      new Date("2026-10-08T12:00:00Z"),
+    );
+    expect(row).toMatchObject({ specificationId: null, specificationTitle: "Peer Spec" });
+    expect(row.spoken).toContain("Peer Spec");
+  });
+
   it("caps the sidebar count", () => {
     expect([countLabel(3), countLabel(99), countLabel(100)]).toEqual(["3", "99", "99+"]);
   });

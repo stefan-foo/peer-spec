@@ -145,8 +145,8 @@ function Workbench({
   // card in Document.
   const openWaiting = useCallback(
     ({ discussion }: DiscussionInboxRow) => {
-      // Project discussions have no place in the interface yet (SPEC-014 gate G2), and the inbox
-      // does not list them yet.
+      // The inbox lists project discussions, but they have no place in the interface yet
+      // (SPEC-014 gate G2), so choosing one opens nothing.
       const specificationId = discussion.specification_id;
       if (specificationId === null) return;
       onSelectionChange({ kind: "specification", id: specificationId });

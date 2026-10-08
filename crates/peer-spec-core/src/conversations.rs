@@ -1247,11 +1247,17 @@ pub(crate) fn publish_changed(
     conversation_id: &str,
 ) -> Result<(), WorkbenchError> {
     let row = state.store.connection.query_row(
-        "SELECT version,specification_id FROM conversations WHERE id=?1",
+        "SELECT version,specification_id,project_id FROM conversations WHERE id=?1",
         [conversation_id],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        },
     );
-    let Ok((version, specification_id)) = row else {
+    let Ok((version, specification_id, project_id)) = row else {
         state.publish(ChangeKind::Resync)?;
         return Ok(());
     };
@@ -1261,12 +1267,8 @@ pub(crate) fn publish_changed(
             version,
         }
     }))?;
-    // Groups are derived for specification and block discussions; project discussions join the
-    // inbox and its group notices with SPEC-014 T4c.
-    if let Some(specification_id) = specification_id {
-        publish_groups(state, &specification_id, Some(conversation_id))?;
-    }
-    Ok(())
+    let owner = DiscussionOwner::from_columns(specification_id.as_deref(), project_id.as_deref())?;
+    publish_groups(state, &owner, Some(conversation_id))
 }
 
 /// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name.
