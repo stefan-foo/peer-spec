@@ -39,6 +39,14 @@ The application directly pins these crates in `Cargo.toml`:
 | `unicode-casefold` | 0.2.0 | MIT/Apache-2.0 | Unicode case folding. Its API is verified, but its generated tables target Unicode 9.0; review that staleness before relying on it for current Unicode behavior. |
 | `libc` | 0.2.189 | MIT OR Apache-2.0 | Narrow platform FFI where a concrete boundary requires it. |
 | `uniffi` | 0.32.1 | MPL-2.0 | Generated Swift bridge runtime. |
+| `rustls` | 0.23.45 | Apache-2.0 OR ISC OR MIT | LAN collaboration TLS 1.3 (SPEC-009); features `ring` and `std` only. Brings `rustls-webpki` 0.103.15 (ISC), `rustls-pki-types` 1.15.1, `subtle` 2.6.1 (BSD-3-Clause) and `untrusted` 0.9.0 (ISC). |
+| `ring` | 0.17.14 | Apache-2.0 AND ISC | Crypto provider for rustls; SHA-256, HMAC-SHA-256 and system randomness for LAN pairing. |
+| `rcgen` | 0.14.10 | MIT OR Apache-2.0 | Generates the LAN device key and self-signed certificate; features `crypto`, `ring`, `zeroize`. Brings `yasna` 0.6.0 (MIT OR Apache-2.0). |
+| `zeroize` | 1.9.0 | Apache-2.0 OR MIT | Wipes device-key bytes and pairing secrets after use. |
+
+The SPEC-009 rows above were added on 2026-10-08; `vendor/rust-license-inventory.tsv`,
+`vendor/RUST_NOTICES.txt` and the OSV audit are regenerated from `Cargo.lock` at the next
+release inventory and do not list them yet.
 
 The standalone generator in `tools/uniffi-cli` pins UniFFI 0.32.1 with the
 CLI feature and has its own lock and audit. Its eight UniFFI crates are MPL-2.0.
