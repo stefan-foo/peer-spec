@@ -245,6 +245,7 @@ impl Workbench {
                 project.warnings.push(warning);
             }
         }
+        catalog::attach_cloud_sync(&mut catalog, None);
         let data_directory = store.directory.clone();
         Ok(Self {
             core: Arc::new(CoreState::new(

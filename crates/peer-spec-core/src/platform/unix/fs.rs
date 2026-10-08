@@ -1,6 +1,6 @@
 //! Descriptor-relative entries of held directories: opens that refuse links, exclusive
 //! creation, removal, directory streams, guarded opens, durability and symbolic links.
-use crate::platform::{AccessMode, OpenGuard, OpenRefusal};
+use crate::platform::{AccessMode, ListedEntry, OpenGuard, OpenRefusal, Residency};
 use std::ffi::{CStr, CString, OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io;
@@ -151,8 +151,18 @@ pub(crate) fn read_directory(directory: &File) -> io::Result<DirectoryEntries> {
 }
 
 impl DirectoryEntries {
+    /// The next entry, including `.` and `..`, or `None` at the end of the directory. Every entry
+    /// is reported [`Residency::Local`]: the macOS dataless-file check (`SF_DATALESS`) is SPEC-008
+    /// T1.12's Mac session, and Linux has no placeholder system.
+    pub(crate) fn next_entry(&mut self) -> io::Result<Option<ListedEntry>> {
+        Ok(self.next_name()?.map(|name| ListedEntry {
+            name,
+            residency: Residency::Local,
+        }))
+    }
+
     /// The next entry name, including `.` and `..`, or `None` at the end of the directory.
-    pub(crate) fn next_name(&mut self) -> io::Result<Option<OsString>> {
+    fn next_name(&mut self) -> io::Result<Option<OsString>> {
         crate::platform::os::clear_errno();
         // SAFETY: stream remains live; readdir's entry is copied before the next call.
         let entry = unsafe { libc::readdir(self.0) };

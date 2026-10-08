@@ -157,6 +157,7 @@ fn row(id: &str, path: &str, roots: &[&str]) -> ProjectRow {
         warnings: Vec::new(),
         catalog_generation: 1,
         trust: crate::ProjectTrust::Trusted,
+        cloud_synced: Some(false),
     }
 }
 
@@ -170,6 +171,7 @@ fn standalone(id: &str, path: &str) -> SpecificationRow {
         available: true,
         modified_at: None,
         last_activity_at: None,
+        cloud_synced: Some(false),
     }
 }
 

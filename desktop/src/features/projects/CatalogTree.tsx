@@ -113,6 +113,20 @@ const documentIcons: Readonly<Record<DocumentKind, IconName>> = {
   SourceText: "sourceText",
 };
 
+/** The cloud-folder warning (SPEC-008 D26, DR-24); the core decides which folders are synced. */
+const cloudFolderLabel = "Cloud-synced folder";
+const cloudFolderDetails =
+  "This folder is synced by OneDrive or another cloud service. Files that are online only are not read; Git and agent commands are not blocked.";
+
+/** A small warning glyph whose tooltip explains the cloud-folder behaviour. */
+function CloudFolderBadge() {
+  return (
+    <span className="tree-cloud-badge" title={cloudFolderDetails} aria-hidden="true">
+      <Icon name="warning" size={12} />
+    </span>
+  );
+}
+
 /**
  * The project tree (tree view pattern), following the native source-list outline: one tab stop,
  * Up and Down move between visible rows, Right and Left expand, collapse or move to the parent,
@@ -440,6 +454,7 @@ export function CatalogTree({
         const name = [
           project.label,
           project.trust === "Untrusted" ? "Untrusted" : null,
+          project.cloud_synced === true ? cloudFolderLabel : null,
           projectBadgeLabel?.(project) ?? null,
           busy ? "Working" : null,
         ]
@@ -469,6 +484,7 @@ export function CatalogTree({
                   Untrusted
                 </span>
               )}
+              {project.cloud_synced === true && <CloudFolderBadge />}
               {projectBadge?.(project)}
               {busy && (
                 <span className="tree-progress" role="status" aria-label={`Working on ${project.label}`}>
@@ -492,9 +508,12 @@ export function CatalogTree({
         );
       case "specification": {
         const specification = node.row.specification;
+        // A specification inside a project shares its project's warning, shown on the project row.
+        const cloudSynced = specification.project_id === null && specification.cloud_synced === true;
         const name = [
           specification.title,
           specification.available ? null : "unavailable",
+          cloudSynced ? cloudFolderLabel : null,
           specificationBadgeLabel?.(specification) ?? null,
         ]
           .filter((part): part is string => part !== null)
@@ -518,6 +537,7 @@ export function CatalogTree({
                   <span className="tree-secondary">{specification.relative_path}</span>
                 )}
               </span>
+              {cloudSynced && <CloudFolderBadge />}
               {specificationBadge?.(specification)}
               {menu(node, specification.title, specificationActions(specification))}
             </div>
