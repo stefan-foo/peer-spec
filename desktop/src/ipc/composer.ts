@@ -12,11 +12,23 @@ import type {
   SubmitReceipt,
   SubmitRequest,
 } from "../generated/bindings";
-import { call } from "./host";
+import { call, describeFailure } from "./host";
 
 /** `start_chat_draft`: an empty specification-wide composer; repeating the `draftId` returns the same one. */
 export function startChatDraft(specificationId: string, draftId: string): Promise<Draft> {
   return call("start_chat_draft", { specification_id: specificationId, draft_id: draftId });
+}
+
+/** An unposted global composer, or the failure shown wherever a new discussion is started. */
+export type NewDiscussionComposer = { kind: "ready"; draft: Draft } | { kind: "failed"; failure: string };
+
+/** Starts an unposted global discussion and words a host failure for its presentation. */
+export async function startNewDiscussion(specificationId: string): Promise<NewDiscussionComposer> {
+  try {
+    return { kind: "ready", draft: await startChatDraft(specificationId, crypto.randomUUID()) };
+  } catch (error: unknown) {
+    return { kind: "failed", failure: `A new discussion could not be started: ${describeFailure(error)}` };
+  }
 }
 
 /** `start_reply_draft`: a reply composer bound to a posted discussion. */

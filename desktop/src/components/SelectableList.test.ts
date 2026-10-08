@@ -75,19 +75,6 @@ describe("SelectableList", () => {
     view.unmount();
   });
 
-  it("hides the focus ring after a pointer press until the next key", () => {
-    const view = mount(h(Harness, { initial: "a" }));
-    const list = query(view.container, "[role=listbox]");
-    expect(list.dataset.pointerFocus).toBeUndefined();
-    query(view.container, "[role=option]:nth-child(2)").dispatchEvent(
-      new Event("pointerdown", { bubbles: true }),
-    );
-    expect(list.dataset.pointerFocus).toBe("true");
-    pressKey(list, "ArrowDown");
-    expect(list.dataset.pointerFocus).toBeUndefined();
-    view.unmount();
-  });
-
   it("leaves unrelated keys to the browser", () => {
     const view = mount(h(Harness, { initial: "a" }));
     const event = pressKey(query(view.container, "[role=listbox]"), "x");

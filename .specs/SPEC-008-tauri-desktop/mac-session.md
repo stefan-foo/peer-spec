@@ -261,11 +261,11 @@ Written on the Windows host; nothing here was built or run on macOS.
 Written on the Windows host; `cargo check -p peer-spec-ffi` passed (Windows target), nothing was built or run on macOS. The Swift app compiles unchanged: its FFI keeps `DiscussionScope`.
 
 **Core changes the Swift app inherits**
-- `Workbench::discussion_summaries` and `resolve_discussions` take `DiscussionListScope` (`Global`, `Inline`, `All`). The FFI maps its `DiscussionScope` to the matching single scope, so the native toggle behaves as before. `All` lists global and inline discussions in one order with the same filters and cursors, and resolves both scopes in one transaction.
+- `Workbench::discussion_summaries` and `resolve_discussions` take `Option<DiscussionScope>` (`Some(Global)`, `Some(Inline)`, or `None` for both). The FFI keeps its own `DiscussionScope` enum and maps it with `Some(scope.into())`, so the native toggle behaves as before and its public signatures stay unchanged. `None` lists global and inline discussions in one order with the same filters and cursors, and resolves both scopes in one transaction; the desktop wire value is `DiscussionScope | null`.
 - `AnchorAttachment::lines()` returns `SourceLines { first, last }` (1-based, inclusive; a selection ending with its line break stays on its line). Not mapped to the FFI yet.
 
 **Follow-through to adopt (Swift)**
-- One list: add an `all` case to the FFI scope (or forward a `DiscussionListScope` record); drop the Global/Inline segmented control in `DiscussionNavigator`; show the kind as the row icon and, for an inline row, "file · Lines a–b" from a mapped `lines`; selecting a located inline discussion reveals it in the reader with its overlay instead of opening the thread; Resolve all with `all`.
+- One list: forward an optional FFI scope (`nil` for both); drop the Global/Inline segmented control in `DiscussionNavigator`; show the kind as the row icon and, for an inline row, "file · Lines a–b" from a mapped `lines`; selecting a located inline discussion reveals it in the reader with its overlay instead of opening the thread; Resolve all with `nil`.
 - Home: when no specification is selected, show a composer with a specification pop-up (default: the last viewed specification) that posts a new global discussion through the usual submission and opens it, and a New specification button for the existing sheet. The cross-specification "Needs attention" list waits for a core query (SPEC-014).
 
 **Check on the Mac**

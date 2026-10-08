@@ -64,7 +64,6 @@ describe("AgentNotificationStore", () => {
         id: "r1",
         conversationId: "c1",
         specificationId: "s1",
-        scope: "Global",
         title: "Naming",
         detail: "Agent finished answering",
         recordedAt: 1_000,

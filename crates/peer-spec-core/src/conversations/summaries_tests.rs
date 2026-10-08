@@ -262,14 +262,13 @@ fn attention_notices_are_published_only_when_the_derived_value_changes() {
 
 #[test]
 fn all_scopes_lists_global_and_inline_discussions_in_one_order_and_filters_them() {
-    use DiscussionListScope::All;
     let fixture = ProposalFixture::new_inline();
     let app = fixture.app();
     let specification_id = fixture.specification_id.as_str();
     let inline = fixture.conversation_id.clone();
     let older = post(&app, specification_id, "Older global");
     let newer = post(&app, specification_id, "Newer global");
-    let list = |scope: DiscussionListScope, filter: DiscussionFilter| -> Vec<String> {
+    let list = |scope: Option<DiscussionScope>, filter: DiscussionFilter| -> Vec<String> {
         app.discussion_summaries(
             specification_id,
             scope,
@@ -286,7 +285,7 @@ fn all_scopes_lists_global_and_inline_discussions_in_one_order_and_filters_them(
 
     // One order across scopes: the newest activity first, whatever the scope.
     assert_eq!(
-        list(All, DiscussionFilter::All),
+        list(None, DiscussionFilter::All),
         [newer.clone(), older.clone(), inline.clone()]
     );
     let reply = app.start_reply_draft(&inline, &id()).unwrap();
@@ -296,16 +295,16 @@ fn all_scopes_lists_global_and_inline_discussions_in_one_order_and_filters_them(
     app.submit_message(&reply.id, reply.revision, &id())
         .unwrap();
     assert_eq!(
-        list(All, DiscussionFilter::All),
+        list(None, DiscussionFilter::All),
         [inline.clone(), newer.clone(), older.clone()]
     );
     // A single scope still lists only its own discussions.
     assert_eq!(
-        list(DiscussionListScope::Global, DiscussionFilter::All),
+        list(Some(DiscussionScope::Global), DiscussionFilter::All),
         [newer.clone(), older.clone()]
     );
     assert_eq!(
-        list(DiscussionListScope::Inline, DiscussionFilter::All),
+        list(Some(DiscussionScope::Inline), DiscussionFilter::All),
         [inline.clone()]
     );
 
@@ -321,17 +320,17 @@ fn all_scopes_lists_global_and_inline_discussions_in_one_order_and_filters_them(
     assert!(
         app.resolve_discussions(
             specification_id,
-            DiscussionListScope::Global,
+            Some(DiscussionScope::Global),
             &[target(&inline)]
         )
         .is_err()
     );
-    app.resolve_discussions(specification_id, All, &[target(&older), target(&inline)])
+    app.resolve_discussions(specification_id, None, &[target(&older), target(&inline)])
         .unwrap();
     // The status filters apply across both scopes.
-    assert_eq!(list(All, DiscussionFilter::Open), [newer.clone()]);
+    assert_eq!(list(None, DiscussionFilter::Open), [newer.clone()]);
     assert_eq!(
-        list(All, DiscussionFilter::Resolved),
+        list(None, DiscussionFilter::Resolved),
         [inline.clone(), older.clone()]
     );
 
@@ -348,9 +347,15 @@ fn all_scopes_lists_global_and_inline_discussions_in_one_order_and_filters_them(
         attachment.lines(),
         crate::anchors::SourceLines { first: 2, last: 2 }
     );
-    assert!(list(All, DiscussionFilter::Unattached).is_empty());
+    assert!(list(None, DiscussionFilter::Unattached).is_empty());
+    assert!(list(Some(DiscussionScope::Global), DiscussionFilter::Unattached).is_empty());
     std::fs::write(fixture.root.join("spec/README.md"), "Entirely different\n").unwrap();
-    assert_eq!(list(All, DiscussionFilter::Unattached), [inline]);
+    assert_eq!(list(None, DiscussionFilter::Unattached), [inline.clone()]);
+    assert_eq!(
+        list(Some(DiscussionScope::Inline), DiscussionFilter::Unattached),
+        [inline]
+    );
+    assert!(list(Some(DiscussionScope::Global), DiscussionFilter::Unattached).is_empty());
 }
 
 #[test]

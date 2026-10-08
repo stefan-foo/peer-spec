@@ -2,16 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type {
-  DiscussionCursor,
-  DiscussionFilter,
-  DiscussionListScope,
-  DiscussionSummary,
-} from "../../generated/bindings";
+import type { DiscussionCursor, DiscussionFilter, DiscussionSummary } from "../../generated/bindings";
 import { discussionSummaries } from "../../ipc/discussions";
 import { describeFailure } from "../../ipc/host";
 
-/** The posted discussions of a scope (or all of them) and a filter, as far as they were loaded. */
+/** The posted discussions of both scopes and a filter, as far as they were loaded. */
 export interface DiscussionList {
   items: ReadonlyArray<DiscussionSummary>;
   /** The core has another page after the loaded ones. */
@@ -40,20 +35,17 @@ const empty: DiscussionList = {
 };
 
 /**
- * The list of `scope` and `filter` for a specification, newest activity first, as the core orders
- * and filters it (`discussion_summaries`); `All` lists global and inline discussions together. Changing the scope or filter loads the first page.
+ * The list of `filter` for a specification, newest activity first, as the core orders
+ * and filters it (`discussion_summaries`); global and inline discussions share one order.
+ * Changing the specification or filter loads the first page.
  * Any discussion change in the change feed, a change of what a discussion needs from the person
  * (`DiscussionAttentionChanged`: a run, question, suggestion or queued request) and a catalog
  * change (which can alter what is unattached) load the pages shown so far again, so the list
  * agrees with the core without moving the selection.
  */
-export function useDiscussionList(
-  specificationId: string | null,
-  scope: DiscussionListScope,
-  filter: DiscussionFilter,
-): DiscussionList {
+export function useDiscussionList(specificationId: string | null, filter: DiscussionFilter): DiscussionList {
   const { cache, ready } = useWorkbenchData();
-  const key = `${specificationId ?? ""}\u0000${scope}\u0000${filter}`;
+  const key = `${specificationId ?? ""}\u0000${filter}`;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [reloads, setReloads] = useState(0);
@@ -81,7 +73,7 @@ export function useDiscussionList(
       let items: DiscussionSummary[] = [];
       let cursor: DiscussionCursor | null = null;
       for (let page = 0; page < pages.current.count; page += 1) {
-        const result = await discussionSummaries(specificationId, scope, filter, "LatestActivity", cursor);
+        const result = await discussionSummaries(specificationId, null, filter, "LatestActivity", cursor);
         items = [...items, ...result.items];
         cursor = result.has_more ? result.next_cursor : null;
         if (cursor === null) break;
@@ -110,7 +102,7 @@ export function useDiscussionList(
         }
       },
     );
-  }, [ready, specificationId, scope, filter, key, reloads]);
+  }, [ready, specificationId, filter, key, reloads]);
 
   const loadMore = useCallback(() => {
     // While a reload is pending its result would replace the extra page, so wait for it.
@@ -125,7 +117,7 @@ export function useDiscussionList(
     const { next } = loaded;
     const mine = ++request.current;
     setLoadingMore(true);
-    discussionSummaries(specificationId, scope, filter, "LatestActivity", next).then(
+    discussionSummaries(specificationId, null, filter, "LatestActivity", next).then(
       (result) => {
         if (request.current !== mine) return;
         setLoadingMore(false);
@@ -151,7 +143,7 @@ export function useDiscussionList(
         }
       },
     );
-  }, [specificationId, scope, filter, key, loaded, reloads]);
+  }, [specificationId, filter, key, loaded, reloads]);
 
   if (loaded?.key !== key) {
     return empty;
