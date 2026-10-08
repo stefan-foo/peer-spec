@@ -193,6 +193,7 @@ export function ContentSurface({
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+  const getScroller = useCallback(() => scrollerRef.current, []);
   const trailingRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<ContentFrameChannel | null>(null);
   const [ready, setReady] = useState(false);
@@ -833,7 +834,10 @@ export function ContentSurface({
           ))}
         </div>
       )}
-      <div className="content-surface-reading-area">
+      <div
+        className="content-surface-reading-area"
+        data-overview={(discussions !== undefined && !hidden) || undefined}
+      >
         <div ref={scrollerRef} className="content-surface-scroller" onScroll={scrolled}>
           <div className="content-surface-canvas">
             <iframe
@@ -887,7 +891,7 @@ export function ContentSurface({
           </div>
         </div>
         {discussions !== undefined && !hidden && (
-          <ReaderOverview marks={overviewMarks} scroller={() => scrollerRef.current} />
+          <ReaderOverview marks={overviewMarks} scroller={getScroller} />
         )}
       </div>
     </div>
