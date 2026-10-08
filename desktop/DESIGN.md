@@ -57,12 +57,10 @@ One window: a full-height sidebar and the content column under one unified title
   hiding arbitrary items: panels below 640 px, presentation below 540. The file strip collapses its
   trailing tabs into More as it narrows (measured, never cutting a label); the specification title
   keeps its words up to 15rem and truncates last.
-- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The reader (360) and an
-  open Discussions pane (480) need 841 px, so they fit side by side in the minimum window but not
-  beside the sidebar (250 and up). While Discussions is open and the window is narrower than sidebar
-  minimum + 841 (1092 px), the sidebar gives way, the way a native split view drops a column that no
-  longer fits (the sidebar's width is also capped to leave the pane its 480 px), and comes back when
-  Discussions closes. Showing the sidebar meanwhile closes Discussions instead. `src/app/discussionsRoom.ts`.
+- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The sidebar never gives
+  way to discussions: the Discussions view takes the content column's place, not a column beside
+  the reader, and is one column below 760 px of content (improvement 67; the earlier sidebar
+  ejection for the beside-the-reader pane is gone). `src/app/windowLayout.ts` keeps the widths.
 
 - **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_,
   resizable with the split view divider, hidden with the toolbar toggle (Ctrl+Alt+S, Cmd+Option+S)
@@ -72,8 +70,8 @@ One window: a full-height sidebar and the content column under one unified title
   relative path in 11 px secondary; 16 px indentation per level; a rotating disclosure chevron.
   "Show more" in accent after five specifications. Row `…` menus appear on hover, focus and
   selection. Footer: the repository control (a disabled placeholder until the Git work).
-- **Reader**: min 360 wide, takes the remaining space; the Discussions pane to its right is 480 to 960
-  wide (see the window minimum below). Reading modes Read and Source are a 150 wide
+- **Reader**: min 360 wide, takes the remaining space; the Discussions view replaces it over the
+  whole content column (improvement 67). Reading modes Read and Source are a 150 wide
   segmented control in the toolbar.
 - **Inspector / outline** (right): min 340, ideal 420, max 600, a list with 10 px indentation per
   heading level. The discussions column sits between reader and inspector in the Swift app.
@@ -397,16 +395,14 @@ Each is a deliberate departure, with its reason:
     (conversations-review.md §2).
 25. **A separator above the composer** and, in the pane and window, the empty note above it for an
     unposted discussion; the native composer floats on the pane's background.
-26. **Sidebar gives way for Discussions in a narrow window** (see Narrow windows). The native
-    window avoids the squeeze with a fixed minimum; the reader and the pane do not fit beside the
-    sidebar at 900 px.
+26. _(Superseded by 67: the Discussions view replaces the reader, so the sidebar never gives way.)_
 27. **Delayed "Loading…" status** (`LoadingStatus`) for the startup gate, the first reading of a
     document and a detached discussion window: nothing for 400 ms, so quick loads do not flash a
     message, then a polite status line. The native app shows a spinner or nothing.
 28. **Focus is kept through work and closing.** A control that is disabled while work runs (dialog
     fields and buttons, Resolve) gets focus back when the work ends (`useFocusAfterBusy`); closing
     a find bar or the rename field returns focus to what opened it (`useReturnFocusOnClose`) and
-    Escape in the Discussions pane focuses its toolbar toggle. The composer's text stays focusable
+    Escape in a thread of the Discussions view returns focus to its list (67). The composer's text stays focusable
     (read-only) while a message is sent, as the native text view does, and takes focus again
     afterwards. Row `…` actions stay visible while focus is in the row.
 29. **Accent as text uses `--color-link`** (4.5:1: `#0062cc` light, `#5aaaff` dark; `LinkText` in
@@ -672,7 +668,9 @@ Each is a deliberate departure, with its reason:
       recent list below the composer, because the core has no query across specifications
       (SPEC-014); reopening the last specification on launch, which needs a saved preference.
       Native app: an empty reader.
-    - _One list._ The Global and Inline segmented control is gone: the core lists both scopes in one
+    - _One list._ _(The selection behaviour below is superseded by 67: every row opens its thread
+      in the Discussions view, and Show in document goes to the passage.)_ The Global and Inline
+      segmented control is gone: the core lists both scopes in one
       order (`DiscussionListScope::All`), the row icon is the kind, and an inline row's second line
       names where the core finds its passage ("requirements.md · Lines 21–28", the lines counted by
       the core) before the newest message. The Show filter applies across both. Selecting an inline
@@ -706,8 +704,8 @@ Each is a deliberate departure, with its reason:
       Review, Failed, Paused) or the unread dot, the specification's name as secondary text and the
       relative time. **Show all N** expands the strip in place (**Show fewer** collapses it). With
       nothing waiting the strip is not drawn at all. Choosing a row opens the discussion in its
-      specification, a block discussion at its passage (in the pane when the core cannot locate
-      it). The rows are one roving list: one tab stop, arrow keys, Home and End move, Enter or
+      specification's Discussions view (67), a block discussion at its passage card in Document (in
+      the Discussions view when the core cannot locate it). The rows are one roving list: one tab stop, arrow keys, Home and End move, Enter or
       Space opens. Below 560 px of content the specification name is dropped before the title.
     - _Sidebar._ A **Home** row sits above the Projects header, selected while Home is shown, and
       carries a count badge ("99+" beyond 99; tooltip "Waiting for you"). Choosing it clears the
@@ -754,6 +752,49 @@ Each is a deliberate departure, with its reason:
       in the bar; the strip lists the core's order, not the conventional Requirements, Design,
       Tasks (a core-owned order would fix that). Native app: the breadcrumb, the zoom group and the
       Open split button (see `mac-session.md` §25).
+67. **Document and Discussions: two whole views of a specification** (2026-10-08,
+    `design/discussions-layout-2026-10-08.md` Option 1, increment 1; SPEC-014 D8, D9 and T2.2).
+    Replaces the Discussions pane beside the reader (items 26, 62 and the window minimum notes).
+    - _Two views._ A selected specification has two views of the content column: **Document**, the
+      reader at full width with its block markers and inline card, and **Discussions**, which
+      replaces the reader entirely. The **Discussions** tab at the end of the title-bar file strip
+      (after a hairline, never collapsed into More, with an accent pill counting the discussions
+      that need the person: the core's `NeedsAttention` rows, "N+" when it has more pages) and
+      **Ctrl+Shift+D** (⇧⌘D) switch between them; choosing a file tab returns to Document. Each
+      specification keeps the view it was left in. Both views stay mounted once shown, and the
+      hidden one is only invisible and inert at the same size, so switching twice returns the reader
+      to the same position and the Discussions view to its selection, list scroll and transcript.
+      Read | Source and the View menu belong to Document and are not drawn in Discussions. The
+      separate toolbar Discussions toggle is gone.
+    - _One list of every discussion._ The list column (300 px, 340 px from 1100 px of content,
+      resizable 260 to 480) starts with the field **Start a discussion about this specification…**,
+      the only place a specification-wide discussion starts (D8); it opens the unposted composer in
+      the thread column. Then **Needs you** (the core's `NeedsAttention` filter), **Open** (unposted
+      composers, then the core's `Open` filter without the discussions already under Needs you,
+      de-duplicated by id only) and, when **Show** is "Open and resolved", **Resolved**. Block and
+      specification-wide discussions of every file share the rows of item 60 (kind icon, location,
+      badge, unread dot). **Resolve all…** stays beside Show. The view selects the first row when
+      nothing is selected, so the thread column is never an empty "Choose a discussion". Up and
+      Down select and show a thread without moving the document; Enter moves to its composer.
+    - _Thread._ The thread column is the standard thread. A block discussion's thread starts with
+      its passage: the quoted `selected_source` (three lines, then a fade), its location and **Show
+      in document** (Alt+Enter, ⌥Return), which switches to Document, scrolls to the block and opens
+      its card. The card's "Show in Discussions pane" is **Open in Discussions**. The two views are
+      exclusive, so a thread is never on screen twice and no intermediate "Open at its passage"
+      state exists. Reattach switches to Document, where the new passage is chosen. An agent's reply
+      streams in place and never switches views or takes the focus.
+    - _Entries._ The bell, the Activity popover and Home's "Waiting for you" open a discussion in its
+      specification's Discussions view with it selected; a located block discussion from Home or the
+      palette still opens at its passage card in Document.
+    - _Narrow._ Below 760 px of content the view is one column: the list, and Enter or a click shows
+      the thread with **Back to list** (Escape too). The sidebar never gives way.
+      _Reason:_ the pane left a ~320 px text column and an empty column at 1500 px; if discussions take
+      space they may as well take all of it, and one list of every discussion replaces the per-file
+      views. _Cost:_ a specification-wide thread cannot be read beside the text (the passage quote,
+      Show in document and the detached window cover most of it). _Not built yet:_ the list's file
+      filter, Ctrl+Tab into Discussions, Ctrl+1/Ctrl+2 returning to Document, F6 between list and
+      thread, and the scroll-bar marks (increment 2). Native app: a per-file rail beside the reader
+      (`ReaderDiscussionRail.swift`; see `mac-session.md` §26).
 
 ## Implementation map
 
@@ -766,14 +807,15 @@ Each is a deliberate departure, with its reason:
 | `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
 | `src/components/localTime.ts`                 | Local calendar days, "Yesterday" and short dates for every relative time, with formatters built once; `useMinuteClock.ts`, the window's one minute clock   |
 | `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
-| `src/features/discussions/`                   | The Discussions pane: list, thread, transcript markup, dialogs, anchors and markers (T3.1)                                                                 |
-| `src/features/composer/`                      | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2)       |
-| `src/features/home/`                          | Home: the specification chip, the window's Home composers, the view shown while nothing is selected (2026-10-08)                                           |
-| `src/features/agent/`                         | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3)                   |
-| `src/features/review/`                        | Proposal review: the discussion's shared review model, suggestion cards, the shared diff block, the full review panel (T4.1)                               |
-| `src/features/recovery/`                      | Recovery blockers: the window's shared blocker store, wording and request mapping, the notices, confirmation and catalog badge (T4.2)                      |
-| `src/features/editing/`                       | Editing coordination: the shared activity model, the Activity popover and its options, receipt, queue badges, the shared Agent mode control (T3.4)         |
-| `src/components/Gallery.tsx`                  | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html`                                                                         |
+| `src/features/discussions/`                   | The Discussions view (one list beside one thread), thread, inline card, transcript markup, dialogs, anchors and markers (T3.1, improvement 67)             |
+
+| `src/features/composer/` | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |
+| `src/features/home/` | Home: the specification chip, the window's Home composers, the view shown while nothing is selected (2026-10-08) |
+| `src/features/agent/` | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3) |
+| `src/features/review/` | Proposal review: the discussion's shared review model, suggestion cards, the shared diff block, the full review panel (T4.1) |
+| `src/features/recovery/` | Recovery blockers: the window's shared blocker store, wording and request mapping, the notices, confirmation and catalog badge (T4.2) |
+| `src/features/editing/` | Editing coordination: the shared activity model, the Activity popover and its options, receipt, queue badges, the shared Agent mode control (T3.4) |
+| `src/components/Gallery.tsx` | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html` |
 
 The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the
 platform layer (`data-platform`) before the first render.

@@ -424,3 +424,42 @@ improvement 65. Core and FFI are unchanged. The Swift app needs an equivalent of
   src/app/ViewMenu.test.ts src/app/appCommands.test.ts`; on Swift, a native check at the default
   window size that the full title and every tab label show without truncation, a narrow window
   collapses the last tabs into More, and Control+Tab moves between files.
+
+## 26. 2026-10-08: Document and Discussions views instead of the per-file rail (SPEC-014 T2.2, increment 1)
+
+Written on Windows; typechecked, linted and unit-tested under happy-dom, not seen on screen (the
+`discussions` e2e scenario was rewritten for the acceptance checks, not run). Deliberate deviation:
+DESIGN.md improvement 67, from `desktop/design/discussions-layout-2026-10-08.md` (Option 1). Core
+and FFI are unchanged: the view uses `discussion_summaries` with the `NeedsAttention`, `Open` and
+`Resolved` filters and both scopes. The Swift app keeps its rail until it adopts this (SPEC-014 D4);
+when it does:
+
+- **Replace the rail** (`ReaderDiscussionRail.swift`: the floating or docked list of the *shown
+  file's* discussions beside the text) with two views of a selected specification in the detail
+  column: **Document** (the reader at full width, block markers and the inline overlay) and
+  **Discussions** (replaces the reader: one list of every discussion of the specification, block
+  and specification-wide, every file, beside one thread). Switch with a trailing **Discussions**
+  item after the file strip of §25 (with a count of the `NeedsAttention` rows) and ⇧⌘D; each
+  specification keeps the view it was left in, and both views keep their state (reading position,
+  selection, list scroll) while the other is shown. Read | Source and the View menu belong to
+  Document. The navigator never collapses for discussions; below 760 pt of detail width the view
+  is one column (list, then thread with Back).
+- **List:** a start field "Start a discussion about this specification…" at the top (the only place
+  a specification-wide discussion starts, D8), then **Needs you**, **Open** (unposted composers,
+  then `Open` minus the ids already listed) and **Resolved** behind a Show pop-up ("Open", "Open
+  and resolved"); rows as today's list rows. Select the first row when nothing is selected; ↑/↓
+  select without moving the document, Return moves to the composer.
+- **Thread:** a block discussion's thread starts with the quoted `selected_source` (three lines,
+  then a fade), its location and **Show in document** (⌥Return), which switches to Document,
+  scrolls to the block and opens its overlay. The overlay's action to the list is named **Open in
+  Discussions**. A reply streams in place and never switches views or takes focus.
+- **Keep the scroll-bar marks.** `ReaderScrollOverview.swift` and the overview of verified passage
+  extents beside the scroller (`ReaderDiscussionOverview`) stay in Document: they are the "where
+  are people talking" signal for SPEC-009. The desktop app adds the same track in increment 2 from
+  the renderer's `scrollOverview.markers`; when the rail goes, keep the track and its click (scroll
+  to the block, open the overlay).
+- **Entries:** the bell, Activity and Home's "Waiting for you" open the Discussions view with the
+  discussion selected; a located block discussion from Home still opens at its overlay in Document.
+- **Verify:** `desktop/` `npx vitest run src/features/discussions src/app/FileStrip.test.ts`; on
+  Swift, a native check at 1200 x 800 that Discussions fills the detail column with the navigator
+  visible, ⇧⌘D twice returns to the same reading position, and Show in document opens the overlay.
