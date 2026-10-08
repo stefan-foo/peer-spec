@@ -22,12 +22,17 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Waitin
     resolved: false,
     latest_message_ordinal: 1,
     is_unread: true,
+    has_unread_agent_reply: false,
     last_activity_at: null,
     preview: null,
     attention: null,
+    group: "Recent",
     ...overrides,
   },
   specification_title: "Updater",
+  specification_id: "s",
+  project_id: null,
+  project_title: null,
 });
 
 const items = (count: number): WaitingDiscussion[] =>

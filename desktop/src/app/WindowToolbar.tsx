@@ -3,9 +3,8 @@ import { useCallback } from "react";
 import { Icon, IconButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
-import type { AgentNotification } from "../features/agent/agentNotifications";
-import { NotificationBell } from "../features/agent/NotificationInbox";
-import { ActivityButton } from "../features/editing/ActivityPopover";
+import { AgentStatus } from "../features/agent/AgentStatus";
+import type { DiscussionInboxRow } from "../generated/bindings";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { discussionsToggleId } from "../features/discussions/DiscussionsPanel";
 import { useReaderControls } from "../features/reader/ReaderControls";
@@ -67,8 +66,8 @@ interface WindowToolbarProps {
   selected: SelectedEntry | null;
   /** Shows a file of the selected specification (the file strip's tabs). */
   onSelect: (selection: CatalogSelection) => void;
-  /** Opens the discussion a notification names. */
-  onOpenNotification: (notification: AgentNotification) => void;
+  /** Opens an agent-status row through the same destination path as Home. */
+  onOpenAgentDiscussion: (item: DiscussionInboxRow) => void;
 }
 
 const readerModes = [
@@ -82,9 +81,8 @@ const readerModes = [
  * tools appear only while a document is shown: the presentation (Read or Source) and the View menu
  * (zoom, Open in editor, Reveal). On Home, with no specification, the bar holds only the app name
  * and the panels group, and on Windows the caption buttons; a tool of a feature that is not built
- * is not drawn. Discussions shows or hides the discussions pane (T3.1), the bell is the agent
- * notification inbox (T3.3) and Activity opens the specification's editing activity (T3.4); they
- * have keyboard commands (`appCommands.ts`).
+ * is not drawn. Discussions shows or hides the discussions view; one trailing agent status
+ * opens the durable inbox, with editing mode and history in its specification footer.
  */
 export function WindowToolbar({
   chrome,
@@ -92,7 +90,7 @@ export function WindowToolbar({
   onToggleSidebar,
   selected,
   onSelect,
-  onOpenNotification,
+  onOpenAgentDiscussion,
 }: WindowToolbarProps) {
   const reader = useReaderControls();
   const discussions = useDiscussions();
@@ -156,8 +154,6 @@ export function WindowToolbar({
             disabled={specificationId === null}
             onClick={toggleDiscussions}
           />
-          <NotificationBell onOpen={onOpenNotification} />
-          <ActivityButton />
         </div>
         {reader.document !== null && (
           <>
@@ -175,6 +171,7 @@ export function WindowToolbar({
             </div>
           </>
         )}
+        <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
       </div>
       {chrome === "custom" && <WindowControls />}
     </header>

@@ -1,5 +1,8 @@
 import type {
   Conversation,
+  BellPage,
+  ReadTarget,
+  DiscussionInboxRow,
   ConversationSnapshot,
   DiscussionAnchor,
   DiscussionDeletionPreview,
@@ -8,7 +11,6 @@ import type {
   DiscussionInboxPage,
   DiscussionScope,
   DiscussionPage,
-  DiscussionSummary,
   DiscussionSort,
   DocumentSelection,
   Message,
@@ -44,26 +46,18 @@ export function discussionSummaries(
 
 /**
  * One open discussion that needs the person, with its specification's title.
- * Mirrors the core's `WaitingDiscussion` (`waiting_discussions`); replace it with the generated
- * type once `desktop/src/generated/bindings.ts` carries it.
+ * The generated inbox row carries its core-derived group and catalog destination.
  */
-export interface WaitingDiscussion {
-  discussion: DiscussionSummary;
-  specification_title: string;
+export type WaitingDiscussion = DiscussionInboxRow;
+
+/** Durable attention and unread replies in the core's order; reading acknowledges nothing. */
+export function bell(limit: number): Promise<BellPage> {
+  return call("bell", { limit });
 }
 
-/** The core's ordered waiting discussions (attention first) and the count of all of them. */
-export interface WaitingDiscussions {
-  items: WaitingDiscussion[];
-  total_count: number;
-}
-
-/**
- * `waiting_discussions`: open discussions with attention or unread messages across the catalog,
- * attention first, at most `limit` of them, with the total count (`0` reads only the count).
- */
-export function waitingDiscussions(limit: number): Promise<WaitingDiscussions> {
-  return call("waiting_discussions", { limit });
+/** Acknowledge only the displayed message versions, atomically across discussions. */
+export function markDiscussionsRead(targets: ReadTarget[]): Promise<void> {
+  return call("mark_discussions_read", { targets });
 }
 
 /** `conversation_snapshot`: a discussion with the message a person may still correct. */
