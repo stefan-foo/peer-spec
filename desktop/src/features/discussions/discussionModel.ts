@@ -105,9 +105,11 @@ export function linesLabel(first: number, last: number): string {
  * cannot locate it now (the row's problem says why). `null` for a specification-wide discussion,
  * and while the anchor is not read yet.
  */
-export function rowLocation(scope: DiscussionScope, anchor: DiscussionAnchor | undefined): string | null {
-  if (scope === "Global" || anchor === undefined) return null;
-  const attachment = attachmentOf(anchor);
+export function rowLocation(
+  anchor: DiscussionAnchor | undefined,
+  attachment: Attachment | undefined,
+): string | null {
+  if (anchor === undefined || attachment === undefined) return null;
   return attachment.kind === "attached"
     ? `${attachment.path} · ${linesLabel(attachment.firstLine, attachment.lastLine)}`
     : anchor.original.relative_path;

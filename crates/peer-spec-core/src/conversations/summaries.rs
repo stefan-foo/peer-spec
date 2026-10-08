@@ -4,7 +4,7 @@
 //! `ConversationWorkspace.reorderDiscussions` (latest activity first), the unread dot
 //! (`messageVersion > readMessageVersion`) and the fixed page size of 50 with its "More
 //! discussions" restart. [`Workbench::discussion_summaries`] now returns one page of posted
-//! discussions for a specification and a scope or both scopes ([`DiscussionListScope::All`], the
+//! discussions for a specification and a scope or both scopes (`None`, the
 //! desktop's single list), already ordered and filtered:
 //!
 //! - **Ordering.** [`DiscussionSort::LatestActivity`] is the app's order: the newest committed
@@ -306,12 +306,12 @@ impl DiscussionFilter {
 
 impl Workbench {
     /// One page of the posted discussions of `specification_id` in `scope`, filtered and ordered.
-    /// With [`DiscussionListScope::All`] global and inline discussions share one order. Pass the
+    /// With `None` global and inline discussions share one order. Pass the
     /// previous page's `next_cursor` to continue; a cursor from another sort is invalid.
     pub fn discussion_summaries(
         &self,
         specification_id: &str,
-        scope: DiscussionListScope,
+        scope: Option<DiscussionScope>,
         filter: DiscussionFilter,
         sort: DiscussionSort,
         cursor: Option<&DiscussionCursor>,
@@ -321,11 +321,16 @@ impl Workbench {
         let mut items = Vec::new();
         // Global discussions have no passage, so none can be unattached.
         let mut exhausted =
-            filter == DiscussionFilter::Unattached && !scope.includes(DiscussionScope::Inline);
+            filter == DiscussionFilter::Unattached && scope == Some(DiscussionScope::Global);
+        let stored_scope = if filter == DiscussionFilter::Unattached {
+            Some(DiscussionScope::Inline.as_str())
+        } else {
+            scope.map(DiscussionScope::as_str)
+        };
         while !exhausted && items.len() <= DISCUSSION_PAGE_SIZE {
             let batch = {
                 let reads = self.core.reads()?;
-                batch(&reads, specification_id, scope, filter, sort, after)?
+                batch(&reads, specification_id, stored_scope, filter, sort, after)?
             };
             exhausted = batch.len() <= DISCUSSION_PAGE_SIZE;
             after = batch.last().map(|summary| sort.key_of(summary)).or(after);
@@ -333,10 +338,7 @@ impl Workbench {
                 if items.len() > DISCUSSION_PAGE_SIZE {
                     break;
                 }
-                if filter != DiscussionFilter::Unattached
-                    || (summary.scope == DiscussionScope::Inline
-                        && self.is_unattached(&summary.id)?)
-                {
+                if filter != DiscussionFilter::Unattached || self.is_unattached(&summary.id)? {
                     items.push(summary);
                 }
             }
@@ -373,7 +375,7 @@ impl Workbench {
 fn batch(
     connection: &Connection,
     specification_id: &str,
-    scope: DiscussionListScope,
+    stored_scope: Option<&str>,
     filter: DiscussionFilter,
     sort: DiscussionSort,
     after: Option<Key>,
@@ -405,7 +407,7 @@ fn batch(
     let rows = query.query_map(
         params![
             specification_id,
-            scope.stored(),
+            stored_scope,
             DISCUSSION_PAGE_SIZE as i64 + 1,
             after.map(|key| key.activity),
             after.map(|key| key.ordinal)

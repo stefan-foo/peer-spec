@@ -9,13 +9,11 @@ import {
   useState,
 } from "react";
 
-import type { Draft } from "../../generated/bindings";
-import { startChatDraft } from "../../ipc/composer";
-import { describeFailure } from "../../ipc/host";
+import { type NewDiscussionComposer, startNewDiscussion } from "../../ipc/composer";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 
 /** Home's composer of one specification: its unposted global discussion, or why it could not start. */
-export type HomeComposer = { kind: "ready"; draft: Draft } | { kind: "failed"; failure: string };
+export type HomeComposer = NewDiscussionComposer;
 
 /** What Home keeps while it is not shown. */
 export interface HomeState {
@@ -55,45 +53,34 @@ export function HomeProvider({
     setLastViewed(viewedSpecificationId);
   }
   const [composers, setComposers] = useState<ReadonlyMap<string, HomeComposer>>(new Map());
+  // The same map as `composers`, for callbacks that must stay stable across its changes.
+  const heldComposers = useRef(composers);
   const starting = useRef(new Set<string>());
   const registry = useComposerRegistry();
 
-  const startComposer = useCallback(
-    (specificationId: string) => {
-      if (composers.has(specificationId) || starting.current.has(specificationId)) return;
-      starting.current.add(specificationId);
-      const settle = (composer: HomeComposer) => {
-        starting.current.delete(specificationId);
-        setComposers((current) => new Map(current).set(specificationId, composer));
-      };
-      startChatDraft(specificationId, crypto.randomUUID()).then(
-        (draft) => {
-          settle({ kind: "ready", draft });
-        },
-        (error: unknown) => {
-          settle({
-            kind: "failed",
-            failure: `A new discussion could not be started: ${describeFailure(error)}`,
-          });
-        },
-      );
-    },
-    [composers],
-  );
+  const startComposer = useCallback((specificationId: string) => {
+    if (heldComposers.current.has(specificationId) || starting.current.has(specificationId)) return;
+    starting.current.add(specificationId);
+    void startNewDiscussion(specificationId).then((composer) => {
+      starting.current.delete(specificationId);
+      const next = new Map(heldComposers.current).set(specificationId, composer);
+      heldComposers.current = next;
+      setComposers(next);
+    });
+  }, []);
 
   // A Home composer that posted its first message is a discussion now; forget it.
   useEffect(
     () =>
       registry.observePosted((draftId) => {
-        setComposers((current) => {
-          const entry = [...current].find(
-            ([, composer]) => composer.kind === "ready" && composer.draft.id === draftId,
-          );
-          if (entry === undefined) return current;
-          const next = new Map(current);
-          next.delete(entry[0]);
-          return next;
-        });
+        const entry = [...heldComposers.current].find(
+          ([, composer]) => composer.kind === "ready" && composer.draft.id === draftId,
+        );
+        if (entry === undefined) return;
+        const next = new Map(heldComposers.current);
+        next.delete(entry[0]);
+        heldComposers.current = next;
+        setComposers(next);
       }),
     [registry],
   );
