@@ -7,7 +7,7 @@ import { AgentStatus } from "../features/agent/AgentStatus";
 import type { DiscussionInboxRow } from "../generated/bindings";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
-import { useDiscussionList } from "../features/discussions/useDiscussionList";
+import type { DiscussionList } from "../features/discussions/useDiscussionList";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
 import { SpecificationFileStrip } from "./FileStrip";
@@ -66,6 +66,8 @@ interface WindowToolbarProps {
   selected: SelectedEntry | null;
   /** Shows a file of the selected specification (the file strip's tabs). */
   onSelect: (selection: CatalogSelection) => void;
+  /** The shown specification's discussions that need the person, which the Discussions tab counts. */
+  needsYou: DiscussionList;
   /** Opens an agent-status row through the same destination path as Home. */
   onOpenAgentDiscussion: (item: DiscussionInboxRow) => void;
 }
@@ -93,13 +95,13 @@ export function WindowToolbar({
   onToggleSidebar,
   selected,
   onSelect,
+  needsYou,
   onOpenAgentDiscussion,
 }: WindowToolbarProps) {
   const reader = useReaderControls();
   const discussions = useDiscussions();
-  const { specificationId, view, showView, toggleView } = discussions;
+  const { view, showView, toggleView } = discussions;
   useAppCommand("toggle_discussions", toggleView);
-  const needsYou = useDiscussionList(specificationId, "NeedsAttention");
   const needsYouCount = needsYouCountLabel(needsYou.items.length, needsYou.hasMore);
 
   const specification = selected?.kind === "specification" ? selected.specification : null;
