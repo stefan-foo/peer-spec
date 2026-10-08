@@ -850,9 +850,13 @@
     if (String(generationID) !== sourceGeneration) return false;
     const definitions = normalizedInlineSlots(slots);
     if (!definitions) return false;
+    // Slots change flow above the reader. Retain the same source-block anchor as a live refresh.
+    const position = captureRefreshPosition();
+    const generation = sourceGeneration;
     inlineSlotsGeneration = sourceGeneration;
     inlineSlotDefinitions = definitions;
     await synchronizeInlineSlots();
+    if (sourceGeneration === generation && inlineSlotDefinitions === definitions) restoreRefreshPosition(position);
     return true;
   };
 

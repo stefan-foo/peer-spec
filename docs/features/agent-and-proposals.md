@@ -177,13 +177,53 @@ Not offered in the desktop app (the core keeps them, and the native app still ha
 
 ## Reviewing suggestions in the desktop app
 
-A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions view, the inline card and the detached window), oldest first; **More suggestions** loads the rest of a long history. Each suggestion shows "Suggestion" (or "Applied changes" once accepted, including a change the core applied automatically), its state (Pending, Accepted, Rejected, Conflict) and file count. Expanded, it shows the rationale, how many blocks were already accepted, a warning naming affected files that changed since it was made, each file's changed passages with **Accept** for one block, and **Refresh**, **Reject** and **Accept all** (in the desktop app it names the changes it accepts, such as "Accept all 12 changes in 3 files"); **Resolve** or **Reopen** changes only the discussion's status. A conflict or reconciliation outcome the core recorded (the run's diagnostic, a conflicted state, a revised suggestion) is shown as the core wrote it.
+A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions view, the inline card and the detached window), oldest first;
+**More suggestions** loads the rest of a long history. The thread keeps a compact publication
+record, such as “Suggested 4 changes in 2 files · Show in document”, and its Pending, Accepted,
+Rejected or Conflict state. **Show in document** opens the affected document and scrolls to the
+first core-placed change. **In discussion** beside a change opens and focuses its proposing record.
+Detached discussion windows retain exact-source review; they have no cross-window document
+navigation. A diagnostic or failed decision stays visible. Resolving a discussion remains separate
+from deciding its source changes.
 
-**Full review** (on the suggestion, and on a request's changes in Activity) opens the whole suggestion: its state, "Revised suggestion" for the successor of a reconciliation, the rationale, a file pop-up, Changes, Before, After and (for a conflict the core recorded with a current file) Current, zoom, and Reject, Refresh and Accept all.
+In **Read**, outstanding suggestions from the specification's Review-attention discussions appear
+at the blocks the core placed them on. Placement must name the exact shown document revision;
+outdated or unplaceable passages offer **Review exact source** instead. Compact buttons accept
+one block when the core offers that decision, otherwise the whole suggestion. **Reject** beside
+a block rejects its whole suggestion across all files; already accepted blocks stay. The core has
+no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor
+to retain the reading position. Source mode has no slots.
 
-Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every decision carries the exact evidence shown, and the core checks it again. After a decision the suggestion is read again; when a decision failed, the suggestion is read again to see whether it took effect anyway, otherwise "Decision not confirmed" with the core's reason. When the core refuses an acceptance because the volume cannot be written safely (for example a drive without persistent file identity), accepting is shown as unavailable with the core's reason and nothing is written; Reject stays available and Refresh asks again. Not in the desktop app yet: suggestions placed in the document (the reader's inline actions), the Preview view of Full review, and a write availability the core reports before an acceptance is tried (it needs the read-only volume mode of SPEC-008 T1.8).
+The pinned review bar names core preview changes by file, for example “4 changes in requirements.md
+· 2 changes in design.md”. **Previous** and **Next** move through core span order within document
+inventory order, opening another document when needed. `[` and `]` do the same when focus is in
+host reader controls and outside a text field; today's sandboxed document frame cannot forward
+those shortcuts. **Accept all N** names all outstanding changes and files in this specification;
+**Reject all** names its outstanding suggestions. These are sequential existing core decisions,
+not one transaction: a refusal stops the remaining decisions and stays visible. **Show in Read**
+switches out of Source. Controls use 22 px host sizing, semantic buttons and polite decision
+announcements, with no review animation.
 
-Validate with `npm test` in `desktop/` (`reviewModel.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen.
+**Review exact source** opens today's Full review: the suggestion's state, “Revised suggestion”
+for a reconciliation successor, rationale, file pop-up, Changes, Before, After and (when retained)
+Current, zoom, block acceptance, Reject, Refresh and Accept all. Activity's Full review remains
+available as well.
+
+Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every
+decision carries the exact evidence shown, and the core checks it again. After a decision the
+suggestion is read again. A failed decision is reconciled by reading it again, but never advances
+review navigation or continues bulk decisions. When the core refuses an acceptance because the
+volume cannot be written safely, accepting is unavailable with its reason; Reject stays available
+and exact-source Refresh asks again. Not in the desktop app yet: the Preview view of Full review,
+cross-window Show in document, frame-focused bracket shortcuts, and write availability before
+an acceptance is tried (SPEC-008 T1.8).
+
+Focused validation, from `desktop/`: `npm run typecheck`, `npm run lint`, and
+`npx vitest run src/features/review src/features/reader src/features/discussions`. No app or e2e
+harness was run for this increment; light/dark appearance, narrow windows, focus, accessibility
+and reading-position behavior still need a mounted check. The `review` e2e scenario uses the
+repository's scripted fake Codex executable, with no real provider; see
+[the harness prerequisites](../../scripts/e2e/README.md).
 
 ## Quitting the desktop app
 
