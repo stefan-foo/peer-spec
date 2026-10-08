@@ -10,8 +10,16 @@ use std::task::Wake;
 /// Settings whose default model is the test provider's and whose Codex does not exist, so a
 /// discovery settles at once with an unavailable Codex and starts no process.
 fn configure(app: &Workbench) {
+    configure_executable(
+        app,
+        crate::test_support::absolute("/missing/peer-spec-launch-codex"),
+    );
+}
+
+/// Settings whose default model is the test provider's, with `executable` as the saved Codex.
+fn configure_executable(app: &Workbench, executable: String) {
     app.configure_agent(AgentConfiguration {
-        executable_path: crate::test_support::absolute("/missing/peer-spec-launch-codex"),
+        executable_path: executable,
         model: ModelRef {
             provider: ProviderKind::Fake,
             model_id: crate::agent::providers::fake::models()[0].id.clone(),
@@ -85,16 +93,59 @@ fn a_waiting_window_is_woken_and_a_discarded_launch_never_leaves_it_waiting() {
     assert!(discovery.poll_settled(&mut context).is_pending());
     assert!(discovery.poll_settled(&mut context).is_pending());
 
-    // Shutdown cancels the running discovery's token.
+    // Shutdown cancels the running discovery's token and waits, within its bound, for it to end.
     discovery.cancel();
     assert!(cancellation.is_cancelled());
+    assert!(!discovery.wait_until_settled(std::time::Instant::now()));
 
     // The launch ends without a setup (cancelled, or discarded before it ran): the window wakes
     // once and offers its manual discovery.
     discovery.settle(None, false);
     assert_eq!(counter.0.load(Ordering::SeqCst), 1);
+    assert!(discovery.wait_until_settled(std::time::Instant::now()));
     assert!(matches!(
         discovery.poll_settled(&mut context),
         Poll::Ready(None)
     ));
+}
+
+/// Quitting while the launch discovery waits on a provider that never answers ends that provider
+/// and the discovery within the close bound: close does not wait for the provider's own timeout,
+/// and no window is left waiting.
+#[test]
+fn close_ends_a_running_launch_discovery_and_its_provider() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let started = fixture.root.join("provider-started");
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "launch-provider",
+        &serde_json::json!({"start": [{"touch": started.to_str().unwrap()}, {"stall": true}]}),
+    );
+    configure_executable(&app, executable.to_string_lossy().into_owned());
+    let launch = app.discover_agent_at_launch();
+    let outcome = std::thread::scope(|scope| {
+        let running = scope.spawn(|| block_on(launch));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !started.exists() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the provider never started"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let closing = std::time::Instant::now();
+        app.close().unwrap();
+        assert!(
+            closing.elapsed() < std::time::Duration::from_secs(10),
+            "close waited {:?}",
+            closing.elapsed()
+        );
+        running.join().unwrap()
+    });
+    assert!(
+        matches!(outcome, Err(WorkbenchError::Cancelled(_))),
+        "{outcome:?}"
+    );
+    assert!(block_on(app.latest_agent_setup()).is_none());
 }

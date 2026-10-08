@@ -2,7 +2,10 @@
 //! (SPEC-014 D12, overriding SPEC-008 REQ-057.5 for the desktop app).
 //!
 //! The host starts one discovery after the workbench opens ([`Workbench::discover_agent_at_launch`]),
-//! on the external lane under a token that [`Workbench::close`] cancels. A window reads the latest
+//! on the external lane under a token that [`Workbench::close`] cancels. Close then waits, within
+//! its own bound, until the discovery settled: a cancelled discovery's transport closes the
+//! provider's stdin and kills its process tree within its teardown bound, so no provider child
+//! outlives the quit. A window reads the latest
 //! settled discovery, or waits for the running one without holding a lane thread, through
 //! [`Workbench::latest_agent_setup`]. Opening a composer therefore never starts a second provider
 //! process, and a window opened later reads the result. Every later discovery (Refresh models)
@@ -14,8 +17,9 @@ use super::AgentSetup;
 use crate::execution::{self, Lane, recover_lock};
 use crate::{Cancellation, Workbench, WorkbenchError};
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 use std::task::{Context, Poll, Waker};
+use std::time::Instant;
 
 /// The latest provider discovery of one workbench, shared by its interface windows.
 ///
@@ -25,6 +29,8 @@ use std::task::{Context, Poll, Waker};
 #[derive(Default)]
 pub(crate) struct LatestDiscovery {
     slot: Mutex<Slot>,
+    /// Signalled whenever the discovery settles, for [`Self::wait_until_settled`].
+    settled: Condvar,
 }
 
 #[derive(Default)]
@@ -70,6 +76,23 @@ impl LatestDiscovery {
         }
     }
 
+    /// Waits until no launch discovery runs, at most until `deadline`; `false` when it still runs.
+    pub(super) fn wait_until_settled(&self, deadline: Instant) -> bool {
+        let mut slot = recover_lock(&self.slot);
+        while matches!(slot.state, State::Running(_)) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            slot = self
+                .settled
+                .wait_timeout(slot, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
+
     /// Settles with `setup`; a missing setup replaces only a running launch discovery, never an
     /// earlier result.
     fn settle(&self, setup: Option<AgentSetup>, replace: bool) {
@@ -81,6 +104,7 @@ impl LatestDiscovery {
             slot.state = State::Settled(setup);
             std::mem::take(&mut slot.waiters)
         };
+        self.settled.notify_all();
         for waiter in waiters {
             waiter.wake();
         }
