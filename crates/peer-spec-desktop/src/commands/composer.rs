@@ -272,22 +272,21 @@ pub async fn send_follow_up_now(
     .await
 }
 
-/// Rewrites an unsent draft with the person's global refinement instructions and model in a fresh
-/// provider thread. Posts nothing and changes no draft. Cancellable under `operation_id`.
+/// Rewrites an unsent draft of a discussion of `owner` with the person's global refinement
+/// instructions and model in a fresh provider thread, where that discussion's turns run. Posts
+/// nothing and changes no draft. Cancellable under `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn refine_prompt(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
-    specification_id: String,
+    owner: DiscussionOwner,
     draft: String,
 ) -> Result<String, WorkbenchFailure> {
     run_operation(
         workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |workbench, cancellation| {
-            workbench.refine_prompt(&specification_id, &draft, &cancellation)
-        },
+        move |workbench, cancellation| workbench.refine_prompt(&owner, &draft, &cancellation),
     )
     .await
 }
