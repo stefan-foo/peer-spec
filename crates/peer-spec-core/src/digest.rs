@@ -18,7 +18,8 @@
 //! purposes never share a digest. The stored `digest_version` columns record [`DIGEST_VERSION`].
 //! Raw content digests of file bytes (`files::digest`) are not encodings and are unaffected.
 //!
-//! Dependency direction: leaf module; used by review, agent output and anchors.
+//! Dependency direction: leaf module; used by review, agent output, anchors and the LAN protocol
+//! codec (`collaboration::protocol`).
 use sha2::{Digest, Sha256};
 
 /// The encoding version recorded beside every stored digest. The baseline store holds only v2.
@@ -106,10 +107,15 @@ impl DigestEncoder {
 
     /// Returns the lowercase hexadecimal SHA-256 of the encoding.
     pub(crate) fn finish(&self) -> String {
-        Sha256::digest(&self.bytes)
+        self.finish_bytes()
             .iter()
             .map(|byte| format!("{byte:02x}"))
             .collect()
+    }
+
+    /// Returns the raw SHA-256 of the encoding, for callers that keep digests as bytes.
+    pub(crate) fn finish_bytes(&self) -> [u8; 32] {
+        Sha256::digest(&self.bytes).into()
     }
 
     fn raw_text(&mut self, value: &str) {
