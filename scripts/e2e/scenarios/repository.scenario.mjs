@@ -52,6 +52,14 @@ export async function run(app) {
   await addFixtureProject(app);
   await window.clickByName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button" });
   await window.waitForSelector(".repository-dialog");
+  // Like every modal sheet, the Git dialog dims the page behind it: it is shown modally and its backdrop is not transparent.
+  const backdrop = await window.evaluate(`(() => {
+    const dialog = document.querySelector(".repository-dialog");
+    return { modal: dialog.matches(":modal"), color: getComputedStyle(dialog, "::backdrop").backgroundColor };
+  })()`);
+  if (!backdrop.modal || backdrop.color === "rgba(0, 0, 0, 0)" || backdrop.color === "transparent") {
+    throw new StepFailure(`The Git dialog does not dim the page: modal ${String(backdrop.modal)}, backdrop ${backdrop.color}.`);
+  }
   await window.clickByName(`Worktrees (${String(LINKED + 1)})`, { role: "radio" });
   await window.waitForSelector('.repository-list [role="option"]');
 

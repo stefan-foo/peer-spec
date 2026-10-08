@@ -1346,11 +1346,12 @@ fn reattachment_preserves_original_and_reconciles_retry_while_read_cursor_is_mon
         .unwrap();
     app.submit_message(&reply.id, reply.revision, &id())
         .unwrap();
+    // The author's own reply is read at post time; an older acknowledgement never moves it back.
     assert_eq!(
         app.mark_conversation_read(thread, 0)
             .unwrap()
             .read_message_version,
-        1
+        2
     );
     assert!(matches!(
         app.mark_conversation_read(thread, 3),
@@ -1386,7 +1387,7 @@ fn reattachment_preserves_original_and_reconciles_retry_while_read_cursor_is_mon
     assert!(app.list_reattachments(thread, 2).unwrap().is_empty());
     assert_eq!(
         app.read_conversation(thread).unwrap().read_message_version,
-        1
+        2
     );
 }
 

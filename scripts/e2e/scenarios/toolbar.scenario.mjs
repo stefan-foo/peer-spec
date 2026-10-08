@@ -61,15 +61,16 @@ async function checkTitleBar(window, shown) {
   return layout;
 }
 
-/** The View menu's entries as drawn: label, secondary value, shortcut and whether it is disabled. */
+/** The View menu's entries as drawn: label, secondary value, shortcut, whether it is disabled and which mode is checked. */
 const viewMenuEntries = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
   label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+  checked: item.getAttribute("aria-checked"),
   detail: item.querySelector(".ps-menu-detail")?.textContent ?? null,
   shortcut: item.querySelector(".ps-menu-shortcut")?.textContent ?? null,
   disabled: item.disabled,
 }))`;
 
-/** The View menu holds the zoom value, zoom in and out, Open in editor and Reveal. */
+/** The View menu holds Read and Source (Read checked), the zoom value, zoom in and out, Open in editor and Reveal. */
 async function checkViewMenu(window) {
   await window.click('.titlebar-content button[aria-label="View"]');
   await window.waitForSelector(".ps-menu");
@@ -80,12 +81,15 @@ async function checkViewMenu(window) {
   });
   const entries = await window.evaluate(viewMenuEntries);
   const labels = entries.map((entry) => entry.label);
-  const expected = ["Zoom", "Zoom out", "Zoom in", "Actual size", "Open in editor"];
-  if (JSON.stringify(labels.slice(0, 5)) !== JSON.stringify(expected) || !labels[5]?.startsWith("Reveal in ") || labels.length !== 6) {
+  const expected = ["Read", "Source", "Zoom", "Zoom out", "Zoom in", "Actual size", "Open in editor"];
+  if (JSON.stringify(labels.slice(0, 7)) !== JSON.stringify(expected) || !labels[7]?.startsWith("Reveal in ") || labels.length !== 8) {
     throw new StepFailure(`The View menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")} · Reveal in …`);
   }
-  if (entries[0].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[0].detail}; expected 100%.`);
-  for (const label of ["Zoom out", "Zoom in", "Actual size"]) {
+  if (entries[2].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[2].detail}; expected 100%.`);
+  if (entries[0].checked !== "true" || entries[1].checked !== "false") {
+    throw new StepFailure(`The View menu checks Read ${entries[0].checked} and Source ${entries[1].checked}; expected Read checked.`);
+  }
+  for (const label of ["Read", "Source", "Zoom out", "Zoom in", "Actual size"]) {
     if (!entries.find((entry) => entry.label === label)?.shortcut) throw new StepFailure(`${label} shows no shortcut.`);
   }
   await window.screenshot("02-view-menu");
@@ -191,6 +195,30 @@ const barLayout = `(() => {
   };
 })()`;
 
+/** Where the Read | Source control has left the bar, the View menu still switches the presentation. */
+async function checkNarrowViewMenu(window, width) {
+  await window.click('.titlebar-content button[aria-label="View"]');
+  await window.waitForSelector(".ps-menu");
+  const entries = await window.evaluate(viewMenuEntries);
+  const [read, source] = entries;
+  if (read?.label !== "Read" || source?.label !== "Source" || read.disabled || source.disabled || read.checked !== "true" || source.checked !== "false") {
+    throw new StepFailure(`At ${String(width)} px, without the Read | Source control, the View menu starts with ${JSON.stringify([read, source])}; expected enabled Read (checked) and Source.`);
+  }
+  await window.screenshot(`08-view-menu-${String(width)}`);
+  await window.click(".ps-menu li:nth-child(2) .ps-menu-item");
+  await window.waitUntil("the reader to show the source", () => window.evaluate(`document.querySelector(".ps-menu") === null`));
+  await window.click('.titlebar-content button[aria-label="View"]');
+  await window.waitForSelector(".ps-menu");
+  const switched = await window.evaluate(viewMenuEntries);
+  if (switched[0]?.checked !== "false" || switched[1]?.checked !== "true") {
+    throw new StepFailure(`Source chosen in the View menu at ${String(width)} px, which checks Read ${switched[0]?.checked} and Source ${switched[1]?.checked}.`);
+  }
+  await window.click(".ps-menu li:nth-child(1) .ps-menu-item");
+  await window.waitUntil("the View menu to close", () => window.evaluate(`document.querySelector(".ps-menu") === null`));
+  // Observed: Ctrl+Q does nothing right after a View menu was closed with the focus left on its button, so the restart below would hang.
+  await window.clickByName("Requirements", { role: "tab" });
+}
+
 /** The title bar at 1200 x 800 and 900 x 700, dark and light: its parts shorten or leave, none overflows the bar. */
 async function checkNarrowTitleBar(window) {
   const theme = await window.evaluate(`document.documentElement.dataset.theme ?? "dark"`);
@@ -204,6 +232,7 @@ async function checkNarrowTitleBar(window) {
       }
       console.log(`    ${String(width)} px: app name ${String(state.appName)}, title ${String(state.title)}, presentation ${String(state.presentation)}, tabs ${state.tabs.join(" · ")}`);
       await window.screenshot(`08-toolbar-${String(width)}`);
+      if (!state.presentation) await checkNarrowViewMenu(window, width);
       await window.evaluate(`document.documentElement.dataset.theme = "light"`);
       await window.screenshot(`08-toolbar-${String(width)}-light`);
       await window.evaluate(`document.documentElement.dataset.theme = ${JSON.stringify(theme)}`);
