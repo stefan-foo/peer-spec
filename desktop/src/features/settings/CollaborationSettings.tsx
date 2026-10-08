@@ -9,20 +9,29 @@ import { describeFailure, hasHost } from "../../ipc/host";
 import { SettingsRow } from "./SettingsRow";
 
 const failures: Record<CollaborationFailure, string> = {
-  MissingStoredState: "The saved collaboration setting is missing. Collaboration is off. Repair or restore local data before enabling it.",
-  InvalidStoredState: "The saved collaboration setting is invalid. Collaboration is off. Repair or restore local data before enabling it.",
-  PreferenceWrite: "The collaboration setting could not be saved. Collaboration is off for this process. Retry the change before restarting.",
-  GenerationExhausted: "The collaboration generation is exhausted. Collaboration is off. Repair local data before enabling it.",
-  ComponentShutdown: "Collaboration networking is closed, but session shutdown could not be saved. Retry before starting another session.",
+  MissingStoredState:
+    "The saved collaboration setting is missing. Collaboration is off. Repair or restore local data before enabling it.",
+  InvalidStoredState:
+    "The saved collaboration setting is invalid. Collaboration is off. Repair or restore local data before enabling it.",
+  PreferenceWrite:
+    "The collaboration setting could not be saved. Collaboration is off for this process. Retry the change before restarting.",
+  GenerationExhausted:
+    "The collaboration generation is exhausted. Collaboration is off. Repair local data before enabling it.",
+  ComponentShutdown:
+    "Collaboration shutdown could not be confirmed. New work is blocked. Retry before starting another session.",
 };
 
 function phaseLabel(phase: CollaborationPhase): string {
   if (typeof phase === "object") return "Off";
   switch (phase) {
-    case "Disabled": return "Off";
-    case "EnabledIdle": return "Ready";
-    case "Active": return "Active";
-    case "ShuttingDown": return "Turning off";
+    case "Disabled":
+      return "Off";
+    case "EnabledIdle":
+      return "Ready";
+    case "Active":
+      return "Active";
+    case "ShuttingDown":
+      return "Turning off";
   }
 }
 
@@ -31,58 +40,97 @@ function phaseLabel(phase: CollaborationPhase): string {
 export function CollaborationSettings(): ReactElement {
   const [state, setState] = useState<CollaborationState | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [commandFailure, setCommandFailure] = useState<string | null>(null);
+  const [retryChoice, setRetryChoice] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const revision = useEntityRevision(entityKeys.collaboration);
   const request = useRef(0);
+  const writing = useRef(false);
 
   useEffect(() => {
-    if (!hasHost()) return;
+    if (!hasHost() || busy || writing.current) return;
     const current = ++request.current;
-    collaborationState().then((value) => {
-      if (current !== request.current) return;
-      setState(value);
-      setFailure(null);
-    }).catch((error: unknown) => {
-      if (current === request.current) setFailure(describeFailure(error));
-    });
-    return () => { ++request.current; };
-  }, [revision]);
+    let active = true;
+    collaborationState()
+      .then((value) => {
+        if (!active || current !== request.current) return;
+        setState(value);
+        setFailure(null);
+      })
+      .catch((error: unknown) => {
+        if (active && current === request.current) setFailure(describeFailure(error));
+      });
+    return () => {
+      active = false;
+    };
+  }, [revision, busy]);
 
   async function choose(enabled: boolean): Promise<void> {
-    const current = ++request.current;
+    if (writing.current) return;
+    writing.current = true;
+    setRetryChoice(enabled);
+    ++request.current;
     setBusy(true);
     setSaved(false);
     try {
       const value = await setCollaborationEnabled(enabled);
-      if (current === request.current) {
-        setState(value);
-        setFailure(null);
-        setSaved(typeof value.phase === "string" && value.phase !== "ShuttingDown");
-      }
+      setState(value);
+      setCommandFailure(null);
+      if (typeof value.phase === "string" && value.phase !== "ShuttingDown") setRetryChoice(null);
+      setSaved(typeof value.phase === "string" && value.phase !== "ShuttingDown");
     } catch (error: unknown) {
-      if (current === request.current) setFailure(describeFailure(error));
+      setCommandFailure(describeFailure(error));
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   }
 
   const enabled = state?.phase === "EnabledIdle" || state?.phase === "Active";
-  const stateFailure = state !== null && typeof state.phase === "object" ? failures[state.phase.Failed] : null;
+  const stateFailure =
+    state !== null && typeof state.phase === "object" ? failures[state.phase.Failed] : null;
+  const writeFailure = commandFailure ?? (retryChoice === null ? null : stateFailure);
 
   return (
     <>
-      <div className="settings-heading"><h3>Collaboration</h3></div>
+      <div className="settings-heading">
+        <h3>Collaboration</h3>
+      </div>
       <SettingsRow
         label="Enable collaboration"
         tag={state === null ? "Unavailable" : phaseLabel(state.phase)}
-        info={{ title: "About collaboration", details: "Enabling collaboration makes Share and Join available when session controls are delivered. It starts no session or network activity. Turning it off ends hosting, leaves joined sessions and stops discovery and reconnects. Copies, history, drafts and device identity are kept. Enabling it again never restarts a session. An agent is not required." }}
-        status={busy ? { kind: "writing" } : saved ? { kind: "saved" } : { kind: "idle" }}
+        info={{
+          title: "About collaboration",
+          details:
+            "Enabling collaboration allows local network sessions. It starts no session or network activity. Turning it off ends hosting, leaves joined sessions and stops discovery and reconnects. Copies, history, drafts and device identity are kept. Enabling it again never restarts a session. An agent is not required.",
+        }}
+        status={
+          busy
+            ? { kind: "writing" }
+            : writeFailure !== null
+              ? { kind: "failed", message: writeFailure }
+              : saved
+                ? { kind: "saved" }
+                : { kind: "idle" }
+        }
+        onRetry={() => {
+          if (retryChoice !== null) void choose(retryChoice);
+        }}
       >
-        <Switch label="Enable collaboration" checked={enabled} disabled={state === null || busy || state.phase === "ShuttingDown"} onChange={(value) => { void choose(value); }} />
+        <Switch
+          label="Enable collaboration"
+          checked={enabled}
+          disabled={state === null || busy || state.phase === "ShuttingDown"}
+          onChange={(value) => {
+            void choose(value);
+          }}
+        />
       </SettingsRow>
       <div aria-live="polite">
-        {stateFailure !== null && <InlineNotice>{stateFailure}</InlineNotice>}
+        {stateFailure !== null && writeFailure !== stateFailure && (
+          <InlineNotice>{stateFailure}</InlineNotice>
+        )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
       </div>
     </>
