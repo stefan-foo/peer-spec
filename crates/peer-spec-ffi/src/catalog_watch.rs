@@ -5,6 +5,10 @@ use crate::{ProjectRow, SpecificationRow, Workbench, WorkbenchError, run};
 use peer_spec_core as core;
 use peer_spec_core::Lane;
 
+/// The one view the native app registers its open documents under; the app has a single window
+/// scope, so it needs no per-window identity (the desktop host uses window labels).
+const NATIVE_VIEW: &str = "native";
+
 /// How projects are ordered. Named `...Key` so it does not clash with the native app's own
 /// `ProjectSort` while that still exists.
 #[derive(uniffi::Enum)]
@@ -248,8 +252,9 @@ impl Workbench {
     /// Replaces the documents the app displays, so the core announces a change of their saved
     /// bytes (`DocumentChanged`) after a refresh.
     pub fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
-        Ok(self
-            .inner
-            .set_open_documents(documents.into_iter().map(Into::into).collect())?)
+        Ok(self.inner.set_open_documents_for_view(
+            NATIVE_VIEW,
+            documents.into_iter().map(Into::into).collect(),
+        )?)
     }
 }

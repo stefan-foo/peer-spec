@@ -34,8 +34,8 @@
 //! decides what is due and submits jobs.
 //!
 //! **Open documents.** The interface registers the documents it displays with their revision
-//! ([`Workbench::set_open_documents`]). After an owner's scan, each registered document of that
-//! owner is checked with the bounded `document_revision` read (no rendering) and a
+//! ([`Workbench::set_open_documents_for_view`]). After an owner's scan, each registered document
+//! of that owner is checked with the bounded `document_revision` read (no rendering) and a
 //! `DocumentChanged` notice is published when its revision differs from the registered one.
 //!
 //! **Failures.** A watch scan has no caller. Cancellation (a newer scan), a conflict or an
@@ -159,16 +159,11 @@ impl Workbench {
         resolve_watch_roots(published.generation, &published.snapshot)
     }
 
-    /// Replaces the documents the interface displays. Their owners' refreshes check each one for
-    /// a change of its saved bytes. Fails with [`WorkbenchError::Limit`] above 64 documents and
-    /// with [`WorkbenchError::InvalidInput`] for a repeated specification and path.
-    pub fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
-        self.core.watch().set_open_documents(documents)
-    }
-
     /// Replaces one view's displayed documents without changing registrations of other views.
-    /// An empty list releases the view. Registrations are session-only; the combined list is
-    /// bounded to 64 entries, and repeated specification paths within a view are refused.
+    /// Their owners' refreshes check each one for a change of its saved bytes. An empty list
+    /// releases the view. Registrations are session-only; the combined list is bounded to 64
+    /// entries ([`WorkbenchError::Limit`]), and repeated specification paths within a view are
+    /// refused ([`WorkbenchError::InvalidInput`]).
     pub fn set_open_documents_for_view(
         &self,
         view_id: &str,
@@ -454,20 +449,11 @@ impl ProjectWatchSet {
         failure.map_or(Ok(()), Err)
     }
 
-    fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
-        self.set_open_documents_for_view("", documents)
-    }
-
     fn set_open_documents_for_view(
         &self,
         view_id: &str,
         documents: Vec<OpenDocument>,
     ) -> Result<(), WorkbenchError> {
-        if documents.len() > OPEN_DOCUMENT_LIMIT {
-            return Err(WorkbenchError::Limit(format!(
-                "At most {OPEN_DOCUMENT_LIMIT} open documents can be watched."
-            )));
-        }
         let mut keys = BTreeSet::new();
         for document in &documents {
             if !keys.insert((&document.specification_id, &document.relative_path)) {
