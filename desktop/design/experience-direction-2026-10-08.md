@@ -9,6 +9,11 @@ This replaces the earlier brainstorm (`ux-ideas-2026-10-08.md`) as the working d
 D6) and gives the rethink the user asked for of the other three mockup surfaces: specification discussions, reviewing a
 new specification, navigation.
 
+> **User feedback 2026-10-08 (supersedes parts of this document).** Home has no destination pop-ups and no start
+> composer; a specification discussion starts only inside a selected specification (SPEC-014 D8). Specification
+> discussions take the whole content area when shown, list and thread, replacing the reader, instead of the conversation
+> margin of Direction A (SPEC-014 D9); block discussions keep their inline card. Directions B, C and D stand.
+
 ## The loop this is designed for
 
 Read a passage → talk about it (block discussion) or about the whole specification → the agent answers or proposes edits →
