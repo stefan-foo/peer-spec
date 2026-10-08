@@ -7,7 +7,7 @@ import { attachmentOf } from "./discussionModel";
 import { discussionsLayout } from "./discussionsViewModel";
 import { DiscussionThread } from "./DiscussionThread";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
-import { useDiscussionList } from "./useDiscussionList";
+import type { DiscussionList as LoadedList } from "./useDiscussionList";
 
 import "./discussions.css";
 
@@ -54,15 +54,17 @@ function focusComposer(column: HTMLElement | null): void {
  * a message links to.
  */
 export function DiscussionsView({
+  needsYou,
   shown,
   onOpenDocument,
 }: {
+  /** The reading of the core's `NeedsAttention` filter, which the Discussions tab counts too. */
+  needsYou: LoadedList;
   shown: boolean;
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const discussions = useDiscussions();
-  const { specificationId, selectedId, selectedDraftId, drafts, anchors } = discussions;
-  const needsYou = useDiscussionList(specificationId, "NeedsAttention");
+  const { selectedId, selectedDraftId, drafts, anchors } = discussions;
   const root = useRef<HTMLElement>(null);
   const listColumn = useRef<HTMLDivElement>(null);
   const threadColumn = useRef<HTMLDivElement>(null);
