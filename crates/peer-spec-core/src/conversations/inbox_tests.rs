@@ -16,16 +16,31 @@ fn execute(app: &Workbench, sql: &str, values: impl rusqlite::Params) {
 }
 
 fn post(app: &Workbench, spec: &str, text: &str) -> String {
-    let draft = app
-        .start_chat_draft(
-            &crate::conversations::DiscussionOwner::specification(spec),
-            &id(),
-        )
-        .unwrap();
+    post_owned(app, &DiscussionOwner::specification(spec), text)
+}
+
+/// Posts a new discussion of `owner` (a specification or a project) with one message.
+fn post_owned(app: &Workbench, owner: &DiscussionOwner, text: &str) -> String {
+    let draft = app.start_chat_draft(owner, &id()).unwrap();
     let draft = app.save_draft(&draft.id, draft.revision, "", text).unwrap();
     app.submit_message(&draft.id, draft.revision, &id())
         .unwrap()
         .conversation_id
+}
+
+/// Posts a reply to an existing discussion, which moves its activity to the newest.
+fn reply(app: &Workbench, conversation_id: &str, text: &str) {
+    let draft = app.start_reply_draft(conversation_id, &id()).unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, text)
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &id())
+        .unwrap();
+}
+
+/// The inbox membership document for one specification and the given projects.
+fn membership(specification_id: &str, projects: &[&str]) -> String {
+    serde_json::json!({"specifications": [specification_id], "projects": projects}).to_string()
 }
 
 fn run(app: &Workbench, fixture: &ProposalFixture, conversation: &str, status: &str) -> String {
@@ -191,6 +206,35 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
             conversation,
         ));
     }
+    // Two project discussions (SPEC-014 T4c; SCN-268 with project rows): one needs input after a
+    // failed run, the other is working and unread, and each is in that group only.
+    for (index, project) in projects.iter().enumerate() {
+        let conversation = post_owned(
+            &app,
+            &DiscussionOwner::project(project),
+            &format!("Project item {index}"),
+        );
+        let rank = if index == 0 {
+            run(&app, &fixture, &conversation, "Failed");
+            0
+        } else {
+            run(&app, &fixture, &conversation, "Running");
+            execute(
+                &app,
+                "UPDATE conversations SET read_message_version=0 WHERE id=?1",
+                [&conversation],
+            );
+            2
+        };
+        expected.push((
+            rank,
+            app.read_conversation(&conversation)
+                .unwrap()
+                .latest_message_ordinal
+                .unwrap(),
+            conversation,
+        ));
+    }
     expected.sort_by_key(|(rank, activity, _)| (*rank, std::cmp::Reverse(*activity)));
     // Source availability is deliberately not an inbox membership condition.
     execute(
@@ -203,18 +247,19 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
     let mut seen = Vec::new();
     let mut cursor = None;
     let expected_counts = DiscussionGroupCounts {
-        needs_input: 30,
+        needs_input: 31,
         ready_for_review: 1,
-        working: 30,
+        working: 31,
         unread: 30,
         recent: 30,
     };
+    let mut project_rows = 0;
     loop {
         let page = app
             .discussion_inbox(None, DiscussionInboxFilter::Open, cursor.as_ref())
             .unwrap();
         assert_eq!(page.counts, expected_counts);
-        assert_eq!(page.waiting_for_you_count, 31);
+        assert_eq!(page.waiting_for_you_count, 32);
         for row in &page.items {
             assert!(projects.contains(row.project_id.as_ref().unwrap()));
             assert!(row.project_title.as_ref().unwrap().starts_with("Project "));
@@ -222,7 +267,21 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
                 row.specification_id.as_ref(),
                 row.discussion.specification_id.as_ref()
             );
-            assert!(row.specification_title.is_some());
+            if row.discussion.project_id.is_some() {
+                // A project discussion lives in its own project and has no specification.
+                assert_eq!(row.project_id, row.discussion.project_id);
+                assert!(row.specification_title.is_none());
+                project_rows += 1;
+            } else {
+                assert!(row.specification_title.is_some());
+            }
+        }
+        if cursor.is_none() {
+            // A discussion already listed receives a message between pages: it moves ahead of
+            // the cursor within its group and is neither repeated nor makes a later row skip.
+            let moved = &page.items[1];
+            assert_eq!(moved.discussion.group, Some(DiscussionGroup::NeedsInput));
+            reply(&app, &moved.discussion.id, "A message between pages");
         }
         seen.extend(page.items.into_iter().map(|row| row.discussion.id));
         if !page.has_more {
@@ -230,6 +289,7 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
         }
         cursor = page.next_cursor;
     }
+    assert_eq!(project_rows, 2);
     assert_eq!(
         seen,
         expected
@@ -247,10 +307,24 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
             .iter()
             .all(|row| row.project_id.as_ref() == Some(&projects[1]))
     );
+    // The project filter matches both owners: the project's own discussion and its
+    // specifications' discussions.
+    assert!(
+        limited
+            .items
+            .iter()
+            .any(|row| row.discussion.project_id.as_ref() == Some(&projects[1]))
+    );
+    assert!(
+        limited
+            .items
+            .iter()
+            .any(|row| row.discussion.specification_id.is_some())
+    );
     assert_eq!(
         limited.counts,
         DiscussionGroupCounts {
-            working: 30,
+            working: 31,
             recent: 30,
             ..Default::default()
         }
@@ -269,7 +343,7 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
     assert_eq!(resolved.items.len(), 1);
     assert_eq!(resolved.items[0].discussion.group, None);
     assert_eq!(resolved.counts.ready_for_review, 0);
-    assert_eq!(resolved.waiting_for_you_count, 30);
+    assert_eq!(resolved.waiting_for_you_count, 31);
     // Closing a project removes its discussions from published membership, regardless of source.
     execute(
         &app,
@@ -471,6 +545,21 @@ fn inbox_query_plan_uses_indexes_over_three_hundred_discussions() {
             VALUES(?1,?2,?3,'SequentialSessions',0,?4,'Queued','{}','digest')",
             params![run_id,fixture.specification_id,conversation,index]);
     }
+    let project = id();
+    execute(
+        &app,
+        "INSERT INTO projects(id,identity,path,label,roots,ordinal,trust)
+        VALUES(?1,?1,?2,'Plan project','[]',0,'Untrusted')",
+        params![project, fixture.root.to_str().unwrap()],
+    );
+    app.writer().unwrap().publish_catalog().unwrap();
+    for index in 0..20 {
+        post_owned(
+            &app,
+            &DiscussionOwner::project(&project),
+            &format!("Project {index}"),
+        );
+    }
     let reads = app.core.reads().unwrap();
     let mut query = reads
         .prepare(&format!("EXPLAIN QUERY PLAN {}", inbox_sql()))
@@ -478,7 +567,7 @@ fn inbox_query_plan_uses_indexes_over_three_hundred_discussions() {
     let plan = query
         .query_map(
             params![
-                serde_json::to_string(&[&fixture.specification_id]).unwrap(),
+                membership(&fixture.specification_id, &[&project]),
                 None::<String>,
                 false,
                 None::<i64>,
@@ -492,8 +581,11 @@ fn inbox_query_plan_uses_indexes_over_three_hundred_discussions() {
         .collect::<Result<Vec<_>, _>>()
         .unwrap();
     let plan = plan.join("\n");
-    println!("Inbox plan over 301 discussions and 300 jobs:\n{plan}");
+    println!("Inbox plan over 321 discussions and 300 jobs:\n{plan}");
     assert!(plan.contains("conversations_specification"));
+    // Project discussions are found through their partial owner index, not a table scan.
+    assert!(plan.contains("conversations_project"));
+    assert!(!plan.lines().any(|line| line == "SCAN c"));
     assert!(plan.contains("agent_runs_conversation"));
     assert!(plan.contains("messages_conversation"));
     assert!(plan.contains("editing_jobs_conversation_state"));
@@ -510,6 +602,92 @@ fn inbox_query_plan_uses_indexes_over_three_hundred_discussions() {
         .unwrap();
     println!("Inbox statement elapsed: {:?}", start.elapsed());
     assert_eq!(page.counts.working, 300);
+    assert_eq!(page.counts.unread + page.counts.recent, 21);
     assert_eq!(page.items.len(), 50);
     assert!(page.has_more);
+}
+
+/// SPEC-014 design §5.4: the time of one inbox page over a generated store of 5,000 discussions
+/// (4,000 specification discussions over four specifications of two projects, 1,000 project
+/// discussions, a run in every fourth). Deliberate measurement, not a routine check:
+/// `-p peer-spec-core --lib -- conversations::inbox::tests::inbox_page_over_five_thousand --ignored --nocapture`.
+#[test]
+#[ignore = "measurement over a generated store; run deliberately"]
+fn inbox_page_over_five_thousand_discussions() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let projects = [id(), id()];
+    for (index, project) in projects.iter().enumerate() {
+        execute(
+            &app,
+            "INSERT INTO projects(id,identity,path,label,roots,ordinal,trust)
+            VALUES(?1,?1,?2,?3,'[]',?4,'Untrusted')",
+            params![
+                project,
+                fixture.root.to_str().unwrap(),
+                format!("Project {index}"),
+                index as i64
+            ],
+        );
+    }
+    let mut specs = vec![fixture.specification_id.clone()];
+    for index in 1..4 {
+        let path = fixture.root.join(format!("spec-{index}"));
+        std::fs::create_dir(&path).unwrap();
+        std::fs::write(path.join("README.md"), "# Inbox\n").unwrap();
+        specs.push(app.open_specification(path.to_str().unwrap()).unwrap().id);
+    }
+    for (index, spec) in specs.iter().enumerate() {
+        execute(
+            &app,
+            "UPDATE specifications SET project_id=?2 WHERE id=?1",
+            params![spec, projects[index % 2]],
+        );
+    }
+    app.writer().unwrap().publish_catalog().unwrap();
+    let generation = std::time::Instant::now();
+    for index in 0..5000 {
+        let conversation = if index % 5 == 4 {
+            post_owned(
+                &app,
+                &DiscussionOwner::project(&projects[index % 2]),
+                &format!("Project item {index}"),
+            )
+        } else {
+            post(&app, &specs[index % 4], &format!("Item {index}"))
+        };
+        if index % 4 == 0 {
+            run(
+                &app,
+                &fixture,
+                &conversation,
+                if index % 8 == 0 { "Failed" } else { "Running" },
+            );
+        }
+    }
+    println!("Generated 5,000 discussions in {:?}", generation.elapsed());
+    let mut timings = Vec::new();
+    let mut cursor = None;
+    for _ in 0..3 {
+        let start = std::time::Instant::now();
+        let page = app
+            .discussion_inbox(None, DiscussionInboxFilter::Open, cursor.as_ref())
+            .unwrap();
+        timings.push(start.elapsed());
+        assert_eq!(page.items.len(), 50);
+        cursor = page.next_cursor;
+    }
+    let start = std::time::Instant::now();
+    let filtered = app
+        .discussion_inbox(Some(&projects[0]), DiscussionInboxFilter::Open, None)
+        .unwrap();
+    let filtered_elapsed = start.elapsed();
+    let start = std::time::Instant::now();
+    let bell = app.bell(50).unwrap();
+    let bell_elapsed = start.elapsed();
+    let counts = &filtered.counts;
+    println!(
+        "Inbox pages 1-3 over 5,001 discussions: {timings:?}; project filter: {filtered_elapsed:?} ({counts:?}); bell(50): {bell_elapsed:?} (attention {})",
+        bell.attention_count
+    );
 }

@@ -1,5 +1,6 @@
-//! Cross-specification inbox over the published catalog (SPEC-014 REQ-077).
-//! One SQLite statement returns a page and open-group counts, including on empty pages.
+//! Cross-specification inbox over the published catalog (SPEC-014 REQ-077): the discussions of
+//! every published specification and the project discussions of every published (opened)
+//! project. One SQLite statement returns a page and open-group counts, including on empty pages.
 //! The summary module owns group derivation; this module owns membership and continuation.
 use super::summaries::{SUMMARY_ROWS, summary_row};
 use super::*;
@@ -67,9 +68,10 @@ impl DiscussionInboxCursor {
     }
 }
 
-/// A posted discussion and its catalog destination. Standalone specifications have no project;
-/// specification identity/title are optional so project discussions can join this query later.
-/// This increment returns specification and block discussions only.
+/// A posted discussion and where it lives in the catalog. `project_id` and `project_title` (the
+/// project's label) name the owning project of a project discussion or the project of a
+/// specification; a standalone specification has none. A project discussion has no
+/// specification, so `specification_id` and `specification_title` are absent.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -136,12 +138,21 @@ impl InboxKey {
     }
 }
 
+/// Catalog membership of a summary row, given the [`catalog_membership`] document as `?1`: a
+/// discussion of a published specification, or a project discussion of a published project. Each
+/// side is answered by its owner index (`conversations_specification`, `conversations_project`).
+pub(super) const IN_CATALOG: &str =
+    "(specification_id IN (SELECT value FROM json_each(?1,'$.specifications'))
+      OR owner_project_id IN (SELECT value FROM json_each(?1,'$.projects')))";
+
 /// One statement: materialize scoped summaries once, count all open groups, then left-join a
 /// bounded keyset page. The count row survives even when the page is empty or beyond its end.
+/// The project filter matches both owners: `project_id` is the owning project of a project
+/// discussion and the project of a specification discussion.
 fn inbox_sql() -> String {
     format!(
         "WITH scoped AS MATERIALIZED (
-            SELECT * FROM ({rows}) WHERE specification_id IN (SELECT value FROM json_each(?1))
+            SELECT * FROM ({rows}) WHERE {IN_CATALOG}
               AND (?2 IS NULL OR project_id=?2)
          ), counts AS (
             SELECT COUNT(*) FILTER(WHERE inbox_group=0) AS needs_input,
@@ -167,17 +178,28 @@ pub(super) fn count(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<u64
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
 }
 
-/// Catalog membership shared by the inbox and durable bell; never probes source files.
-pub(super) fn catalog_ids(app: &Workbench) -> Result<String, WorkbenchError> {
+/// Catalog membership shared by the inbox and durable bell, as the JSON document [`IN_CATALOG`]
+/// reads: the published specifications and the published projects. The published catalog lists
+/// opened projects only, so a removed project's discussions leave the inbox and return when the
+/// project is added again. Never probes source files.
+pub(super) fn catalog_membership(app: &Workbench) -> Result<String, WorkbenchError> {
     let catalog = app.core.catalog();
-    let ids: Vec<&str> = catalog
+    let specifications: Vec<&str> = catalog
         .projects
         .iter()
         .flat_map(|project| &project.specifications)
         .chain(&catalog.standalone_specs)
         .map(|spec| spec.id.as_str())
         .collect();
-    Ok(serde_json::to_string(&ids)?)
+    let projects: Vec<&str> = catalog
+        .projects
+        .iter()
+        .map(|project| project.id.as_str())
+        .collect();
+    Ok(serde_json::to_string(&serde_json::json!({
+        "specifications": specifications,
+        "projects": projects,
+    }))?)
 }
 
 /// Shared catalog destination mapping for inbox and bell rows.
@@ -192,8 +214,9 @@ pub(super) fn inbox_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscussionI
 }
 
 impl Workbench {
-    /// Lists posted discussions of the published open catalog, including unavailable sources
-    /// and standalone specifications; optionally restricts to one project. Reads no files,
+    /// Lists posted discussions of the published open catalog, including unavailable sources,
+    /// standalone specifications and project discussions of opened projects; optionally
+    /// restricts to one project (its project discussions and its specifications' discussions). Reads no files,
     /// anchors or providers. Groups, then newest message activity, then newest creation break ties.
     /// A cursor from another project/filter or unknown version is invalid. Counts always cover
     /// all open discussions in the same scope, including when requesting resolved rows.
@@ -206,11 +229,11 @@ impl Workbench {
         let after = cursor
             .map(|cursor| cursor.decode(project_id, filter))
             .transpose()?;
-        let ids = catalog_ids(self)?;
+        let membership = catalog_membership(self)?;
         let reads = self.core.reads()?;
         let mut query = reads.prepare(&inbox_sql())?;
         let mut rows = query.query(params![
-            ids,
+            membership,
             project_id,
             filter == DiscussionInboxFilter::Resolved,
             after.as_ref().map(|key| key.rank),

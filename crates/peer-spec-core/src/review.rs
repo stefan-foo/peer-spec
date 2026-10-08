@@ -74,7 +74,7 @@ impl Workbench {
                 )?;
             crate::conversations::publish_groups(
                 &state,
-                &specification_id,
+                &crate::conversations::DiscussionOwner::specification(specification_id),
                 Some(&conversation_id),
             )?;
             id
@@ -960,7 +960,11 @@ fn publish_decision(
     crate::agent::scheduling::publish_editing(state, specification_id)?;
     state.queue_wakeups().raise(specification_id);
     // A decided or recovered proposal no longer waits for review.
-    crate::conversations::publish_groups(state, specification_id, None)?;
+    crate::conversations::publish_groups(
+        state,
+        &crate::conversations::DiscussionOwner::specification(specification_id),
+        None,
+    )?;
     Ok(())
 }
 
