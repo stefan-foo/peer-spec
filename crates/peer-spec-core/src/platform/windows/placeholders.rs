@@ -25,12 +25,15 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_ATTRIBUTE_TAG_INFO,
 };
 
-/// Attributes that mark data which is not on this device: reading (`RECALL_ON_DATA_ACCESS`) or
-/// opening (`RECALL_ON_OPEN`) it makes the sync engine fetch it, and `OFFLINE` data is stored
+/// Attributes by which reading (`RECALL_ON_DATA_ACCESS`) or opening (`RECALL_ON_OPEN`) an entry
+/// makes the sync engine fetch its data.
+pub(in crate::platform::windows) const RECALL: u32 =
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN;
+
+/// Attributes that mark data which is not on this device: [`RECALL`], and `OFFLINE` data stored
 /// elsewhere. Pin states and the cloud reparse tag alone do not: a hydrated OneDrive file keeps
 /// its tag.
-const NOT_LOCAL: u32 =
-    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE;
+const NOT_LOCAL: u32 = RECALL | FILE_ATTRIBUTE_OFFLINE;
 
 /// Where the data of an entry with these file attributes is.
 pub(in crate::platform::windows) fn residency(attributes: u32) -> Residency {
