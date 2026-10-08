@@ -1,0 +1,287 @@
+import { useCallback, useEffect, useId, useRef, useState } from "react";
+
+import { useAppCommand } from "../../app/appCommands";
+import { entityKeys } from "../../app/entityCache";
+import { useCoalescedRead } from "../../app/useCoalescedRead";
+import { useWorkbenchData } from "../../app/workbenchData";
+import { Button, Icon, InlineNotice, useMinuteClock } from "../../components";
+import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
+import type { DiscussionInboxRow } from "../../generated/bindings";
+import { stopAgent } from "../../ipc/agentRuns";
+import { conversationSnapshot, markDiscussionsRead } from "../../ipc/discussions";
+import { describeFailure } from "../../ipc/host";
+import { ActivityPanel } from "../editing/ActivityPopover";
+import { useActivityPresenter } from "../editing/ActivityPresenter";
+import { AgentModeNote, AgentModePicker, EditingFailures } from "../editing/AgentModePicker";
+import { EditingPausedNotice } from "../editing/QueuePausedNotice";
+import { useSpecificationEditing } from "../editing/useEditing";
+import { useHome } from "../home/HomeState";
+import { InboxRow } from "../home/InboxRow";
+import { agentStatusModel, agentStatusSections, replyReadTargets } from "./agentStatusModel";
+
+import "./agentStatus.css";
+
+/** One explicit agent entry point; incoming replies only refresh state, never open or focus UI. */
+export function AgentStatus({
+  specificationId,
+  onOpen,
+}: {
+  specificationId: string | null;
+  onOpen: (item: DiscussionInboxRow) => void;
+}) {
+  const { waiting } = useHome();
+  const editing = useSpecificationEditing(specificationId);
+  const presenter = useActivityPresenter();
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
+  const titleId = useId();
+  const now = useMinuteClock();
+  const close = useCallback(() => {
+    setOpen(false);
+  }, []);
+  const toggle = useCallback(() => {
+    setOpen((held) => !held);
+  }, []);
+  useAppCommand("show_notifications", toggle);
+  useDismissOnOutsidePress(open, popover, button, close);
+  useAnchoredOverlay(open, popover, button, "end", 6);
+  // Focus only follows an explicit open action, never a data update.
+  useEffect(() => {
+    if (open) popover.current?.focus();
+  }, [open]);
+
+  const { inbox, replies } = waiting;
+  const model =
+    inbox !== null && replies !== null
+      ? agentStatusModel(replies.attention_count, inbox.counts.working)
+      : null;
+  const sections = inbox !== null && replies !== null ? agentStatusSections(inbox, replies) : null;
+  const targets = replies === null ? [] : replyReadTargets(replies.items);
+  const openRow = (item: DiscussionInboxRow) => {
+    close();
+    onOpen(item);
+  };
+  const showHistory = (jobId?: string) => {
+    close();
+    presenter?.show(jobId);
+  };
+  const markRead = async () => {
+    setBusy(true);
+    setFailure(null);
+    try {
+      await markDiscussionsRead(targets);
+      waiting.refresh();
+    } catch (error: unknown) {
+      setFailure(describeFailure(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <span className="agent-status">
+      <button
+        ref={button}
+        type="button"
+        className="agent-status-button"
+        data-state={model?.kind ?? "loading"}
+        aria-label={`Agent status${model?.text === null || model === null ? "" : `, ${model.text}`}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        <span className={model?.kind === "working" ? "agent-status-working-glyph" : ""}>
+          <Icon name="agent" />
+        </span>
+        {model?.text}
+      </button>
+      {open && (
+        <div
+          ref={popover}
+          className="agent-status-popover"
+          role="dialog"
+          aria-labelledby={titleId}
+          data-tauri-drag-region="false"
+          tabIndex={-1}
+          onKeyDown={(event) => {
+            if (event.key === "Escape" && !event.defaultPrevented) {
+              event.preventDefault();
+              close();
+              button.current?.focus();
+            }
+          }}
+        >
+          <h2 id={titleId}>Agent status</h2>
+          {waiting.failure !== null && (
+            <InlineNotice title="Couldn’t read agent status">{waiting.failure}</InlineNotice>
+          )}
+          {failure !== null && <InlineNotice>{failure}</InlineNotice>}
+          {sections === null && waiting.failure === null && <p>Loading agent status…</p>}
+          {sections !== null && (
+            <>
+              <section aria-label="Needs you">
+                <h3>Needs you</h3>
+                {sections.needsYou.length === 0 ? (
+                  <p>Nothing needs you</p>
+                ) : (
+                  <ul className="home-waiting-list">
+                    {sections.needsYou.map((item) => (
+                      <li key={item.discussion.id}>
+                        <InboxRow item={item} now={now} onOpen={openRow} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section aria-label="Working">
+                <h3>Working</h3>
+                {sections.working.length === 0 ? (
+                  <p>
+                    {inbox?.counts.working === 0 ? "No work in progress" : "More working discussions below"}
+                  </p>
+                ) : (
+                  <ul className="home-waiting-list">
+                    {sections.working.map((item) => (
+                      <WorkingRow key={item.discussion.id} item={item} now={now} onOpen={openRow} />
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section aria-label="Replies">
+                <div className="agent-status-section-heading">
+                  <h3>Replies</h3>
+                  <Button
+                    size="small"
+                    variant="borderless"
+                    disabled={busy || targets.length === 0}
+                    onClick={() => {
+                      void markRead();
+                    }}
+                  >
+                    Mark replies read
+                  </Button>
+                </div>
+                {sections.replies.length === 0 ? (
+                  <p>No other unread replies</p>
+                ) : (
+                  <ul className="home-waiting-list">
+                    {sections.replies.map((item) => (
+                      <li key={item.discussion.id}>
+                        <InboxRow item={item} now={now} onOpen={openRow} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              {waiting.more && (
+                <Button size="small" variant="borderless" onClick={waiting.showMore}>
+                  Show more discussions
+                </Button>
+              )}
+            </>
+          )}
+          {specificationId !== null && (
+            <footer>
+              <div className="agent-status-mode">
+                <span>Agent mode:</span>
+                <AgentModePicker editing={editing} size="small" />
+                {editing.activity !== null &&
+                  editing.activity.effective_mode !== "ParallelSessions" &&
+                  !editing.activity.paused && (
+                    <Button
+                      size="small"
+                      disabled={editing.busy}
+                      onClick={() => {
+                        void editing.actions?.pause();
+                      }}
+                    >
+                      Pause
+                    </Button>
+                  )}
+              </div>
+              <AgentModeNote editing={editing} />
+              <EditingPausedNotice editing={editing} onShowRequest={showHistory} />
+              <EditingFailures editing={editing} />
+              <Button
+                variant="borderless"
+                size="small"
+                onClick={() => {
+                  showHistory();
+                }}
+              >
+                Edit history…
+              </Button>
+            </footer>
+          )}
+        </div>
+      )}
+      <ActivityPanel />
+    </span>
+  );
+}
+
+const conversationKey = (id: string) => entityKeys.conversation(id);
+
+/** Stop is offered only for the discussion's own active run, as its composer offers it. */
+function WorkingRow({
+  item,
+  now,
+  onOpen,
+}: {
+  item: DiscussionInboxRow;
+  now: Date;
+  onOpen: (item: DiscussionInboxRow) => void;
+}) {
+  const { cache } = useWorkbenchData();
+  const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [stopping, setStopping] = useState(false);
+  const refresh = useCoalescedRead(item.discussion.id, conversationKey, async (id, current) => {
+    try {
+      const snapshot = await conversationSnapshot(id);
+      if (current()) {
+        setActiveRunId(snapshot.active_run_id);
+        setFailure(null);
+      }
+    } catch (error: unknown) {
+      if (current()) setFailure(describeFailure(error));
+    }
+  });
+  // The run's own notices end the Stop offer when the turn settles.
+  useEffect(
+    () => (activeRunId === null ? undefined : cache.subscribe(entityKeys.run(activeRunId), refresh)),
+    [cache, activeRunId, refresh],
+  );
+  const stop = async (runId: string) => {
+    setStopping(true);
+    try {
+      await stopAgent(runId);
+      refresh();
+    } catch (error: unknown) {
+      setFailure(describeFailure(error));
+    } finally {
+      setStopping(false);
+    }
+  };
+  return (
+    <li>
+      <div className="agent-status-working-row">
+        <InboxRow item={item} now={now} onOpen={onOpen} />
+        {activeRunId !== null && (
+          <Button
+            size="small"
+            disabled={stopping}
+            onClick={() => {
+              void stop(activeRunId);
+            }}
+          >
+            Stop
+          </Button>
+        )}
+      </div>
+      {failure !== null && <InlineNotice>{failure}</InlineNotice>}
+    </li>
+  );
+}

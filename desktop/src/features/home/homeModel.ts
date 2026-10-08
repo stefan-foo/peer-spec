@@ -12,7 +12,7 @@ import {
 /**
  * Presentation of Home (SPEC-014 D6, option C, without the start composer): the short "Waiting
  * for you" strip and the sidebar's count. Which discussions wait, and in what order, is the
- * core's (`waiting_discussions`); this file only words and cuts them for the page.
+ * core's inbox and durable bell; this file only words and cuts them for the page.
  */
 
 /** The sidebar badge's text: the count, or "99+" beyond what a badge has room for. */
@@ -77,7 +77,9 @@ export function waitingRow(item: WaitingDiscussion, now: Date): WaitingRow {
   const title = displayTitle(discussion.title);
   const badge = discussion.attention === null ? null : attentionBadge(discussion.attention);
   const time = activityTime(discussion.last_activity_at, now);
-  const status = badge?.description ?? (discussion.is_unread ? "Unread messages" : null);
+  const status =
+    badge?.description ??
+    (discussion.group === "Working" ? "Working" : discussion.is_unread ? "Unread messages" : null);
   return {
     id: discussion.id,
     specificationId: discussion.specification_id,
@@ -86,7 +88,7 @@ export function waitingRow(item: WaitingDiscussion, now: Date): WaitingRow {
     title,
     badge,
     unread: discussion.is_unread,
-    specificationTitle: item.specification_title,
+    specificationTitle: item.specification_title ?? item.project_title ?? "",
     time,
     spoken: [title, item.specification_title, status, time?.full].filter((part) => part !== null).join(", "),
   };

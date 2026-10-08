@@ -123,18 +123,6 @@ export function questionTitle(request: AgentQuestionRequest, live: boolean): str
   return isAsyncMessageRequest(request) ? "Answer when ready · agent is continuing" : "Answer requested";
 }
 
-/** What a completed run produced, in the words of the notification inbox (`AgentNotifications.swift`). */
-export function completionDetail(intent: AgentActionIntent, proposal: ProposalSummary | null): string {
-  switch (intent) {
-    case "PrepareWorkerRequest":
-      return "Worker request ready";
-    case "Answer":
-      return "Agent finished answering";
-    case "RequestEdit":
-      return proposal === null ? "Agent finished · No changes suggested" : "Solution ready to review";
-  }
-}
-
 /** Whether a completed Request edit run ended without a suggestion (the composer says so). */
 export function suggestedNothing(
   intent: AgentActionIntent,
