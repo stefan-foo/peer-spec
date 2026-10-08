@@ -775,6 +775,32 @@ fn project_watch_paths(project: &ProjectRow) -> BTreeSet<PathBuf> {
         .collect()
 }
 
+/// The directories [`resolve_watch_roots`] would watch if they existed: every project root and
+/// each standalone specification's parent and folder. A missing one is watched through an
+/// ancestor (or not at all), so the event source asks cheaply whether one has appeared.
+fn desired_watch_directories(catalog: &CatalogSnapshot) -> BTreeSet<PathBuf> {
+    let project_roots = catalog.projects.iter().filter_map(|project| {
+        normalized(&project.path).map(|base| {
+            project
+                .roots
+                .iter()
+                .filter_map(|root| SpecPath::parse(root).ok())
+                .map(move |relative| {
+                    relative
+                        .names()
+                        .fold(base.clone(), |path, name| path.join(name))
+                })
+        })
+    });
+    let standalone = catalog
+        .standalone_specs
+        .iter()
+        .filter_map(|specification| normalized(&specification.path))
+        .flat_map(|path| [path.parent().map(Path::to_path_buf), Some(path)])
+        .flatten();
+    project_roots.flatten().chain(standalone).collect()
+}
+
 /// Walks `relative` below `base` and returns the deepest directory that exists, so a root that is
 /// created later is noticed through its parent. A component that is a file, a link or reached
 /// through a link ends the walk without a result.
