@@ -53,7 +53,7 @@
   background: var(--color-selection-active);
 }
 
-.ps-list:focus-visible:not([data-pointer-focus]) {
+.ps-list:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: -2px;
 }
