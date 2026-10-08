@@ -505,9 +505,9 @@ export type ComposerState = {
 	selection: ComposerSelection | null,
 	send_unavailable: SendUnavailableReason | null,
 	/**
-	 *  The composer offers Agent mode. False in a project discussion until creation proposals
-	 *  exist (SPEC-014 T6): its Agent submissions are refused at admission, so the mode is not
-	 *  offered; Comment and Ask are always offered.
+	 *  The composer offers Agent mode. Every discussion offers it: a specification's proposes
+	 *  edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
+	 *  offer from the core rather than assume it.
 	 */
 	agent_mode_available: boolean,
 };
