@@ -25,7 +25,7 @@ In scope:
 | [SPEC-010](../SPEC-010-claude-code-provider/requirements.md) (proposed) | Claude Code must support project discussions and the creation output contract. Its REQ-067.5 already lists `$` skills "for the project and personal scope", which fits REQ-079.4. Skill invocation stays `$`; SPEC-010 does not define `/`. |
 | [SPEC-012](../SPEC-012-session-context-provider-usage/requirements.md) (proposed) | Session context inspection must cover project discussions when both are delivered. |
 | [SPEC-011](../SPEC-011-macos-interface-alignment/requirements.md) (proposed) | Its toolbar keeps "discussion access"; Home adds a destination it does not describe. Recorded for the native adoption increment. |
-| [SPEC-009](../SPEC-009-lan-collaboration/requirements.md) (proposed) | Sessions share one specification. Project discussions and creation proposals stay local until SPEC-009 says otherwise (REQ-079.7). |
+| [SPEC-009](../SPEC-009-lan-collaboration/requirements.md) (proposed) | Sessions share one specification. Project discussions and creation proposals are shared in a session (SPEC-009 D4, REQ-085); private agent discussions stay local (REQ-079.7). |
 
 ## Decisions
 
@@ -115,7 +115,7 @@ These follow the safest reading of the direction. Each becomes a decision when t
 4. Skill discovery for a project discussion SHALL list the project's skills and the user's personal skills; `$` mentions SHALL be validated and pinned at send as today.
 5. A project discussion's run SHALL not capture a specification folder. What it captures SHALL be enough to check a creation proposal's destination and to resolve the files the agent cites.
 6. Removing a project from the catalog SHALL handle its project discussions as it handles the discussions of its specifications.
-7. Project discussions and creation proposals SHALL stay local; they are not offered for sharing until SPEC-009 covers them.
+7. Until SPEC-009 delivers sessions, project discussions and creation proposals SHALL stay local. SPEC-009 D4 (2026-10-08) decides they are shared in a session like specification discussions (SPEC-009 REQ-085); private discussions with agents stay local unless published.
 
 ### REQ-080: Create a specification from a reviewed proposal
 
