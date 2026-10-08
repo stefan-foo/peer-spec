@@ -109,6 +109,8 @@ pub fn run() {
         .manage(commands::changes::ChangeFeeds::default())
         .invoke_handler(tauri::generate_handler![
             commands::app::app_info,
+            commands::collaboration::collaboration_state,
+            commands::collaboration::set_collaboration_enabled,
             commands::catalog::catalog_view,
             commands::preferences::presentation_preferences,
             commands::preferences::save_presentation_preferences,

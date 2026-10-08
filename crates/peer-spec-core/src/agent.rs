@@ -1139,6 +1139,7 @@ impl Workbench {
     /// stopping after the bound, because releasing the lock then could let a still-running writer
     /// race a new owner; the caller may close again.
     pub fn close(&self) -> Result<(), WorkbenchError> {
+        self.core.collaboration.close();
         if self.core.is_closed() {
             return Ok(());
         }

@@ -29,6 +29,7 @@ use super::enrollment::{
 use super::group::{GroupAccepted, GroupAttach, GroupPath, GroupToken};
 use super::identity::{DeviceIdentity, KeyPin};
 use super::invitation::Invitation;
+use super::lifecycle::{CollaborationConnectionScope, CollaborationGateError};
 use super::pairing::{
     ComparisonCode, JoinMode, Nonce, NonceCommitment, PairingError, PairingExporter,
     PairingTranscript,
@@ -41,12 +42,13 @@ use super::protocol::scalar::WireUuid;
 use super::tls::{self, HostKeyExpectation, PinRefusal};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
 use super::trust::{KnownHosts, TrustStoreError};
+use crate::Workbench;
 use rustls::ClientConnection;
 use std::fmt;
 use std::io;
 use std::net::{SocketAddr, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// Longest single read while waiting for the host person, so cancellation is seen within it.
@@ -102,6 +104,8 @@ pub struct JoinRequest<'a> {
 /// Why a join failed. The variants keep reachability, pairing and admission apart (REQ-018.4).
 #[derive(Debug)]
 pub enum JoinError {
+    /// The installation capability is inactive or this operation's token is obsolete.
+    Capability(CollaborationGateError),
     /// The target has no endpoint.
     NoEndpoint,
     /// No endpoint accepted a TCP connection before the deadline.
@@ -142,6 +146,7 @@ pub enum JoinError {
 impl fmt::Display for JoinError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Capability(_) => formatter.write_str("collaboration is not active"),
             Self::NoEndpoint => formatter.write_str("the session has no address"),
             Self::Unreachable(error) => write!(formatter, "the host is not reachable: {error}"),
             Self::HostKeyChanged(refusal) => write!(formatter, "{refusal}"),
@@ -168,6 +173,12 @@ impl fmt::Display for JoinError {
 
 impl std::error::Error for JoinError {}
 
+impl From<CollaborationGateError> for JoinError {
+    fn from(error: CollaborationGateError) -> Self {
+        Self::Capability(error)
+    }
+}
+
 impl From<TransportError> for JoinError {
     fn from(error: TransportError) -> Self {
         Self::Transport(error)
@@ -184,11 +195,24 @@ impl From<DecodeError> for JoinError {
 pub type GuestConnection = FramedConnection<ClientConnection>;
 
 /// One member's three data connections, bound into one group (protocol §3).
-#[derive(Debug)]
 pub struct ConnectionGroup {
     pub control: GuestConnection,
     pub objects: GuestConnection,
     pub presence: GuestConnection,
+    scope: Arc<CollaborationConnectionScope>,
+}
+
+impl fmt::Debug for ConnectionGroup {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ConnectionGroup").finish_non_exhaustive()
+    }
+}
+
+impl ConnectionGroup {
+    /// Cancels the whole group and invalidates all its queued effects.
+    pub fn stop(&self) {
+        self.scope.stop();
+    }
 }
 
 /// An admitted guest with its open connection group.
@@ -208,13 +232,16 @@ pub struct JoinedSession {
 
 /// Joins a session; see the module documentation. `show_code` receives the comparison code of a
 /// Secured first-time pairing to show the person. `cancel` is checked between steps and while
-/// waiting for the host person.
+/// waiting for the host person. The Workbench owns socket shutdown during a pending join and
+/// after admission. `show_code` is a bounded local callback and must not re-enter the lifecycle.
 pub fn join(
+    workbench: &Workbench,
     request: JoinRequest<'_>,
     known_hosts: &Mutex<KnownHosts>,
     show_code: &mut dyn FnMut(ComparisonCode),
     cancel: &AtomicBool,
 ) -> Result<JoinedSession, JoinError> {
+    let scope = CollaborationConnectionScope::new(workbench)?;
     let started = Instant::now();
     let timings = request.timings;
     let lifetime = started + timings.pairing_lifetime;
@@ -243,10 +270,10 @@ pub fn join(
     check_cancel(cancel)?;
 
     let preface = started + timings.preface;
-    let socket = connect_any(&endpoints, preface)?;
+    let socket = connect_any(&scope, &endpoints, preface)?;
     let host_address = socket.peer_addr().map_err(JoinError::Unreachable)?;
     let config = tls::guest_config(request.identity, expectation).map_err(JoinError::Tls)?;
-    let secure = transport::connect(socket, config, preface)?;
+    let secure = transport::connect_registered(socket, config, preface, Arc::clone(&scope))?;
     let host = secure.peer();
     let mut connection =
         FramedConnection::open(secure, &Hello::local(), FrameLimits::enrollment(), preface)?;
@@ -269,7 +296,7 @@ pub fn join(
         FrameKind::AdmissionResult => {
             // The key is already a member: the host answers at once.
             let admission = admitted(&answer, session, invitation.map(|i| i.epoch))?;
-            return joined(request, host, host_address, admission, None);
+            return joined(&scope, request, host, host_address, admission, None);
         }
         _ => return Err(refusal(&answer)),
     };
@@ -299,7 +326,7 @@ pub fn join(
             host_nonce: offer.nonce,
         }
         .comparison_code(&exporter);
-        show_code(code);
+        scope.registration.with_active(|| show_code(code))?;
         connection.send(&PairCodeShown {}, step())?;
     }
 
@@ -327,12 +354,15 @@ pub fn join(
     let admission = admitted(&result, session, Some(offer.epoch))?;
     // The enrollment connection has done its work; a failed close_notify changes nothing.
     let _closed = connection.close(step());
-    known_hosts
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remember(host, offer.host.as_str(), session)
-        .map_err(JoinError::KnownHosts)?;
+    scope.registration.with_active(|| {
+        known_hosts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remember(host, offer.host.as_str(), session)
+            .map_err(JoinError::KnownHosts)
+    })??;
     joined(
+        &scope,
         request,
         host,
         host_address,
@@ -342,6 +372,7 @@ pub fn join(
 }
 
 fn joined(
+    scope: &Arc<CollaborationConnectionScope>,
     request: JoinRequest<'_>,
     host: KeyPin,
     host_address: SocketAddr,
@@ -350,6 +381,7 @@ fn joined(
 ) -> Result<JoinedSession, JoinError> {
     let data_address = SocketAddr::new(host_address.ip(), admission.data_port);
     let group = open_group(
+        scope,
         request.identity,
         host,
         data_address,
@@ -410,15 +442,21 @@ fn refusal(frame: &OwnedFrame) -> JoinError {
 }
 
 /// Opens a TCP connection to the first reachable endpoint before `deadline`.
-fn connect_any(endpoints: &[SocketAddr], deadline: Instant) -> Result<TcpStream, JoinError> {
+fn connect_any(
+    scope: &CollaborationConnectionScope,
+    endpoints: &[SocketAddr],
+    deadline: Instant,
+) -> Result<TcpStream, JoinError> {
     let mut last_error = None;
     for endpoint in endpoints {
+        scope.registration.with_active(|| ())?;
         let remaining = deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             return Err(JoinError::Unreachable(io::ErrorKind::TimedOut.into()));
         }
         match TcpStream::connect_timeout(endpoint, remaining) {
             Ok(socket) => {
+                scope.track(&socket).map_err(JoinError::Unreachable)?;
                 socket.set_nodelay(true).map_err(JoinError::Unreachable)?;
                 return Ok(socket);
             }
@@ -431,6 +469,7 @@ fn connect_any(endpoints: &[SocketAddr], deadline: Instant) -> Result<TcpStream,
 /// Opens a new connection group: the control connection, then the object and presence
 /// connections with its token. A new group replaces (and closes) the member's previous one.
 pub fn open_group(
+    scope: &Arc<CollaborationConnectionScope>,
     identity: &DeviceIdentity,
     host: KeyPin,
     data_address: SocketAddr,
@@ -439,6 +478,7 @@ pub fn open_group(
 ) -> Result<ConnectionGroup, JoinError> {
     let open = |path, token| {
         attach(
+            scope,
             identity,
             host,
             data_address,
@@ -456,12 +496,14 @@ pub fn open_group(
         control,
         objects,
         presence,
+        scope: Arc::clone(scope),
     })
 }
 
 /// Opens one data connection with the host pinned and attaches it as `path`: a control attach
 /// (no token) returns the new group's token; an object or presence attach presents it.
 pub fn attach(
+    scope: &Arc<CollaborationConnectionScope>,
     identity: &DeviceIdentity,
     host: KeyPin,
     data_address: SocketAddr,
@@ -473,8 +515,8 @@ pub fn attach(
     let config =
         tls::guest_config(identity, HostKeyExpectation::Pinned(host)).map_err(JoinError::Tls)?;
     let deadline = Instant::now() + timings.preface;
-    let socket = connect_any(&[data_address], deadline)?;
-    let secure = transport::connect(socket, config, deadline)?;
+    let socket = connect_any(scope, &[data_address], deadline)?;
+    let secure = transport::connect_registered(socket, config, deadline, Arc::clone(scope))?;
     let mut connection =
         FramedConnection::open(secure, &Hello::local(), FrameLimits::binding(), deadline)?;
     connection.send(

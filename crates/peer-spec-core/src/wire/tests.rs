@@ -48,6 +48,16 @@ fn submit_json() -> Value {
 #[test]
 fn change_notices_have_a_pinned_shape() {
     pinned(
+        ChangeKind::CollaborationChanged { generation: None },
+        json!({"CollaborationChanged": {"generation": null}}),
+    );
+    pinned(
+        ChangeKind::CollaborationChanged {
+            generation: Some(3),
+        },
+        json!({"CollaborationChanged": {"generation": 3}}),
+    );
+    pinned(
         ChangeNotice {
             sequence: 7,
             kind: ChangeKind::RunChanged {
@@ -85,6 +95,27 @@ fn change_notices_have_a_pinned_shape() {
             specification_id: Some("s".into()),
         },
         json!({"DiscussionGroupChanged": {"project_id": null, "specification_id": "s"}}),
+    );
+}
+
+#[test]
+fn collaboration_lifecycle_has_an_explicit_failure_and_nullable_generation_shape() {
+    use crate::collaboration::lifecycle::{
+        CollaborationFailure, CollaborationPhase, CollaborationState,
+    };
+    pinned(
+        CollaborationState {
+            phase: CollaborationPhase::Disabled,
+            generation: Some(0),
+        },
+        json!({"phase":"Disabled","generation":0}),
+    );
+    pinned(
+        CollaborationState {
+            phase: CollaborationPhase::Failed(CollaborationFailure::MissingStoredState),
+            generation: None,
+        },
+        json!({"phase":{"Failed":"MissingStoredState"},"generation":null}),
     );
 }
 
