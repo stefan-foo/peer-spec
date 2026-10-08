@@ -100,6 +100,7 @@ export function reviewDiscussionPage(ids = ["c1"]): DiscussionPage {
     items: ids.map((id, index) => ({
       id,
       specification_id: "spec",
+      project_id: null,
       scope: "Global",
       title: id,
       ordinal: index + 1,

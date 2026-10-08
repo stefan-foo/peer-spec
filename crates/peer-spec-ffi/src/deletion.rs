@@ -16,11 +16,13 @@ pub struct DiscussionDeletionPreview {
     pub retained_source_operation_count: i64,
     pub revision_token: String,
 }
-impl From<core::DiscussionDeletionPreview> for DiscussionDeletionPreview {
-    fn from(value: core::DiscussionDeletionPreview) -> Self {
-        Self {
+impl TryFrom<core::DiscussionDeletionPreview> for DiscussionDeletionPreview {
+    type Error = WorkbenchError;
+    /// Refuses a project discussion ([`crate::conversations::owning_specification`]).
+    fn try_from(value: core::DiscussionDeletionPreview) -> Result<Self, Self::Error> {
+        Ok(Self {
             conversation_id: value.conversation_id,
-            specification_id: value.specification_id,
+            specification_id: crate::conversations::owning_specification(value.specification_id)?,
             title: value.title,
             scope: value.scope.into(),
             message_count: value.message_count,
@@ -29,7 +31,7 @@ impl From<core::DiscussionDeletionPreview> for DiscussionDeletionPreview {
             retained_proposal_count: value.retained_proposal_count,
             retained_source_operation_count: value.retained_source_operation_count,
             revision_token: value.revision_token,
-        }
+        })
     }
 }
 
@@ -43,16 +45,18 @@ pub struct DraftDeletionPreview {
     pub revision: i64,
     pub revision_token: String,
 }
-impl From<core::DraftDeletionPreview> for DraftDeletionPreview {
-    fn from(value: core::DraftDeletionPreview) -> Self {
-        Self {
+impl TryFrom<core::DraftDeletionPreview> for DraftDeletionPreview {
+    type Error = WorkbenchError;
+    /// Refuses a project draft ([`crate::conversations::owning_specification`]).
+    fn try_from(value: core::DraftDeletionPreview) -> Result<Self, Self::Error> {
+        Ok(Self {
             draft_id: value.draft_id,
-            specification_id: value.specification_id,
+            specification_id: crate::conversations::owning_specification(value.specification_id)?,
             title: value.title,
             scope: value.scope.into(),
             revision: value.revision,
             revision_token: value.revision_token,
-        }
+        })
     }
 }
 
@@ -76,7 +80,7 @@ impl Workbench {
             inner.preview_discussion_deletion(&conversation_id)
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn delete_discussion(
         &self,
@@ -98,7 +102,7 @@ impl Workbench {
             inner.preview_draft_deletion(&draft_id)
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn delete_draft(
         &self,

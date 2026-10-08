@@ -156,11 +156,15 @@ function Workbench({
   // card in Document.
   const openWaiting = useCallback(
     ({ discussion }: DiscussionInboxRow) => {
-      onSelectionChange({ kind: "specification", id: discussion.specification_id });
+      // Project discussions have no place in the interface yet (SPEC-014 gate G2), and the inbox
+      // does not list them yet.
+      const specificationId = discussion.specification_id;
+      if (specificationId === null) return;
+      onSelectionChange({ kind: "specification", id: specificationId });
       if (discussion.scope === "Inline") {
-        openDiscussionAtPassageIn(discussion.specification_id, discussion.id);
+        openDiscussionAtPassageIn(specificationId, discussion.id);
       } else {
-        openDiscussionIn(discussion.specification_id, discussion.id);
+        openDiscussionIn(specificationId, discussion.id);
       }
     },
     [onSelectionChange, openDiscussionIn, openDiscussionAtPassageIn],
