@@ -42,7 +42,13 @@ impl Fixture {
             .open_specification(self.root.0.join("spec").to_str().unwrap())
             .unwrap();
         let id = || uuid::Uuid::new_v4().to_string();
-        let draft = self.app.start_chat_draft(&specification.id, &id()).unwrap();
+        let draft = self
+            .app
+            .start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&specification.id),
+                &id(),
+            )
+            .unwrap();
         let saved = self
             .app
             .save_draft(
@@ -55,7 +61,13 @@ impl Fixture {
         self.app
             .submit_message(&saved.id, saved.revision, &id())
             .unwrap();
-        let unsent = self.app.start_chat_draft(&specification.id, &id()).unwrap();
+        let unsent = self
+            .app
+            .start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&specification.id),
+                &id(),
+            )
+            .unwrap();
         self.app
             .save_draft(
                 &unsent.id,

@@ -446,8 +446,11 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let draft_id = uuid::Uuid::new_v4().to_string();
-    app.start_chat_draft(&fixture.specification_id, &draft_id)
-        .unwrap();
+    app.start_chat_draft(
+        &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+        &draft_id,
+    )
+    .unwrap();
 
     // A new chat is a comment until another mode is chosen.
     let state = app.composer_state_for_draft(&draft_id).unwrap();

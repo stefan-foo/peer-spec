@@ -52,7 +52,7 @@ impl Workbench {
                 .unwrap_or((original.clone(), 1));
             let source = retained_source(&state.store.directory, active.original_revision())?;
             (
-                conversation.specification_id,
+                conversation.require_specification()?.to_owned(),
                 original,
                 active,
                 source,
@@ -109,7 +109,7 @@ impl Workbench {
                         WorkbenchError::RecoveryRequired("Inline anchor is missing.".into())
                     });
             }
-            conversation.specification_id
+            conversation.require_specification()?.to_owned()
         };
         let snapshot = self.source_snapshot_with_cancellation(
             &specification_id,

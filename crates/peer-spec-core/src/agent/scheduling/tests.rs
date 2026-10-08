@@ -232,7 +232,10 @@ pub(super) fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&s
 }
 pub(super) fn new_conversation(app: &Workbench, spec: &str, text: &str) -> String {
     let draft = app
-        .start_chat_draft(spec, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(spec),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Queued request", text)

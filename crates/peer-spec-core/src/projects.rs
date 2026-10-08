@@ -362,6 +362,19 @@ impl Workbench {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         self.require_no_agent_for_specifications(&specification_ids, &state.store)?;
+        // A run of one of the project's own discussions holds a reservation naming the project.
+        // The discussions themselves are kept and hidden with the project; adding the same
+        // folder again shows them (SPEC-014 REQ-079.6).
+        let project_run_reserved: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE project_id=?1)",
+            [project_id],
+            |row| row.get(0),
+        )?;
+        if project_run_reserved {
+            return Err(WorkbenchError::Conflict(
+                "Stop this project's active agent turns before closing it.".into(),
+            ));
+        }
         for specification_id in &specification_ids {
             crate::review::require_no_reservation(&state.store.connection, specification_id)?;
         }

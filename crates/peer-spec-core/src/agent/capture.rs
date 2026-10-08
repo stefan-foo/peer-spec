@@ -447,7 +447,9 @@ impl AdmissionContext {
     ) -> Result<Self, WorkbenchError> {
         let specification_id = {
             let reads = core.reads()?;
-            crate::conversations::required_conversation(&reads, conversation_id)?.specification_id
+            let conversation =
+                crate::conversations::required_conversation(&reads, conversation_id)?;
+            super::turn_specification(&conversation)?.to_owned()
         };
         Self::prepare_for_specification(core, &specification_id)
     }
@@ -532,6 +534,7 @@ pub(super) fn freeze_prepared(
 ) -> Result<FrozenInput, WorkbenchError> {
     let conversation =
         crate::conversations::required_conversation(&state.store.connection, conversation_id)?;
+    let specification_id = super::turn_specification(&conversation)?;
     if conversation.message_version != message_version {
         return Err(WorkbenchError::Conflict("The discussion changed before Ask captured it. Review the latest messages and submit again.".into()));
     }
@@ -554,14 +557,14 @@ pub(super) fn freeze_prepared(
         .transpose()?;
     let project_opened: Option<bool> = state.store.connection.query_row(
         "SELECT p.opened FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
-        [&conversation.specification_id], |row| row.get(0),
+        [specification_id], |row| row.get(0),
     )?;
     if project_opened == Some(false) {
         return Err(WorkbenchError::Conflict(
             "Reopen this project before starting a new Codex turn.".into(),
         ));
     }
-    let spec = crate::specification(&state.catalog(), &conversation.specification_id)?;
+    let spec = crate::specification(&state.catalog(), specification_id)?;
     let expected = state.store.spec_identity(&spec.id)?;
     let messages = capture_messages(&state.store.connection, conversation_id)?;
     let (intent, trigger_id) = action_request;
@@ -653,18 +656,15 @@ pub(super) fn freeze_prepared(
             selected_refinement: None,
             action,
             automatically_apply_edits,
-            conflict_policy: super::scheduling::options(
-                &state.store,
-                Some(&conversation.specification_id),
-            )?
-            .0
-            .conflict_policy,
+            conflict_policy: super::scheduling::options(&state.store, Some(specification_id))?
+                .0
+                .conflict_policy,
             worker_options: None,
             reconciliation: None,
             compact_worker_context: false,
             editing_generation: state.store.connection.query_row(
                 "SELECT generation FROM editing_specs WHERE specification_id=?1",
-                [&conversation.specification_id],
+                [specification_id],
                 |r| r.get(0),
             )?,
             worker_checkpoint: Vec::new(),

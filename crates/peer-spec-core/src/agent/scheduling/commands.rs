@@ -41,7 +41,8 @@ impl Workbench {
         let spec = {
             let state = self.writer()?;
             crate::conversations::required_conversation(&state.store.connection, id)?
-                .specification_id
+                .require_specification()?
+                .to_owned()
         };
         self.editing_activity(&spec)
     }
@@ -240,7 +241,8 @@ impl Workbench {
         }
         let conversation = crate::conversations::required_conversation(tx, conversation_id)?;
         crate::conversations::deletion::require_live(tx, conversation_id)?;
-        let id = &conversation.specification_id;
+        // A project discussion has no editing queue (SPEC-014 REQ-080.9).
+        let id = &conversation.require_specification()?.to_owned();
         // An untrusted project accepts no editing job (D39); dispatch checks again on admission.
         crate::projects::require_trusted_specification(tx, id)?;
         let activated_generation = generation(state, id)?;

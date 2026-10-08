@@ -46,7 +46,12 @@ fn id() -> String {
 /// Posts a new global discussion and returns its conversation identity.
 fn post_global(app: &Workbench, fixture: &Fixture, title: &str, body: &str) -> String {
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(
+                &fixture.specification_id,
+            ),
+            &id(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, title, body)

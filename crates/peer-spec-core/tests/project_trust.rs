@@ -101,7 +101,13 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
     );
 
     // A posted message can be read, but asking an agent about it is refused before admission.
-    let draft = f.app().start_chat_draft(&specification_id, &id()).unwrap();
+    let draft = f
+        .app()
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&specification_id),
+            &id(),
+        )
+        .unwrap();
     let draft = f
         .app()
         .save_draft(&draft.id, draft.revision, "Question", "Is this ready?")
