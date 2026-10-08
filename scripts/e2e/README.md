@@ -42,7 +42,7 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 | `settings` | Ctrl+, then every Settings page |
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
 | `home` | Adds the project, restarts the app (Home with its Home row selected, no composer, no document tools in the title bar), shows the specification, restarts again (the window reopens on that specification), then chooses the Home row |
-| `discussions` | Opens the Discussions pane on the fixture specification: the empty unified list |
+| `discussions` | Posts a block comment (from the reader's start control) and a specification-wide one (the start field), then checks Document and Discussions: no discussion column beside the reader, one list with both kinds (Needs you first when present), the block thread's passage and Show in document opening its card, the reading position after Ctrl+Shift+D twice, and the layout at 1500 x 1000 and 900 x 700 (emulated viewport; one column with Back) |
 | `toolbar` | The title bar: the whole specification title, the file strip (Design, Requirements, Tasks, none cut, the shown one selected, arrow keys, Enter, Ctrl+Tab), the open View menu (zoom value, zoom in and out, Open in editor, Reveal; screenshot), at the default size and maximized, then Home's bare title bar |
 
 ## How it reaches the window
