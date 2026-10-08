@@ -10,6 +10,7 @@ mod choice;
 mod composer;
 mod continuity;
 mod follow_ups;
+mod launch_discovery;
 mod output;
 mod ownership;
 mod persistence;
@@ -135,6 +136,8 @@ pub(crate) struct AgentRuntime {
     active: Mutex<HashMap<String, ActiveRun>>,
     in_flight: Mutex<InFlight>,
     closing: AtomicBool,
+    /// The launch's provider discovery and the latest discovery result (SPEC-014 D12).
+    latest_discovery: launch_discovery::LatestDiscovery,
 }
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
@@ -381,7 +384,8 @@ impl Workbench {
 
     /// [`Self::discover_agent`] with caller-owned cancellation. A cancelled discovery returns
     /// [`WorkbenchError::Cancelled`] instead of an unavailable setup. Discovery uses the saved
-    /// integration switches (F-03) and its result is cached for later turns.
+    /// integration switches (F-03) and its result is cached for later turns and is the latest
+    /// setup windows adopt ([`Self::latest_agent_setup`]).
     ///
     /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
     /// the models of every registered provider in one selector (D22, SCN-235).
@@ -429,13 +433,15 @@ impl Workbench {
         };
         let mut models = models;
         models.extend(providers::listed_models());
-        Ok(AgentSetup {
+        let setup = AgentSetup {
             executable_path: executable.to_string_lossy().into_owned(),
             available,
             diagnostic,
             models,
             configuration,
-        })
+        };
+        self.agents.latest_discovery.record(&setup);
+        Ok(setup)
     }
     /// Validates explicit selection against its provider's models before storing it (for Codex,
     /// an actual discovery). Active runs keep their capture. This Settings command is the only
@@ -1137,6 +1143,7 @@ impl Workbench {
             return Ok(());
         }
         let deadline = Instant::now() + CLOSE_WAIT;
+        self.agents.latest_discovery.cancel();
         // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
         // are held when the store opens again.
         self.agents.begin_closing(&self.core);
@@ -1152,6 +1159,10 @@ impl Workbench {
                 "Agent turns are still stopping. Local data stays open; try closing again.".into(),
             ));
         }
+        // The cancelled launch discovery ends its provider child (its transport kills the tree
+        // within its teardown bound). A discovery still ending at the bound does not hold the
+        // close: it writes nothing durable (only the in-memory provider cache).
+        self.agents.latest_discovery.wait_until_settled(deadline);
         self.core.close();
         Ok(())
     }

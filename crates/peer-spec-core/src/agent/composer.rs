@@ -371,17 +371,25 @@ impl Workbench {
 
     /// The saved provider settings and what is known of every registered provider.
     fn provider_facts(&self, specification_id: &str) -> Result<Provider, WorkbenchError> {
-        let Some(configuration) =
-            persistence::configuration_at(self.core.directory(), || self.core.reads())?
+        let Some(saved) =
+            persistence::saved_settings_at(self.core.directory(), || self.core.reads())?
+                .configuration
         else {
             return Ok(Provider::NotConfigured);
         };
+        let (configuration, unresolved) =
+            resolve_for_composer(saved.clone(), persistence::resolved)?;
         let readiness = ProviderKind::all()
             .iter()
             .map(|&kind| {
                 Ok((
                     kind,
-                    self.readiness(kind, &configuration, specification_id)?,
+                    match (kind, &unresolved) {
+                        (ProviderKind::Codex, Some(detail)) => {
+                            Readiness::Unavailable(detail.clone())
+                        }
+                        _ => self.readiness(kind, &configuration, specification_id)?,
+                    },
                 ))
             })
             .collect::<Result<_, WorkbenchError>>()?;
@@ -438,6 +446,20 @@ impl Workbench {
         };
         let path = crate::specification(&self.core.catalog(), specification_id)?.path;
         Ok(RepositoryContext::resolve(project, Path::new(&path))?.working_directory)
+    }
+}
+
+/// The configuration the composer judges: `saved` with its executable resolved by `resolve`.
+/// A saved path that cannot be resolved keeps the saved configuration and returns the typed
+/// reason, which the composer shows as Codex being unavailable instead of failing.
+fn resolve_for_composer(
+    saved: AgentConfiguration,
+    resolve: impl FnOnce(AgentConfiguration) -> Result<AgentConfiguration, WorkbenchError>,
+) -> Result<(AgentConfiguration, Option<String>), WorkbenchError> {
+    match resolve(saved.clone()) {
+        Ok(resolved) => Ok((resolved, None)),
+        Err(WorkbenchError::Unavailable(detail)) => Ok((saved, Some(detail))),
+        Err(error) => Err(error),
     }
 }
 
