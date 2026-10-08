@@ -1,13 +1,14 @@
 /*
- * Home (discussions-direction.md item 1): one centered column, at most 640 wide, with the title,
- * the specification chip, the composer and New specification. It sits where the reader is.
+ * Home (SPEC-014 D6, option C without the start composer): one centered column, at most 640 wide,
+ * with the title and New specification…, then the "Waiting for you" strip. It sits where the
+ * reader is. The sidebar's Home row is here too, so the two share one definition of "Home".
  */
 .home {
   justify-content: flex-start;
   padding-top: 15vh;
 }
 
-.home-start {
+.home-column {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -15,35 +16,199 @@
   max-width: 640px;
 }
 
-.home-title {
-  margin: 0;
-  font-size: var(--font-size-title2);
-  font-weight: 600;
-}
-
-.home-chip {
+.home-heading {
   display: flex;
   gap: var(--space-3);
   align-items: center;
-  min-width: 0;
+  justify-content: space-between;
+}
+
+.home-title {
+  margin: 0;
+  font-size: var(--font-size-title2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.home-waiting {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin-top: var(--space-6);
+}
+
+.home-waiting-heading {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-control-height-small);
+  padding: 0 var(--space-3);
+}
+
+.home-waiting-heading h2 {
+  margin: 0;
   font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
   color: var(--color-text-secondary);
 }
 
-.home-chip .ps-popup {
-  min-width: 0;
-  max-width: 100%;
+.home-waiting-spacer {
+  flex: 1 1 auto;
 }
 
-/* The composer keeps its own field and controls; on Home it is a card, not a pane's footer. */
-.home .composer {
-  padding: var(--space-3);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-field);
+.home-waiting-list {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0;
+  list-style: none;
 }
 
-.home-actions {
+.home-waiting-row {
   display: flex;
   gap: var(--space-3);
-  justify-content: flex-end;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: default;
+}
+
+.home-waiting-row:hover {
+  background: var(--color-row-hover);
+}
+
+.home-waiting-kind {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-accent);
+}
+
+.home-waiting-title {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-waiting-specification {
+  flex: 0 1 30%;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-waiting-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-accent);
+  white-space: nowrap;
+}
+
+.home-waiting-badge[data-tone="warning"] {
+  color: var(--color-warning);
+}
+
+.home-waiting-badge[data-tone="error"] {
+  color: var(--color-error);
+}
+
+.home-waiting-unread {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
+.home-waiting-time {
+  flex: 0 0 auto;
+  min-width: 28px;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  text-align: end;
+  white-space: nowrap;
+}
+
+/* Narrow content: the specification name gives way before the title and the badge do. */
+@container content (max-width: 560px) {
+  .home-waiting-specification {
+    display: none;
+  }
+}
+
+/* The sidebar's Home row: a source-list row above the Projects header, with the waiting count. */
+.sidebar-home-row {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2-5);
+  align-items: center;
+  min-height: var(--size-row-height);
+  margin: 0 var(--space-3) var(--space-1);
+  padding: 0 var(--space-1);
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: default;
+  user-select: none;
+}
+
+.sidebar-home-row:hover:not([data-selected="true"]) {
+  background: var(--color-row-hover);
+}
+
+.sidebar-home-row[data-selected="true"] {
+  background: var(--color-selection-inactive);
+}
+
+.sidebar-home-row[data-selected="true"]:focus-visible {
+  background: var(--color-selection-active);
+}
+
+.sidebar-home-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+}
+
+.sidebar-home-label {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sidebar-home-count {
+  flex: 0 0 auto;
+  min-width: 18px;
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  line-height: 16px;
+  color: var(--color-accent-text);
+  text-align: center;
+  background: var(--color-accent);
+  border-radius: 8px;
+}
+
+@media (forced-colors: active) {
+  .sidebar-home-row[data-selected="true"],
+  .sidebar-home-row[data-selected="true"] .sidebar-home-icon {
+    color: HighlightText;
+  }
 }

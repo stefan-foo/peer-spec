@@ -1,74 +1,33 @@
-import { useEffect } from "react";
-
 import { runAppCommand } from "../../app/appCommands";
 import { Button, Icon, InlineNotice } from "../../components";
-import type { SubmitReceipt } from "../../generated/bindings";
-import { Composer } from "../composer/Composer";
+import type { WaitingDiscussion } from "../../ipc/discussions";
 import { canAddSpecification } from "../projects/treeModel";
 import { useCatalog } from "../projects/useCatalog";
 import { useHome } from "./HomeState";
-import { chosenSpecification, specificationChoices } from "./homeModel";
-import { SpecificationChip } from "./SpecificationChip";
+import { waitingStrip } from "./homeModel";
+import { WaitingStrip } from "./WaitingStrip";
 
 import "./home.css";
 
 /**
- * Home (`discussions-direction.md` item 1), the content shown while no specification is selected:
- * a composer that starts a specification-wide discussion in the specification its chip names,
- * and New specification. Enter (or Send) posts through the composer's usual path
- * (`submit_and_act`, with its mode and model controls), then `onStarted` opens the new discussion
- * in its specification. The list of discussions across specifications ("Needs attention", recent)
- * belongs here once the core offers a query across specifications (SPEC-014); none is built from
- * per-specification lists here.
+ * Home, the content shown while no specification is selected (SPEC-014 D6): a calm column with
+ * New specification… and "Waiting for you", the discussions across specifications that need the
+ * person. A discussion starts inside a specification, so Home has no composer. Selecting a waiting
+ * discussion calls `onOpen`, which shows it where it lives. With nothing waiting the strip is not
+ * drawn at all.
  */
-export function HomeView({
-  onStarted,
-}: {
-  /** The first message was recorded: show `specificationId` and open the discussion. */
-  onStarted: (specificationId: string, conversationId: string) => void;
-}) {
+export function HomeView({ onOpen }: { onOpen: (item: WaitingDiscussion) => void }) {
   const home = useHome();
   const catalog = useCatalog("");
-  const choices = specificationChoices(catalog.presentation);
-  const specificationId = chosenSpecification(choices, home.chosen, home.lastViewed);
-  const composer = specificationId === null ? undefined : home.composerOf(specificationId);
-  const { startComposer } = home;
-
-  useEffect(() => {
-    if (specificationId !== null) startComposer(specificationId);
-  }, [specificationId, startComposer]);
-
+  const strip = waitingStrip(home.waiting.items, home.waiting.count, home.waitingExpanded);
   return (
     <main className="reader home" aria-label="Home">
-      <section className="home-start" aria-labelledby="home-title">
-        <h1 id="home-title" className="home-title">
-          Start a discussion
-        </h1>
-        <SpecificationChip
-          choices={choices}
-          value={specificationId}
-          loading={catalog.presentation === null}
-          onChange={home.choose}
-        />
-        {catalog.catalogFailure !== null && (
-          <InlineNotice title="Couldn’t load specifications">{catalog.catalogFailure}</InlineNotice>
-        )}
-        {composer?.kind === "failed" && <InlineNotice>{composer.failure}</InlineNotice>}
-        {composer?.kind === "ready" && specificationId !== null && (
-          <Composer
-            key={composer.draft.id}
-            draft={composer.draft}
-            presentation="pane"
-            placeholder="Start a discussion…"
-            focusRequest={1}
-            onPosted={(receipt: SubmitReceipt) => {
-              onStarted(specificationId, receipt.conversation_id);
-            }}
-          />
-        )}
-        <div className="home-actions">
+      <div className="home-column">
+        <div className="home-heading">
+          <h1 className="home-title">Home</h1>
           <Button
             size="small"
+            variant="borderless"
             disabled={!canAddSpecification(catalog.presentation)}
             title="Add a specification folder to a project"
             onClick={() => {
@@ -79,7 +38,24 @@ export function HomeView({
             New specification…
           </Button>
         </div>
-      </section>
+        {catalog.catalogFailure !== null && (
+          <InlineNotice title="Couldn’t load specifications">{catalog.catalogFailure}</InlineNotice>
+        )}
+        {home.waiting.failure !== null && (
+          <InlineNotice title="Couldn’t load waiting discussions">{home.waiting.failure}</InlineNotice>
+        )}
+        {strip !== null && (
+          <WaitingStrip
+            strip={strip}
+            count={home.waiting.count}
+            expanded={home.waitingExpanded}
+            onToggleExpanded={() => {
+              home.setWaitingExpanded(!home.waitingExpanded);
+            }}
+            onOpen={onOpen}
+          />
+        )}
+      </div>
     </main>
   );
 }

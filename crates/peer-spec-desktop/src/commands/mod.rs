@@ -47,6 +47,7 @@ pub(crate) mod shutdown;
 pub(crate) mod specifications;
 pub(crate) mod startup;
 pub(crate) mod storage;
+pub(crate) mod window_selection;
 
 // `COMMANDS`, the list of every application command, shared with `build.rs`.
 include!("names.rs");

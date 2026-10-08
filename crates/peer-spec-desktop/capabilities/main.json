@@ -9,6 +9,8 @@
     "allow-catalog-view",
     "allow-presentation-preferences",
     "allow-save-presentation-preferences",
+    "allow-last-selected-specification",
+    "allow-save-last-selected-specification",
     "allow-add-project",
     "allow-refresh-project",
     "allow-rename-project",

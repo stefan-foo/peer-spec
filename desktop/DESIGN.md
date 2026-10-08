@@ -689,6 +689,34 @@ Each is a deliberate departure, with its reason:
     manager. Core-rejected actions show a failure sheet; launcher types only reveal.
     The Swift app's installed-editor and Other application choices remain a later Settings task.
     The menu names the actions that work today and keeps the existing toolbar footprint.
+65. **Home is a start page: "Waiting for you", a Home row and the last specification**
+    (2026-10-08, SPEC-014 D6 and REQ-076, REQ-078.1; replaces the Home part of item 62).
+    - _Home._ While nothing is selected the reader's place shows a calm column: the title "Home",
+      **New specification…** at its right (the existing Add specification dialog, disabled while no
+      project has a location) and **Waiting for you**. Home has no composer, destination pop-ups
+      or skill suggestions: a specification-wide discussion exists only inside a selected
+      specification, so its start field belongs to that specification's discussions view. The strip
+      lists up to five open discussions that need the person across the catalog, attention first
+      (the core's `waiting_discussions` order): kind icon, title, the attention badge (Question,
+      Review, Failed, Paused) or the unread dot, the specification's name as secondary text and the
+      relative time. **Show all N** expands the strip in place (**Show fewer** collapses it). With
+      nothing waiting the strip is not drawn at all. Choosing a row opens the discussion in its
+      specification, a block discussion at its passage (in the pane when the core cannot locate
+      it). The rows are one roving list: one tab stop, arrow keys, Home and End move, Enter or
+      Space opens. Below 560 px of content the specification name is dropped before the title.
+    - _Sidebar._ A **Home** row sits above the Projects header, selected while Home is shown, and
+      carries a count badge ("99+" beyond 99; tooltip "Waiting for you"). Choosing it clears the
+      selection. The count and the strip come from one read of the core that follows the change
+      feed and never polls.
+    - _Start._ A window reopens the specification it last showed when the catalog still lists it
+      and its folder is available, and shows Home otherwise, with no message. The id is a
+      presentation preference of the window, kept by the host beside the window geometry
+      (`window-selection.json`, keyed by window label), not domain state.
+    - _Icon._ Home uses the start-page glyph until Phosphor's `House` is vendored (the registry
+      entry `home` then changes to it).
+      _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
+      session that continues where it stopped. Native app: an empty reader and no Home row; it starts
+      with nothing selected.
 
 ## Implementation map
 

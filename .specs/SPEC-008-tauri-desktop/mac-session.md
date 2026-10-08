@@ -350,6 +350,19 @@ domain code are done; macOS still reports every entry as local.
   the inventory lists it as online only, a read is refused, and `SF_DATALESS` is still set
   afterwards (`ls -lO`). Record it as `evidence/proof-p6-macos.md`.
 
+## 23. 2026-10-08: Home start page, waiting count and reopening the last specification (T3.1, SPEC-014)
+
+Written on the Windows host; nothing was built or run on macOS. The Swift app compiles unchanged: no core or FFI contract changed, and Home is a new surface the Swift app does not have.
+
+**What the Swift app must adopt (desktop/DESIGN.md item 65)**
+- Home: while no specification is selected, show a calm start page instead of an empty reader: the title, New specification… (the existing sheet) and **Waiting for you**. There is no composer on Home: a specification-wide discussion is started inside a selected specification. The strip lists up to five open discussions that need the person across the catalog (rows: kind, title, attention badge or unread dot, specification name, relative time), **Show all N** expands it in place, and it is absent when nothing waits. Selecting a row opens the discussion in its specification (a block discussion at its passage).
+- Sidebar: a Home row above the Projects header, selected while no specification is selected, with the waiting count and the tooltip "Waiting for you"; choosing it clears the selection.
+- Launch: reopen the specification last selected in the window if the catalog still lists it and it is available, else show Home. Store the id as a view preference of the window, not in the core.
+- Core: the waiting list is `Workbench::waiting_discussions(limit)` (open discussions with attention or unread messages across the open catalog, attention first, plus `total_count`). It is not forwarded by the FFI yet; map it (read lane, no source reads) and subscribe to the same change notices as the discussion lists. A paged core inbox is being built to replace it; adopt that instead once it lands.
+
+**Check on the Mac**
+`./scripts/test-core.sh -p peer-spec-core conversations::summaries`, then `build-app.sh` once the FFI maps the waiting query, and the native conversations suite for the Home row and strip.
+
 ## 24. 2026-10-08: Command palette
 
 Deliberate deviation: the desktop app gained a command palette (`desktop/src/features/palette/`,
