@@ -6,6 +6,8 @@
 #[cfg_attr(not(test), allow(dead_code))]
 pub const COMMANDS: &[&str] = &[
     "app_info",
+    "collaboration_state",
+    "set_collaboration_enabled",
     "catalog_view",
     "presentation_preferences",
     "save_presentation_preferences",

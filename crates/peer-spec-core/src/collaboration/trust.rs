@@ -54,6 +54,12 @@ pub enum TrustStoreError {
     Full,
     /// The label is empty or longer than [`MAX_LABEL_BYTES`].
     Label,
+    /// SQLite could not read or write the trust transaction. No change is acknowledged.
+    Storage,
+    /// A stored pin, session, role or time is invalid; no default authority is supplied.
+    InvalidStoredState,
+    /// Admission time cannot be represented or predates the last admission.
+    InvalidAdmissionTime,
 }
 
 impl fmt::Display for TrustStoreError {
@@ -61,13 +67,20 @@ impl fmt::Display for TrustStoreError {
         formatter.write_str(match self {
             Self::Full => "too many remembered devices; forget one first",
             Self::Label => "the name is empty or too long",
+            Self::Storage => "the trust transaction could not be read or written",
+            Self::InvalidStoredState => "the remembered devices are invalid",
+            Self::InvalidAdmissionTime => "the admission time is invalid",
         })
     }
 }
 
 impl std::error::Error for TrustStoreError {}
 
-fn check_label(label: &str) -> Result<(), TrustStoreError> {
+impl From<rusqlite::Error> for TrustStoreError {
+    fn from(_: rusqlite::Error) -> Self { Self::Storage }
+}
+
+pub(super) fn check_label(label: &str) -> Result<(), TrustStoreError> {
     if label.trim().is_empty() || label.len() > MAX_LABEL_BYTES {
         Err(TrustStoreError::Label)
     } else {
