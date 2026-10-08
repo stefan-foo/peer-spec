@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -30,17 +30,17 @@ import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
-  composerModes,
   hasComposerActiveRun,
   isModeChangePending,
   modeLabel,
   needsAgentSettings,
+  offeredModes,
   placeholderFor,
   queuesForNextTurn,
   sendAdvice,
   turnHints,
 } from "./composerAdvice";
-import { type ComposerSession, draftSpecificationId } from "./composerSession";
+import { type ComposerSession, draftOwner } from "./composerSession";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
@@ -50,8 +50,11 @@ const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 
 import "./composer.css";
 
-/** Where a composer is shown; the compact one (the inline card) has tighter spacing. */
-export type ComposerPresentation = "pane" | "inline" | "page";
+/**
+ * Where a composer is shown; the compact one (the inline card) has tighter spacing, and Home's
+ * start composer is a card of its own.
+ */
+export type ComposerPresentation = "pane" | "inline" | "page" | "start";
 
 const capitalized = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
 
@@ -69,6 +72,7 @@ export function Composer({
   onPosted,
   focusRequest = 0,
   placeholder,
+  leading,
 }: {
   draft: Draft;
   presentation: ComposerPresentation;
@@ -77,8 +81,12 @@ export function Composer({
   focusRequest?: number;
   /** Replaces the mode's prompt in the empty input (Home: "Start a discussion…"). */
   placeholder?: string;
+  /** A control at the start of the control row (Home: the project the discussion starts in). */
+  leading?: ReactNode;
 }) {
-  const specificationId = draftSpecificationId(draft);
+  const owner = draftOwner(draft);
+  // A project discussion has no specification and so no editing state (SPEC-014 project discussions).
+  const specificationId = "Specification" in owner ? owner.Specification.specification_id : null;
   const session = useComposerSession(draft);
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
@@ -98,7 +106,7 @@ export function Composer({
       session.requestState();
     };
     const unsubscribe = [
-      cache.subscribe(entityKeys.editing(specificationId), refresh),
+      ...(specificationId === null ? [] : [cache.subscribe(entityKeys.editing(specificationId), refresh)]),
       ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
       ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
     ];
@@ -179,15 +187,17 @@ export function Composer({
       <RecoveryBlockerList
         placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
       />
-      <EditingReceipt
-        specificationId={specificationId}
-        conversationId={conversationId}
-        onEditQueued={(instruction) => {
-          void session.restoreQueued(instruction).then(() => {
-            setReturnedFocus((count) => count + 1);
-          });
-        }}
-      />
+      {specificationId !== null && (
+        <EditingReceipt
+          specificationId={specificationId}
+          conversationId={conversationId}
+          onEditQueued={(instruction) => {
+            void session.restoreQueued(instruction).then(() => {
+              setReturnedFocus((count) => count + 1);
+            });
+          }}
+        />
+      )}
       <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
       {snapshot.refinementFailure !== null && (
         <InlineNotice
@@ -275,7 +285,7 @@ export function Composer({
         readOnly={busy}
         label="Comment"
         placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state)}
-        catalog={(operationId) => discoverSkills(operationId, specificationId)}
+        catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
         onSendAlternate={steer}
@@ -296,6 +306,7 @@ export function Composer({
       />
       {hints.length > 0 && <p className="composer-hints">{hints.join(" · ")}</p>}
       <div className="composer-controls">
+        {leading}
         <div className="composer-refine">
           {refining ? (
             <>
@@ -339,7 +350,7 @@ export function Composer({
         <PopUpButton<DiscussionComposerMode>
           label="Message mode"
           size="small"
-          options={composerModes.map((mode) => ({
+          options={offeredModes(snapshot.mode, snapshot.state).map((mode) => ({
             value: mode.value,
             label: mode.value === snapshot.mode ? label : mode.label,
           }))}

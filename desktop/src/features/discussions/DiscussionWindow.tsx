@@ -5,6 +5,8 @@ import { AppearanceSync } from "../../app/AppearanceSync";
 import { WorkbenchDataProvider } from "../../app/workbenchData";
 import { OpenDocumentNotice, OpenDocumentsProvider } from "../../app/OpenDocuments";
 import { InlineNotice, LoadingStatus } from "../../components";
+import type { DiscussionOwner } from "../../generated/bindings";
+import { ownerKey } from "../../ipc/composer";
 import { conversationSnapshot } from "../../ipc/discussions";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { closeWindow, setWindowTitle } from "../../ipc/window";
@@ -20,8 +22,9 @@ import "./discussions.css";
  * The detached discussion window (`conversations-review.md` §1, "Open in window"): one discussion
  * on a page of its own, opened by the host on the same packaged interface as the main window. It
  * has its own change feed and cache, shows the pane's thread over the whole window, and closes
- * itself when the discussion is deleted or its project is closed. It starts nothing in the main
- * window: documents, Show in document and Reattach stay there.
+ * itself when the discussion is deleted or, for a specification's discussion, its project is
+ * closed. A project discussion's window shows its thread the same way. It starts nothing in the
+ * main window: documents, Show in document and Reattach stay there.
  */
 export function DiscussionWindow({ conversationId }: { conversationId: string }) {
   const appearance = useAppearance();
@@ -35,12 +38,12 @@ export function DiscussionWindow({ conversationId }: { conversationId: string })
   );
 }
 
-/** The discussion’s specification, read once: the thread needs it for its anchors and links. */
-type SpecificationRead =
-  { kind: "loading" } | { kind: "read"; specificationId: string } | { kind: "failed"; message: string };
+/** The discussion’s owner, read once: the thread needs a specification's for its anchors and links. */
+type OwnerRead =
+  { kind: "loading" } | { kind: "read"; owner: DiscussionOwner } | { kind: "failed"; message: string };
 
 function DiscussionWindowContent({ conversationId }: { conversationId: string }) {
-  const [specification, setSpecification] = useState<SpecificationRead>({ kind: "loading" });
+  const [owner, setOwner] = useState<OwnerRead>({ kind: "loading" });
   const [windowFailure, setWindowFailure] = useState<string | null>(null);
 
   const close = useCallback(() => {
@@ -76,12 +79,13 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
     conversationSnapshot(conversationId).then(
       (snapshot) => {
         if (!current) return;
-        const specificationId = snapshot.conversation.specification_id;
-        // Project discussions do not open in a window yet (SPEC-014 gate G2).
-        setSpecification(
-          specificationId === null
-            ? { kind: "failed", message: "Project discussions do not open in a window yet." }
-            : { kind: "read", specificationId },
+        const { specification_id: specificationId, project_id: projectId } = snapshot.conversation;
+        setOwner(
+          specificationId !== null
+            ? { kind: "read", owner: { Specification: { specification_id: specificationId } } }
+            : projectId !== null
+              ? { kind: "read", owner: { Project: { project_id: projectId } } }
+              : { kind: "failed", message: "The discussion names neither a specification nor a project." },
         );
       },
       (error: unknown) => {
@@ -90,7 +94,7 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
         if (failureCode(error) === "conflict") {
           close();
         } else {
-          setSpecification({ kind: "failed", message: describeFailure(error) });
+          setOwner({ kind: "failed", message: describeFailure(error) });
         }
       },
     );
@@ -113,16 +117,22 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
           </InlineNotice>
         </div>
       )}
-      {specification.kind === "failed" && (
+      {owner.kind === "failed" && (
         <div className="discussion-window-notices">
-          <InlineNotice title="Couldn’t load the discussion">{specification.message}</InlineNotice>
+          <InlineNotice title="Couldn’t load the discussion">{owner.message}</InlineNotice>
         </div>
       )}
-      {specification.kind === "loading" && <LoadingStatus>Loading discussion…</LoadingStatus>}
-      {specification.kind === "read" && (
+      {owner.kind === "loading" && <LoadingStatus>Loading discussion…</LoadingStatus>}
+      {owner.kind === "read" && "Specification" in owner.owner && (
+        <SpecificationRegistration
+          specificationId={owner.owner.Specification.specification_id}
+          onClose={close}
+        />
+      )}
+      {owner.kind === "read" && (
         <DiscussionPage
           conversationId={conversationId}
-          specificationId={specification.specificationId}
+          owner={owner.owner}
           onClose={close}
           onFailure={setWindowFailure}
         />
@@ -131,23 +141,39 @@ function DiscussionWindowContent({ conversationId }: { conversationId: string })
   );
 }
 
-function DiscussionPage({
-  conversationId,
+/** Closes the window once the catalog no longer holds the discussion's specification (its project was closed). */
+function SpecificationRegistration({
   specificationId,
   onClose,
-  onFailure,
 }: {
-  conversationId: string;
   specificationId: string;
   onClose: () => void;
-  onFailure: (message: string) => void;
 }) {
-  const scope = useRef<HTMLDivElement>(null);
   const registration = useSpecificationRegistered(specificationId);
   const registered = registration.registered;
   useEffect(() => {
     if (registered === false) onClose();
   }, [registered, onClose]);
+  if (registration.failure === null) return null;
+  return (
+    <div className="discussion-window-notices">
+      <InlineNotice title="Couldn’t check the project">{registration.failure}</InlineNotice>
+    </div>
+  );
+}
+
+function DiscussionPage({
+  conversationId,
+  owner,
+  onClose,
+  onFailure,
+}: {
+  conversationId: string;
+  owner: DiscussionOwner;
+  onClose: () => void;
+  onFailure: (message: string) => void;
+}) {
+  const scope = useRef<HTMLDivElement>(null);
 
   const page = useMemo<PageThreadChrome>(
     () => ({
@@ -161,21 +187,23 @@ function DiscussionPage({
     }),
     [onClose, onFailure],
   );
-  // The window's one document is the discussion’s transcript: it is what Zoom magnifies.
+  // The window's one document is the discussion’s transcript: it is what Zoom magnifies. The key
+  // only tells presentation state apart, so the owner's key stands for a project's.
   const transcript = useMemo<ReaderDocument>(
-    () => ({ key: { specificationId, path: `discussion:${conversationId}` }, kind: "Markdown" }),
-    [specificationId, conversationId],
+    () => ({
+      key: {
+        specificationId: "Specification" in owner ? owner.Specification.specification_id : ownerKey(owner),
+        path: `discussion:${conversationId}`,
+      },
+      kind: "Markdown",
+    }),
+    [owner, conversationId],
   );
 
   return (
-    <DiscussionsProvider specificationId={specificationId}>
+    <DiscussionsProvider owner={owner}>
       <ReaderControlsProvider document={transcript}>
         <div ref={scope} className="discussion-window-page">
-          {registration.failure !== null && (
-            <div className="discussion-window-notices">
-              <InlineNotice title="Couldn’t check the project">{registration.failure}</InlineNotice>
-            </div>
-          )}
           <DiscussionThread
             conversationId={conversationId}
             presentation="page"

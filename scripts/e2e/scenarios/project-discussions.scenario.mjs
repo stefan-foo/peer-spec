@@ -1,0 +1,184 @@
+// Project discussions (SPEC-014 D11, T5): Home's start composer with its project menu, the
+// project's page (Home scoped to a project selected in the sidebar) and a project discussion's
+// thread on that page.
+
+import { StepFailure } from "../window.mjs";
+import { FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
+
+export const name = "project-discussions";
+export const description =
+  "check Send waits for a project on Home, add the project through the composer's Open project…, post a Comment, find it on the project page, open it from the list, and keep an unsent draft across a restart";
+
+const HOME_ROW = "button.sidebar-home-row";
+const PROJECT_BUTTON = ".home-project-button";
+const START = ".home-start-composer";
+const SEND = `${START} button[aria-label^="Send"]`;
+const THREAD = "section.home-project-thread";
+const PROJECT_ROW = `[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`;
+const FIRST_COMMENT = "Which specification should come first?";
+const UNSENT = "An unsent thought about exports";
+
+/** Whether the start composer's Send is disabled, and what it says about why. */
+const sendState = (window) =>
+  window.evaluate(`(() => {
+    const send = document.querySelector(${JSON.stringify(SEND)});
+    if (send === null) return null;
+    const reason = send.getAttribute("aria-describedby");
+    return {
+      disabled: send.disabled || send.getAttribute("aria-disabled") === "true",
+      reason: reason === null ? null : document.getElementById(reason)?.textContent ?? null,
+    };
+  })()`);
+
+/** The start composer's field text. */
+const startText = (window) => window.evaluate(`document.querySelector(${JSON.stringify(`${START} textarea`)})?.value ?? null`);
+
+/** The modes the start composer's Message mode pop-up offers. */
+const offeredModes = (window) =>
+  window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${START} select[aria-label="Message mode"] option`)})].map((option) => option.value)`);
+
+/** Chooses the Light or Dark appearance in Settings > General, as the appearance scenario does. */
+async function appearance(window, choice) {
+  await window.press(",", { ctrl: true });
+  await window.waitForSelector("dialog.settings-dialog");
+  await window.clickByName("General", { role: "option" });
+  await window.clickByName(choice, { role: "radio" });
+  const theme = choice.toLowerCase();
+  await window.waitUntil(`the window theme to be ${theme}`, () =>
+    window.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
+  );
+  await window.press("Escape");
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+}
+
+export async function run(app) {
+  let { window } = app;
+  // A new window with no project: Home's composer has none chosen.
+  await window.waitForText("No projects", { timeout: 20_000 });
+  await window.waitForSelector(PROJECT_BUTTON);
+  const label = await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)}).textContent`);
+  if (label !== "Choose project") throw new StepFailure(`The project pop-up reads ${JSON.stringify(label)}; expected "Choose project".`);
+
+  // Text can be written before a project is chosen, but Send waits and says why.
+  await window.click(`${START} textarea`);
+  await window.type(FIRST_COMMENT);
+  const waiting = await sendState(window);
+  if (waiting?.disabled !== true || waiting.reason !== "Choose a project to send") {
+    throw new StepFailure(`Send without a project: ${JSON.stringify(waiting)}; expected disabled with "Choose a project to send".`);
+  }
+  await window.screenshot("01-home-no-project");
+
+  // Open project… in the composer's menu runs Add project (the folder typed: the native dialog
+  // cannot be driven); the added project is selected and its page shows it chosen.
+  await window.click(PROJECT_BUTTON);
+  await window.clickByName("Open project…", { role: "menuitem" });
+  await window.waitForName("Add project", { role: "dialog" });
+  await window.click(".add-project-dialog input[type=text]:not([placeholder])");
+  await window.type(FIXTURE_PROJECT_NAME);
+  await window.click('.add-project-dialog input[placeholder="Choose a folder"]');
+  await window.type(app.projectDirectory);
+  await window.clickByName("Trust", { role: "radio" });
+  await window.clickByName("Add", { role: "button" });
+  await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`, { timeout: 30_000 });
+  await window.waitUntil("the composer to name the project", async () =>
+    (await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)})?.textContent`)) === FIXTURE_PROJECT_NAME,
+  );
+  // The repository read lands a second or two later; wait so its notice does not race the steps below.
+  await window.waitForName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button", timeout: 20_000 });
+  await window.waitUntil("the written text to move into the project's composer", async () =>
+    (await startText(window))?.includes(FIRST_COMMENT) === true,
+  );
+  const modes = await offeredModes(window);
+  if (modes.includes("agent") || !modes.includes("comment") || !modes.includes("ask")) {
+    throw new StepFailure(`A project discussion offers the modes ${JSON.stringify(modes)}; expected Comment and Ask only.`);
+  }
+  await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
+  await window.screenshot("02-project-page-text-moved");
+
+  // On Home the composer keeps the project; its menu lists it checked, then Open project…, and
+  // choosing in the menu stays on Home.
+  await window.click(HOME_ROW);
+  await window.waitForSelector("main.home[aria-label=Home]");
+  await window.waitUntil("Home's composer to keep the project", async () =>
+    (await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)})?.textContent`)) === FIXTURE_PROJECT_NAME,
+  );
+  await window.click(PROJECT_BUTTON);
+  await window.waitForName("Open project…", { role: "menuitem" });
+  const checked = await window.evaluate(
+    `[...document.querySelectorAll('[role=menuitemradio]')].map((item) => [item.textContent, item.getAttribute("aria-checked")])`,
+  );
+  if (JSON.stringify(checked) !== JSON.stringify([[FIXTURE_PROJECT_NAME, "true"]])) {
+    throw new StepFailure(`The project menu lists ${JSON.stringify(checked)}.`);
+  }
+  await window.screenshot("03-project-menu");
+  await window.clickByName(FIXTURE_PROJECT_NAME, { role: "menuitemradio" });
+  if ((await window.evaluate(`document.querySelector("main.home[aria-label=Home]") !== null`)) !== true) {
+    throw new StepFailure("Choosing a project in the composer's menu left Home.");
+  }
+  await window.waitUntil("Home's composer to hold the project's text", async () =>
+    (await startText(window))?.includes(FIRST_COMMENT) === true,
+  );
+  await window.screenshot("03b-home-project-chosen");
+  const cut = await window.truncatedTexts(`${PROJECT_BUTTON} span, .home-title`);
+  if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
+
+  // Posting a Comment opens the new project discussion on the project's page.
+  await window.click(`${START} textarea`);
+  await window.press("Enter");
+  await window.waitForSelector(THREAD, { timeout: 20_000 });
+  await window.waitUntil(`the thread to show ${JSON.stringify(FIRST_COMMENT)}`, () =>
+    window.evaluateInFrame(`${THREAD} iframe.content-surface-frame`, `document.body.innerText.includes(${JSON.stringify(FIRST_COMMENT)})`),
+  );
+  const projectSelected = await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_ROW)})?.getAttribute("aria-selected") === "true"`);
+  if (!projectSelected) throw new StepFailure("The project's row is not selected while its discussion is shown.");
+  const threadModes = await window.evaluate(
+    `[...document.querySelectorAll(${JSON.stringify(`${THREAD} select[aria-label="Message mode"] option`)})].map((option) => option.value)`,
+  );
+  if (threadModes.includes("agent")) throw new StepFailure("The project discussion's thread composer offers Agent.");
+  await window.screenshot("04-project-thread");
+
+  // Back to the project's page: the discussion is listed there, from the project's inbox.
+  await window.clickByName(`Back to ${FIXTURE_PROJECT_NAME}`, { role: "button" });
+  await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
+  await window.waitForText(FIRST_COMMENT);
+  const projectComposer = await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)})?.textContent`);
+  if (projectComposer !== FIXTURE_PROJECT_NAME) throw new StepFailure(`The project page's composer names ${JSON.stringify(projectComposer)}.`);
+  if ((await startText(window)) !== "") throw new StepFailure("The project's start composer still holds the posted text.");
+  await window.screenshot("05-project-page");
+  await appearance(window, "Light");
+  await window.screenshot("06-project-page-light");
+
+  // A row of the list opens the discussion where it lives: its thread on this page.
+  await window.click(`.home-waiting-row:has(.home-waiting-title[title=${JSON.stringify(FIRST_COMMENT)}])`);
+  await window.waitForSelector(THREAD);
+  await window.clickByName(`Back to ${FIXTURE_PROJECT_NAME}`, { role: "button" });
+  await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
+
+  // Home keeps the composer's project; an unsent draft survives a restart.
+  await window.click(HOME_ROW);
+  await window.waitForSelector("main.home[aria-label=Home]");
+  await window.waitUntil("Home's composer to keep the project after leaving the project page", async () =>
+    (await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)})?.textContent`)) === FIXTURE_PROJECT_NAME,
+  );
+  await window.click(`${START} textarea`);
+  await window.type(UNSENT);
+  await window.screenshot("07-home-draft-light");
+  await window.click(PROJECT_BUTTON);
+  await window.waitForName("Open project…", { role: "menuitem" });
+  await window.screenshot("08-project-menu-light");
+  await window.press("Escape");
+  await appearance(window, "Dark");
+  // Let the composer's autosave (200 ms after typing pauses) reach the core before quitting.
+  await new Promise((resolve) => setTimeout(resolve, 1_000));
+
+  await app.restart();
+  ({ window } = app);
+  await window.waitForSelector("main.home", { timeout: 20_000 });
+  // Selecting the project in the sidebar shows its page with the project chosen and the draft back.
+  await window.click(PROJECT_ROW);
+  await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
+  await window.waitUntil("the unsent draft to come back", async () => (await startText(window))?.includes(UNSENT) === true, {
+    timeout: 20_000,
+  });
+  await window.screenshot("09-project-page-after-restart");
+}

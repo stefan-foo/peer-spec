@@ -29,7 +29,7 @@ import {
   type ComposerDeps,
   type ComposerSnapshot,
   ComposerSession,
-  draftSpecificationId,
+  draftOwner,
 } from "./composerSession";
 
 const hostApi: ComposerApi = {
@@ -109,7 +109,7 @@ export class ComposerRegistry {
   session(draft: Draft): ComposerSession {
     let found = this.sessions.get(draft.id);
     if (found === undefined) {
-      found = new ComposerSession(draft, this.deps, draftSpecificationId(draft));
+      found = new ComposerSession(draft, this.deps, draftOwner(draft));
       this.sessions.set(draft.id, found);
       void found.load();
     }
