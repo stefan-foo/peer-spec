@@ -18,6 +18,9 @@ rust-version = "1.98.0"
 # tools/cef-fetch/cef-archives.json (CEF 152.0.6, the build metadata of 152.3.0+152.0.6).
 cef-dll-sys = { version = "=152.3.0", default-features = false }
 libc = "=0.2.189"
+# Local-network discovery: DNS-SD advertise and browse of _peerspec._tcp (SPEC-009 D6, D7). Runs its own
+# std thread, no async runtime; default features (async, logging) off.
+mdns-sd = { version = "=0.21.4", default-features = false }
 # Core-owned file-event source (SPEC-008 T1.16, D25): inotify, FSEvents and ReadDirectoryChangesW
 # behind one API. Used only by the core's watch module.
 notify = "=8.2.0"
