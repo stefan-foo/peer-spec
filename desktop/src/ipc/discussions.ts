@@ -8,7 +8,6 @@ import type {
   DiscussionInboxPage,
   DiscussionScope,
   DiscussionPage,
-  DiscussionSummary,
   DiscussionSort,
   DocumentSelection,
   Message,
@@ -40,30 +39,6 @@ export function discussionSummaries(
   cursor: string | null,
 ): Promise<DiscussionPage> {
   return call("discussion_summaries", { specification_id: specificationId, scope, filter, sort, cursor });
-}
-
-/**
- * One open discussion that needs the person, with its specification's title.
- * Mirrors the core's `WaitingDiscussion` (`waiting_discussions`); replace it with the generated
- * type once `desktop/src/generated/bindings.ts` carries it.
- */
-export interface WaitingDiscussion {
-  discussion: DiscussionSummary;
-  specification_title: string;
-}
-
-/** The core's ordered waiting discussions (attention first) and the count of all of them. */
-export interface WaitingDiscussions {
-  items: WaitingDiscussion[];
-  total_count: number;
-}
-
-/**
- * `waiting_discussions`: open discussions with attention or unread messages across the catalog,
- * attention first, at most `limit` of them, with the total count (`0` reads only the count).
- */
-export function waitingDiscussions(limit: number): Promise<WaitingDiscussions> {
-  return call("waiting_discussions", { limit });
 }
 
 /** `conversation_snapshot`: a discussion with the message a person may still correct. */
