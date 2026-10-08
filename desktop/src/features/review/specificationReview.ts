@@ -55,8 +55,8 @@ export class SpecificationReview extends ChangeFollowingStore<SpecificationRevie
     const release = this.followNotices(({ kind }) => {
       if (kind === "Resync") return true;
       if ("ConversationChanged" in kind || "RunChanged" in kind || "CatalogChanged" in kind) return true;
-      if ("DiscussionAttentionChanged" in kind)
-        return kind.DiscussionAttentionChanged.specification_id === this.specificationId;
+      if ("DiscussionGroupChanged" in kind)
+        return kind.DiscussionGroupChanged.specification_id === this.specificationId;
       if ("DocumentChanged" in kind) return kind.DocumentChanged.specification_id === this.specificationId;
       if ("EditingChanged" in kind) return kind.EditingChanged.specification_id === this.specificationId;
       if ("RecoveryChanged" in kind) return kind.RecoveryChanged.specification_id === this.specificationId;
