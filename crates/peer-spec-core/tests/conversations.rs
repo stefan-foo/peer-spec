@@ -1685,14 +1685,6 @@ fn project_discussions_support_discussion_commands_and_follow_their_project() {
             .is_empty()
     );
 
-    // Agent mode creates specifications in a project discussion and is refused until creation
-    // proposals exist (T6), before anything is posted.
-    assert!(matches!(
-        app.submit_and_act(turn_request(&saved, SubmitMode::Agent)),
-        Err(WorkbenchError::InvalidInput(message)) if message.contains("Agent mode in project discussions")
-    ));
-    assert_eq!(app.read_draft(&saved.id).unwrap().conversation_id, None);
-
     // Posting creates the discussion with the draft's owner.
     let submission = app
         .submit_message(&saved.id, saved.revision, &id())

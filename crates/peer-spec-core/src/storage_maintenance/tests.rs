@@ -1,5 +1,28 @@
 //! Disposable real-store checks protect cleanup boundaries, retained review and restart behavior.
 use super::*;
+
+#[test]
+fn cleanup_keeps_creation_evidence_objects_after_rejection() {
+    let fixture = crate::review::creation::tests::Fixture::new();
+    let proposal = fixture.propose();
+    fixture
+        .app()
+        .reject_creation_proposal(&proposal.summary.proposal_id)
+        .unwrap();
+    let sweep = ObjectSweep::plan(&fixture.app().core.reads().unwrap(), Duration::ZERO).unwrap();
+    for file in &proposal.files {
+        assert!(sweep.referenced.contains(&file.revision));
+    }
+    fixture
+        .app()
+        .clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    let retained = fixture
+        .app()
+        .read_creation_proposal(&proposal.summary.proposal_id)
+        .unwrap();
+    assert_eq!(retained.files.len(), 3);
+}
 use crate::platform::symlink;
 use crate::{agent::AgentRunStatus, review::test_support::ProposalFixture};
 use std::time::Duration;
