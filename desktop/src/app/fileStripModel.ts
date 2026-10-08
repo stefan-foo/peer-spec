@@ -19,6 +19,8 @@ export interface StripFile {
   label: string;
   /** The tooltip: the full relative path. */
   detail: string;
+  /** Whether the core lists the file among those with outstanding suggested changes. */
+  hasChanges: boolean;
 }
 
 /** One tab of the strip, in inventory order. */
@@ -74,22 +76,26 @@ function folderFileLabel(path: string): string {
 }
 
 /** Groups the core's document list, in its order, for the strip. */
-export function fileStripModel(entries: readonly DocumentEntry[]): FileStripModel {
+export function fileStripModel(
+  entries: readonly DocumentEntry[],
+  affectedPaths: readonly string[] = [],
+): FileStripModel {
   const tabs: StripTab[] = [];
   const others: StripFile[] = [];
   for (const entry of entries) {
     const path = entry.relative_path;
+    const hasChanges = affectedPaths.includes(path);
     if (entry.kind !== "Markdown") {
-      others.push({ path, label: path, detail: path });
+      others.push({ path, label: path, detail: path, hasChanges });
       continue;
     }
     const slash = path.indexOf("/");
     if (slash < 0) {
-      tabs.push({ kind: "file", file: { path, label: stemLabel(path), detail: path } });
+      tabs.push({ kind: "file", file: { path, label: stemLabel(path), detail: path, hasChanges } });
       continue;
     }
     const folder = path.slice(0, slash);
-    const file: StripFile = { path, label: folderFileLabel(path), detail: path };
+    const file: StripFile = { path, label: folderFileLabel(path), detail: path, hasChanges };
     const existing = tabs.find((tab) => tab.kind === "folder" && tab.folder === folder);
     if (existing?.kind === "folder") {
       existing.files.push(file);

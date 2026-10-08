@@ -35,6 +35,7 @@ import { FindBar, type FindTarget } from "./FindBar";
 import { imageMarkup } from "./imageMarkup";
 import { useReaderControls } from "./ReaderControls";
 import { SourceView } from "./SourceView";
+import { discussionEndSpans } from "./scrollOverview";
 
 /** What opening a document produced: its text and rendering, or an image reference. */
 type Opened =
@@ -186,6 +187,7 @@ export function DocumentReader({
   // one) is attached to, and the control on each block that starts a discussion there (T3.2) or,
   // while one is being reattached, picks its new block (T3.1).
   const discussions = useDiscussions();
+  const { showInDocument, showDraftInDocument } = discussions;
   const {
     anchors,
     drafts,
@@ -224,6 +226,32 @@ export function DocumentReader({
     [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
+  const endSpans = useMemo(
+    () =>
+      shownRevision === null || shownSpans === null
+        ? {}
+        : discussionEndSpans([...anchors.anchors, ...drafts.anchors], {
+            relativePath: path,
+            revision: shownRevision,
+            spans: shownSpans,
+          }),
+    [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
+  );
+  const overviewMarkers = useMemo(
+    () =>
+      Object.keys(markers).flatMap((id) => {
+        const summary = anchors.summaries.get(id);
+        if (summary?.resolved === true) return [];
+        return [
+          {
+            id,
+            label: summary?.title ?? "Draft discussion",
+            needsYou: summary?.group === "NeedsInput" || summary?.group === "ReadyForReview",
+          },
+        ];
+      }),
+    [markers, anchors.summaries],
+  );
   const reload = anchors.reload;
   const startReattachment = useCallback(
     (selection: RenderedSelection) => {
@@ -336,6 +364,12 @@ export function DocumentReader({
   const surfaceDiscussions = useMemo<ContentDiscussions>(
     () => ({
       markers,
+      endSpans,
+      overviewMarkers,
+      onOverviewMarker: (id: string) => {
+        if (anchors.anchors.has(id)) showInDocument(id);
+        else showDraftInDocument(id);
+      },
       focused: cardId,
       reveal:
         revealRequest === null
@@ -374,6 +408,11 @@ export function DocumentReader({
     }),
     [
       markers,
+      endSpans,
+      overviewMarkers,
+      anchors.anchors,
+      showInDocument,
+      showDraftInDocument,
       cardId,
       cardDraft,
       cardConversationId,

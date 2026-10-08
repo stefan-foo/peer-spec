@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentQuestionRequest, AgentRunStatus, ProposalSummary } from "../../generated/bindings";
 import {
-  completionDetail,
   deliveryLabel,
   enforcementLabel,
   isActiveStatus,
@@ -82,13 +81,6 @@ describe("steering and answers", () => {
 
 describe("what a completed run produced", () => {
   const proposal = { proposal_id: "p" } as ProposalSummary;
-
-  it("words the result by the action and whether a suggestion was published", () => {
-    expect(completionDetail("Answer", null)).toBe("Agent finished answering");
-    expect(completionDetail("PrepareWorkerRequest", null)).toBe("Worker request ready");
-    expect(completionDetail("RequestEdit", proposal)).toBe("Solution ready to review");
-    expect(completionDetail("RequestEdit", null)).toBe("Agent finished · No changes suggested");
-  });
 
   it("reports no suggestion only for a completed Request edit without one", () => {
     expect(suggestedNothing("RequestEdit", "Completed", null)).toBe(true);

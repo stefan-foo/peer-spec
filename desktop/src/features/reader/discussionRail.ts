@@ -1,18 +1,15 @@
 /**
- * Where the discussion rail of the Document view goes (desktop/DESIGN.md improvement 69): the
+ * Where the discussion rail of the Document view goes (desktop/DESIGN.md improvement 71): the
  * margin beside the document's text column, and the height of each discussion's block in it. The
- * renderer measures every marked block (`scrollOverview`, as fractions of the document's height);
+ * renderer measures every marked passage (`scrollOverview.ts`, as fractions of the document's height,
+ * the same report the overview track draws); the rail places each entry at its passage's start;
  * the rail lies in the content surface's scroll container beside the frame, like the inline card,
  * so it scrolls with the text without any report. This file holds the arithmetic and the hand-off
  * from the surface to the rail, not the rail.
  */
 import { createContext, useContext } from "react";
 
-/** A marked block's vertical extent, as fractions of the document's height. */
-export interface BlockExtent {
-  start: number;
-  end: number;
-}
+import type { ScrollOverviewReport } from "./scrollOverview";
 
 /** What the content surface tells the rail it shows. */
 export interface DiscussionRailHost {
@@ -20,7 +17,7 @@ export interface DiscussionRailHost {
    * The extent of each marked block of the shown render, by marker id; `null` before the renderer
    * measured the render (or while the surface is hidden).
    */
-  extents: Readonly<Record<string, BlockExtent>> | null;
+  extents: ScrollOverviewReport["markers"] | null;
   /** The frame's height in the scroll content, which the extents are fractions of. */
   frameHeight: () => number;
   /** The document's magnification, which widens its text column. */

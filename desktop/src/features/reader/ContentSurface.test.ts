@@ -2,7 +2,7 @@
 import { act, createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { mount } from "../../components/mountForTest";
+import { click, mount, query } from "../../components/mountForTest";
 import { ContentSurface } from "./ContentSurface";
 import { ReadingPositions } from "./readerState";
 
@@ -36,6 +36,85 @@ vi.mock("./contentFrame", () => ({
 }));
 
 describe("reader inline slot wiring", () => {
+  it("enables measured passage ends, opens both kinds of overview mark, and drops stale generations", async () => {
+    mocks.call.mockImplementation((name: string) => Promise.resolve(name === "setInlineSlots" ? true : {}));
+    const onDiscussion = vi.fn();
+    const onSuggestion = vi.fn();
+    const props = {
+      title: "Requirements",
+      content: { document: { specificationId: "spec", path: "requirements.md" }, markup: "<p>Text</p>" },
+      hidden: false,
+      zoom: 1.5,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      discussions: {
+        markers: { c1: 2 },
+        endSpans: { c1: 5 },
+        overviewMarkers: [{ id: "c1", label: "Question", needsYou: true }],
+        onOverviewMarker: onDiscussion,
+        focused: null,
+        reveal: null,
+        onRevealed: vi.fn(),
+        onMarker: vi.fn(),
+        onStart: null,
+        card: null,
+      },
+      suggestions: {
+        slots: [
+          {
+            id: "p1",
+            spanIndex: 2,
+            markup: "diff",
+            controls: h("button", null, "Accept"),
+            label: "Suggested change",
+            onOpen: onSuggestion,
+          },
+        ],
+        reveal: null,
+        onRevealed: vi.fn(),
+      },
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    expect(mocks.call).toHaveBeenCalledWith("setOverviewScrolling", { enabled: true, endSpans: { c1: 5 } });
+    act(() => {
+      mocks.events?.rendererMessage("scrollOverview", {
+        generation: "1",
+        height: 1000,
+        markers: { c1: { start: 0.2, end: 0.5 } },
+      });
+      mocks.events?.rendererMessage("inlineSlots", {
+        generation: "1",
+        slots: [{ id: "p1", x: 0, y: 600, width: 300, height: 80 }],
+      });
+    });
+    expect(query(view.container, "nav").getAttribute("aria-label")).toContain(
+      "1 block discussions, 1 suggested changes",
+    );
+    click(query(view.container, ".reader-overview-discussion"));
+    click(query(view.container, ".reader-overview-suggestion"));
+    expect(onDiscussion).toHaveBeenCalledWith("c1");
+    expect(onSuggestion).toHaveBeenCalledOnce();
+    await act(async () => {
+      view.rerender(h(ContentSurface, { ...props, content: { ...props.content, markup: "new" } }));
+      await Promise.resolve();
+      mocks.events?.rendererMessage("scrollOverview", {
+        generation: "1",
+        height: 1000,
+        markers: { c1: { start: 0.2, end: 0.5 } },
+      });
+    });
+    expect(view.container.querySelector(".reader-overview-mark")).toBeNull();
+    view.rerender(h(ContentSurface, { ...props, hidden: true }));
+    expect(view.container.querySelector(".reader-overview")).toBeNull();
+    view.unmount();
+  });
   it("passes core markup, overlays real controls, reapplies slots after a live render and removes them in Source", async () => {
     mocks.call.mockImplementation((name: string) => Promise.resolve(name === "setInlineSlots" ? true : {}));
     const content = { document: { specificationId: "spec", path: "requirements.md" }, markup: "<p>Old</p>" };

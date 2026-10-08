@@ -67,7 +67,7 @@ const readerScrollTop = (window) =>
 const RAIL_ENTRY = `${DOCUMENT_VIEW} .discussion-rail-entry`;
 
 /**
- * The discussion rail (desktop/DESIGN.md improvement 69) at the window's current size: the block
+ * The discussion rail (desktop/DESIGN.md improvement 71) at the window's current size: the block
  * discussion's entry in the margin, in `mode`, beside the text and level with its block; a click on
  * it opens the card at the block without moving the reading position.
  */

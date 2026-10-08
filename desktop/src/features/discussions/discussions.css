@@ -737,7 +737,7 @@
 }
 
 /*
- * The discussion rail (desktop/DESIGN.md improvement 69): the shown document's block discussions in
+ * The discussion rail (desktop/DESIGN.md improvement 71): the shown document's block discussions in
  * the margin beside the text, in the scroll content like the inline card, so they scroll with their
  * blocks. Only the header and the entries take pointer input; the margin around them stays the
  * document's. The card's layer comes after the rail and covers it.

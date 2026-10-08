@@ -4,10 +4,10 @@ use crate::agent::{
     SubmitRequest,
 };
 use crate::conversations::{
-    Actor, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
+    Actor, BellPage, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionPage, DiscussionPreview, DiscussionScope, DiscussionSort, DiscussionSummary,
-    ResolutionTarget,
+    ReadTarget, ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -382,6 +382,7 @@ fn discussion_inputs_round_trip() {
                 resolved: false,
                 latest_message_ordinal: Some(9),
                 is_unread: true,
+                has_unread_agent_reply: true,
                 last_activity_at: Some("2026-10-06T08:15:00.000Z".into()),
                 preview: Some(DiscussionPreview {
                     author: Actor::Provider {
@@ -399,7 +400,7 @@ fn discussion_inputs_round_trip() {
         json!({"items": [{"id": "c", "specification_id": "s", "scope": "Inline", "title": "t",
             "ordinal": 1, "message_version": 2, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
-            "is_unread": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
+            "is_unread": true, "has_unread_agent_reply": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
             "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}}, "text": "Done"},
             "attention": "RunFailed", "group": "NeedsInput"}], "next_cursor": null, "has_more": false}),
     );
@@ -407,6 +408,26 @@ fn discussion_inputs_round_trip() {
 
 #[test]
 fn inbox_types_have_pinned_wire_shapes() {
+    pinned(
+        BellPage {
+            items: vec![],
+            attention_count: 3,
+        },
+        json!({"items":[],"attention_count":3}),
+    );
+    pinned(
+        ReadTarget {
+            conversation_id: "c".into(),
+            message_version: 2,
+        },
+        json!({"conversation_id":"c","message_version":2}),
+    );
+    assert!(
+        serde_json::from_value::<ReadTarget>(
+            json!({"conversation_id":"c","message_version":2,"unknown":true})
+        )
+        .is_err()
+    );
     pinned(DiscussionInboxFilter::Open, json!("Open"));
     pinned(DiscussionInboxFilter::Resolved, json!("Resolved"));
     pinned(DiscussionInboxCursor::new("opaque".into()), json!("opaque"));
@@ -494,5 +515,17 @@ fn saved_question_answers_refuse_unknown_fields() {
             json!({"question_id": "q", "answers": ["a"], "extra": 1})
         )
         .is_err()
+    );
+}
+
+#[test]
+fn outstanding_proposals_wire_shape_is_additive() {
+    let value = crate::review::OutstandingProposals {
+        proposals: vec![],
+        affected_paths: vec!["requirements.md".into()],
+    };
+    assert_eq!(
+        serde_json::to_value(value).unwrap(),
+        serde_json::json!({"proposals": [], "affected_paths": ["requirements.md"]})
     );
 }

@@ -2,6 +2,7 @@ import { type KeyboardEvent, useCallback, useLayoutEffect, useMemo, useRef, useS
 
 import { Icon, type MenuAction, type MenuItemAction, MenuPopup, nextIndexForKey } from "../components";
 import type { DocumentEntry } from "../generated/bindings";
+import { useSpecificationReview } from "../features/review/useSpecificationReview";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
 import {
   type FileStripModel,
@@ -18,6 +19,7 @@ import "./FileStrip.css";
 
 /** The space between neighbouring tabs; FileStrip.css sets the same. */
 const tabGap = 2;
+const noAffectedPaths: readonly string[] = [];
 
 const discussionsShortcut = commandShortcutLabel("toggle_discussions");
 
@@ -31,6 +33,8 @@ export interface DiscussionsTab {
 }
 
 interface FileStripProps {
+  /** Paths with outstanding suggested changes, from the core's outstanding proposals read. */
+  affectedPaths?: readonly string[];
   /** The specification's documents in the core's inventory order. */
   documents: readonly DocumentEntry[];
   /** The specification-relative path of the document the reader shows, if any. */
@@ -48,10 +52,11 @@ interface Measured {
   available: number;
 }
 
-function TabFace({ label, menu }: { label: string; menu: boolean }) {
+function TabFace({ label, menu, changed = false }: { label: string; menu: boolean; changed?: boolean }) {
   return (
     <>
       <span className="file-strip-label">{label}</span>
+      {changed && <span className="file-strip-change-dot" role="img" aria-label="Outstanding changes" />}
       {menu && <Icon name="menu" size={10} />}
     </>
   );
@@ -65,7 +70,7 @@ function fileAction(
   return {
     // The path, because a folder tab and another file can share a label.
     id: file.path,
-    label: file.label,
+    label: file.hasChanges ? `${file.label} · Outstanding changes` : file.label,
     checked: file.path === shownPath,
     onSelect: () => {
       onOpen(file.path);
@@ -84,6 +89,7 @@ function tabAction(tab: StripTab, shownPath: string | null, onOpen: (path: strin
 }
 
 interface MenuTabProps {
+  changed: boolean;
   label: string;
   detail: string;
   selected: boolean;
@@ -92,7 +98,7 @@ interface MenuTabProps {
 }
 
 /** A tab that opens a menu: a subfolder's files, or More. */
-function MenuTab({ label, detail, selected, tabStop, actions }: MenuTabProps) {
+function MenuTab({ label, detail, selected, tabStop, actions, changed }: MenuTabProps) {
   const [open, setOpen] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => {
@@ -120,7 +126,7 @@ function MenuTab({ label, detail, selected, tabStop, actions }: MenuTabProps) {
           }
         }}
       >
-        <TabFace label={label} menu />
+        <TabFace label={label} menu changed={changed} />
       </button>
       {open && (
         <MenuPopup
@@ -154,8 +160,17 @@ function MenuTab({ label, detail, selected, tabStop, actions }: MenuTabProps) {
  * tab: it shows the specification's Discussions view, with a pill counting the discussions that need
  * the person. While Discussions is shown it is the selected tab and no file is.
  */
-export function FileStrip({ documents, shownPath, onOpen, discussions }: FileStripProps) {
-  const model = useMemo<FileStripModel>(() => fileStripModel(documents), [documents]);
+export function FileStrip({
+  documents,
+  shownPath,
+  onOpen,
+  discussions,
+  affectedPaths = noAffectedPaths,
+}: FileStripProps) {
+  const model = useMemo<FileStripModel>(
+    () => fileStripModel(documents, affectedPaths),
+    [documents, affectedPaths],
+  );
   const stripRef = useRef<HTMLDivElement>(null);
   const measureRef = useRef<HTMLDivElement>(null);
   const [measured, setMeasured] = useState<Measured | null>(null);
@@ -265,12 +280,13 @@ export function FileStrip({ documents, shownPath, onOpen, discussions }: FileStr
                   onOpen(tab.file.path);
                 }}
               >
-                <TabFace label={tab.file.label} menu={false} />
+                <TabFace label={tab.file.label} menu={false} changed={tab.file.hasChanges} />
               </button>
             ) : (
               <MenuTab
                 key={`folder:${tab.folder}`}
                 label={tab.label}
+                changed={tab.files.some((file) => file.hasChanges)}
                 detail={tab.detail}
                 selected={tabHolds(tab, selectedPath)}
                 tabStop={index === stopIndex}
@@ -281,6 +297,12 @@ export function FileStrip({ documents, shownPath, onOpen, discussions }: FileStr
           {showMore && (
             <MenuTab
               label="More"
+              changed={
+                model.others.some((file) => file.hasChanges) ||
+                collapsed.some((tab) =>
+                  tab.kind === "file" ? tab.file.hasChanges : tab.files.some((file) => file.hasChanges),
+                )
+              }
               detail="More files"
               selected={moreHoldsSelected}
               tabStop={stopIndex === visible.length}
@@ -298,6 +320,9 @@ export function FileStrip({ documents, shownPath, onOpen, discussions }: FileStr
               <TabFace
                 label={tab.kind === "file" ? tab.file.label : tab.label}
                 menu={tab.kind === "folder"}
+                changed={
+                  tab.kind === "file" ? tab.file.hasChanges : tab.files.some((file) => file.hasChanges)
+                }
               />
             </span>
           ))}
@@ -326,4 +351,13 @@ export function FileStrip({ documents, shownPath, onOpen, discussions }: FileStr
       </button>
     </div>
   );
+}
+
+/** The title bar and reader share the specification's core discovery read and notice lifecycle. */
+export function SpecificationFileStrip({
+  specificationId,
+  ...props
+}: FileStripProps & { specificationId: string }) {
+  const review = useSpecificationReview(specificationId);
+  return <FileStrip {...props} affectedPaths={review.readFailure === null ? review.affectedPaths : []} />;
 }
