@@ -185,14 +185,22 @@ fn inventory_entry<'a>(
     target: &SpecPath,
     case: NameCase,
 ) -> Option<&'a SpecPath> {
-    if let Some(entry) = inventory.iter().find(|entry| &entry.relative == target) {
-        return Some(&entry.relative);
+    matching_path(inventory.iter().map(|entry| &entry.relative), target, case)
+}
+
+/// The one path among `paths` that a resolved destination names, by the rule of
+/// [`inventory_entry`].
+fn matching_path<'a>(
+    paths: impl Iterator<Item = &'a SpecPath> + Clone,
+    target: &SpecPath,
+    case: NameCase,
+) -> Option<&'a SpecPath> {
+    if let Some(path) = paths.clone().find(|path| *path == target) {
+        return Some(path);
     }
-    let mut matches = inventory
-        .iter()
-        .filter(|entry| entry.relative.same_entry(target, case));
+    let mut matches = paths.filter(|path| path.same_entry(target, case));
     match (matches.next(), matches.next()) {
-        (Some(entry), None) => Some(&entry.relative),
+        (Some(path), None) => Some(path),
         _ => None,
     }
 }
@@ -310,9 +318,17 @@ pub(crate) fn render_with_cancellation(
     let relative = path.as_str();
     let kind = require_text_document(relative)?;
     // Skipped entries only matter to `list_documents`; links and images resolve against what
-    // the walk could read.
-    let inventory = files::inventory_with_cancellation(root, cancellation)?.files;
+    // the walk could read. Placeholders whose data is not local are named so that a document or
+    // image among them is reported with guidance (SCN-155, SCN-220).
+    let files::Inventory {
+        files: inventory,
+        online_only,
+        ..
+    } = files::inventory_with_cancellation(root, cancellation)?;
     if !inventory.iter().any(|f| f.relative == path) {
+        if online_only.contains(&path) {
+            return Err(files::online_only(&path));
+        }
         return Err(WorkbenchError::Unavailable(
             "This document is outside the current inventory.".into(),
         ));
@@ -492,11 +508,14 @@ pub(crate) fn render_with_cancellation(
             }) => {
                 let asset = (|| -> Result<String, WorkbenchError> {
                     let target = resolve(&path, &dest_url)?;
-                    let target = inventory_entry(&inventory, &target, case).ok_or_else(|| {
-                        WorkbenchError::Unavailable(
-                            "Image is outside the approved inventory.".into(),
-                        )
-                    })?;
+                    let Some(target) = inventory_entry(&inventory, &target, case) else {
+                        return Err(match matching_path(online_only.iter(), &target, case) {
+                            Some(placeholder) => files::online_only(placeholder),
+                            None => WorkbenchError::Unavailable(
+                                "Image is outside the approved inventory.".into(),
+                            ),
+                        });
+                    };
                     files::mime(target.as_str()).ok_or_else(|| {
                         WorkbenchError::InvalidInput("This image format is not supported.".into())
                     })?;
@@ -655,6 +674,61 @@ mod tests {
         );
         assert!(html.contains("data-ps-asset=\"images/a.png\""), "{html}");
         drop(directory);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// SCN-155 and SCN-220: an online-only image renders as unavailable with the online-only
+    /// guidance, an online-only document is refused with it, and present files read normally.
+    /// Runs where the platform can model a placeholder (Windows, through the offline attribute).
+    #[test]
+    fn online_only_images_and_documents_are_unavailable_with_guidance() {
+        let root =
+            std::env::temp_dir().join(format!("peer-reader-online-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("images")).unwrap();
+        std::fs::write(
+            root.join("README.md"),
+            "# Spec\n\n![Diagram](images/remote.png) ![Local](images/local.png)\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("images").join("remote.png"), "raster").unwrap();
+        std::fs::write(root.join("images").join("local.png"), "raster").unwrap();
+        std::fs::write(root.join("remote.md"), "# Remote\n").unwrap();
+        let modelled =
+            crate::platform::fixtures::make_online_only(&root.join("images").join("remote.png"))
+                && crate::platform::fixtures::make_online_only(&root.join("remote.md"));
+        if modelled {
+            let directory = files::open_root(&root, None).unwrap();
+            let html =
+                render_with_cancellation(&directory, "spec", "README.md", &Cancellation::new())
+                    .unwrap()
+                    .html;
+            assert!(
+                html.contains("data-ps-asset=\"images/local.png\""),
+                "{html}"
+            );
+            assert!(
+                !html.contains("data-ps-asset=\"images/remote.png\""),
+                "{html}"
+            );
+            assert!(
+                html.contains("title=\"Image unavailable; see source\""),
+                "{html}"
+            );
+            assert!(
+                html.contains("images/remote.png: The file is online only"),
+                "{html}"
+            );
+            match render_with_cancellation(&directory, "spec", "remote.md", &Cancellation::new()) {
+                Err(crate::WorkbenchError::Unavailable(message)) => {
+                    assert!(
+                        message.starts_with("remote.md: The file is online only"),
+                        "{message}"
+                    )
+                }
+                other => panic!("{:?}", other.map(|snapshot| snapshot.html)),
+            }
+            drop(directory);
+        }
         std::fs::remove_dir_all(root).unwrap();
     }
 

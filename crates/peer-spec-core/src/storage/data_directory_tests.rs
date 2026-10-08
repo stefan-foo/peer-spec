@@ -99,6 +99,21 @@ fn cloud_provider_roots_are_recognized_under_home_only() {
     ));
 }
 
+/// The project warning uses the data directory's cloud rule (DR-24): a local folder, also one
+/// that no longer exists, is not synced; where OneDrive is configured, as on the development
+/// host, a folder below its root is, also when it is missing. Only attributes are read.
+#[test]
+fn project_folders_are_judged_by_the_data_directory_cloud_rule() {
+    let scratch = Scratch::new("cloud-folder");
+    assert!(!is_cloud_synced_folder(&scratch.0).unwrap());
+    assert!(!is_cloud_synced_folder(&scratch.0.join("missing/child")).unwrap());
+    // Only Windows' OneDrive client sets this variable.
+    if let Some(root) = std::env::var_os("OneDrive").filter(|root| !root.is_empty()) {
+        let missing = Path::new(&root).join(format!("peer-missing-{}", uuid::Uuid::new_v4()));
+        assert!(is_cloud_synced_folder(&missing).unwrap());
+    }
+}
+
 #[test]
 fn cloud_root_override_is_refused_before_anything_is_created() {
     let scratch = Scratch::new("cloud");

@@ -23,6 +23,11 @@ pub struct ProjectRow {
     pub catalog_generation: u64,
     /// Whether agents and network Git may run for this project's specifications (D39).
     pub trust: ProjectTrust,
+    /// Whether the project folder lies in a cloud-synchronized location (OneDrive and similar,
+    /// SPEC-008 D26, DR-24): Peer Spec's own reads skip online-only files there, while Git and
+    /// agent commands are not blocked and may download them. Interfaces show a warning. `None`
+    /// when the check failed; the failure is logged. Additive; not carried by the FFI yet.
+    pub cloud_synced: Option<bool>,
 }
 
 /// The user's answer to "Do you trust the files in this folder?" for one project (D39).
@@ -52,6 +57,9 @@ pub struct SpecificationRow {
     pub modified_at: Option<i64>,
     /// Latest committed comment, correction, agent reply or resolution event, in UTC.
     pub last_activity_at: Option<String>,
+    /// As [`ProjectRow::cloud_synced`], for this specification's folder. A specification inside a
+    /// project carries its project's value.
+    pub cloud_synced: Option<bool>,
 }
 
 /// Supported presentation kinds; unsupported files remain explicit inventory entries.
@@ -456,8 +464,12 @@ impl std::error::Error for WorkbenchError {}
 impl From<std::io::Error> for WorkbenchError {
     /// A primitive the platform cannot provide on this OS is `Unavailable` with its reason; a
     /// name the platform refuses (`ErrorKind::InvalidInput`: a NUL byte, a separator, a reserved
-    /// Windows name) is `InvalidInput`; every other I/O failure stays `Io`.
+    /// Windows name) is `InvalidInput`; a cloud placeholder whose data is not on this device is
+    /// `Unavailable` with guidance (SPEC-008 REQ-048.5); every other I/O failure stays `Io`.
     fn from(e: std::io::Error) -> Self {
+        if crate::platform::is_online_only(&e) {
+            return Self::Unavailable(e.to_string());
+        }
         match crate::platform::unavailable_reason(&e) {
             Some(reason) => Self::Unavailable(reason.into()),
             None if e.kind() == std::io::ErrorKind::InvalidInput => {

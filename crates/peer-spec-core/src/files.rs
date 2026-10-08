@@ -10,7 +10,7 @@ use crate::platform::{self, NameCase, OpenRefusal};
 use crate::spec_path::SpecPath;
 use crate::{cancellation::Cancellation, domain::*};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs::{File, Metadata};
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
@@ -151,6 +151,19 @@ pub(crate) struct DirectoryListing {
     /// Sorted, unambiguous Unicode names, without `.` and `..`.
     pub names: Vec<String>,
     pub warnings: Vec<EntryWarning>,
+    /// The members of `names` whose directory metadata shows a cloud placeholder with data that is
+    /// not on this device ([`platform::Residency::OnlineOnly`]). Walks report them without opening
+    /// them (SPEC-008 REQ-048.5).
+    pub online_only: HashSet<String>,
+}
+
+/// The typed refusal for a specification entry that is a cloud placeholder whose data is not on
+/// this device: `Unavailable` with guidance to make it available, naming `relative`.
+pub(crate) fn online_only(relative: &SpecPath) -> WorkbenchError {
+    WorkbenchError::Unavailable(online_only_message(relative))
+}
+fn online_only_message(relative: &SpecPath) -> String {
+    format!("{relative}: {}", OpenRefusal::OnlineOnly)
 }
 
 /// Why a listed entry cannot be addressed safely. Inventory and discovery render these into
@@ -188,15 +201,19 @@ pub(crate) fn listing_with_cancellation(
     let mut listing = DirectoryListing {
         names: Vec::new(),
         warnings: Vec::new(),
+        online_only: HashSet::new(),
     };
     loop {
         cancellation.check()?;
-        let Some(name) = entries.next_name()? else {
+        let Some(entry) = entries.next_entry()? else {
             break;
         };
-        match name.into_string() {
+        match entry.name.into_string() {
             Ok(name) => {
                 if name != "." && name != ".." {
+                    if entry.residency == platform::Residency::OnlineOnly {
+                        listing.online_only.insert(name.clone());
+                    }
                     listing.names.push(name)
                 }
             }
@@ -232,6 +249,7 @@ impl DirectoryListing {
             if counts[&crate::spec_path::folded_name(name)] > 1 {
                 self.warnings
                     .push(EntryWarning::CaseCollision(name.clone()));
+                self.online_only.remove(name);
                 false
             } else {
                 true
@@ -312,6 +330,10 @@ pub(crate) fn mime(path: &str) -> Option<&'static str> {
 pub(crate) struct Inventory {
     pub files: Vec<InventoryFile>,
     pub warnings: Vec<String>,
+    /// Entries that are cloud placeholders whose data is not on this device, sorted. They were
+    /// never opened; each also has a warning with guidance. Readers use them to explain a missing
+    /// document or image instead of calling it outside the inventory (SCN-155, SCN-220).
+    pub online_only: Vec<SpecPath>,
 }
 impl Inventory {
     /// The files of an inventory that skipped nothing. A caller that describes the result as
@@ -335,6 +357,7 @@ pub(crate) fn inventory_with_cancellation(
     let mut inventory = Inventory {
         files: Vec::new(),
         warnings: Vec::new(),
+        online_only: Vec::new(),
     };
     let mut entries = 0;
     let mut bytes = 0;
@@ -348,7 +371,15 @@ pub(crate) fn inventory_with_cancellation(
         cancellation,
     )?;
     inventory.files.sort_by(|a, b| a.relative.cmp(&b.relative));
+    inventory.online_only.sort();
     Ok(inventory)
+}
+impl Inventory {
+    /// Records `relative` as a placeholder whose data is not on this device, with its guidance.
+    fn push_online_only(&mut self, relative: SpecPath) {
+        self.warnings.push(online_only_message(&relative));
+        self.online_only.push(relative);
+    }
 }
 /// Lists one folder of a bounded walk. The walked root (`location` is `None`) must be
 /// readable; a folder below it that cannot be listed is one skipped entry: its warning is
@@ -421,6 +452,11 @@ fn walk(
             ));
             continue;
         };
+        // Classified from the listing: a placeholder whose data is not local is never opened.
+        if listing.online_only.contains(&name) {
+            output.push_online_only(relative);
+            continue;
+        }
         let child = match open_child(dir, &name, false) {
             Ok(f) => f,
             Err(e)
@@ -429,6 +465,11 @@ fn walk(
                     Some(OpenRefusal::Link | OpenRefusal::NotFound)
                 ) =>
             {
+                continue;
+            }
+            // It became a placeholder after the listing; the open stopped before data access.
+            Err(e) if platform::is_online_only(&e) => {
+                output.push_online_only(relative);
                 continue;
             }
             Err(e) => {
@@ -469,7 +510,9 @@ fn walk(
 }
 /// The inventory entry named by `relative`, found by walking only that path: every folder on
 /// the way is listed for the exact name, and nothing else is visited. `None` when the path is
-/// excluded, a link, missing, or not a regular file. Whole-inventory limits do not apply.
+/// excluded, a link, missing, or not a regular file. Whole-inventory limits do not apply. A path
+/// through a cloud placeholder whose data is not on this device is [`online_only`]'s
+/// `Unavailable` with guidance, and that entry is not opened.
 pub(crate) fn inventory_entry(
     root: &File,
     relative: &SpecPath,
@@ -483,12 +526,12 @@ pub(crate) fn inventory_entry(
     let mut current = root.try_clone()?;
     for (index, name) in relative.names().enumerate() {
         cancellation.check()?;
-        if !listing_with_cancellation(&current, cancellation)?
-            .names
-            .iter()
-            .any(|entry| entry == name)
-        {
+        let listing = listing_with_cancellation(&current, cancellation)?;
+        if !listing.names.iter().any(|entry| entry == name) {
             return Ok(None);
+        }
+        if listing.online_only.contains(name) {
+            return Err(online_only(relative));
         }
         current = match open_child(&current, name, index + 1 < depth) {
             Ok(file) => file,
@@ -500,6 +543,7 @@ pub(crate) fn inventory_entry(
             {
                 return Ok(None);
             }
+            Err(e) if platform::is_online_only(&e) => return Err(online_only(relative)),
             Err(e) => return Err(source_error(e)),
         };
     }
@@ -572,6 +616,12 @@ fn inspect_folder(
             continue;
         }
         let label = entry_label(location, &name);
+        if listing.online_only.contains(&name) {
+            result
+                .warnings
+                .push(format!("{label}: {}", OpenRefusal::OnlineOnly));
+            continue;
+        }
         let child = match open_child(dir, &name, false) {
             Ok(f) => f,
             Err(e)
