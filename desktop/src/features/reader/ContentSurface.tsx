@@ -12,6 +12,7 @@ import {
   parseBlockPlacement,
 } from "./blockPlacement";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
+import { type DiscussionRailHost, DiscussionRailHostContext } from "./discussionRail";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
 import {
@@ -71,6 +72,11 @@ export interface ContentDiscussions {
    * `null` when no card is wanted. It reaches the frame through `useBlockCardHost`.
    */
   card: ReactNode;
+  /**
+   * The rail of the document's discussions in the margin beside the text, or `null`. It lies in
+   * the scroll content like the card and reaches its blocks' extents through `useDiscussionRailHost`.
+   */
+  rail?: ReactNode;
 }
 
 /** Core inert markup in flow, with host controls in a separately reserved, unscaled slot. */
@@ -461,6 +467,8 @@ export function ContentSurface({
     const sameDocument =
       shown?.specificationId === content.document.specificationId && shown.path === content.document.path;
     const render = async () => {
+      // The renderer measures the marked passages (`scrollOverview`) for the overview track and the
+      // discussion rail.
       await channel.call("setOverviewScrolling", {
         enabled: latest.current.discussions !== undefined,
         endSpans: latest.current.discussions?.endSpans ?? latest.current.discussions?.markers ?? {},
@@ -669,6 +677,19 @@ export function ContentSurface({
       );
   }, [ready, rendered, content, discussionReveal, markers, onMarkerRevealed, report]);
 
+  // What the rail beside the text needs of the frame: its blocks' extents in the shown render.
+  const railHost = useMemo<DiscussionRailHost>(
+    () => ({
+      extents:
+        !hidden && overviewReport !== null && overviewReport.generation === renderedGeneration
+          ? overviewReport.markers
+          : null,
+      frameHeight: () => frameRef.current?.offsetHeight ?? 0,
+      zoom,
+    }),
+    [hidden, overviewReport, renderedGeneration, zoom],
+  );
+
   // The control that starts a discussion on a block, offered only while the app asks for one.
   const creating = discussions?.onStart != null;
   useEffect(() => {
@@ -850,6 +871,11 @@ export function ContentSurface({
               })}
             {diagramReport !== null && (
               <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
+            )}
+            {discussions?.rail != null && (
+              <DiscussionRailHostContext.Provider value={railHost}>
+                {discussions.rail}
+              </DiscussionRailHostContext.Provider>
             )}
             {discussions?.card != null && focused !== null && (
               <div className="discussion-card-layer">
