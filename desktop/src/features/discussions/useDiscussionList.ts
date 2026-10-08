@@ -39,7 +39,7 @@ const empty: DiscussionList = {
  * and filters it (`discussion_summaries`); global and inline discussions share one order.
  * Changing the specification or filter loads the first page.
  * Any discussion change in the change feed, a change of what a discussion needs from the person
- * (`DiscussionAttentionChanged`: a run, question, suggestion or queued request) and a catalog
+ * (`DiscussionGroupChanged`: a discussion, run, question, suggestion, follow-up or queued request) and a catalog
  * change (which can alter what is unattached) load the pages shown so far again, so the list
  * agrees with the core without moving the selection.
  */

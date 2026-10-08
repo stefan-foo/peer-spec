@@ -442,19 +442,24 @@ impl<'a> WriterSection<'a> {
         Ok(self.core.changes.publish(kind))
     }
 
-    /// Announces the attention just derived from committed rows for discussions of
-    /// `specification_id` when it changed (`ChangeFeed::publish_attention`). Refuses while a
+    /// Announces the group and attention just derived from committed rows for discussions of
+    /// `specification_id` when it changed (`ChangeFeed::publish_groups`). Refuses while a
     /// transaction is open, like [`Self::publish`].
-    pub(crate) fn publish_attention(
+    pub(crate) fn publish_groups(
         &self,
-        specification_id: &str,
-        observed: Vec<(String, Option<crate::conversations::DiscussionAttention>)>,
+        project_id: Option<String>,
+        specification_id: Option<&str>,
+        observed: Vec<(
+            String,
+            Option<crate::conversations::DiscussionAttention>,
+            Option<crate::conversations::DiscussionGroup>,
+        )>,
     ) -> Result<bool, WorkbenchError> {
         self.require_committed("A change notice")?;
         Ok(self
             .core
             .changes
-            .publish_attention(specification_id, observed))
+            .publish_groups(project_id, specification_id, observed))
     }
 
     /// Replaces the personal settings file `filename` of the data directory (see

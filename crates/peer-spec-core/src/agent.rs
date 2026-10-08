@@ -44,9 +44,12 @@ pub use follow_ups::{
     FollowUpRequest, FollowUpState,
 };
 pub(crate) use follow_ups::{
-    hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups, upgrade_to_13,
+    WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
+    upgrade_to_13,
 };
 pub(crate) use ownership::RunLease;
+#[cfg(test)]
+pub(crate) use persistence::publish_run;
 pub(crate) use persistence::{load as load_run, recover};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{

@@ -10,6 +10,9 @@ use peer_spec_core::conversations::{
     DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort, Message, MessagePage,
     ResolutionTarget,
 };
+use peer_spec_core::conversations::{
+    DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
+};
 use peer_spec_core::discussions::{DiscussionAnchor, ReattachmentRequest};
 use peer_spec_core::{
     DocumentSelection, Lane, RenderedSelection, WorkbenchError, WorkbenchFailure,
@@ -19,6 +22,21 @@ use tauri::{AppHandle, Runtime, State};
 use super::{failure, submit, workbench};
 use crate::app_windows;
 use crate::state::LaunchedWorkbench;
+
+/// Cross-specification inbox and open-group counts from one core snapshot. No source/provider reads.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn discussion_inbox(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: Option<String>,
+    filter: DiscussionInboxFilter,
+    cursor: Option<DiscussionInboxCursor>,
+) -> Result<DiscussionInboxPage, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.discussion_inbox(project_id.as_deref(), filter, cursor.as_ref())
+    })
+    .await
+}
 
 /// One page of the posted discussions of `specification_id` in `scope` (`None` for both scopes),
 /// already filtered and ordered by the core. Pass the previous page's `next_cursor` with the same `sort` to continue.
