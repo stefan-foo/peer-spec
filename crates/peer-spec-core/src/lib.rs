@@ -6,6 +6,7 @@ mod cancellation;
 mod catalog;
 mod catalog_view;
 mod change_feed;
+pub mod collaboration;
 pub mod conversations;
 mod creation;
 mod diagnostics;
