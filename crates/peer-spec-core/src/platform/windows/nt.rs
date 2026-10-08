@@ -59,9 +59,9 @@ pub(in crate::platform::windows) struct Request<'a> {
 /// it. The name must already satisfy the caller's name rules; an empty name reopens `parent`.
 /// Existing entries must use their long name: an 8.3 alias is refused from the opened handle.
 ///
-/// Cloud placeholders are not yet opened without recall: `FILE_OPEN_NO_RECALL` failed with an
-/// invalid-parameter error in combination with these options on NTFS, and SPEC-008 T1.12 owns the
-/// placeholder policy.
+/// `FILE_OPEN_NO_RECALL` is not added: it failed with an invalid-parameter error in combination
+/// with these options on NTFS. Callers that read data check placeholder attributes on an
+/// attributes-only handle first (see `placeholders`, SPEC-008 T1.12).
 pub(in crate::platform::windows) fn open_relative(
     parent: &File,
     request: &Request<'_>,
