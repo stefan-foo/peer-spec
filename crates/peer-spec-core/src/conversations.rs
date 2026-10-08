@@ -1097,10 +1097,7 @@ impl Workbench {
             "UPDATE messages SET version=?2 WHERE id=?1",
             params![message_id, version],
         )?;
-        transaction.execute(
-            "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
-            [&conversation_id],
-        )?;
+        record_human_message_version(&transaction, &conversation_id)?;
         let result = transaction.query_row(
             "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version WHERE m.id=?1",
@@ -1509,6 +1506,23 @@ pub(crate) fn append_agent_message(
     Ok(())
 }
 
+/// Advances the message version for a message or correction by the local human, inside the
+/// caller's transaction. The author has seen their own text, so a discussion that was fully read
+/// stays read; one with unread replies keeps its acknowledgement, so the post cannot hide them.
+fn record_human_message_version(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE conversations SET message_version=message_version+1,
+            read_message_version=CASE WHEN read_message_version=message_version
+                THEN message_version+1 ELSE read_message_version END
+         WHERE id=?1",
+        [conversation_id],
+    )?;
+    Ok(())
+}
+
 /// Publishes explicit human input within the caller's transaction. The caller owns
 /// its idempotency receipt; publication reopens resolved discussions and never invokes an agent.
 pub(crate) fn post_question_answer(
@@ -1528,10 +1542,7 @@ pub(crate) fn post_question_answer(
         "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,'local-human')",
         params![message_id, body],
     )?;
-    connection.execute(
-        "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
-        [conversation_id],
-    )?;
+    record_human_message_version(connection, conversation_id)?;
     // Continuing the discussion declines its outstanding suggestions in the same transaction.
     // An already prepared source operation retains its recovery authority and evidence.
     connection.execute(
