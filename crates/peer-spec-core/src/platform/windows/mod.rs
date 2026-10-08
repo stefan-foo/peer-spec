@@ -4,6 +4,7 @@
 //! - `names`: single-component and creatable-name rules;
 //! - `fs`: entries of held directories, enumeration, guarded opens, renames and durability;
 //! - `access`: owner-only DACLs behind `AccessMode`;
+//! - `credentials`: generic Credential Manager items for the LAN device key;
 //! - `metadata`: link count, timestamps, file index and directory case sensitivity from handles;
 //! - `identity`: `windows-v1` identities and volume admission;
 //! - `paths`: canonical absolute paths without the verbatim prefix;
@@ -12,6 +13,7 @@
 //! - `programs`: Codex search locations and native-program checks;
 //! - `fixtures` (tests only).
 mod access;
+mod credentials;
 mod fs;
 mod identity;
 mod metadata;
@@ -29,6 +31,7 @@ pub(crate) use access::{
     access_mode, create_directory_with, grants_group_or_other, inherit_access, is_executable,
     set_access_mode, set_file_access_mode,
 };
+pub(crate) use credentials::{credential_delete, credential_read, credential_write};
 #[cfg(test)]
 pub(crate) use fs::symlink;
 pub(crate) use fs::{
