@@ -41,7 +41,7 @@ One window: a full-height sidebar and the content column under one unified title
 - **Title bar** (`src/app/WindowToolbar.tsx`), 40 tall. The sidebar column owns its part (the
   sidebar toggle, on the sidebar material), so the sidebar divider runs the full window height as in
   the native window. The content part shows the app name in headline weight, a 14 tall hairline,
-  the specification's title as one plain label, the file strip (`FileStrip.tsx`, improvement 65),
+  the specification's title as one plain label, the document tabs and switcher (`FileStrip.tsx`, improvement 66),
   then the tools: panels (discussions, notifications, activity), and, only while a document is
   shown, the Read | Source segmented control and the View menu (`…`: zoom, Open in editor,
   Reveal). On Home only the app name and the panels remain. A tool appears only when it works:
@@ -54,9 +54,9 @@ One window: a full-height sidebar and the content column under one unified title
   traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
   environment's title bar above the toolbar.
 - **Narrow windows**: the toolbar drops whole groups by container width instead of an overflow menu
-  hiding arbitrary items: panels below 640 px, presentation below 540. The file strip collapses its
-  trailing tabs into More as it narrows (measured, never cutting a label); the specification title
-  keeps its words up to 15rem and truncates last.
+  hiding arbitrary items: panels below 640 px, presentation below 540. The document switcher ends a
+  long file name in an ellipsis as it narrows (improvement 66); the specification title keeps its
+  words up to 15rem and truncates last.
 - **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The sidebar never gives
   way to discussions: the Discussions view takes the content column's place, not a column beside
   the reader, and is one column below 760 px of content (improvement 67; the earlier sidebar
@@ -320,7 +320,7 @@ Each is a deliberate departure, with its reason:
    constructing an operating-system path); it is now the file tab's tooltip.
 3. **Toolbar groups that drop by width** (app-shell.md §9.1). Whole groups leave in a fixed order
    as the content column narrows, instead of the system overflow hiding arbitrary items (the
-   file strip collapses its own tabs, improvement 65).
+   document switcher truncates its file name, improvement 66).
 4. **Shortcuts in tooltips and menus** (app-shell.md §9.12, §9.10). Tooltips and menu entries show
    the shortcut in the platform's spelling, and the empty sidebar shows the Add project shortcut.
 5. **Search result count** (projects.md §15.7). While searching, the field says how many
@@ -759,6 +759,22 @@ Each is a deliberate departure, with its reason:
       in the bar; the strip lists the core's order, not the conventional Requirements, Design,
       Tasks (a core-owned order would fix that). Native app: the breadcrumb, the zoom group and the
       Open split button (see `mac-session.md` §25).
+    - _Amended 2026-10-08, same day: a document switcher replaces the tabs._ One tab per Markdown
+      file, labelled by its stem, assumed every specification has Requirements, Design and Tasks;
+      specifications come from different skills and formats and may have many files (`api.md`,
+      `data-model.md`, `adrs/…`), and alphabetical tabs with "More" showed an arbitrary subset. The
+      strip is now, after the title: **quick tabs** for those of top-level `requirements.md`,
+      `design.md` and `tasks.md` that exist, in that order (labels "Requirements", "Design",
+      "Tasks"); one **Documents** pop-up tab that lists every document from the core's inventory by
+      real file name, grouped as top-level Markdown (conventional ones first, then inventory order),
+      one labelled section per folder, and "Other files" for what is not Markdown, the shown one
+      checked, with a type-to-filter field above eight documents; and the Discussions tab (item 67).
+      A shown file with no quick tab is named on the pop-up (relative path inside a folder; full path
+      as the tooltip). The conventional order is a presentation default, not a requirement: a
+      specification with none of those files shows only the pop-up, and nothing is hidden or implied
+      when one is absent. No label prettifying and no overflow measuring remain (the pop-up ends a
+      long path in an ellipsis). Ctrl+Tab and Ctrl+Shift+Tab step through the pop-up's order. The
+      sidebar still lists the files.
 67. **Document and Discussions: two whole views of a specification** (2026-10-08,
     `design/discussions-layout-2026-10-08.md` Option 1, increment 1; SPEC-014 D8, D9 and T2.2).
     Replaces the Discussions pane beside the reader (items 26, 62 and the window minimum notes).
