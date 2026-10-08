@@ -59,6 +59,10 @@ const UPGRADES: &[Upgrade] = &[
         apply: upgrade_to_16,
         rebuilds_tables: false,
     },
+    Upgrade {
+        apply: crate::collaboration::persistence::upgrade_to_17,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
