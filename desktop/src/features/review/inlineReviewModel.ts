@@ -10,8 +10,22 @@ export interface ReviewPassage extends OutstandingSuggestion {
   passage: InlinePassage;
 }
 
+/** One part of a passage id in the renderer's identifier alphabet; `_` escapes every other byte. */
+function identifierPart(text: string): string {
+  return Array.from(new TextEncoder().encode(text), (byte) => {
+    const character = String.fromCharCode(byte);
+    return /[A-Za-z0-9.-]/.test(character)
+      ? character
+      : `_${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }).join("");
+}
+
+/**
+ * The passage's stable identity, also its inline slot id: the renderer accepts only
+ * `[A-Za-z0-9._~-]` there, so each part is escaped and the parts are joined with `~`.
+ */
 export function passageId(proposalId: string, path: string, blockId: string): string {
-  return JSON.stringify([proposalId, path, blockId]);
+  return [proposalId, path, blockId].map(identifierPart).join("~");
 }
 
 /** Document inventory order, then core span order; equal spans keep core proposal/block order. */
