@@ -5,6 +5,7 @@ import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
 import { DiscussionsView } from "../features/discussions/DiscussionsView";
+import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
 import { HomeProvider } from "../features/home/HomeState";
@@ -108,8 +109,11 @@ function Workbench({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
-  const { openDiscussionIn } = useDiscussions();
+  const { specificationId, openDiscussionIn } = useDiscussions();
   const openDiscussionAtPassageIn = useOpenAtPassage();
+  // One reading of what needs the person in the shown specification, for the Discussions tab's count
+  // and the Discussions view's first group.
+  const needsYou = useDiscussionList(specificationId, "NeedsAttention");
 
   useEffect(() => {
     let current = true;
@@ -203,6 +207,7 @@ function Workbench({
                   onToggleSidebar={toggleSidebar}
                   selected={shownEntry}
                   onSelect={onSelectionChange}
+                  needsYou={needsYou}
                   onOpenAgentDiscussion={openWaiting}
                 />
                 <OpenDocumentNotice />
@@ -210,6 +215,7 @@ function Workbench({
                   host={host}
                   selected={shownEntry}
                   showsHome={selection === null}
+                  needsYou={needsYou}
                   onOpenDocument={onOpenDocument}
                   onOpenWaiting={openWaiting}
                 />
@@ -249,6 +255,7 @@ function ContentArea({
   host,
   selected,
   showsHome,
+  needsYou,
   onOpenDocument,
   onOpenWaiting,
 }: {
@@ -256,14 +263,18 @@ function ContentArea({
   selected: SelectedEntry | null;
   /** Nothing is selected (not merely still loading), so Home takes the reader's place. */
   showsHome: boolean;
+  /** The shown specification's discussions that need the person. */
+  needsYou: DiscussionList;
   onOpenDocument: (specificationId: string, path: string) => void;
   onOpenWaiting: (item: DiscussionInboxRow) => void;
 }) {
   const { specificationId, view } = useDiscussions();
   const showsDiscussions = specificationId !== null && view === "discussions" && !showsHome;
-  // Nothing is read for the Discussions view before it is first shown; after that it stays mounted.
-  const [discussionsOpened, setDiscussionsOpened] = useState(false);
-  if (showsDiscussions && !discussionsOpened) setDiscussionsOpened(true);
+  // Nothing is read for the Discussions view of a specification before it is first shown; after that
+  // it stays mounted while the specification is shown. Showing another specification starts over.
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  const opened = showsDiscussions ? specificationId : openedFor === specificationId ? openedFor : null;
+  if (opened !== openedFor) setOpenedFor(opened);
 
   if (host.kind === "ready" && showsHome) {
     return <HomeView onOpen={onOpenWaiting} />;
@@ -273,13 +284,13 @@ function ContentArea({
       <div className="content-view" data-inactive={showsDiscussions || undefined} inert={showsDiscussions}>
         <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />
       </div>
-      {discussionsOpened && specificationId !== null && (
+      {opened !== null && (
         <div
           className="content-view"
           data-inactive={!showsDiscussions || undefined}
           inert={!showsDiscussions}
         >
-          <DiscussionsView shown={showsDiscussions} onOpenDocument={onOpenDocument} />
+          <DiscussionsView needsYou={needsYou} shown={showsDiscussions} onOpenDocument={onOpenDocument} />
         </div>
       )}
     </div>
