@@ -175,6 +175,50 @@ fn a_turn_in_progress_is_steered_without_a_provider_check() {
     );
 }
 
+/// A saved executable that cannot be resolved (the installed Codex app packages cannot be listed)
+/// is Codex being unavailable, with the core's reason, not a failed composer state; any other
+/// failure is still an error.
+#[test]
+fn an_unresolvable_saved_executable_is_a_provider_reason_not_an_error() {
+    let (judged, unresolved) = resolve_for_composer(configuration(), |_| {
+        Err(WorkbenchError::Unavailable(
+            "The installed Codex app packages could not be listed: denied".into(),
+        ))
+    })
+    .unwrap();
+    assert_eq!(
+        judged,
+        configuration(),
+        "the saved selection is kept as saved"
+    );
+    let detail = unresolved.expect("the reason is kept");
+    let mut facts = facts(Ask, ParallelSessions);
+    facts.provider = Provider::Configured {
+        configuration: judged,
+        readiness: vec![(ProviderKind::Codex, Readiness::Unavailable(detail.clone()))],
+    };
+    assert_eq!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ProviderUnavailable { detail })
+    );
+
+    let moved = AgentConfiguration {
+        executable_path: "/resolved/codex".into(),
+        ..configuration()
+    };
+    let resolved = moved.clone();
+    assert_eq!(
+        resolve_for_composer(configuration(), move |_| Ok(resolved)).unwrap(),
+        (moved, None)
+    );
+    assert!(
+        resolve_for_composer(configuration(), |_| Err(WorkbenchError::Closed(
+            "closed".into()
+        )))
+        .is_err()
+    );
+}
+
 #[test]
 fn provider_reasons_follow_the_native_order() {
     let reason = |provider, saved_selection| {

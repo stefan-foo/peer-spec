@@ -194,17 +194,25 @@ pub(super) fn settings_at<C: std::ops::Deref<Target = Connection>>(
     connection: impl FnOnce() -> Result<C, WorkbenchError>,
 ) -> Result<ProviderSettings, WorkbenchError> {
     let mut settings = saved_settings_at(directory, connection)?;
-    if let Some(configuration) = &mut settings.configuration {
-        configuration.executable_path =
-            configured_executable(Some(std::path::Path::new(&configuration.executable_path)))?
-                .to_string_lossy()
-                .into_owned();
-    }
+    settings.configuration = settings.configuration.map(resolved).transpose()?;
     Ok(settings)
 }
 
-/// [`settings_at`] without resolving the saved executable.
-fn saved_settings_at<C: std::ops::Deref<Target = Connection>>(
+/// `configuration` with its saved executable resolved by the one executable rule
+/// ([`configured_executable`]). Fails with [`WorkbenchError::Unavailable`] when a moved saved path
+/// cannot be searched again (the installed Codex app packages cannot be listed).
+pub(super) fn resolved(
+    mut configuration: AgentConfiguration,
+) -> Result<AgentConfiguration, WorkbenchError> {
+    configuration.executable_path =
+        configured_executable(Some(std::path::Path::new(&configuration.executable_path)))?
+            .to_string_lossy()
+            .into_owned();
+    Ok(configuration)
+}
+
+/// [`settings_at`] without resolving the saved executable: the provider section exactly as saved.
+pub(super) fn saved_settings_at<C: std::ops::Deref<Target = Connection>>(
     directory: &std::path::Path,
     connection: impl FnOnce() -> Result<C, WorkbenchError>,
 ) -> Result<ProviderSettings, WorkbenchError> {
