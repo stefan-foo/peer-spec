@@ -54,10 +54,9 @@ export function AgentStatus({
   }, [open]);
 
   const { inbox, replies } = waiting;
+  // The attention count is Home's one core count, so the toolbar and the sidebar never disagree.
   const model =
-    inbox !== null && replies !== null
-      ? agentStatusModel(replies.attention_count, inbox.counts.working)
-      : null;
+    inbox !== null && replies !== null ? agentStatusModel(waiting.count, inbox.counts.working) : null;
   const sections = inbox !== null && replies !== null ? agentStatusSections(inbox, replies) : null;
   const targets = replies === null ? [] : replyReadTargets(replies.items);
   const openRow = (item: DiscussionInboxRow) => {

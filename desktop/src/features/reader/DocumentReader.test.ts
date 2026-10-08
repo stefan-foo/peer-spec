@@ -29,6 +29,9 @@ vi.mock("./ContentSurface", () => ({
     return null;
   },
 }));
+vi.mock("../review/useReaderReview", () => ({
+  useReaderReview: () => ({ toolbar: null, suggestions: undefined, step: vi.fn(), busy: false }),
+}));
 vi.mock("./ReaderControls", () => ({
   useReaderControls: () => ({ mode: "read", zoom: 1, positions, find: { open: false }, closeFind: vi.fn() }),
 }));

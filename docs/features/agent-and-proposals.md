@@ -138,7 +138,7 @@ The model and effort are the chat's own choice; the core adds the Settings defau
 
 ## Agent runs in the desktop app
 
-The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#discussions-in-the-desktop-app)) shows Codex's work in the composer of every presentation (the Discussions pane, the inline card and the detached window); everything shown is the core's, delivered by `RunChanged` and `SteeringChanged` notices, never polled.
+The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#discussions-in-the-desktop-app)) shows Codex's work in the composer of every presentation (the Discussions view, the inline card and the detached window); everything shown is the core's, delivered by `RunChanged` and `SteeringChanged` notices, never polled.
 
 - **Run line.** While a turn is active: a spinner and **Preparing Codex**, **Codex is working**, **Waiting for your answer** or **Applying changes** (announced politely when it changes), the model and effort in the tooltip, and the run's weakest containment label (for example **Containment Partial**). The streamed answer so far is a selectable scroll box of at most 150 px (a keyboard-reachable region named "Codex provisional response", not announced word by word) until the run is **Completed**; a run's error is a notice, and a completed **Agent** (Request edit) turn that published nothing says "No changes were suggested". After the turn ends the line stays as one quiet caption (**Completed**, **Stopped**, **Failed**, **Interrupted** or **Queued**, the model and effort), so its details remain reachable.
 - **Run details.** **Run details** opens the model and effort (and what was requested, if different), the enforcement matrix the core recorded when the provider session opened (each tool class and property with its label and whether the probe checked it), the integrations and their labels, the weakest label, and what each label means: OS-enforced, Partial (the documented gap, for example commands on Windows can still reach services on 127.0.0.1), Provider-enforced (only Codex's own checks; the residual risk is documented under Agent file access above), Unverified and Not sandboxed. A run that never opened its session (a refused turn) has no record and says so. The labels and the weakest label are read from the core; the interface only names them.
@@ -146,7 +146,7 @@ The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#dis
 - **Stop and steering.** While the discussion's own turn runs, **Stop Codex** replaces Send (Send stays beside it while there is text); Enter keeps an Ask or Agent message as a follow-up for the next turn (see Follow-ups below), and **Steer now** or Ctrl+Enter (⌘Return) sends a steering message to a turn that is working; a steer that reaches the turn after it ended starts the next turn instead of failing. The composer then shows **Steering comment #n: ...**, **Steering: Queued, Sending, Delivered to Codex, Rejected** or **Delivery uncertain — check before another action**, and **Check steering delivery**, which reads the same request and never resends it. A refused Stop shows the core's reason.
 - **Continue conversation.** With an empty draft, an **Ask** or **Agent** composer offers **Continue conversation** (a play button): it asks Codex about the newest comment of a person without posting another message, under its own run identity. If the core did not acknowledge it, **Agent action pending** stays with **Retry agent action** (the same identity, so no second run starts) and, once the core is known not to have it, **Retire agent action**.
 - **Refusals.** A turn the core refuses is shown with its text and never retried around: Codex not set up, an untrusted project, or the property of the containment policy that failed its probe. On Windows a real turn passes containment only with Codex's elevated sandbox (see Agent file access).
-- **Agent status (SPEC-014 T3).** One trailing toolbar item replaces the bell and Activity button. It is a quiet glyph when idle, Working (with the core's Working count when more than one), or an accent **N need you** pill when attention waits. The popover lists **Needs you** (Question, Review, Failed, Paused), **Working** (Stop for active runs), and **Replies** (unread agent replies), using Home's row component and wording. Selecting a row opens the discussion where it lives, including a block discussion at its passage. Replies only refresh state; they never open anything or steal focus. Reduce Motion uses a static glyph.
+- **Agent status (SPEC-014 T3).** One trailing toolbar item replaces the bell and Activity button. It is a quiet glyph when idle, Working (with the core's Working count when more than one), or an accent **N need you** pill when attention waits. The popover lists **Needs you** (Question, Review, Failed, Paused), **Working** (Stop for active runs), and **Replies** (unread agent replies), using Home's row component and wording. Selecting a row opens the discussion where it lives: selected in its specification's Discussions view, or a block discussion at its passage card in Document. Replies only refresh state; they never open anything or steal focus. Reduce Motion uses a static glyph.
 
 Not in the desktop app yet: refining a suggestion, the Start new agent context entry and the newer-protection notice, and Settings' containment section. Validate with `npm test` in `desktop/` (`runPresentation.test.ts`, `questionSession.test.ts`, `agentStatusModel.test.ts`, `AgentStatus.test.ts`, `composerAdvice.test.ts`, `entityCache.test.ts`), `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings) and `cargo test -p peer-spec-core --lib wire`; none of it has been checked on screen.
 
@@ -177,13 +177,53 @@ Not offered in the desktop app (the core keeps them, and the native app still ha
 
 ## Reviewing suggestions in the desktop app
 
-A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions pane, the inline card and the detached window), oldest first; **More suggestions** loads the rest of a long history. Each suggestion shows "Suggestion" (or "Applied changes" once accepted, including a change the core applied automatically), its state (Pending, Accepted, Rejected, Conflict) and file count. Expanded, it shows the rationale, how many blocks were already accepted, a warning naming affected files that changed since it was made, each file's changed passages with **Accept** for one block, and **Refresh**, **Reject** and **Accept all** (in the desktop app it names the changes it accepts, such as "Accept all 12 changes in 3 files"); **Resolve** or **Reopen** changes only the discussion's status. A conflict or reconciliation outcome the core recorded (the run's diagnostic, a conflicted state, a revised suggestion) is shown as the core wrote it.
+A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions view, the inline card and the detached window), oldest first;
+**More suggestions** loads the rest of a long history. The thread keeps a compact publication
+record, such as “Suggested 4 changes in 2 files · Show in document”, and its Pending, Accepted,
+Rejected or Conflict state. **Show in document** opens the affected document and scrolls to the
+first core-placed change. **In discussion** beside a change opens and focuses its proposing record.
+Detached discussion windows retain exact-source review; they have no cross-window document
+navigation. A diagnostic or failed decision stays visible. Resolving a discussion remains separate
+from deciding its source changes.
 
-**Full review** (on the suggestion, and on a request's changes in Activity) opens the whole suggestion: its state, "Revised suggestion" for the successor of a reconciliation, the rationale, a file pop-up, Changes, Before, After and (for a conflict the core recorded with a current file) Current, zoom, and Reject, Refresh and Accept all.
+In **Read**, outstanding suggestions from the specification's Review-attention discussions appear
+at the blocks the core placed them on. Placement must name the exact shown document revision;
+outdated or unplaceable passages offer **Review exact source** instead. Compact buttons accept
+one block when the core offers that decision, otherwise the whole suggestion. **Reject** beside
+a block rejects its whole suggestion across all files; already accepted blocks stay. The core has
+no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor
+to retain the reading position. Source mode has no slots.
 
-Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every decision carries the exact evidence shown, and the core checks it again. After a decision the suggestion is read again; when a decision failed, the suggestion is read again to see whether it took effect anyway, otherwise "Decision not confirmed" with the core's reason. When the core refuses an acceptance because the volume cannot be written safely (for example a drive without persistent file identity), accepting is shown as unavailable with the core's reason and nothing is written; Reject stays available and Refresh asks again. Not in the desktop app yet: suggestions placed in the document (the reader's inline actions), the Preview view of Full review, and a write availability the core reports before an acceptance is tried (it needs the read-only volume mode of SPEC-008 T1.8).
+The pinned review bar names core preview changes by file, for example “4 changes in requirements.md
+· 2 changes in design.md”. **Previous** and **Next** move through core span order within document
+inventory order, opening another document when needed. `[` and `]` do the same when focus is in
+host reader controls and outside a text field; today's sandboxed document frame cannot forward
+those shortcuts. **Accept all N** names all outstanding changes and files in this specification;
+**Reject all** names its outstanding suggestions. These are sequential existing core decisions,
+not one transaction: a refusal stops the remaining decisions and stays visible. **Show in Read**
+switches out of Source. Controls use 22 px host sizing, semantic buttons and polite decision
+announcements, with no review animation.
 
-Validate with `npm test` in `desktop/` (`reviewModel.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen.
+**Review exact source** opens today's Full review: the suggestion's state, “Revised suggestion”
+for a reconciliation successor, rationale, file pop-up, Changes, Before, After and (when retained)
+Current, zoom, block acceptance, Reject, Refresh and Accept all. Activity's Full review remains
+available as well.
+
+Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every
+decision carries the exact evidence shown, and the core checks it again. After a decision the
+suggestion is read again. A failed decision is reconciled by reading it again, but never advances
+review navigation or continues bulk decisions. When the core refuses an acceptance because the
+volume cannot be written safely, accepting is unavailable with its reason; Reject stays available
+and exact-source Refresh asks again. Not in the desktop app yet: the Preview view of Full review,
+cross-window Show in document, frame-focused bracket shortcuts, and write availability before
+an acceptance is tried (SPEC-008 T1.8).
+
+Focused validation, from `desktop/`: `npm run typecheck`, `npm run lint`, and
+`npx vitest run src/features/review src/features/reader src/features/discussions`. No app or e2e
+harness was run for this increment; light/dark appearance, narrow windows, focus, accessibility
+and reading-position behavior still need a mounted check. The `review` e2e scenario uses the
+repository's scripted fake Codex executable, with no real provider; see
+[the harness prerequisites](../../scripts/e2e/README.md).
 
 ## Quitting the desktop app
 
@@ -220,6 +260,6 @@ Validate with `npm test` in `desktop/` (`recoveryModel.test.ts`) and `cargo test
 
 The popover reads `Workbench::bell` from the same durable state as the inbox. Attention is **NeedsInput + ReadyForReview**, also Home's count; unread human comments do not count as agent replies. Pending review and unread agent replies survive reopening the same data directory. Attention disappears when its cause is resolved; **Mark replies read** acknowledges the displayed versions atomically, so a newer reply remains unread. Resolved discussions never appear. Nothing is dismissed just by opening the status popover.
 
-The selected specification's mode and Pause / Resume also remain in Settings → Agent edits. Queue/history details are available through **Edit history…**. No new dependency or schema upgrade is needed. Swift retains its previous controls until the native follow-up in [mac-session §28](../../.specs/SPEC-008-tauri-desktop/mac-session.md#28-2026-10-08-durable-bell-and-one-agent-status-spec-014-t3-direction-c).
+The selected specification's mode and Pause / Resume also remain in Settings → Agent edits. Queue/history details are available through **Edit history…**. No new dependency or schema upgrade is needed. Swift retains its previous controls until the native follow-up in [mac-session §30](../../.specs/SPEC-008-tauri-desktop/mac-session.md#30-2026-10-08-durable-bell-and-one-agent-status-spec-014-t3-direction-c).
 
 Focused Windows checks: the session's `core-test-a.ps1 -p peer-spec-core --lib conversations::`, `core-test-a.ps1 -p peer-spec-core --lib change_feed`, `core-test-a.ps1 -p peer-spec-core --lib wire`; `desktop-cargo-a.ps1 test -p peer-spec-desktop --lib` and `desktop-cargo-a.ps1 check -p peer-spec-ffi`; in desktop, `npm run typecheck`, `npm run lint`, `npx vitest run src/features/agent src/features/editing src/features/home src/app`. On screen: `node scripts/e2e/run.mjs toolbar` shows the idle item and empty popover; rows and restart persistence not seen.

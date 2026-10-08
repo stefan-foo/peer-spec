@@ -10,8 +10,8 @@ interface Request {
 
 /**
  * Opens an inline discussion of a specification that is not shown yet (Home's waiting strip) the
- * way the specification's own list would: at its passage in the reader once the caller shows that
- * specification and its anchors are read, or in the pane when the core cannot locate the passage,
+ * where it lives: at its passage card in Document once the caller shows that
+ * specification and its anchors are read, or in the Discussions view when the core cannot locate the passage,
  * where it can be reattached. The returned function only records the request; the caller shows the
  * specification. Showing another specification meanwhile abandons the request.
  */

@@ -8,9 +8,9 @@ import { useDiscussionReview } from "./useDiscussionReview";
 /**
  * The suggestions of one discussion, between its transcript and its composer, in creation order
  * (`ConversationTranscript`'s proposal rows). The transcript is one content surface, so the cards
- * follow it instead of sitting between its messages (DESIGN.md 43); each still starts collapsed
- * when the core says the discussion has moved on. "More suggestions" loads the history between
- * the first page and the newest suggestion; Full review opens one suggestion as a whole. Shows
+ * follow it instead of sitting between its messages (DESIGN.md 43). Each is a one-line record
+ * with Show in document and Review exact source. "More suggestions" loads the history between
+ * the first page and the newest suggestion; exact-source review opens one suggestion as a whole. Shows
  * nothing while the discussion has none.
  */
 export function ProposalSuggestions({

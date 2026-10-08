@@ -117,12 +117,6 @@
  * Narrow windows: the least used tools leave first, instead of an overflow menu hiding arbitrary
  * items; the file strip collapses its own tabs (FileStrip.tsx) and the title truncates last.
  */
-@container content (width < 640px) {
-  .toolbar-group-panels {
-    display: none;
-  }
-}
-
 @container content (width < 540px) {
   .toolbar-group-presentation {
     display: none;

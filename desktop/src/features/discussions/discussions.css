@@ -1,5 +1,9 @@
-/* The Discussions pane (T3.1): the list on the left, the open discussion on the right. */
-.discussions {
+/*
+ * The Discussions view (DESIGN.md, improvement 67): over the whole content column, the list of
+ * every discussion of the specification on the left and one thread on the right; one column below
+ * 760 px of content.
+ */
+.discussions-view {
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
@@ -7,8 +11,58 @@
   background: var(--color-content);
 }
 
-.discussions-unselected {
+.discussions-view-list,
+.discussions-view-thread {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.discussions-view-back {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.discussions-view-empty {
   margin: auto;
+  padding: var(--space-5);
+  text-align: center;
+}
+
+/* The specification-wide start field (SPEC-014 D8): a field-like button that opens a new composer. */
+.discussion-start-field {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--size-control-height);
+  margin: 0;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  text-align: start;
+  cursor: text;
+  background: var(--color-content);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.discussion-start-field:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.discussion-start-field:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.discussion-start-field > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The list column (conversations-review.md section 2: padding 12 left, 10 between rows of controls). */
@@ -32,16 +86,12 @@
   padding: 0 var(--space-3-5) 0 var(--space-4);
 }
 
-.discussion-list-title {
-  margin: 0;
-  font-size: var(--font-size-body);
-  font-weight: var(--font-weight-semibold);
-}
-
 .discussion-list-actions {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
 }
 
 .discussion-filter {
@@ -50,10 +100,6 @@
   align-items: center;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
-}
-
-.discussion-filter .ps-popup {
-  flex: 1 1 auto;
 }
 
 .discussion-list-notice {
@@ -227,6 +273,26 @@
 .discussion-thread-empty {
   align-items: center;
   justify-content: center;
+}
+
+/*
+ * The thread's text is at most 720 px wide (discussions-layout-2026-10-08.md), centred in its
+ * column. Every part of the thread takes the same side gutter, so the header, passage, transcript
+ * (capped in the renderer frame, hosts/tauri.html) and composer share one edge while their
+ * separators still run the column's full width. The percentage resolves against the thread column.
+ * The card is already narrower than that.
+ */
+.discussion-thread:not([data-presentation="inline"]) {
+  --thread-gutter: max(var(--space-5), calc((100% - 720px) / 2));
+}
+
+.discussion-thread:not([data-presentation="inline"]) .discussion-thread-header,
+.discussion-thread:not([data-presentation="inline"]) .discussion-thread-notices,
+.discussion-thread:not([data-presentation="inline"]) .discussion-passage,
+.discussion-thread:not([data-presentation="inline"]) .discussion-source,
+.discussion-thread:not([data-presentation="inline"]) .proposal-suggestions,
+.discussion-thread:not([data-presentation="inline"]) .composer {
+  padding-inline: var(--thread-gutter);
 }
 
 .discussion-thread-header {
@@ -627,28 +693,45 @@
   --modal-width: 420px;
 }
 
-/* The thread column while the selected inline discussion is shown as its card at the passage. */
-.discussion-at-passage {
+/*
+ * The passage a block discussion is about, at the top of its thread in the Discussions view: three
+ * lines of the quoted source, then a fade, its location and Show in document.
+ */
+.discussion-passage {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 0 auto;
   flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+}
+
+.discussion-passage-quote {
+  --passage-lines: 3;
+
+  max-height: calc(var(--passage-lines) * 1.45em);
+  margin: 0;
+  padding: 0 0 0 var(--space-3);
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--color-accent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 1.45em), transparent);
+}
+
+.discussion-passage-footer {
+  display: flex;
   gap: var(--space-3);
   align-items: center;
-  justify-content: center;
-  padding: var(--space-4);
+  min-width: 0;
+}
+
+.discussion-passage-location {
+  overflow: hidden;
+  font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
-  text-align: center;
-}
-
-.discussion-at-passage-text {
-  margin: 0;
-  overflow-wrap: anywhere;
-  font-size: var(--font-size-callout);
-}
-
-.discussion-at-passage-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-3);
-  justify-content: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

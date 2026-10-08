@@ -6,7 +6,8 @@ import type { CatalogSelection } from "../features/projects/treeModel";
 import { AgentStatus } from "../features/agent/AgentStatus";
 import type { DiscussionInboxRow } from "../generated/bindings";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
-import { discussionsToggleId } from "../features/discussions/DiscussionsPanel";
+import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
+import { useDiscussionList } from "../features/discussions/useDiscussionList";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
 import { FileStrip } from "./FileStrip";
@@ -18,7 +19,6 @@ import type { WindowChrome } from "./windowChrome";
 import "./WindowToolbar.css";
 
 const sidebarShortcut = commandShortcutLabel("toggle_sidebar");
-const discussionsShortcut = commandShortcutLabel("toggle_discussions");
 
 /** Marks a title-bar area that drags the window, where the interface draws the title bar. */
 export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "deep" } {
@@ -80,9 +80,12 @@ const readerModes = [
  * name, then the selected specification's title as one plain label and its file strip. Document
  * tools appear only while a document is shown: the presentation (Read or Source) and the View menu
  * (zoom, Open in editor, Reveal). On Home, with no specification, the bar holds only the app name
- * and the panels group, and on Windows the caption buttons; a tool of a feature that is not built
- * is not drawn. Discussions shows or hides the discussions view; one trailing agent status
- * opens the durable inbox, with editing mode and history in its specification footer.
+ * and the agent status, and on Windows the caption buttons; a tool of a feature that is not built
+ * is not drawn. The strip's trailing Discussions tab (improvement 67) switches the specification
+ * between Document and Discussions, like Ctrl+Shift+D, and counts the discussions that need the
+ * person; Read or Source and the View menu belong to Document and are not drawn in Discussions.
+ * One trailing agent status (improvement 69) opens the durable inbox, with editing mode and
+ * history in its specification footer.
  */
 export function WindowToolbar({
   chrome,
@@ -94,11 +97,10 @@ export function WindowToolbar({
 }: WindowToolbarProps) {
   const reader = useReaderControls();
   const discussions = useDiscussions();
-  const { panelOpen, setPanelOpen, specificationId } = discussions;
-  const toggleDiscussions = useCallback(() => {
-    if (specificationId !== null) setPanelOpen(!panelOpen);
-  }, [specificationId, panelOpen, setPanelOpen]);
-  useAppCommand("toggle_discussions", toggleDiscussions);
+  const { specificationId, view, showView, toggleView } = discussions;
+  useAppCommand("toggle_discussions", toggleView);
+  const needsYou = useDiscussionList(specificationId, "NeedsAttention");
+  const needsYouCount = needsYouCountLabel(needsYou.items.length, needsYou.hasMore);
 
   const specification = selected?.kind === "specification" ? selected.specification : null;
   const title =
@@ -109,12 +111,18 @@ export function WindowToolbar({
         : { text: specification.title, detail: specification.path };
   const documents = useSpecificationDocuments(specification?.id ?? null);
   const shownPath = selected?.kind === "specification" ? (selected.document?.relative_path ?? null) : null;
+  // A file is read in Document, so choosing one from Discussions switches back.
   const openFile = useCallback(
     (path: string) => {
-      if (specification !== null) onSelect({ kind: "document", specificationId: specification.id, path });
+      if (specification === null) return;
+      showView("document");
+      onSelect({ kind: "document", specificationId: specification.id, path });
     },
-    [specification, onSelect],
+    [specification, onSelect, showView],
   );
+  const showDiscussions = useCallback(() => {
+    showView("discussions");
+  }, [showView]);
 
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
@@ -135,7 +143,16 @@ export function WindowToolbar({
         )}
         <div className="toolbar-middle">
           {documents.kind === "loaded" && specification !== null && (
-            <FileStrip documents={documents.entries} shownPath={shownPath} onOpen={openFile} />
+            <FileStrip
+              documents={documents.entries}
+              shownPath={shownPath}
+              onOpen={openFile}
+              discussions={{
+                selected: view === "discussions",
+                count: needsYouCount,
+                onShow: showDiscussions,
+              }}
+            />
           )}
           {documents.kind === "failed" && specification !== null && (
             <span className="toolbar-note" title={documents.message}>
@@ -143,19 +160,7 @@ export function WindowToolbar({
             </span>
           )}
         </div>
-        <div className="toolbar-group toolbar-group-panels" role="group" aria-label="Panels">
-          <IconButton
-            variant="toolbar"
-            id={discussionsToggleId}
-            label="Discussions"
-            shortcut={discussionsShortcut}
-            icon={<Icon name="discussions" />}
-            aria-pressed={panelOpen}
-            disabled={specificationId === null}
-            onClick={toggleDiscussions}
-          />
-        </div>
-        {reader.document !== null && (
+        {reader.document !== null && view === "document" && (
           <>
             <div className="toolbar-group toolbar-group-presentation">
               <SegmentedControl

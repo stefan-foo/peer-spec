@@ -1,6 +1,5 @@
 import type { IconName } from "../../components";
-import type { DiscussionSummary } from "../../generated/bindings";
-import type { WaitingDiscussion } from "../../ipc/discussions";
+import type { DiscussionGroup, DiscussionInboxRow, DiscussionSummary } from "../../generated/bindings";
 import {
   type AttentionBadge,
   activityTime,
@@ -11,8 +10,8 @@ import {
 
 /**
  * Presentation of Home (SPEC-014 D6, option C, without the start composer): the short "Waiting
- * for you" strip and the sidebar's count. Which discussions wait, and in what order, is the
- * core's inbox and durable bell; this file only words and cuts them for the page.
+ * for you" strip and the sidebar's count. Which discussions wait, their groups, the count and the
+ * order are the core's (`discussion_inbox`); this file only words and cuts them for the page.
  */
 
 /** The sidebar badge's text: the count, or "99+" beyond what a badge has room for. */
@@ -23,12 +22,19 @@ export function countLabel(count: number): string {
 /** Rows the strip shows before "Show all". */
 export const waitingCollapsedCount = 5;
 
-/** Rows the expanded strip asks the core for; a larger list belongs to the Discussions pane. */
-export const waitingExpandedLimit = 200;
+/** The inbox groups the strip lists: what waits for the person, then unread discussions. */
+const stripGroups: ReadonlySet<DiscussionGroup> = new Set(["NeedsInput", "ReadyForReview", "Unread"]);
+
+/** The rows of an inbox page that the strip lists, in the core's order (group, then activity). */
+export function stripRows(items: ReadonlyArray<DiscussionInboxRow>): DiscussionInboxRow[] {
+  return items.filter(({ discussion }) => discussion.group !== null && stripGroups.has(discussion.group));
+}
 
 /** What the strip draws: the rows and which of its two controls are offered. */
 export interface WaitingStrip {
-  rows: WaitingDiscussion[];
+  rows: DiscussionInboxRow[];
+  /** Every row that was read, which "Show all" names. */
+  total: number;
   /** "Show all N": more discussions wait than the collapsed strip shows. */
   showAll: boolean;
   /** "Show fewer": the strip is expanded beyond its collapsed size. */
@@ -36,20 +42,20 @@ export interface WaitingStrip {
 }
 
 /**
- * The strip for the core's waiting discussions in its order (attention first): at most
- * {@link waitingCollapsedCount} rows while collapsed, all that were read when expanded. With
- * nothing waiting there is no strip at all (`null`), so Home stays calm.
+ * The strip for the rows {@link stripRows} kept: at most {@link waitingCollapsedCount} rows while
+ * collapsed, all that were read when expanded. With nothing to list there is no strip at all
+ * (`null`), so Home stays calm.
  */
 export function waitingStrip(
-  items: ReadonlyArray<WaitingDiscussion>,
-  count: number,
+  items: ReadonlyArray<DiscussionInboxRow>,
   expanded: boolean,
 ): WaitingStrip | null {
-  if (count === 0 || items.length === 0) return null;
+  if (items.length === 0) return null;
   const rows = expanded ? [...items] : items.slice(0, waitingCollapsedCount);
   return {
     rows,
-    showAll: !expanded && count > rows.length,
+    total: items.length,
+    showAll: !expanded && items.length > rows.length,
     showFewer: expanded && rows.length > waitingCollapsedCount,
   };
 }
@@ -64,7 +70,8 @@ export interface WaitingRow {
   /** What the discussion needs, when the core says so; unread alone shows only the dot. */
   badge: AttentionBadge | null;
   unread: boolean;
-  specificationTitle: string;
+  /** The specification's title, else its project's; `null` when the core names neither. */
+  specificationTitle: string | null;
   /** Relative time of the last activity; `null` when the core reported none. */
   time: { text: string; full: string } | null;
   /** The row's spoken name. */
@@ -72,7 +79,7 @@ export interface WaitingRow {
 }
 
 /** Words one waiting discussion for its row. */
-export function waitingRow(item: WaitingDiscussion, now: Date): WaitingRow {
+export function waitingRow(item: DiscussionInboxRow, now: Date): WaitingRow {
   const { discussion } = item;
   const title = displayTitle(discussion.title);
   const badge = discussion.attention === null ? null : attentionBadge(discussion.attention);
@@ -88,8 +95,10 @@ export function waitingRow(item: WaitingDiscussion, now: Date): WaitingRow {
     title,
     badge,
     unread: discussion.is_unread,
-    specificationTitle: item.specification_title ?? item.project_title ?? "",
+    specificationTitle: item.specification_title ?? item.project_title,
     time,
-    spoken: [title, item.specification_title, status, time?.full].filter((part) => part !== null).join(", "),
+    spoken: [title, item.specification_title, status, time?.full ?? null]
+      .filter((part) => part !== null)
+      .join(", "),
   };
 }

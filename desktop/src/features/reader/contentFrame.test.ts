@@ -55,4 +55,14 @@ describe("ContentFrameChannel", () => {
     expect(reader.diagnostics.map((diagnostic) => diagnostic.kind)).toEqual(["rejected", "rejected"]);
     reader.channel.dispose();
   });
+
+  it("ignores an envelope whose sender is gone", async () => {
+    const reader = channel({} as Window);
+
+    await reader.channel.receive(message(null, envelope));
+
+    expect(reader.diagnostics).toEqual([]);
+    expect(reader.check).not.toHaveBeenCalled();
+    reader.channel.dispose();
+  });
 });
