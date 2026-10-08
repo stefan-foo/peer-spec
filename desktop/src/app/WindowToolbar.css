@@ -57,9 +57,19 @@
   white-space: nowrap;
 }
 
+/* The room that pushes the right-hand tools to the end of the bar. */
 .toolbar-flexible-space {
   flex: 1 1 0;
   min-width: var(--space-3);
+}
+
+/* That room between the title and the tools, holding the file strip (nothing on Home). */
+.toolbar-middle {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  min-width: var(--space-3);
+  height: 100%;
 }
 
 .toolbar-group {
@@ -69,55 +79,8 @@
   align-items: center;
 }
 
-.toolbar-split-button {
-  display: inline-flex;
-  align-items: center;
-}
-
-.toolbar-split-button > .ps-menu-button > .ps-button[data-variant="toolbar"] {
-  min-width: 14px;
-  margin-left: -2px;
-}
-
-.toolbar-zoom-value {
-  min-width: 38px;
-  height: var(--size-toolbar-item);
-  margin: 0;
-  padding: 0 var(--space-1);
-  font: inherit;
-  font-size: var(--font-size-callout);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-secondary);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-medium);
-  cursor: default;
-}
-
-.toolbar-zoom-value:hover:not(:disabled) {
-  color: var(--color-text);
-  background: var(--color-borderless-hover);
-}
-
-.toolbar-zoom-value:disabled {
-  color: var(--color-text-disabled);
-}
-
-.toolbar-zoom-value:focus-visible {
-  outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: 1px;
-}
-
-/* Breadcrumb: subheadline secondary text, tertiary icons and chevrons, the current entry primary. */
-.breadcrumb {
-  display: flex;
-  flex: 0 1 auto;
-  gap: var(--space-2-5);
-  align-items: center;
-  min-width: 0;
-}
-
-.breadcrumb-divider {
+/* A 14 px hairline between the app name and the title, as in the native title. */
+.toolbar-divider {
   flex: 0 0 auto;
   width: 1px;
   height: 14px;
@@ -125,92 +88,36 @@
   background: var(--color-separator);
 }
 
-.breadcrumb-list {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.breadcrumb-item {
-  display: flex;
+/*
+ * The specification's title: one plain label that never shares its space with a path. It keeps its
+ * words whole up to 15rem and only then ends in an ellipsis; the file strip takes what is left.
+ */
+.toolbar-title {
   flex: 0 1 auto;
-  align-items: center;
   min-width: 0;
-}
-
-/* The current entry shrinks last, as in the native title. */
-.breadcrumb-item[data-current="true"] {
-  flex-shrink: 0.25;
-}
-
-.breadcrumb-separator {
-  display: inline-flex;
-  flex: 0 0 auto;
-  margin: 0 var(--space-1);
-  color: var(--color-text-tertiary);
-}
-
-.breadcrumb-segment {
-  display: inline-flex;
-  gap: var(--space-2);
-  align-items: center;
-  min-width: 0;
-  max-width: 100%;
-  height: 22px;
-  margin: 0;
-  padding: 0 var(--space-2);
-  font: inherit;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
-  background: transparent;
-  border: 0;
-  border-radius: var(--radius-small);
-  cursor: default;
-}
-
-.breadcrumb-segment .ps-icon {
-  flex: 0 0 auto;
-  color: var(--color-text-tertiary);
-}
-
-.breadcrumb-item[data-current="true"] .breadcrumb-segment {
-  font-weight: var(--font-weight-medium);
-  color: var(--color-text);
-}
-
-.breadcrumb-segment:hover {
-  background: var(--color-borderless-hover);
-}
-
-.breadcrumb-segment:focus-visible {
-  outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: -1px;
-}
-
-.breadcrumb-label {
-  min-width: 0;
+  max-width: 15rem;
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The files could not be listed; the sidebar says why. */
+.toolbar-note {
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
   white-space: nowrap;
 }
 
 /*
  * Narrow windows: the least used tools leave first, instead of an overflow menu hiding arbitrary
- * items; the location keeps the remaining room and truncates.
+ * items; the file strip collapses its own tabs (FileStrip.tsx) and the title truncates last.
  */
-@container content (width < 760px) {
-  .toolbar-group-zoom {
-    display: none;
-  }
-}
-
 @container content (width < 640px) {
-  .toolbar-group-open,
   .toolbar-group-panels {
     display: none;
   }

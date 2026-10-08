@@ -389,3 +389,38 @@ The behavior to match:
   secondary actions (open in a new window, reveal).
 - **Verify:** `desktop/` `npx vitest run src/features/palette src/app/appCommands.test.ts`; on Swift,
   a native check that Cmd+K opens the palette, filters, runs and restores focus.
+
+## 25. 2026-10-08: Title bar file strip and View menu (experience direction D, increment 1)
+
+Written on Windows; typechecked, linted and unit-tested under happy-dom, not seen on screen (the
+`toolbar`, `home` and `reader` e2e scenarios were updated, not run). Deliberate deviation: DESIGN.md
+improvement 65. Core and FFI are unchanged. The Swift app needs an equivalent of the following.
+
+- **Title bar:** replace the breadcrumb (`repository > specification > document`) by the selected
+  specification's title as one plain label (its folder as the tooltip) and a **file strip** of the
+  specification's documents. Source: the document list the sidebar already reads
+  (`Workbench.listDocuments`, core inventory order, today alphabetical by relative path). Each
+  Markdown file is a tab labelled by its file stem in sentence case without the extension
+  (`requirements.md` is "Requirements", `open-questions.md` is "Open questions"; a stem of four or
+  more capitals is lowered, `README` is "Readme", shorter acronyms stay); the relative path is the
+  tooltip. Markdown files in a subfolder are one menu tab named after the folder (`adrs` is spelled
+  "ADRs", other folders in sentence case), its menu listing the files by their path below the
+  folder. Files that are not Markdown are in a trailing "More" menu by file name. A tab that would
+  not fit collapses into More from the end (measure; never truncate a label). The shown file is
+  selected (a segmented/tab control, with the tab-list accessibility traits).
+- **Keyboard:** Control+Tab and Control+Shift+Tab (the Control key, not Command, which is the system
+  app switcher) select the next and previous file in the strip's order, wrapping. Add them to the
+  View menu as "Next file" and "Previous file".
+- **View menu:** one `ellipsis` toolbar button, tooltip "View", replacing the zoom group and the
+  Open split button: the current zoom value, Zoom out, Zoom in and Actual size (the menu stays open
+  while stepping; shortcuts shown), then Open in editor and Reveal in Finder. Drawn only while a
+  document is shown, with Read | Source. Remove any disabled placeholder tool (the Outline button
+  stays out until it works).
+- **Home:** with no specification selected the toolbar shows only the app name and the panel tools
+  (and, on Windows, the caption buttons); no document tools.
+- **Not changed:** the sidebar still lists the files (they leave with the discussions-in-navigator
+  increment); Read | Source stays where it is.
+- **Verify:** `desktop/` `npx vitest run src/app/fileStripModel.test.ts src/app/FileStrip.test.ts
+  src/app/ViewMenu.test.ts src/app/appCommands.test.ts`; on Swift, a native check at the default
+  window size that the full title and every tab label show without truncation, a narrow window
+  collapses the last tabs into More, and Control+Tab moves between files.

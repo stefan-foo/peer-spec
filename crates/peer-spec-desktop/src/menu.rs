@@ -8,8 +8,8 @@
 //!
 //! The actions are the ones the interface has today: add a project or a specification, rename,
 //! close and refresh the selected project, search, show or hide the sidebar, and the reader's
-//! presentation, find and zoom. Later features add their items here, with their accelerators, in
-//! the same place.
+//! presentation, find, zoom and the move to the next or previous file of the specification. Later
+//! features add their items here, with their accelerators, in the same place.
 
 use tauri::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::{AppHandle, Emitter, Manager as _, Runtime};
@@ -33,6 +33,8 @@ const FIND_NEXT: &str = "find_next";
 const FIND_PREVIOUS: &str = "find_previous";
 const READ_MODE: &str = "read_mode";
 const SOURCE_MODE: &str = "source_mode";
+const NEXT_FILE: &str = "next_file";
+const PREVIOUS_FILE: &str = "previous_file";
 const ZOOM_IN: &str = "zoom_in";
 const ZOOM_OUT: &str = "zoom_out";
 const ZOOM_ACTUAL: &str = "zoom_actual";
@@ -114,6 +116,15 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     )?;
     let read_mode = MenuItem::with_id(app, READ_MODE, "Read", true, Some("CmdOrCtrl+1"))?;
     let source_mode = MenuItem::with_id(app, SOURCE_MODE, "Source", true, Some("CmdOrCtrl+2"))?;
+    // The Control key on every OS: Cmd+Tab is the macOS app switcher.
+    let next_file = MenuItem::with_id(app, NEXT_FILE, "Next file", true, Some("Ctrl+Tab"))?;
+    let previous_file = MenuItem::with_id(
+        app,
+        PREVIOUS_FILE,
+        "Previous file",
+        true,
+        Some("Ctrl+Shift+Tab"),
+    )?;
     let zoom_in = MenuItem::with_id(app, ZOOM_IN, "Zoom in", true, Some("CmdOrCtrl+="))?;
     let zoom_out = MenuItem::with_id(app, ZOOM_OUT, "Zoom out", true, Some("CmdOrCtrl+-"))?;
     let settings = MenuItem::with_id(app, OPEN_SETTINGS, "Settings…", true, Some("CmdOrCtrl+,"))?;
@@ -189,6 +200,9 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &PredefinedMenuItem::separator(app)?,
             &read_mode,
             &source_mode,
+            &PredefinedMenuItem::separator(app)?,
+            &next_file,
+            &previous_file,
             &PredefinedMenuItem::separator(app)?,
             &zoom_in,
             &zoom_out,

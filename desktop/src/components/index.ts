@@ -15,8 +15,10 @@ export { formatBytes } from "./formatBytes";
 export { nextIndexForKey, type NavigationAxes, type NavigationOptions } from "./indexNavigation";
 export {
   MenuButton,
+  MenuPopup,
   type MenuAction,
   type MenuButtonProps,
+  type MenuPopupProps,
   type MenuItemAction,
   type MenuSubmenu,
 } from "./MenuButton";

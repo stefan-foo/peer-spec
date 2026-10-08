@@ -6,11 +6,11 @@ Projects, specification discovery, catalog search, sorting, renaming and the spe
 
 The selected specification's document inventory refreshes on catalog changes, changes to its
 open documents, missed change notices, and manual Refresh. The previous list stays visible while
-the new inventory loads. The title-bar breadcrumb includes the shown document; its project and
-specification segments navigate back to those entries. **Add specification…** is available from
+the new inventory loads. The title bar's file strip lists the same inventory (see
+[Reader](reader.md)). **Add specification…** is available from
 the Projects menu and Ctrl+N (Cmd+N on macOS), as well as the native File menu on macOS and Linux.
 Focused checks from `desktop/`: `npx vitest run src/app/entityCache.test.ts
-src/app/Breadcrumb.test.ts src/app/appCommands.test.ts`.
+src/app/fileStripModel.test.ts src/app/appCommands.test.ts`.
 
 ## Command palette (desktop)
 
