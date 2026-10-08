@@ -492,7 +492,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 head.actor AS preview_author,{attention} AS attention,{group} AS inbox_group,
                 COALESCE(m.ordinal,-1) AS activity,s.title AS specification_title,
                 s.project_id,p.label AS project_title,
-                CASE WHEN c.message_version>c.read_message_version AND head.actor!='local-human'
+                CASE WHEN c.message_version>c.read_message_version AND head.actor!='{local_human}'
                      THEN 1 ELSE 0 END AS has_unread_agent_reply
          FROM conversations c JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=s.project_id
@@ -500,7 +500,7 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
          LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
          LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
          WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
-        attention = *ATTENTION, group = *GROUP,
+        attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
     )
 });
 
