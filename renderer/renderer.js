@@ -1693,13 +1693,19 @@
     return true;
   };
 
-  window.peerSpecRefreshAppearance = function () {
+  // Themed diagrams follow the effective appearance: the system's, or the host's explicit
+  // `data-appearance` on the root element, so a host only sets the attribute.
+  function refreshAppearance() {
     const current = isDarkAppearance();
     if (displayedAppearance === current) return;
     displayedAppearance = current;
     if (renderedMarkup !== null) {
       void refreshDiagramAppearance();
     }
-  };
-  appearance.addEventListener("change", window.peerSpecRefreshAppearance);
+  }
+  appearance.addEventListener("change", refreshAppearance);
+  new MutationObserver(refreshAppearance).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-appearance"]
+  });
 }());
