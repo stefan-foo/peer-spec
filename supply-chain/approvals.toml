@@ -27,8 +27,8 @@ class = "shipped"
 license = "MIT OR Apache-2.0"
 source = "crates.io; already locked through windows-link; Windows-only target dependency of peer-spec-core"
 maintenance = "Microsoft (microsoft/windows-rs); the standard raw Win32/NT bindings for Rust; released 2025"
-purpose = "Windows platform module of the core (SPEC-008 T1.8, T1.9, T1.17; ADR-006): handle-relative opens, identities, DACLs, Job objects"
-approval = "D27 standing approval, 2026-10-05"
+purpose = "Windows platform module of the core (SPEC-008 T1.8, T1.9, T1.17; ADR-006): handle-relative opens, identities, DACLs, Job objects; feature Win32_Security_Credentials for the LAN device key in Credential Manager (CredWriteW, CredReadW, CredDeleteW, CredFree; SPEC-009 D7, 2026-10-08)"
+approval = "D27 standing approval, 2026-10-05; Win32_Security_Credentials approved by the user under SPEC-009 D7, 2026-10-08"
 
 [[dependency]]
 name = "notify"
@@ -492,3 +492,54 @@ source = "https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_
 maintenance = "tauri-apps; the plug-in the Tauri NSIS template uses to find and close the running application, replace strings and start the application as the user. It is embedded in every installer ($PLUGINSDIR), so its licence notice belongs with the installer's third-party notices (open item for the T5.2 and T5.3 legal review)"
 purpose = "Process and string helpers of the Tauri NSIS installer template (T5.2)"
 approval = "user, 2026-10-06 (downloaded with NSIS by the Tauri bundler)"
+
+# SPEC-009 P0 (2026-10-08): LAN identity and TLS. The user approved the dependency shortlist
+# (.specs/SPEC-009-lan-collaboration/dependency-shortlist.md) under SPEC-009 D7. Release dates
+# checked on crates.io: rustls 0.23.45 2026-09-14, rcgen 0.14.10 2026-08-28, ring 0.17.14
+# 2025-03-11, all at least two weeks old. Cargo also locks optional dependencies that are not
+# built in this feature set (x509-parser, asn1-rs, der-parser, oid-registry, num-bigint and their
+# helpers through rcgen and yasna), like similar's bstr.
+
+[[dependency]]
+name = "rustls"
+ecosystem = "cargo"
+version = "0.23.45"
+class = "shipped"
+license = "Apache-2.0 OR ISC OR MIT"
+source = "crates.io; direct dependency of peer-spec-core with default features off and features ring, std (no tls12, no aws-lc-rs, no logging). Already locked as a build-only dependency of ureq <- download-cef; now shipped. Brings ring, rustls-webpki 0.103.15 (ISC), rustls-pki-types 1.15.1 (MIT OR Apache-2.0), subtle 2.6.1 (BSD-3-Clause), zeroize, once_cell, all already locked"
+maintenance = "rustls project (ctz, djc, cpu; ISRG/Prossimo funded); the most used pure-Rust TLS library; 0.23.45 includes the fix for RUSTSEC-2026-0285"
+purpose = "Core-owned TLS 1.3 with pinned device keys for LAN collaboration (SPEC-009 D6, protocol section 2.2): blocking connections, custom pin verifiers on rustls' signature verification, the pairing exporter"
+approval = "user, SPEC-009 D7, 2026-10-08"
+
+[[dependency]]
+name = "ring"
+ecosystem = "cargo"
+version = "0.17.14"
+class = "shipped"
+license = "Apache-2.0 AND ISC"
+source = "crates.io; direct dependency of peer-spec-core with its default features (alloc, dev_urandom_fallback), which rustls and rcgen enable anyway; already locked as a build-only dependency of rustls; now shipped. Builds with the MSVC compiler only (pregenerated assembly, no NASM or Perl)"
+maintenance = "briansmith, with the rustls team providing security-only maintenance since February 2025; no open RustSec advisory for 0.17.14"
+purpose = "rustls crypto provider; SHA-256 key pins, HMAC-SHA-256 for the pairing code and invitation tags, and the system random generator (SPEC-009 protocol sections 2.1, 2.5, 2.6)"
+approval = "user, SPEC-009 D7, 2026-10-08"
+
+[[dependency]]
+name = "rcgen"
+ecosystem = "cargo"
+version = "0.14.10"
+class = "shipped"
+license = "MIT OR Apache-2.0"
+source = "crates.io; direct dependency of peer-spec-core with default features off and features crypto, ring, zeroize (no pem, no x509-parser, no aws-lc-rs). Brings yasna 0.6.0 (MIT OR Apache-2.0); time, ring, rustls-pki-types and zeroize are locked"
+maintenance = "rustls organisation (est31 and the rustls publishers); no RustSec advisories"
+purpose = "Generates the installation's ECDSA P-256 device key and self-signed certificate once (SPEC-009 D6, protocol section 2.1)"
+approval = "user, SPEC-009 D7, 2026-10-08"
+
+[[dependency]]
+name = "zeroize"
+ecosystem = "cargo"
+version = "1.9.0"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io; direct dependency of peer-spec-core with default features off and feature alloc; already locked and shipped through rustls-pki-types. The shortlist lists 1.9.1 as the newest; the locked 1.9.0 is kept to avoid an unrelated lock change"
+maintenance = "RustCrypto; the standard memory-wiping crate"
+purpose = "Wipes the device key's PKCS#8 bytes, the generated rcgen key pair, the pairing exporter and invitation secrets after use (SPEC-009 ADR-002)"
+approval = "user, SPEC-009 D7, 2026-10-08 (listed in the approved shortlist as an optional direct helper)"
