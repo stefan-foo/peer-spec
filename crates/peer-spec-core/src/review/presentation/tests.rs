@@ -28,6 +28,7 @@ fn summary(status: ProposalStatus, operation: Option<SourceOperationStatus>) -> 
 fn available() -> DecisionAvailability {
     DecisionAvailability::Available
 }
+
 fn blocked(reason: DecisionBlocker) -> DecisionAvailability {
     DecisionAvailability::Blocked { reason }
 }
@@ -657,5 +658,104 @@ fn an_unknown_proposal_is_an_error() {
     assert!(
         app.proposal_presentation(&uuid::Uuid::new_v4().to_string())
             .is_err()
+    );
+}
+
+#[test]
+fn outstanding_proposals_are_current_versions_including_resolved_and_conflicted() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    assert!(
+        app.outstanding_proposals(&fixture.specification_id)
+            .unwrap()
+            .proposals
+            .is_empty()
+    );
+    assert!(app.outstanding_proposals("missing").is_err());
+    let first = fixture.propose(&app);
+    let successor = app
+        .publish_run_proposal(
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            Some(first.summary.proposal_id.clone()),
+            "Revision",
+            fixture.edits(),
+        )
+        .unwrap();
+    let connection = fixture.database();
+    connection
+        .execute(
+            "UPDATE proposals SET status='\"Conflicted\"' WHERE id=?1",
+            [&successor.summary.proposal_id],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE conversations SET resolved=1 WHERE id=?1",
+            [&fixture.conversation_id],
+        )
+        .unwrap();
+    std::fs::remove_file(fixture.root.join("spec/README.md")).unwrap();
+    let result = app
+        .outstanding_proposals(&fixture.specification_id)
+        .unwrap();
+    assert_eq!(result.proposals.len(), 1);
+    assert_eq!(
+        result.proposals[0].proposal_id,
+        successor.summary.proposal_id
+    );
+    assert_eq!(result.proposals[0].status, ProposalStatus::Conflicted);
+    assert_eq!(result.affected_paths, ["README.md", "rules.yaml"]);
+    connection
+        .execute(
+            "UPDATE proposals SET status='\"Rejected\"' WHERE id=?1",
+            [&successor.summary.proposal_id],
+        )
+        .unwrap();
+    let result = app
+        .outstanding_proposals(&fixture.specification_id)
+        .unwrap();
+    assert!(result.proposals.is_empty());
+    assert!(result.affected_paths.is_empty());
+}
+
+#[test]
+fn outstanding_proposals_drop_fully_accepted_file_after_partial_decision_and_restart() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    let presentation = app
+        .proposal_presentation(&proposal.summary.proposal_id)
+        .unwrap();
+    let file = &presentation.detail.files[0];
+    app.accept_proposal_block(
+        &proposal.summary.proposal_id,
+        &proposal.summary.group_digest,
+        &proposal.summary.base_revision,
+        presentation.detail.acceptance_digest.as_deref().unwrap(),
+        &file.relative_path,
+        &file.blocks[0].id,
+    )
+    .unwrap();
+    drop(app);
+    let app = fixture.app();
+    let result = app
+        .outstanding_proposals(&fixture.specification_id)
+        .unwrap();
+    assert_eq!(result.proposals.len(), 1);
+    assert_eq!(result.affected_paths, ["rules.yaml"]);
+    let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
+    app.accept_reviewed_proposal(
+        &proposal.summary.proposal_id,
+        &proposal.summary.group_digest,
+        &proposal.summary.base_revision,
+        preview.acceptance_digest.as_deref().unwrap(),
+    )
+    .unwrap();
+    assert!(
+        app.outstanding_proposals(&fixture.specification_id)
+            .unwrap()
+            .affected_paths
+            .is_empty()
     );
 }
