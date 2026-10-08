@@ -6,8 +6,8 @@ use crate::agent::{
 use crate::conversations::{
     Actor, BellPage, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
-    DiscussionOwner, DiscussionPage, DiscussionPreview, DiscussionScope, DiscussionSort,
-    DiscussionSummary, ReadTarget, ResolutionTarget,
+    DiscussionInboxRow, DiscussionOwner, DiscussionPage, DiscussionPreview, DiscussionScope,
+    DiscussionSort, DiscussionSummary, ReadTarget, ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -480,12 +480,49 @@ fn inbox_types_have_pinned_wire_shapes() {
         json!({"items":[], "waiting_for_you_count":5, "counts":{"needs_input":2,"ready_for_review":3,"working":4,"unread":5,"recent":6},
             "next_cursor":null,"has_more":false}),
     );
+    // A project discussion's notice names its project only (SPEC-014 T4c).
     pinned(
         ChangeKind::DiscussionGroupChanged {
             project_id: Some("p".into()),
             specification_id: None,
         },
         json!({"DiscussionGroupChanged":{"project_id":"p","specification_id":null}}),
+    );
+    // A project discussion's inbox row lives in its project and has no specification.
+    pinned(
+        DiscussionInboxRow {
+            discussion: DiscussionSummary {
+                id: "c".into(),
+                specification_id: None,
+                project_id: Some("p".into()),
+                scope: DiscussionScope::Global,
+                title: "t".into(),
+                ordinal: 1,
+                message_version: 1,
+                resolution_version: 0,
+                read_message_version: 1,
+                resolved: false,
+                latest_message_ordinal: Some(3),
+                is_unread: false,
+                has_unread_agent_reply: false,
+                last_activity_at: Some("2026-10-08T08:15:00.000Z".into()),
+                preview: None,
+                attention: None,
+                group: Some(DiscussionGroup::Recent),
+            },
+            project_id: Some("p".into()),
+            project_title: Some("Peer".into()),
+            specification_id: None,
+            specification_title: None,
+        },
+        json!({"discussion": {"id": "c", "specification_id": null, "project_id": "p", "scope": "Global",
+            "title": "t", "ordinal": 1, "message_version": 1, "resolution_version": 0,
+            "read_message_version": 1, "resolved": false, "latest_message_ordinal": 3,
+            "is_unread": false, "has_unread_agent_reply": false,
+            "last_activity_at": "2026-10-08T08:15:00.000Z", "preview": null, "attention": null,
+            "group": "Recent"},
+            "project_id": "p", "project_title": "Peer", "specification_id": null,
+            "specification_title": null}),
     );
 }
 

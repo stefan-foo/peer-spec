@@ -344,6 +344,102 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
     );
 }
 
+/// Waits until a group notice naming `project_id` as the owner (no specification) is published
+/// after `after`, as an interface's long-poll does.
+fn await_project_group_notice(app: &Workbench, after: u64, project_id: &str) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut cursor = after;
+    loop {
+        let notices = crate::execution::tests::block_on(
+            app.wait_for_changes(cursor, Duration::from_millis(200)),
+        )
+        .unwrap();
+        if notices.iter().any(|notice| {
+            notice.kind
+                == crate::ChangeKind::DiscussionGroupChanged {
+                    project_id: Some(project_id.to_owned()),
+                    specification_id: None,
+                }
+        }) {
+            return;
+        }
+        cursor = notices.last().map_or(cursor, |notice| notice.sequence);
+        assert!(
+            Instant::now() < deadline,
+            "no group notice for the project discussion"
+        );
+    }
+}
+
+/// SCN-270 and SCN-268 with project rows (SPEC-014 T4c): a project run that stops on a question
+/// moves its discussion to Needs input in the inbox and the bell, announced by a group notice
+/// that names the project; answering it leaves Needs input and keeps only the unread reply.
+#[test]
+fn a_project_question_reaches_the_inbox_and_the_bell_through_an_owner_notice() {
+    let fixture = ProjectRepository::new(crate::ProjectTrust::Trusted);
+    fixture.configure_fake();
+    let app = fixture.app();
+    let before = app.latest_change_sequence();
+    let draft = fixture.draft("Which exports should we specify?");
+    let receipt = app
+        .submit_and_act(submit(&draft, SubmitMode::Ask, None))
+        .unwrap();
+    let conversation_id = receipt.conversation_id.clone();
+    let run_id = started_run(&receipt.action);
+    let waiting = await_run(app, &run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    await_project_group_notice(app, before, &fixture.project_id);
+
+    let inbox = app
+        .discussion_inbox(
+            Some(&fixture.project_id),
+            crate::conversations::DiscussionInboxFilter::Open,
+            None,
+        )
+        .unwrap();
+    assert_eq!(inbox.items.len(), 1);
+    let row = &inbox.items[0];
+    assert_eq!(row.discussion.id, conversation_id);
+    assert_eq!(
+        row.discussion.group,
+        Some(crate::conversations::DiscussionGroup::NeedsInput)
+    );
+    assert_eq!(row.project_id.as_deref(), Some(fixture.project_id.as_str()));
+    assert_eq!(row.project_title.as_deref(), Some("Product"));
+    assert_eq!(
+        (
+            row.specification_id.as_deref(),
+            row.specification_title.as_deref()
+        ),
+        (None, None)
+    );
+    assert_eq!(inbox.waiting_for_you_count, 1);
+    let bell = app.bell(10).unwrap();
+    assert_eq!(bell.attention_count, 1);
+    assert_eq!(
+        bell.items
+            .iter()
+            .map(|row| row.discussion.id.as_str())
+            .collect::<Vec<_>>(),
+        [conversation_id.as_str()]
+    );
+
+    let before = app.latest_change_sequence();
+    answer(app, &waiting);
+    let completed = await_run(app, &run_id, |run| !run.status.is_active());
+    assert_eq!(completed.status, AgentRunStatus::Completed);
+    await_project_group_notice(app, before, &fixture.project_id);
+    let bell = app.bell(10).unwrap();
+    assert_eq!(bell.attention_count, 0);
+    assert_eq!(bell.items.len(), 1);
+    assert!(bell.items[0].discussion.has_unread_agent_reply);
+    assert_eq!(
+        bell.items[0].discussion.group,
+        Some(crate::conversations::DiscussionGroup::Unread)
+    );
+}
+
 /// Startup recovery marks an unowned project run Interrupted, as it does a specification's.
 #[test]
 fn startup_recovery_interrupts_an_unowned_project_run() {

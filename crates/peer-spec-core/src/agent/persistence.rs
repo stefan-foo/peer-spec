@@ -434,7 +434,7 @@ pub(super) fn save_published(
 /// (REQ-050.10), so it raises every queue dispatcher's wake signal.
 pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(), WorkbenchError> {
     let row = state.store.connection.query_row(
-        "SELECT r.version,r.steering_version,r.conversation_id,c.version,c.specification_id,json_extract(r.snapshot,'$.status')
+        "SELECT r.version,r.steering_version,r.conversation_id,c.version,c.specification_id,json_extract(r.snapshot,'$.status'),c.project_id
          FROM agent_runs r JOIN conversations c ON c.id=r.conversation_id WHERE r.id=?1",
         [run_id],
         |r| {
@@ -445,10 +445,19 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
                 r.get::<_, i64>(3)?,
                 r.get::<_, Option<String>>(4)?,
                 r.get::<_, String>(5)?,
+                r.get::<_, Option<String>>(6)?,
             ))
         },
     );
-    let Ok((version, steering, conversation_id, conversation, specification_id, status)) = row
+    let Ok((
+        version,
+        steering,
+        conversation_id,
+        conversation,
+        specification_id,
+        status,
+        project_id,
+    )) = row
     else {
         state.publish(ChangeKind::Resync)?;
         return Ok(());
@@ -474,12 +483,16 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
             version,
         }
     }))?;
-    // A project discussion has no editing queue, and joins the group notices with SPEC-014 T4c.
+    // A project discussion has no editing queue.
     if let Some(specification_id) = &specification_id {
         super::scheduling::publish_editing(state, specification_id)?;
-        if run_changed {
-            crate::conversations::publish_groups(state, specification_id, Some(&conversation_id))?;
-        }
+    }
+    if run_changed {
+        let owner = crate::conversations::DiscussionOwner::from_columns(
+            specification_id.as_deref(),
+            project_id.as_deref(),
+        )?;
+        crate::conversations::publish_groups(state, &owner, Some(&conversation_id))?;
     }
     let status: Option<AgentRunStatus> =
         serde_json::from_value(serde_json::Value::String(status)).ok();

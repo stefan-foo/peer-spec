@@ -1798,6 +1798,99 @@ fn project_discussions_support_discussion_commands_and_follow_their_project() {
     assert!(app.read_conversation(&conversation_id).is_err());
 }
 
+/// SPEC-014 REQ-077.1 and 079.6 (T4c): a project discussion is listed in the inbox beside its
+/// project's specification discussions, the project filter returns both owners, Resolved lists
+/// it once resolved, and it leaves the inbox and the bell when its project is removed and returns
+/// when the same folder is added again.
+#[test]
+fn project_discussions_join_the_inbox_and_follow_their_project() {
+    use peer_spec_core::ProjectTrust;
+    use peer_spec_core::conversations::DiscussionInboxFilter;
+    let fixture = ProjectFixture::new();
+    let app = fixture.app();
+    let project_id = fixture.add(&app, ProjectTrust::Trusted);
+    let specification_id = app.list_catalog().unwrap().projects[0].specifications[0]
+        .id
+        .clone();
+    let post = |owner: &DiscussionOwner, body: &str| {
+        let draft = app.start_chat_draft(owner, &id()).unwrap();
+        let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+        app.submit_message(&draft.id, draft.revision, &id())
+            .unwrap()
+            .conversation_id
+    };
+    let project_discussion = post(&DiscussionOwner::project(&project_id), "Project scope");
+    let specification_discussion = post(
+        &DiscussionOwner::specification(&specification_id),
+        "Specification scope",
+    );
+    let listed = |project: Option<&str>, filter| {
+        let page = app.discussion_inbox(project, filter, None).unwrap();
+        let mut ids: Vec<_> = page
+            .items
+            .iter()
+            .map(|row| row.discussion.id.clone())
+            .collect();
+        ids.sort();
+        (ids, page)
+    };
+    let mut both = vec![project_discussion.clone(), specification_discussion.clone()];
+    both.sort();
+    let (ids, page) = listed(Some(&project_id), DiscussionInboxFilter::Open);
+    assert_eq!(ids, both);
+    let row = page
+        .items
+        .iter()
+        .find(|row| row.discussion.id == project_discussion)
+        .unwrap();
+    assert_eq!(row.project_id.as_deref(), Some(project_id.as_str()));
+    assert_eq!(row.project_title.as_deref(), Some("Peer project"));
+    assert_eq!(row.specification_id, None);
+    assert_eq!(row.specification_title, None);
+    assert_eq!(listed(None, DiscussionInboxFilter::Open).0, both);
+    assert!(
+        listed(Some("another-project"), DiscussionInboxFilter::Open)
+            .0
+            .is_empty()
+    );
+
+    // Resolved project discussions are listed only under Resolved.
+    let conversation = app.read_conversation(&project_discussion).unwrap();
+    let resolved = app
+        .set_conversation_resolved(
+            &conversation.id,
+            conversation.message_version,
+            conversation.resolution_version,
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        listed(None, DiscussionInboxFilter::Open).0,
+        [specification_discussion.clone()]
+    );
+    assert_eq!(
+        listed(None, DiscussionInboxFilter::Resolved).0,
+        [project_discussion.clone()]
+    );
+    app.set_conversation_resolved(
+        &resolved.id,
+        resolved.message_version,
+        resolved.resolution_version,
+        false,
+    )
+    .unwrap();
+
+    // Removing the project hides both owners from the inbox; adding the same folder again shows
+    // them.
+    let generation = app.list_catalog().unwrap().projects[0].catalog_generation;
+    app.remove_project(&project_id, generation).unwrap();
+    let (ids, page) = listed(None, DiscussionInboxFilter::Open);
+    assert!(ids.is_empty());
+    assert_eq!(page.counts.unread + page.counts.recent, 0);
+    assert_eq!(fixture.add(&app, ProjectTrust::Trusted), project_id);
+    assert_eq!(listed(None, DiscussionInboxFilter::Open).0, both);
+}
+
 /// Drafting in an untrusted project is allowed (trust governs agents, D39); its turns are refused
 /// with `ProjectNotTrusted` before any provider or posting (SCN-273).
 #[test]

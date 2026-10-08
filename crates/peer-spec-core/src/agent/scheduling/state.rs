@@ -228,7 +228,11 @@ pub(crate) fn publish_editing(state: &WriterSection<'_>, id: &str) -> Result<(),
     if published {
         state.queue_wakeups().raise(id);
         // A job's state or the pause can change which discussions hold the queue.
-        crate::conversations::publish_groups(state, id, None)?;
+        crate::conversations::publish_groups(
+            state,
+            &crate::conversations::DiscussionOwner::specification(id),
+            None,
+        )?;
     }
     Ok(())
 }
