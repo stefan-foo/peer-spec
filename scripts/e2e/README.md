@@ -45,6 +45,13 @@ A scenario fails on a missing element, a timeout, an app that does not quit with
 or any console error, uncaught exception or error log entry that `known-console-errors.mjs` does
 not list. Listed errors are printed with their recorded cause; remove an entry once it is fixed.
 
+An app that does not quit, or a launch that never reaches the interface, is ended gracefully first
+(`taskkill` without `/F` asks its windows to close, 5 s), then by killing its process tree. After a
+kill the harness also ends any `git.exe` whose command line names that run's own Git hooks folder
+(`<data directory>\empty-git-hooks`), so a Git the app was starting cannot be left behind
+suspended; the failure message lists the ended PIDs. The app's own job (see
+`docs/features/repositories.md`) already ends such processes; this covers older builds.
+
 | Scenario | What it does |
 |---|---|
 | `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each) |

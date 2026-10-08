@@ -1,7 +1,6 @@
 //! Diagnostics export (SPEC-008 T5.6, REQ-058.6). The core builds, redacts and writes the bundle;
 //! the host adds only the facts it alone knows (its version, web engine and renderer sandbox
-//! state) and, on a click, shows the bundle in the file manager through the opener plugin's Rust
-//! function. Neither command starts an agent, a provider process or a network call.
+//! state) and, on a click, shows the bundle in the file manager ([`ShellAction`]). Neither command starts an agent, a provider process or a network call.
 
 use std::path::PathBuf;
 
@@ -11,6 +10,7 @@ use peer_spec_core::{
 use tauri::State;
 
 use super::{failure, submit, workbench};
+use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
 use crate::{INTERFACE_NAME, web_engine};
 
@@ -46,12 +46,14 @@ pub async fn reveal_diagnostics_export(
     .await?;
     // The shell call can wait on the file manager, so it runs off the async runtime's threads.
     tauri::async_runtime::spawn_blocking(move || {
-        tauri_plugin_opener::reveal_item_in_dir(&bundle).map_err(|error| {
-            WorkbenchError::Unavailable(format!(
-                "{} could not be shown in the file manager: {error}",
-                bundle.display()
-            ))
-        })
+        ShellAction::Reveal(bundle.clone())
+            .perform()
+            .map_err(|error| {
+                WorkbenchError::Unavailable(format!(
+                    "{} could not be shown in the file manager: {error}",
+                    bundle.display()
+                ))
+            })
     })
     .await
     .map_err(|error| {
