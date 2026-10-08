@@ -1,29 +1,23 @@
 /*
- * The file strip in the title bar (FileStrip.tsx): compact 22 px text tabs for the specification's
- * files, the shown one raised on a quiet fill. It takes the room the toolbar leaves and measures
- * itself against a hidden copy of the tabs, so no label is ever cut. Colors are the toolbar's, so
- * light and dark follow the theme tokens.
+ * The document navigation in the title bar (FileStrip.tsx): compact 22 px text tabs, the shown
+ * one raised on a quiet fill: quick tabs for the conventional documents, the document switcher
+ * pop-up and, after a hairline, Discussions. The switcher is the part that gives way when the room
+ * is short, ending its file name in an ellipsis. Colors are the toolbar's, so light and dark follow
+ * the theme tokens.
  */
 .file-strip {
-  position: relative;
   display: flex;
-  flex: 1 1 0;
+  flex: 0 1 auto;
+  gap: 2px;
   align-items: center;
   min-width: 0;
   height: 100%;
-  overflow: hidden;
-}
-
-.file-strip-tabs {
-  display: flex;
-  flex: 0 0 auto;
-  gap: 2px;
-  align-items: center;
 }
 
 .file-strip-menu {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .file-strip-tab {
@@ -50,7 +44,21 @@
     color var(--motion-duration-short) var(--motion-easing-standard);
 }
 
+/* The pop-up tab shrinks with the room, ending a long path in an ellipsis. */
+.file-strip-switcher {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 22rem;
+}
+
+.file-strip-switcher .file-strip-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .file-strip-tab .ps-icon {
+  flex: 0 0 auto;
   color: var(--color-text-tertiary);
 }
 
@@ -79,8 +87,8 @@
 }
 
 /*
- * The files and, after a hairline, the Discussions tab (DESIGN.md, improvement 67). The files take
- * the room left and measure it; Discussions sits at the end and never collapses into More.
+ * The documents and, after a hairline, the Discussions tab (DESIGN.md, improvement 67). The
+ * documents give way before Discussions does.
  */
 .file-strip-row {
   display: flex;
@@ -112,20 +120,6 @@
   color: var(--color-accent-text);
   background: var(--color-accent);
   border-radius: 8px;
-}
-
-/* Only measured: laid out like the tabs, never painted or reachable. */
-.file-strip-measure {
-  position: absolute;
-  top: 0;
-  left: 0;
-  display: flex;
-  gap: 2px;
-  width: max-content;
-  height: 0;
-  overflow: hidden;
-  pointer-events: none;
-  visibility: hidden;
 }
 
 @media (forced-colors: active) {
