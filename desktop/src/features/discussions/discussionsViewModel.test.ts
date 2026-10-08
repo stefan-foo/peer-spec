@@ -29,6 +29,7 @@ const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
   last_activity_at: null,
   preview: null,
   attention: null,
+  group: "Recent",
   ...overrides,
 });
 
