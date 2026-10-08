@@ -1,9 +1,13 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { InlineNotice, LoadingStatus } from "../components";
 import { type HostState, loadHostState } from "../ipc/appInfo";
+import { listenAppCommands } from "../ipc/appCommands";
+import { describeFailure } from "../ipc/host";
+import { releaseAndQuit } from "../ipc/shutdown";
 import { type AppearanceModel, useAppearance } from "../theme/useAppearance";
 import { StoreRefusalScreen } from "./StoreRefusalScreen";
+import { commandForKeyboardEvent } from "./appCommands";
 
 import "./startup.css";
 
@@ -14,7 +18,8 @@ import "./startup.css";
  * application in place, so nothing is lost by a restart. After a Start fresh a dismissible notice
  * names the archive. The saved appearance is read here and applied before the first screen is
  * drawn, so a dark or light choice does not flash the system appearance first; the application
- * receives it for Settings.
+ * receives it for Settings. Until the application mounts its own quit flow, Quit is handled here
+ * ({@link useQuitBeforeApplication}).
  */
 export function StartupGate({ children }: { children: (appearance: AppearanceModel) => ReactNode }) {
   const [host, setHost] = useState<HostState>({ kind: "loading" });
@@ -30,8 +35,11 @@ export function StartupGate({ children }: { children: (appearance: AppearanceMod
     load();
   }, [load]);
 
+  const showsApplication = host.kind !== "loading" && host.kind !== "failed" && appearance.loaded;
+  const quitFailure = useQuitBeforeApplication(!showsApplication);
+
   let content: ReactNode;
-  if (host.kind === "loading" || (host.kind !== "failed" && !appearance.loaded)) {
+  if (!showsApplication && host.kind !== "failed") {
     content = (
       <div className="startup-loading">
         <LoadingStatus />
@@ -67,6 +75,64 @@ export function StartupGate({ children }: { children: (appearance: AppearanceMod
           </InlineNotice>
         </div>
       )}
+      {quitFailure !== null && (
+        <div className="startup-gate-notice">
+          <InlineNotice title="Peer Spec could not finish closing its data folder.">
+            {quitFailure}
+          </InlineNotice>
+        </div>
+      )}
     </div>
   );
+}
+
+/**
+ * Quit while the window still loads or shows a refusal screen, before the application mounts its
+ * quit flow (`QuitFlowDialogs`, which owns Quit from then on): the quit shortcut and the menu's
+ * Quit release the data directory and exit. Nothing the person started can be in flight yet (no
+ * draft, no turn), so there is nothing to ask; a refused launch holds no directory, so its release
+ * only exits. Returns the release failure, if any; the application then keeps running and its own
+ * quit flow, once mounted, can try again or quit anyway.
+ */
+function useQuitBeforeApplication(active: boolean): string | null {
+  const [failure, setFailure] = useState<string | null>(null);
+  const quitting = useRef(false);
+
+  useEffect(() => {
+    if (!active) return;
+    const quit = () => {
+      if (quitting.current) return;
+      quitting.current = true;
+      setFailure(null);
+      releaseAndQuit().catch((error: unknown) => {
+        quitting.current = false;
+        setFailure(describeFailure(error));
+      });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (commandForKeyboardEvent(event) === "quit") {
+        event.preventDefault();
+        quit();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    let stopListening: (() => void) | null = null;
+    let listening = true;
+    void listenAppCommands((id) => {
+      if (id === "quit") quit();
+    }).then((stop) => {
+      if (listening) {
+        stopListening = stop;
+      } else {
+        stop();
+      }
+    });
+    return () => {
+      listening = false;
+      window.removeEventListener("keydown", onKeyDown);
+      stopListening?.();
+    };
+  }, [active]);
+
+  return failure;
 }
