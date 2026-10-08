@@ -1159,6 +1159,10 @@ impl Workbench {
                 "Agent turns are still stopping. Local data stays open; try closing again.".into(),
             ));
         }
+        // The cancelled launch discovery ends its provider child (its transport kills the tree
+        // within its teardown bound). A discovery still ending at the bound does not hold the
+        // close: it writes nothing durable (only the in-memory provider cache).
+        self.agents.latest_discovery.wait_until_settled(deadline);
         self.core.close();
         Ok(())
     }
