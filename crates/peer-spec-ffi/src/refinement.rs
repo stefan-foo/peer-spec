@@ -81,7 +81,11 @@ impl Workbench {
     ) -> Result<String, WorkbenchError> {
         let inner = self.inner.clone();
         self.run_operation(Lane::External, operation_id, move |signal| {
-            inner.refine_prompt(&specification_id, &draft, &signal)
+            inner.refine_prompt(
+                &DiscussionOwner::specification(specification_id),
+                &draft,
+                &signal,
+            )
         })
         .await
     }

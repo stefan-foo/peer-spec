@@ -55,6 +55,7 @@ fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts 
         worker_override: None,
         waiting_job_id: None,
         has_active_personal_run: false,
+        agent_mode_available: true,
         provider: discovered(),
     }
 }
@@ -398,7 +399,12 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
 
     // A discovery from the specification's working directory, which its admission validates
     // against, answers before any other discovery, including one whose directory sorts first.
-    let working_directory = app.working_directory(&fixture.specification_id).unwrap();
+    let working_directory = RepositoryContext::resolve_owner(
+        &app.core,
+        &DiscussionOwner::specification(&fixture.specification_id),
+    )
+    .unwrap()
+    .working_directory;
     app.core
         .provider_cache()
         .record_discovery(
