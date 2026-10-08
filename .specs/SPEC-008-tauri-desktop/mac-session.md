@@ -556,3 +556,27 @@ Swift should adopt:
   the focused suite passed 20 files and 86 tests before the lint/type corrections (only failed
   checks were repeated). The e2e scenario also passed `node --check`. No app or e2e harness was run; mounted
   light/dark, resizing, focus, accessibility and reading-position checks remain required.
+
+## 30. 2026-10-08: Project-owned discussions in the core, schema 15 (SPEC-014 T4a)
+
+Written on Windows; focused core and host tests, the FFI tests and the interface checks passed. No
+native build ran, so the Swift compile and the checks below are open.
+
+- **Store:** schema 14 → 15 rebuilds `conversations`, `drafts` and `agent_reservations` with a
+  nullable `specification_id`, a new `project_id` and a check that exactly one is set (a project
+  discussion is `global`). One transaction with foreign keys off around it; rows, ordinals, rowids,
+  the `conversations` high-water mark and every trigger are kept; `foreign_key_check` and
+  `quick_check` run before commit. A native build from before schema 15 refuses an upgraded store as
+  newer, unmodified; rebuild the app from this core.
+- **FFI (DD-16):** no signature changed. `Draft`, `Conversation`, `DiscussionSummary`,
+  `DiscussionPage`, `ConversationSnapshot`, both deletion previews and `ShutdownPreparation` (its
+  `ShutdownDraft`s) keep `specification_id: String` and are converted with `TryFrom`: a project-owned
+  value fails with `Unavailable` ("Project discussions are available in the desktop app."). Swift
+  never creates one; a store shared with the desktop app may hold them, and Swift lists only
+  specification-scoped data, so none should reach it. `AgentRun` and `ShutdownRun` are unchanged
+  until project runs exist (T4b). Expected Swift edits: none.
+- **Verify:** `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` compiles with no Swift
+  change; `./scripts/test-core.sh -p peer-spec-core storage conversations`; open a store upgraded
+  by the desktop app that holds a project discussion and check that specification and block
+  discussions list, open and delete as before, and that quitting with a live specification draft
+  still asks.
