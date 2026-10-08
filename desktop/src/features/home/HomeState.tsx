@@ -16,7 +16,7 @@ const HomeContext = createContext<HomeState | null>(null);
 
 /**
  * Home's state for the window's lifetime. It owns the window's single read of the discussions
- * that wait (`useWaitingForYou`), because the sidebar's Home row counts them while Home itself is
+ * that wait (`useWaitingForYou`), shared with Agent Status and the sidebar count while Home is
  * not shown, and keeps whether the strip is expanded across navigation.
  */
 export function HomeProvider({ children }: { children: ReactNode }) {

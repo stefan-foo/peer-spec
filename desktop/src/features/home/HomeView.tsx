@@ -55,6 +55,11 @@ export function HomeView({ onOpen }: { onOpen: (item: WaitingDiscussion) => void
             onOpen={onOpen}
           />
         )}
+        {home.waitingExpanded && home.waiting.more && (
+          <Button size="small" variant="borderless" onClick={home.waiting.showMore}>
+            Show more discussions
+          </Button>
+        )}
       </div>
     </main>
   );

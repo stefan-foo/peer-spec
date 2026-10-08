@@ -10,6 +10,7 @@ import type { RowStatus } from "../settings/savedChoice";
 import { SettingsRow } from "../settings/SettingsRow";
 import { AgentModeNote, AgentModePicker, EditingFailures } from "./AgentModePicker";
 import { agentModeInfo } from "./editingModel";
+import { EditingPausedNotice } from "./QueuePausedNotice";
 import { useSpecificationEditing } from "./useEditing";
 
 /**
@@ -80,6 +81,19 @@ export function SpecificationAgentMode({ selected }: { selected: SelectedEntry |
         />
       </SettingsRow>
       <AgentModeNote editing={editing} />
+      {editing.activity !== null &&
+        editing.activity.effective_mode !== "ParallelSessions" &&
+        !editing.activity.paused && (
+          <Button
+            disabled={editing.busy}
+            onClick={() => {
+              void editing.actions?.pause();
+            }}
+          >
+            Pause
+          </Button>
+        )}
+      <EditingPausedNotice editing={editing} />
       <EditingFailures editing={editing} />
     </>
   );

@@ -1,33 +1,13 @@
 /*
- * Editing coordination (T3.4): the Activity popover under the toolbar, the receipt above a
+ * Editing coordination: the edit-history dialog, the receipt above a
  * composer, the queue badge, the per-specification options and the shared agent-mode note.
  * Spacing and type follow the notification popover and the composer; a caption is 11 px.
  */
 
-/* The toolbar button: a dot while a request needs attention. */
-.activity-button-icon {
-  position: relative;
-  display: inline-flex;
-}
-
-.activity-attention-dot {
-  position: absolute;
-  top: -3px;
-  right: -4px;
-  width: 8px;
-  height: 8px;
-  background: var(--color-warning);
-  border: 1.5px solid var(--color-toolbar);
-  border-radius: 50%;
-}
-
-/* Fixed and placed by useAnchoredOverlay, so the toolbar and the panes cannot clip it. 720 x 520. */
-.activity-popover {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: 1000;
+/* Explicitly opened dialog retaining the existing queue and history layout. */
+.activity-panel {
   box-sizing: border-box;
+  padding: 0;
   display: flex;
   flex-direction: column;
   width: min(720px, calc(100vw - 16px));
@@ -43,9 +23,15 @@
     0 1px 3px rgba(0, 0, 0, 0.12);
 }
 
-.activity-popover:focus-visible {
+.activity-panel:focus-visible {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: -2px;
+}
+
+.activity-panel-close {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-4) 0;
 }
 
 .activity-header {
@@ -417,7 +403,7 @@
   font-size: var(--font-size-caption);
 }
 
-.activity-popover > .queue-paused {
+.activity-panel > .queue-paused {
   flex: 0 0 auto;
   margin: 0 var(--space-6) var(--space-4);
 }
@@ -539,16 +525,11 @@
 }
 
 @media (forced-colors: active) {
-  .activity-popover,
+  .activity-panel,
   .activity-options,
   .queue-badge,
   .pending-request-position[data-held="true"] {
     border: 1px solid CanvasText;
-  }
-
-  .activity-attention-dot {
-    forced-color-adjust: none;
-    background: Highlight;
   }
 
   .activity-row[data-drop-target="true"] {

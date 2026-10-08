@@ -1,10 +1,11 @@
 import { type KeyboardEvent, useRef, useState } from "react";
 
-import { Button, Icon } from "../../components";
+import { Button } from "../../components";
 import { nextIndexForKey } from "../../components/indexNavigation";
 import { useMinuteClock } from "../../components/useMinuteClock";
 import type { WaitingDiscussion } from "../../ipc/discussions";
-import { type WaitingStrip as StripModel, waitingRow } from "./homeModel";
+import { type WaitingStrip as StripModel } from "./homeModel";
+import { InboxRow } from "./InboxRow";
 
 /**
  * "Waiting for you": the discussions across specifications that need the person, in the core's
@@ -55,52 +56,22 @@ export function WaitingStrip({
         )}
       </div>
       <ul className="home-waiting-list" onKeyDown={navigate}>
-        {rows.map((item, index) => {
-          const row = waitingRow(item, now);
-          return (
-            <li key={row.id}>
-              <button
-                type="button"
-                ref={(element) => {
-                  buttons.current[index] = element;
-                }}
-                className="home-waiting-row"
-                tabIndex={index === current ? 0 : -1}
-                aria-label={row.spoken}
-                onFocus={() => {
-                  setStop(index);
-                }}
-                onClick={() => {
-                  onOpen(item);
-                }}
-              >
-                <span className="home-waiting-kind">
-                  <Icon name={row.icon} size={14} />
-                </span>
-                <span className="home-waiting-title" title={row.title}>
-                  {row.title}
-                </span>
-                <span className="home-waiting-specification" title={row.specificationTitle}>
-                  {row.specificationTitle}
-                </span>
-                {row.badge !== null && (
-                  <span
-                    className="home-waiting-badge"
-                    data-tone={row.badge.tone}
-                    title={row.badge.description}
-                  >
-                    <Icon name={row.badge.icon} size={12} />
-                    {row.badge.label}
-                  </span>
-                )}
-                {row.unread && <span className="home-waiting-unread" title="Unread messages" />}
-                <span className="home-waiting-time" title={row.time?.full}>
-                  {row.time?.text}
-                </span>
-              </button>
-            </li>
-          );
-        })}
+        {rows.map((item, index) => (
+          <li key={item.discussion.id}>
+            <InboxRow
+              item={item}
+              now={now}
+              onOpen={onOpen}
+              ref={(element) => {
+                buttons.current[index] = element;
+              }}
+              tabIndex={index === current ? 0 : -1}
+              onFocus={() => {
+                setStop(index);
+              }}
+            />
+          </li>
+        ))}
       </ul>
     </section>
   );
