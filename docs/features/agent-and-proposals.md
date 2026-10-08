@@ -160,7 +160,8 @@ A discussion owned by a project (SPEC-014, no specification yet) takes Ask turns
 - **Turn lifecycle.** Questions, Stop, steering (a steer after the turn ended starts a new Ask turn), follow-ups, provider titles and restart recovery work as in a specification discussion.
 - **Skills.** Discovery runs at the repository root, so Codex lists that repository's skills (labelled with the project's name) and the personal ones; a `$` mention is validated and pinned at send as usual.
 - **Citations.** A cited path is repository-relative (an absolute path inside the repository also works); a file inside a registered specification of the same project opens in that specification. Paths outside the repository, excluded directories and symbolic links are refused; bare filenames are not searched in a specification.
-- **Not yet.** Agent mode is refused with "Agent mode in project discussions creates specifications; it is not available yet." until creation proposals exist (SPEC-014 T6). Project discussions are not in the inbox, the bell or the group notices until SPEC-014 T4c.
+- **Not yet.** Agent mode is refused with "Agent mode in project discussions creates specifications; it is not available yet." until creation proposals exist (SPEC-014 T6).
+- **Inbox and Agent Status.** A project run's question, failure, work and unread reply place its discussion in the same groups as a specification discussion's, announced by a group notice that names the project and no specification (SPEC-014 T4c).
 
 Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::project_run_tests agent::repository` and `pwsh scripts/test-core.ps1 -p peer-spec-core --test project_trust --test references` (macOS: `./scripts/test-core.sh -p peer-spec-core project_run_tests`).
 

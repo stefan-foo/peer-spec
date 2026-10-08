@@ -388,23 +388,24 @@ impl DiscussionFilter {
 
 impl Workbench {
     /// Reads attention groups first (NeedsInput, ReadyForReview), then unread agent replies,
-    /// newest activity first within each section. Resolved/deleted discussions never appear.
+    /// newest activity first within each section, over the inbox's catalog membership
+    /// (specification, block and project discussions). Resolved/deleted discussions never appear.
     /// Count and items share one read transaction; no files or providers are read. A zero limit
     /// returns just the count. Reading the bell never acknowledges replies.
     pub fn bell(&self, limit: u32) -> Result<BellPage, WorkbenchError> {
-        let ids = super::inbox::catalog_ids(self)?;
+        let membership = super::inbox::catalog_membership(self)?;
         let reads = self.core.reads()?;
         let transaction = reads.unchecked_transaction()?;
         let scoped = format!(
-            "SELECT * FROM ({}) WHERE resolved=0
-            AND specification_id IN (SELECT value FROM json_each(?1))",
-            *SUMMARY_ROWS
+            "SELECT * FROM ({}) WHERE resolved=0 AND {}",
+            *SUMMARY_ROWS,
+            super::inbox::IN_CATALOG
         );
         let attention_count = transaction.query_row(
             &format!(
                 "SELECT COUNT(*) AS attention_count FROM ({scoped}) WHERE inbox_group IN (0,1)"
             ),
-            [&ids],
+            [&membership],
             |row| super::inbox::count(row, "attention_count"),
         )?;
         let items = {
@@ -414,7 +415,7 @@ impl Workbench {
                           activity DESC,ordinal DESC LIMIT ?2"
             ))?;
             query
-                .query_map(params![ids, limit], super::inbox::inbox_row)?
+                .query_map(params![membership, limit], super::inbox::inbox_row)?
                 .collect::<Result<Vec<_>, _>>()?
         };
         transaction.commit()?;
@@ -492,9 +493,10 @@ impl Workbench {
 
 /// Shared row projection for specification lists and the inbox. Conversation columns stay first
 /// for `conversation_row`; all derived fields come from the same owning-module predicates.
-/// The discussion's own `project_id` (set only for a project discussion) is `owner_project_id`,
-/// so `project_id` stays the project of the specification. Project discussions have no
-/// specification and are not listed here until SPEC-014 T4c extends the inbox.
+/// The discussion's own `project_id` (set only for a project discussion) is `owner_project_id`;
+/// `project_id` is where the row lives: the owning project of a project discussion, else the
+/// project of its specification (none for a standalone specification). A project discussion has
+/// no specification, so its `specification_title` is NULL (SPEC-014 design §5.1).
 pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "SELECT c.id,c.specification_id,c.project_id AS owner_project_id,c.title,c.ordinal,c.message_version,
@@ -503,11 +505,11 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
                 head.actor AS preview_author,{attention} AS attention,{group} AS inbox_group,
                 COALESCE(m.ordinal,-1) AS activity,s.title AS specification_title,
-                s.project_id,p.label AS project_title,
+                COALESCE(c.project_id,s.project_id) AS project_id,p.label AS project_title,
                 CASE WHEN c.message_version>c.read_message_version AND head.actor!='{local_human}'
                      THEN 1 ELSE 0 END AS has_unread_agent_reply
-         FROM conversations c JOIN specifications s ON s.id=c.specification_id
-         LEFT JOIN projects p ON p.id=s.project_id
+         FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
+         LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
          LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
          LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
@@ -568,32 +570,46 @@ fn batch(
 }
 
 /// Announces a change of the derived group or attention of `conversation_id`, or with `None` of
-/// every discussion of `specification_id`. Call after a commit that can change a discussion,
-/// run, question, proposal, follow-up or queued request, inside the committing
-/// writer section; it reads committed rows and publishes only what differs from the last notice.
+/// every discussion of `owner`. Call after a commit that can change a discussion, run, question,
+/// proposal, follow-up or queued request, inside the committing writer section; it reads
+/// committed rows and publishes only what differs from the last notice.
+///
+/// The notice names where the discussions live: a specification and its project (none for a
+/// standalone specification), or for a project discussion the owning project and no
+/// specification.
 pub(crate) fn publish_groups(
     state: &crate::WriterSection<'_>,
-    specification_id: &str,
+    owner: &DiscussionOwner,
     conversation_id: Option<&str>,
 ) -> Result<(), WorkbenchError> {
+    // One owner column per statement, so each owner is read through its own index.
+    let (owner_column, owner_id) = match owner {
+        DiscussionOwner::Specification { specification_id } => {
+            ("specification_id", specification_id)
+        }
+        DiscussionOwner::Project { project_id } => ("project_id", project_id),
+    };
     let mut query = state.store.connection.prepare(&format!(
         "SELECT c.id,{attention},{group} FROM conversations c
-         WHERE c.specification_id=?1 AND (?2 IS NULL OR c.id=?2)",
+         WHERE c.{owner_column}=?1 AND (?2 IS NULL OR c.id=?2)",
         attention = *ATTENTION,
         group = *GROUP,
     ))?;
     let observed = query
-        .query_map(params![specification_id, conversation_id], |row| {
+        .query_map(params![owner_id, conversation_id], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(query);
-    let project_id = state.store.connection.query_row(
-        "SELECT project_id FROM specifications WHERE id=?1",
-        [specification_id],
-        |row| row.get(0),
-    )?;
-    state.publish_groups(project_id, Some(specification_id), observed)?;
+    let project_id = match owner {
+        DiscussionOwner::Specification { specification_id } => state.store.connection.query_row(
+            "SELECT project_id FROM specifications WHERE id=?1",
+            [specification_id],
+            |row| row.get(0),
+        )?,
+        DiscussionOwner::Project { project_id } => Some(project_id.clone()),
+    };
+    state.publish_groups(project_id, owner.columns().0, observed)?;
     Ok(())
 }
 
