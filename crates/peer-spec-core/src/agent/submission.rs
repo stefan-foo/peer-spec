@@ -31,6 +31,7 @@ use super::{
     scheduling::{Enqueued, QueuedRequest},
     steering::{self, PreparedSteering, SteeringAdmission},
 };
+use crate::conversations::DiscussionOwner;
 use crate::{Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -220,9 +221,18 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(&request.submission_id);
+        // A project discussion takes posts; its Ask and Agent turns and steering are refused
+        // until runs from the repository root exist (SPEC-014 T4b), before anything is posted.
         let specification_id = {
             let reads = self.core.reads()?;
-            crate::conversations::required_draft(&reads, &request.draft_id)?.specification_id
+            let owner = crate::conversations::required_draft(&reads, &request.draft_id)?.owner()?;
+            match (owner, &request.mode) {
+                (DiscussionOwner::Specification { specification_id }, _) => Some(specification_id),
+                (DiscussionOwner::Project { .. }, SubmitMode::Post) => None,
+                (DiscussionOwner::Project { .. }, _) => {
+                    return Err(super::project_turns_unavailable());
+                }
+            }
         };
         let mut needs_turn = match request.mode {
             SubmitMode::Post => false,
@@ -237,10 +247,15 @@ impl Workbench {
             let turn = needs_turn.then(|| {
                 TurnPreparation::prepare(
                     &self.core,
-                    capture::AdmissionContext::prepare_for_specification(
-                        &self.core,
-                        &specification_id,
-                    ),
+                    specification_id
+                        .as_deref()
+                        .ok_or_else(super::project_turns_unavailable)
+                        .and_then(|specification_id| {
+                            capture::AdmissionContext::prepare_for_specification(
+                                &self.core,
+                                specification_id,
+                            )
+                        }),
                     request.choice.clone(),
                 )
             });

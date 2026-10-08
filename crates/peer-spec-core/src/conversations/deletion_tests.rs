@@ -20,7 +20,11 @@ fn new_draft(app: &Workbench, specification: &str, inline: bool, draft_id: &str)
         )
         .unwrap()
     } else {
-        app.start_chat_draft(specification, draft_id).unwrap()
+        app.start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification),
+            draft_id,
+        )
+        .unwrap()
     }
 }
 fn post(app: &Workbench, draft: &Draft, body: &str) -> Submission {
@@ -123,8 +127,11 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
                 .is_err()
         );
         assert!(
-            app.start_chat_draft(&fixture.specification_id, &fixture.draft_id)
-                .is_err()
+            app.start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+                &fixture.draft_id
+            )
+            .is_err()
         );
         assert!(
             app.start_reply_draft(&fixture.conversation_id, &id())
@@ -199,7 +206,12 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
         );
         assert!(
             reopened
-                .start_chat_draft(&fixture.specification_id, &reply.id)
+                .start_chat_draft(
+                    &crate::conversations::DiscussionOwner::specification(
+                        &fixture.specification_id
+                    ),
+                    &reply.id
+                )
                 .is_err()
         );
         assert!(
@@ -284,8 +296,13 @@ fn draft_deletion_is_exact_atomic_and_cannot_expand_to_a_posted_discussion() {
             );
         } else {
             assert!(
-                app.start_chat_draft(&fixture.specification_id, &draft.id)
-                    .is_err()
+                app.start_chat_draft(
+                    &crate::conversations::DiscussionOwner::specification(
+                        &fixture.specification_id
+                    ),
+                    &draft.id
+                )
+                .is_err()
             );
         }
         let posted = new_draft(&app, &fixture.specification_id, inline, &id());

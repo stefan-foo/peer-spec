@@ -1,4 +1,5 @@
 //! Public human-message workflows exercise durable state with real SQLite transactions.
+use peer_spec_core::conversations::DiscussionOwner;
 use peer_spec_core::{Workbench, WorkbenchError, discussions::ReattachmentRequest};
 use std::path::PathBuf;
 
@@ -66,8 +67,11 @@ fn bulk_resolution_preserves_scope_drafts_history_and_reopens_on_reply() {
             )
             .unwrap()
         } else {
-            app.start_chat_draft(&fixture.specification_id, &id())
-                .unwrap()
+            app.start_chat_draft(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                &id(),
+            )
+            .unwrap()
         };
         let saved = app
             .save_draft(&draft.id, draft.revision, "Review", "Original")
@@ -78,7 +82,10 @@ fn bulk_resolution_preserves_scope_drafts_history_and_reopens_on_reply() {
         conversations.push(app.read_conversation(&receipt.conversation_id).unwrap());
     }
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Unposted", "Retain input")
@@ -150,7 +157,10 @@ fn bulk_resolution_refuses_stale_membership_duplicates_deletion_and_rolls_back_s
     let mut conversations = Vec::new();
     for _ in 0..2 {
         let draft = app
-            .start_chat_draft(&fixture.specification_id, &id())
+            .start_chat_draft(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                &id(),
+            )
             .unwrap();
         let saved = app
             .save_draft(&draft.id, draft.revision, "Review", "Original")
@@ -262,7 +272,10 @@ fn drafts_page_by_latest_message_across_restart_and_replies() {
         // UUID order deliberately differs from creation order.
         let draft_id = uuid::Uuid::from_u128(((index * 17) % 55 + 1) as u128).to_string();
         let draft = app
-            .start_chat_draft(&fixture.specification_id, &draft_id)
+            .start_chat_draft(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                &draft_id,
+            )
             .unwrap();
         let saved = app
             .save_draft(&draft.id, draft.revision, "Discussion", "Comment")
@@ -279,16 +292,27 @@ fn drafts_page_by_latest_message_across_restart_and_replies() {
         .unwrap();
     drop(app);
     let app = fixture.app();
-    let first = app.list_drafts(&fixture.specification_id, "").unwrap();
+    let first = app
+        .list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            "",
+        )
+        .unwrap();
     assert_eq!(first.len(), 50);
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let newest = app
         .save_draft(&draft.id, draft.revision, "Newest", "Comment")
         .unwrap();
     let second = app
-        .list_drafts(&fixture.specification_id, &first.last().unwrap().id)
+        .list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &first.last().unwrap().id,
+        )
         .unwrap();
     let actual: Vec<_> = first
         .iter()
@@ -300,9 +324,12 @@ fn drafts_page_by_latest_message_across_restart_and_replies() {
         .collect::<Vec<_>>();
     assert_eq!(actual, expected);
     assert!(
-        app.list_drafts(&fixture.specification_id, &second.last().unwrap().id)
-            .unwrap()
-            .is_empty()
+        app.list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &second.last().unwrap().id
+        )
+        .unwrap()
+        .is_empty()
     );
     // A persisted agent response participates in the same global message order.
     let conversation_id = app
@@ -324,7 +351,12 @@ fn drafts_page_by_latest_message_across_restart_and_replies() {
     let conversation = app.read_conversation(&conversation_id).unwrap();
     assert_eq!(conversation.latest_message_ordinal, Some(57));
     assert_eq!(
-        app.list_drafts(&fixture.specification_id, "").unwrap()[1].id,
+        app.list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            ""
+        )
+        .unwrap()[1]
+            .id,
         created[1]
     );
     app.mark_conversation_read(&conversation_id, conversation.message_version)
@@ -336,11 +368,19 @@ fn drafts_page_by_latest_message_across_restart_and_replies() {
         Some(57)
     );
     assert_eq!(
-        app.list_drafts(&fixture.specification_id, "").unwrap()[0].id,
+        app.list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            ""
+        )
+        .unwrap()[0]
+            .id,
         newest.id
     );
     assert!(matches!(
-        app.list_drafts(&fixture.specification_id, &id()),
+        app.list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id()
+        ),
         Err(WorkbenchError::Conflict(_))
     ));
 }
@@ -350,7 +390,10 @@ fn unnamed_global_submission_gets_a_durable_provider_replaceable_title() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let body = format!("  Review\n{}  ", "🚀".repeat(100));
     let draft = app
@@ -460,7 +503,10 @@ fn inline_title_uses_first_sentence_and_repairs_only_automatic_placeholders() {
         assert_eq!(listed[1].title, "Review this passage?");
         assert_eq!(listed[2].title, "Source discussion");
         for draft in restarted
-            .list_drafts(&fixture.specification_id, "")
+            .list_drafts(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                "",
+            )
             .unwrap()
         {
             let conversation = listed
@@ -493,7 +539,10 @@ fn empty_global_and_inline_composers_are_live_only() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let global = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let source = app
         .read_document(&fixture.specification_id, "README.md")
@@ -513,9 +562,12 @@ fn empty_global_and_inline_composers_are_live_only() {
             .is_some()
     );
     assert!(
-        app.list_drafts(&fixture.specification_id, "")
-            .unwrap()
-            .is_empty()
+        app.list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            ""
+        )
+        .unwrap()
+        .is_empty()
     );
     let database = fixture.database();
     for table in ["drafts", "draft_versions", "discussion_anchors"] {
@@ -553,8 +605,11 @@ fn clearing_unposted_drafts_removes_storage_and_keeps_live_anchor_and_cas() {
             )
             .unwrap()
         } else {
-            app.start_chat_draft(&fixture.specification_id, &id())
-                .unwrap()
+            app.start_chat_draft(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                &id(),
+            )
+            .unwrap()
         };
         let saved = app
             .save_draft(&draft.id, draft.revision, "Draft title", "Saved text")
@@ -570,9 +625,12 @@ fn clearing_unposted_drafts_removes_storage_and_keeps_live_anchor_and_cas() {
             Err(WorkbenchError::Conflict(_))
         ));
         assert!(
-            app.list_drafts(&fixture.specification_id, "")
-                .unwrap()
-                .is_empty()
+            app.list_drafts(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                ""
+            )
+            .unwrap()
+            .is_empty()
         );
         let database = fixture.database();
         for table in ["drafts", "draft_versions", "discussion_anchors"] {
@@ -608,7 +666,10 @@ fn clearing_unposted_drafts_removes_storage_and_keeps_live_anchor_and_cas() {
         assert!(restarted.read_draft(&cleared_again.id).is_err());
         assert!(
             restarted
-                .list_drafts(&fixture.specification_id, "")
+                .list_drafts(
+                    &DiscussionOwner::specification(&fixture.specification_id),
+                    ""
+                )
                 .unwrap()
                 .is_empty()
         );
@@ -620,7 +681,10 @@ fn clearing_reply_discards_unsubmitted_versions_without_erasing_history() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let first = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let first = app
         .save_draft(&first.id, first.revision, "Thread", "Original")
@@ -715,7 +779,10 @@ fn first_submit_reconciles_after_restart_and_preserves_a_newer_draft() {
     let app = fixture.app();
     let draft_id = id();
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &draft_id)
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &draft_id,
+        )
         .unwrap();
     assert!(
         app.list_conversations(&fixture.specification_id, 0)
@@ -759,7 +826,10 @@ fn first_submit_reconciles_after_restart_and_preserves_a_newer_draft() {
     );
     assert_eq!(
         restarted
-            .start_chat_draft(&fixture.specification_id, &draft_id)
+            .start_chat_draft(
+                &DiscussionOwner::specification(&fixture.specification_id),
+                &draft_id
+            )
             .unwrap()
             .body,
         newer.body
@@ -802,7 +872,10 @@ fn failed_first_commit_preserves_input_and_retry_cannot_duplicate_a_message() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Failure", "Keep my input")
@@ -850,7 +923,10 @@ fn corrections_retain_history_and_resolution_cannot_hide_newer_human_work() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Review", "Original")
@@ -918,7 +994,10 @@ fn transcript_pages_keep_submission_order_across_correction_and_restart() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let mut draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let mut conversation_id = String::new();
     for index in 0..53 {
@@ -965,7 +1044,10 @@ fn message_rendering_preserves_source_without_activating_markup_links_or_command
     let app = fixture.app();
     let source = "@ask stays human text\n\n<script>alert('unsafe')</script>\n\n[remote](https://example.com) ![image](../secret.png)\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n```mermaid\nflowchart LR\n A --> B\n```\n";
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Formatting", source)
@@ -1377,10 +1459,16 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let first = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let second = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     let choices = ComposerPreferences {
         mode: DiscussionComposerMode::Agent,
@@ -1393,9 +1481,12 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     app.save_composer_preferences(&first.id, choices.clone())
         .unwrap();
     assert!(
-        app.list_drafts(&fixture.specification_id, "")
-            .unwrap()
-            .is_empty()
+        app.list_drafts(
+            &DiscussionOwner::specification(&fixture.specification_id),
+            ""
+        )
+        .unwrap()
+        .is_empty()
     );
     assert_eq!(app.read_draft(&first.id).unwrap().revision, first.revision);
     assert_eq!(
@@ -1488,4 +1579,244 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
         app.read_draft(&first.id).unwrap().composer_preferences,
         changed
     );
+}
+
+/// A registered project with one specification folder and a disposable data directory.
+struct ProjectFixture {
+    root: PathBuf,
+}
+impl ProjectFixture {
+    fn new() -> Self {
+        let root = std::env::temp_dir().join(format!("peer-spec-project-chat-{}", id()));
+        std::fs::create_dir_all(root.join("project/specs/A")).unwrap();
+        std::fs::write(root.join("project/specs/A/README.md"), "# A\n").unwrap();
+        Self { root }
+    }
+    fn app(&self) -> Workbench {
+        Workbench::new(self.root.join("state").to_str().unwrap()).unwrap()
+    }
+    fn add(&self, app: &Workbench, trust: peer_spec_core::ProjectTrust) -> String {
+        app.add_project(
+            self.root.join("project").to_str().unwrap(),
+            "Peer project",
+            trust,
+        )
+        .unwrap()
+        .project_id
+    }
+    fn database(&self) -> rusqlite::Connection {
+        rusqlite::Connection::open(self.root.join("state/workbench.sqlite")).unwrap()
+    }
+}
+impl Drop for ProjectFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+/// An Ask (or Agent) submission of `draft`, which T4a refuses in a project discussion.
+fn turn_request(
+    draft: &peer_spec_core::conversations::Draft,
+    mode: peer_spec_core::agent::SubmitMode,
+) -> peer_spec_core::agent::SubmitRequest {
+    peer_spec_core::agent::SubmitRequest {
+        draft_id: draft.id.clone(),
+        draft_revision: draft.revision,
+        submission_id: id(),
+        content_digest: "fixture-digest".into(),
+        mode,
+        target_run: None,
+        choice: None,
+        refinement_id: None,
+    }
+}
+
+/// SPEC-014 REQ-079.1, 079.2 and 079.6 (T4a): a discussion owned by a project is drafted,
+/// posted, replied to, corrected, renamed, read, resolved, exported and deleted through the same
+/// commands as a specification discussion; it is never listed as one of a specification's; its
+/// Ask and Agent turns are refused before anything is posted until T4b; and it hides and
+/// reappears with its project.
+#[test]
+fn project_discussions_support_discussion_commands_and_follow_their_project() {
+    use peer_spec_core::ProjectTrust;
+    use peer_spec_core::agent::SubmitMode;
+    use peer_spec_core::conversations::DiscussionScope;
+    let fixture = ProjectFixture::new();
+    let app = fixture.app();
+    let project_id = fixture.add(&app, ProjectTrust::Trusted);
+    let owner = DiscussionOwner::project(&project_id);
+    let specification_id = app.list_catalog().unwrap().projects[0].specifications[0]
+        .id
+        .clone();
+
+    // An unknown project owns nothing.
+    assert!(matches!(
+        app.start_chat_draft(&DiscussionOwner::project("missing"), &id()),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    let draft = app.start_chat_draft(&owner, &id()).unwrap();
+    assert_eq!(draft.owner().unwrap(), owner);
+    assert_eq!(
+        (draft.specification_id.as_deref(), draft.scope),
+        (None, DiscussionScope::Global)
+    );
+    // The same identity cannot be reused for a specification.
+    assert!(matches!(
+        app.start_chat_draft(
+            &DiscussionOwner::specification(&specification_id),
+            &draft.id
+        ),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    let saved = app
+        .save_draft(&draft.id, draft.revision, "", "What should SPEC-014 cover?")
+        .unwrap();
+    assert_eq!(
+        app.list_drafts(&owner, "")
+            .unwrap()
+            .iter()
+            .map(|draft| draft.id.as_str())
+            .collect::<Vec<_>>(),
+        [saved.id.as_str()]
+    );
+    assert!(
+        app.list_drafts(&DiscussionOwner::specification(&specification_id), "")
+            .unwrap()
+            .is_empty()
+    );
+
+    // Ask and Agent turns are refused before anything is posted.
+    for mode in [SubmitMode::Ask, SubmitMode::Agent] {
+        assert!(matches!(
+            app.submit_and_act(turn_request(&saved, mode)),
+            Err(WorkbenchError::Unavailable(message)) if message.contains("project discussions")
+        ));
+    }
+    assert_eq!(app.read_draft(&saved.id).unwrap().conversation_id, None);
+
+    // Posting creates the discussion with the draft's owner.
+    let submission = app
+        .submit_message(&saved.id, saved.revision, &id())
+        .unwrap();
+    let conversation_id = submission.conversation_id;
+    let conversation = app.read_conversation(&conversation_id).unwrap();
+    assert_eq!(conversation.owner().unwrap(), owner);
+    assert_eq!(conversation.scope, DiscussionScope::Global);
+    assert!(
+        app.list_conversations(&specification_id, 0)
+            .unwrap()
+            .is_empty()
+    );
+
+    let renamed = app
+        .rename_conversation(&conversation_id, &conversation.title, "Scope of SPEC-014")
+        .unwrap();
+    let message = app.latest_human_message(&conversation_id).unwrap().unwrap();
+    app.correct_message(
+        &message.id,
+        message.version,
+        "What should SPEC-014 cover first?",
+    )
+    .unwrap();
+    let reply = app.start_reply_draft(&conversation_id, &id()).unwrap();
+    assert_eq!(reply.owner().unwrap(), owner);
+    let reply = app
+        .save_draft(
+            &reply.id,
+            reply.revision,
+            &reply.title,
+            "A follow-up thought",
+        )
+        .unwrap();
+    app.submit_message(&reply.id, reply.revision, &id())
+        .unwrap();
+    let current = app.read_conversation(&conversation_id).unwrap();
+    assert!(current.message_version > renamed.message_version);
+    let read = app
+        .mark_conversation_read(&conversation_id, current.message_version)
+        .unwrap();
+    assert_eq!(read.read_message_version, current.message_version);
+    let resolved = app
+        .set_conversation_resolved(
+            &conversation_id,
+            read.message_version,
+            read.resolution_version,
+            true,
+        )
+        .unwrap();
+    assert!(resolved.resolved);
+    let export = app.export_discussion(&conversation_id).unwrap();
+    assert!(export.starts_with("# Scope of SPEC-014\n\nProject: Peer project\n\n"));
+    assert!(export.contains("What should SPEC-014 cover first?"));
+    assert!(export.contains("A follow-up thought"));
+
+    // A run of the project's own discussion holding a reservation keeps the project open.
+    let database = fixture.database();
+    database
+        .execute_batch(&format!(
+            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('fixture-run','{conversation_id}','{{}}');
+             INSERT INTO agent_reservations(run_id,conversation_id,project_id,owner_id)
+                 VALUES('fixture-run','{conversation_id}','{project_id}','fixture-owner');"
+        ))
+        .unwrap();
+    let generation = app.list_catalog().unwrap().projects[0].catalog_generation;
+    assert!(matches!(
+        app.remove_project(&project_id, generation),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    database
+        .execute_batch(
+            "DELETE FROM agent_reservations WHERE run_id='fixture-run';
+             DELETE FROM agent_runs WHERE id='fixture-run';",
+        )
+        .unwrap();
+
+    // Removing the project hides its discussions; adding the same folder shows them again.
+    app.remove_project(&project_id, generation).unwrap();
+    assert!(matches!(
+        app.list_drafts(&owner, ""),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    assert!(matches!(
+        app.start_chat_draft(&owner, &id()),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    assert_eq!(fixture.add(&app, ProjectTrust::Trusted), project_id);
+    assert!(
+        app.list_drafts(&owner, "")
+            .unwrap()
+            .iter()
+            .any(|draft| draft.conversation_id.as_deref() == Some(conversation_id.as_str()))
+    );
+
+    let preview = app.preview_discussion_deletion(&conversation_id).unwrap();
+    assert_eq!(
+        (preview.specification_id, preview.project_id),
+        (None, Some(project_id.clone()))
+    );
+    app.delete_discussion(&conversation_id, &preview.revision_token)
+        .unwrap();
+    assert!(app.read_conversation(&conversation_id).is_err());
+}
+
+/// Drafting in an untrusted project is allowed (trust governs agents, D39); its turns are refused
+/// before any provider or posting.
+#[test]
+fn an_untrusted_project_takes_project_drafts_but_no_turns() {
+    use peer_spec_core::ProjectTrust;
+    use peer_spec_core::agent::SubmitMode;
+    let fixture = ProjectFixture::new();
+    let app = fixture.app();
+    let project_id = fixture.add(&app, ProjectTrust::Untrusted);
+    let draft = app
+        .start_chat_draft(&DiscussionOwner::project(&project_id), &id())
+        .unwrap();
+    let saved = app
+        .save_draft(&draft.id, draft.revision, "", "An idea")
+        .unwrap();
+    assert!(matches!(
+        app.submit_and_act(turn_request(&saved, SubmitMode::Ask)),
+        Err(WorkbenchError::Unavailable(_))
+    ));
+    assert_eq!(app.read_draft(&saved.id).unwrap().conversation_id, None);
 }

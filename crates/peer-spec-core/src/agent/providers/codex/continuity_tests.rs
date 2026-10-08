@@ -293,11 +293,16 @@ fn provider_name_replaces_only_the_initial_fallback_title() {
     assert_eq!(loaded_reply.body, "Pending reply");
     assert_eq!(loaded_reply.revision, saved_reply.revision);
     assert!(
-        app.list_drafts(&imported.specification_id, "")
-            .unwrap()
-            .iter()
-            .filter(|draft| draft.conversation_id.as_deref() == Some(&run.conversation_id))
-            .all(|draft| draft.title == imported.title)
+        app.list_drafts(
+            &crate::conversations::DiscussionOwner::specification(
+                imported.specification_id.clone().unwrap()
+            ),
+            ""
+        )
+        .unwrap()
+        .iter()
+        .filter(|draft| draft.conversation_id.as_deref() == Some(&run.conversation_id))
+        .all(|draft| draft.title == imported.title)
     );
 
     let renamed = app

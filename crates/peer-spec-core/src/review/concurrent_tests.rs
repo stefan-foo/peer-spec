@@ -439,7 +439,10 @@ fn posting_rejects_pending_suggestions_atomically_and_preserves_their_transcript
 /// Captures another discussion against the same exact files, as two parallel agent sessions would.
 fn parallel_run(fixture: &Fixture, app: &Workbench) -> String {
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(

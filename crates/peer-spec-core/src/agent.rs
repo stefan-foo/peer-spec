@@ -111,6 +111,12 @@ pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), Wor
     providers::upgrade_to_12(connection)
 }
 
+/// The agent tables' part of the schema 14 → 15 upgrade, inside the caller's transaction: run
+/// reservations owned by a specification or a project (`persistence`).
+pub(crate) fn upgrade_to_15(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    persistence::upgrade_to_15(connection)
+}
+
 /// Owns bounded live processes independently of presentation. Drop cancels and joins every worker.
 ///
 /// The `active` map is recovered after a panic poisoned it: its entries are revalidated on use
@@ -657,31 +663,25 @@ impl Workbench {
         )?;
         let admitted_conversation =
             crate::conversations::required_conversation(transaction, conversation_id)?;
+        let admitted_specification = turn_specification(&admitted_conversation)?.to_owned();
         // A Git checkout that is changing this specification's folder refuses new turns.
         let admitted_path: String = transaction.query_row(
             "SELECT path FROM specifications WHERE id=?1",
-            [&admitted_conversation.specification_id],
+            [&admitted_specification],
             |row| row.get(0),
         )?;
         state
             .checkouts
             .require_unreserved(std::path::Path::new(&admitted_path))?;
         // An untrusted project refuses new turns and queued dispatches before any process (D39).
-        crate::projects::require_trusted_specification(
-            transaction,
-            &admitted_conversation.specification_id,
-        )?;
+        crate::projects::require_trusted_specification(transaction, &admitted_specification)?;
         if action_request.0 == AgentActionIntent::RequestEdit {
-            let conversation = &admitted_conversation;
-            scheduling::generation(state, &conversation.specification_id)?;
+            scheduling::generation(state, &admitted_specification)?;
             if queued.is_none() {
-                scheduling::require_editing_admission(
-                    &state.store,
-                    &conversation.specification_id,
-                )?;
+                scheduling::require_editing_admission(&state.store, &admitted_specification)?;
                 let parallel: bool = transaction.query_row(
                     "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
-                    [&conversation.specification_id], |row| row.get(0),
+                    [&admitted_specification], |row| row.get(0),
                 )?;
                 if !parallel {
                     return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
@@ -778,7 +778,7 @@ impl Workbench {
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
-            specification_id: admitted_conversation.specification_id.clone(),
+            specification_id: admitted_specification.clone(),
             captured_message_version: expected_message_version,
             context_id,
             status: AgentRunStatus::Preparing,
@@ -810,7 +810,7 @@ impl Workbench {
                 params![run_id, input, digest],
             )?;
         }
-        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,admitted_conversation.specification_id,lease.token,editing_worker])?;
+        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,admitted_specification,lease.token,editing_worker])?;
         Ok(Admitted::Pending(Box::new(PendingStart {
             run,
             frozen,
@@ -1184,6 +1184,26 @@ impl Workbench {
         }
         Ok(())
     }
+}
+
+/// The typed refusal of an Ask or Agent turn, or of steering, in a project discussion: runs from
+/// the project's repository root arrive with SPEC-014 T4b. Refused before anything is posted,
+/// admitted or started.
+pub(crate) fn project_turns_unavailable() -> WorkbenchError {
+    WorkbenchError::Unavailable(
+        "Ask and Agent turns in project discussions are not available yet.".into(),
+    )
+}
+
+/// The specification an agent turn in `conversation` runs for; a project discussion is refused
+/// with [`project_turns_unavailable`].
+pub(crate) fn turn_specification(
+    conversation: &crate::conversations::Conversation,
+) -> Result<&str, WorkbenchError> {
+    conversation
+        .specification_id
+        .as_deref()
+        .ok_or_else(project_turns_unavailable)
 }
 
 /// The typed refusal when every provider turn is in use; queue dispatchers retry it by variant.
