@@ -696,7 +696,8 @@ Each is a deliberate departure, with its reason:
     (2026-10-08, SPEC-014 D6 and REQ-076, REQ-078.1; replaces the Home part of item 62).
     - _Home._ While nothing is selected the reader's place shows a calm column: the title "Home",
       **New specification…** at its right (the existing Add specification dialog, disabled while no
-      project has a location) and **Waiting for you**. Home has no composer, destination pop-ups
+      project has a location) and **Waiting for you**. _(Superseded for the composer by 76: Home
+      now has a start composer with a project menu.)_ Home has no composer, destination pop-ups
       or skill suggestions: a specification-wide discussion exists only inside a selected
       specification, so its start field belongs to that specification's discussions view. The strip
       lists up to five open discussions across the catalog from the first page of the core's inbox
@@ -908,6 +909,62 @@ Each is a deliberate departure, with its reason:
     Focused validation, from `desktop/`:
     `npx vitest run src/features/reader src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
+
+76. **Home's start composer, with a project menu** (2026-10-08, SPEC-014 D11 and T5, REQ-076.3,
+    076.4; supersedes "Home has no composer" in item 65; user: "similar to the Claude Code or Codex
+    select for project … I don't want recent … also have Open project…"). Under Home's title row
+    sits the discussion composer as a card (radius 10, a hairline border, the composer's own field
+    and control row): Comment and Ask, the model and effort, Refine and the chosen project's `$`
+    skills, prompt "Start a discussion…". The **first control of its row** is the project: a compact
+    borderless 22 px pop-up with the folder glyph, the project's name (cut with an ellipsis at
+    220 px, its folder as the tooltip) and a chevron, reading **Choose project** in a new window.
+    Its menu (the shared `MenuPopup`) lists every loaded project in the sidebar's order as radio
+    items, the chosen one checked, then after a separator **Open project…**, which runs Add project
+    (the sidebar then selects the added project, which shows its page, item 77). There is no
+    Recent section and no "No project" entry. Without a project the field still takes text, Send
+    is disabled and a quiet caption beside it (also its tooltip and accessible description) says
+    "Choose a project to send"; choosing a project moves the text into that project's composer.
+    Choosing in the menu stays on Home. Each project keeps its own unsent start text: the core's
+    unposted project draft (the first unposted one `list_drafts` returns, else a new
+    `start_chat_draft`), so it survives navigation and restart; which project was chosen does not
+    survive a restart. Agent mode is offered only where the core says so (`ComposerState
+    .agent_mode_available`, false in a project discussion until creation proposals, T6); a saved
+    Agent choice stays listed. Posting opens the new discussion on its project page (item 78).
+    _Departures:_ Codex and Claude Code put a "No folder" entry first; a project discussion needs
+    a project, so the menu has none. No keyboard shortcut opens the menu (none requested while the
+    core is unfinished). Native app: no Home composer (adoption in SPEC-011).
+77. **A project's page: Home scoped to the project** (2026-10-08, SPEC-014 D11, REQ-076.5). Choosing
+    a project row in the sidebar (not one of its specifications) selects it with the sidebar's
+    selection highlight, chooses it in Home's composer and shows its page in the content column:
+    the project's name as the title (its folder as the tooltip) with **New specification…** (the
+    existing Add specification dialog, for this project), the start composer with this project
+    chosen, and **Discussions**: the project's open discussions from the core's inbox limited to
+    the project (`discussion_inbox(project)`, its project discussions and its specifications'
+    discussions in the core's order, what needs the person first), in Home's row component with
+    Show all N and "No open discussions in this project" when there are none. Choosing another
+    project in the page's composer menu shows that project's page; the Home row returns to Home
+    and keeps the composer's last project. The title bar names the project, as before. _Replaces_
+    the project placeholder (name, folder and specification count) that a selected project showed;
+    its recovery summary stays under the title. While the catalog is read again the composer keeps
+    its card's height and says nothing rather than "Choose project" for a moment.
+    _D13:_ rows keep their owner and attention fields; nothing about other people is shown.
+78. **Project discussions open on their project page** (2026-10-08, SPEC-014 T5, REQ-079.2,
+    REQ-078.3). A project discussion's thread takes the project page's whole width, as the
+    Discussions view's thread column does for a specification: **Back to <project>** in a bar on
+    top, then the standard thread (title with Rename, Copy, Open in window, Resolve or Reopen,
+    Delete, the 720 px text measure, find, the transcript and its composer with Comment and Ask).
+    Posting from the start composer, a row of the project page, a row of Home's Waiting for you
+    and an Agent Status row all open it there (previously such a row opened nothing). The thread's
+    selection is the window's discussion selection keyed by owner, so it is kept while Home or
+    another page is shown. A project discussion also opens in its own window. The discussions
+    state, drafts and composer sessions are keyed by owner (`DiscussionOwner`) instead of a
+    specification; the composer reads its send gating, skills, refinement and validation for the
+    owner, and only a specification's composer follows its editing queue. _Not built:_ a project
+    discussion's window does not close itself when its project is closed (a specification's does);
+    a project page's list has no Resolved filter. Escape does not leave the thread (the composer
+    uses Escape). Focused validation, from `desktop/`:
+    `npx vitest run src/features/home src/features/composer src/features/discussions`; on screen:
+    `node scripts/e2e/run.mjs home project-discussions`.
 
 ## Implementation map
 
