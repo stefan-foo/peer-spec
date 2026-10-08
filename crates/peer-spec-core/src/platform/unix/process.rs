@@ -4,6 +4,8 @@ use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus};
 
+use crate::platform::{ApplicationContainment, ApplicationJobError};
+
 /// A spawned child that leads its own process group, so [`Self::kill`] reaches the child and
 /// every descendant that stays in the group.
 ///
@@ -47,6 +49,18 @@ impl ProcessTree {
             libc::kill(-(self.child.id() as i32), libc::SIGKILL);
         }
     }
+}
+
+/// Unix has no job object to hold the application's process tree; see
+/// [`ApplicationContainment::NotApplicable`].
+pub(crate) fn contain_application_processes() -> Result<ApplicationContainment, ApplicationJobError>
+{
+    Ok(ApplicationContainment::NotApplicable)
+}
+
+/// Unix has no application job to leave; `command` is unchanged.
+pub(crate) fn launch_outside_application_job(command: &mut Command) -> &mut Command {
+    command
 }
 
 /// Where Git is installed outside `PATH`. Unix targets resolve Git from `PATH` only

@@ -64,26 +64,28 @@ pub(crate) use macos::{
 };
 #[cfg(unix)]
 pub(crate) use unix::{
-    ProcessTree, access_mode, canonicalize, create_child_directory, create_directory_with,
-    create_file, create_new_child_file, exit_signal, git_install_locations, grants_group_or_other,
-    inherit_access, is_executable, link_count, modified_time, open_child, open_child_metadata,
-    open_directory, open_directory_following, open_guarded, open_refusal, operating_system_release,
-    path_stat, read_directory, remove_child, reported_path, set_access_mode, set_file_access_mode,
+    ProcessTree, access_mode, canonicalize, contain_application_processes, create_child_directory,
+    create_directory_with, create_file, create_new_child_file, exit_signal, git_install_locations,
+    grants_group_or_other, inherit_access, is_executable, launch_outside_application_job,
+    link_count, modified_time, open_child, open_child_metadata, open_directory,
+    open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
+    read_directory, remove_child, reported_path, set_access_mode, set_file_access_mode,
     set_modified_time, sync_directory, sync_directory_path, unblock_child_exit_signal,
     user_folders,
 };
 #[cfg(windows)]
 pub(crate) use windows::{
     HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, ProcessTree, SOURCE_REPLACEMENT, access_mode,
-    canonicalize, codex_fallback, codex_locations, codex_relocation, create_child_directory,
-    create_directory_with, create_file, create_new_child_file, credential_delete, credential_read,
-    credential_write, exchange, exit_signal, filesystem_kind, git_install_locations,
-    grants_group_or_other, inherit_access, is_executable, is_sharing_violation, link_count,
-    modified_time, name_case, native_program_refusal, object_identity, open_child,
-    open_child_metadata, open_directory, open_directory_following, open_guarded, open_refusal,
-    operating_system_release, path_stat, read_directory, remove_child, rename_no_replace,
-    rename_replace, reported_path, set_access_mode, set_file_access_mode, set_modified_time,
-    sync_directory, sync_directory_path, unblock_child_exit_signal, user_folders,
+    canonicalize, codex_fallback, codex_locations, codex_relocation, contain_application_processes,
+    create_child_directory, create_directory_with, create_file, create_new_child_file,
+    credential_delete, credential_read, credential_write, exchange, exit_signal, filesystem_kind,
+    git_install_locations, grants_group_or_other, inherit_access, is_executable,
+    is_sharing_violation, launch_outside_application_job, link_count, modified_time, name_case,
+    native_program_refusal, object_identity, open_child, open_child_metadata, open_directory,
+    open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
+    read_directory, remove_child, rename_no_replace, rename_replace, reported_path,
+    set_access_mode, set_file_access_mode, set_modified_time, sync_directory, sync_directory_path,
+    unblock_child_exit_signal, user_folders,
 };
 
 /// Symbolic links, for tests that build link fixtures. Since the enforcement probe (T1.24)
@@ -232,6 +234,54 @@ impl std::fmt::Display for Unavailable {
 }
 
 impl std::error::Error for Unavailable {}
+
+/// How this application's process tree is held after `contain_application_processes`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApplicationContainment {
+    /// Windows: this process and every process it starts from now on belong to a kill-on-close
+    /// job whose only handle this process holds until it ends, so ending the process in any way
+    /// ends them too.
+    Contained,
+    /// Unix: there is no job object. Children are created running, never suspended, and the
+    /// core's own children lead process groups that their owners end (`ProcessTree`).
+    NotApplicable,
+}
+
+/// Why `contain_application_processes` could not place this application in its job. The
+/// application still runs: each Git or provider process keeps its own job (`ProcessTree`), but
+/// a process the application starts can outlive it when the application is ended abruptly while
+/// that process is being created.
+#[derive(Debug)]
+pub enum ApplicationJobError {
+    /// The job could not be created or given its kill-on-close limit.
+    Create(std::io::Error),
+    /// This process could not be assigned to the job, for example because an enclosing job
+    /// refuses nesting.
+    Assign(std::io::Error),
+}
+
+impl std::fmt::Display for ApplicationJobError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Create(error) => write!(
+                formatter,
+                "The application job could not be created: {error}"
+            ),
+            Self::Assign(error) => write!(
+                formatter,
+                "This process could not be placed in the application job: {error}"
+            ),
+        }
+    }
+}
+
+impl std::error::Error for ApplicationJobError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Create(error) | Self::Assign(error) => Some(error),
+        }
+    }
+}
 
 impl Unavailable {
     /// Wraps this reason in an `std::io::Error` of kind `Unsupported`.
