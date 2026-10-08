@@ -3,9 +3,8 @@ import { useCallback } from "react";
 import { Icon, IconButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
-import type { AgentNotification } from "../features/agent/agentNotifications";
-import { NotificationBell } from "../features/agent/NotificationInbox";
-import { ActivityButton } from "../features/editing/ActivityPopover";
+import { AgentStatus } from "../features/agent/AgentStatus";
+import type { DiscussionInboxRow } from "../generated/bindings";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
 import { useDiscussionList } from "../features/discussions/useDiscussionList";
@@ -67,8 +66,8 @@ interface WindowToolbarProps {
   selected: SelectedEntry | null;
   /** Shows a file of the selected specification (the file strip's tabs). */
   onSelect: (selection: CatalogSelection) => void;
-  /** Opens the discussion a notification names. */
-  onOpenNotification: (notification: AgentNotification) => void;
+  /** Opens an agent-status row through the same destination path as Home. */
+  onOpenAgentDiscussion: (item: DiscussionInboxRow) => void;
 }
 
 const readerModes = [
@@ -81,12 +80,12 @@ const readerModes = [
  * name, then the selected specification's title as one plain label and its file strip. Document
  * tools appear only while a document is shown: the presentation (Read or Source) and the View menu
  * (zoom, Open in editor, Reveal). On Home, with no specification, the bar holds only the app name
- * and the panels group, and on Windows the caption buttons; a tool of a feature that is not built
+ * and the agent status, and on Windows the caption buttons; a tool of a feature that is not built
  * is not drawn. The strip's trailing Discussions tab (improvement 67) switches the specification
  * between Document and Discussions, like Ctrl+Shift+D, and counts the discussions that need the
  * person; Read or Source and the View menu belong to Document and are not drawn in Discussions.
- * The bell is the agent notification inbox (T3.3) and Activity opens the specification's editing
- * activity (T3.4); they have keyboard commands (`appCommands.ts`).
+ * One trailing agent status (improvement 70) opens the durable inbox, with editing mode and
+ * history in its specification footer.
  */
 export function WindowToolbar({
   chrome,
@@ -94,7 +93,7 @@ export function WindowToolbar({
   onToggleSidebar,
   selected,
   onSelect,
-  onOpenNotification,
+  onOpenAgentDiscussion,
 }: WindowToolbarProps) {
   const reader = useReaderControls();
   const discussions = useDiscussions();
@@ -162,10 +161,6 @@ export function WindowToolbar({
             </span>
           )}
         </div>
-        <div className="toolbar-group toolbar-group-panels" role="group" aria-label="Panels">
-          <NotificationBell onOpen={onOpenNotification} />
-          <ActivityButton />
-        </div>
         {reader.document !== null && view === "document" && (
           <>
             <div className="toolbar-group toolbar-group-presentation">
@@ -182,6 +177,7 @@ export function WindowToolbar({
             </div>
           </>
         )}
+        <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
       </div>
       {chrome === "custom" && <WindowControls />}
     </header>

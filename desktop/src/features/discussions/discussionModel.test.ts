@@ -52,6 +52,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   resolved: false,
   latest_message_ordinal: 1,
   is_unread: false,
+  has_unread_agent_reply: false,
   last_activity_at: null,
   preview: null,
   attention: null,

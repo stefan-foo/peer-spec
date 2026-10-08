@@ -848,6 +848,20 @@ Each is a deliberate departure, with its reason:
     after posting were shown as rejected messages. Not built: per-file discussion counts on the
     strip's tabs. Focused validation: `npx vitest run src/features/review src/features/reader src/app`
     in `desktop/`, `node scripts/e2e/run.mjs review`.
+70. **One agent status, from durable inbox state** (2026-10-08, SPEC-014 T3 / REQ-078,
+    experience direction C). One trailing title-bar item replaces both the bell and Activity:
+    a quiet glyph while idle, Working with the core's Working count, or an accent "N need you"
+    pill from the inbox's `waiting_for_you_count` (NeedsInput + ReadyForReview), Home's count.
+    Its popover shares Home's row component and Question / Review / Failed / Paused wording:
+    Needs you, Working (Stop on active runs), and unread agent Replies. Mark replies read sends
+    displayed message versions in one core transaction; later replies stay unread. No session
+    completion list or Clear all. A reply never opens a discussion or takes focus. Reduce Motion
+    substitutes a static glyph for the spinner. Rows use Home's existing destination path,
+    including block discussions at their passage. For the shown specification only, the footer
+    offers Agent mode, Pause / Resume and Edit history…; the existing queue, history, options
+    and job details are retained in a dialog, and Settings retains mode and pause controls.
+    Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
+    Seen on screen only empty (toolbar e2e).
 
 ## Implementation map
 

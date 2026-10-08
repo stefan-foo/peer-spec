@@ -1,5 +1,7 @@
 import type {
   Conversation,
+  BellPage,
+  ReadTarget,
   ConversationSnapshot,
   DiscussionAnchor,
   DiscussionDeletionPreview,
@@ -39,6 +41,16 @@ export function discussionSummaries(
   cursor: string | null,
 ): Promise<DiscussionPage> {
   return call("discussion_summaries", { specification_id: specificationId, scope, filter, sort, cursor });
+}
+
+/** Durable attention and unread replies in the core's order; reading acknowledges nothing. */
+export function bell(limit: number): Promise<BellPage> {
+  return call("bell", { limit });
+}
+
+/** Acknowledge only the displayed message versions, atomically across discussions. */
+export function markDiscussionsRead(targets: ReadTarget[]): Promise<void> {
+  return call("mark_discussions_read", { targets });
 }
 
 /** `conversation_snapshot`: a discussion with the message a person may still correct. */
