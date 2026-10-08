@@ -1,8 +1,12 @@
 import type {
+  CreationPlan,
+  CreationProposalDetail,
+  CreationProposalSummary,
   OutstandingProposals,
   ProposalDetail,
   ProposalPresentation,
   ProposalRow,
+  SpecificationRow,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -59,4 +63,39 @@ export function acceptProposalBlock(
 /** `reject_proposal`: rejects without changing source files; accepted blocks stay. */
 export function rejectProposal(shown: DisplayedProposal): Promise<ProposalDetail> {
   return call("reject_proposal", { ...shown });
+}
+
+/** `list_creation_proposals`: every creation proposal of the discussion, decided ones included, in creation order. */
+export function listCreationProposals(conversationId: string): Promise<CreationProposalSummary[]> {
+  return call("list_creation_proposals", { conversation_id: conversationId });
+}
+
+/** `read_creation_proposal`: the proposed files (source and rendered Markdown) and the current plan. */
+export function readCreationProposal(proposalId: string): Promise<CreationProposalDetail> {
+  return call("read_creation_proposal", { proposal_id: proposalId });
+}
+
+/**
+ * `preview_creation_proposal`: checks the destination again, with `folder` in place of the proposed
+ * folder name, and returns the plan Create specification needs. Writes nothing.
+ */
+export function previewCreationProposal(proposalId: string, folder: string): Promise<CreationPlan> {
+  return call("preview_creation_proposal", { proposal_id: proposalId, folder });
+}
+
+/** `reject_creation_proposal`: records the decision; nothing is written to the project. */
+export function rejectCreationProposal(proposalId: string): Promise<void> {
+  return call("reject_creation_proposal", { proposal_id: proposalId });
+}
+
+/**
+ * `create_specification_from_proposal`: creates the reviewed folder and files from the plan of
+ * an earlier preview of `folder`, registers the specification and moves the discussion into it.
+ */
+export function createSpecificationFromProposal(
+  proposalId: string,
+  folder: string,
+  planId: string,
+): Promise<SpecificationRow> {
+  return call("create_specification_from_proposal", { proposal_id: proposalId, folder, plan_id: planId });
 }

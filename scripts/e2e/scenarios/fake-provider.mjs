@@ -1,0 +1,69 @@
+// The repository's scripted `fake-codex` as the app's Codex, for scenarios that need agent turns
+// without a model service: every turn completes with one fixed final answer.
+
+import { copyFileSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+/** Calls a host command in the window, as the interface does. */
+export const invoke = (window, command, args = {}) => window.evaluate(
+  `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`,
+);
+
+/** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
+function providerScript(finalText) {
+  const boundary = {
+    model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
+    approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "peer-ask", extends: null },
+    cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}", instructionSources: [],
+    thread: { id: "fixture-thread", ephemeral: false, cwd: "${/params/cwd}", environments: [{
+      environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
+    }] },
+  };
+  // The current plan adds denied reads after three successful preconditions. Match its exact
+  // argument count with ascending absent-index rules; do not touch any denied-read fixture.
+  const probeRules = Array.from({ length: 26 }, (_, index) => {
+    const checks = index + 7;
+    const stdout = "peer-spec-probe 2\n" + Array.from({ length: checks }, (_, i) => `${i}\t${i < 3 ? "succeeded" : "refused"}\n`).join("");
+    return { method: "command/exec", when: [{ pointer: `/params/command/${1 + checks * 2}`, absent: true }], steps: [
+      { write: { path: "${/params/command/2}", contents: "peer-spec-probe" } },
+      { respond: { exitCode: 0, stdout } },
+    ] };
+  });
+  return {
+    schema: { exit: 0, files: { "TurnStartParams.json": {
+      properties: { additionalContext: { additionalProperties: { $ref: "#/definitions/AdditionalContextEntry" } } },
+      definitions: {
+        AdditionalContextEntry: { properties: { value: { type: "string" }, kind: { $ref: "#/definitions/AdditionalContextKind" } } },
+        AdditionalContextKind: { enum: ["untrusted", "application"] },
+      },
+    } } },
+    rules: [
+      { method: "model/list", steps: [{ respond: { data: [{ model: "fixture", displayName: "Fixture", description: "",
+        supportedReasoningEfforts: [{ reasoningEffort: "high" }], defaultReasoningEffort: "high", hidden: false }], nextCursor: null } }] },
+      { method: "config/read", steps: [{ respond: { config: { windows: { sandbox: "elevated" }, web_search: "disabled", features: {} } } }] },
+      ...probeRules,
+      { method: "thread/start", steps: [{ respond: boundary }] },
+      { method: "turn/start", steps: [
+        { respond: { turn: { id: "fixture-turn" } } },
+        { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
+          item: { id: "fixture-answer", type: "agentMessage", phase: "final_answer", text: finalText } } } },
+        { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "fixture-turn", status: "completed" } } } },
+      ] },
+    ],
+  };
+}
+
+/**
+ * Copies the fake into the run directory with a script whose turns all answer `finalText` (the
+ * provider's final JSON), and saves it as the app's Codex with the fixture model.
+ */
+export async function installFakeProvider(app, finalText) {
+  const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
+  if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
+  const executable = join(app.runDirectory, "provider.exe");
+  copyFileSync(fake, executable);
+  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText)));
+  await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
+    model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", mcp_servers_enabled: false,
+    plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
+}
