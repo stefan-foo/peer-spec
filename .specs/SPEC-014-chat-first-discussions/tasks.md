@@ -88,7 +88,7 @@ Run each check once after the task's final coherent edit (AGENTS.md "Validation"
   01-toolbar.png`, `01b-agent-status.png`); toolbar passed once, then failed in later runs at
   steps unrelated to the status (Ctrl+Tab, Home after restart), and `home` fails clicking the
   collapsed fixture specification after restart. Working, Needs you, Replies rows, Stop and
-  restart persistence **not seen on screen**. Swift adoption recorded in mac-session.md §30.
+  restart persistence **not seen on screen**. Swift adoption recorded in mac-session.md §31.
 - Objective (REQ-078, P4, design §5.3, DD-14): the bell lists the same durable state as the inbox, survives restart and empties when causes are resolved or replies are read.
 - Core (`conversations/summaries.rs`, owner of list rules):
   1. `DiscussionSummary.has_unread_agent_reply: bool`: unread and the newest message's actor is not `local-human`, derived in the summary projection beside `preview_author`.

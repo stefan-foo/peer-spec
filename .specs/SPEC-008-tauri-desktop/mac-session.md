@@ -557,7 +557,7 @@ Swift should adopt:
   checks were repeated). The e2e scenario also passed `node --check`. No app or e2e harness was run; mounted
   light/dark, resizing, focus, accessibility and reading-position checks remain required.
 
-## 30. 2026-10-08: Durable bell and one agent status (SPEC-014 T3, Direction C)
+## 31. 2026-10-08: Durable bell and one agent status (SPEC-014 T3, Direction C)
 
 Written on Windows. Seen on screen only in its empty state (toolbar e2e screenshots); rows,
 Stop and restart persistence not seen.
