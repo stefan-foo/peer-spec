@@ -1,53 +1,131 @@
-// The reader's toolbar: the location breadcrumb and Open in editor, at the default and maximized size.
+// The title bar: the specification title and file strip, the View menu, and Home's bare bar, at the
+// default size (1200 x 800) and maximized.
 
 import { StepFailure } from "../window.mjs";
-import { addFixtureProject, FIXTURE_PROJECT_NAME, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
+import {
+  addFixtureProject,
+  assertHomeTitleBar,
+  FIXTURE_FILE_TABS,
+  FIXTURE_SPECIFICATION,
+  openFixtureDocument,
+  selectedFileTab,
+  titleBarContents,
+} from "./fixture-project.mjs";
 
 export const name = "toolbar";
-export const description = "read the breadcrumb and Open in editor of the reader toolbar";
+export const description = "read the title bar's specification title, file strip and View menu, then Home's bare title bar";
 
-/** The breadcrumb labels, which of them are cut off, and the room the flexible space still has. */
-const breadcrumbLayout = `(() => {
-  const labels = [...document.querySelectorAll(".breadcrumb .breadcrumb-label")];
-  const space = document.querySelector(".toolbar-flexible-space");
+/** The title, the strip's tabs and which of them the strip's box cuts off, read in the page. */
+const titleBarLayout = `(() => {
+  const title = document.querySelector(".titlebar-content .toolbar-title");
+  const strip = document.querySelector(".titlebar-content .file-strip");
+  const stripRight = strip?.getBoundingClientRect().right ?? 0;
+  const tabs = [...document.querySelectorAll('.titlebar-content .file-strip [role="tablist"] [role="tab"]')];
   return {
-    labels: labels.map((label) => label.textContent),
-    truncated: labels.filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent),
-    spare: space.getBoundingClientRect().width - parseFloat(getComputedStyle(space).minWidth),
+    title: title?.textContent ?? null,
+    titleCut: title !== null && title.scrollWidth > title.clientWidth,
+    tabs: tabs.map((tab) => tab.textContent),
+    tooltips: tabs.map((tab) => tab.title),
+    // A tab whose box ends beyond the strip is clipped by it.
+    clipped: tabs.filter((tab) => tab.getBoundingClientRect().right > stripRight + 0.5).map((tab) => tab.textContent),
   };
 })()`;
 
-/** The breadcrumb reads project › specification › document and cuts a label only without room. */
-async function checkBreadcrumb(window) {
-  const layout = await window.evaluate(breadcrumbLayout);
-  const expected = [FIXTURE_PROJECT_NAME, FIXTURE_SPECIFICATION, "requirements.md"];
-  if (JSON.stringify(layout.labels) !== JSON.stringify(expected)) {
-    throw new StepFailure(`The breadcrumb reads ${layout.labels.join(" › ")}; expected ${expected.join(" › ")}.`);
+/** The title is whole and the strip lists the specification's files, whole, with the shown one selected. */
+async function checkTitleBar(window, shown) {
+  const layout = await window.evaluate(titleBarLayout);
+  if (layout.title !== FIXTURE_SPECIFICATION) {
+    throw new StepFailure(`The title bar reads ${JSON.stringify(layout.title)}; expected ${JSON.stringify(FIXTURE_SPECIFICATION)}.`);
   }
-  if (layout.truncated.length > 0 && layout.spare > 1) {
-    throw new StepFailure(`The breadcrumb cuts ${layout.truncated.join(", ")} although the toolbar has ${Math.round(layout.spare)}px to spare.`);
+  if (layout.titleCut) throw new StepFailure("The specification title ends in an ellipsis.");
+  if (JSON.stringify(layout.tabs) !== JSON.stringify(FIXTURE_FILE_TABS)) {
+    throw new StepFailure(`The file strip reads ${layout.tabs.join(" · ")}; expected ${FIXTURE_FILE_TABS.join(" · ")} (no More: everything fits).`);
   }
+  if (layout.clipped.length > 0) throw new StepFailure(`The file strip clips ${layout.clipped.join(", ")}.`);
+  const selected = await selectedFileTab(window);
+  if (selected !== shown) throw new StepFailure(`The file strip selects ${JSON.stringify(selected)}; expected ${JSON.stringify(shown)}.`);
   return layout;
+}
+
+/** The View menu's entries as drawn: label, secondary value, shortcut and whether it is disabled. */
+const viewMenuEntries = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
+  label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+  detail: item.querySelector(".ps-menu-detail")?.textContent ?? null,
+  shortcut: item.querySelector(".ps-menu-shortcut")?.textContent ?? null,
+  disabled: item.disabled,
+}))`;
+
+/** The View menu holds the zoom value, zoom in and out, Open in editor and Reveal. */
+async function checkViewMenu(window) {
+  await window.click('.titlebar-content button[aria-label="View"]');
+  await window.waitForSelector(".ps-menu");
+  // Open and Reveal wait for the shown file; a disabled entry here means the file is not settled yet.
+  await window.waitUntil("Open in editor and Reveal to be enabled", async () => {
+    const entries = await window.evaluate(viewMenuEntries);
+    return entries.filter((entry) => entry.label === "Open in editor" || entry.label.startsWith("Reveal in ")).every((entry) => !entry.disabled);
+  });
+  const entries = await window.evaluate(viewMenuEntries);
+  const labels = entries.map((entry) => entry.label);
+  const expected = ["Zoom", "Zoom out", "Zoom in", "Actual size", "Open in editor"];
+  if (JSON.stringify(labels.slice(0, 5)) !== JSON.stringify(expected) || !labels[5]?.startsWith("Reveal in ") || labels.length !== 6) {
+    throw new StepFailure(`The View menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")} · Reveal in …`);
+  }
+  if (entries[0].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[0].detail}; expected 100%.`);
+  for (const label of ["Zoom out", "Zoom in", "Actual size"]) {
+    if (!entries.find((entry) => entry.label === label)?.shortcut) throw new StepFailure(`${label} shows no shortcut.`);
+  }
+  await window.screenshot("02-view-menu");
+  await window.press("Escape");
+  await window.waitUntil("the View menu to close", () => window.evaluate(`document.querySelector(".ps-menu") === null`));
+  return entries;
+}
+
+/** Arrow keys move between tabs, Enter opens one, and Ctrl+Tab and Ctrl+Shift+Tab step through the files. */
+async function checkFileKeys(window) {
+  await window.clickByName("Requirements", { role: "tab" });
+  await window.press("ArrowRight");
+  const focused = await window.evaluate(`document.activeElement?.getAttribute("role") === "tab" ? document.activeElement.textContent : null`);
+  if (focused !== "Tasks") throw new StepFailure(`ArrowRight moved the focus to ${JSON.stringify(focused)}; expected "Tasks".`);
+  if ((await selectedFileTab(window)) !== "Requirements") throw new StepFailure("An arrow key opened a file; only Enter or Space may.");
+  await window.press("Enter");
+  await window.waitUntil("Tasks to be selected", async () => (await selectedFileTab(window)) === "Tasks");
+  await window.press("Tab", { ctrl: true, shift: true });
+  await window.waitUntil("Ctrl+Shift+Tab to select Requirements", async () => (await selectedFileTab(window)) === "Requirements");
+  await window.press("Tab", { ctrl: true });
+  await window.waitUntil("Ctrl+Tab to select Tasks", async () => (await selectedFileTab(window)) === "Tasks");
+  await window.clickByName("Requirements", { role: "tab" });
+  await window.waitUntil("Requirements to be selected", async () => (await selectedFileTab(window)) === "Requirements");
 }
 
 export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  await window.waitUntil("Open in editor to be enabled", () =>
-    window.evaluate(`document.querySelector('.toolbar-group-open button[aria-label="Open in editor"]')?.disabled === false`),
-  );
-  const normal = await checkBreadcrumb(window);
-  console.log(`    default size: truncated [${normal.truncated.join(", ")}]`);
+  await window.waitForSelector('.titlebar-content .file-strip [role="tab"]');
+  const normal = await checkTitleBar(window, "Requirements");
+  console.log(`    default size: ${normal.title} · ${normal.tabs.join(" · ")}`);
   await window.screenshot("01-toolbar");
+
+  const entries = await checkViewMenu(window);
+  console.log(`    View menu: ${entries.map((entry) => entry.detail ?? entry.label).join(" · ")}`);
+  await checkFileKeys(window);
 
   const width = await window.evaluate("innerWidth");
   await window.clickByName("Maximize", { role: "button" });
   await window.waitForName("Restore", { role: "button" });
   await window.waitUntil("the window to grow", async () => (await window.evaluate("innerWidth")) > width);
-  const maximized = await checkBreadcrumb(window);
-  console.log(`    maximized: truncated [${maximized.truncated.join(", ")}]`);
-  await window.screenshot("02-toolbar-maximized");
+  const maximized = await checkTitleBar(window, "Requirements");
+  console.log(`    maximized: ${maximized.tabs.join(" · ")}`);
+  await window.screenshot("03-toolbar-maximized");
   await window.clickByName("Restore", { role: "button" });
   await window.waitForName("Maximize", { role: "button" });
+
+  // Selection is window state: a reopened app shows Home, whose title bar has no document tools.
+  await app.restart();
+  const home = app.window;
+  await home.waitForSelector("main.home", { timeout: 20_000 });
+  const contents = await titleBarContents(home);
+  assertHomeTitleBar(contents);
+  console.log(`    Home: ${contents.buttons.join(", ")}`);
+  await home.screenshot("04-home-title-bar");
 }

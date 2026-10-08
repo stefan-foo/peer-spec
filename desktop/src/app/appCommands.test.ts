@@ -51,3 +51,47 @@ describe("Open palette command", () => {
     view.unmount();
   });
 });
+
+describe("Next and previous file commands", () => {
+  it("are Ctrl+Tab and Ctrl+Shift+Tab on every platform, collide with nothing and are named", () => {
+    const next = vi.fn();
+    const previous = vi.fn();
+    function Commands() {
+      useAppCommandSources();
+      useAppCommand("next_file", next);
+      useAppCommand("previous_file", previous);
+      return h("button");
+    }
+    const view = mount(h(Commands));
+    for (const shortcut of [appCommandShortcuts.next_file, appCommandShortcuts.previous_file]) {
+      expect(
+        Object.values(appCommandShortcuts).filter(
+          (value) => JSON.stringify(value) === JSON.stringify(shortcut),
+        ),
+      ).toHaveLength(1);
+    }
+    expect(appCommandLabels.next_file).toBe("Next file");
+    expect(appCommandLabels.previous_file).toBe("Previous file");
+    pressKey(view.container, "Tab", { ctrlKey: true });
+    expect(next).toHaveBeenCalledOnce();
+    expect(previous).not.toHaveBeenCalled();
+    pressKey(view.container, "Tab", { ctrlKey: true, shiftKey: true });
+    expect(previous).toHaveBeenCalledOnce();
+    expect(next).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it("ignores Cmd+Tab (the macOS app switcher) and a plain Tab", () => {
+    const next = vi.fn();
+    function Commands() {
+      useAppCommandSources();
+      useAppCommand("next_file", next);
+      return h("button");
+    }
+    const view = mount(h(Commands));
+    pressKey(view.container, "Tab", { metaKey: true });
+    pressKey(view.container, "Tab");
+    expect(next).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});

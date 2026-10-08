@@ -4,7 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
 import type { SpecificationRow } from "../../generated/bindings";
-import { DocumentOpenButton } from "./DocumentOpenButton";
+import type { SelectedEntry } from "../projects/ProjectSidebar";
+import { useExternalOpening } from "./useExternalOpening";
 
 const open = vi.hoisted(() => vi.fn().mockResolvedValue({ RevealOnly: { path: "checked" } }));
 vi.mock("../../ipc/references", () => ({ openDocumentExternally: open }));
@@ -20,11 +21,35 @@ const specification: SpecificationRow = {
   cloud_synced: null,
 };
 
+/** Two buttons that run the hook's two actions. */
+function Actions({ selected }: { selected: SelectedEntry | null }) {
+  const opening = useExternalOpening(selected);
+  return h(
+    "div",
+    null,
+    h("button", {
+      "aria-label": "Open",
+      disabled: !opening.canOpen,
+      onClick: () => {
+        opening.open(false);
+      },
+    }),
+    h("button", {
+      "aria-label": "Reveal",
+      disabled: !opening.canOpen,
+      onClick: () => {
+        opening.open(true);
+      },
+    }),
+    opening.failureDialog,
+  );
+}
+
 describe("shown document external actions", () => {
   it("sends only the inventory locator and explicit action, including script files", async () => {
     open.mockClear();
     const view = mount(
-      h(DocumentOpenButton, {
+      h(Actions, {
         selected: {
           kind: "specification",
           specification,
@@ -33,13 +58,12 @@ describe("shown document external actions", () => {
         },
       }),
     );
-    click(query(view.container, '[aria-label="Open in editor"]'));
+    click(query(view.container, '[aria-label="Open"]'));
     await act(async () => {
       await Promise.resolve();
     });
     expect(open).toHaveBeenLastCalledWith("s1", "build.py", false);
-    click(query(view.container, '[aria-label="Document opening actions"]'));
-    click(query(document.body, '[role="menuitem"]'));
+    click(query(view.container, '[aria-label="Reveal"]'));
     await act(async () => {
       await Promise.resolve();
     });
@@ -47,9 +71,9 @@ describe("shown document external actions", () => {
     view.unmount();
   });
 
-  it("disables opening without a shown document", () => {
-    const view = mount(h(DocumentOpenButton, { selected: null }));
-    expect(query(view.container, '[aria-label="Open in editor"]').hasAttribute("disabled")).toBe(true);
+  it("cannot open without a shown document", () => {
+    const view = mount(h(Actions, { selected: null }));
+    expect(query(view.container, '[aria-label="Open"]').hasAttribute("disabled")).toBe(true);
     view.unmount();
   });
 });

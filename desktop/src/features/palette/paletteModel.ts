@@ -59,6 +59,8 @@ export const paletteCommands: readonly AppCommand[] = [
   "find_in_document",
   "read_mode",
   "source_mode",
+  "next_file",
+  "previous_file",
   "toggle_sidebar",
   "add_project",
   "refresh_project",

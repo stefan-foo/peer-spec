@@ -2,7 +2,7 @@
 // specification it last showed.
 
 import { StepFailure } from "../window.mjs";
-import { addFixtureProject, FIXTURE_SPECIFICATION } from "./fixture-project.mjs";
+import { addFixtureProject, assertHomeTitleBar, FIXTURE_SPECIFICATION, titleBarContents } from "./fixture-project.mjs";
 
 export const name = "home";
 export const description = "show Home, leave it for a specification, reopen the app on that specification and return Home";
@@ -19,6 +19,7 @@ export async function run(app) {
   let { window } = app;
   await window.waitForSelector("main.home", { timeout: 20_000 });
   await window.waitForText("New specification…");
+  assertHomeTitleBar(await titleBarContents(window));
   await window.screenshot("01-home");
   if (!(await homeSelected(window))) throw new StepFailure("the sidebar's Home row is not selected on Home");
   // Home has no composer or destination pop-ups, and with nothing waiting no strip.

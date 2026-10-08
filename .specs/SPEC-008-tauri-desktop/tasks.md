@@ -1168,12 +1168,22 @@
 
 ### T2.9 Reader
 
+- Status 2026-10-08 (title bar, experience direction D increment 1): the breadcrumb, the zoom
+  group, the Open split button and the disabled Outline are replaced by the specification title,
+  a file strip of its documents (core inventory order; subfolders and non-Markdown files in menu
+  tabs; trailing tabs collapse into More), Ctrl+Tab / Ctrl+Shift+Tab (`next_file`, `previous_file`,
+  also in `menu.rs`) and one View menu (zoom, Open in editor, Reveal). Home's title bar has no
+  document tools. DESIGN.md improvement 65; `mac-session.md` §25. Validation on Windows:
+  typecheck, lint and `npx vitest run src/app src/features/reader` (new `fileStripModel`,
+  `FileStrip`, `ViewMenu`, `appCommands`, `MenuButton` and `useExternalOpening` tests). The
+  `toolbar`, `home` and `reader` e2e scenarios were updated but not run; the layout at 1200 x 800
+  (full title, three labels, no ellipsis) and the open View menu are not seen on screen yet.
 - Status 2026-10-08 (reader and shell gaps): registers shown text/image revisions and shown inline
   discussion source files per window; `DocumentChanged` refreshes keep reading positions. Added
   core-owned inventory document resolution and Open in editor / per-OS Reveal actions. Mermaid
   re-themes its SVGs on explicit appearance changes while retaining viewports; shared canvas now
   uses `#1e1e1e` in dark appearance. No renderer message or protocol JSON change. Focused
-  tests: `DocumentReader`, `DocumentOpenButton`, `openDocuments`, `sharedRenderer` (appearance) and
+  tests: `DocumentReader`, `useExternalOpening` (was `DocumentOpenButton`), `openDocuments`, `sharedRenderer` (appearance) and
   `tauriPresentation`. Validation as under T2.7 (Windows); not checked on screen, so the dark
   canvas colour and the Mermaid re-theme still need the `reader appearance` harness run.
 

@@ -9,28 +9,17 @@ import { ActivityButton } from "../features/editing/ActivityPopover";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { discussionsToggleId } from "../features/discussions/DiscussionsPanel";
 import { useReaderControls } from "../features/reader/ReaderControls";
-import { DocumentOpenButton } from "../features/reader/DocumentOpenButton";
-import { zoomLabel, zoomLimits } from "../features/reader/readerState";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
-import { Breadcrumb } from "./Breadcrumb";
+import { FileStrip } from "./FileStrip";
+import { useSpecificationDocuments } from "./useSpecificationDocuments";
+import { ViewMenu } from "./ViewMenu";
 import { WindowControls } from "./WindowControls";
 import type { WindowChrome } from "./windowChrome";
 
 import "./WindowToolbar.css";
 
 const sidebarShortcut = commandShortcutLabel("toggle_sidebar");
-const zoomInShortcut = commandShortcutLabel("zoom_in");
-const zoomOutShortcut = commandShortcutLabel("zoom_out");
-const zoomActualShortcut = commandShortcutLabel("zoom_actual");
 const discussionsShortcut = commandShortcutLabel("toggle_discussions");
-
-/** Why the tools of features that are not built yet do nothing; the layout stays final. */
-const notAvailableYet = "Not available yet";
-
-/** The tooltip and description of a tool that is not built yet. */
-function notAvailable(label: string): { title: string; "aria-description": string } {
-  return { title: `${label} (${notAvailableYet.toLowerCase()})`, "aria-description": notAvailableYet };
-}
 
 /** Marks a title-bar area that drags the window, where the interface draws the title bar. */
 export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "deep" } {
@@ -74,8 +63,9 @@ interface WindowToolbarProps {
   chrome: WindowChrome;
   sidebarVisible: boolean;
   onToggleSidebar: () => void;
-  /** The selected project or specification, shown as the location. */
+  /** The selected project or specification, whose title the bar shows. */
   selected: SelectedEntry | null;
+  /** Shows a file of the selected specification (the file strip's tabs). */
   onSelect: (selection: CatalogSelection) => void;
   /** Opens the discussion a notification names. */
   onOpenNotification: (notification: AgentNotification) => void;
@@ -87,14 +77,14 @@ const readerModes = [
 ] as const;
 
 /**
- * The content column's part of the unified title bar, in the native order: the app name and the
- * location, then the document tools. The presentation (Read or Source) and the zoom work on the
- * shown document (T2.9). Discussions shows or hides the discussions pane (T3.1), and the bell is the
- * agent notification inbox (T3.3). Activity opens the specification's editing activity (T3.4). Tools
- * of features that are not built yet (outline) are present but disabled, so the layout is final and nothing pretends to work;
- * their tooltip and description say "Not available yet". Discussions, notifications and activity
+ * The content column's part of the unified title bar (desktop/DESIGN.md, improvement 65): the app
+ * name, then the selected specification's title as one plain label and its file strip. Document
+ * tools appear only while a document is shown: the presentation (Read or Source) and the View menu
+ * (zoom, Open in editor, Reveal). On Home, with no specification, the bar holds only the app name
+ * and the panels group, and on Windows the caption buttons; a tool of a feature that is not built
+ * is not drawn. Discussions shows or hides the discussions pane (T3.1), the bell is the agent
+ * notification inbox (T3.3) and Activity opens the specification's editing activity (T3.4); they
  * have keyboard commands (`appCommands.ts`).
- * On Windows the caption buttons end the bar.
  */
 export function WindowToolbar({
   chrome,
@@ -112,6 +102,22 @@ export function WindowToolbar({
   }, [specificationId, panelOpen, setPanelOpen]);
   useAppCommand("toggle_discussions", toggleDiscussions);
 
+  const specification = selected?.kind === "specification" ? selected.specification : null;
+  const title =
+    selected?.kind === "project"
+      ? { text: selected.project.label, detail: selected.project.path }
+      : specification === null
+        ? null
+        : { text: specification.title, detail: specification.path };
+  const documents = useSpecificationDocuments(specification?.id ?? null);
+  const shownPath = selected?.kind === "specification" ? (selected.document?.relative_path ?? null) : null;
+  const openFile = useCallback(
+    (path: string) => {
+      if (specification !== null) onSelect({ kind: "document", specificationId: specification.id, path });
+    },
+    [specification, onSelect],
+  );
+
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
       <div className="toolbar" role="toolbar" aria-label="Main toolbar">
@@ -121,8 +127,24 @@ export function WindowToolbar({
           </div>
         )}
         <span className="toolbar-app-name">Peer Spec</span>
-        <Breadcrumb selected={selected} onSelect={onSelect} />
-        <div className="toolbar-flexible-space" />
+        {title !== null && (
+          <>
+            <span className="toolbar-divider" aria-hidden="true" />
+            <span className="toolbar-title" title={title.detail}>
+              {title.text}
+            </span>
+          </>
+        )}
+        <div className="toolbar-middle">
+          {documents.kind === "loaded" && specification !== null && (
+            <FileStrip documents={documents.entries} shownPath={shownPath} onOpen={openFile} />
+          )}
+          {documents.kind === "failed" && specification !== null && (
+            <span className="toolbar-note" title={documents.message}>
+              Files unavailable
+            </span>
+          )}
+        </div>
         <div className="toolbar-group toolbar-group-panels" role="group" aria-label="Panels">
           <IconButton
             variant="toolbar"
@@ -137,55 +159,22 @@ export function WindowToolbar({
           <NotificationBell onOpen={onOpenNotification} />
           <ActivityButton />
         </div>
-        <div className="toolbar-group toolbar-group-open" role="group" aria-label="Open">
-          <DocumentOpenButton selected={selected} />
-        </div>
-        <div className="toolbar-group toolbar-group-presentation">
-          <SegmentedControl
-            label="Presentation"
-            segments={readerModes}
-            value={reader.mode}
-            onChange={reader.setMode}
-            disabled={!reader.canSwitchMode}
-          />
-        </div>
-        <div className="toolbar-group toolbar-group-zoom" role="group" aria-label="Zoom">
-          <IconButton
-            variant="toolbar"
-            label="Zoom out"
-            shortcut={zoomOutShortcut}
-            icon={<Icon name="zoomOut" />}
-            disabled={!reader.canZoom || reader.zoom <= zoomLimits.minimum}
-            onClick={reader.zoomOut}
-          />
-          <button
-            type="button"
-            className="toolbar-zoom-value"
-            title={`Actual size (${zoomActualShortcut})`}
-            aria-label={`Actual size, ${zoomLabel(reader.zoom)}`}
-            disabled={!reader.canZoom}
-            onClick={reader.zoomActual}
-          >
-            {zoomLabel(reader.zoom)}
-          </button>
-          <IconButton
-            variant="toolbar"
-            label="Zoom in"
-            shortcut={zoomInShortcut}
-            icon={<Icon name="zoomIn" />}
-            disabled={!reader.canZoom || reader.zoom >= zoomLimits.maximum}
-            onClick={reader.zoomIn}
-          />
-        </div>
-        <div className="toolbar-group" role="group" aria-label="View">
-          <IconButton
-            variant="toolbar"
-            label="Show outline"
-            {...notAvailable("Show outline")}
-            icon={<Icon name="outline" />}
-            disabled
-          />
-        </div>
+        {reader.document !== null && (
+          <>
+            <div className="toolbar-group toolbar-group-presentation">
+              <SegmentedControl
+                label="Presentation"
+                segments={readerModes}
+                value={reader.mode}
+                onChange={reader.setMode}
+                disabled={!reader.canSwitchMode}
+              />
+            </div>
+            <div className="toolbar-group">
+              <ViewMenu selected={selected} />
+            </div>
+          </>
+        )}
       </div>
       {chrome === "custom" && <WindowControls />}
     </header>
