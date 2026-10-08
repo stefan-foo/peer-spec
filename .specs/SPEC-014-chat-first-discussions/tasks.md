@@ -12,7 +12,7 @@
 ### Gates
 
 - **G1 Design review.** *Open.* The user has not reviewed design.md; D7 lets T1–T4 and T6–T7 proceed. A review that changes a decision updates the affected tasks before they continue.
-- **G2 Project discussion entry point.** *Open (D8).* No interface path creates a project discussion. T5 and T8 wait for the user's decision; T4, T6 and T7 are core and host work, testable without it.
+- **G2 Project discussion entry point.** *Decided (D11, 2026-10-08): Home start composer with a project selector and the project page.* Formerly open (D8): No interface path creates a project discussion. T5 and T8 wait for the user's decision; T4, T6 and T7 are core and host work, testable without it.
 - **G3 REQ-082 scope.** *Open (Q5).* T11 is not authorized.
 - **G4 Mac session.** T9 needs an Apple Silicon Mac; until then every macOS box stays open and is reported as not run.
 
