@@ -179,14 +179,18 @@ export function runAppCommand(command: AppCommand): void {
   run(command, "interface");
 }
 
-/** Whether a control is mounted that handles `command` now; the palette lists only such commands. */
+/** Whether a mounted, enabled control handles `command` now; the palette lists only such commands. */
 export function isAppCommandAvailable(command: AppCommand): boolean {
   return handlers.has(command);
 }
 
-/** Registers `handler` for `command` while the calling component is mounted; the latest registration wins. */
-export function useAppCommand(command: AppCommand, handler: () => void): void {
-  useEffect(() => register(command, handler), [command, handler]);
+/**
+ * Registers `handler` for `command` while the calling component is mounted and `enabled`; the
+ * latest registration wins. A command that cannot act now (no project selected, one file only) is
+ * not registered, so the palette does not offer it and its shortcut does nothing.
+ */
+export function useAppCommand(command: AppCommand, handler: () => void, enabled = true): void {
+  useEffect(() => (enabled ? register(command, handler) : undefined), [command, handler, enabled]);
 }
 
 /**
