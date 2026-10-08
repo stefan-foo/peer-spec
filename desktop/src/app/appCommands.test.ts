@@ -56,6 +56,33 @@ describe("A disabled command", () => {
   });
 });
 
+describe("An open modal dialog", () => {
+  it("suspends the shortcuts behind it but not Quit, and releases them when it closes", () => {
+    const addSpecification = vi.fn();
+    const quit = vi.fn();
+    function Commands() {
+      useAppCommandSources();
+      useAppCommand("add_specification", addSpecification);
+      useAppCommand("quit", quit);
+      return h("button");
+    }
+    const view = mount(h(Commands));
+    const dialog = document.createElement("dialog");
+    dialog.setAttribute("open", "");
+    document.body.append(dialog);
+
+    pressKey(view.container, "n", { ctrlKey: true });
+    expect(addSpecification).not.toHaveBeenCalled();
+    pressKey(view.container, "q", { ctrlKey: true });
+    expect(quit).toHaveBeenCalledOnce();
+
+    dialog.remove();
+    pressKey(view.container, "n", { ctrlKey: true });
+    expect(addSpecification).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+});
+
 describe("Open palette command", () => {
   it("is Ctrl+K, collides with no other shortcut and is named", () => {
     const handler = vi.fn();

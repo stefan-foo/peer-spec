@@ -158,7 +158,21 @@ function register(command: AppCommand, handler: () => void): () => void {
   };
 }
 
+/**
+ * Whether a modal dialog (a sheet, Settings, the command palette) is open. Every dialog of the
+ * interface is a modal `<dialog>`, which owns the keyboard while it is open.
+ */
+function modalDialogOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}
+
 function run(requested: AppCommand, source: CommandSource): void {
+  // A modal dialog suspends the application's shortcuts and menu commands, so nothing acts behind
+  // it. Quit still works: it asks about unsaved work in a dialog of its own. The dialog's own
+  // controls (the palette running a command it was asked for) are `interface` requests.
+  if (source !== "interface" && requested !== "quit" && modalDialogOpen()) {
+    return;
+  }
   // As in the native app, Find searches the projects while the project tree (the only tree) has focus.
   const inCatalogTree = (document.activeElement?.closest('[role="tree"]') ?? null) !== null;
   const command = requested === "find_in_document" && inCatalogTree ? "search_projects" : requested;
