@@ -78,7 +78,9 @@ pub struct ChangeNotice {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ChangeKind {
     /// Collaboration runtime phase changed, including a failed preference commit. Re-read it.
-    CollaborationChanged,
+    /// The optional durable preference generation is context, not a deduplication version:
+    /// several runtime phases can change without another preference commit.
+    CollaborationChanged { generation: Option<u64> },
     /// Immutable creation evidence was published or its review decision changed.
     CreationProposalChanged {
         conversation_id: String,

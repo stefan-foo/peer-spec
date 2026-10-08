@@ -54,8 +54,12 @@ use mdns_sd::{
     ScopedIp, ServiceDaemon, ServiceEvent, ServiceInfo,
 };
 
+use super::lifecycle::{
+    CollaborationFailure, CollaborationGateError, CollaborationResource, RegisteredResource,
+};
 use super::protocol::hello::PROTOCOL_MAJOR;
 use super::protocol::scalar::WireUuid;
+use crate::Workbench;
 
 /// The DNS-SD service type browsed and advertised.
 pub const SERVICE_TYPE: &str = "_peerspec._tcp.local.";
@@ -652,6 +656,8 @@ pub enum NetworkStatus {
 /// error text, bounded, and never contains session data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DiscoveryError {
+    /// The capability no longer admits this search or advertisement.
+    Capability(CollaborationGateError),
     /// The library thread or its sockets could not be created.
     DaemonStart { detail: String },
     /// A command to the library failed.
@@ -699,6 +705,7 @@ fn bounded_detail(error: impl fmt::Display) -> String {
 impl fmt::Display for DiscoveryError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Capability(_) => formatter.write_str("collaboration is not active"),
             Self::DaemonStart { detail } => {
                 write!(formatter, "discovery could not start: {detail}")
             }
@@ -719,6 +726,12 @@ impl fmt::Display for DiscoveryError {
 
 impl std::error::Error for DiscoveryError {}
 
+impl From<CollaborationGateError> for DiscoveryError {
+    fn from(error: CollaborationGateError) -> Self {
+        Self::Capability(error)
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The library thread
 // ---------------------------------------------------------------------------------------------
@@ -736,6 +749,7 @@ struct Radio {
     /// Addresses on which the library confirmed the multicast join.
     joined: BTreeMap<IpAddr, NetworkInterface>,
     stopped: bool,
+    shutdown_reply: Option<Receiver<DaemonStatus>>,
 }
 
 impl Radio {
@@ -756,6 +770,7 @@ impl Radio {
             seen: Arc::new(Mutex::new(BTreeMap::new())),
             joined: BTreeMap::new(),
             stopped: false,
+            shutdown_reply: None,
         };
         radio.select_interfaces(policy)?;
         Ok(radio)
@@ -848,15 +863,27 @@ impl Radio {
         if self.stopped {
             return Ok(());
         }
-        self.stopped = true;
-        let confirmation = match self.daemon.shutdown() {
-            Ok(confirmation) => confirmation,
-            // The thread is already gone.
-            Err(mdns_sd::Error::DaemonShutdown) => return Ok(()),
-            Err(error) => return Err(DiscoveryError::command(error)),
-        };
-        match confirmation.recv_timeout(DAEMON_REPLY_TIMEOUT) {
-            Ok(DaemonStatus::Shutdown) | Err(RecvTimeoutError::Disconnected) => Ok(()),
+        if self.shutdown_reply.is_none() {
+            self.shutdown_reply = match self.daemon.shutdown() {
+                Ok(confirmation) => Some(confirmation),
+                Err(mdns_sd::Error::DaemonShutdown) => {
+                    self.stopped = true;
+                    return Ok(());
+                }
+                Err(error) => return Err(DiscoveryError::command(error)),
+            };
+        }
+        match self
+            .shutdown_reply
+            .as_ref()
+            .expect("shutdown reply was assigned")
+            .recv_timeout(DAEMON_REPLY_TIMEOUT)
+        {
+            Ok(DaemonStatus::Shutdown) | Err(RecvTimeoutError::Disconnected) => {
+                self.stopped = true;
+                self.shutdown_reply = None;
+                Ok(())
+            }
             Ok(_) | Err(RecvTimeoutError::Timeout) => Err(DiscoveryError::ShutdownTimedOut),
         }
     }
@@ -910,15 +937,30 @@ impl Advertisement {
     /// firewall or Local Network prompt on first use); call it only when the person turned
     /// Visible nearby on. The result may still be [`NetworkStatus::NoEligibleInterface`] or
     /// [`NetworkStatus::MulticastUnavailable`]: ask [`AdvertisingHandle::network_status`].
-    pub fn start(&self, policy: &InterfacePolicy) -> Result<AdvertisingHandle, DiscoveryError> {
-        self.start_on_port(policy, mdns_sd::MDNS_PORT)
+    pub fn start(
+        &self,
+        workbench: &Workbench,
+        policy: &InterfacePolicy,
+    ) -> Result<AdvertisingHandle, DiscoveryError> {
+        self.start_on_port(workbench, policy, mdns_sd::MDNS_PORT)
     }
 
     fn start_on_port(
         &self,
+        workbench: &Workbench,
         policy: &InterfacePolicy,
         mdns_port: u16,
     ) -> Result<AdvertisingHandle, DiscoveryError> {
+        Ok(AdvertisingHandle {
+            resource: RegisteredResource::start(workbench, || self.start_radio(policy, mdns_port))?,
+        })
+    }
+
+    fn start_radio(
+        &self,
+        policy: &InterfacePolicy,
+        mdns_port: u16,
+    ) -> Result<AdvertisingResource, DiscoveryError> {
         let radio = Radio::start(policy, mdns_port)?;
         // A random host name: the machine's own name says more than the protocol allows.
         let host_name = format!(
@@ -946,7 +988,7 @@ impl Advertisement {
             .daemon
             .register(service)
             .map_err(DiscoveryError::command)?;
-        Ok(AdvertisingHandle {
+        Ok(AdvertisingResource {
             radio,
             fullname,
             withdrawn: false,
@@ -957,23 +999,32 @@ impl Advertisement {
 /// A running advertisement. Stopping or dropping it sends the goodbye record and ends the library
 /// thread; dropping may block for up to a few seconds if the library does not answer.
 pub struct AdvertisingHandle {
+    resource: RegisteredResource<AdvertisingResource>,
+}
+
+impl AdvertisingHandle {
+    /// Multicast availability, or an explicit inactive-capability error after disable.
+    pub fn network_status(&mut self) -> Result<NetworkStatus, DiscoveryError> {
+        self.resource
+            .with(|resource| Ok(resource.radio.network_status()))
+    }
+
+    /// Withdraws and stops this resource; a failed shutdown stays owned for retry on disable.
+    pub fn stop(self) -> Result<(), DiscoveryError> {
+        let result = self.resource.with(AdvertisingResource::finish);
+        self.resource.stop();
+        result
+    }
+}
+
+/// Advertisement thread and goodbye state owned by the lifecycle registry.
+struct AdvertisingResource {
     radio: Radio,
     fullname: String,
     withdrawn: bool,
 }
 
-impl AdvertisingHandle {
-    /// Whether multicast is joined on at least one admitted interface right now.
-    pub fn network_status(&mut self) -> NetworkStatus {
-        self.radio.network_status()
-    }
-
-    /// Withdraws the advertisement and stops the library thread, reporting the first failure
-    /// after attempting both.
-    pub fn stop(mut self) -> Result<(), DiscoveryError> {
-        self.finish()
-    }
-
+impl AdvertisingResource {
     fn finish(&mut self) -> Result<(), DiscoveryError> {
         let withdrawal = self.withdraw();
         let shutdown = self.radio.shutdown();
@@ -996,7 +1047,14 @@ impl AdvertisingHandle {
     }
 }
 
-impl Drop for AdvertisingHandle {
+impl CollaborationResource for AdvertisingResource {
+    fn shutdown(&mut self) -> Result<(), CollaborationFailure> {
+        self.finish()
+            .map_err(|_| CollaborationFailure::ComponentShutdown)
+    }
+}
+
+impl Drop for AdvertisingResource {
     fn drop(&mut self) {
         let _ = self.finish();
     }
@@ -1171,20 +1229,61 @@ impl SessionTable {
 /// when its small event queue is full, so poll regularly while the Join workflow is open and stop
 /// the search when it closes.
 pub struct Browser {
+    resource: RegisteredResource<BrowsingResource>,
+}
+
+impl Browser {
+    /// Starts only for an explicit Join action in an enabled installation.
+    pub fn start(workbench: &Workbench, policy: &InterfacePolicy) -> Result<Self, DiscoveryError> {
+        Self::start_on_port(workbench, policy, mdns_sd::MDNS_PORT)
+    }
+
+    fn start_on_port(
+        workbench: &Workbench,
+        policy: &InterfacePolicy,
+        mdns_port: u16,
+    ) -> Result<Self, DiscoveryError> {
+        Ok(Self {
+            resource: RegisteredResource::start(workbench, || {
+                BrowsingResource::start_on_port(policy, mdns_port)
+            })?,
+        })
+    }
+
+    /// Bounded poll; an obsolete callback cannot publish a listing after deactivation.
+    pub fn poll(&mut self, wait: Duration) -> Result<Vec<BrowseUpdate>, DiscoveryError> {
+        self.resource.with(|resource| resource.poll(wait))
+    }
+
+    /// Copies the bounded current listing set, refusing an inactive capability.
+    pub fn sessions(&self) -> Result<Vec<DiscoveredSession>, DiscoveryError> {
+        self.resource
+            .with(|resource| Ok(resource.table.sessions.values().cloned().collect()))
+    }
+
+    /// Multicast availability, or an explicit inactive-capability error.
+    pub fn network_status(&mut self) -> Result<NetworkStatus, DiscoveryError> {
+        self.resource
+            .with(|resource| Ok(resource.radio.network_status()))
+    }
+
+    /// Drops the receiver before shutdown so a full library queue cannot block termination.
+    pub fn stop(self) -> Result<(), DiscoveryError> {
+        let result = self.resource.with(BrowsingResource::finish);
+        self.resource.stop();
+        result
+    }
+}
+
+/// Search thread, receiver and bounded listings owned by the lifecycle registry.
+struct BrowsingResource {
     radio: Radio,
     events: Option<Receiver<ServiceEvent>>,
     table: SessionTable,
     allow_loopback: bool,
 }
 
-impl Browser {
-    /// Starts browsing on the interfaces `policy` admits. Starts a library thread and binds UDP
-    /// 5353 (which can raise the operating system's firewall or Local Network prompt on first
-    /// use); call it only while the Join workflow is open, never in the background.
-    pub fn start(policy: &InterfacePolicy) -> Result<Self, DiscoveryError> {
-        Self::start_on_port(policy, mdns_sd::MDNS_PORT)
-    }
-
+impl BrowsingResource {
     fn start_on_port(policy: &InterfacePolicy, mdns_port: u16) -> Result<Self, DiscoveryError> {
         let radio = Radio::start(policy, mdns_port)?;
         let events = radio
@@ -1226,22 +1325,6 @@ impl Browser {
         Ok(updates)
     }
 
-    /// The current listings, ordered by instance name.
-    pub fn sessions(&self) -> impl Iterator<Item = &DiscoveredSession> {
-        self.table.sessions.values()
-    }
-
-    /// Whether multicast is joined on at least one admitted interface right now. With `Ready` and
-    /// no listings, "nothing found" and "inbound traffic blocked by a firewall" look the same.
-    pub fn network_status(&mut self) -> NetworkStatus {
-        self.radio.network_status()
-    }
-
-    /// Stops the search and the library thread.
-    pub fn stop(mut self) -> Result<(), DiscoveryError> {
-        self.finish()
-    }
-
     fn finish(&mut self) -> Result<(), DiscoveryError> {
         // The library blocks sending to a full queue; dropping the receiver releases it so it can
         // see the shutdown command.
@@ -1250,7 +1333,14 @@ impl Browser {
     }
 }
 
-impl Drop for Browser {
+impl CollaborationResource for BrowsingResource {
+    fn shutdown(&mut self) -> Result<(), CollaborationFailure> {
+        self.finish()
+            .map_err(|_| CollaborationFailure::ComponentShutdown)
+    }
+}
+
+impl Drop for BrowsingResource {
     fn drop(&mut self) {
         let _ = self.finish();
     }

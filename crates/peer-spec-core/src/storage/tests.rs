@@ -643,6 +643,10 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "creation_proposals_one_pending",
             "sqlite_autoindex_creation_proposals_1",
             "sqlite_autoindex_creation_proposals_2",
+            "sqlite_autoindex_known_people_1",
+            "sqlite_autoindex_known_hosts_1",
+            "known_people_bound",
+            "known_hosts_bound",
         ]
         .map(str::to_owned),
     );
@@ -884,10 +888,12 @@ fn a_failed_creation_upgrade_rolls_back_every_change() {
 fn populated_schema_16(scratch: &Scratch) {
     populated_schema_14(scratch);
     let db = database(&scratch.0);
-    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;").unwrap();
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
     upgrade_to_15(&db).unwrap();
     upgrade_to_16(&db).unwrap();
-    db.execute_batch("PRAGMA user_version=16; COMMIT; PRAGMA foreign_keys=ON;").unwrap();
+    db.execute_batch("PRAGMA user_version=16; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
 }
 
 #[test]
@@ -897,14 +903,25 @@ fn schema_16_collaboration_upgrade_preserves_populated_data_and_16_build_refuses
     let before = owned_rows(&database(&scratch.0));
     let store = scratch.open().unwrap();
     assert_eq!(owned_rows(&store.connection), before);
-    assert_eq!(store.connection.pragma_query_value(None,"user_version", |r| r.get::<_, i64>(0)).unwrap(), 17);
+    assert_eq!(
+        store
+            .connection
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        17
+    );
     let capability = crate::collaboration::persistence::read_capability(&store.connection).unwrap();
     assert!(!capability.enabled);
     assert_eq!(capability.generation, 0);
     let namespace = capability.namespace;
     drop(store);
-    assert_eq!(inspect_for(&scratch.0,16).unwrap(), StoreGeneration::Newer);
-    assert_eq!(crate::collaboration::persistence::read_capability(&scratch.open().unwrap().connection).unwrap().namespace, namespace);
+    assert_eq!(inspect_for(&scratch.0, 16).unwrap(), StoreGeneration::Newer);
+    assert_eq!(
+        crate::collaboration::persistence::read_capability(&scratch.open().unwrap().connection)
+            .unwrap()
+            .namespace,
+        namespace
+    );
 }
 
 #[test]
@@ -913,7 +930,8 @@ fn failed_schema_16_collaboration_upgrade_rolls_back_tables_data_and_version() {
     populated_schema_16(&scratch);
     let db = database(&scratch.0);
     // Failure occurs after the capability and people tables were created.
-    db.execute_batch("CREATE TABLE known_hosts(blocking INTEGER);").unwrap();
+    db.execute_batch("CREATE TABLE known_hosts(blocking INTEGER);")
+        .unwrap();
     let schema = schema_entries(&db);
     let rows = owned_rows(&db);
     drop(db);
@@ -921,5 +939,9 @@ fn failed_schema_16_collaboration_upgrade_rolls_back_tables_data_and_version() {
     let db = database(&scratch.0);
     assert_eq!(schema_entries(&db), schema);
     assert_eq!(owned_rows(&db), rows);
-    assert_eq!(db.pragma_query_value(None,"user_version", |r| r.get::<_, i64>(0)).unwrap(),16);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        16
+    );
 }

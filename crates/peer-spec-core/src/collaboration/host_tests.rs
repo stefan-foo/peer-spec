@@ -6,7 +6,9 @@ use crate::collaboration::guest::{
     self, GuestConnection, JoinError, JoinRequest, JoinTarget, JoinTimings, JoinedSession,
 };
 use crate::collaboration::invitation::INVITATION_LIFETIME;
+use crate::collaboration::lifecycle::CollaborationConnectionScope;
 use crate::collaboration::protocol::hello::PROTOCOL_MINOR;
+use crate::collaboration::test_fixture::Installation;
 use crate::collaboration::tls::HostKeyExpectation;
 use crate::collaboration::trust::KnownHosts;
 use std::io::{Read, Write};
@@ -26,6 +28,7 @@ struct Host {
     session: HostSession,
     pin: KeyPin,
     known_people: Arc<Mutex<KnownPeople>>,
+    installation: Arc<Installation>,
 }
 
 fn start_host(
@@ -34,6 +37,7 @@ fn start_host(
     mode: JoinMode,
     timings: HostTimings,
 ) -> Host {
+    let installation = Arc::new(Installation::new());
     let config = HostConfig {
         session: new_uuid(),
         epoch: new_uuid(),
@@ -45,9 +49,11 @@ fn start_host(
         timings,
     };
     Host {
-        session: HostSession::start(identity, Arc::clone(&known_people), config).unwrap(),
+        session: HostSession::start(&installation, identity, Arc::clone(&known_people), config)
+            .unwrap(),
         pin: identity.pin(),
         known_people,
+        installation,
     }
 }
 
@@ -64,14 +70,78 @@ fn host_with(mode: JoinMode, timings: HostTimings) -> Host {
     )
 }
 
+#[test]
+fn disabling_the_host_stops_listeners_workers_admissions_and_old_groups() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Viewer);
+    let address = host.session.enrollment_addresses()[0];
+    assert_eq!(
+        host.installation
+            .set_collaboration_enabled(false)
+            .unwrap()
+            .phase,
+        super::super::lifecycle::CollaborationPhase::Disabled
+    );
+    assert_eq!(host.session.open_connections(), 0);
+    assert_eq!(
+        host.session.membership(&guest.pin()),
+        Err(MembershipRefusal::SessionEnded)
+    );
+    assert!(host.session.pending().is_empty());
+    assert!(matches!(
+        host.session.invite(wall_clock_ms()),
+        Err(HostError::Ended)
+    ));
+    assert_closed(&mut joined.group.control, Duration::from_secs(1));
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    host.installation.set_collaboration_enabled(true).unwrap();
+    assert!(TcpStream::connect_timeout(&address, Duration::from_millis(100)).is_err());
+    assert_eq!(
+        host.session.membership(&guest.pin()),
+        Err(MembershipRefusal::SessionEnded)
+    );
+}
+
+#[test]
+fn disabling_a_guest_cancels_pending_join_and_fences_connected_buffered_work() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let pending = guest.join("Bob", discovered(&host.session, None));
+    wait_until(|| host.session.pending().first().cloned());
+    guest.installation.set_collaboration_enabled(false).unwrap();
+    assert!(pending.join().unwrap().0.is_err());
+    wait_until(|| host.session.pending().is_empty().then_some(()));
+    guest.installation.set_collaboration_enabled(true).unwrap();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Viewer);
+    guest.installation.set_collaboration_enabled(false).unwrap();
+    assert!(matches!(
+        joined
+            .group
+            .control
+            .receive(Instant::now() + Duration::from_secs(1)),
+        Err(TransportError::Closed)
+    ));
+    guest.installation.set_collaboration_enabled(true).unwrap();
+    assert!(matches!(
+        joined
+            .group
+            .control
+            .send(&Heartbeat {}, Instant::now() + Duration::from_secs(1)),
+        Err(TransportError::Closed)
+    ));
+}
+
 struct Guest {
     identity: Arc<DeviceIdentity>,
     known_hosts: Arc<Mutex<KnownHosts>>,
+    installation: Arc<Installation>,
 }
 
 impl Guest {
     fn new() -> Self {
         Self {
+            installation: Arc::new(Installation::new()),
             identity: Arc::new(DeviceIdentity::ephemeral()),
             known_hosts: Arc::new(Mutex::new(KnownHosts::new())),
         }
@@ -83,12 +153,14 @@ impl Guest {
 
     /// Joins on a new thread; the result carries every comparison code the guest showed.
     fn join(&self, label: &str, target: JoinTarget) -> JoinHandle<JoinOutcome> {
+        let installation = Arc::clone(&self.installation);
         let identity = Arc::clone(&self.identity);
         let known_hosts = Arc::clone(&self.known_hosts);
         let label = name(label);
         thread::spawn(move || {
             let mut codes = Vec::new();
             let result = guest::join(
+                &installation,
                 JoinRequest {
                     identity: &identity,
                     name: &label,
@@ -448,6 +520,7 @@ fn an_unknown_device_cannot_reach_the_data_listener() {
         data_port: host.session.data_addresses()[0].port(),
     };
     let refused = guest::attach(
+        &CollaborationConnectionScope::new(&host.installation).unwrap(),
         &stranger,
         host.pin,
         host.session.data_addresses()[0],
@@ -480,6 +553,7 @@ fn group_tokens_expire_bind_to_the_key_and_a_new_group_fences_the_old() {
     // A new control attach makes a new group and closes the old group's sockets.
     let issued = Instant::now();
     let (_control, token) = guest::attach(
+        &CollaborationConnectionScope::new(&alice.installation).unwrap(),
         &alice.identity,
         host.pin,
         first.data_address,
@@ -499,6 +573,7 @@ fn group_tokens_expire_bind_to_the_key_and_a_new_group_fences_the_old() {
 
     // Bob, a member with his own key, cannot use Alice's token.
     let foreign = guest::attach(
+        &CollaborationConnectionScope::new(&bob.installation).unwrap(),
         &bob.identity,
         host.pin,
         bob_joined.data_address,
@@ -517,6 +592,7 @@ fn group_tokens_expire_bind_to_the_key_and_a_new_group_fences_the_old() {
     // After the attach window the token admits nothing.
     thread::sleep(window.saturating_sub(issued.elapsed()) + Duration::from_millis(100));
     let late = guest::attach(
+        &CollaborationConnectionScope::new(&alice.installation).unwrap(),
         &alice.identity,
         host.pin,
         first.data_address,
@@ -565,6 +641,7 @@ fn revocation_closes_every_path_promptly_and_rejoining_needs_admit() {
     );
     assert!(matches!(
         guest::attach(
+            &CollaborationConnectionScope::new(&guest.installation).unwrap(),
             &guest.identity,
             host.pin,
             joined.data_address,
