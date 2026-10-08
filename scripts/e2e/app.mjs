@@ -18,6 +18,8 @@ const FIXTURE_PROJECT = join(HARNESS_DIRECTORY, "fixtures", "reading-project");
 const CDP_PORT_VARIABLE = "PEER_SPEC_E2E_CDP_PORT";
 const LAUNCH_TIMEOUT_MS = 60_000;
 const QUIT_TIMEOUT_MS = 20_000;
+/** How long the app may take to exit after its windows are asked to close, before it is killed. */
+const CLOSE_TIMEOUT_MS = 5_000;
 
 /** The debug executable: `PEER_SPEC_E2E_APP`, or the shared Cargo target's debug build. */
 function appExecutable() {
@@ -37,6 +39,68 @@ function freePort() {
       server.close(() => resolvePort(port));
     });
   });
+}
+
+/** Resolves true once `child` has exited, or false after `timeoutMs`. */
+function exitWithin(child, timeoutMs) {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve(true);
+  return new Promise((resolveExit) => {
+    const timer = setTimeout(() => resolveExit(false), timeoutMs);
+    child.once("exit", () => {
+      clearTimeout(timer);
+      resolveExit(true);
+    });
+  });
+}
+
+/**
+ * Ends an app that did not quit through its own flow: first asks its windows to close
+ * (`taskkill` without `/F` posts WM_CLOSE) and waits up to CLOSE_TIMEOUT_MS, then ends its process
+ * tree. A Git process the app was starting when it was killed is not part of that tree any more,
+ * so any `git.exe` left running for this run's data directory is ended too. Returns what was
+ * done, for the failure message.
+ */
+async function endApp(child, dataDirectory) {
+  spawnSync("taskkill", ["/PID", String(child.pid)]);
+  if (await exitWithin(child, CLOSE_TIMEOUT_MS)) return "it exited once its windows were asked to close";
+  spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+  await exitWithin(child, CLOSE_TIMEOUT_MS);
+  const leftovers = endLeftoverGit(dataDirectory);
+  return leftovers.length === 0
+    ? "its process tree was ended"
+    : `its process tree was ended, and Git processes it left for this run were ended: ${leftovers.join(", ")}`;
+}
+
+/**
+ * Ends every `git.exe` whose command line names exactly this run's hooks folder: the app passes
+ * `-c core.hooksPath=<data directory>\empty-git-hooks` to every Git it starts, and each run has
+ * its own data directory, so no other Git matches. Returns the ended PIDs.
+ */
+function endLeftoverGit(dataDirectory) {
+  const option = `core.hooksPath=${join(dataDirectory, "empty-git-hooks")}`;
+  const listing = spawnSync(
+    "powershell.exe",
+    [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      "Get-CimInstance Win32_Process -Filter \"Name='git.exe'\" | Select-Object ProcessId, CommandLine | ConvertTo-Json -Compress",
+    ],
+    { encoding: "utf8" },
+  );
+  if (listing.status !== 0) throw new StepFailure(`Listing Git processes failed: ${listing.stderr.trim()}`);
+  const text = listing.stdout.trim();
+  const processes = text === "" ? [] : [JSON.parse(text)].flat();
+  const ended = [];
+  for (const { ProcessId: pid, CommandLine: commandLine } of processes) {
+    // The option must end at a separator, so a run directory that prefixes another never matches.
+    const at = commandLine?.indexOf(option) ?? -1;
+    const next = at < 0 ? undefined : commandLine[at + option.length];
+    if (at < 0 || (next !== undefined && next !== " " && next !== '"')) continue;
+    spawnSync("taskkill", ["/PID", String(pid), "/F"]);
+    ended.push(pid);
+  }
+  return ended;
 }
 
 function git(directory, ...args) {
@@ -108,8 +172,9 @@ export class LaunchedApp {
 
   /**
    * Quits through the app's own quit flow (Ctrl+Q) and waits for the process to exit. When it does
-   * not exit in time the process tree is ended and a failure is thrown, because an app that does
-   * not quit is a defect the scenario must report.
+   * not exit in time the app is ended (`endApp`: its windows are asked to close, then its process
+   * tree is killed) and a failure is thrown, because an app that does not quit is a defect the
+   * scenario must report.
    */
   async quit() {
     const { process: child, connection, window } = this.#session;
@@ -131,8 +196,8 @@ export class LaunchedApp {
     ]);
     connection.close();
     if (!quitInTime) {
-      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
-      throw new StepFailure(`The app did not exit within ${QUIT_TIMEOUT_MS} ms of Ctrl+Q; its process tree was ended.`);
+      const ended = await endApp(child, this.#run.dataDirectory);
+      throw new StepFailure(`The app did not exit within ${QUIT_TIMEOUT_MS} ms of Ctrl+Q; ${ended}.`);
     }
   }
 
@@ -201,9 +266,9 @@ async function startApp({ executable, dataDirectory, outputDirectory, logPath })
     await window.waitUntil("the interface to mount", () => window.evaluate(`document.querySelector(".startup-gate") !== null`));
     return { process: child, connection, window };
   } catch (error) {
-    // No scenario can quit an app it never reached; end the process tree this launch started.
+    // No scenario can quit an app it never reached; end the app this launch started.
     connection?.close();
-    if (child.exitCode === null) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+    if (child.exitCode === null) await endApp(child, dataDirectory);
     throw error;
   }
 }
