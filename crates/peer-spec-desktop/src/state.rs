@@ -2,6 +2,7 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use peer_spec_core::{StoreRefusal, Workbench, WorkbenchError, WorkbenchFailure};
@@ -21,6 +22,8 @@ pub(crate) struct LaunchedWorkbench {
     opened: RwLock<Result<Arc<Workbench>, WorkbenchFailure>>,
     /// Serializes retry and Start fresh, so two attempts never compete for the directory lock.
     transition: Mutex<()>,
+    /// The quit flow's [`Self::release`] closed the open workbench.
+    released: AtomicBool,
 }
 
 impl LaunchedWorkbench {
@@ -33,6 +36,7 @@ impl LaunchedWorkbench {
             arguments,
             opened: RwLock::new(opened),
             transition: Mutex::new(()),
+            released: AtomicBool::new(false),
         }
     }
 
@@ -149,9 +153,16 @@ impl LaunchedWorkbench {
         match self.workbench() {
             Ok(workbench) => workbench
                 .close()
+                .map(|()| self.released.store(true, Ordering::SeqCst))
                 .map_err(|error| WorkbenchFailure::from(&error)),
             Err(_) => Ok(()),
         }
+    }
+
+    /// Whether this process still holds an open data directory: the open succeeded and
+    /// [`Self::release`] has not closed it.
+    pub(crate) fn holds_data_directory(&self) -> bool {
+        self.workbench().is_ok() && !self.released.load(Ordering::SeqCst)
     }
 }
 
@@ -238,7 +249,13 @@ mod tests {
             .release()
             .expect("a refused launch has nothing to release");
 
+        assert!(holder.holds_data_directory());
+        assert!(
+            !refused.holds_data_directory(),
+            "a refused launch holds nothing"
+        );
         holder.release().expect("an idle workbench closes");
+        assert!(!holder.holds_data_directory(), "the release closed it");
         assert!(matches!(
             still_referenced.prepare_shutdown(),
             Err(WorkbenchError::Closed(_))
