@@ -17,6 +17,7 @@ import { describeFailure } from "../../ipc/host";
 import { useDiscussions } from "../discussions/DiscussionsContext";
 import { discussionMarkers } from "../discussions/discussionModel";
 import { InlineDiscussionCard } from "../discussions/InlineDiscussionCard";
+import { useReaderReview } from "../review/useReaderReview";
 import {
   type AnchorReveal,
   type ContentDiscussions,
@@ -202,6 +203,7 @@ export function DocumentReader({
   const [reattachFailure, setReattachFailure] = useState<string | null>(null);
   const [startFailure, setStartFailure] = useState<string | null>(null);
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
+  const review = useReaderReview(specification.id, path, shownRevision, document.title, onOpenDocument);
   const shownSpans = result?.kind === "text" ? result.snapshot.source_spans : null;
   const markers = useMemo(
     () =>
@@ -335,6 +337,7 @@ export function DocumentReader({
   if (document.kind === "Unsupported") {
     return (
       <section className="document-reader" aria-label={document.title}>
+        {review.toolbar}
         <p className="empty-state">{`${document.title}: Peer Spec can’t preview this file.`}</p>
       </section>
     );
@@ -344,7 +347,32 @@ export function DocumentReader({
   const canFind = document.kind === "Markdown" || document.kind === "SourceText";
 
   return (
-    <section className="document-reader" aria-label={document.title}>
+    <section
+      className="document-reader"
+      aria-label={document.title}
+      tabIndex={0}
+      onKeyDown={(event) => {
+        const target = event.target;
+        if (
+          event.defaultPrevented ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          event.nativeEvent.isComposing ||
+          (target instanceof Element &&
+            target.closest(
+              "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']",
+            ))
+        )
+          return;
+        if (event.key === "]" || event.key === "[") {
+          event.preventDefault();
+          review.step(event.key === "]" ? 1 : -1);
+        }
+      }}
+    >
+      {review.toolbar}
       {find.open && canFind && (
         <FindBar
           target={mode === "source" ? sourceTarget : readTarget}
@@ -412,6 +440,7 @@ export function DocumentReader({
             onRevealed={revealed}
             onOpenDocument={openLink}
             onFindTarget={setReadTarget}
+            suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
           />
         )}

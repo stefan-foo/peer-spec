@@ -12,6 +12,7 @@ import {
 import type { DiscussionAnchor, Draft, SubmitReceipt } from "../../generated/bindings";
 import { startNewDiscussion } from "../../ipc/composer";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
+import { ReviewNavigationProvider } from "../review/ReviewNavigation";
 import { AgentModelsProvider } from "../composer/AgentModels";
 import { ComposerSessionsProvider, useComposerRegistry } from "../composer/ComposerSessions";
 import { type SpecificationDrafts, useSpecificationDrafts } from "../composer/useSpecificationDrafts";
@@ -137,7 +138,7 @@ const DiscussionsContext = createContext<DiscussionsState | null>(null);
  */
 export function DiscussionsProvider(props: {
   specificationId: string | null;
-  openDocument: (specificationId: string, path: string) => void;
+  openDocument?: (specificationId: string, path: string) => void;
   children: ReactNode;
 }) {
   return (
@@ -163,7 +164,7 @@ function DiscussionsStateProvider({
   children,
 }: {
   specificationId: string | null;
-  openDocument: (specificationId: string, path: string) => void;
+  openDocument?: (specificationId: string, path: string) => void;
   children: ReactNode;
 }) {
   const [views, setViews] = useState<SpecificationViews>(() => new Map());
@@ -366,7 +367,7 @@ function DiscussionsStateProvider({
       const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
       if (specificationId === null || attachment?.kind !== "attached") return;
       showViewOf(specificationId, "document");
-      openDocument(specificationId, attachment.path);
+      openDocument?.(specificationId, attachment.path);
       openInline(conversationId, attachment.path);
       setReveal({ conversationId, path: attachment.path, serial: ++revealSerial.current });
     },
@@ -388,7 +389,7 @@ function DiscussionsStateProvider({
       const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
       if (specificationId === null || attachment?.kind !== "attached") return;
       showViewOf(specificationId, "document");
-      openDocument(specificationId, attachment.path);
+      openDocument?.(specificationId, attachment.path);
       openInlineDraft(draftId, attachment.path);
       setReveal({ conversationId: draftId, path: attachment.path, serial: ++revealSerial.current });
     },
@@ -473,7 +474,13 @@ function DiscussionsStateProvider({
       revealed,
     ],
   );
-  return <DiscussionsContext.Provider value={value}>{children}</DiscussionsContext.Provider>;
+  return (
+    <DiscussionsContext.Provider value={value}>
+      <ReviewNavigationProvider openDocument={openDocument} openDiscussion={openDiscussionIn}>
+        {children}
+      </ReviewNavigationProvider>
+    </DiscussionsContext.Provider>
+  );
 }
 
 /** The shared discussions state; use inside a {@link DiscussionsProvider}. */

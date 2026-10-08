@@ -22,6 +22,7 @@ import {
   trailingSpace,
 } from "./hostScrolling";
 import type { DocumentKey, ReadingPositions } from "./readerState";
+import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
 
 /** Diagnostics kept on screen; older ones are dropped. */
 const shownDiagnostics = 3;
@@ -64,6 +65,13 @@ export interface ContentDiscussions {
   card: ReactNode;
 }
 
+/** Core inert markup in flow, with host controls in a separately reserved, unscaled slot. */
+export interface ContentSuggestions {
+  slots: readonly { id: string; spanIndex: number; markup: string; controls: ReactNode }[];
+  reveal: { id: string; serial: number } | null;
+  onRevealed: (serial: number) => void;
+}
+
 interface ContentSurfaceProps {
   title: string;
   content: SurfaceContent | null;
@@ -80,6 +88,7 @@ interface ContentSurfaceProps {
   /** Where a view never read before starts: at its top (documents) or its end (transcripts). */
   startAt?: "top" | "end";
   discussions?: ContentDiscussions;
+  suggestions?: ContentSuggestions;
   /** The height the content takes when it is not scrolled, reported as it changes (transcripts only). */
   onContentHeight?: (height: number) => void;
   /**
@@ -156,6 +165,7 @@ export function ContentSurface({
   onFindTarget,
   startAt = "top",
   discussions,
+  suggestions,
   onContentHeight,
   onEndInView,
 }: ContentSurfaceProps) {
@@ -167,7 +177,11 @@ export function ContentSurface({
   const readyRef = useRef(false);
   const [diagnostics, setDiagnostics] = useState<FrameDiagnostic[]>([]);
   const [rendered, setRendered] = useState<DocumentKey | null>(null);
+  const [renderedGeneration, setRenderedGeneration] = useState<string | null>(null);
   const [diagramReport, setDiagramReport] = useState<DiagramReport | null>(null);
+  const [slotReport, setSlotReport] = useState<{ generation: string; slots: readonly SlotRect[] } | null>(
+    null,
+  );
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
   const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight, onEndInView });
@@ -368,6 +382,8 @@ export function ContentSurface({
             if (typeof height === "number") latest.current.onContentHeight?.(height);
           } else if (name === "diagramViewports") {
             setDiagramReport(parseDiagramReport(payload));
+          } else if (name === "inlineSlots") {
+            setSlotReport(parseInlineSlots(payload));
           } else if (name === "documentHeight") {
             const reported = parseDocumentHeight(payload);
             if (reported !== null) applyDocumentHeight(reported);
@@ -417,6 +433,7 @@ export function ContentSurface({
       return;
     }
     const generation = channel.beginGeneration();
+    setSlotReport(null);
     // The same document again (its markup changed): keep the place in it. Another document: the
     // position it was left at, if any. The renderer asks the surface to scroll there.
     const shown = renderedRef.current;
@@ -445,6 +462,7 @@ export function ContentSurface({
         renderedRef.current = content.document;
         appliedMarkers.current = JSON.stringify(latest.current.discussions?.markers ?? {});
         setRendered(content.document);
+        setRenderedGeneration(generation);
       }
     };
     pendingRenders.current += 1;
@@ -458,6 +476,63 @@ export function ContentSurface({
         pendingRenders.current -= 1;
       });
   }, [ready, content, positions, startAt, report, syncViewport]);
+
+  // Changing slots retains the renderer's refresh anchor. A native row reserves 30 CSS pixels
+  // at actual size; dividing by zoom leaves the React controls at their 22 px host size.
+  const slotDefinitions = JSON.stringify(
+    (suggestions?.slots ?? []).flatMap((slot) => [
+      { id: slot.id, spanIndex: slot.spanIndex, height: 0, markup: slot.markup },
+      { id: `${slot.id}-actions`, spanIndex: slot.spanIndex, height: 30 / zoom },
+    ]),
+  );
+  const [appliedSlots, setAppliedSlots] = useState<{ generation: string; definitions: string } | null>(null);
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!ready || channel === null || rendered === null || pendingRenders.current > 0) return;
+    const generation = channel.generation;
+    let current = true;
+    syncViewport();
+    channel
+      .call("setInlineSlots", { slots: JSON.parse(slotDefinitions) as unknown, generationID: generation })
+      .then(
+        (accepted) => {
+          if (current && accepted === true && channel.generation === generation)
+            setAppliedSlots({ generation, definitions: slotDefinitions });
+          else if (current && accepted !== true)
+            report({
+              kind: "failed",
+              message: "Suggestions could not be placed in the document. Review exact source.",
+            });
+        },
+        failureOf(report, "Suggestions could not be placed"),
+      );
+    return () => {
+      current = false;
+    };
+  }, [ready, rendered, renderedGeneration, slotDefinitions, report, syncViewport]);
+
+  const slotReveal = suggestions?.reveal;
+  const onSlotRevealed = suggestions?.onRevealed;
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    const generation = channelRef.current?.generation;
+    if (
+      hidden ||
+      scroller === null ||
+      slotReveal == null ||
+      onSlotRevealed === undefined ||
+      appliedSlots === null ||
+      slotReport === null ||
+      appliedSlots.generation !== generation ||
+      appliedSlots.definitions !== slotDefinitions ||
+      slotReport.generation !== generation
+    )
+      return;
+    const rect = slotReport.slots.find((slot) => slot.id === slotReveal.id);
+    if (rect === undefined) return;
+    scroller.scrollTo({ top: Math.max(0, rect.top - 8), behavior: "instant" });
+    onSlotRevealed(slotReveal.serial);
+  }, [hidden, slotReveal, onSlotRevealed, appliedSlots, slotDefinitions, slotReport]);
 
   // A link's heading, once the linked document is on screen.
   useEffect(() => {
@@ -678,6 +753,28 @@ export function ContentSurface({
             tabIndex={hidden ? -1 : 0}
           />
           <div ref={trailingRef} className="content-surface-trailing-space" />
+          {!hidden &&
+            appliedSlots?.definitions === slotDefinitions &&
+            appliedSlots.generation === renderedGeneration &&
+            slotReport?.generation === appliedSlots.generation &&
+            suggestions?.slots.map((slot) => {
+              const rect = slotReport.slots.find((rect) => rect.id === `${slot.id}-actions`);
+              return rect === undefined ? null : (
+                <div
+                  key={slot.id}
+                  className="reader-suggestion-control-slot"
+                  style={{
+                    position: "absolute",
+                    left: rect.left,
+                    top: rect.top,
+                    width: rect.width,
+                    height: rect.height,
+                  }}
+                >
+                  {slot.controls}
+                </div>
+              );
+            })}
           {diagramReport !== null && (
             <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
           )}

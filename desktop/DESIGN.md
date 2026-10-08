@@ -46,7 +46,7 @@ One window: a full-height sidebar and the content column under one unified title
   shown, the Read | Source segmented control and the View menu (`…`: zoom, Open in editor,
   Reveal). On Home only the app name and the panels remain. A tool appears only when it works:
   the earlier rule that unbuilt tools stay as disabled placeholders "so the layout is final" is
-  dropped (improvement 65).
+  dropped (improvement 66).
 - **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
   system title bar; the toolbar drags the window (`data-tauri-drag-region="deep"`, double click
   maximizes) and ends with the caption buttons (`WindowControls.tsx`: 46 px wide, full bar height,
@@ -797,6 +797,23 @@ Each is a deliberate departure, with its reason:
       filter, Ctrl+Tab into Discussions, Ctrl+1/Ctrl+2 returning to Document, F6 between list and
       thread, and the scroll-bar marks (increment 2). Native app: a per-file rail beside the reader
       (`ReaderDiscussionRail.swift`; see `mac-session.md` §28).
+
+68. **Suggestions live in the document, with a specification review bar** (2026-10-08,
+    experience direction increment 3). Core-placed markup appears after its source block in Read;
+    compact 22 px host buttons share the inline discussion card's coordinate system. Accept carries
+    the displayed block evidence when offered, otherwise the whole suggestion's; Reject acts on
+    the whole suggestion because the core has no block rejection. In discussion opens its record.
+    The pinned bar names outstanding core preview changes per file, Previous/Next traverses spans
+    in document inventory order, and Accept all/Reject all explicitly act on this specification.
+    Unplaceable suggestions keep an exact-source review action. Source has no slots and offers
+    Show in Read. The thread keeps one publication line and Show in document, rather than a second
+    expanded diff. Slot changes use the renderer's live-refresh anchor (item 63). This brings the
+    desktop to Swift's in-place review and adds the review bar, which Swift lacks. Bracket shortcuts
+    work in host reader controls, excluding text fields; forwarding them from the sandboxed document
+    frame needs a protocol change. Detached threads retain exact-source review; cross-window document
+    navigation is not available. Focused validation, from `desktop/`:
+    `npx vitest run src/features/review src/features/reader src/features/discussions`.
+    Real-window appearance, resizing and focus remain unverified.
 
 ## Implementation map
 
