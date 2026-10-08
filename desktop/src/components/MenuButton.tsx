@@ -42,6 +42,10 @@ export interface MenuItemAction extends MenuEntry {
   checked?: boolean;
   /** The shortcut as the platform spells it, shown at the end of the entry. */
   shortcut?: string | undefined;
+  /** A secondary value shown before the shortcut, for example the current zoom of a "Zoom" row. */
+  detail?: string | undefined;
+  /** The menu stays open after the entry is chosen (a step that is repeated, like Zoom in). */
+  keepOpen?: boolean;
 }
 
 /** An entry that opens a submenu beside it, for example "Sort projects" with its orders. */
@@ -95,12 +99,9 @@ export function MenuButton({
   align = "end",
 }: MenuButtonProps) {
   const buttonRef = useRef<HTMLButtonElement>(null);
-  // Holds the button and every panel, so a press inside a submenu is not outside the menu.
-  const wrapperRef = useRef<HTMLSpanElement>(null);
   const dismiss = useCallback(() => {
     onOpenChange(false);
   }, [onOpenChange]);
-  useDismissOnOutsidePress(open, wrapperRef, buttonRef, dismiss);
 
   const closeAll = () => {
     onOpenChange(false);
@@ -108,7 +109,7 @@ export function MenuButton({
   };
 
   return (
-    <span ref={wrapperRef} className="ps-menu-button">
+    <span className="ps-menu-button">
       <IconButton
         ref={buttonRef}
         variant={variant}
@@ -128,15 +129,53 @@ export function MenuButton({
         }}
       />
       {open && (
-        <MenuPanel
+        <MenuPopup
           label={label}
           actions={actions}
           anchor={buttonRef}
-          below={align}
-          focusFirst
+          align={align}
+          onDismiss={dismiss}
           onCloseAll={closeAll}
         />
       )}
+    </span>
+  );
+}
+
+/** Props of {@link MenuPopup}. */
+export interface MenuPopupProps {
+  /** Accessible name of the menu. */
+  label: string;
+  actions: readonly MenuAction[];
+  /** The control the menu opens under; a press on it is not outside the menu. */
+  anchor: RefObject<HTMLElement | null>;
+  /** Which edge of the anchor the menu lines up with. */
+  align?: "start" | "end";
+  /** A press landed outside the menu and its anchor. */
+  onDismiss: () => void;
+  /** An entry was chosen or Escape or Tab was pressed; the owner closes the menu and returns focus to its control. */
+  onCloseAll: () => void;
+}
+
+/**
+ * An open menu under an anchor that is not an icon button, for controls that draw their own
+ * trigger (the file strip's tabs). It owns the keyboard and the outside-press dismissal exactly as
+ * {@link MenuButton}'s menu does; mount it only while the menu is open.
+ */
+export function MenuPopup({ label, actions, anchor, align = "end", onDismiss, onCloseAll }: MenuPopupProps) {
+  // Holds every panel, so a press inside a submenu is not outside the menu.
+  const popupRef = useRef<HTMLSpanElement>(null);
+  useDismissOnOutsidePress(true, popupRef, anchor, onDismiss);
+  return (
+    <span ref={popupRef} className="ps-menu-popup">
+      <MenuPanel
+        label={label}
+        actions={actions}
+        anchor={anchor}
+        below={align}
+        focusFirst
+        onCloseAll={onCloseAll}
+      />
     </span>
   );
 }
@@ -341,7 +380,9 @@ function MenuPanel({
                     // Return and Space click with no pointer: those go into the submenu.
                     openSubmenuOf(action, event.detail === 0);
                   } else {
-                    onCloseAll();
+                    if (action.keepOpen !== true) {
+                      onCloseAll();
+                    }
                     action.onSelect();
                   }
                 }}
@@ -354,8 +395,15 @@ function MenuPanel({
                   <span className="ps-menu-submenu-indicator" aria-hidden="true">
                     <Icon name="disclosure" size={10} />
                   </span>
-                ) : action.shortcut === undefined ? null : (
-                  <span className="ps-menu-shortcut">{action.shortcut}</span>
+                ) : (
+                  <>
+                    {action.detail === undefined ? null : (
+                      <span className="ps-menu-detail">{action.detail}</span>
+                    )}
+                    {action.shortcut === undefined ? null : (
+                      <span className="ps-menu-shortcut">{action.shortcut}</span>
+                    )}
+                  </>
                 )}
               </button>
             </li>
