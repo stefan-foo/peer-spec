@@ -18,8 +18,11 @@ path as the tooltip. With more than eight documents the menu has a filter field:
 the menu, Return chooses the first match. Specifications of other formats show only the pop-up. Left
 and Right arrow, Home and End move between tabs, Enter or Space opens one, and **Ctrl+Tab** and
 **Ctrl+Shift+Tab** (the Control key on macOS too; View menu, Next file and Previous file) move to the
-next and previous document in the pop-up's order. On Home, with no specification, the title bar has
-no document tools. The sidebar still lists the files too.
+next and previous document in the pop-up's order. The shown tab has an accent underline on the bar's
+lower edge; hairlines set the title off from the app name and from the tabs. In a narrower window
+the parts leave in a fixed order: the app name below 860 px of content, the title below 780 and
+Read | Source below 660; the tabs, the View menu and the agent status stay. On Home, with no
+specification, the title bar has no document tools. The sidebar still lists the files too.
 
 The **View** button (`…`, shown with Read | Source while a document is open) holds **Zoom out**,
 **Zoom in**, **Actual size** (with the current value and the shortcuts; the menu stays open so a
