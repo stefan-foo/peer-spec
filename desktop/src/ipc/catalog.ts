@@ -2,6 +2,7 @@ import type {
   CatalogPresentation,
   CatalogSort,
   CatalogVisibility,
+  DiscussionOwner,
   PresentationPreferences,
   SpecificationRow,
 } from "../generated/bindings";
@@ -29,12 +30,34 @@ const anyOrder: CatalogSort = {
  * are absent.
  */
 export async function completeCatalogRows(): Promise<SpecificationRow[]> {
-  const catalog = await catalogView(anyOrder, "", "Complete");
+  return specificationRows(await catalogView(anyOrder, "", "Complete"));
+}
+
+function specificationRows(catalog: CatalogPresentation): SpecificationRow[] {
   return [
     ...catalog.projects.flatMap((project) => project.specifications),
     ...catalog.standalone_specs,
     ...catalog.archived,
   ];
+}
+
+/**
+ * Whether the complete catalog still holds the owner of a discussion: the specification, or the
+ * opened project. Closing a project removes it and its specifications from the catalog, and its
+ * discussions stay stored until the folder is added again.
+ */
+export function catalogHoldsOwner(catalog: CatalogPresentation, owner: DiscussionOwner): boolean {
+  if ("Specification" in owner) {
+    const { specification_id: specificationId } = owner.Specification;
+    return specificationRows(catalog).some((row) => row.id === specificationId);
+  }
+  const { project_id: projectId } = owner.Project;
+  return catalog.projects.some((project) => project.id === projectId);
+}
+
+/** Whether `owner` is in the complete catalog ({@link catalogHoldsOwner}), from one read of it. */
+export async function ownerRegistered(owner: DiscussionOwner): Promise<boolean> {
+  return catalogHoldsOwner(await catalogView(anyOrder, "", "Complete"), owner);
 }
 
 /** The titles of every registered specification ({@link completeCatalogRows}), by specification id. */

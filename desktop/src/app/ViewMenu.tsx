@@ -8,16 +8,20 @@ import { useExternalOpening } from "../features/reader/useExternalOpening";
 import { currentPlatform, fileManagerLabel } from "../theme/platform";
 import { commandShortcutLabel } from "./appCommands";
 
+const readShortcut = commandShortcutLabel("read_mode");
+const sourceShortcut = commandShortcutLabel("source_mode");
 const zoomInShortcut = commandShortcutLabel("zoom_in");
 const zoomOutShortcut = commandShortcutLabel("zoom_out");
 const zoomActualShortcut = commandShortcutLabel("zoom_actual");
 
 /**
- * The title bar's View menu (the `…` button, desktop/DESIGN.md improvement 65): the shown
- * document's magnification (its value, Zoom out, Zoom in, Actual size, which keep the menu open so
- * a step can be repeated) and the external actions Open in editor and Reveal in the platform's file
- * manager. It acts through the same reader controls and the same core-checked opening as the
- * keyboard shortcuts it lists. It is drawn only while a document is shown.
+ * The title bar's View menu (the `…` button, desktop/DESIGN.md improvements 65 and 81): the shown
+ * document's presentation (Read and Source, the current one checked: the Read | Source control
+ * leaves the bar in a narrow window, and this is where it stays reachable), its magnification (its
+ * value, Zoom out, Zoom in, Actual size, which keep the menu open so a step can be repeated) and
+ * the external actions Open in editor and Reveal in the platform's file manager. It acts through
+ * the same reader controls and the same core-checked opening as the keyboard shortcuts it lists.
+ * It is drawn only while a document is shown.
  */
 export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
   const reader = useReaderControls();
@@ -33,8 +37,32 @@ export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
         open={open}
         onOpenChange={setOpen}
         actions={[
+          {
+            label: "Read",
+            shortcut: readShortcut,
+            checked: reader.mode === "read",
+            disabled: !reader.canSwitchMode,
+            onSelect: () => {
+              reader.setMode("read");
+            },
+          },
+          {
+            label: "Source",
+            shortcut: sourceShortcut,
+            checked: reader.mode === "source",
+            disabled: !reader.canSwitchMode,
+            onSelect: () => {
+              reader.setMode("source");
+            },
+          },
           // The current value, as a title row; it cannot be chosen.
-          { label: "Zoom", detail: zoomLabel(reader.zoom), disabled: true, onSelect: () => undefined },
+          {
+            label: "Zoom",
+            detail: zoomLabel(reader.zoom),
+            separated: true,
+            disabled: true,
+            onSelect: () => undefined,
+          },
           {
             label: "Zoom out",
             shortcut: zoomOutShortcut,
