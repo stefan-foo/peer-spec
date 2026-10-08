@@ -130,9 +130,11 @@ pub enum ChangeKind {
     /// publishes one, and an interface that made the save may ignore its own notice.
     SettingsChanged { area: SettingsArea },
     /// The exclusive group or attention of one or more discussions changed. Re-read the inbox,
-    /// counts and the destination's discussion lists. Optional specification allows later project
-    /// discussions; standalone specifications have no project. Not versioned; published only when a derived value differs from the one
-    /// last announced (or was not announced yet in this session).
+    /// counts and the destination's discussion lists. The fields name the owner: a specification
+    /// (with its project, none for a standalone specification) for specification and block
+    /// discussions, or only the owning project for project discussions. Not versioned; published
+    /// only when a derived value differs from the one last announced (or was not announced yet in
+    /// this session).
     DiscussionGroupChanged {
         project_id: Option<String>,
         specification_id: Option<String>,
@@ -292,8 +294,8 @@ impl ChangeFeed {
         self.append(state, kind)
     }
 
-    /// Records the group and attention just derived from committed rows for discussions of
-    /// `specification_id` and appends one [`ChangeKind::DiscussionGroupChanged`] when any of
+    /// Records the group and attention just derived from committed rows for discussions of one
+    /// owner (`specification_id`, or a project discussion's `project_id` alone) and appends one [`ChangeKind::DiscussionGroupChanged`] when any of
     /// them differs from the value last announced for it, or was never announced. Returns whether
     /// a notice was appended.
     pub(crate) fn publish_groups(

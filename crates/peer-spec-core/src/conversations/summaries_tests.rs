@@ -252,7 +252,12 @@ fn attention_notices_are_published_only_when_the_derived_value_changes() {
     let app = fixture.app();
     let publish = |app: &Workbench| {
         let state = app.writer().unwrap();
-        publish_groups(&state, &fixture.specification_id, None).unwrap();
+        publish_groups(
+            &state,
+            &DiscussionOwner::specification(&fixture.specification_id),
+            None,
+        )
+        .unwrap();
     };
     let before = app.latest_change_sequence();
     publish(&app);

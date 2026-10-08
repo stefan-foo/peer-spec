@@ -442,7 +442,7 @@ impl<'a> WriterSection<'a> {
     }
 
     /// Announces the group and attention just derived from committed rows for discussions of
-    /// `specification_id` when it changed (`ChangeFeed::publish_groups`). Refuses while a
+    /// one owner when it changed (`ChangeFeed::publish_groups`). Refuses while a
     /// transaction is open, like [`Self::publish`].
     pub(crate) fn publish_groups(
         &self,
