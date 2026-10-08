@@ -84,6 +84,7 @@ export function waitingRow(item: DiscussionInboxRow, now: Date): WaitingRow {
   const title = displayTitle(discussion.title);
   const badge = discussion.attention === null ? null : attentionBadge(discussion.attention);
   const time = activityTime(discussion.last_activity_at, now);
+  const specificationTitle = item.specification_title ?? item.project_title;
   const status =
     badge?.description ??
     (discussion.group === "Working" ? "Working" : discussion.is_unread ? "Unread messages" : null);
@@ -95,9 +96,9 @@ export function waitingRow(item: DiscussionInboxRow, now: Date): WaitingRow {
     title,
     badge,
     unread: discussion.is_unread,
-    specificationTitle: item.specification_title ?? item.project_title,
+    specificationTitle,
     time,
-    spoken: [title, item.specification_title, status, time?.full ?? null]
+    spoken: [title, specificationTitle, status, time?.full ?? null]
       .filter((part) => part !== null)
       .join(", "),
   };
