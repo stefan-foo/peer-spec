@@ -21,6 +21,7 @@ Teams can use Anthropic's Claude Code as an agent provider in Peer Spec alongsid
 | E7 | Steering: when the installed version advertises interrupt support, steering interrupts the current turn and sends the input as the next turn in the same session; otherwise the input is queued for the next turn with a visible notice. |
 | E8 | Clarifying questions: end-and-resume is the guaranteed path. The turn ends with its questions in a structured result, and the answers start the next turn in the same session. Same-turn questions through Claude Code's control protocol are an opt-in proof behind feature detection. |
 | E9 | Models: Peer Spec ships a curated model allowlist per tested Claude Code version. Codex keeps provider discovery. |
+| E10 | *Added 2026-10-06.* The first multi-provider delivery supports Codex and Claude Code only. Other providers (for example Grok, or agents that use the Agent Client Protocol) come later. TasteCode's provider model is a design reference: its ideas may be used, and its adapters may be consulted when debugging (see [analysis](analysis.md#reference-design-tastecode-multi-provider-integration)). |
 
 > **Open after upstream changes, 2026-10-05.** E4 listed the Codex workflows as of 2026-10-04. Codex now also has Sequential sessions, Single worker with Fresh and Compact context, and reconciliation turns. REQ-067.8–11 treat them as part of E4's workflow parity. The user confirms whether they belong in the first Claude Code delivery or come later (Q5).
 
@@ -139,7 +140,7 @@ Scenarios revised after the review are marked *revised*.
 ## Out of scope
 
 - Bundling or installing Claude Code, Claude sign-in inside Peer Spec, API key storage.
-- Other providers (Gemini, local models) and a general plugin system for providers.
+- Other providers (for example Grok, Gemini, ACP agents, local models) and a general plugin system for providers (E10).
 - Billing, usage limits or cost reporting beyond what Claude Code reports per run (REQ-068.4).
 - Sharing editing queues or worker delegation over LAN.
 - In-turn steering for Claude Code beyond what E7 describes.

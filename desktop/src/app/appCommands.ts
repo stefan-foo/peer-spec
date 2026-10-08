@@ -73,7 +73,7 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   refresh_project: "Refresh project",
   search_projects: "Search projects and specifications",
   toggle_sidebar: "Show or hide sidebar",
-  toggle_discussions: "Show or hide discussions",
+  toggle_discussions: "Show document or discussions",
   show_notifications: "Show notifications",
   show_activity: "Show activity",
   find_in_document: "Find in document",
