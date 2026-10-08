@@ -63,6 +63,8 @@ function fileAction(
   onOpen: (path: string) => void,
 ): MenuItemAction {
   return {
+    // The path, because a folder tab and another file can share a label.
+    id: file.path,
     label: file.label,
     checked: file.path === shownPath,
     onSelect: () => {
@@ -74,7 +76,11 @@ function fileAction(
 function tabAction(tab: StripTab, shownPath: string | null, onOpen: (path: string) => void): MenuAction {
   return tab.kind === "file"
     ? fileAction(tab.file, shownPath, onOpen)
-    : { label: tab.label, submenu: tab.files.map((file) => fileAction(file, shownPath, onOpen)) };
+    : {
+        id: `folder:${tab.folder}`,
+        label: tab.label,
+        submenu: tab.files.map((file) => fileAction(file, shownPath, onOpen)),
+      };
 }
 
 interface MenuTabProps {
