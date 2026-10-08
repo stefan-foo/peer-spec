@@ -82,6 +82,37 @@ describe("MenuButton submenus", () => {
   });
 });
 
+describe("MenuButton entries that keep the menu open", () => {
+  it("stays open after a keepOpen entry, shows a detail, and closes after any other entry", () => {
+    const onOpenChange = vi.fn();
+    const onStep = vi.fn();
+    const onDone = vi.fn();
+    const view = mount(
+      h(MenuButton, {
+        label: "View",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange,
+        actions: [
+          { label: "Zoom", detail: "120%", disabled: true, onSelect: () => undefined },
+          { label: "Zoom in", keepOpen: true, onSelect: onStep },
+          { label: "Open in editor", onSelect: onDone },
+        ],
+      }),
+    );
+    const entries = [...view.container.querySelectorAll<HTMLButtonElement>(".ps-menu-item")];
+    expect(entries[0]?.textContent).toContain("120%");
+    expect(focused()).toContain("Zoom in");
+    click(entries[1] as HTMLElement);
+    expect(onStep).toHaveBeenCalledOnce();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    click(entries[2] as HTMLElement);
+    expect(onDone).toHaveBeenCalledOnce();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    view.unmount();
+  });
+});
+
 describe("besidePosition", () => {
   const viewport = { width: 800, height: 600 };
   const size = { width: 200, height: 100 };

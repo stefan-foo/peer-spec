@@ -25,6 +25,8 @@ export type AppCommand =
   | "find_previous"
   | "read_mode"
   | "source_mode"
+  | "next_file"
+  | "previous_file"
   | "zoom_in"
   | "zoom_out"
   | "zoom_actual"
@@ -50,6 +52,9 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   find_previous: { key: "g", shift: true },
   read_mode: { key: "1" },
   source_mode: { key: "2" },
+  // The Control key on every OS: Cmd+Tab is the macOS app switcher.
+  next_file: { key: "tab", control: true },
+  previous_file: { key: "tab", control: true, shift: true },
   zoom_in: { key: "=" },
   zoom_out: { key: "-" },
   zoom_actual: { key: "0" },
@@ -76,6 +81,8 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   find_previous: "Find previous",
   read_mode: "Read",
   source_mode: "Source",
+  next_file: "Next file",
+  previous_file: "Previous file",
   zoom_in: "Zoom in",
   zoom_out: "Zoom out",
   zoom_actual: "Actual size",
@@ -109,6 +116,10 @@ export function commandForKeyboardEvent(event: KeyboardEvent): AppCommand | unde
   }
   return commands.find((command) => {
     const shortcut = appCommandShortcuts[command];
+    // A Control-key shortcut is not the primary modifier of the platform (Cmd on macOS).
+    if (shortcut.control === true && !(event.ctrlKey && !event.metaKey)) {
+      return false;
+    }
     if (event.key === alternativeKeys[command] && !event.altKey) {
       return true;
     }
