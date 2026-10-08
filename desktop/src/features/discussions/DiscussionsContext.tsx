@@ -89,6 +89,14 @@ export interface DiscussionsState {
   openDiscussionIn: (specificationId: string, id: string) => void;
   /** Selects a project discussion, which its project page shows once the caller shows that project. */
   openProjectDiscussion: (projectId: string, id: string) => void;
+  /**
+   * After Create specification (REQ-081.3): selects the new specification at `path` in Document
+   * (or its Discussions view when `path` is `null`), with the discussion that moved into it
+   * selected in its list. `null` where the window cannot select a specification (a discussion's
+   * own window).
+   */
+  openCreatedSpecification:
+    ((specificationId: string, conversationId: string, path: string | null) => void) | null;
   /** The inline discussions of the specification with their current attachment. */
   anchors: SpecificationAnchors;
   /** The composers of the owner: unposted discussions and the reply composers of posted ones. */
@@ -146,6 +154,8 @@ export function DiscussionsProvider(props: {
   /** Kept stable while it names the same owner. */
   owner: DiscussionOwner | null;
   openDocument?: (specificationId: string, path: string) => void;
+  /** Selects a specification without a document (the main window only). */
+  openSpecification?: (specificationId: string) => void;
   children: ReactNode;
 }) {
   return (
@@ -169,10 +179,12 @@ type Selection = {
 function DiscussionsStateProvider({
   owner,
   openDocument,
+  openSpecification,
   children,
 }: {
   owner: DiscussionOwner | null;
   openDocument?: (specificationId: string, path: string) => void;
+  openSpecification?: (specificationId: string) => void;
   children: ReactNode;
 }) {
   const [views, setViews] = useState<SpecificationViews>(() => new Map());
@@ -280,6 +292,23 @@ function DiscussionsStateProvider({
     },
     [selectedDraftId, inlineDraft, discardIfEmpty],
   );
+  const showCreatedSpecification = useCallback(
+    (targetSpecificationId: string, id: string, path: string | null) => {
+      if (openDocument === undefined || openSpecification === undefined) return;
+      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
+      setSelection({ owner: ownerKey(specificationOwner(targetSpecificationId)), kind: "conversation", id });
+      if (path === null) {
+        showViewOf(targetSpecificationId, "discussions");
+        openSpecification(targetSpecificationId);
+      } else {
+        showViewOf(targetSpecificationId, "document");
+        openDocument(targetSpecificationId, path);
+      }
+    },
+    [openDocument, openSpecification, selectedDraftId, inlineDraft, discardIfEmpty, showViewOf],
+  );
+  const openCreatedSpecification =
+    openDocument === undefined || openSpecification === undefined ? null : showCreatedSpecification;
 
   const closeInlineDraft = useCallback(() => {
     if (inlineDraft !== null) discardIfEmpty(inlineDraft.draftId, selectedDraftId === inlineDraft.draftId);
@@ -433,6 +462,7 @@ function DiscussionsStateProvider({
       openDiscussion,
       openDiscussionIn,
       openProjectDiscussion,
+      openCreatedSpecification,
       anchors,
       drafts,
       newDiscussion,
@@ -472,6 +502,7 @@ function DiscussionsStateProvider({
       openDiscussion,
       openDiscussionIn,
       openProjectDiscussion,
+      openCreatedSpecification,
       anchors,
       drafts,
       newDiscussion,

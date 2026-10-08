@@ -154,7 +154,7 @@ Not in the desktop app yet: refining a suggestion, the Start new agent context e
 
 ## Agent runs in project discussions
 
-A discussion owned by a project (SPEC-014, no specification yet) takes Ask turns; the core supports them, and no interface creates a project discussion yet (SPEC-014 gate G2).
+A discussion owned by a project (SPEC-014, no specification yet) takes Ask and Agent turns. The desktop app starts one from Home's start composer or a project's page (SPEC-014 T5).
 
 - **Working directory.** The run starts in the repository root: the Git root above the project folder, or the project folder when it is not in a Git repository. The containment policy is unchanged; the repository is read-only, and the agent is told that the discussion belongs to the project, that no specification exists yet and that source paths are repository-relative.
 - **Trust.** An untrusted project refuses the turn with "Trust project" guidance before anything is posted and before any provider starts; skill discovery for it is refused the same way. A removed project refuses new turns until it is added again.
@@ -162,7 +162,7 @@ A discussion owned by a project (SPEC-014, no specification yet) takes Ask turns
 - **Turn lifecycle.** Questions, Stop, steering (a steer after the turn ended starts a new Ask turn), follow-ups, provider titles and restart recovery work as in a specification discussion.
 - **Skills.** Discovery runs at the repository root, so Codex lists that repository's skills (labelled with the project's name) and the personal ones; a `$` mention is validated and pinned at send as usual.
 - **Citations.** A cited path is repository-relative (an absolute path inside the repository also works); a file inside a registered specification of the same project opens in that specification. Paths outside the repository, excluded directories and symbolic links are refused; bare filenames are not searched in a specification.
-- **Not yet.** Agent mode is refused with "Agent mode in project discussions creates specifications; it is not available yet." until creation proposals exist (SPEC-014 T6).
+- **Agent mode.** An Agent turn there may end with a creation proposal (see below); it never edits a project file, and a worker request is refused. The composer offers Agent in a project discussion and words its empty input "Describe the specification you want".
 - **Inbox and Agent Status.** A project run's question, failure, work and unread reply place its discussion in the same groups as a specification discussion's, announced by a group notice that names the project and no specification (SPEC-014 T4c).
 
 Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::project_run_tests agent::repository` and `pwsh scripts/test-core.ps1 -p peer-spec-core --test project_trust --test references` (macOS: `./scripts/test-core.sh -p peer-spec-core project_run_tests`).
@@ -296,12 +296,28 @@ Pending creations appear in Ready for review and the durable bell. **Creation is
 including when automatic edit approval is enabled: no project folder or file is written by a run.
 
 Core/host APIs: `list_creation_proposals`, `read_creation_proposal`,
-`preview_creation_proposal`, `reject_creation_proposal`. The creation review UI is a later increment.
+`preview_creation_proposal`, `reject_creation_proposal`, `create_specification_from_proposal`.
+
+**Creation review in the desktop app (SPEC-014 T8).** Between a project discussion's transcript and
+its composer, each proposal is a one-line card: the proposed title, its revision, file count and
+state (Waiting for review, Replaced by a newer revision, Rejected, Created). **Review** (**Show**
+for a decided one) opens the review: every proposed file listed as the document switcher groups
+a specification (folders such as `adrs/` as sections), shown rendered (Read) or as exact text
+(Source), the agent's rationale, and for a Pending proposal the destination: an editable folder
+name under the discovery root, checked again by the core as you type (resolved path, parent
+folders it would create, a conflict naming the folder) with Create specification available only
+while the core's plan is current. **Reject** records the decision; nothing is written to the project
+by viewing, previewing or rejecting, and no proposal is ever created automatically. **Create
+specification** writes the folder and files, registers the specification and moves the discussion
+into it; the window then selects the new specification at `requirements.md` (else its first
+Markdown file) with the moved discussion selected first in its list, its card now Created. Errors
+(a destination that appeared meanwhile, a failed write) stay in the review, and the plan is checked
+again. Decided proposals stay read-only history.
 Schema 16 preserves schema 15 data in one transaction; older builds refuse the upgraded store.
 Focused Windows validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::creation
 agent::output agent::capture creation storage conversations::summaries change_feed wire`, and
 `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store --test agent_runs`.
-On macOS run `./scripts/test-core.sh -p peer-spec-core review::creation`; native adoption is pending.
+On macOS run `./scripts/test-core.sh -p peer-spec-core review::creation`; native adoption is pending. The review in the desktop app: from `desktop/`, `npx vitest run src/features/review src/features/composer` (interface checks), and on screen `node scripts/e2e/run.mjs creation-review` (needs `pwsh scripts/run-desktop.ps1 -BuildOnly` first).
 
 ## Durable agent status in the desktop app
 
