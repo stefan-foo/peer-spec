@@ -151,7 +151,7 @@ export class LaunchedApp {
 
 /**
  * Starts the debug app for `scenario` with a fresh data directory and fixture project under
- * %LOCALAPPDATA%\peerspec-e2e (data directories under OneDrive are refused), waits for its main
+ * %LOCALAPPDATA%\peerspec-e2e (outside the repository), waits for its main
  * window's DevTools target and attaches to it. Screenshots go to `outputDirectory`.
  */
 export async function launchApp(scenario, outputDirectory) {

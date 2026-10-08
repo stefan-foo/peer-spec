@@ -24,7 +24,6 @@ fn specification(
         available,
         modified_at,
         last_activity_at: last_activity_at.map(Into::into),
-        cloud_synced: Some(false),
     }
 }
 
@@ -51,7 +50,6 @@ fn project(id: &str, specifications: Vec<SpecificationRow>) -> ProjectRow {
         warnings: Vec::new(),
         catalog_generation: 1,
         trust: crate::ProjectTrust::Trusted,
-        cloud_synced: Some(false),
     }
 }
 

@@ -182,26 +182,6 @@ pub(crate) fn make_case_sensitive(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Marks the existing local file `path` as a placeholder whose data is not on this device by
-/// setting `FILE_ATTRIBUTE_OFFLINE`, an attribute applications may set. No sync engine is
-/// involved, so nothing is uploaded or downloaded; the attribute only changes how Peer Spec
-/// classifies the file. Returns whether the platform can model such a file (always on Windows).
-pub(crate) fn make_online_only(path: &Path) -> bool {
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_OFFLINE, SetFileAttributesW,
-    };
-    let wide = crate::platform::windows::nt::wide_path(path.as_os_str());
-    // SAFETY: `wide` is a NUL-terminated path that lives for the duration of the call.
-    let changed = unsafe {
-        SetFileAttributesW(
-            wide.as_ptr(),
-            FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_ARCHIVE,
-        )
-    };
-    assert_ne!(changed, 0, "{}", std::io::Error::last_os_error());
-    true
-}
-
 /// Windows has no FIFO in the file namespace (named pipes live in their own namespace), so a file
 /// whose read blocks cannot be created; returns `false` and creates nothing.
 pub(crate) fn create_fifo(_path: &Path) -> bool {

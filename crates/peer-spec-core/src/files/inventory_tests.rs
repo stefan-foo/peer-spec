@@ -57,47 +57,6 @@ fn an_unreadable_entry_leaves_the_other_documents_readable() {
     assert_eq!(bytes, b"# Other\n");
 }
 
-/// SCN-155 and SCN-219 (REQ-048.5): a placeholder whose data is not on this device is listed as
-/// online only with guidance and never opened; a file that became one after the inventory is
-/// refused by the read with the same guidance; single-path membership reports it too. Runs where
-/// the platform can model a placeholder (Windows, through the offline attribute).
-#[test]
-fn online_only_entries_are_reported_with_guidance_and_never_read() {
-    let specification = Specification::new();
-    std::fs::write(specification.0.join("notes/Remote.md"), "# Remote\n").unwrap();
-    if !fixtures::make_online_only(&specification.0.join("notes/Remote.md")) {
-        eprintln!("this platform cannot model an online-only file");
-        return;
-    }
-    let inventory = specification.inventory();
-    assert_eq!(paths(&inventory), ["README.md", "notes/Other.md"]);
-    assert_eq!(
-        inventory.online_only,
-        [SpecPath::parse("notes/Remote.md").unwrap()]
-    );
-    assert_eq!(inventory.warnings.len(), 1);
-    assert!(
-        inventory.warnings[0].starts_with("notes/Remote.md: The file is online only"),
-        "{:?}",
-        inventory.warnings
-    );
-    let root = specification.root();
-    let remote = SpecPath::parse("notes/Remote.md").unwrap();
-    assert!(matches!(
-        inventory_entry(&root, &remote, &Cancellation::new()),
-        Err(WorkbenchError::Unavailable(message)) if message.starts_with("notes/Remote.md: ")
-    ));
-    // Present when the inventory was taken, dehydrated before the read (SCN-219).
-    let other = SpecPath::parse("notes/Other.md").unwrap();
-    assert!(fixtures::make_online_only(
-        &specification.0.join("notes/Other.md")
-    ));
-    assert!(matches!(
-        read_verified_with_cancellation(&root, &other, TEXT_LIMIT, &Cancellation::new()),
-        Err(WorkbenchError::Unavailable(message)) if message.contains("online only")
-    ));
-}
-
 /// A backslash is a legal file name character on macOS and Linux and never a path separator.
 #[cfg_attr(not(unix), ignore = "Windows file names cannot contain a backslash")]
 #[test]
@@ -182,7 +141,6 @@ fn case_collisions_use_the_directory_policy_and_skip_every_member() {
         let mut listing = DirectoryListing {
             names: vec!["README.md".into(), "Readme.md".into(), "other.md".into()],
             warnings: Vec::new(),
-            online_only: HashSet::from(["Readme.md".to_owned()]),
         };
         listing.exclude_case_collisions(case);
         if case == NameCase::Sensitive {
@@ -194,12 +152,9 @@ fn case_collisions_use_the_directory_policy_and_skip_every_member() {
                     EntryWarning::CaseCollision("Readme.md".into()),
                 ]
             );
-            // A skipped member is no longer an online-only name of the listing either.
-            assert!(listing.online_only.is_empty());
         } else {
             assert_eq!(listing.names, ["README.md", "Readme.md", "other.md"]);
             assert!(listing.warnings.is_empty());
-            assert_eq!(listing.online_only.len(), 1);
         }
     }
 }
@@ -260,74 +215,6 @@ fn a_case_sensitive_directory_reports_colliding_files_and_folders_without_traver
         inventory.into_complete(),
         Err(WorkbenchError::Io(_))
     ));
-}
-
-/// Proof P6's core side (SPEC-008 T1.12): only `scripts/proof.py p6` runs it, against a disposable
-/// folder in a real OneDrive whose files that script made online only. It never changes the
-/// folder; it prints one `P6 <check>: <observed>` line per check for the report.
-///
-/// - `PEER_SPEC_P6_PHASE=inventory`: `online.md` and `image.png` are online only, `present.md` and
-///   `README.md` are local. The inventory lists the placeholders with guidance, a read of
-///   `online.md` is refused, and `README.md` renders `image.png` as unavailable with guidance.
-/// - `PEER_SPEC_P6_PHASE=read`: `present.md`, local during the inventory phase, was made online
-///   only since (SCN-219); the read re-checks the handle and is refused.
-#[test]
-#[ignore = "proof P6 only: needs a OneDrive folder prepared by scripts/proof.py p6"]
-fn p6_core_reads_of_a_onedrive_folder() {
-    let folder = PathBuf::from(std::env::var_os("PEER_SPEC_P6_DIR").expect("PEER_SPEC_P6_DIR"));
-    let phase = std::env::var("PEER_SPEC_P6_PHASE").expect("PEER_SPEC_P6_PHASE");
-    let root = open_root(&folder, None).unwrap();
-    let path = |text: &str| SpecPath::parse(text).unwrap();
-    let read = |text: &str| match read_verified_with_cancellation(
-        &root,
-        &path(text),
-        TEXT_LIMIT,
-        &Cancellation::new(),
-    ) {
-        Ok(bytes) => format!("read {} bytes", bytes.len()),
-        Err(error) => error.to_string(),
-    };
-    match phase.as_str() {
-        "inventory" => {
-            let inventory = inventory_with_cancellation(&root, &Cancellation::new()).unwrap();
-            println!("P6 inventory files: {:?}", paths(&inventory));
-            println!("P6 inventory online only: {:?}", inventory.online_only);
-            println!("P6 inventory warnings: {:?}", inventory.warnings);
-            let online = read("online.md");
-            println!("P6 read online.md: {online}");
-            let html = crate::reader::render_with_cancellation(
-                &root,
-                "p6",
-                "README.md",
-                &Cancellation::new(),
-            )
-            .unwrap()
-            .html;
-            let image_guidance = html.contains("image.png: The file is online only");
-            println!(
-                "P6 render README.md: image reference {}, online-only guidance {}",
-                if html.contains("data-ps-asset=\"image.png\"") {
-                    "present"
-                } else {
-                    "absent"
-                },
-                if image_guidance { "shown" } else { "missing" }
-            );
-            assert_eq!(paths(&inventory), ["README.md", "present.md"]);
-            assert_eq!(
-                inventory.online_only,
-                [path("image.png"), path("online.md")]
-            );
-            assert!(online.contains("online only"), "{online}");
-            assert!(image_guidance, "{html}");
-        }
-        "read" => {
-            let present = read("present.md");
-            println!("P6 read present.md after dehydration: {present}");
-            assert!(present.contains("online only"), "{present}");
-        }
-        other => panic!("unknown P6 phase {other}"),
-    }
 }
 
 #[test]

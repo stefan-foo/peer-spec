@@ -16,7 +16,6 @@ const specification = (id: string, title: string, available = true): Specificati
   available,
   modified_at: null,
   last_activity_at: null,
-  cloud_synced: null,
 });
 
 const project = (specifications: SpecificationRow[]): ProjectRow => ({
@@ -28,7 +27,6 @@ const project = (specifications: SpecificationRow[]): ProjectRow => ({
   warnings: [],
   catalog_generation: 1,
   trust: "Trusted",
-  cloud_synced: null,
 });
 
 const presentation: CatalogPresentation = {
