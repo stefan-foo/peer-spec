@@ -65,3 +65,12 @@ export function shortcutLabel(shortcut: Shortcut, platform: Platform | undefined
     .filter((part) => part !== "")
     .join("+");
 }
+
+/** The file manager's name follows the operating system, as the native app's Finder action does. */
+export function fileManagerLabel(platform: Platform | undefined): string {
+  return platform === "macos"
+    ? "Reveal in Finder"
+    : platform === "windows"
+      ? "Reveal in Explorer"
+      : "Reveal in file manager";
+}

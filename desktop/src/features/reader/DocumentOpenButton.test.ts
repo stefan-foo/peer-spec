@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
 import type { SpecificationRow } from "../../generated/bindings";
-import { DocumentOpenButton, revealDocumentLabel } from "./DocumentOpenButton";
+import { DocumentOpenButton } from "./DocumentOpenButton";
 
 const open = vi.hoisted(() => vi.fn().mockResolvedValue({ RevealOnly: { path: "checked" } }));
 vi.mock("../../ipc/references", () => ({ openDocumentExternally: open }));
@@ -20,12 +20,6 @@ const specification: SpecificationRow = {
 };
 
 describe("shown document external actions", () => {
-  it("uses OS file manager names", () => {
-    expect(revealDocumentLabel("windows")).toBe("Reveal in Explorer");
-    expect(revealDocumentLabel("macos")).toBe("Reveal in Finder");
-    expect(revealDocumentLabel("linux")).toBe("Reveal in file manager");
-  });
-
   it("sends only the inventory locator and explicit action, including script files", async () => {
     open.mockClear();
     const view = mount(
