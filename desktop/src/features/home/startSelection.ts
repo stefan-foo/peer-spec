@@ -24,11 +24,26 @@ export function restorableSpecification(
 }
 
 /**
+ * Whether the catalog still lists the specification in any place (a project, the opened ones or
+ * the archive), available or not. A specification it does not list is gone.
+ */
+export function catalogListsSpecification(id: string, presentation: CatalogPresentation): boolean {
+  return [
+    ...presentation.projects.flatMap((project) => project.specifications),
+    ...presentation.standalone_specs,
+    ...presentation.archived,
+  ].some((specification) => specification.id === id);
+}
+
+/**
  * Reopens the specification this window last showed, once the saved id is read and the catalog is
  * known, and from then on remembers the specification the window shows (Home when none). Nothing
  * is remembered before that decision, so the Home a window starts on cannot overwrite what it is
- * about to restore. The remembered value is a presentation preference of the window kept by the
- * host; a failure to read or write it leaves the window on Home or unremembered, never blocks it.
+ * about to restore. A specification that is listed but cannot be shown now (its folder is briefly
+ * unavailable, or it is archived) stays remembered until the person shows another one; only a
+ * specification the catalog no longer lists is forgotten. The remembered value is a presentation
+ * preference of the window kept by the host; a failure to read or write it leaves the window on
+ * Home or unremembered, never blocks it.
  */
 export function useStartSelection(
   presentation: CatalogPresentation | null,
@@ -39,6 +54,8 @@ export function useStartSelection(
   // Whether the restore decision was made; `remembered` is the value the host holds from then on.
   const decided = useRef(false);
   const remembered = useRef<string | null>(null);
+  // The saved specification is listed but was not shown: keep it while the window stays on Home.
+  const holdingSaved = useRef(false);
 
   useEffect(() => {
     if (!hasHost()) return;
@@ -69,6 +86,11 @@ export function useStartSelection(
         onSelectionChange({ kind: "specification", id: restored });
         return;
       }
+      holdingSaved.current = saved.id !== null && catalogListsSpecification(saved.id, presentation);
+    }
+    if (holdingSaved.current) {
+      if (shown === null) return;
+      holdingSaved.current = false;
     }
     if (remembered.current === shown) return;
     remembered.current = shown;

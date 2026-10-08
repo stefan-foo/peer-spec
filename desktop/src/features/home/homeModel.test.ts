@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
 import type { CatalogPresentation, DiscussionInboxRow, DiscussionSummary } from "../../generated/bindings";
 import { countLabel, stripRows, waitingRow, waitingStrip } from "./homeModel";
-import { restorableSpecification } from "./startSelection";
+import { catalogListsSpecification, restorableSpecification } from "./startSelection";
 import { WaitingStrip } from "./WaitingStrip";
 
 const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): DiscussionInboxRow => ({
@@ -130,6 +130,13 @@ describe("the specification a window reopens on", () => {
     expect(restorableSpecification("removed", presentation)).toBeNull();
     expect(restorableSpecification("old", presentation)).toBeNull();
     expect(restorableSpecification("gone", presentation)).toBeNull();
+  });
+
+  it("calls a specification gone only when the catalog does not list it at all", () => {
+    expect(catalogListsSpecification("a", presentation)).toBe(true);
+    expect(catalogListsSpecification("gone", presentation)).toBe(true);
+    expect(catalogListsSpecification("old", presentation)).toBe(true);
+    expect(catalogListsSpecification("removed", presentation)).toBe(false);
   });
 });
 

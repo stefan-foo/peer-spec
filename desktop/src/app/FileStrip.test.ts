@@ -168,6 +168,28 @@ describe("FileStrip", () => {
     view.unmount();
   });
 
+  it("lists a collapsed folder and a file that share a label in More as two entries", () => {
+    // No room for any tab: the "notes" folder collapses into More beside the file named "Notes".
+    restoreLayout = layout(100);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const onOpen = vi.fn();
+    const view = mount(
+      h(FileStrip, {
+        discussions: discussionsTab,
+        documents: [entry("notes/a.md"), entry("Notes", "SourceText")],
+        shownPath: null,
+        onOpen,
+      }),
+    );
+    expect(labels(view.container)).toEqual(["More", "Discussions"]);
+    click(tabs(view.container)[0] as HTMLElement);
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Notes", "Notes"]);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+    view.unmount();
+  });
+
   it("keeps only the Discussions tab for a specification without files", () => {
     restoreLayout = layout(10_000);
     const view = mount(

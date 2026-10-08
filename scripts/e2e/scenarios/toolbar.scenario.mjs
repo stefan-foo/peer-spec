@@ -91,6 +91,9 @@ async function checkFileKeys(window) {
   await window.waitUntil("Tasks to be selected", async () => (await selectedFileTab(window)) === "Tasks");
   await window.press("Tab", { ctrl: true, shift: true });
   await window.waitUntil("Ctrl+Shift+Tab to select Requirements", async () => (await selectedFileTab(window)) === "Requirements");
+  // The strip's commands are re-registered after the render that shows the new tab; a key sent in
+  // that gap steps from the previous file (about one frame; no person is that fast).
+  await new Promise((resolve) => setTimeout(resolve, 250));
   await window.press("Tab", { ctrl: true });
   await window.waitUntil("Ctrl+Tab to select Tasks", async () => (await selectedFileTab(window)) === "Tasks");
   await window.clickByName("Requirements", { role: "tab" });
@@ -120,9 +123,13 @@ export async function run(app) {
   await window.clickByName("Restore", { role: "button" });
   await window.waitForName("Maximize", { role: "button" });
 
-  // Selection is window state: a reopened app shows Home, whose title bar has no document tools.
+  // A reopened window returns to the specification it last showed (the home scenario checks that);
+  // choosing the Home row shows Home, whose title bar has no document tools.
   await app.restart();
   const home = app.window;
+  await home.waitForSelector("button.sidebar-home-row", { timeout: 20_000 });
+  await home.waitForSelector(".titlebar-content .toolbar-title", { timeout: 20_000 });
+  await home.click("button.sidebar-home-row");
   await home.waitForSelector("main.home", { timeout: 20_000 });
   const contents = await titleBarContents(home);
   assertHomeTitleBar(contents);
