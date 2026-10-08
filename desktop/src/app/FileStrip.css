@@ -139,3 +139,25 @@
   border-radius: 50%;
   background: var(--color-warning);
 }
+
+/* When the title bar leaves too little room (a long title, the agent status pill), the quick tabs
+   shorten their labels instead of overlapping the Discussions tab; the switcher never shrinks, so
+   every document stays one click away. Whole labels whenever they fit. */
+.file-strip {
+  overflow: hidden;
+}
+
+.file-strip > .file-strip-tab {
+  flex-shrink: 1;
+  min-width: 0;
+}
+
+.file-strip > .file-strip-tab > .file-strip-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-strip > .file-strip-menu {
+  flex: none;
+}

@@ -894,7 +894,7 @@ Each is a deliberate departure, with its reason:
     "Line 12 · Open". Click, Enter or Space opens the discussion's card at its block (the same
     path as the block marker; again closes it) without moving the reading position; the entries
     are one tab stop in document order (Up, Down, Home, End), Escape closes the open card. Where the
-    margin is narrower than 184 px (a 160 px rail with 12 px gaps; about 1200 x 800 at 100 %, or
+    margin is narrower than 164 px (a 140 px rail with 12 px gaps; about 1200 x 800 at 100 %, or
     magnified) the rail narrows to 24 px markers (glyph and dot), as Swift's 28 px overview strip; it
     never moves or narrows the text. A sticky toggle at the rail's top (Swift's `sidebar.right` /
     `text.bubble`) hides it for the window; it is shown by default and only drawn for a file with

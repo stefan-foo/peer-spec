@@ -62,7 +62,7 @@ export const railSizes = {
   /** The widest rail of titled entries. */
   entriesWidth: 220,
   /** The narrowest rail that still shows titles; below it the rail shows markers only. */
-  entriesMinimumWidth: 160,
+  entriesMinimumWidth: 140,
   markersWidth: 24,
   /** The space kept between the text and the rail, and between the rail and the frame's edge. */
   gap: 12,
