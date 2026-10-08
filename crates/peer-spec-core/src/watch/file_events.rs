@@ -7,9 +7,12 @@
 //! specifications as they are added, changed and removed. A root that is removed, recreated or
 //! renamed (seen as an event on the root or an ancestor, an error naming it, or a root that is no
 //! longer a directory at the next resolution) is forgotten and watched again while still wanted.
-//! A periodic check of these configured directories re-arms a returning root even when no
-//! watched ancestor or catalog publication can announce its return. Failed roots are reported
-//! once per outage and retried; this never scans outside the configured roots.
+//! A periodic check re-arms a returning root even when no watched ancestor or catalog
+//! publication can announce its return. The check is cheap: each tick only asks whether a watched
+//! root is still a directory and whether a failed root or a missing wanted directory has
+//! appeared, and the full resolution (which canonicalizes every project and root) runs only on an
+//! explicit wake (a publication or a root event) or when that check finds a change. Failed roots
+//! are reported once per outage and retried; this never scans outside the configured roots.
 //!
 //! **What is reported.** Each change event is passed, as absolute paths, to the same entry that
 //! interface-owned sources use (`ProjectWatchSet::note_file_events`), so debounce, the maximum
@@ -27,7 +30,7 @@
 //!
 //! Dependencies: the parent module (root resolution and failure reporting) and `notify`, which
 //! is the only place the core touches a platform event API.
-use super::{report_failure, resolve_watch_roots};
+use super::{desired_watch_directories, report_failure, resolve_watch_roots};
 use crate::execution::recover_lock;
 use crate::{CoreState, WorkbenchError};
 use notify::event::ModifyKind;
@@ -189,9 +192,22 @@ fn follow_roots(
 ) {
     let mut watched = BTreeSet::<PathBuf>::new();
     let mut unavailable = BTreeSet::<PathBuf>::new();
+    // Directories that should be watched but did not exist at the last resolution (they are
+    // watched through an ancestor, or not at all, until one appears).
+    let mut missing = BTreeSet::<PathBuf>::new();
     loop {
         match wakes.recv_timeout(ROOT_RECHECK) {
-            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
+            Ok(()) => {}
+            Err(RecvTimeoutError::Timeout) => {
+                // Nothing announced a change: resolve only when a watched root vanished or a
+                // failed root returned.
+                let vanished = watched.iter().any(|root| !root.is_dir());
+                let returned = unavailable.iter().any(|root| root.is_dir())
+                    || missing.iter().any(|root| root.symlink_metadata().is_ok());
+                if !vanished && !returned {
+                    continue;
+                }
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         }
         // One resolution covers every publication that arrived meanwhile.
@@ -213,6 +229,10 @@ fn follow_roots(
             std::mem::take(&mut roots.stale)
         };
         unavailable.retain(|root| wanted.contains(root));
+        missing = desired_watch_directories(&published.snapshot)
+            .into_iter()
+            .filter(|root| !wanted.contains(root) && root.symlink_metadata().is_err())
+            .collect();
         // A root that was deleted (some platforms drop its watch silently) or recreated keeps no
         // live platform watch, so it is forgotten and, while still wanted, watched again below.
         let lost: Vec<PathBuf> = watched
