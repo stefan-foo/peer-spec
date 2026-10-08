@@ -15,7 +15,14 @@ import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussi
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
 import { useDiscussions } from "../discussions/DiscussionsContext";
-import { discussionMarkers } from "../discussions/discussionModel";
+import {
+  attachmentOf,
+  attentionBadge,
+  discussionMarkers,
+  displayTitle,
+  linesLabel,
+} from "../discussions/discussionModel";
+import { DiscussionRail, type RailEntry } from "../discussions/DiscussionRail";
 import { InlineDiscussionCard } from "../discussions/InlineDiscussionCard";
 import { useReaderReview } from "../review/useReaderReview";
 import {
@@ -67,7 +74,7 @@ export function DocumentReader({
 }) {
   const path = document.relative_path;
   const controls = useReaderControls();
-  const { mode, zoom, positions, find, closeFind } = controls;
+  const { mode, zoom, positions, find, closeFind, railShown, toggleRail } = controls;
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
@@ -303,6 +310,57 @@ export function DocumentReader({
       ? drafts.drafts.find((draft) => draft.id === inlineDraft.draftId)
       : undefined;
   const cardId = cardConversationId ?? cardDraft?.id ?? null;
+  // The marker of the open card's block closes it, as its label says; any other opens its card.
+  const toggleCard = useCallback(
+    (ids: readonly string[]) => {
+      const first = ids[0];
+      if (first === undefined) return;
+      if (cardId !== null && ids.includes(cardId)) {
+        closeInline();
+        closeInlineDraft();
+      } else if (drafts.anchors.has(first)) {
+        openInlineDraft(first, path);
+      } else {
+        openInline(first, path);
+      }
+    },
+    [cardId, drafts.anchors, path, openInline, closeInline, openInlineDraft, closeInlineDraft],
+  );
+  // The rail beside the text: each discussion with a marker in this document, as the core lists it.
+  const railEntries = useMemo<RailEntry[]>(
+    () =>
+      Object.keys(markers).map((id) => {
+        const summary = anchors.summaries.get(id);
+        const anchor = anchors.anchors.get(id) ?? drafts.anchors.get(id);
+        const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
+        const location =
+          attachment?.kind === "attached" ? linesLabel(attachment.firstLine, attachment.lastLine) : null;
+        return summary === undefined
+          ? {
+              id,
+              title: "New discussion",
+              location,
+              unread: false,
+              resolved: false,
+              unposted: true,
+              attention: null,
+            }
+          : {
+              id,
+              title: displayTitle(summary.title),
+              location,
+              unread: summary.is_unread,
+              resolved: summary.resolved,
+              unposted: false,
+              attention: summary.attention === null ? null : attentionBadge(summary.attention),
+            };
+      }),
+    [markers, anchors.summaries, anchors.anchors, drafts.anchors],
+  );
+  const closeCard = useCallback(() => {
+    closeInline();
+    closeInlineDraft();
+  }, [closeInline, closeInlineDraft]);
   const surfaceDiscussions = useMemo<ContentDiscussions>(
     () => ({
       markers,
@@ -318,19 +376,7 @@ export function DocumentReader({
           ? null
           : { id: revealRequest.conversationId, path: revealRequest.path, serial: revealRequest.serial },
       onRevealed: discussions.revealed,
-      // The marker of the open card's block closes it, as its label says; any other opens its card.
-      onMarker: (ids) => {
-        const first = ids[0];
-        if (first === undefined) return;
-        if (cardId !== null && ids.includes(cardId)) {
-          closeInline();
-          closeInlineDraft();
-        } else if (drafts.anchors.has(first)) {
-          openInlineDraft(first, path);
-        } else {
-          openInline(first, path);
-        }
-      },
+      onMarker: toggleCard,
       onStart: shownRevision === null ? null : reattaching === null ? startNewDiscussion : startReattachment,
       card:
         cardDraft !== undefined ? (
@@ -346,6 +392,19 @@ export function DocumentReader({
             onOpenDocument={onOpenDocument}
           />
         ),
+      rail:
+        railEntries.length === 0 ? null : (
+          <DiscussionRail
+            entries={railEntries}
+            openId={cardId}
+            shown={railShown}
+            onToggle={toggleRail}
+            onActivate={(id) => {
+              toggleCard([id]);
+            }}
+            onClose={closeCard}
+          />
+        ),
     }),
     [
       markers,
@@ -357,14 +416,14 @@ export function DocumentReader({
       cardId,
       cardDraft,
       cardConversationId,
-      drafts.anchors,
       path,
       revealRequest,
       discussions.revealed,
-      openInline,
-      closeInline,
-      openInlineDraft,
-      closeInlineDraft,
+      toggleCard,
+      closeCard,
+      railEntries,
+      railShown,
+      toggleRail,
       shownRevision,
       reattaching,
       startNewDiscussion,

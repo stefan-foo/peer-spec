@@ -1579,6 +1579,9 @@
     overviewBoundsDirty = true;
     overviewScrollingEnabled = enabled === true;
     document.documentElement.classList.toggle("reader-overview-scrolling", overviewScrollingEnabled);
+    // New marker extents are reported at once: a host that scrolls the frame itself (hosts/tauri.js) sends no
+    // scroll that would report them.
+    if (overviewScrollingEnabled) scheduleReaderGeometry(true);
   };
   window.peerSpecScrollOverview = function (value, generationID, requestID = null) {
     if (!overviewScrollingEnabled || String(generationID) !== sourceGeneration
