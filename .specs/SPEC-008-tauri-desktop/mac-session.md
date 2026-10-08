@@ -322,3 +322,30 @@ Written on Windows; renderer behavior tested under happy-dom only, not checked o
 - **Verify:** `scripts/test-native-reader.sh`, `scripts/test-native-reader-rail.sh` and
   `scripts/test-diagram-zoom.sh`. Change appearance with a zoomed/panned diagram, during a slow
   render, in a transcript, and with an inline card open. Verify theme, canvas, viewport and scroll.
+
+## 22. 2026-10-08: Cloud placeholders and the cloud-folder warning (T1.12)
+
+Written on Windows; nothing built or run on macOS. The Windows platform module and the shared
+domain code are done; macOS still reports every entry as local.
+
+- **Core, macOS platform module:** `unix::fs::DirectoryEntries::next_entry` returns
+  `Residency::Local` for every entry. Implement the design §4.3 macOS row in
+  `platform/macos/`: set the process I/O policy `IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES` to
+  `IOPOL_MATERIALIZE_DATALESS_FILES_OFF` once at workbench start (document the `unsafe`
+  contract), classify an entry as `Residency::OnlineOnly` when `SF_DATALESS` is set in its
+  `st_flags` (an `fstatat` with `AT_SYMLINK_NOFOLLOW` relative to the held directory, no data
+  open), and in `open_child` check `fstat` `st_flags` on the opened descriptor before returning it
+  (`OpenRefusal::OnlineOnly`). A dataless read that still fails under the policy (check the errno it
+  returns) must map to the same refusal. The domain (`files`, `reader`, `WorkbenchError::Unavailable` with the
+  guidance) needs no change; `fixtures::make_online_only` returns `false` on Unix and can stay so.
+- **Swift adoption:** `ProjectRow.cloud_synced` and `SpecificationRow.cloud_synced` (`Option<bool>`,
+  additive) are not forwarded by the FFI yet. Add them to the UniFFI records in
+  `crates/peer-spec-ffi/src/lib.rs` and show a small warning glyph with the tooltip "This folder is
+  synced by OneDrive or another cloud service. Files that are online only are not read; Git and
+  agent commands are not blocked." on project rows and standalone specification rows (macOS rule:
+  `~/Library/CloudStorage` and `~/Library/Mobile Documents`, the same rule as the data-directory
+  refusal). Online-only inventory entries arrive as the existing per-entry warnings.
+- **Verify:** `./scripts/test-core.sh -p peer-spec-core files:: reader:: platform:: catalog`, then
+  a macOS P6: in an iCloud Drive or File Provider folder, evict a file (`brctl evict`), confirm
+  the inventory lists it as online only, a read is refused, and `SF_DATALESS` is still set
+  afterwards (`ls -lO`). Record it as `evidence/proof-p6-macos.md`.
