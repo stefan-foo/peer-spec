@@ -1036,6 +1036,21 @@ Each is a deliberate departure, with its reason:
     uses Escape). Focused validation, from `desktop/`:
     `npx vitest run src/features/home src/features/composer src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs home project-discussions`.
+80. **Creation proposals are cards and a modal review** (2026-10-08, SPEC-014 T8, REQ-080.5,
+    REQ-081.3). No Swift reference exists (the native app refuses project discussions), so this
+    reuses the existing review language rather than improving on it. A project discussion's
+    proposed specifications are one-line cards in the suggestions region (item 43): title, revision, file
+    count and state, with Review (bordered, Pending) or Show (borderless, decided).
+    Review is the modal panel of item 44 at 1000 x 720: header (title, revision, state, short
+    identity) and the agent's rationale, the proposed files in a list grouped like the document
+    switcher beside the chosen file as Read or Source, then for a Pending proposal an editable
+    folder name under the discovery root with the core's destination check (resolved path, parent
+    folders, conflict naming the folder; the field shares Add specification's styles). Create
+    specification (prominent) is enabled only from a current plan; Reject and Close sit beside it.
+    After Create the window selects the new specification at `requirements.md` (else its first
+    Markdown file) with the moved discussion selected in its list. Decided proposals stay read-only
+    cards. Focused validation, from `desktop/`: `npx vitest run src/features/review`; on screen:
+    `node scripts/e2e/run.mjs creation-review`. Item 81 is not used.
 
 ## Implementation map
 
