@@ -4,16 +4,18 @@
 //! [`connect`] and [`accept`] run the full TLS 1.3 handshake of a [`super::tls`] configuration,
 //! then require ALPN `peerspec/1` and take the peer's proven [`KeyPin`]. Every socket read and
 //! write is limited by the time left until the caller's deadline, so a peer that sends slowly
-//! cannot stretch an operation past it; protocol §3 gives each connection 5 seconds
-//! ([`PREFACE_DEADLINE`]) for the handshake, the `PSP1` preface and Hello together
-//! ([`SecureConnection::exchange_hello`]). Reads are bounded by rustls' record buffers and the
-//! codec's [`FrameDecoder`], never by a peer-declared size. One thread per connection; no async
-//! runtime.
+//! cannot stretch an operation past it, and no single call blocks longer than a short slice, so
+//! a socket shut down by another thread ends the operation promptly. Protocol §3 gives each
+//! connection 5 seconds ([`PREFACE_DEADLINE`]) for the handshake, the `PSP1` preface and Hello
+//! together ([`SecureConnection::exchange_hello`]). Reads are bounded by rustls' record buffers and the
+//! codec's [`FrameDecoder`], never by a peer-declared size. After Hello, [`FramedConnection`]
+//! sends and receives whole frames under the connection's [`FrameLimits`]. One thread per
+//! connection; no async runtime.
 //!
 //! Dependency direction: uses `tls` configurations, `identity` pins and the `protocol` codec.
 use super::identity::KeyPin;
 use super::protocol::ControlMessage;
-use super::protocol::frame::{self, FrameDecoder, FrameError, FrameLimits};
+use super::protocol::frame::{self, Frame, FrameDecoder, FrameError, FrameKind, FrameLimits};
 use super::protocol::hello::{Hello, Incompatible, Negotiated, negotiate};
 use super::protocol::{DecodeError, EncodeError};
 use super::tls::{self, ALPN, PinRefusal};
@@ -32,6 +34,12 @@ pub const PREFACE_DEADLINE: Duration = Duration::from_secs(5);
 
 /// Bytes read from the TLS stream per call while waiting for Hello.
 const READ_CHUNK: usize = 4096;
+
+/// Longest single blocking socket call; an operation retries until its deadline. A socket that
+/// another thread shut down (revocation, Stop sharing) fails its next call, so a blocked
+/// operation ends within this time even where `shutdown` does not wake a call already blocked
+/// (Windows).
+const BLOCK_SLICE: Duration = Duration::from_millis(50);
 
 /// Why a connection failed or was refused. Texts carry no secrets.
 #[derive(Debug)]
@@ -276,6 +284,148 @@ where
     }
 }
 
+/// One received frame, copied out of the decoder (at most the connection's largest bound).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OwnedFrame {
+    pub kind: FrameKind,
+    pub payload: Vec<u8>,
+}
+
+impl OwnedFrame {
+    /// Decodes this frame as `M`, refusing another kind.
+    pub fn decode<M: ControlMessage>(&self) -> Result<M, DecodeError> {
+        M::decode(Frame {
+            kind: self.kind,
+            payload: &self.payload,
+        })
+    }
+}
+
+/// A connection after the Hello exchange: whole frames in both directions under one
+/// [`FrameLimits`], which the owner changes as the connection moves through its phases.
+///
+/// Received bytes are buffered by the codec's decoder (at most one maximal frame) plus at most
+/// one read chunk, so a peer cannot grow memory. A receive that times out leaves every buffered
+/// byte in place, so callers may poll with short deadlines.
+pub struct FramedConnection<C> {
+    secure: SecureConnection<C>,
+    negotiated: Negotiated,
+    decoder: FrameDecoder,
+    unread: Vec<u8>,
+    limits: FrameLimits,
+}
+
+impl<C> fmt::Debug for FramedConnection<C> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("FramedConnection")
+            .field("peer", &self.secure.peer)
+            .field("limits", &self.limits)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<C, S> FramedConnection<C>
+where
+    C: DerefMut<Target = ConnectionCommon<S>>,
+    S: SideData,
+{
+    /// Exchanges Hello on `secure` before `deadline`, then applies `limits` to every following
+    /// frame in both directions.
+    pub fn open(
+        mut secure: SecureConnection<C>,
+        local: &Hello,
+        limits: FrameLimits,
+        deadline: Instant,
+    ) -> Result<Self, TransportError> {
+        let exchange = secure.exchange_hello(local, deadline)?;
+        let mut decoder = exchange.decoder;
+        decoder.set_limits(limits);
+        Ok(Self {
+            secure,
+            negotiated: exchange.negotiated,
+            decoder,
+            unread: exchange.unread,
+            limits,
+        })
+    }
+
+    /// The peer's proven key pin.
+    pub fn peer(&self) -> KeyPin {
+        self.secure.peer
+    }
+
+    /// The parameters agreed in Hello.
+    pub fn negotiated(&self) -> &Negotiated {
+        &self.negotiated
+    }
+
+    /// The TLS connection, for the pairing exporter.
+    pub fn connection(&self) -> &C {
+        &self.secure.connection
+    }
+
+    /// Applies new limits to frames not yet received and to frames sent from now on.
+    pub fn set_limits(&mut self, limits: FrameLimits) {
+        self.limits = limits;
+        self.decoder.set_limits(limits);
+    }
+
+    /// Encodes `message` as one frame and sends it before `deadline`.
+    pub fn send<M: ControlMessage>(
+        &mut self,
+        message: &M,
+        deadline: Instant,
+    ) -> Result<(), TransportError> {
+        let mut out = Vec::new();
+        message
+            .encode(&self.limits, &mut out)
+            .map_err(TransportError::Encode)?;
+        self.secure.write_all(&out, deadline)
+    }
+
+    /// Sends bytes that already hold whole frames encoded under this connection's limits.
+    pub fn send_encoded(&mut self, frames: &[u8], deadline: Instant) -> Result<(), TransportError> {
+        self.secure.write_all(frames, deadline)
+    }
+
+    /// Receives the next frame before `deadline`. [`TransportError::TimedOut`] leaves the
+    /// connection usable; every other error is final.
+    pub fn receive(&mut self, deadline: Instant) -> Result<OwnedFrame, TransportError> {
+        let mut chunk = [0; READ_CHUNK];
+        loop {
+            match self.decoder.next_frame() {
+                Ok(Some(frame)) => {
+                    return Ok(OwnedFrame {
+                        kind: frame.kind,
+                        payload: frame.payload.to_vec(),
+                    });
+                }
+                Ok(None) => {}
+                Err(error) => return Err(TransportError::Frame(error)),
+            }
+            if !self.unread.is_empty() {
+                let taken = self.decoder.fill(&self.unread);
+                self.unread.drain(..taken);
+                if taken > 0 {
+                    continue;
+                }
+            }
+            let read = self.secure.read(&mut chunk, deadline)?;
+            if read == 0 {
+                return Err(TransportError::Closed);
+            }
+            let taken = self.decoder.fill(&chunk[..read]);
+            self.unread.extend_from_slice(&chunk[taken..read]);
+        }
+    }
+
+    /// Sends `close_notify` before `deadline`.
+    pub fn close(self, deadline: Instant) -> Result<(), TransportError> {
+        self.secure.close(deadline)
+    }
+}
+
 /// A connection whose handshake has not completed.
 struct PendingConnection<C> {
     connection: C,
@@ -310,10 +460,14 @@ where
     C: DerefMut<Target = ConnectionCommon<S>>,
     S: SideData,
 {
-    limit_socket(socket, deadline)?;
-    let read = connection
-        .read_tls(socket)
-        .map_err(TransportError::from_io)?;
+    let read = loop {
+        limit_socket(socket, deadline)?;
+        match connection.read_tls(socket) {
+            Ok(read) => break read,
+            Err(error) if is_timeout(&error) => {}
+            Err(error) => return Err(TransportError::from_io(error)),
+        }
+    };
     if read == 0 {
         return Err(TransportError::Closed);
     }
@@ -338,9 +492,11 @@ where
 {
     while connection.wants_write() {
         limit_socket(socket, deadline)?;
-        let written = connection
-            .write_tls(socket)
-            .map_err(TransportError::from_io)?;
+        let written = match connection.write_tls(socket) {
+            Ok(written) => written,
+            Err(error) if is_timeout(&error) => continue,
+            Err(error) => return Err(TransportError::from_io(error)),
+        };
         if written == 0 {
             return Err(TransportError::Closed);
         }
@@ -348,9 +504,20 @@ where
     socket.flush().map_err(TransportError::from_io)
 }
 
-/// Limits the next blocking socket call to the time left before `deadline`.
+/// Whether a socket call ended at its timeout (`WouldBlock` on Unix, `TimedOut` on Windows).
+fn is_timeout(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+    )
+}
+
+/// Limits the next blocking socket call to [`BLOCK_SLICE`] and the time left before `deadline`;
+/// [`TransportError::TimedOut`] once the deadline has passed.
 fn limit_socket(socket: &TcpStream, deadline: Instant) -> Result<(), TransportError> {
-    let remaining = deadline.saturating_duration_since(Instant::now());
+    let remaining = deadline
+        .saturating_duration_since(Instant::now())
+        .min(BLOCK_SLICE);
     if remaining.is_zero() {
         return Err(TransportError::TimedOut);
     }
