@@ -38,9 +38,9 @@ Project rows provide Rename and Close Project. Closing preserves source and loca
 
 Adding a project asks **Do you trust the files in this folder?** with no default. An untrusted project can be read, rendered and its Git status inspected, but agent runs, prompt refinement, editing jobs and fetch, branch switch and worktree creation are refused with a message naming the project's trust; no provider or Git process starts. The project menu offers **Trust project** and **Stop trusting project**; stopping trust refuses new work and does not stop work already running. Projects present before schema 12 are trusted. The desktop app shows an "Untrusted" caption on the project row; the native app asks in a later update and adds projects as trusted until then. Focused check: `./scripts/test-core.sh -p peer-spec-core --test project_trust`.
 
-## Cloud-synced folders
+## Synced folders
 
-A project, or a specification opened on its own, whose folder is synced by OneDrive or another cloud service shows a small warning icon in the desktop project tree. Its tooltip reads: "This folder is synced by OneDrive or another cloud service. Files that are online only are not read; Git and agent commands are not blocked." Peer Spec's own reads skip online-only files (see [Reader](reader.md#online-only-files)), but Git and agent commands run normally and may download files there. The folder counts as synced by the same rule that refuses a data directory in such a location: below `%OneDrive%`, `%OneDriveCommercial%` or `%OneDriveConsumer%`, below a folder carrying cloud-file attributes, or (macOS) below `~/Library/CloudStorage` or `~/Library/Mobile Documents`. Only attributes are read, so the check downloads nothing. The native macOS app does not show the warning yet. Focused checks: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- cloud_sync data_directory`.
+A project or specification can be in a folder that OneDrive, iCloud Drive or another cloud service synchronizes. Peer Spec treats it like any other local folder: it shows no warning, and files that are online only are downloaded when they are read (see [Reader](reader.md#files-in-onedrive-and-other-synced-folders)).
 
 ## Manual project order
 
