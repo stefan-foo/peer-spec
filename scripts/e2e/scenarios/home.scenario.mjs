@@ -1,7 +1,7 @@
 // Home: with nothing selected the reader's place holds the Home composer and its specification chip.
 
 import { StepFailure } from "../window.mjs";
-import { addFixtureProject, FIXTURE_SPECIFICATION } from "./fixture-project.mjs";
+import { addFixtureProject, assertHomeTitleBar, FIXTURE_SPECIFICATION, titleBarContents } from "./fixture-project.mjs";
 
 export const name = "home";
 export const description = "reopen the app with nothing selected and start a discussion on Home";
@@ -17,6 +17,7 @@ export async function run(app) {
   await window.waitForSelector("main.home", { timeout: 20_000 });
   await window.waitForText("Start a discussion");
   await window.waitForSelector(CHIP);
+  assertHomeTitleBar(await titleBarContents(window));
   await window.screenshot("01-home");
 
   const chipText = `document.querySelector(${JSON.stringify(CHIP)}).selectedOptions[0]?.textContent ?? ""`;
