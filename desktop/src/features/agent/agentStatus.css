@@ -2,25 +2,46 @@
 .agent-status {
   display: inline-flex;
   flex: 0 0 auto;
+  align-items: center;
 }
+/* Sized like the neighbouring toolbar items; the text appears only while working or needed. */
 .agent-status-button {
   display: inline-flex;
   gap: var(--space-2);
   align-items: center;
-  min-height: 28px;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--size-toolbar-item);
+  min-height: var(--size-toolbar-item);
   padding: 0 var(--space-3);
   font: inherit;
   font-size: var(--font-size-callout);
   color: var(--color-text-secondary);
   background: none;
   border: 0;
-  border-radius: 14px;
+  border-radius: var(--radius-medium);
   white-space: nowrap;
 }
-.agent-status-button:hover {
-  background: var(--color-row-hover);
+.agent-status-button[data-state="idle"],
+.agent-status-button[data-state="loading"] {
+  padding: 0;
 }
-.agent-status-button[data-state="needs-you"] {
+.agent-status-button:hover {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+.agent-status-button[aria-expanded="true"] {
+  background: var(--color-borderless-pressed);
+}
+.agent-status-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+.agent-status-glyph {
+  display: inline-flex;
+}
+.agent-status-button[data-state="needs-you"],
+.agent-status-button[data-state="needs-you"]:hover {
   color: var(--color-accent-text);
   background: var(--color-accent);
 }
@@ -55,7 +76,7 @@
   position: fixed;
   z-index: 1000;
   box-sizing: border-box;
-  width: min(580px, calc(100vw - 16px));
+  width: min(480px, calc(100vw - 16px));
   max-height: calc(100vh - 56px);
   overflow: auto;
   padding: var(--space-5);
@@ -71,10 +92,23 @@
   font-size: var(--font-size-body);
 }
 .agent-status-popover h3 {
-  margin: var(--space-4) 0 var(--space-2);
+  margin: 0;
   font-size: var(--font-size-callout);
 }
+.agent-status-popover section + section {
+  margin-top: var(--space-4);
+}
+.agent-status-popover section > h3,
+.agent-status-section-heading {
+  min-height: 24px;
+  margin-bottom: var(--space-2);
+}
+.agent-status-popover section > h3 {
+  display: flex;
+  align-items: center;
+}
 .agent-status-popover p {
+  margin: 0;
   color: var(--color-text-secondary);
 }
 .agent-status-section-heading,
@@ -92,7 +126,11 @@
   min-width: 0;
 }
 .agent-status-popover footer {
-  margin-top: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
   padding-top: var(--space-4);
   border-top: 0.5px solid var(--color-field-border);
 }
