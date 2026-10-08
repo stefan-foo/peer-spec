@@ -14,7 +14,8 @@ fn insert_run(
     let run = AgentRun {
         run_id: id.into(),
         conversation_id: fixture.conversation_id.clone(),
-        specification_id: fixture.specification_id.clone(),
+        specification_id: Some(fixture.specification_id.clone()),
+        project_id: None,
         captured_message_version: 1,
         context_id: uuid::Uuid::new_v4().to_string(),
         status,

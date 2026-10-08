@@ -24,6 +24,7 @@ const runningTurn = {
   run_id: "r1",
   conversation_id: "c1",
   specification_id: "s1",
+  project_id: null,
   status: "Running" as const,
   editing_worker: false,
   stop_requested: false,

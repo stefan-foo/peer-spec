@@ -8,6 +8,7 @@ use super::{
     },
     repository::RepositoryContext,
 };
+use crate::conversations::DiscussionOwner;
 use crate::platform::{self, AccessMode, FileCreation};
 use crate::skill_mentions::{self, SkillMention};
 use crate::spec_path::SpecPath;
@@ -64,15 +65,16 @@ struct Package {
 
 impl Workbench {
     /// Global refinement settings can select personal skills without an open specification.
-    /// A selected specification also supplies its project catalog; neither path starts a model turn.
+    /// A selected discussion owner (a specification, or a project) also supplies its project
+    /// catalog; neither path starts a model turn.
     pub fn discover_refinement_skills(
         &self,
-        specification_id: Option<&str>,
+        owner: Option<&DiscussionOwner>,
         cancellation: &Cancellation,
     ) -> Result<SkillCatalog, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
-        if let Some(id) = specification_id {
-            return self.discover_skills(id, cancellation);
+        if let Some(owner) = owner {
+            return self.discover_skills(owner, cancellation);
         }
         cancellation.check()?;
         let (settings, scratch) = {
@@ -101,18 +103,20 @@ impl Workbench {
         catalog(response, "", &roots, cancellation)
     }
 
-    /// Starts only Codex metadata discovery for this specification, then verifies selectable packages.
-    /// Cancellation terminates the metadata child and stops bounded filesystem reads. A
-    /// specification of an untrusted project is refused with `ProjectNotTrusted` before Codex
-    /// starts (D39), as is [`Self::validate_skill_mentions`].
+    /// Starts only Codex metadata discovery for this discussion owner, then verifies selectable
+    /// packages. A specification discovers from its folder; a project discussion from the
+    /// project's repository root (SPEC-014 §4.4), so Codex reports that repository's skills and
+    /// the personal ones. Cancellation terminates the metadata child and stops bounded filesystem
+    /// reads. An untrusted project (or a specification of one) is refused with
+    /// `ProjectNotTrusted` before Codex starts (D39), as is [`Self::validate_skill_mentions`].
     pub fn discover_skills(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         cancellation: &Cancellation,
     ) -> Result<SkillCatalog, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
-        let (settings, repository, scratch, project_name) = self.skill_context(specification_id)?;
+        let (settings, repository, scratch, project_name) = self.skill_context(owner)?;
         if !settings.switches.skills_enabled {
             return Ok(SkillCatalog {
                 skills: Vec::new(),
@@ -138,7 +142,7 @@ impl Workbench {
     /// Plain text and quoted/code examples do not start a provider or read skill files.
     pub fn validate_skill_mentions(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         body: &str,
         cancellation: &Cancellation,
     ) -> Result<(), WorkbenchError> {
@@ -148,7 +152,7 @@ impl Workbench {
         if selections.is_empty() {
             return Ok(());
         }
-        let (settings, repository, scratch, _) = self.skill_context(specification_id)?;
+        let (settings, repository, scratch, _) = self.skill_context(owner)?;
         let response = discover(
             saved_executable(&settings),
             &settings.switches,
@@ -167,7 +171,7 @@ impl Workbench {
 
     fn skill_context(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
     ) -> Result<
         (
             persistence::ProviderSettings,
@@ -180,21 +184,23 @@ impl Workbench {
         // Rows come from the published catalog and the read pool; the folder checks and the
         // repository walk run with no lock or connection held.
         let catalog = self.core.catalog();
-        let specification = crate::specification(&catalog, specification_id)?;
-        let (identity, project) = {
+        let project_id = {
             let reads = self.core.reads()?;
             // Discovery starts Codex in the project, so an untrusted one refuses it first (D39).
-            crate::projects::require_trusted_specification(&reads, specification_id)?;
-            (
-                crate::storage::spec_identity(&reads, specification_id)?,
-                RepositoryContext::registered_project(&reads, specification_id)?,
-            )
+            match owner {
+                DiscussionOwner::Specification { specification_id } => {
+                    crate::projects::require_trusted_specification(&reads, specification_id)?;
+                    crate::specification(&catalog, specification_id)?.project_id
+                }
+                DiscussionOwner::Project { project_id } => {
+                    crate::projects::require_trusted_project(&reads, project_id)?;
+                    Some(project_id.clone())
+                }
+            }
         };
         let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
-        files::open_root(Path::new(&specification.path), Some(&identity))?;
-        let repository = RepositoryContext::resolve(project, Path::new(&specification.path))?;
-        let project_name = specification
-            .project_id
+        let repository = RepositoryContext::resolve_owner(&self.core, owner)?;
+        let project_name = project_id
             .as_ref()
             .and_then(|id| catalog.projects.iter().find(|project| &project.id == id))
             .map(|project| project.label.clone())

@@ -33,7 +33,9 @@ pub(crate) const SCHEMA: &str = persistence::SCHEMA;
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
 #[derive(Deserialize)]
 struct RunManifest {
-    specification_id: String,
+    /// None in a project discussion's capture, which never publishes an edit proposal.
+    #[serde(default)]
+    specification_id: Option<String>,
     conversation_id: String,
     sources: Vec<SourceEntry>,
     action: crate::agent::AgentAction,
@@ -599,7 +601,7 @@ pub(crate) fn publish_prepared(
             proposal_id: proposal_id.clone(),
             predecessor_id,
             conversation_id: run.conversation_id.clone(),
-            specification_id: run.specification_id.clone(),
+            specification_id: run.require_specification()?.to_owned(),
             run_id: run_id.clone(),
             rationale,
             group_digest: String::new(),
@@ -616,7 +618,7 @@ pub(crate) fn publish_prepared(
                 [&run.conversation_id], |row| row.get(0),
             ).optional()?,
         },
-        root_identity: store.spec_identity(&run.specification_id)?,
+        root_identity: store.spec_identity(run.require_specification()?)?,
         inventory: sources,
         replacements,
     };

@@ -2642,7 +2642,7 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
         let mut holder = job.clone();
         holder.run_id = uuid::Uuid::new_v4().to_string();
         holder.conversation_id = conversation;
-        holder.specification_id = other.clone();
+        holder.specification_id = Some(other.clone());
         holder.status = AgentRunStatus::Running;
         let owner = crate::agent::RunLease::acquire(&fixture.root.join("state"), &holder.run_id)
             .unwrap()

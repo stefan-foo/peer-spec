@@ -158,7 +158,8 @@ impl From<core::SubmitReceipt> for SubmitReceipt {
 pub struct ShutdownRun {
     pub run_id: String,
     pub conversation_id: String,
-    pub specification_id: String,
+    /// `None` for a run of a project discussion (SPEC-014 DD-16).
+    pub specification_id: Option<String>,
     pub status: AgentRunStatus,
     pub editing_worker: bool,
     pub stop_requested: bool,
