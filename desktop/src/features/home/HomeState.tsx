@@ -14,9 +14,9 @@ export interface HomeState {
 const HomeContext = createContext<HomeState | null>(null);
 
 /**
- * Home's state for the window's lifetime. It owns the window's single read of the inbox
- * (`useWaitingForYou`), because the sidebar's Home row counts what waits while Home itself is not
- * shown, and keeps whether the strip is expanded across navigation.
+ * Home's state for the window's lifetime. It owns the window's single read of the discussions
+ * that wait (`useWaitingForYou`), shared with Agent Status and the sidebar count while Home is
+ * not shown, and keeps whether the strip is expanded across navigation.
  */
 export function HomeProvider({ children }: { children: ReactNode }) {
   const [waitingExpanded, setWaitingExpanded] = useState(false);

@@ -10,7 +10,7 @@ import {
   orderedPassages,
   unplacedSuggestions,
 } from "./inlineReviewModel";
-import { reviewDiscussionPage, reviewDocuments, reviewPresentation, reviewRow } from "./reviewFixtures";
+import { reviewDocuments, reviewPresentation, reviewRow } from "./reviewFixtures";
 import { ReviewStore, type ReviewApi } from "./reviewStore";
 import { SpecificationReview, type SpecificationReviewApi } from "./specificationReview";
 
@@ -25,7 +25,9 @@ function fixture() {
   };
   const reviews = new ReviewStore(cache, api);
   const discovery: SpecificationReviewApi = {
-    discussions: vi.fn(() => Promise.resolve(reviewDiscussionPage())),
+    outstanding: vi.fn(() =>
+      Promise.resolve({ proposals: [evidence.detail.summary], affected_paths: ["requirements.md"] }),
+    ),
     documents: vi.fn(() => Promise.resolve(reviewDocuments)),
   };
   const collector = new SpecificationReview("spec", cache, reviews, discovery);
@@ -42,25 +44,16 @@ function fixture() {
 }
 
 describe("specification review collector", () => {
-  it("reads all attention pages, loads only Review discussions, and follows proposal/discussion/document notices", async () => {
+  it("discovers core outstanding versions without attention reads and follows proposal/discussion/document notices", async () => {
     const f = fixture();
-    const page = reviewDiscussionPage(["question"]);
-    const question = page.items[0];
-    assert(question !== undefined);
-    question.attention = "Question";
-    page.has_more = true;
-    page.next_cursor = "next";
-    f.discovery.discussions = vi.fn((_id, cursor) =>
-      Promise.resolve(cursor === null ? page : reviewDiscussionPage()),
-    );
     const collector = new SpecificationReview("spec", f.cache, f.reviews, f.discovery);
     const release = collector.attach();
     await vi.waitFor(() => {
       expect(collector.getSnapshot().suggestions).toHaveLength(1);
     });
     expect(f.api.list).toHaveBeenCalledWith("c1", 0);
-    expect(f.api.list).not.toHaveBeenCalledWith("question", 0);
-    expect(f.discovery.discussions).toHaveBeenCalledWith("spec", "next");
+    expect(f.discovery.outstanding).toHaveBeenCalledWith("spec");
+    expect(collector.getSnapshot().affectedPaths).toEqual(["requirements.md"]);
     for (const kind of [
       { DiscussionGroupChanged: { project_id: "p", specification_id: "spec" } },
       { ConversationChanged: { conversation_id: "c1", version: 2 } },

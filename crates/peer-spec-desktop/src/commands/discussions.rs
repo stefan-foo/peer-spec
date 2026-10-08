@@ -6,9 +6,9 @@
 
 use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
-    Conversation, ConversationSnapshot, DiscussionCursor, DiscussionDeletionPreview,
+    BellPage, Conversation, ConversationSnapshot, DiscussionCursor, DiscussionDeletionPreview,
     DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort, Message, MessagePage,
-    ResolutionTarget,
+    ReadTarget, ResolutionTarget,
 };
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
@@ -22,6 +22,29 @@ use tauri::{AppHandle, Runtime, State};
 use super::{failure, submit, workbench};
 use crate::app_windows;
 use crate::state::LaunchedWorkbench;
+
+/// Durable attention and unread replies; the core owns membership, order and count.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn bell(
+    launched: State<'_, LaunchedWorkbench>,
+    limit: u32,
+) -> Result<BellPage, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.bell(limit)).await
+}
+
+/// Atomically acknowledges only the observed message versions; newer replies remain unread.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn mark_discussions_read(
+    launched: State<'_, LaunchedWorkbench>,
+    targets: Vec<ReadTarget>,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.mark_discussions_read(targets)
+    })
+    .await
+}
 
 /// Cross-specification inbox and open-group counts from one core snapshot. No source/provider reads.
 #[tauri::command(rename_all = "snake_case")]

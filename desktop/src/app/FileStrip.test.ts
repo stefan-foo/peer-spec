@@ -55,6 +55,21 @@ afterEach(() => {
 });
 
 describe("FileStrip", () => {
+  it("shows core affected paths on files, folders and overflow without classifying proposal status", () => {
+    restoreLayout = layout(10_000);
+    const props = {
+      discussions: discussionsTab,
+      documents: specification,
+      shownPath: "requirements.md",
+      onOpen: vi.fn(),
+      affectedPaths: ["requirements.md", "adrs/ADR-001-opening.md", "gwt.yaml"],
+    };
+    const view = mount(h(FileStrip, props));
+    expect(view.container.querySelectorAll(".file-strip-tabs .file-strip-change-dot")).toHaveLength(3);
+    view.rerender(h(FileStrip, { ...props, affectedPaths: [] }));
+    expect(view.container.querySelector(".file-strip-change-dot")).toBeNull();
+    view.unmount();
+  });
   it("is a tab list of the files in the core's order with the shown one selected", () => {
     restoreLayout = layout(10_000);
     const view = mount(

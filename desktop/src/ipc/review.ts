@@ -1,5 +1,15 @@
-import type { ProposalDetail, ProposalPresentation, ProposalRow } from "../generated/bindings";
+import type {
+  OutstandingProposals,
+  ProposalDetail,
+  ProposalPresentation,
+  ProposalRow,
+} from "../generated/bindings";
 import { call } from "./host";
+
+/** Current versions and remaining affected paths, independent of discussion attention. */
+export function outstandingProposals(specificationId: string): Promise<OutstandingProposals> {
+  return call("outstanding_proposals", { specification_id: specificationId });
+}
 
 /** `list_proposals`: up to fifty suggestions of the discussion after `afterOrdinal` (0 for the first page). */
 export function listProposals(conversationId: string, afterOrdinal: number): Promise<ProposalRow[]> {

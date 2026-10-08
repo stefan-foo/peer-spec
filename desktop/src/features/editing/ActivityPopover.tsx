@@ -1,25 +1,15 @@
-import {
-  type KeyboardEvent,
-  type ReactElement,
-  type RefObject,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
+import { useAppCommand } from "../../app/appCommands";
 import {
   Button,
   Icon,
-  IconButton,
   InfoButton,
   InlineNotice,
   LoadingStatus,
   useFocusAfterBusy,
+  useModalDialog,
 } from "../../components";
-import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import type { EditingJob } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { conversationSnapshot } from "../../ipc/discussions";
@@ -35,67 +25,31 @@ import { type EditingState, useSpecificationEditing } from "./useEditing";
 
 import "./activity.css";
 
-const activityShortcut = commandShortcutLabel("show_activity");
-
-/**
- * The toolbar's Activity button and the popover under it (`agent.md` §2): a 720 by 520 panel for
- * the selected specification's agent mode, request queue and options. It is the same state the
- * composers' receipts and Settings show, from the core, refreshed by `EditingChanged` notices and
- * never polled. The button is disabled while no specification is selected, and shows a warning
- * dot while the core says the activity needs attention (a request does, or the queue is paused
- * for a reason other than Pause), which stays until that is resolved. The popover is a non-modal dialog: Escape closes it and
- * returns focus to the button; so does a click outside it or focus leaving it.
- */
-export function ActivityButton(): ReactElement {
+/** Today's queue and history as a dialog, opened explicitly from Agent Status or a receipt. */
+export function ActivityPanel() {
   const presenter = useActivityPresenter();
   const { specificationId } = useDiscussions();
   const editing = useSpecificationEditing(specificationId);
-  const button = useRef<HTMLButtonElement>(null);
-  const open = presenter?.open === true && specificationId !== null;
-  const attention = editing.activity?.needs_attention === true;
-  const paused = editing.activity?.paused === true && editing.activity.effective_mode !== "ParallelSessions";
-  // Ctrl+Shift+A shows or hides the activity, as the button does while a specification is selected.
   const toggleActivity = useCallback(() => {
-    if (specificationId !== null) presenter?.toggle();
-  }, [specificationId, presenter]);
-  useAppCommand("show_activity", toggleActivity);
-  return (
-    <>
-      <IconButton
-        ref={button}
-        variant="toolbar"
-        label={activityLabel(attention, paused)}
-        shortcut={activityShortcut}
-        icon={
-          <span className="activity-button-icon">
-            <Icon name="activity" />
-            {(attention || paused) && <span className="activity-attention-dot" aria-hidden="true" />}
-          </span>
-        }
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        disabled={presenter === null || specificationId === null}
-        onClick={() => {
-          presenter?.toggle();
-        }}
-      />
-      {open && <ActivityPopover editing={editing} specificationId={specificationId} anchor={button} />}
-    </>
-  );
+    presenter?.toggle();
+  }, [presenter]);
+  // Edit history belongs to a specification, so the command acts (and the palette offers it) only with one.
+  useAppCommand("show_activity", toggleActivity, specificationId !== null && presenter !== null);
+  return presenter?.open === true && specificationId !== null ? (
+    <ActivityDialog editing={editing} specificationId={specificationId} />
+  ) : null;
 }
 
-function ActivityPopover({
+function ActivityDialog({
   editing,
   specificationId,
-  anchor,
 }: {
   editing: EditingState;
   specificationId: string;
-  anchor: RefObject<HTMLButtonElement | null>;
 }): ReactElement | null {
   const presenter = useActivityPresenter();
   const discussions = useDiscussions();
-  const popover = useRef<HTMLDivElement>(null);
+  const popover = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [optionsOpen, setOptionsOpen] = useState(false);
@@ -104,18 +58,10 @@ function ActivityPopover({
   const { activity, busy } = editing;
   useFocusAfterBusy(busy);
 
-  const close = useCallback(
-    (restoreFocus: boolean) => {
-      presenter?.close();
-      if (restoreFocus) anchor.current?.focus();
-    },
-    [presenter, anchor],
-  );
-  const dismissOutside = useCallback(() => {
+  const close = useCallback(() => {
     presenter?.close();
   }, [presenter]);
-  useDismissOnOutsidePress(true, popover, anchor, dismissOutside);
-  useAnchoredOverlay(true, popover, anchor, "end", 6);
+  const dialogHandlers = useModalDialog(popover, { onCancel: close });
 
   // The list takes focus once the requests are shown, so the keyboard reaches them at once.
   const loaded = activity !== null;
@@ -140,21 +86,12 @@ function ActivityPopover({
     conversationSnapshot(job.conversation_id).then(
       () => {
         discussions.openDiscussionIn(specificationId, job.conversation_id);
-        close(false);
+        close();
       },
       (error: unknown) => {
         setNavigationFailure(describeFailure(error));
       },
     );
-  };
-
-  const onKeyDown = (event: KeyboardEvent<HTMLElement>): void => {
-    if (event.key !== "Escape" || event.defaultPrevented) return;
-    // A modal question and the options panel take Escape for themselves.
-    if (event.target instanceof Element && event.target.closest("dialog") !== null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    close(true);
   };
 
   const showRevised = (newId: string): void => {
@@ -166,26 +103,22 @@ function ActivityPopover({
   };
 
   return (
-    <div
+    <dialog
       ref={popover}
-      className="activity-popover"
-      // The popover hangs in the title bar, whose drag region would otherwise drag the window from its text.
-      data-tauri-drag-region="false"
-      role="dialog"
+      className="activity-panel modal-sheet"
       aria-labelledby={titleId}
-      tabIndex={-1}
-      onKeyDown={onKeyDown}
-      onBlur={(event) => {
-        const next = event.relatedTarget;
-        if (next instanceof Node && !popover.current?.contains(next) && anchor.current !== next) {
-          presenter?.close();
-        }
-      }}
+      data-tauri-drag-region="false"
+      {...dialogHandlers}
     >
+      <div className="activity-panel-close">
+        <Button variant="borderless" size="small" onClick={close}>
+          Close
+        </Button>
+      </div>
       {activity === null ? (
         <>
           <h2 id={titleId} className="ps-visually-hidden">
-            Activity
+            Edit history
           </h2>
           {editing.loadFailure === null ? (
             <div className="activity-empty">
@@ -267,7 +200,7 @@ function ActivityPopover({
           )}
         </>
       )}
-    </div>
+    </dialog>
   );
 }
 
@@ -288,7 +221,7 @@ function ActivityHeader({
     <div className="activity-header">
       <div className="activity-header-text" aria-live="polite">
         <h2 id={titleId} className="activity-title">
-          Activity
+          Edit history
         </h2>
         <p className="activity-caption">{modeDescription(activity.effective_mode)}</p>
         {activity.mode_change_pending && (
@@ -328,12 +261,6 @@ function ActivityHeader({
       </div>
     </div>
   );
-}
-
-/** The toolbar button's accessible name: what needs attention, or that the queue is paused. */
-function activityLabel(attention: boolean, paused: boolean): string {
-  if (paused) return "Activity, queue paused";
-  return attention ? "Activity, a request needs attention" : "Activity";
 }
 
 function EmptyState({ title, detail }: { title: string; detail: string }): ReactElement {

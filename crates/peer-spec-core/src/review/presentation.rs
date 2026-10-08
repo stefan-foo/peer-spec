@@ -361,6 +361,53 @@ fn line_ending_markup(label: &str) -> String {
 }
 
 impl Workbench {
+    /// Reads every current outstanding version in creation order, independently of discussion
+    /// attention or resolution. Uses one read transaction and verifies immutable evidence; does
+    /// not read source, start providers or mutate the store. Applied partial decisions contribute
+    /// only their remaining files; preparing/recovery operations remain visible for review.
+    pub fn outstanding_proposals(
+        &self,
+        specification_id: &str,
+    ) -> Result<super::OutstandingProposals, WorkbenchError> {
+        crate::specification(&self.core.catalog(), specification_id)?;
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        let ids = {
+            let mut query = transaction.prepare(&format!(
+                "SELECT p.id FROM conversations c JOIN proposals p ON p.conversation_id=c.id
+                 WHERE c.specification_id=?1 AND p.specification_id=?1
+                 AND {CURRENT_OUTSTANDING_PROPOSAL}
+                 AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
+                 ORDER BY p.ordinal"
+            ))?;
+            query
+                .query_map([specification_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut proposals = Vec::with_capacity(ids.len());
+        let mut paths = std::collections::BTreeSet::new();
+        for id in ids {
+            let proposal = super::persistence::load(&transaction, &id)?;
+            let operation = super::persistence::operation(&transaction, &id)?;
+            let remaining = operation
+                .as_ref()
+                .filter(|op| op.status == SourceOperationStatus::Applied)
+                .and_then(|op| op.remaining.as_ref())
+                .unwrap_or(&proposal.replacements);
+            paths.extend(
+                remaining
+                    .iter()
+                    .map(|replacement| replacement.relative_path.clone()),
+            );
+            proposals.push(proposal.summary);
+        }
+        transaction.commit()?;
+        Ok(super::OutstandingProposals {
+            proposals,
+            affected_paths: paths.into_iter().collect(),
+        })
+    }
+
     /// Reads one proposal for display: its current preview (retained evidence once decided), the
     /// decisions it offers, its place in the discussion and, for each affected file of an
     /// outstanding proposal, the passages placed over the file's current document.

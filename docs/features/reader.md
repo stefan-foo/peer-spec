@@ -32,6 +32,19 @@ Mermaid diagrams follow the app's chosen appearance, including when it differs f
 changing appearance replaces the SVG while keeping its viewport and pan/zoom state. The dark
 content frame uses `#1e1e1e` like the rest of the reader. Reading positions remain session-only.
 
+A file with outstanding suggested changes has a small change dot on its tab, on its folder tab and
+on **More** (whose menu adds "Outstanding changes" to its name). The files come from the core's
+outstanding proposals of the specification, including suggestions in resolved discussions.
+
+In the Document view a 14 px **overview** track beside the reader's scroll bar marks where things
+are: an accent bar over each open block discussion's passage (from its first to its last block,
+with a dot when it needs you) and a diamond for each suggested change placed in the document. Each
+mark is a button named after its discussion or suggestion (hover shows the name), and the track's
+label counts both. Clicking a mark reveals the discussion's card or the suggestion without
+animation; scrolling with the wheel over the track scrolls the document. Focused check:
+`npx vitest run src/features/reader src/features/review src/app` in `desktop/`; on screen,
+`node scripts/e2e/run.mjs review`.
+
 Focused checks from `desktop/`: `npx vitest run src/app/openDocuments.test.ts
 src/app/fileStripModel.test.ts src/app/FileStrip.test.ts src/app/ViewMenu.test.ts
 src/app/appCommands.test.ts src/features/reader/DocumentReader.test.ts

@@ -809,7 +809,7 @@ Each is a deliberate departure, with its reason:
       filter, Ctrl+Tab into Discussions, Ctrl+1/Ctrl+2 returning to Document, F6 between list and
       thread, and the scroll-bar marks (increment 2). Native app: a per-file rail beside the reader
       (`ReaderDiscussionRail.swift`; see `mac-session.md` §28). _Later (SPEC-014 D10):_ Document
-      gained that rail as the in-document overview beside the text (item 69); this view stays the
+      gained that rail as the in-document overview beside the text (item 71); this view stays the
       full list of every discussion.
 
 68. **Suggestions live in the document, with a specification review bar** (2026-10-08,
@@ -829,13 +829,49 @@ Each is a deliberate departure, with its reason:
     `npx vitest run src/features/review src/features/reader src/features/discussions`.
     Real-window appearance, resizing and focus remain unverified.
 
-69. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
+69. **Where things are: overview marks and file-strip change dots** (2026-10-08, experience direction
+    increment 5 and discussions layout increment 2, SPEC-014 T2.2). The core reads a specification's
+    outstanding proposals directly (`Workbench::outstanding_proposals`: current Pending or Conflicted
+    versions, resolved discussions included, and the files they still change, from one read
+    snapshot without reading source; host command `outstanding_proposals`). The review collector
+    discovers suggestions from it instead of discussions whose attention is Review, so a suggestion
+    in a resolved discussion is still collected. The title-bar file strip shows a small change dot
+    on each file the core lists, on its folder tab and on More (whose menu names it). The Document
+    view draws a 14 px overview track beside the reader's scroll bar from the shared renderer's
+    `scrollOverview` extents (enabled with each passage's last span, as Swift does): an accent bar
+    per open block discussion (a dot when it needs the person, the core's NeedsInput or
+    ReadyForReview group) and a warning-coloured diamond per placed suggestion slot. Marks are
+    buttons named by their discussion or suggestion, the track's label counts both, a click reveals
+    the card or slot through the existing reveal path (no animation), and a wheel over the track
+    scrolls the reader. Swift instead replaces its scroller with the overview and has no
+    suggestion marks or file change dots. Running the review scenario for the first time found
+    two defects of item 68, fixed with it: inline slot ids were JSON text, which the renderer's
+    identifier alphabet refuses (no slot was placed), and envelopes of message frames removed
+    after posting were shown as rejected messages. Not built: per-file discussion counts on the
+    strip's tabs. Focused validation: `npx vitest run src/features/review src/features/reader src/app`
+    in `desktop/`, `node scripts/e2e/run.mjs review`.
+70. **One agent status, from durable inbox state** (2026-10-08, SPEC-014 T3 / REQ-078,
+    experience direction C). One trailing title-bar item replaces both the bell and Activity:
+    a quiet glyph while idle, Working with the core's Working count, or an accent "N need you"
+    pill from the inbox's `waiting_for_you_count` (NeedsInput + ReadyForReview), Home's count.
+    Its popover shares Home's row component and Question / Review / Failed / Paused wording:
+    Needs you, Working (Stop on active runs), and unread agent Replies. Mark replies read sends
+    displayed message versions in one core transaction; later replies stay unread. No session
+    completion list or Clear all. A reply never opens a discussion or takes focus. Reduce Motion
+    substitutes a static glyph for the spinner. Rows use Home's existing destination path,
+    including block discussions at their passage. For the shown specification only, the footer
+    offers Agent mode, Pause / Resume and Edit history…; the existing queue, history, options
+    and job details are retained in a dialog, and Settings retains mode and pause controls.
+    Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
+    Seen on screen only empty (toolbar e2e).
+71. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
     take much space on macOS, and it clearly shows where discussions are and gives easy access to
     them"). The shown file's block discussions sit in the margin right of the 720 px text column,
     each **level with its block** and stacked below the one before when they would overlap. The rail
     lies in the content surface's scroll content like the inline card (item 56), so it scrolls with
-    the text without any script; the renderer measures every marked block (`setOverviewScrolling`,
-    `scrollOverview`; enabling it now reports at once, since the frame never scrolls itself). An
+    the text without any script. It reads the same `scrollOverview` report as the overview track
+    (item 69): one report, one parser (`scrollOverview.ts`), placed at each extent's start; enabling
+    reporting now reports at once, since the frame never scrolls itself. An
     entry is the kind or attention glyph (Question, Review, Failed, Paused in their tones; a check
     when resolved), the title cut to one line and a 6 px unread dot (Swift's rail row: radius 7,
     accent 14 % when its card is open). Hovering or focusing an entry shows the whole title and

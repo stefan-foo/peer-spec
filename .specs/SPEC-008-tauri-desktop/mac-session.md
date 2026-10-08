@@ -556,3 +556,67 @@ Swift should adopt:
   the focused suite passed 20 files and 86 tests before the lint/type corrections (only failed
   checks were repeated). The e2e scenario also passed `node --check`. No app or e2e harness was run; mounted
   light/dark, resizing, focus, accessibility and reading-position checks remain required.
+
+## 30. 2026-10-08: Outstanding proposals read, file-strip change dots and overview marks (experience direction increment 5, SPEC-014 T2.2 increment 2)
+
+The core gained `Workbench::outstanding_proposals(specification_id) -> OutstandingProposals`
+(`proposals`: current Pending or Conflicted versions in creation order, resolved discussions
+included, superseded versions and deleted discussions excluded; `affected_paths`: the files they
+still change, after partial block acceptance only the remaining ones; one read transaction, no
+source read, no provider). The desktop uses it through the `outstanding_proposals` command; it is
+not exposed through the FFI. Swift should adopt:
+
+- **Discovery:** collect a specification's suggestions from this read instead of discussions whose
+  attention is Review (expose it through `peer-spec-ffi`), so suggestions in resolved discussions
+  are not missed.
+- **File change dots:** wherever Swift lists the specification's files, mark those in
+  `affected_paths` (folders and overflow menus too), refreshed on proposal and discussion notices.
+- **Overview marks:** Swift's `ReaderScrollOverview` already draws discussion extents. Add a
+  suggestion mark per placed inline slot (a distinct shape), a needs-you dot for discussions whose
+  group is NeedsInput or ReadyForReview, accessible names per mark and a summary for the track.
+- **Renderer:** unchanged. The desktop enables `setOverviewScrolling` with each passage's last
+  span, as Swift does. Desktop fixes that touch only the desktop: inline slot ids are now built in
+  the renderer's identifier alphabet (the earlier JSON ids were refused, so no slot was placed),
+  and envelopes from frames that were removed after posting are ignored instead of shown as
+  rejected messages.
+- **Verify:** `./scripts/test-core.sh -p peer-spec-core outstanding_proposals` on macOS (not run;
+  Windows ran the same tests). On Windows the `review` e2e scenario passed on screen.
+
+## 31. 2026-10-08: Durable bell and one agent status (SPEC-014 T3, Direction C)
+
+Written on Windows. Seen on screen only in its empty state (toolbar e2e screenshots); rows,
+Stop and restart persistence not seen.
+Validation results are recorded in SPEC-014 T3. No schema upgrade (schema 14 retained).
+
+- **Core:** `DiscussionSummary.has_unread_agent_reply` is unread with the newest current
+  message's author other than local-human. `Workbench::bell(limit: u32)` returns `BellPage`
+  (`items: Vec<DiscussionInboxRow>`, `attention_count: u64`) in one read transaction over
+  the inbox catalog membership: NeedsInput, ReadyForReview, then unread agent replies,
+  each newest first, without duplicates or resolved/deleted rows. No source reads.
+  `mark_discussions_read(Vec<ReadTarget>)` acknowledges observed message versions atomically;
+  later messages stay unread. Unknown/deleted targets return NotFound and roll back the call.
+  Changed rows publish ConversationChanged and the existing derived group notice.
+- **Desktop:** the bell and Activity button, their warning dot and session-only completions
+  are removed. One Agent Status item shows idle, Working (inbox count) or N need you
+  (the inbox's Waiting for you count, shared with Home). Popover sections use the shared Home rows;
+  working rows offer Stop on active runs and Mark replies read sends observed versions.
+  Replies never navigate or focus by themselves. Reduce Motion uses a static glyph.
+  The selected specification's footer and Settings offer mode and Pause / Resume;
+  Edit history… opens the existing queue/history/job-detail/Options content in a dialog.
+- **FFI and Swift adoption:** only the new unread flag is mapped into the FFI summary record;
+  bell and bulk read are intentionally not exposed through UniFFI in T3. Regenerate the
+  Swift bindings with build-app.sh; Swift can ignore the field until adopting the durable
+  status. A later native increment must forward BellPage / ReadTarget and the two methods,
+  replace the bell and Activity together, share row wording/counts with Home, retain the
+  queue/history and paused controls, and preserve explicit navigation and Reduce Motion.
+  Do not hand-edit generated Swift sources.
+- **Verify on Mac:** `./scripts/test-core.sh -p peer-spec-core conversations::summaries`,
+  `./scripts/test-core.sh -p peer-spec-core conversations::inbox`,
+  `./scripts/test-core.sh -p peer-spec-core change_feed`,
+  `./scripts/test-core.sh -p peer-spec-core wire`, then
+  `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` and
+  `./scripts/test-native-conversations.sh` after native adoption. Restart with the same
+  data directory: a pending proposal and an unread reply remain; rejection and read remove
+  them, and a reply after the displayed version stays unread. Verify one status item,
+  no automatic navigation/focus, Stop, mode/Pause/Resume, history, resized/light/dark windows
+  and Reduce Motion. Desktop on-screen follow-up: `node scripts/e2e/run.mjs toolbar home`.

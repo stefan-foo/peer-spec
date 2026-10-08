@@ -76,6 +76,7 @@ pub struct DiscussionSummary {
     pub resolved: bool,
     pub latest_message_ordinal: Option<i64>,
     pub is_unread: bool,
+    pub has_unread_agent_reply: bool,
     /// First commit time of the newest message (UTC ISO 8601); absent without a message.
     pub last_activity_at: Option<String>,
     pub preview: Option<DiscussionPreview>,
@@ -143,6 +144,7 @@ impl From<core::DiscussionSummary> for DiscussionSummary {
             resolved: value.resolved,
             latest_message_ordinal: value.latest_message_ordinal,
             is_unread: value.is_unread,
+            has_unread_agent_reply: value.has_unread_agent_reply,
             last_activity_at: value.last_activity_at,
             preview: value.preview.map(|preview| DiscussionPreview {
                 author: preview.author.into(),

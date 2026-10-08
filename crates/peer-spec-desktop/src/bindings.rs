@@ -24,9 +24,9 @@ use peer_spec_core::agent::{
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
-    ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
+    BellPage, ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
     DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
-    Draft, Message, MessagePage, ResolutionTarget,
+    Draft, Message, MessagePage, ReadTarget, ResolutionTarget,
 };
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
@@ -41,7 +41,8 @@ use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
 use peer_spec_core::review::{
-    ProposalDetail, ProposalPresentation, ProposalSummary, SourceRecoveryAction,
+    OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary,
+    SourceRecoveryAction,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::storage_maintenance::{
@@ -108,6 +109,8 @@ fn types() -> Types {
         .register::<DiscussionInboxCursor>()
         .register::<DiscussionInboxFilter>()
         .register::<DiscussionInboxPage>()
+        .register::<BellPage>()
+        .register::<ReadTarget>()
         .register::<Conversation>()
         .register::<ConversationSnapshot>()
         .register::<Message>()
@@ -151,6 +154,7 @@ fn types() -> Types {
         .register::<AgentAnswer>()
         .register::<AgentSteering>()
         .register::<ProposalSummary>()
+        .register::<OutstandingProposals>()
         .register::<RunContainmentView>()
         .register::<ShutdownReport>()
         .register::<EditingMode>()
