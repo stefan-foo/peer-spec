@@ -10,9 +10,10 @@ D6) and gives the rethink the user asked for of the other three mockup surfaces:
 new specification, navigation.
 
 > **User feedback 2026-10-08 (supersedes parts of this document).** Home has no destination pop-ups and no start
-> composer; a specification discussion starts only inside a selected specification (SPEC-014 D8). Specification
-> discussions take the whole content area when shown, list and thread, replacing the reader, instead of the conversation
-> margin of Direction A (SPEC-014 D9); block discussions keep their inline card. Directions B, C and D stand.
+> composer; a specification discussion starts only inside a selected specification (SPEC-014 D8). The specification
+> discussions layout is redesigned separately (SPEC-014 D9, `discussions-layout-2026-10-08.md`): today's pane makes the
+> specification unusable, and the native rail with its scroll-bar markers is an input. Direction A is not adopted as is;
+> Directions B, C and D stand.
 
 ## The loop this is designed for
 
