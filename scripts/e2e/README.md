@@ -28,6 +28,11 @@ Each scenario launches its own app with a fresh data directory and a copy of
 Screenshots and the app's log go to `.build/e2e/<scenario>/`. The run directory is removed after a
 passing scenario and kept after a failing one. `PEER_SPEC_E2E_APP` selects another executable.
 
+Keyboard shortcuts are handled by the application page, not by the sandboxed reader frame: a key
+pressed with focus inside the frame stays there. A scenario that sends a shortcut after focus may
+have moved into the frame (Show in document, a click in the document) calls
+`window.focusApplicationPage()` first; `app.quit()` does so before Ctrl+Q.
+
 `app.restart()` quits and starts the app again on the same data directory (the catalog persists,
 the window state starts over). Every protocol command has a 30 s limit and a failure names the
 command that went unanswered.
@@ -41,7 +46,7 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 | `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each) |
 | `settings` | Ctrl+, then every Settings page |
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
-| `home` | Adds the project, restarts the app (Home with its Home row selected, no composer, no document tools in the title bar), shows the specification, restarts again (the window reopens on that specification), then chooses the Home row |
+| `home` | Adds the project, restarts the app (Home with its Home row selected, no composer, no document tools in the title bar), expands the project and shows the specification, restarts again (the window reopens on that specification, its project expanded), then chooses the Home row |
 | `discussions` | Posts a block comment (from the reader's start control) and a specification-wide one (the start field), then checks Document and Discussions: no discussion column beside the reader, one list with both kinds (Needs you first when present), the block thread's passage and Show in document opening its card, the reading position after Ctrl+Shift+D twice, and the layout at 1500 x 1000 and 900 x 700 (emulated viewport; one column with Back) |
 | `toolbar` | The title bar: the whole specification title, the file strip (Design, Requirements, Tasks, none cut, the shown one selected, arrow keys, Enter, Ctrl+Tab), the open View menu (zoom value, zoom in and out, Open in editor, Reveal; screenshot), at the default size and maximized, then Home's bare title bar |
 | `review` | Publishes two changes through the scripted fake provider; checks inline slots, Previous/Next across documents, block acceptance, Accept all and exact saved source |

@@ -275,6 +275,26 @@
   justify-content: center;
 }
 
+/*
+ * The thread's text is at most 720 px wide (discussions-layout-2026-10-08.md), centred in its
+ * column. Every part of the thread takes the same side gutter, so the header, passage, transcript
+ * (capped in the renderer frame, hosts/tauri.html) and composer share one edge while their
+ * separators still run the column's full width. The percentage resolves against the thread column.
+ * The card is already narrower than that.
+ */
+.discussion-thread:not([data-presentation="inline"]) {
+  --thread-gutter: max(var(--space-5), calc((100% - 720px) / 2));
+}
+
+.discussion-thread:not([data-presentation="inline"]) .discussion-thread-header,
+.discussion-thread:not([data-presentation="inline"]) .discussion-thread-notices,
+.discussion-thread:not([data-presentation="inline"]) .discussion-passage,
+.discussion-thread:not([data-presentation="inline"]) .discussion-source,
+.discussion-thread:not([data-presentation="inline"]) .proposal-suggestions,
+.discussion-thread:not([data-presentation="inline"]) .composer {
+  padding-inline: var(--thread-gutter);
+}
+
 .discussion-thread-header {
   display: flex;
   flex: 0 0 auto;

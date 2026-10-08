@@ -716,7 +716,12 @@ Each is a deliberate departure, with its reason:
     - _Start._ A window reopens the specification it last showed when the catalog still lists it
       and its folder is available, and shows Home otherwise, with no message. The id is a
       presentation preference of the window, kept by the host beside the window geometry
-      (`window-selection.json`, keyed by window label), not domain state.
+      (`window-selection.json`, keyed by window label), not domain state. The remembered
+      specification is forgotten only when the catalog no longer lists it; one that is listed but
+      cannot be shown now (its folder is briefly unavailable, or it is archived) stays remembered
+      while the window is on Home, and the next specification the person shows replaces it. A
+      restored (or linked) specification is shown inside its project, which expands for it; the
+      expansion of other rows is not remembered across restarts.
     - _Icon._ Home uses the start-page glyph until Phosphor's `House` is vendored (the registry
       entry `home` then changes to it).
       _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
@@ -785,6 +790,13 @@ Each is a deliberate departure, with its reason:
       exclusive, so a thread is never on screen twice and no intermediate "Open at its passage"
       state exists. Reattach switches to Document, where the new passage is chosen. An agent's reply
       streams in place and never switches views or takes the focus.
+    - _Text measure._ The reader's text column and a thread's text are each at most 720 px wide
+      (the layout document's budget), centred in their view: the reader's document frame is
+      capped in `renderer/hosts/tauri.html` (the shared renderer's own 980 px cap stays for the
+      native app); in the thread the header, passage, transcript and composer share one gutter
+      (`--thread-gutter`) so their text aligns while the separators run the column's width.
+      While a modal dialog or the command palette is open, the app's shortcuts and menu commands
+      are suspended (Quit still works), so nothing acts behind it.
     - _Entries._ The bell, the Activity popover and Home's "Waiting for you" open a discussion in its
       specification's Discussions view with it selected; a located block discussion from Home or the
       palette still opens at its passage card in Document.
