@@ -1174,7 +1174,7 @@
   a file strip of its documents (core inventory order; subfolders and non-Markdown files in menu
   tabs; trailing tabs collapse into More), Ctrl+Tab / Ctrl+Shift+Tab (`next_file`, `previous_file`,
   also in `menu.rs`) and one View menu (zoom, Open in editor, Reveal). Home's title bar has no
-  document tools. DESIGN.md improvement 65; `mac-session.md` §25. Validation on Windows:
+  document tools. DESIGN.md improvement 66; `mac-session.md` §25. Validation on Windows:
   typecheck, lint and `npx vitest run src/app src/features/reader` (new `fileStripModel`,
   `FileStrip`, `ViewMenu`, `appCommands`, `MenuButton` and `useExternalOpening` tests). The
   `toolbar`, `home` and `reader` e2e scenarios were updated but not run; the layout at 1200 x 800

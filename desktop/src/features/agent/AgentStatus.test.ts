@@ -134,7 +134,7 @@ describe("Agent Status popover", () => {
     mounted = mount(createElement(AgentStatus, { specificationId: null, onOpen }));
     const button = query(mounted.container, ".agent-status-button");
     button.focus();
-    state = { ...state, replies: { items: [reply], attention_count: 0 } };
+    state = { ...state, items: [], count: 0, replies: { items: [reply], attention_count: 0 } };
     mounted.rerender(createElement(AgentStatus, { specificationId: null, onOpen }));
     expect(query(mounted.container, ".agent-status-button").textContent).toContain("Working (3)");
     expect(document.activeElement).toBe(button);

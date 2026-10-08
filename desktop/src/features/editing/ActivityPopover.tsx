@@ -31,9 +31,10 @@ export function ActivityPanel() {
   const { specificationId } = useDiscussions();
   const editing = useSpecificationEditing(specificationId);
   const toggleActivity = useCallback(() => {
-    if (specificationId !== null) presenter?.toggle();
-  }, [specificationId, presenter]);
-  useAppCommand("show_activity", toggleActivity);
+    presenter?.toggle();
+  }, [presenter]);
+  // Edit history belongs to a specification, so the command acts (and the palette offers it) only with one.
+  useAppCommand("show_activity", toggleActivity, specificationId !== null && presenter !== null);
   return presenter?.open === true && specificationId !== null ? (
     <ActivityDialog editing={editing} specificationId={specificationId} />
   ) : null;

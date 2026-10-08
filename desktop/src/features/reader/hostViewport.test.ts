@@ -30,6 +30,10 @@ type RendererWindow = Window & {
     reserve: boolean,
   ) => boolean;
   peerSpecRevealAnchor: (anchor: string) => boolean;
+  peerSpecSetInlineSlots: (
+    slots: { id: string; spanIndex: number; height: number }[],
+    generation: string,
+  ) => Promise<boolean>;
 };
 
 const rendererWindow = window as unknown as RendererWindow;
@@ -62,6 +66,37 @@ beforeEach(() => {
 const markup = '\n<h2 id="md-goals" data-ps-source="0">Goals</h2><p data-ps-source="1">Text</p>';
 
 describe("a renderer whose host owns scrolling", () => {
+  it("keeps the live-refresh block anchor when inserting and removing inline slots", async () => {
+    await rendererWindow.peerSpecRender(markup, "slots", {});
+    const paragraph = document.querySelector("#document p");
+    if (paragraph === null) throw new Error("Rendered paragraph missing.");
+    const rect = vi.spyOn(paragraph, "getBoundingClientRect").mockImplementation(() => {
+      const top = document.querySelector(".peer-spec-inline-slot") === null ? 100 : 180;
+      return {
+        x: 0,
+        y: top,
+        top,
+        bottom: top + 40,
+        left: 0,
+        right: 300,
+        width: 300,
+        height: 40,
+        toJSON: () => ({}),
+      };
+    });
+    hostScrollTo.mockClear();
+    expect(
+      await rendererWindow.peerSpecSetInlineSlots([{ id: "actions", spanIndex: 0, height: 80 }], "slots"),
+    ).toBe(true);
+    expect(hostScrollTo).toHaveBeenLastCalledWith(0, 1280);
+    expect(await rendererWindow.peerSpecSetInlineSlots([], "slots")).toBe(true);
+    expect(hostScrollTo).toHaveBeenLastCalledWith(0, 1120);
+    expect(
+      await rendererWindow.peerSpecSetInlineSlots([{ id: "stale", spanIndex: 0, height: 80 }], "old"),
+    ).toBe(false);
+    expect(document.querySelector(".peer-spec-inline-slot")).toBeNull();
+    rect.mockRestore();
+  });
   it("asks the host to restore a saved reading position instead of scrolling the frame", async () => {
     await rendererWindow.peerSpecRender(markup, "g1", {}, false, { x: 0, y: 420 });
 

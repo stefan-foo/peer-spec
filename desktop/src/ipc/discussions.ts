@@ -2,7 +2,6 @@ import type {
   Conversation,
   BellPage,
   ReadTarget,
-  DiscussionInboxRow,
   ConversationSnapshot,
   DiscussionAnchor,
   DiscussionDeletionPreview,
@@ -43,12 +42,6 @@ export function discussionSummaries(
 ): Promise<DiscussionPage> {
   return call("discussion_summaries", { specification_id: specificationId, scope, filter, sort, cursor });
 }
-
-/**
- * One open discussion that needs the person, with its specification's title.
- * The generated inbox row carries its core-derived group and catalog destination.
- */
-export type WaitingDiscussion = DiscussionInboxRow;
 
 /** Durable attention and unread replies in the core's order; reading acknowledges nothing. */
 export function bell(limit: number): Promise<BellPage> {

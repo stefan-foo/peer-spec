@@ -22,6 +22,14 @@
        the frame's, which would otherwise keep the frame from ever getting shorter. */
     html { overflow-y: hidden; }
     #document { min-height: 0; }
+    /* The prose column is at most 720 px wide (desktop/design/discussions-layout-2026-10-08.md); the
+       document's own padding (64 px at the left for the block markers, 24 to 64 px at the right) comes on top. */
+    #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) {
+      width: min(100%, calc(720px + 64px + clamp(24px, 5vw, 64px)));
+    }
+    /* A discussion's transcript is at most 720 px wide too, centred like the rest of the thread column
+       (discussions.css, --thread-gutter). */
+    #document:has(> .discussion-transcript) { width: min(100%, 720px); }
     /* A find match, and the selected one (the colours of the native discussion find). */
     ::highlight(peer-spec-find) { background-color: #ffd65a; color: #151515; }
     ::highlight(peer-spec-find-current) { background-color: #ff9632; color: #151515; }

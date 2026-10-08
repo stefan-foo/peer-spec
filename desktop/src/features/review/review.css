@@ -256,3 +256,46 @@
     border: 1px solid CanvasText;
   }
 }
+/* The reader owns scroll; this toolbar stays outside its scrolling views. */
+.reader-review-bar {
+  flex: none;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-separator);
+  background: var(--color-toolbar);
+  font-size: var(--font-size-caption);
+}
+.reader-review-row,
+.reader-review-unplaced,
+.proposal-record {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.reader-review-counts,
+.proposal-record-text {
+  flex: 1 1 180px;
+}
+.reader-review-unplaced {
+  color: var(--color-text-secondary);
+}
+.reader-suggestion-control-slot {
+  z-index: 2;
+  overflow: hidden;
+  pointer-events: none;
+}
+.reader-suggestion-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  pointer-events: auto;
+}
+.reader-review-announcement {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

@@ -118,6 +118,7 @@ export class LaunchedApp {
       else child.once("exit", () => resolveExit(true));
     });
     try {
+      await window.focusApplicationPage();
       await window.press("q", { ctrl: true });
     } catch {
       // The connection may close while the app quits; the exit below is what counts.
