@@ -28,6 +28,10 @@ Each scenario launches its own app with a fresh data directory and a copy of
 Screenshots and the app's log go to `.build/e2e/<scenario>/`. The run directory is removed after a
 passing scenario and kept after a failing one. `PEER_SPEC_E2E_APP` selects another executable.
 
+`app.restart()` quits and starts the app again on the same data directory (the catalog persists,
+the window state starts over). Every protocol command has a 30 s limit and a failure names the
+command that went unanswered.
+
 A scenario fails on a missing element, a timeout, an app that does not quit within 20 s of Ctrl+Q,
 or any console error, uncaught exception or error log entry that `known-console-errors.mjs` does
 not list. Listed errors are printed with their recorded cause; remove an entry once it is fixed.
@@ -37,6 +41,9 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 | `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame) |
 | `settings` | Ctrl+, then every Settings page |
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
+| `home` | Adds the project, restarts the app (nothing selected), chooses the specification in the Home chip, waits for the composer |
+| `discussions` | Opens the Discussions pane on the fixture specification: the empty unified list |
+| `toolbar` | The reader toolbar: breadcrumb project › specification › document (cut only when the toolbar has no room left), Open in editor enabled, at the default size and maximized |
 
 ## How it reaches the window
 
@@ -44,6 +51,12 @@ Debug builds alone read `PEER_SPEC_E2E_CDP_PORT` (`crates/peer-spec-desktop/src/
 and open CEF's DevTools server on 127.0.0.1 at that port. It is a test-only listener: release
 builds have no code path to it, and debug builds without the variable keep it off. The protocol has
 no authentication, so any local process can drive the app while a harness run is in progress.
+
+With the port open, the debug host also keeps the window visible to Chromium
+(`CalculateNativeWinOcclusion` off, no occluded-window or renderer backgrounding). Without that a
+run with the display asleep, the session locked or the window covered hung: Chromium marked the
+page `hidden`, painted no frames, and dispatched input and `Page.captureScreenshot` waited for
+one. After attaching, the harness fails at once if the page is still hidden.
 
 Modules: `cdp.mjs` (protocol connection), `window.mjs` (the window API: `evaluate`,
 `evaluateInFrame`, `waitForSelector`, `waitForName`, `waitForText`, `click`, `clickByName`,

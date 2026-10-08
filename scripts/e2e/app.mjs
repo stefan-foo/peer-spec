@@ -62,15 +62,48 @@ function createFixtureProject(directory) {
   );
 }
 
-/** A launched app: its process, DevTools connection, main window and run directory. */
+/**
+ * A launched app: its process, DevTools connection and main window (replaced by `restart`), and
+ * the run directory whose data directory and fixture project survive a restart.
+ */
 export class LaunchedApp {
-  constructor({ process, connection, window, runDirectory, projectDirectory, logPath }) {
-    this.process = process;
-    this.connection = connection;
-    this.window = window;
-    this.runDirectory = runDirectory;
-    this.projectDirectory = projectDirectory;
-    this.logPath = logPath;
+  #session;
+  #run;
+  /** Errors the windows of earlier launches (before `restart`) reported. */
+  #earlierConsoleErrors = [];
+
+  constructor(session, run) {
+    this.#session = session;
+    this.#run = run;
+  }
+
+  get process() {
+    return this.#session.process;
+  }
+
+  get connection() {
+    return this.#session.connection;
+  }
+
+  get window() {
+    return this.#session.window;
+  }
+
+  get runDirectory() {
+    return this.#run.runDirectory;
+  }
+
+  get projectDirectory() {
+    return this.#run.projectDirectory;
+  }
+
+  get logPath() {
+    return this.#run.logPath;
+  }
+
+  /** Errors every window of this run reported, earlier launches included. */
+  get consoleErrors() {
+    return [...this.#earlierConsoleErrors, ...this.window.consoleErrors];
   }
 
   /**
@@ -79,12 +112,13 @@ export class LaunchedApp {
    * not quit is a defect the scenario must report.
    */
   async quit() {
+    const { process: child, connection, window } = this.#session;
     const exited = new Promise((resolveExit) => {
-      if (this.process.exitCode !== null) resolveExit(true);
-      else this.process.once("exit", () => resolveExit(true));
+      if (child.exitCode !== null) resolveExit(true);
+      else child.once("exit", () => resolveExit(true));
     });
     try {
-      await this.window.press("q", { ctrl: true });
+      await window.press("q", { ctrl: true });
     } catch {
       // The connection may close while the app quits; the exit below is what counts.
     }
@@ -92,11 +126,21 @@ export class LaunchedApp {
       exited,
       new Promise((resolveTimeout) => setTimeout(() => resolveTimeout(false), QUIT_TIMEOUT_MS)),
     ]);
-    this.connection.close();
+    connection.close();
     if (!quitInTime) {
-      spawnSync("taskkill", ["/PID", String(this.process.pid), "/T", "/F"]);
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
       throw new StepFailure(`The app did not exit within ${QUIT_TIMEOUT_MS} ms of Ctrl+Q; its process tree was ended.`);
     }
+  }
+
+  /**
+   * Quits and starts the app again on the same data directory, as a person reopening it: the
+   * catalog persists, the window state (selection, open panes) starts over.
+   */
+  async restart() {
+    await this.quit();
+    this.#earlierConsoleErrors.push(...this.window.consoleErrors);
+    this.#session = await startApp(this.#run);
   }
 
   /** Removes the run directory (data directory and fixture project). */
@@ -120,10 +164,15 @@ export async function launchApp(scenario, outputDirectory) {
   const projectDirectory = join(runDirectory, "project");
   mkdirSync(dataDirectory, { recursive: true });
   createFixtureProject(projectDirectory);
-
   mkdirSync(outputDirectory, { recursive: true });
   const logPath = join(outputDirectory, "app.log");
-  const log = createWriteStream(logPath);
+  const run = { executable, runDirectory, dataDirectory, projectDirectory, outputDirectory, logPath };
+  return new LaunchedApp(await startApp(run), run);
+}
+
+/** Starts the app process of `run`, appending to its log, and attaches to its main window. */
+async function startApp({ executable, dataDirectory, outputDirectory, logPath }) {
+  const log = createWriteStream(logPath, { flags: "a" });
   const port = await freePort();
   const child = spawn(executable, ["--data-directory", dataDirectory], {
     cwd: dirname(executable),
@@ -134,10 +183,24 @@ export async function launchApp(scenario, outputDirectory) {
   child.stdout.pipe(log);
   child.stderr.pipe(log);
 
-  const target = await waitForMainWindowTarget(child, port, logPath);
-  const connection = await CdpConnection.connect(port);
-  const window = await AppWindow.attach(connection, target.id, outputDirectory);
-  return new LaunchedApp({ process: child, connection, window, runDirectory, projectDirectory, logPath });
+  let connection = null;
+  try {
+    const target = await waitForMainWindowTarget(child, port, logPath);
+    connection = await CdpConnection.connect(port);
+    const window = await AppWindow.attach(connection, target.id, outputDirectory);
+    // A hidden page paints no frames, so input and screenshots would wait for one. The debug host
+    // keeps the window visible to Chromium for the harness (`web_engine.rs`); say so if it is not.
+    await window.waitUntil(
+      "the window's page to be visible (a hidden page paints no frames; is the executable older than the host's always-visible switches?)",
+      () => window.evaluate(`document.visibilityState === "visible"`),
+    );
+    return { process: child, connection, window };
+  } catch (error) {
+    // No scenario can quit an app it never reached; end the process tree this launch started.
+    connection?.close();
+    if (child.exitCode === null) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+    throw error;
+  }
 }
 
 /** Waits for the main window's page target: the packaged interface without a window route query. */
