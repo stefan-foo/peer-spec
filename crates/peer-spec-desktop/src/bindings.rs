@@ -100,6 +100,8 @@ fn types() -> Types {
         .register::<RepositoryBranchPreview>()
         .register::<ReferenceTarget>()
         .register::<CreationPlan>()
+        .register::<peer_spec_core::review::CreationProposalDetail>()
+        .register::<peer_spec_core::review::CreationProposalSummary>()
         .register::<ProjectSpecificationSelection>()
         .register::<DiscussionOwner>()
         .register::<DiscussionScope>()

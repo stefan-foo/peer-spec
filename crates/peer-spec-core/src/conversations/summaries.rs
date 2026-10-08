@@ -152,7 +152,7 @@ static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(
     [
         format!("EXISTS(SELECT 1 FROM agent_runs r JOIN agent_question_drafts d ON d.run_id=r.id
                  WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND {AWAITING_ANSWER})"),
-        format!("EXISTS(SELECT 1 FROM proposals p WHERE p.conversation_id=c.id AND {CURRENT_OUTSTANDING_PROPOSAL})"),
+        format!("(EXISTS(SELECT 1 FROM proposals p WHERE p.conversation_id=c.id AND {CURRENT_OUTSTANDING_PROPOSAL}) OR {})", crate::review::creation::PENDING_CREATION_PROPOSAL),
         format!("{} IN {ENDED_WITHOUT_RESULT}", latest_personal_run_status()),
         format!("EXISTS(SELECT 1 FROM editing_jobs j JOIN editing_specs e ON e.specification_id=j.specification_id
                  WHERE j.specification_id=c.specification_id AND j.conversation_id=c.id AND {HOLDS_PAUSED_QUEUE})"),

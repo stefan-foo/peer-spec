@@ -25,11 +25,44 @@ use crate::platform::{self, AccessMode};
 use crate::spec_path::SpecPath;
 use crate::{Cancellation, CoreState, catalog, domain::*, files, storage::Store};
 use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
 
 const README: &str = "README.md";
+
+/// Sorted object references used by creation and recovery.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct ManifestEntry {
+    pub relative_path: String,
+    pub digest: String,
+}
+
+/// Shared title rule for manual and proposed specifications.
+pub(crate) fn validate_title(title: &str) -> Result<(), WorkbenchError> {
+    if title.trim().is_empty() || title.contains(['\n', '\r', '\0']) || title.len() > 1024 {
+        return Err(WorkbenchError::InvalidInput(
+            "Enter a single-line title of at most 1,024 bytes.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses skipped paths and names that alias reserved entries on either supported host.
+pub(crate) fn reserved_name(name: &str) -> bool {
+    let folded = crate::spec_path::folded_name(name);
+    let base = folded.split('.').next().unwrap_or(&folded);
+    files::skipped(&folded)
+        || name.ends_with(['.', ' '])
+        || name
+            .chars()
+            .any(|c| c.is_control() || ":*?\"<>|".contains(c))
+        || matches!(base, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        || ((base.starts_with("com") || base.starts_with("lpt"))
+            && base.len() == 4
+            && base.as_bytes()[3].is_ascii_digit())
+}
 
 /// Immutable preview inputs. An existing parent must retain identity; an absent one must stay absent.
 #[derive(Clone)]
@@ -39,6 +72,7 @@ pub(crate) struct PreparedCreation {
     pub root: String,
     pub folder: String,
     pub parents: Vec<(String, Option<String>)>,
+    pub creation_proposal_id: Option<String>,
 }
 
 /// Inspects the destination's parents through the project root with identity `expected`.
@@ -55,7 +89,7 @@ pub(crate) fn preview(
         ));
     }
     let folder_path = SpecPath::parse(folder)?;
-    if folder_path.depth() != 1 || folder_path.as_str() != folder || files::skipped(folder) {
+    if folder_path.depth() != 1 || folder_path.as_str() != folder || reserved_name(folder) {
         return Err(WorkbenchError::InvalidInput(
             "Use one new folder name, without path separators or reserved names.".into(),
         ));
@@ -91,9 +125,9 @@ pub(crate) fn preview(
         match files::open_child(&current, folder, false) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             _ => {
-                return Err(WorkbenchError::Conflict(
-                    "The destination already exists or is a link. Choose a new folder name.".into(),
-                ));
+                return Err(WorkbenchError::Conflict(format!(
+                    "The folder {root}/{folder} already exists or is a link. Choose a new folder name."
+                )));
             }
         }
     }
@@ -118,6 +152,7 @@ pub(crate) fn preview(
         root: root.into(),
         folder: folder.into(),
         parents,
+        creation_proposal_id: None,
     })
 }
 
@@ -137,14 +172,14 @@ pub(crate) struct CreationRecord {
     pub stage: String,
     pub parents: Vec<(String, Option<String>)>,
     pub title: String,
-    pub readme_digest: String,
+    pub manifest: Vec<ManifestEntry>,
 }
 
 impl CreationRecord {
     fn read(connection: &rusqlite::Connection, id: &str) -> Result<Self, WorkbenchError> {
         let row = connection
             .query_row(
-                "SELECT id,project_id,target,stage,parents,title,readme_digest FROM creation_operations WHERE id=?1",
+                "SELECT id,project_id,target,stage,parents,title,manifest FROM creation_operations WHERE id=?1",
                 [id],
                 |r| {
                     Ok((
@@ -160,7 +195,7 @@ impl CreationRecord {
             )
             .optional()?
             .ok_or_else(|| WorkbenchError::Unavailable("The creation is not retained.".into()))?;
-        let (id, project_id, target, stage, parents, title, readme_digest) = row;
+        let (id, project_id, target, stage, parents, title, manifest) = row;
         let parents = serde_json::from_str(&parents).map_err(|error| {
             WorkbenchError::RecoveryRequired(format!(
                 "The creation journal's parent plan is unreadable: {error}"
@@ -173,7 +208,11 @@ impl CreationRecord {
             stage,
             parents,
             title,
-            readme_digest,
+            manifest: serde_json::from_str(&manifest).map_err(|e| {
+                WorkbenchError::RecoveryRequired(format!(
+                    "The creation manifest is unreadable: {e}"
+                ))
+            })?,
         })
     }
 
@@ -206,11 +245,7 @@ pub(crate) fn create(
     title: &str,
 ) -> Result<String, WorkbenchError> {
     let title = title.trim();
-    if title.is_empty() || title.contains(['\n', '\r']) || title.len() > 1024 {
-        return Err(WorkbenchError::InvalidInput(
-            "Enter a single-line title of at most 1,024 bytes.".into(),
-        ));
-    }
+    validate_title(title)?;
     require_no_creation_in_progress(&core.writer()?.store, &project.id)?;
     let expected = crate::storage::project_identity(&*core.reads()?, &project.id)?;
     let fresh = preview(project, &expected, &prepared.root, &prepared.folder)?;
@@ -228,7 +263,10 @@ pub(crate) fn create(
         project_id: project.id.clone(),
         parents: prepared.parents.clone(),
         title: title.into(),
-        readme_digest: files::digest(&initial_readme(title)),
+        manifest: vec![ManifestEntry {
+            relative_path: README.into(),
+            digest: files::digest(&initial_readme(title)),
+        }],
     };
     {
         let state = core.writer()?;
@@ -247,7 +285,7 @@ pub(crate) fn create(
         state
             .checkouts
             .require_unreserved(Path::new(&project.path))?;
-        transaction.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES(?1,?2,?3,?4,'preparing',?5,?6,?7)",params![record.id,record.project_id,record.target,record.stage,serde_json::to_string(&record.parents)?,record.title,record.readme_digest])?;
+        transaction.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,manifest) VALUES(?1,?2,?3,?4,'preparing',?5,?6,?7)",params![record.id,record.project_id,record.target,record.stage,serde_json::to_string(&record.parents)?,record.title,serde_json::to_string(&record.manifest)?])?;
         crate::journal::record(
             &transaction,
             &state.store.directory,
@@ -355,7 +393,7 @@ fn build(
         Some(&readme_path),
         &Observation {
             identity: Some(files::identity(&file)?),
-            digest: Some(record.readme_digest.clone()),
+            digest: Some(record.manifest[0].digest.clone()),
             ..Observation::default()
         },
     )?;
@@ -633,8 +671,9 @@ fn readme_matches(stage: &File, record: &CreationRecord, steps: &Steps) -> bool 
     let recorded = steps
         .last(StepKind::Staged, None)
         .and_then(|step| step.observed.identity.as_deref());
-    files::digest(&current.bytes) == record.readme_digest
-        && recorded.is_none_or(|identity| identity == current.identity)
+    record.manifest.first().is_some_and(|entry| {
+        entry.relative_path == README && files::digest(&current.bytes) == entry.digest
+    }) && recorded.is_none_or(|identity| identity == current.identity)
 }
 
 /// Settles one creation from its observation: registers a published folder, publishes a ready
