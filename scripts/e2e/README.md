@@ -38,12 +38,12 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 
 | Scenario | What it does |
 |---|---|
-| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame) |
+| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each) |
 | `settings` | Ctrl+, then every Settings page |
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
-| `home` | Adds the project, restarts the app (nothing selected), chooses the specification in the Home chip, waits for the composer |
+| `home` | Adds the project, restarts the app (nothing selected), checks the title bar has no document tools, chooses the specification in the Home chip, waits for the composer |
 | `discussions` | Opens the Discussions pane on the fixture specification: the empty unified list |
-| `toolbar` | The reader toolbar: breadcrumb project › specification › document (cut only when the toolbar has no room left), Open in editor enabled, at the default size and maximized |
+| `toolbar` | The title bar: the whole specification title, the file strip (Design, Requirements, Tasks, none cut, the shown one selected, arrow keys, Enter, Ctrl+Tab), the open View menu (zoom value, zoom in and out, Open in editor, Reveal; screenshot), at the default size and maximized, then Home's bare title bar |
 
 ## How it reaches the window
 

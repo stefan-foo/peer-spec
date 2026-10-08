@@ -7,11 +7,23 @@ Document reading, find, external opening and the inline-discussion rail.
 The Tauri reader refreshes saved documents on the core's change feed, retaining the reading
 position when the same document changes. Documents and the source files of shown inline
 discussions are watched independently in each window; navigation and closing release them.
-The title-bar breadcrumb includes the shown document and selects its parent specification on click.
+The title bar names the selected specification once, as a plain label, and shows its files as a
+**file strip** beside it. The strip lists the specification's documents in the order the core's
+inventory returns them; each Markdown file is a tab named by its file stem in sentence case without
+`.md` ("Requirements"), with its relative path as the tooltip, and the shown file is the selected
+tab. Markdown files in a subfolder are one menu tab named after the folder ("ADRs"), and files that
+are not Markdown are in a trailing **More** menu by file name. When the strip is too narrow, the
+last tabs move into More; a label is never cut. Left and Right arrow, Home and End move between
+tabs, Enter or Space opens one, and **Ctrl+Tab** and **Ctrl+Shift+Tab** (the Control key on macOS
+too; View menu, Next file and Previous file) move to the next and previous file. On Home, with no
+specification, the title bar has no document tools. The sidebar still lists the files too.
 
-**Open in editor** opens the shown inventory document using the system's registered application.
-Its adjacent menu offers **Reveal in Explorer** on Windows, **Reveal in Finder** on macOS, and
-**Reveal in file manager** on Linux. The core verifies inventory membership and file identity,
+The **View** button (`…`, shown with Read | Source while a document is open) holds **Zoom out**,
+**Zoom in**, **Actual size** (with the current value and the shortcuts; the menu stays open so a
+step can be repeated), **Open in editor** and the reveal action. **Open in editor** opens the shown
+inventory document using the system's registered application. **Reveal in Explorer** on Windows,
+**Reveal in Finder** on macOS, and **Reveal in file manager** on Linux show it in the file manager.
+The core verifies inventory membership and file identity,
 refuses links and excluded files, and only reveals executable and launcher types. Text must pass
 the existing bounded UTF-8 and binary checks; empty files and image documents can be opened.
 Editor selection and opening at a particular line remain later work.
@@ -21,10 +33,14 @@ changing appearance replaces the SVG while keeping its viewport and pan/zoom sta
 content frame uses `#1e1e1e` like the rest of the reader. Reading positions remain session-only.
 
 Focused checks from `desktop/`: `npx vitest run src/app/openDocuments.test.ts
-src/features/reader/DocumentReader.test.ts src/features/reader/DocumentOpenButton.test.ts
-src/features/reader/sharedRenderer.test.ts src/features/reader/tauriPresentation.test.ts
-src/features/reader/hostViewport.test.ts`. On screen: edit an open file externally, navigate away
-and back, close a detached inline discussion window, and switch appearance with a zoomed diagram.
+src/app/fileStripModel.test.ts src/app/FileStrip.test.ts src/app/ViewMenu.test.ts
+src/app/appCommands.test.ts src/features/reader/DocumentReader.test.ts
+src/features/reader/useExternalOpening.test.ts src/features/reader/sharedRenderer.test.ts
+src/features/reader/tauriPresentation.test.ts src/features/reader/hostViewport.test.ts`. On screen
+(`node scripts/e2e/run.mjs toolbar home reader` after `pwsh scripts/run-desktop.ps1 -BuildOnly`):
+the title and the file strip at 1200 x 800 and maximized without an ellipsis, the open View menu,
+Home's bare title bar; then edit an open file externally, navigate away and back, close a detached
+inline discussion window, and switch appearance with a zoomed diagram.
 
 ## Files without a preview
 
