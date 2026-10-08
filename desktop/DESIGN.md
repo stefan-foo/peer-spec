@@ -808,7 +808,9 @@ Each is a deliberate departure, with its reason:
       Show in document and the detached window cover most of it). _Not built yet:_ the list's file
       filter, Ctrl+Tab into Discussions, Ctrl+1/Ctrl+2 returning to Document, F6 between list and
       thread, and the scroll-bar marks (increment 2). Native app: a per-file rail beside the reader
-      (`ReaderDiscussionRail.swift`; see `mac-session.md` §28).
+      (`ReaderDiscussionRail.swift`; see `mac-session.md` §28). _Later (SPEC-014 D10):_ Document
+      gained that rail as the in-document overview beside the text (item 69); this view stays the
+      full list of every discussion.
 
 68. **Suggestions live in the document, with a specification review bar** (2026-10-08,
     experience direction increment 3). Core-placed markup appears after its source block in Read;
@@ -826,6 +828,34 @@ Each is a deliberate departure, with its reason:
     navigation is not available. Focused validation, from `desktop/`:
     `npx vitest run src/features/review src/features/reader src/features/discussions`.
     Real-window appearance, resizing and focus remain unverified.
+
+69. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
+    take much space on macOS, and it clearly shows where discussions are and gives easy access to
+    them"). The shown file's block discussions sit in the margin right of the 720 px text column,
+    each **level with its block** and stacked below the one before when they would overlap. The rail
+    lies in the content surface's scroll content like the inline card (item 56), so it scrolls with
+    the text without any script; the renderer measures every marked block (`setOverviewScrolling`,
+    `scrollOverview`; enabling it now reports at once, since the frame never scrolls itself). An
+    entry is the kind or attention glyph (Question, Review, Failed, Paused in their tones; a check
+    when resolved), the title cut to one line and a 6 px unread dot (Swift's rail row: radius 7,
+    accent 14 % when its card is open). Hovering or focusing an entry shows the whole title and
+    "Line 12 · Open". Click, Enter or Space opens the discussion's card at its block (the same
+    path as the block marker; again closes it) without moving the reading position; the entries
+    are one tab stop in document order (Up, Down, Home, End), Escape closes the open card. Where the
+    margin is narrower than 184 px (a 160 px rail with 12 px gaps; about 1200 x 800 at 100 %, or
+    magnified) the rail narrows to 24 px markers (glyph and dot), as Swift's 28 px overview strip; it
+    never moves or narrows the text. A sticky toggle at the rail's top (Swift's `sidebar.right` /
+    `text.bubble`) hides it for the window; it is shown by default and only drawn for a file with
+    block discussions. Reduce Motion drops the fade. _Departures from Swift:_ Swift's list is a
+    220 px floating or docked panel in document order but not level with the blocks, with a status
+    filter, a pin and a separate card; here the entries follow their blocks and open the existing
+    inline card, so there is no filter, pin, docking, separate card or rail resize (Swift resizes
+    only its card, as the inline card already does here). Not shown: queue position and the
+    working spinner per entry, "Show in document" on double-click (the entry is already at its
+    block). Specification-wide discussions stay in the Discussions view (item 67).
+    Focused validation, from `desktop/`:
+    `npx vitest run src/features/reader src/features/discussions`; on screen:
+    `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
 
 ## Implementation map
 
