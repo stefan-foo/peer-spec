@@ -8,13 +8,16 @@ import { ProjectSidebar, type SelectedEntry } from "../features/projects/Project
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
 import { DiscussionsPanel, discussionsPaneMinimum } from "../features/discussions/DiscussionsPanel";
 import { CommandPalette } from "../features/palette/CommandPalette";
+import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
 import { HomeProvider } from "../features/home/HomeState";
+import { HomeSidebarRow } from "../features/home/HomeSidebarRow";
 import { HomeView } from "../features/home/HomeView";
 import { type CatalogSelection, activeSpecificationId } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { type HostState, loadHostState } from "../ipc/appInfo";
+import type { WaitingDiscussion } from "../ipc/discussions";
 import { currentPlatform } from "../theme/platform";
 import type { AppearanceModel } from "../theme/useAppearance";
 import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
@@ -72,7 +75,7 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
       <OpenDocumentsProvider>
         <AppearanceSync appearance={appearance} />
         <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
-          <HomeProvider viewedSpecificationId={discussionsSpecificationId}>
+          <HomeProvider>
             <ReaderControlsProvider document={readerDocument}>
               <AgentNotificationsProvider>
                 <ActivityPresenterProvider>
@@ -120,6 +123,7 @@ function Workbench({
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
   const { panelOpen, setPanelOpen, openDiscussionIn } = useDiscussions();
+  const openDiscussionAtPassageIn = useOpenAtPassage();
   const windowWidth = useWindowWidth();
   const roomForSidebar = sidebarFitsBesideDiscussions(windowWidth);
 
@@ -170,13 +174,18 @@ function Workbench({
     },
     [selection, onSelectionChange, openDiscussionIn],
   );
-  // A discussion started on Home opens in its specification, in the Discussions pane.
-  const openStarted = useCallback(
-    (specificationId: string, conversationId: string) => {
-      onSelectionChange({ kind: "specification", id: specificationId });
-      openDiscussionIn(specificationId, conversationId);
+  // A discussion chosen in Home's "Waiting for you" opens where it lives: a specification
+  // discussion in its specification's Discussions pane, a block discussion at its passage.
+  const openWaiting = useCallback(
+    ({ discussion }: WaitingDiscussion) => {
+      onSelectionChange({ kind: "specification", id: discussion.specification_id });
+      if (discussion.scope === "Inline") {
+        openDiscussionAtPassageIn(discussion.specification_id, discussion.id);
+      } else {
+        openDiscussionIn(discussion.specification_id, discussion.id);
+      }
     },
-    [onSelectionChange, openDiscussionIn],
+    [onSelectionChange, openDiscussionIn, openDiscussionAtPassageIn],
   );
 
   return (
@@ -194,6 +203,12 @@ function Workbench({
             content: (
               <div className="shell-sidebar">
                 <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleSidebar} />
+                <HomeSidebarRow
+                  selected={selection === null}
+                  onSelect={() => {
+                    onSelectionChange(null);
+                  }}
+                />
                 <ProjectSidebar
                   selection={selection}
                   onSelectionChange={onSelectionChange}
@@ -233,7 +248,7 @@ function Workbench({
                   selected={shownEntry}
                   showsHome={selection === null}
                   onOpenDocument={onOpenDocument}
-                  onStartedDiscussion={openStarted}
+                  onOpenWaiting={openWaiting}
                 />
               </div>
             ),
@@ -270,14 +285,14 @@ function ContentArea({
   selected,
   showsHome,
   onOpenDocument,
-  onStartedDiscussion,
+  onOpenWaiting,
 }: {
   host: HostState;
   selected: SelectedEntry | null;
   /** Nothing is selected (not merely still loading), so Home takes the reader's place. */
   showsHome: boolean;
   onOpenDocument: (specificationId: string, path: string) => void;
-  onStartedDiscussion: (specificationId: string, conversationId: string) => void;
+  onOpenWaiting: (item: WaitingDiscussion) => void;
 }) {
   const { panelOpen } = useDiscussions();
   return (
@@ -290,7 +305,7 @@ function ContentArea({
           minSize: readerMinimum,
           content:
             host.kind === "ready" && showsHome ? (
-              <HomeView onStarted={onStartedDiscussion} />
+              <HomeView onOpen={onOpenWaiting} />
             ) : (
               <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />
             ),

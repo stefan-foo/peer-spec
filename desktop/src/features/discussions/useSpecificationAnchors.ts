@@ -18,6 +18,8 @@ export interface SpecificationAnchors {
   anchors: ReadonlyMap<string, DiscussionAnchor>;
   /** The same discussions as listed (title, resolved, unread), for the tabs of a block's discussions. */
   summaries: ReadonlyMap<string, DiscussionSummary>;
+  /** The specification's anchors were read (with `failure` when some could not be); false while the first read runs. */
+  loaded: boolean;
   /** Why some or all anchors could not be read. */
   failure: string | null;
   /** Reads the anchors again, for example after a reattachment. */
@@ -118,8 +120,14 @@ export function useSpecificationAnchors(specificationId: string | null): Specifi
   return useMemo(
     () =>
       loaded?.specificationId === specificationId
-        ? { anchors: loaded.anchors, summaries: loaded.summaries, failure: loaded.failure, reload }
-        : { anchors: none, summaries: noSummaries, failure: null, reload },
+        ? {
+            anchors: loaded.anchors,
+            summaries: loaded.summaries,
+            loaded: true,
+            failure: loaded.failure,
+            reload,
+          }
+        : { anchors: none, summaries: noSummaries, loaded: false, failure: null, reload },
     [loaded, specificationId, reload],
   );
 }

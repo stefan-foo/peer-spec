@@ -29,6 +29,7 @@ import {
   renameSpecification,
   setProjectTrust,
 } from "../../ipc/projects";
+import { useStartSelection } from "../home/startSelection";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
@@ -130,6 +131,8 @@ export function ProjectSidebar({
   const [searchVisible, setSearchVisible] = useState(false);
   const searchRef = useRef<HTMLInputElement>(null);
   const catalog = useCatalog(query);
+  // Reopens the specification this window last showed (REQ-076.2) and remembers the one it shows.
+  useStartSelection(catalog.presentation, selection, onSelectionChange);
   // Projects start collapsed, as in the native outline; adding one expands it.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());

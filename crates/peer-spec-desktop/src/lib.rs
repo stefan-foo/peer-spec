@@ -33,6 +33,7 @@ mod log;
 mod menu;
 mod state;
 mod web_engine;
+mod window_selection;
 mod window_state;
 
 // Lane panic containment in the core catches unwinding panics; with `panic = "abort"` a panic in
@@ -91,6 +92,8 @@ pub fn run() {
             commands::catalog::catalog_view,
             commands::preferences::presentation_preferences,
             commands::preferences::save_presentation_preferences,
+            commands::window_selection::last_selected_specification,
+            commands::window_selection::save_last_selected_specification,
             commands::projects::add_project,
             commands::projects::refresh_project,
             commands::projects::rename_project,

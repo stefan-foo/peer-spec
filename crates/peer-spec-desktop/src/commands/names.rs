@@ -9,6 +9,8 @@ pub const COMMANDS: &[&str] = &[
     "catalog_view",
     "presentation_preferences",
     "save_presentation_preferences",
+    "last_selected_specification",
+    "save_last_selected_specification",
     "add_project",
     "refresh_project",
     "rename_project",
