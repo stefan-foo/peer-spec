@@ -51,6 +51,15 @@ async function postComment(window, scope, text) {
   await window.press("Enter");
 }
 
+/** Waits until the shown thread's transcript frame holds `text`, so a screenshot is not of a thread still loading. */
+const transcriptShows = (window, text) =>
+  window.waitUntil(`the thread to show ${JSON.stringify(text)}`, () =>
+    window.evaluateInFrame(
+      ".discussions-view-thread iframe.content-surface-frame",
+      `document.body.innerText.includes(${JSON.stringify(text)})`,
+    ),
+  );
+
 /** The reader's scroll position, the reading position the views must keep. */
 const readerScrollTop = (window) =>
   window.evaluate(`document.querySelector(${JSON.stringify(READER_SCROLLER)})?.scrollTop ?? null`);
@@ -61,6 +70,9 @@ export async function run(app) {
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
 
   // A block discussion: the renderer's start control on the first block opens a composer card.
+  await window.waitUntil("the reader to offer the start control", () =>
+    window.evaluateInFrame(READER_FRAME, `document.querySelector("button.discussion-start-control") !== null`),
+  );
   const started = await window.evaluateInFrame(
     READER_FRAME,
     `(() => { const control = document.querySelector("button.discussion-start-control"); control?.click(); return control !== null; })()`,
@@ -91,11 +103,13 @@ export async function run(app) {
   await window.waitUntil("the Discussions view to be shown", () => viewShown(window, DISCUSSIONS_VIEW));
   if (await viewShown(window, DOCUMENT_VIEW)) throw new StepFailure("The reader stays visible beside Discussions.");
   if (!(await sidebarShown(window))) throw new StepFailure("The sidebar gave way to Discussions.");
+  // The list has read the block discussion before a composer is started: typing into a composer
+  // whose saved text is still being read is overwritten by it.
+  await window.waitForSelector('.discussions-view .discussion-row[data-scope="Inline"]');
   await window.click(".discussion-start-field");
-  await window.waitForSelector(".discussions-view-thread .composer textarea");
+  await window.waitForSelector(".discussions-view-thread .composer textarea:focus");
   await postComment(window, ".discussions-view-thread", "E2E specification-wide comment");
   await window.waitForSelector('.discussions-view .discussion-row[data-scope="Global"]');
-  await window.waitForSelector('.discussions-view .discussion-row[data-scope="Inline"]');
   const list = await window.evaluate(`({
     headings: [...document.querySelectorAll(".discussions-view .ps-list-heading")].map((heading) => heading.textContent),
     choose: document.body.innerText.includes("Choose a discussion"),
@@ -108,6 +122,7 @@ export async function run(app) {
   if (list.headings.includes("Needs you") && list.headings[0] !== "Needs you") {
     throw new StepFailure(`"Needs you" is not the first group: ${list.headings.join(", ")}.`);
   }
+  await transcriptShows(window, "E2E specification-wide comment");
   await window.screenshot("02-discussions");
 
   // 3. The block row's thread quotes its passage and offers Show in document, which opens its card.
@@ -115,18 +130,24 @@ export async function run(app) {
   await window.waitForSelector(".discussions-view .discussion-passage-quote");
   const location = await window.evaluate(`document.querySelector(".discussions-view .discussion-passage-location")?.textContent ?? ""`);
   if (!/^requirements\.md · Lines? /.test(location)) throw new StepFailure(`The passage location reads ${JSON.stringify(location)}.`);
+  await transcriptShows(window, "E2E block comment");
   await window.screenshot("03-block-thread");
   await window.clickByName("Show in document", { role: "button" });
   await window.waitUntil("Document to be shown again", () => viewShown(window, DOCUMENT_VIEW));
   await window.waitForSelector(".inline-card .discussion-card-header");
   const tabAfter = await window.evaluate(`document.querySelector(${JSON.stringify(DISCUSSIONS_TAB)})?.getAttribute("aria-selected")`);
   if (tabAfter !== "false") throw new StepFailure("The Discussions tab stays selected after Show in document.");
+  // A card closed and another opened leave no banner behind (a closed frame's last message is not an error).
+  const banners = await window.evaluate(`[...document.querySelectorAll('.ps-notice[role="alert"]')].map((element) => element.textContent)`);
+  if (banners.length > 0) throw new StepFailure(`The document shows a notice after Show in document: ${banners.join(" | ")}`);
   await window.screenshot("04-show-in-document");
   await window.press("Escape");
 
   // 4. Ctrl+Shift+D twice returns the reader to the same position.
   await window.evaluate(`document.querySelector(${JSON.stringify(READER_SCROLLER)}).scrollTop = ${String(position)}`);
   const before = await readerScrollTop(window);
+  // Closing the card returned focus to the block's marker in the reader frame; shortcuts are sent from the page.
+  await window.focusApplicationPage();
   await window.press("d", { ctrl: true, shift: true });
   await window.waitUntil("Ctrl+Shift+D to show Discussions", () => viewShown(window, DISCUSSIONS_VIEW));
   await window.press("d", { ctrl: true, shift: true });
