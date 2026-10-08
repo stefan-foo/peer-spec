@@ -47,6 +47,38 @@ pub enum MemberRole {
     Contributor,
 }
 
+impl MemberRole {
+    /// The exact wire name (`AdmissionResult`).
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Contributor => "contributor",
+        }
+    }
+
+    /// The role with this exact wire name.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "viewer" => Some(Self::Viewer),
+            "contributor" => Some(Self::Contributor),
+            _ => None,
+        }
+    }
+}
+
+impl serde::Serialize for MemberRole {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MemberRole {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        Self::from_name(&name).ok_or_else(|| serde::de::Error::custom("unknown MemberRole"))
+    }
+}
+
 /// Why a trust store refused a change.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrustStoreError {

@@ -24,7 +24,7 @@
 //! Dependency direction: uses `identity` pins and the codec's scalars; reads the exporter of a
 //! rustls connection.
 use super::identity::KeyPin;
-use super::protocol::scalar::WireUuid;
+use super::protocol::scalar::{Sha256Digest, WireUuid};
 use ring::hmac;
 use ring::rand::{SecureRandom, SystemRandom};
 use rustls::ConnectionCommon;
@@ -129,6 +129,48 @@ impl fmt::Debug for Nonce {
     }
 }
 
+// The nonce travels as 32 lowercase hex digits (`PairOffer`, `PairReveal`).
+// Provisional until P0 freezes the field tables (SPEC-009 D5).
+impl serde::Serialize for Nonce {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut text = String::with_capacity(2 * NONCE_BYTES);
+        for byte in self.0 {
+            text.push(char::from(HEX[usize::from(byte >> 4)]));
+            text.push(char::from(HEX[usize::from(byte & 0x0f)]));
+        }
+        serializer.serialize_str(&text)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Nonce {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        parse_nonce(&text).ok_or_else(|| serde::de::Error::custom("not a pairing nonce"))
+    }
+}
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// Parses exactly `2 * NONCE_BYTES` lowercase hex digits.
+fn parse_nonce(text: &str) -> Option<Nonce> {
+    fn nibble(byte: u8) -> Option<u8> {
+        match byte {
+            b'0'..=b'9' => Some(byte - b'0'),
+            b'a'..=b'f' => Some(byte - b'a' + 10),
+            _ => None,
+        }
+    }
+    let bytes = text.as_bytes();
+    if bytes.len() != 2 * NONCE_BYTES {
+        return None;
+    }
+    let mut nonce = [0; NONCE_BYTES];
+    for (target, [high, low]) in nonce.iter_mut().zip(bytes.as_chunks::<2>().0) {
+        *target = (nibble(*high)? << 4) | nibble(*low)?;
+    }
+    Some(Nonce(nonce))
+}
+
 /// The guest's commitment to its nonce, sent in `PairRequest` before the host's nonce exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NonceCommitment(pub [u8; 32]);
@@ -153,6 +195,19 @@ impl NonceCommitment {
         } else {
             Err(PairingError::RevealMismatch)
         }
+    }
+}
+
+// The commitment travels in the codec's lowercase-hex SHA-256 form.
+impl serde::Serialize for NonceCommitment {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&Sha256Digest(self.0), serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for NonceCommitment {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        <Sha256Digest as serde::Deserialize>::deserialize(deserializer).map(|digest| Self(digest.0))
     }
 }
 
