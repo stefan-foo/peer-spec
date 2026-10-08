@@ -24,8 +24,9 @@ use std::collections::HashSet;
 pub(crate) use types::RefinementEvidence;
 use types::*;
 pub use types::{
-    ProposalBlock, ProposalCurrentFile, ProposalDetail, ProposalFile, ProposalStatus,
-    ProposalSummary, ProposedEdit, SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
+    OutstandingProposals, ProposalBlock, ProposalCurrentFile, ProposalDetail, ProposalFile,
+    ProposalStatus, ProposalSummary, ProposedEdit, SourceOperationStatus, SourceRecoveryAction,
+    SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
 

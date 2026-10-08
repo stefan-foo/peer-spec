@@ -41,7 +41,8 @@ use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
 use peer_spec_core::review::{
-    ProposalDetail, ProposalPresentation, ProposalSummary, SourceRecoveryAction,
+    OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary,
+    SourceRecoveryAction,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
 use peer_spec_core::storage_maintenance::{
@@ -151,6 +152,7 @@ fn types() -> Types {
         .register::<AgentAnswer>()
         .register::<AgentSteering>()
         .register::<ProposalSummary>()
+        .register::<OutstandingProposals>()
         .register::<RunContainmentView>()
         .register::<ShutdownReport>()
         .register::<EditingMode>()
