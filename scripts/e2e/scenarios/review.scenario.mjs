@@ -12,7 +12,7 @@ export const description =
 
 const OVERVIEW = ".content-view:has(main.reader) .reader-overview";
 const SCROLLER = ".content-view:has(main.reader) .content-surface-scroller";
-const CHANGE_DOTS = ".titlebar-content .file-strip-tabs .file-strip-change-dot";
+const CHANGE_DOTS = ".titlebar-content .file-strip .file-strip-change-dot";
 
 const invoke = (window, command, args = {}) => window.evaluate(
   `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`,
@@ -101,7 +101,7 @@ export async function run(app) {
   await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
     model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", mcp_servers_enabled: false,
     plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
-  const draft = await invoke(app.window, "start_chat_draft", { specification_id: specification.id, draft_id: randomUUID() });
+  const draft = await invoke(app.window, "start_chat_draft", { owner: { Specification: { specification_id: specification.id } }, draft_id: randomUUID() });
   const body = "Suggest the fixture changes for in-place review.";
   const saved = await invoke(app.window, "save_draft", { draft_id: draft.id, expected_revision: draft.revision, title: "Review fixture", body });
   const receipt = await invoke(app.window, "submit_and_act", { request: { draft_id: saved.id, draft_revision: saved.revision,
