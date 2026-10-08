@@ -20,18 +20,30 @@ export function specificationOwner(specificationId: string): DiscussionOwner {
   return { Specification: { specification_id: specificationId } };
 }
 
-/** `start_chat_draft`: an empty specification-wide composer; repeating the `draftId` returns the same one. */
-export function startChatDraft(specificationId: string, draftId: string): Promise<Draft> {
-  return call("start_chat_draft", { owner: specificationOwner(specificationId), draft_id: draftId });
+/** The owner of a project's discussions and drafts (SPEC-014 project discussions). */
+export function projectOwner(projectId: string): DiscussionOwner {
+  return { Project: { project_id: projectId } };
+}
+
+/** A stable text key of an owner, for maps and state kept per owner. */
+export function ownerKey(owner: DiscussionOwner): string {
+  return "Specification" in owner
+    ? `specification:${owner.Specification.specification_id}`
+    : `project:${owner.Project.project_id}`;
+}
+
+/** `start_chat_draft`: an empty specification-wide or project composer; repeating the `draftId` returns the same one. */
+export function startChatDraft(owner: DiscussionOwner, draftId: string): Promise<Draft> {
+  return call("start_chat_draft", { owner, draft_id: draftId });
 }
 
 /** An unposted global composer, or the failure shown wherever a new discussion is started. */
 export type NewDiscussionComposer = { kind: "ready"; draft: Draft } | { kind: "failed"; failure: string };
 
-/** Starts an unposted global discussion and words a host failure for its presentation. */
-export async function startNewDiscussion(specificationId: string): Promise<NewDiscussionComposer> {
+/** Starts an unposted global or project discussion and words a host failure for its presentation. */
+export async function startNewDiscussion(owner: DiscussionOwner): Promise<NewDiscussionComposer> {
   try {
-    return { kind: "ready", draft: await startChatDraft(specificationId, crypto.randomUUID()) };
+    return { kind: "ready", draft: await startChatDraft(owner, crypto.randomUUID()) };
   } catch (error: unknown) {
     return { kind: "failed", failure: `A new discussion could not be started: ${describeFailure(error)}` };
   }
@@ -64,9 +76,9 @@ export function readDraft(draftId: string): Promise<Draft> {
   return call("read_draft", { draft_id: draftId });
 }
 
-/** `list_drafts`: up to 50 saved composers of a specification after `afterId` (empty for the first page). */
-export function listDrafts(specificationId: string, afterId: string): Promise<Draft[]> {
-  return call("list_drafts", { owner: specificationOwner(specificationId), after_id: afterId });
+/** `list_drafts`: up to 50 saved composers of a specification or project after `afterId` (empty for the first page). */
+export function listDrafts(owner: DiscussionOwner, afterId: string): Promise<Draft[]> {
+  return call("list_drafts", { owner, after_id: afterId });
 }
 
 /** `read_draft_anchor`: the source evidence of an inline composer and where the core finds it now. */
@@ -114,9 +126,9 @@ export function submissionReceipt(submissionId: string): Promise<SubmitReceipt |
   return call("submission_receipt", { submission_id: submissionId });
 }
 
-/** `refine_prompt`: rewrites an unsent draft with the global refinement settings. Cancellable under `operationId`. */
-export function refinePrompt(operationId: string, specificationId: string, draft: string): Promise<string> {
-  return call("refine_prompt", { operation_id: operationId, specification_id: specificationId, draft });
+/** `refine_prompt`: rewrites an unsent draft of `owner`'s discussion with the global refinement settings. Cancellable under `operationId`. */
+export function refinePrompt(operationId: string, owner: DiscussionOwner, draft: string): Promise<string> {
+  return call("refine_prompt", { operation_id: operationId, owner, draft });
 }
 
 /** `agent_configuration`: the saved provider selection (the Settings defaults); no discovery. */
@@ -137,22 +149,18 @@ export function latestAgentSetup(): Promise<AgentSetup | null> {
   return call("latest_agent_setup");
 }
 
-/** `discover_skills`: the skills selectable in a specification's discussions. Cancellable under `operationId`. */
-export function discoverSkills(operationId: string, specificationId: string): Promise<SkillCatalog> {
-  return call("discover_skills", { operation_id: operationId, owner: specificationOwner(specificationId) });
+/** `discover_skills`: the skills selectable in a specification's or project's discussions. Cancellable under `operationId`. */
+export function discoverSkills(operationId: string, owner: DiscussionOwner): Promise<SkillCatalog> {
+  return call("discover_skills", { operation_id: operationId, owner });
 }
 
 /** `validate_skill_mentions`: refuses a body whose pinned skill selections changed. */
 export function validateSkillMentions(
   operationId: string,
-  specificationId: string,
+  owner: DiscussionOwner,
   body: string,
 ): Promise<null> {
-  return call("validate_skill_mentions", {
-    operation_id: operationId,
-    owner: specificationOwner(specificationId),
-    body,
-  });
+  return call("validate_skill_mentions", { operation_id: operationId, owner, body });
 }
 
 /** `rank_skills`: the discovered skills that match a completion query, best first. */

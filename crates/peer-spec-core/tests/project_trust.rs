@@ -156,8 +156,11 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
     );
 
     assert!(matches!(
-        f.app()
-            .refine_prompt(&specification_id, "Tighten this", &Cancellation::new()),
+        f.app().refine_prompt(
+            &DiscussionOwner::specification(&specification_id),
+            "Tighten this",
+            &Cancellation::new()
+        ),
         Err(WorkbenchError::ProjectNotTrusted(_))
     ));
     // Skill discovery starts Codex in the project, so it is refused too.
@@ -210,6 +213,12 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
     assert!(matches!(
         f.app()
             .discover_skills(&project_owner, &Cancellation::new()),
+        Err(WorkbenchError::ProjectNotTrusted(_))
+    ));
+    // Refine in a project discussion starts Codex at the repository root (SPEC-014 T5).
+    assert!(matches!(
+        f.app()
+            .refine_prompt(&project_owner, "Tighten this", &Cancellation::new()),
         Err(WorkbenchError::ProjectNotTrusted(_))
     ));
     assert!(matches!(

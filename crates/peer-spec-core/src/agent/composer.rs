@@ -13,6 +13,13 @@
 //! draft's specification and saved composer mode (an unposted chat has no waiting request and no
 //! turn in progress). A reply draft of a posted discussion answers as its discussion.
 //!
+//! **Project discussions** (SPEC-014 T5). A project discussion has no specification editing
+//! state: its turns are never queued (T4b), which is how a Parallel sessions specification admits
+//! them, and its provider readiness is read for the project's repository root. Agent mode creates
+//! specifications there and is not offered until creation proposals exist (T6), so
+//! [`ComposerState::agent_mode_available`] is false and an Agent submission is refused at
+//! admission.
+//!
 //! **No process starts.** Provider readiness comes from the discovery cache
 //! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
 //! for the specification's working directory, which a project-level Codex configuration can make
@@ -35,7 +42,7 @@ use super::{
 };
 use crate::{
     Workbench, WorkbenchError,
-    conversations::{ComposerPreferences, DiscussionComposerMode},
+    conversations::{ComposerPreferences, DiscussionComposerMode, DiscussionOwner},
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -100,6 +107,10 @@ pub struct ComposerState {
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
     pub send_unavailable: Option<SendUnavailableReason>,
+    /// The composer offers Agent mode. False in a project discussion until creation proposals
+    /// exist (SPEC-014 T6): its Agent submissions are refused at admission, so the mode is not
+    /// offered; Comment and Ask are always offered.
+    pub agent_mode_available: bool,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -134,6 +145,8 @@ pub(super) struct ComposerFacts {
     pub waiting_job_id: Option<String>,
     /// The discussion has a personal provider turn in progress (a Single worker's runs do not count).
     pub has_active_personal_run: bool,
+    /// Agent mode is offered: a specification's discussion, not a project's (see the module).
+    pub agent_mode_available: bool,
     pub provider: Provider,
 }
 
@@ -187,6 +200,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         waiting_job_id: facts.waiting_job_id.clone(),
         selection,
         send_unavailable,
+        agent_mode_available: facts.agent_mode_available,
     }
 }
 
@@ -235,7 +249,7 @@ fn provider_reason(
 
 /// The rows the composer rules read, in one consistent read.
 struct Rows {
-    specification_id: String,
+    owner: DiscussionOwner,
     preferences: ComposerPreferences,
     selected_mode: EditingMode,
     effective_mode: EditingMode,
@@ -261,22 +275,38 @@ fn read_conversation_rows(
     let (active_run_id, _) = super::personal_run_ids(connection, conversation_id)?;
     read_rows(
         connection,
-        conversation.require_specification()?,
+        conversation.owner()?,
         crate::conversations::preferences::for_conversation(connection, conversation_id)?,
         waiting_job_id,
         active_run_id.is_some(),
     )
 }
 
-/// The rows shared by both targets: the specification's editing state around the given
-/// discussion-specific facts.
+/// The rows shared by both targets: the owner's editing state around the given
+/// discussion-specific facts. A project has no editing state: its turns are admitted directly,
+/// as in Parallel sessions, and it has no worker override.
 fn read_rows(
     connection: &Connection,
-    specification_id: &str,
+    owner: DiscussionOwner,
     preferences: ComposerPreferences,
     waiting_job_id: Option<String>,
     has_active_personal_run: bool,
 ) -> Result<Rows, WorkbenchError> {
+    let specification_id = match &owner {
+        DiscussionOwner::Specification { specification_id } => specification_id.clone(),
+        DiscussionOwner::Project { .. } => {
+            return Ok(Rows {
+                owner,
+                preferences,
+                selected_mode: EditingMode::ParallelSessions,
+                effective_mode: EditingMode::ParallelSessions,
+                worker_override: None,
+                waiting_job_id,
+                has_active_personal_run,
+            });
+        }
+    };
+    let specification_id = specification_id.as_str();
     let (selected, effective): (String, String) = connection.query_row(
         "SELECT selected_mode,effective_mode FROM editing_specs WHERE specification_id=?1",
         [specification_id],
@@ -287,7 +317,7 @@ fn read_rows(
     };
     let options = options_at(connection, Some(specification_id))?.0;
     Ok(Rows {
-        specification_id: specification_id.to_owned(),
+        owner,
         preferences,
         selected_mode: decode(selected)?,
         effective_mode: decode(effective)?,
@@ -340,25 +370,19 @@ impl Workbench {
         if let Some(conversation_id) = &draft.conversation_id {
             return self.composer_state(conversation_id);
         }
-        // The composer of a project draft (its modes and editing state) arrives with SPEC-014 T4b.
-        let specification_id = draft.require_specification()?.to_owned();
+        let owner = draft.owner()?;
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_rows(
-                &transaction,
-                &specification_id,
-                draft.composer_preferences,
-                None,
-                false,
-            )?
+            read_rows(&transaction, owner, draft.composer_preferences, None, false)?
         };
         self.compose_rows(rows)
     }
 
     fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
-        let provider = self.provider_facts(&rows.specification_id)?;
+        let provider = self.provider_facts(&rows.owner)?;
         Ok(compose(&ComposerFacts {
+            agent_mode_available: matches!(rows.owner, DiscussionOwner::Specification { .. }),
             preferences: rows.preferences,
             selected_mode: rows.selected_mode,
             effective_mode: rows.effective_mode,
@@ -370,7 +394,7 @@ impl Workbench {
     }
 
     /// The saved provider settings and what is known of every registered provider.
-    fn provider_facts(&self, specification_id: &str) -> Result<Provider, WorkbenchError> {
+    fn provider_facts(&self, owner: &DiscussionOwner) -> Result<Provider, WorkbenchError> {
         let Some(saved) =
             persistence::saved_settings_at(self.core.directory(), || self.core.reads())?
                 .configuration
@@ -388,7 +412,7 @@ impl Workbench {
                         (ProviderKind::Codex, Some(detail)) => {
                             Readiness::Unavailable(detail.clone())
                         }
-                        _ => self.readiness(kind, &configuration, specification_id)?,
+                        _ => self.readiness(kind, &configuration, owner)?,
                     },
                 ))
             })
@@ -399,15 +423,15 @@ impl Workbench {
         })
     }
 
-    /// What is known of `provider` without starting it. For Codex: the discovery from the
-    /// specification's working directory, which is what its admission validates against (a
-    /// project-level Codex configuration can change the models), else any discovery for the same
-    /// executable and configuration.
+    /// What is known of `provider` without starting it. For Codex: the discovery from the owner's
+    /// working directory (the specification's folder, or a project's repository root), which is
+    /// what its admission validates against (a project-level Codex configuration can change the
+    /// models), else any discovery for the same executable and configuration.
     fn readiness(
         &self,
         provider: ProviderKind,
         configuration: &AgentConfiguration,
-        specification_id: &str,
+        owner: &DiscussionOwner,
     ) -> Result<Readiness, WorkbenchError> {
         match provider {
             ProviderKind::Codex => {
@@ -416,7 +440,8 @@ impl Workbench {
                     Err(error) => Err(error),
                     Ok(()) => {
                         let cache = self.core.provider_cache();
-                        let working_directory = self.working_directory(specification_id)?;
+                        let working_directory =
+                            RepositoryContext::resolve_owner(&self.core, owner)?.working_directory;
                         Ok(
                             match cache
                                 .advertised_models(configuration, &working_directory)
@@ -432,20 +457,6 @@ impl Workbench {
             #[cfg(test)]
             ProviderKind::Fake => Ok(Readiness::Discovered(super::providers::fake::models())),
         }
-    }
-
-    /// The provider working directory of a specification: its canonical folder, resolved the way
-    /// an admission resolves it.
-    fn working_directory(
-        &self,
-        specification_id: &str,
-    ) -> Result<std::path::PathBuf, WorkbenchError> {
-        let project = {
-            let reads = self.core.reads()?;
-            RepositoryContext::registered_project(&reads, specification_id)?
-        };
-        let path = crate::specification(&self.core.catalog(), specification_id)?.path;
-        Ok(RepositoryContext::resolve(project, Path::new(&path))?.working_directory)
     }
 }
 
