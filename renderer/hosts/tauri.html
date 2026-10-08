@@ -21,6 +21,12 @@
        scrolls vertically, so wheel scrolling passes to the host, and the document takes its own height, not
        the frame's, which would otherwise keep the frame from ever getting shorter. */
     html { overflow-y: hidden; }
+    /* reader.css hides the frame's scroll bars while overview reporting is on, for a host whose overview
+       replaces the vertical one. Here the host's scroller keeps its own vertical bar beside the overview track
+       and this frame has no vertical bar, so the only one left, the horizontal bar of a document wider than
+       the frame, stays visible. A width other than auto also keeps reader.css's zero-width
+       ::-webkit-scrollbar from applying. */
+    html.reader-overview-scrolling { scrollbar-width: thin; }
     #document { min-height: 0; }
     /* The prose column is at most 720 px wide (desktop/design/discussions-layout-2026-10-08.md); the
        document's own padding (64 px at the left for the block markers, 24 to 64 px at the right) comes on top. */
