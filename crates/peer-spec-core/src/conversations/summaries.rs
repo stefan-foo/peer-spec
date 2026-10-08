@@ -17,7 +17,7 @@
 //! - **Row details.** Each row carries the newest message's first commit time, a bounded one-line
 //!   preview with its author, and the [`DiscussionAttention`] derived from runs, questions,
 //!   proposals and the editing queue; NeedsAttention filters on it in SQL. A change of attention
-//!   that is not a discussion change is announced by [`publish_attention`].
+//!   that is not a discussion change is announced by [`publish_groups`].
 //! - **Cursors.** A [`DiscussionCursor`] is opaque and encodes the sort key and identity of the
 //!   last item, not a position. Pages stay correct while discussions change: an item whose key
 //!   moved past the cursor (a new message moved it to the front) is not repeated and none behind
@@ -30,6 +30,48 @@
 use super::*;
 use crate::anchors::AnchorResolution;
 use crate::discussions::DiscussionAttachment;
+
+/// Exclusive placement of an open discussion in the inbox, in priority order (REQ-077.2).
+/// Resolved discussions have no group. Derived from committed state, never persisted or timed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionGroup {
+    NeedsInput,
+    ReadyForReview,
+    Working,
+    Unread,
+    Recent,
+}
+
+impl DiscussionGroup {
+    pub(super) fn rank(self) -> i64 {
+        match self {
+            Self::NeedsInput => 0,
+            Self::ReadyForReview => 1,
+            Self::Working => 2,
+            Self::Unread => 3,
+            Self::Recent => 4,
+        }
+    }
+}
+
+impl rusqlite::types::FromSql for DiscussionGroup {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Ok(match value.as_i64()? {
+            0 => Self::NeedsInput,
+            1 => Self::ReadyForReview,
+            2 => Self::Working,
+            3 => Self::Unread,
+            4 => Self::Recent,
+            _ => {
+                return Err(rusqlite::types::FromSqlError::Other(
+                    "Invalid discussion group".into(),
+                ));
+            }
+        })
+    }
+}
 
 /// Discussions per page; interfaces never hard-code it.
 pub const DISCUSSION_PAGE_SIZE: usize = 50;
@@ -98,30 +140,46 @@ impl rusqlite::types::FromSql for DiscussionAttention {
     }
 }
 
-/// The SQL expression, for a `conversations` row aliased `c`, of its [`DiscussionAttention`]
-/// name, or NULL. Each condition is the owning module's rule; the CASE order is the priority.
-static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+/// SQL predicates for a discussion `c`: question, review, personal failure, paused hold, working.
+/// Each condition comes from the module owning that state; attention and group only order them.
+static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(|| {
     use crate::agent::{
-        ACTIVE_RUN, AWAITING_ANSWER, ENDED_WITHOUT_RESULT, latest_personal_run_status,
-        scheduling::HOLDS_PAUSED_QUEUE,
+        ACTIVE_RUN, AWAITING_ANSWER, ENDED_WITHOUT_RESULT, WAITING_FOLLOW_UP,
+        latest_personal_run_status,
+        scheduling::{HOLDS_PAUSED_QUEUE, WORKING_JOB},
     };
     use crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL;
+    [
+        format!("EXISTS(SELECT 1 FROM agent_runs r JOIN agent_question_drafts d ON d.run_id=r.id
+                 WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND {AWAITING_ANSWER})"),
+        format!("EXISTS(SELECT 1 FROM proposals p WHERE p.conversation_id=c.id AND {CURRENT_OUTSTANDING_PROPOSAL})"),
+        format!("{} IN {ENDED_WITHOUT_RESULT}", latest_personal_run_status()),
+        format!("EXISTS(SELECT 1 FROM editing_jobs j JOIN editing_specs e ON e.specification_id=j.specification_id
+                 WHERE j.specification_id=c.specification_id AND j.conversation_id=c.id AND {HOLDS_PAUSED_QUEUE})"),
+        format!("(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN})
+                 OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=c.specification_id
+                           AND j.conversation_id=c.id AND {WORKING_JOB})
+                 OR EXISTS(SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=c.id AND {WAITING_FOLLOW_UP}))"),
+    ]
+});
+
+/// Attention keeps its existing priority, independently of the exclusive inbox group.
+static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let [question, review, failed, paused, _] = &*STATE_RULES;
     format!(
-        "CASE
-           WHEN EXISTS(SELECT 1 FROM agent_question_drafts d JOIN agent_runs r ON r.id=d.run_id
-                       WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND {AWAITING_ANSWER})
-             THEN 'Question'
-           WHEN EXISTS(SELECT 1 FROM proposals p
-                       WHERE p.conversation_id=c.id AND {CURRENT_OUTSTANDING_PROPOSAL})
-             THEN 'Review'
-           WHEN {} IN {ENDED_WITHOUT_RESULT} THEN 'RunFailed'
-           WHEN EXISTS(SELECT 1 FROM editing_jobs j
-                       JOIN editing_specs e ON e.specification_id=j.specification_id
-                       WHERE j.conversation_id=c.id AND {HOLDS_PAUSED_QUEUE})
-             THEN 'QueuePaused'
-         END",
-        latest_personal_run_status()
+        "CASE WHEN {question} THEN 'Question' WHEN {review} THEN 'Review'
+             WHEN {failed} THEN 'RunFailed' WHEN {paused} THEN 'QueuePaused' END"
     )
+});
+
+/// Rank of the exclusive group, or NULL for a resolved/deleted discussion. Needs input checks
+/// its causes independently: attention retains its existing Review-before-RunFailed precedence.
+static GROUP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let [question, review, failed, paused, working] = &*STATE_RULES;
+    format!("CASE WHEN c.resolved=1 OR EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) THEN NULL
+             WHEN {question} OR {failed} OR {paused} THEN 0
+             WHEN {review} THEN 1 WHEN {working} THEN 2
+             WHEN c.message_version>c.read_message_version THEN 3 ELSE 4 END")
 });
 
 /// The newest message of a discussion as one bounded line: whitespace collapsed, Markdown left
@@ -205,6 +263,8 @@ pub struct DiscussionSummary {
     pub preview: Option<DiscussionPreview>,
     /// What the discussion needs from the person now, if anything.
     pub attention: Option<DiscussionAttention>,
+    /// The same exclusive group used by the cross-specification inbox; absent when resolved.
+    pub group: Option<DiscussionGroup>,
 }
 
 /// One page of discussions in the requested order.
@@ -371,6 +431,48 @@ impl Workbench {
     }
 }
 
+/// Shared row projection for specification lists and the inbox. Conversation columns stay first
+/// for `conversation_row`; all derived fields come from the same owning-module predicates.
+pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT c.id,c.specification_id,c.title,c.ordinal,c.message_version,
+                c.resolution_version,c.resolved,c.scope,c.read_message_version,
+                m.ordinal AS latest,origin.recorded_at AS activity_at,
+                substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
+                head.actor AS preview_author,{attention} AS attention,{group} AS inbox_group,
+                COALESCE(m.ordinal,-1) AS activity,s.title AS specification_title,
+                s.project_id,p.label AS project_title
+         FROM conversations c JOIN specifications s ON s.id=c.specification_id
+         LEFT JOIN projects p ON p.id=s.project_id
+         LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
+         LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
+         LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
+         WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+        attention = *ATTENTION, group = *GROUP,
+    )
+});
+
+/// Maps a persisted summary without reading source, anchors or provider state.
+pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscussionSummary> {
+    let preview = match (
+        row.get::<_, Option<String>>(11)?,
+        row.get::<_, Option<Actor>>(12)?,
+    ) {
+        (Some(body), Some(author)) => Some(DiscussionPreview {
+            author,
+            text: preview_text(&body, DISCUSSION_PREVIEW_CHARACTERS),
+        }),
+        _ => None,
+    };
+    Ok(summary(
+        conversation_row(row)?,
+        row.get(10)?,
+        preview,
+        row.get(13)?,
+        row.get(14)?,
+    ))
+}
+
 /// Up to one page plus one more row after `after` that satisfy the SQL part of the filter.
 fn batch(
     connection: &Connection,
@@ -382,27 +484,10 @@ fn batch(
 ) -> Result<Vec<DiscussionSummary>, WorkbenchError> {
     let (order, keyset) = sort.clauses();
     let mut query = connection.prepare(&format!(
-        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,
-                scope,read_message_version,latest,activity_at,preview_body,preview_author,attention
-         FROM (
-             SELECT c.id,c.specification_id,c.title,c.ordinal,c.message_version,
-                    c.resolution_version,c.resolved,c.scope,c.read_message_version,
-                    m.ordinal AS latest,COALESCE(m.ordinal,-1) AS activity,
-                    origin.recorded_at AS activity_at,
-                    substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
-                    head.actor AS preview_author,
-                    {attention} AS attention
-             FROM conversations c
-             LEFT JOIN messages m
-               ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
-             LEFT JOIN message_versions head
-               ON head.message_id=m.id AND head.version=m.version
-             LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
-             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)
-               AND c.specification_id=?1 AND (?2 IS NULL OR c.scope=?2)
-         ) WHERE {} AND {keyset} ORDER BY {order} LIMIT ?3",
+        "SELECT * FROM ({rows}) WHERE specification_id=?1 AND (?2 IS NULL OR scope=?2)
+         AND {} AND {keyset} ORDER BY {order} LIMIT ?3",
         filter.predicate(),
-        attention = *ATTENTION,
+        rows = *SUMMARY_ROWS,
     ))?;
     let rows = query.query_map(
         params![
@@ -412,51 +497,38 @@ fn batch(
             after.map(|key| key.activity),
             after.map(|key| key.ordinal)
         ],
-        |row| {
-            let preview = match (
-                row.get::<_, Option<String>>(11)?,
-                row.get::<_, Option<Actor>>(12)?,
-            ) {
-                (Some(body), Some(author)) => Some(DiscussionPreview {
-                    author,
-                    text: preview_text(&body, DISCUSSION_PREVIEW_CHARACTERS),
-                }),
-                _ => None,
-            };
-            Ok(summary(
-                conversation_row(row)?,
-                row.get(10)?,
-                preview,
-                row.get(13)?,
-            ))
-        },
+        summary_row,
     )?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
-/// Announces a change of the derived attention of `conversation_id`, or with `None` of every
-/// discussion of `specification_id` that has a run (no attention arises without one). Call after
-/// a commit that can change a run, question, proposal or queued request, inside the committing
+/// Announces a change of the derived group or attention of `conversation_id`, or with `None` of
+/// every discussion of `specification_id`. Call after a commit that can change a discussion,
+/// run, question, proposal, follow-up or queued request, inside the committing
 /// writer section; it reads committed rows and publishes only what differs from the last notice.
-pub(crate) fn publish_attention(
+pub(crate) fn publish_groups(
     state: &crate::WriterSection<'_>,
     specification_id: &str,
     conversation_id: Option<&str>,
 ) -> Result<(), WorkbenchError> {
     let mut query = state.store.connection.prepare(&format!(
-        "SELECT c.id,{attention} FROM conversations c
-         WHERE c.specification_id=?1 AND (?2 IS NULL OR c.id=?2)
-           AND EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=c.id)
-           AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+        "SELECT c.id,{attention},{group} FROM conversations c
+         WHERE c.specification_id=?1 AND (?2 IS NULL OR c.id=?2)",
         attention = *ATTENTION,
+        group = *GROUP,
     ))?;
     let observed = query
         .query_map(params![specification_id, conversation_id], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
         })?
         .collect::<Result<Vec<_>, _>>()?;
     drop(query);
-    state.publish_attention(specification_id, observed)?;
+    let project_id = state.store.connection.query_row(
+        "SELECT project_id FROM specifications WHERE id=?1",
+        [specification_id],
+        |row| row.get(0),
+    )?;
+    state.publish_groups(project_id, Some(specification_id), observed)?;
     Ok(())
 }
 
@@ -469,11 +541,13 @@ fn summary(
     last_activity_at: Option<String>,
     preview: Option<DiscussionPreview>,
     attention: Option<DiscussionAttention>,
+    group: Option<DiscussionGroup>,
 ) -> DiscussionSummary {
     DiscussionSummary {
         last_activity_at,
         preview,
         attention,
+        group,
         is_unread: conversation.message_version > conversation.read_message_version,
         id: conversation.id,
         specification_id: conversation.specification_id,

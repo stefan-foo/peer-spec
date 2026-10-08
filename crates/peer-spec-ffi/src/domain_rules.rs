@@ -80,6 +80,7 @@ pub struct DiscussionSummary {
     pub last_activity_at: Option<String>,
     pub preview: Option<DiscussionPreview>,
     pub attention: Option<DiscussionAttention>,
+    pub group: Option<DiscussionGroup>,
 }
 
 /// The newest message of a discussion as one bounded line, with its author.
@@ -107,6 +108,27 @@ impl From<core::DiscussionAttention> for DiscussionAttention {
         }
     }
 }
+
+/// Exclusive inbox group derived by the core; resolved discussions have none.
+#[derive(uniffi::Enum)]
+pub enum DiscussionGroup {
+    NeedsInput,
+    ReadyForReview,
+    Working,
+    Unread,
+    Recent,
+}
+impl From<core::DiscussionGroup> for DiscussionGroup {
+    fn from(value: core::DiscussionGroup) -> Self {
+        match value {
+            core::DiscussionGroup::NeedsInput => Self::NeedsInput,
+            core::DiscussionGroup::ReadyForReview => Self::ReadyForReview,
+            core::DiscussionGroup::Working => Self::Working,
+            core::DiscussionGroup::Unread => Self::Unread,
+            core::DiscussionGroup::Recent => Self::Recent,
+        }
+    }
+}
 impl From<core::DiscussionSummary> for DiscussionSummary {
     fn from(value: core::DiscussionSummary) -> Self {
         Self {
@@ -127,6 +149,7 @@ impl From<core::DiscussionSummary> for DiscussionSummary {
                 text: preview.text,
             }),
             attention: value.attention.map(Into::into),
+            group: value.group.map(Into::into),
         }
     }
 }

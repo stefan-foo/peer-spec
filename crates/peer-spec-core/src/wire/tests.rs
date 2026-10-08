@@ -4,8 +4,10 @@ use crate::agent::{
     SubmitRequest,
 };
 use crate::conversations::{
-    Actor, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionPage,
-    DiscussionPreview, DiscussionScope, DiscussionSort, DiscussionSummary, ResolutionTarget,
+    Actor, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
+    DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
+    DiscussionPage, DiscussionPreview, DiscussionScope, DiscussionSort, DiscussionSummary,
+    ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -78,10 +80,11 @@ fn change_notices_have_a_pinned_shape() {
         json!({"OperationProgressed": {"operation_id": "o", "progress": {"phase": "Counting objects", "completed": 12, "total": null}}}),
     );
     pinned(
-        ChangeKind::DiscussionAttentionChanged {
-            specification_id: "s".into(),
+        ChangeKind::DiscussionGroupChanged {
+            project_id: None,
+            specification_id: Some("s".into()),
         },
-        json!({"DiscussionAttentionChanged": {"specification_id": "s"}}),
+        json!({"DiscussionGroupChanged": {"project_id": null, "specification_id": "s"}}),
     );
 }
 
@@ -388,6 +391,7 @@ fn discussion_inputs_round_trip() {
                     text: "Done".into(),
                 }),
                 attention: Some(DiscussionAttention::RunFailed),
+                group: Some(DiscussionGroup::NeedsInput),
             }],
             next_cursor: None,
             has_more: false,
@@ -397,7 +401,47 @@ fn discussion_inputs_round_trip() {
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
             "is_unread": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
             "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}}, "text": "Done"},
-            "attention": "RunFailed"}], "next_cursor": null, "has_more": false}),
+            "attention": "RunFailed", "group": "NeedsInput"}], "next_cursor": null, "has_more": false}),
+    );
+}
+
+#[test]
+fn inbox_types_have_pinned_wire_shapes() {
+    pinned(DiscussionInboxFilter::Open, json!("Open"));
+    pinned(DiscussionInboxFilter::Resolved, json!("Resolved"));
+    pinned(DiscussionInboxCursor::new("opaque".into()), json!("opaque"));
+    for (group, name) in [
+        (DiscussionGroup::NeedsInput, "NeedsInput"),
+        (DiscussionGroup::ReadyForReview, "ReadyForReview"),
+        (DiscussionGroup::Working, "Working"),
+        (DiscussionGroup::Unread, "Unread"),
+        (DiscussionGroup::Recent, "Recent"),
+    ] {
+        pinned(group, json!(name));
+    }
+    pinned(
+        DiscussionInboxPage {
+            items: vec![],
+            counts: DiscussionGroupCounts {
+                needs_input: 2,
+                ready_for_review: 3,
+                working: 4,
+                unread: 5,
+                recent: 6,
+            },
+            waiting_for_you_count: 5,
+            next_cursor: None,
+            has_more: false,
+        },
+        json!({"items":[], "waiting_for_you_count":5, "counts":{"needs_input":2,"ready_for_review":3,"working":4,"unread":5,"recent":6},
+            "next_cursor":null,"has_more":false}),
+    );
+    pinned(
+        ChangeKind::DiscussionGroupChanged {
+            project_id: Some("p".into()),
+            specification_id: None,
+        },
+        json!({"DiscussionGroupChanged":{"project_id":"p","specification_id":null}}),
     );
 }
 

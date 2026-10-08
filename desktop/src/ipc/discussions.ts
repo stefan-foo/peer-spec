@@ -4,6 +4,8 @@ import type {
   DiscussionAnchor,
   DiscussionDeletionPreview,
   DiscussionFilter,
+  DiscussionInboxFilter,
+  DiscussionInboxPage,
   DiscussionScope,
   DiscussionPage,
   DiscussionSummary,
@@ -15,6 +17,15 @@ import type {
   ResolutionTarget,
 } from "../generated/bindings";
 import { call } from "./host";
+
+/** Inbox rows and open-group counts. Return the cursor unchanged with the same filter/project. */
+export function discussionInbox(
+  projectId: string | null = null,
+  filter: DiscussionInboxFilter = "Open",
+  cursor: string | null = null,
+): Promise<DiscussionInboxPage> {
+  return call("discussion_inbox", { project_id: projectId, filter, cursor });
+}
 
 /**
  * `discussion_summaries`: one page of the posted discussions of a specification in one scope, or

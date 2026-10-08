@@ -53,6 +53,7 @@
     "allow-project-specification-selections",
     "allow-save-project-specification-selection",
     "allow-discussion-summaries",
+    "allow-discussion-inbox",
     "allow-conversation-snapshot",
     "allow-message-page",
     "allow-read-conversation-anchor",

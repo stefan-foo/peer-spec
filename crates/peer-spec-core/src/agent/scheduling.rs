@@ -24,10 +24,11 @@ mod state;
 mod types;
 pub(super) use context::worker_context;
 pub(crate) use dispatch::{QueueWakeups, SchedulingRuntime};
-pub(crate) use presentation::{HOLDS_PAUSED_QUEUE, PAUSED_DURING_SHUTDOWN};
+pub(crate) use presentation::{HOLDS_PAUSED_QUEUE, PAUSED_DURING_SHUTDOWN, WORKING_JOB};
 pub use presentation::{QueueBlocker, QueueBlockerKind, QueuePauseReason};
 pub(crate) use state::{
     SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
+    upgrade_to_14,
 };
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{
