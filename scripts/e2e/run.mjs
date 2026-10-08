@@ -46,8 +46,17 @@ async function runScenario(scenario) {
       failures.push(error.message);
     }
     // A failed run keeps its data directory and fixture project for inspection.
-    if (failures.length === 0) app.removeRunDirectory();
-    else failures.push(`Run directory kept: ${app.runDirectory}`);
+    if (failures.length === 0) {
+      try {
+        app.removeRunDirectory();
+      } catch (error) {
+        // A process of the exited app (a CEF helper, the fake provider) can still hold a file for
+        // a moment; the leftover directory is disposable and does not fail the scenario.
+        console.log(`    could not remove the run directory ${app.runDirectory}: ${error.message}`);
+      }
+    } else {
+      failures.push(`Run directory kept: ${app.runDirectory}`);
+    }
   }
   return { output, failures };
 }

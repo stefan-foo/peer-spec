@@ -33,6 +33,10 @@ pressed with focus inside the frame stays there. A scenario that sends a shortcu
 have moved into the frame (Show in document, a click in the document) calls
 `window.focusApplicationPage()` first; `app.quit()` does so before Ctrl+Q.
 
+A launch returns once the interface has mounted (its startup gate exists): a key pressed before
+the page's script runs reaches no handler. `app.quit()` does nothing when the app already exited,
+so a scenario can quit itself to time it.
+
 `app.restart()` quits and starts the app again on the same data directory (the catalog persists,
 the window state starts over). Every protocol command has a 30 s limit and a failure names the
 command that went unanswered.
@@ -52,9 +56,10 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 | `repository` | Sixteen linked worktrees under `.claude/worktrees`, then the Git dialog's Worktrees list: every row keeps its own height (no overlap), the list scrolls, a linked worktree's location starts at the main folder's name; screenshots |
 | `review` | Posts a block comment, publishes two changes through the scripted fake provider; checks inline slots, the reader's overview marks (a discussion bar and a suggestion diamond, their accessible summary, a wheel over the track scrolling the reader, the discussion mark opening its card) and the file strip's change dots, Previous/Next across documents, block acceptance, Accept all, exact saved source, the dots gone and no reader diagnostics |
 
+| `quit` | Saves a scripted fake provider whose model listing then never answers (it also keeps a descendant holding its output), restarts, waits until the launch's model discovery asks it, then quits: the app must exit within 12 s |
 | `project-discussions` | On a fresh Home: Send disabled with "Choose a project to send" while the composer has no project (text can be written), the project menu (the project, Open project…; screenshot), choosing the project on Home (stays on Home, the text moves in, no Agent mode), posting a Comment (opens the project discussion's thread on the project page, the project row selected), Back to the project page (the discussion listed from the project's inbox; light and dark screenshots), opening it from that list, Home keeping the composer's project, and an unsent draft back on the project page after a restart |
 
-`review` additionally requires the existing `fake-codex.exe` binary target of `peer-spec-core`,
+`review` and `quit` additionally require the existing `fake-codex.exe` binary target of `peer-spec-core`,
 built with the Windows MSVC/reviewed SQLite environment. Set `PEER_SPEC_E2E_FAKE_CODEX` if it is
 not in `%LOCALAPPDATA%\peerspec-target\debug`. A focused core test invocation without `--lib`,
 such as `pwsh scripts/test-core.ps1 -p peer-spec-core provider_cache`, builds that binary. The
