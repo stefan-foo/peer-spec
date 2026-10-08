@@ -2,6 +2,7 @@
 //! Native clients own view state. Serialized commands own all durable/catalog state in this crate.
 pub mod agent;
 pub mod anchors;
+mod application_job;
 mod cancellation;
 mod catalog;
 mod catalog_view;
@@ -39,6 +40,10 @@ mod test_support;
 mod watch;
 mod wire;
 mod workbench_state;
+pub use application_job::{
+    ApplicationContainment, ApplicationJobError, contain_application_processes,
+    launch_outside_application_job,
+};
 pub use cancellation::Cancellation;
 pub use catalog_view::{
     CatalogPresentation, CatalogSort, CatalogVisibility, ProjectSort, RepositoryMembership,
