@@ -43,7 +43,7 @@ not list. Listed errors are printed with their recorded cause; remove an entry o
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
 | `home` | Adds the project, restarts the app (Home with its Home row selected, no composer, no document tools in the title bar), shows the specification, restarts again (the window reopens on that specification), then chooses the Home row |
 | `discussions` | Opens the Discussions pane on the fixture specification: the empty unified list |
-| `toolbar` | The title bar: the whole specification title, the file strip (Design, Requirements, Tasks, none cut, the shown one selected, arrow keys, Enter, Ctrl+Tab), the open View menu (zoom value, zoom in and out, Open in editor, Reveal; screenshot), at the default size and maximized, then Home's bare title bar |
+| `toolbar` | The title bar: the whole specification title, the file strip (Design, Requirements, Tasks, none cut, the shown one selected, arrow keys, Enter, Ctrl+Tab), the open View menu (zoom value, zoom in and out, Open in editor, Reveal; screenshot), at the default size and maximized, one agent status item (no bell, no Activity button) and its open popover (screenshot), then Home's bare title bar |
 
 ## How it reaches the window
 

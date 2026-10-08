@@ -71,6 +71,20 @@ Run each check once after the task's final coherent edit (AGENTS.md "Validation"
 
 - [ ] Implemented
 - [ ] Verified on Windows
+- Status 2026-10-08: core and host `bell` / atomic `mark_discussions_read`, the unread agent
+  reply summary flag and FFI mapping built; no schema change. Direction C replaces the bell
+  and Activity with Agent Status, shared Home rows/count, durable replies, Working / Stop,
+  shown-specification mode and Pause / Resume, and an Edit history dialog. Session completions
+  removed. Regression tests include SCN-271 reopening the same data directory and observed
+  versions; toolbar e2e asserts one agent item (no bell, no Activity) and screenshots the
+  open popover. Windows checks passed: core `--lib -- conversations:: change_feed wire`
+  (46, incl. the five `bell_tests`, SCN-271 reopen), `peer-spec-desktop --lib` (45, bindings
+  regenerated), `check -p peer-spec-ffi`, typecheck, lint, Vitest agent/editing/home/app (118).
+  Seen on screen only empty (idle glyph and popover with no rows, `.build/e2e/toolbar/
+  01-toolbar.png`, `01b-agent-status.png`); toolbar passed once, then failed in later runs at
+  steps unrelated to the status (Ctrl+Tab, Home after restart), and `home` fails clicking the
+  collapsed fixture specification after restart. Working, Needs you, Replies rows, Stop and
+  restart persistence **not seen on screen**. Swift adoption recorded in mac-session.md §28.
 - Objective (REQ-078, P4, design §5.3, DD-14): the bell lists the same durable state as the inbox, survives restart and empties when causes are resolved or replies are read.
 - Core (`conversations/summaries.rs`, owner of list rules):
   1. `DiscussionSummary.has_unread_agent_reply: bool`: unread and the newest message's actor is not `local-human`, derived in the summary projection beside `preview_author`.
