@@ -11,7 +11,7 @@ import { addFixtureProject, FIXTURE_PROJECT_NAME, READER_FRAME, selectedFileTab 
 
 export const name = "creation-review";
 export const description =
-  "propose a specification from a project discussion's Agent turn (fake provider), review its files rendered and as source, see a folder conflict re-checked by the core, create it, and land on its requirements with the moved discussion first";
+  "propose a specification from a project discussion's Agent turn (fake provider), reject the first proposal (nothing written, read-only afterwards) and ask again in the same discussion, review another's files rendered and as source, see a folder conflict re-checked by the core, create it, and land on its requirements with the moved discussion first";
 
 const START = ".home-start-composer";
 const SEND = `${START} button[aria-label^="Send"]`;
@@ -22,6 +22,7 @@ const PREVIEW = `${DIALOG} .destination-preview`;
 const FOLDER_INPUT = `${DIALOG} .creation-destination input[type=text]`;
 const CREATE = `${DIALOG} .proposal-review-footer button[data-variant="prominent"]`;
 const PROJECT_ROW = `[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`;
+const FOLLOW_UP = "Propose it again, the same way";
 const REQUEST = "Propose a specification for exporting reviews";
 const FOLDER = "E2E-002-exports";
 const EXISTING = "E2E-001-reading-fixture";
@@ -63,12 +64,39 @@ async function typeFolder(window, folder) {
 
 /** Opens the review from the thread's card and waits for the proposed files and the plan. */
 async function openReview(window) {
-  await window.click(`${THREAD} ${CARD} button`);
+  await window.click(`${THREAD} ${CARD}[data-status="Pending"] button`);
   await window.waitForSelector(DIALOG);
   await window.waitUntil("the proposed requirements to render", () =>
     window.evaluateInFrame(`${DIALOG} iframe.content-surface-frame`, `document.body.innerText.includes("Export a review as Markdown.")`),
   );
   await window.waitUntil("the proposed destination", async () => (await previewText(window)).includes(FOLDER));
+}
+
+/** From the project's page, its start composer in Agent mode posts `request` and starts the turn. */
+async function askForSpecification(window, request) {
+  await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
+  const chosen = await window.evaluate(`(() => {
+    const select = document.querySelector(${JSON.stringify(`${START} select[aria-label="Message mode"]`)});
+    if (select === null || ![...select.options].some((option) => option.value === "agent")) return false;
+    select.value = "agent";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  if (!chosen) throw new StepFailure("The project's start composer offers no Agent mode.");
+  await window.click(`${START} textarea`);
+  await window.type(request);
+  await window.waitUntil("Send to be available in Agent mode", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(SEND)})?.disabled === false`), { timeout: 30_000 });
+  await window.press("Enter");
+  await window.waitForSelector(THREAD, { timeout: 20_000 });
+  await waitForPendingCard(window);
+}
+
+/** Waits for a Pending card of the open thread that counts its files. */
+async function waitForPendingCard(window) {
+  await window.waitForSelector(`${THREAD} ${CARD}[data-status="Pending"]`, { timeout: 60_000 });
+  await window.waitUntil("the card to count the proposed files", async () =>
+    (await window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} ${CARD}[data-status="Pending"]`)}).innerText`)).includes("3 files"));
 }
 
 export async function run(app) {
@@ -84,33 +112,39 @@ export async function run(app) {
     root, folder: FOLDER, files: FILES,
   } }));
 
-  // The project's page: its start composer in Agent mode posts the request and starts the turn.
-  await window.click(PROJECT_ROW);
-  await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
-  const chosen = await window.evaluate(`(() => {
-    const select = document.querySelector(${JSON.stringify(`${START} select[aria-label="Message mode"]`)});
-    if (select === null || ![...select.options].some((option) => option.value === "agent")) return false;
-    select.value = "agent";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
-  if (!chosen) throw new StepFailure("The project's start composer offers no Agent mode.");
-  await window.click(`${START} textarea`);
-  await window.type(REQUEST);
-  await window.waitUntil("Send to be available in Agent mode", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(SEND)})?.disabled === false`), { timeout: 30_000 });
-  await window.press("Enter");
-  await window.waitForSelector(THREAD, { timeout: 20_000 });
+  const destination = join(app.projectDirectory, root, FOLDER);
 
-  // The proposal's card in the thread; nothing is written yet.
-  await window.waitForSelector(`${THREAD} ${CARD}[data-status="Pending"]`, { timeout: 60_000 });
-  await window.waitUntil("the card to count the proposed files", async () =>
-    (await window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} ${CARD}`)}).innerText`)).includes("3 files"));
-  const card = await window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} ${CARD}`)}).innerText`);
+  // Adding a project shows its page. The first proposal is rejected: nothing is written, the
+  // card stays as read-only history and the review offers no decision.
+  await askForSpecification(window, REQUEST);
+  await openReview(window);
+  await window.clickByName("Reject", { role: "button" });
+  // The card sits under the modal, so it is read from the DOM rather than waited for as visible.
+  await window.waitUntil("the card to read Rejected", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} ${CARD}`)})?.dataset.status === "Rejected"`));
+  await window.waitUntil("the review to read as decided", async () =>
+    (await window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)})?.innerText ?? ""`)).includes("This proposal was rejected. Nothing was written."));
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(CREATE)}) !== null || document.querySelector(${JSON.stringify(FOLDER_INPUT)}) !== null`)) {
+    throw new StepFailure("A rejected proposal still offers Create specification or a folder field.");
+  }
+  if (existsSync(destination)) throw new StepFailure("Rejecting a proposal wrote its folder.");
+  await window.screenshot("00-rejected-review");
+  await window.clickByName("Close", { role: "button" });
+  await window.waitUntil("the review to close", () => window.evaluate(`document.querySelector(${JSON.stringify(DIALOG)}) === null`));
+  const rejectedCard = await window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} ${CARD}`)}).innerText`);
+  if (!rejectedCard.includes("Rejected") || !rejectedCard.includes("Show") || rejectedCard.includes("Review")) {
+    throw new StepFailure(`The rejected card reads ${JSON.stringify(rejectedCard)}.`);
+  }
+
+  // The same discussion asks again: a new Pending card follows the rejected one. Nothing is written yet.
+  await window.click(`${THREAD} textarea`);
+  await window.type(FOLLOW_UP);
+  await window.press("Enter");
+  await waitForPendingCard(window);
+  const card = await window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} ${CARD}[data-status="Pending"]`)}).innerText`);
   for (const part of ["Exports", "Revision 1", "3 files", "Waiting for review", "Review"]) {
     if (!card.includes(part)) throw new StepFailure(`The proposal card reads ${JSON.stringify(card)}; expected ${JSON.stringify(part)}.`);
   }
-  const destination = join(app.projectDirectory, root, FOLDER);
   if (existsSync(destination)) throw new StepFailure("The proposed folder exists before Create specification.");
   await window.screenshot("01-proposal-card");
 
