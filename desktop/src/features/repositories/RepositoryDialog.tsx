@@ -36,14 +36,13 @@ import {
   filterBranches,
   filterWorktrees,
   isLinkedWorktree,
-  isMainWorktree,
   shortCommit,
+  worktreeLocation,
   worktreeName,
 } from "./repositoryModel";
 import { useRepositoryOperation } from "./useRepositoryOperation";
 import { type OpenedWorktree, WorktreeCheckoutDialog } from "./WorktreeCheckoutDialog";
 import { WorktreeDeletionDialog } from "./WorktreeDeletionDialog";
-import { WorktreeIcon } from "./WorktreeIcon";
 
 import "./repositories.css";
 
@@ -351,14 +350,14 @@ export function RepositoryDialog({
                   emptyContent={query === "" ? "No worktrees" : "No matching worktrees"}
                   renderItem={(tree) => (
                     <div className="repository-row">
-                      <WorktreeIcon linked={!isMainWorktree(snapshot, tree.path)} size={13} />
+                      <Icon name="branch" size={13} />
                       <span className="repository-row-stack">
                         <span className="repository-row-title" title={worktreeName(tree)}>
                           {worktreeName(tree)}
                         </span>
-                        {/* Truncated at the start: the folder name at the end tells worktrees apart. */}
+                        {/* Relative to the main worktree when inside it; truncated at the start, since the folder name at the end tells worktrees apart. The full path is the tooltip. */}
                         <span className="repository-caption repository-path-start" title={tree.path}>
-                          <bdi>{tree.path}</bdi>
+                          <bdi>{worktreeLocation(snapshot, tree)}</bdi>
                         </span>
                       </span>
                       <span className="repository-row-status">
