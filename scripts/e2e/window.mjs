@@ -223,6 +223,13 @@ export class AppWindow {
     await this.send("Input.dispatchKeyEvent", { type: "keyUp", ...common });
   }
 
+  /** The text of each visible element matching `selector` that its box cuts off (an ellipsis). */
+  async truncatedTexts(selector) {
+    return this.evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})]
+      .filter((element) => element.checkVisibility() && element.scrollWidth > element.clientWidth)
+      .map((element) => element.textContent)`);
+  }
+
   /** Captures the window as `<name>.png` in the scenario's directory and returns the path. */
   async screenshot(name) {
     // Two animation frames, so the last state change is painted before the capture.
