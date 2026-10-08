@@ -298,7 +298,6 @@
   .tree-row-selected .tree-disclosure,
   .tree-row-selected .tree-secondary,
   .tree-row-selected .tree-trust-badge,
-  .tree-row-selected .tree-cloud-badge,
   .tree-row-selected .tree-row-actions .ps-button {
     color: HighlightText;
   }
@@ -378,12 +377,6 @@
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
   white-space: nowrap;
-}
-
-.tree-cloud-badge {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--color-warning);
 }
 
 .tree-link {

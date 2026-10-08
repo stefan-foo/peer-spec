@@ -101,9 +101,9 @@ impl Workbench {
     /// Resolves, checks, locks and opens a data directory for `interface` (REQ-051).
     ///
     /// The directory is `data_directory` when given, else `PEERSPEC_HOME`, else `~/.peerspec`;
-    /// it is created owner-only. Network filesystems, cloud-provider roots, unwritable
-    /// directories, a directory held by another workbench, a store from before the baseline and a
-    /// store from a newer version are refused with [`WorkbenchError::StoreRefused`]; no other
+    /// it is created owner-only. Network filesystems, unwritable directories, a directory held
+    /// by another workbench, a store from before the baseline and a store from a newer version
+    /// are refused with [`WorkbenchError::StoreRefused`]; no other
     /// directory is tried. The lock is taken before the store is read, so a refused open runs no
     /// recovery, scan, watcher or provider. Opening never starts a provider, network service or
     /// source scan.
@@ -245,7 +245,6 @@ impl Workbench {
                 project.warnings.push(warning);
             }
         }
-        catalog::attach_cloud_sync(&mut catalog, None);
         let data_directory = store.directory.clone();
         Ok(Self {
             core: Arc::new(CoreState::new(

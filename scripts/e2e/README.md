@@ -24,7 +24,7 @@ node scripts/e2e/run.mjs reader       # one or more by name
 
 Each scenario launches its own app with a fresh data directory and a copy of
 `fixtures/reading-project` committed into a new Git repository, both under
-`%LOCALAPPDATA%\peerspec-e2e\<scenario>-<time>` (data directories under OneDrive are refused).
+`%LOCALAPPDATA%\peerspec-e2e\<scenario>-<time>`, outside the repository.
 Screenshots and the app's log go to `.build/e2e/<scenario>/`. The run directory is removed after a
 passing scenario and kept after a failing one. `PEER_SPEC_E2E_APP` selects another executable.
 
