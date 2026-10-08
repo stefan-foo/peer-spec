@@ -26,6 +26,7 @@ pub(crate) mod agent_settings;
 pub(crate) mod app;
 pub(crate) mod catalog;
 pub(crate) mod changes;
+pub(crate) mod collaboration;
 pub(crate) mod composer;
 pub(crate) mod content;
 pub(crate) mod diagnostics;

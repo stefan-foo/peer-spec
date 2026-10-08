@@ -24,7 +24,6 @@ use rustls::server::ParsedCertificate;
 use rustls::sign::CertifiedKey;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
-use std::path::Path;
 use std::sync::Arc;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -111,19 +110,11 @@ impl<'de> Deserialize<'de> for KeyPin {
 pub struct IdentityNamespace(String);
 
 impl IdentityNamespace {
-    /// The namespace of a data directory, from its canonical absolute path (the caller
-    /// canonicalizes): the first 16 bytes of the SHA-256 of the path's encoded bytes, in hex.
-    /// Moving the data directory therefore needs pairing again; schema 17 is expected to replace
-    /// this with an installation UUID kept in the store (SPEC-009 P0 status).
-    pub fn for_data_directory(canonical_path: &Path) -> Self {
-        let digest = ring::digest::digest(
-            &ring::digest::SHA256,
-            canonical_path.as_os_str().as_encoded_bytes(),
-        );
-        let mut bytes = [0; 32];
-        bytes.copy_from_slice(digest.as_ref());
-        let hex = Sha256Digest(bytes).to_string();
-        Self(hex[..32].to_owned())
+    /// The schema-17 installation UUID. Moving the directory keeps the credential namespace;
+    /// copying a directory is not a supported independent installation or resumable host.
+    /// P0 path-based credentials are not reused: first Share/Join requires pairing again.
+    pub fn for_installation(installation: super::protocol::scalar::WireUuid) -> Self {
+        Self(installation.to_string())
     }
 
     /// The credential-store target name of this namespace's device identity.

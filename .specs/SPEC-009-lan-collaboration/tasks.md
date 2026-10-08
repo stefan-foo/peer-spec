@@ -66,6 +66,44 @@ No dates or effort estimates are asserted before P0 and the actual v1 prerequisi
 - Depends on: P0 lifecycle/bridge contract. No source/agent cancellation semantics may be changed to simplify shutdown.
 - Parallelization: sequential with P0 and P2; storage/FFI/app composition are shared integration points owned here.
 - Exit: toggling has proved operational effect, not only a hidden toolbar. No network service can survive or recreate itself while disabled.
+- Status (2026-10-09, P1 core/Tauri increment): schema 17 adds the disabled capability row and generation, stable installation UUID, and bounded (1,000 each) SQLite known-people/known-hosts adapters borrowing the caller's security transaction. SQLite was chosen over agent `settings.toml` because the preference is provider-independent and generation/choice commit together under the exclusive installation lock. Upgrade 16→17 preserves existing rows; failed upgrades roll back; a 16 build refuses 17. P0 path-namespaced credential entries require one-time re-pairing. The lifecycle owns registered components and weak generation tokens; host sessions, guest joins/data groups and discovery now require an enabled Workbench, register before startup, fence late effects, and stop on disable/close. Enabling/reopening never starts or replays work. Tauri commands, capabilities and General Settings present the switch, typed state/error and existing accessible info popover without a provider. FFI maps the new notice to Resync; Swift adoption is recorded in mac-session section 35. No Settings design departure from Swift was introduced, so no desktop/DESIGN.md item was added. Validation results and exact commands follow below. P0/P2 durable session security transactions and the independent authority restore fence remain separate unfinished work: persisted trust snapshots must not be used as restored admission authority. This does not mark the cross-app P1 milestone complete; native Settings and mounted-app checks remain deferred by the authorized no-macOS/no-app scope.
+
+### P1 validation record — 2026-10-09
+
+All Rust commands used the supplied scratchpad wrappers and `%LOCALAPPDATA%/peerspec-target-b`; no app was started and the user's `peerspec-target` directory/processes were untouched. The desktop wrapper was corrected to select target-b **before** initializing the SQLite build environment. No dependency was installed. A `vswhere.exe` warning did not prevent MSVC checks from running.
+
+Exact PowerShell setup and commands (repository root):
+
+```powershell
+$p1Scratch = '%USERPROFILE%\AppData\Local\Temp\claude\C--Users-example-user-OneDrive/Documents-workspace-github-peer-spec\ade1d50d-50f1-4e52-a213-6ceb620072b1\scratchpad'
+pwsh -NoProfile -File "$p1Scratch/core-test-b.ps1" -p peer-spec-core --lib -- storage collaboration change_feed wire
+pwsh -NoProfile -File "$p1Scratch/core-test-b.ps1" -p peer-spec-core --lib -- collaboration storage::tests::schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers
+pwsh -NoProfile -File "$p1Scratch/core-test-b.ps1" -p peer-spec-core --lib collaboration::lifecycle::tests::failed_preference_commit_disables_runtime_and_leaves_the_durable_choice_unchanged
+pwsh -NoProfile -File "$p1Scratch/core-test-b.ps1" -p peer-spec-core --lib -- collaboration::lifecycle change_feed wire
+pwsh -NoProfile -File "$p1Scratch/core-test-b.ps1" -p peer-spec-core --test baseline_store
+$env:PEER_SPEC_UPDATE_DESKTOP_BINDINGS = '1'
+pwsh -NoProfile -File "$p1Scratch/desktop-cargo-b.ps1" test -p peer-spec-desktop --lib
+Remove-Item Env:PEER_SPEC_UPDATE_DESKTOP_BINDINGS
+pwsh -NoProfile -File "$p1Scratch/desktop-cargo-b.ps1" test -p peer-spec-desktop --lib
+pwsh -NoProfile -File "$p1Scratch/desktop-cargo-b.ps1" test -p peer-spec-ffi --lib
+& C:/Users/example-user/.cargo/bin/cargo.exe fmt --all -- --check
+```
+
+- Core: the required broad filter initially had 211 pass/1 fail/4 ignored. The failure was the schema-14 test's expected index/trigger set; it now includes schema 17. The failure-only/affected follow-up had 135 pass/3 ignored, including populated 16→17 preservation, failed upgrade rollback, bounded/transactional trust stores, real host/guest socket shutdown and all lifecycle cases. The strengthened deferred-foreign-key **COMMIT** failure test then passed individually. After correcting the notice to `{CollaborationChanged:{generation:number|null}}`, the final lifecycle/feed/wire check had 38 pass/0 fail. `baseline_store`: 6 pass. Three live mDNS checks and the Unix-only ulimit check remain ignored; no live multicast proof is claimed.
+- Host: 46 pass with binding regeneration and 46 pass without the update flag. A failed intermediate match check caught rustdoc added after generation; regeneration and the subsequent match check passed. Bindings were never edited by hand. Notice generation is context rather than a deduplication version; phases may change at one durable generation. The entity cache always invalidates on that notice. FFI: 2 pass; the notice maps to existing Resync without changing the Swift enum.
+- Formatting: final `cargo fmt --all -- --check` passed. `git diff --check` reports only generator-style trailing spaces in newly emitted bindings; generated sources were not manually reformatted.
+
+Exact interface commands in `desktop/` (installed Node CLI used because global npm/npx wrappers point at a missing roaming npm installation):
+
+```powershell
+& 'C:/Program Files/nodejs/node.exe' 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run typecheck
+& 'C:/Program Files/nodejs/node.exe' 'C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js' run lint
+& 'C:/Program Files/nodejs/node.exe' './node_modules/vitest/vitest.mjs' run src/features/settings
+& 'C:/Program Files/nodejs/node.exe' './node_modules/vitest/vitest.mjs' run src/features/settings/CollaborationSettings.test.ts
+```
+
+- Settings suite passed earlier: 9 files/33 tests. After adding failed-off Retry coverage, the component's 5 tests passed. The final fetch-cleanup edit and object-notice correction have **not** received a successful frontend rerun: the shared dependency directory became empty during the task. Final typecheck failed on missing `vite/client`; lint could not find ESLint; Vitest's module was missing. The junction was neither replaced nor reinstalled. Earlier lint also reported pre-existing `desktop/DESIGN.md` formatting and a cleanup-ref warning; the latter was fixed in source, the unrelated design file was left unchanged. Earlier typecheck exposed the string-only notice; that contract was corrected at its core owner rather than editing concurrent review UI.
+- Remaining checks: after restoring the existing reviewed shared dependencies, run `npm run typecheck`, `npm run lint`, and `npx vitest run src/features/settings` in `desktop/`. Review the real Settings window/help at representative sizes and appearances deliberately; no mounted app or macOS check ran. Swift APIs/Settings adoption is mac-session section 35. The overall cross-app P1 checkbox remains open; these validation gaps are not passing claims.
 
 ## P2: connect two apps for verified reading and discussions
 

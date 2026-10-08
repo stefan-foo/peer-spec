@@ -36,7 +36,8 @@
 //! people. Membership and known people live in memory only: schema 17 must persist members
 //! (`member_id`, `key_pin`, role, label, admitted time, revoked flag), the session's
 //! `membership_version`, admission outcomes by operation (for idempotent retry across restart)
-//! and `known_people` written in the same transaction as each admission, revocation or Forget,
+//! and the schema-17 `known_people` adapter used in the same transaction as each admission,
+//! revocation or Forget (durable session security transactions are still P2),
 //! behind the authority restore fence (protocol §1, §2.7).
 //!
 //! Dependency direction: uses `transport`, `tls`, `identity`, `pairing`, `invitation`, `trust`,
@@ -51,6 +52,9 @@ use super::invitation::{
     EndpointHint, Invitation, InvitationBook, InvitationError, InvitationRefusal, InvitationTicket,
     MAX_ENDPOINT_HINTS,
 };
+use super::lifecycle::{
+    CollaborationComponent, CollaborationFailure, CollaborationGateError, CollaborationRegistration,
+};
 use super::pairing::{ComparisonCode, JoinMode, Nonce, PairingExporter, PairingTranscript};
 use super::protocol::ControlMessage;
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
@@ -60,6 +64,7 @@ use super::protocol::scalar::{Sequence, WireUuid};
 use super::tls::{self, AdmittedKeys};
 use super::transport::{self, FramedConnection, PREFACE_DEADLINE, TransportError};
 use super::trust::{AdmissionRefusal, AdmissionRoute, KnownPeople, MemberRole, TrustStoreError};
+use crate::Workbench;
 use ring::hmac;
 use ring::rand::SystemRandom;
 use rustls::{ServerConfig, ServerConnection};
@@ -159,6 +164,8 @@ pub struct HostConfig {
 /// Why a host session could not start or stopped uncleanly.
 #[derive(Debug)]
 pub enum HostError {
+    /// The installation capability does not admit this action.
+    Capability(CollaborationGateError),
     /// No interface address was selected.
     NoInterface,
     /// More than [`MAX_INTERFACES`] addresses were selected.
@@ -187,6 +194,7 @@ pub enum HostError {
 impl fmt::Display for HostError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Capability(_) => formatter.write_str("collaboration is not active"),
             Self::NoInterface => formatter.write_str("no network interface was selected"),
             Self::TooManyInterfaces => formatter.write_str("too many network interfaces"),
             Self::UnspecifiedAddress(address) => {
@@ -206,6 +214,12 @@ impl fmt::Display for HostError {
 }
 
 impl std::error::Error for HostError {}
+
+impl From<CollaborationGateError> for HostError {
+    fn from(error: CollaborationGateError) -> Self {
+        Self::Capability(error)
+    }
+}
 
 /// Identifies one pending pairing request within a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -360,7 +374,7 @@ pub enum QueueError {
 /// Dropping it stops the session like [`Self::stop`].
 pub struct HostSession {
     shared: Arc<Shared>,
-    acceptor: Option<JoinHandle<()>>,
+    registration: Arc<CollaborationRegistration>,
     enrollment_addresses: Vec<SocketAddr>,
     data_addresses: Vec<SocketAddr>,
 }
@@ -377,12 +391,29 @@ impl fmt::Debug for HostSession {
 }
 
 impl HostSession {
-    /// Binds both listeners and starts the acceptor. `known_people` is the installation's store,
-    /// shared with other sessions.
+    /// Registers ownership, then binds both listeners and starts the acceptor. Disabled
+    /// installations refuse before binding. `known_people` is the P0 in-memory trust projection;
+    /// persisted authority must not be supplied without the P0/P2 restore-fence proof.
     pub fn start(
+        workbench: &Workbench,
         identity: &DeviceIdentity,
         known_people: Arc<Mutex<KnownPeople>>,
         config: HostConfig,
+    ) -> Result<Self, HostError> {
+        let component = Arc::new(HostShutdown {
+            worker: Mutex::new(None),
+        });
+        workbench.start_collaboration_component(component.clone(), |registration| {
+            Self::start_registered(identity, known_people, config, component, registration)
+        })
+    }
+
+    fn start_registered(
+        identity: &DeviceIdentity,
+        known_people: Arc<Mutex<KnownPeople>>,
+        config: HostConfig,
+        component: Arc<HostShutdown>,
+        registration: Arc<CollaborationRegistration>,
     ) -> Result<Self, HostError> {
         check_interfaces(&config.interfaces)?;
         let enrollment = bind_all(&config.interfaces, config.enrollment_port)?;
@@ -392,6 +423,7 @@ impl HostSession {
         let data_port = data_addresses[0].port();
         let random = SystemRandom::new();
         let shared = Arc::new(Shared {
+            lifecycle: Arc::clone(&registration),
             session: config.session,
             epoch: config.epoch,
             mode: config.mode,
@@ -439,9 +471,13 @@ impl HostSession {
             .name("peerspec-lan-accept".into())
             .spawn(move || Acceptor::new(acceptor_shared, configs).run(listeners))
             .map_err(HostError::Thread)?;
+        *component
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some((Arc::clone(&shared), acceptor));
         Ok(Self {
             shared,
-            acceptor: Some(acceptor),
+            registration,
             enrollment_addresses,
             data_addresses,
         })
@@ -475,7 +511,7 @@ impl HostSession {
             .collect::<Result<Vec<_>, _>>()
             .map_err(HostError::Invitation)?;
         let mut state = self.shared.state();
-        if state.ended {
+        if state.ended || self.shared.session_ended() {
             return Err(HostError::Ended);
         }
         state
@@ -505,6 +541,9 @@ impl HostSession {
     /// The comparison code of a pending Secured request, for the host app to display; taking it
     /// records that the host shows it (protocol §2.4 step 5).
     pub fn show_code(&self, request: RequestId) -> Result<ComparisonCode, AdmitError> {
+        if self.shared.session_ended() {
+            return Err(AdmitError::Ended);
+        }
         let mut state = self.shared.state();
         let pending = state.open_pending(request)?;
         let code = pending.code.ok_or(AdmitError::NoCode)?;
@@ -538,6 +577,9 @@ impl HostSession {
 
     /// Declines a pending request; its invitation is consumed and nothing is remembered.
     pub fn decline(&self, request: RequestId) -> Result<(), AdmitError> {
+        if self.shared.session_ended() {
+            return Err(AdmitError::Ended);
+        }
         let mut state = self.shared.state();
         let pending = state.open_pending(request)?;
         let result = AdmissionResult::refused(AdmissionState::Declined);
@@ -603,6 +645,9 @@ impl HostSession {
         member: WireUuid,
         message: &M,
     ) -> Result<(), QueueError> {
+        if self.shared.session_ended() {
+            return Err(QueueError::NotMember);
+        }
         let mut state = self.shared.state();
         let record = state
             .members
@@ -628,6 +673,9 @@ impl HostSession {
         loop {
             if let Some(event) = state.events.pop_front() {
                 return Some(event);
+            }
+            if state.ended || self.shared.session_ended() {
+                return None;
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
@@ -655,23 +703,50 @@ impl HostSession {
     }
 
     fn shutdown(&mut self) -> Result<(), HostError> {
-        let Some(acceptor) = self.acceptor.take() else {
-            return Ok(());
-        };
-        self.shared.stopping.store(true, Ordering::SeqCst);
-        {
-            let mut state = self.shared.state();
-            state.ended = true;
-            for registered in state.connections.values() {
-                registered.close();
-            }
-            self.shared.changed.notify_all();
-        }
-        let joined = acceptor.join();
-        if joined.is_err() || self.shared.worker_panicked.load(Ordering::SeqCst) {
+        self.registration.stop();
+        if self.shared.worker_panicked.load(Ordering::SeqCst) {
             return Err(HostError::ThreadPanicked);
         }
         Ok(())
+    }
+}
+
+/// Runtime ownership of the acceptor and all its workers, independent of the caller's handle.
+struct HostShutdown {
+    worker: Mutex<Option<(Arc<Shared>, JoinHandle<()>)>>,
+}
+
+impl CollaborationComponent for HostShutdown {
+    fn stop(&self) -> Result<(), CollaborationFailure> {
+        let Some((shared, acceptor)) = self
+            .worker
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        else {
+            return Ok(());
+        };
+        shared.stopping.store(true, Ordering::SeqCst);
+        {
+            let mut state = shared.state();
+            state.ended = true;
+            state.pending.clear();
+            state.members.clear();
+            state.by_pin.clear();
+            state.events.clear();
+            for registered in state.connections.values() {
+                registered.close();
+            }
+            shared.changed.notify_all();
+        }
+        if acceptor.join().is_err() {
+            shared.worker_panicked.store(true, Ordering::SeqCst);
+        }
+        if shared.worker_panicked.load(Ordering::SeqCst) {
+            Err(CollaborationFailure::ComponentShutdown)
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -684,6 +759,7 @@ impl Drop for HostSession {
 
 /// Session constants and state shared by the acceptor, the workers and the API.
 struct Shared {
+    lifecycle: Arc<CollaborationRegistration>,
     session: WireUuid,
     epoch: WireUuid,
     mode: JoinMode,
@@ -713,7 +789,7 @@ impl Shared {
     }
 
     fn session_ended(&self) -> bool {
-        self.stopping.load(Ordering::SeqCst)
+        self.stopping.load(Ordering::SeqCst) || self.lifecycle.with_active(|| ()).is_err()
     }
 
     fn push_event(&self, state: &mut State, event: HostEvent) {
@@ -728,6 +804,18 @@ impl Shared {
     /// known-people entry first (the only step that can fail), then the member, the consumed
     /// invitation and the outcome. Nothing changes when it fails.
     fn admit_locked(
+        &self,
+        state: &mut State,
+        request: RequestId,
+        role: MemberRole,
+        label: &str,
+    ) -> Result<Admission, AdmitError> {
+        self.lifecycle
+            .with_active(|| self.admit_active(state, request, role, label))
+            .map_err(|_| AdmitError::Ended)?
+    }
+
+    fn admit_active(
         &self,
         state: &mut State,
         request: RequestId,
@@ -1506,7 +1594,12 @@ impl Worker {
         limits: FrameLimits,
     ) -> Result<HostConnection, WorkerEnd> {
         let deadline = self.started + self.timings().preface;
-        let secure = transport::accept(socket, config, deadline)?;
+        let secure = transport::accept_registered(
+            socket,
+            config,
+            deadline,
+            Arc::clone(&self.shared.lifecycle),
+        )?;
         Ok(FramedConnection::open(
             secure,
             &Hello::local(),

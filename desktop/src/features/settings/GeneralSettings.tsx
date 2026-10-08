@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 
 import type { AppearanceModel } from "../../theme/useAppearance";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { CollaborationSettings } from "./CollaborationSettings";
 import { DiscussionTabsSettings } from "./DiscussionTabsSettings";
 import { SettingsPage } from "./SettingsPage";
 
@@ -12,6 +13,8 @@ export function GeneralSettings({ appearance }: { appearance: AppearanceModel })
       <AppearanceSettings appearance={appearance} />
       <hr className="settings-rule" />
       <DiscussionTabsSettings />
+      <hr className="settings-rule" />
+      <CollaborationSettings />
     </SettingsPage>
   );
 }

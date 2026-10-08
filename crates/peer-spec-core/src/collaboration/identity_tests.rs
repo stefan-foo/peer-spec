@@ -88,14 +88,18 @@ fn a_certificate_that_does_not_carry_the_stored_key_is_refused() {
 }
 
 #[test]
-fn namespaces_differ_per_data_directory_and_name_no_path() {
-    let first = IdentityNamespace::for_data_directory(Path::new("C:\\Users\\a\\data"));
-    let second = IdentityNamespace::for_data_directory(Path::new("C:\\Users\\a\\demo-data"));
+fn namespaces_differ_per_installation_and_name_no_path() {
+    let first = IdentityNamespace::for_installation(
+        crate::collaboration::protocol::scalar::WireUuid(uuid::Uuid::new_v4()),
+    );
+    let second = IdentityNamespace::for_installation(
+        crate::collaboration::protocol::scalar::WireUuid(uuid::Uuid::new_v4()),
+    );
     assert_ne!(first, second);
     let target = first.credential_target();
     assert!(target.starts_with("PeerSpec/lan-device-identity/v1/"));
     assert!(!target.contains("Users"));
-    assert_eq!(target.len(), "PeerSpec/lan-device-identity/v1/".len() + 32);
+    assert_eq!(target.len(), "PeerSpec/lan-device-identity/v1/".len() + 36);
 }
 
 /// Deletes the test's credential item when the test ends, also on failure.
@@ -111,10 +115,9 @@ impl Drop for DeleteOnDrop {
 
 #[test]
 fn the_identity_round_trips_through_the_os_credential_store() {
-    let namespace = IdentityNamespace::for_data_directory(Path::new(&format!(
-        "peer-spec-test-{}",
-        uuid::Uuid::new_v4()
-    )));
+    let namespace = IdentityNamespace::for_installation(
+        crate::collaboration::protocol::scalar::WireUuid(uuid::Uuid::new_v4()),
+    );
     let cleanup = DeleteOnDrop(namespace.clone());
     match HOST_OS {
         HostOs::Windows => {
