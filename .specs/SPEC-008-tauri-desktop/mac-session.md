@@ -349,3 +349,30 @@ domain code are done; macOS still reports every entry as local.
   a macOS P6: in an iCloud Drive or File Provider folder, evict a file (`brctl evict`), confirm
   the inventory lists it as online only, a read is refused, and `SF_DATALESS` is still set
   afterwards (`ls -lO`). Record it as `evidence/proof-p6-macos.md`.
+
+## 24. 2026-10-08: Command palette
+
+Deliberate deviation: the desktop app gained a command palette (`desktop/src/features/palette/`,
+`desktop/design/ux-ideas-2026-10-08.md` idea 1); the Swift app has none and needs an equivalent.
+The behavior to match:
+
+- **Chord:** Cmd+K opens it (Ctrl+K on Windows and Linux); the keymap command is `open_palette`
+  in `appCommands.ts`. It is not in `menu.rs` yet; the Swift equivalent belongs in the View menu
+  with the same chord. Nothing else binds Cmd+K in the Swift app or the composer.
+- **Sources:** the keymap commands that a visible control handles now (never Quit), the catalog's
+  specifications (title, with the project as the secondary text, unavailable ones marked), and the
+  shown specification's discussions (title; resolved ones marked). It reads state the window already
+  holds and starts no scan, agent or network access.
+- **Matching:** every space-separated word must match; accents and case are ignored. A word ranks an
+  exact label, then a label prefix, then the start of a later word, then any substring, then letters
+  in order within three times the word's length; the secondary text counts at 40 percent. Ties:
+  shorter label, then source order. The group with the best match is listed first; a blank field
+  lists 5 commands, 6 specifications and 4 discussions, then at most 8, 8 and 6 for a query.
+- **Behavior:** a compact modal near the top; Up and Down wrap, Return runs or opens, Escape or a
+  click outside closes, focus returns to the previous control, and a chosen command runs after the
+  palette has closed. Use a native search/overlay style, announce the result count, and respect
+  Reduce Motion.
+- **Not done:** recent items, headings of the shown document (needs the outline of idea 2) and
+  secondary actions (open in a new window, reveal).
+- **Verify:** `desktop/` `npx vitest run src/features/palette src/app/appCommands.test.ts`; on Swift,
+  a native check that Cmd+K opens the palette, filters, runs and restores focus.

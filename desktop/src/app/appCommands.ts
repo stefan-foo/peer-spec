@@ -29,6 +29,7 @@ export type AppCommand =
   | "zoom_out"
   | "zoom_actual"
   | "open_settings"
+  | "open_palette"
   | "quit";
 
 /** The shortcut of each command. Change it together with `menu.rs`. */
@@ -53,7 +54,34 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   zoom_out: { key: "-" },
   zoom_actual: { key: "0" },
   open_settings: { key: "," },
+  // Keyboard-only until `menu.rs` lists it under View.
+  open_palette: { key: "k" },
   quit: { key: "q" },
+};
+
+/** The name of each command in the command palette, as the menus spell it (sentence case). */
+export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
+  add_project: "Add project…",
+  add_specification: "Add specification…",
+  rename_project: "Rename project…",
+  close_project: "Close project",
+  refresh_project: "Refresh project",
+  search_projects: "Search projects and specifications",
+  toggle_sidebar: "Show or hide sidebar",
+  toggle_discussions: "Show or hide discussions",
+  show_notifications: "Show notifications",
+  show_activity: "Show activity",
+  find_in_document: "Find in document",
+  find_next: "Find next",
+  find_previous: "Find previous",
+  read_mode: "Read",
+  source_mode: "Source",
+  zoom_in: "Zoom in",
+  zoom_out: "Zoom out",
+  zoom_actual: "Actual size",
+  open_settings: "Settings",
+  open_palette: "Command palette",
+  quit: "Quit Peer Spec",
 };
 
 /**
@@ -138,6 +166,11 @@ function run(requested: AppCommand, source: CommandSource): void {
 /** Runs `command` for a control of the interface (a menu entry) that has no handler of its own. */
 export function runAppCommand(command: AppCommand): void {
   run(command, "interface");
+}
+
+/** Whether a control is mounted that handles `command` now; the palette lists only such commands. */
+export function isAppCommandAvailable(command: AppCommand): boolean {
+  return handlers.has(command);
 }
 
 /** Registers `handler` for `command` while the calling component is mounted; the latest registration wins. */
