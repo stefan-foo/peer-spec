@@ -3,8 +3,21 @@
 Status: **Research for the user's decision, 2026-10-08. The user approved the shortlist the same day (D7); only `mdns-sd` has been added to a `Cargo.toml` and the lockfile so far (update note below).** Requirements D6 proposes `rustls`, `rcgen` and `mdns-sd`; [ADR-002](adrs/002-self-signed-pinned-identity-and-pairing.md) records why. AGENTS.md requires the user's approval for new dependencies with exact versions and licenses; D5 limited the authorized P0 start to the dependency-free codec.
 
 **Update 2026-10-08 (`mdns-sd` added, D7):** `mdns-sd` is now a dependency of `peer-spec-core`, pinned `=0.21.4` with default features off, recorded in `supply-chain/approvals.toml`. 0.21.4 (released 2026-09-21) is the newest release at least two weeks old; 0.21.5 (2026-10-04) fixes monotonic timers, cache TTLs after system sleep, the IP-check interval and a multicast-join retry, with no security fix, so it waits for the two-week soak. `Cargo.lock` gained exactly `mdns-sd`, `flume` 0.12.0, `spin` 0.9.9, `if-addrs` 0.15.0 and `socket-pktinfo` 0.4.1; `cargo deny 0.20.2` through `scripts/dependency-gate.py cargo` reports advisories, bans, licenses and sources ok. The other shortlist crates are still not added by this change. Behaviour found in the source that matters for review: the library joins the multicast group on every interface when its thread starts (the core then disables all and enables only admitted interfaces before any query or announcement), it swallows socket errors unless its `logging` feature is on, it collapses duplicate TXT keys before the caller sees them, and its browse queue blocks the library thread when full (the core drains it and drops the receiver before shutdown).
+Status: **Approved by the user under D7 on 2026-10-08; the identity and TLS crates were added the same day (final versions below).** The research text that follows is kept as written for the decision. `mdns-sd` is added by the discovery lane.
 
 How this was checked: crates.io metadata and owners, the downloaded crate sources in the local cargo registry (`cargo generate-lockfile` in a scratch crate outside the repository, with the exact versions and feature sets below), `cargo tree` per target (`x86_64-pc-windows-msvc`, `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`), the repository's `Cargo.lock`, and `cargo deny 0.20.2` against the RustSec database (fetched 2026-10-08) with the repository's licence allowlist (advisories, bans and sources passed; licences passed for every dependency, the scratch crate itself being unlicensed). **Not done:** a build on any target, a run of `scripts/dependency-gate.py` on the real workspace, or any runtime test. The repository's Rust is 1.98.1; every MSRV below is lower.
+
+## Final selection (2026-10-08, identity and TLS lane)
+
+| Crate | Version | Features | License | Built new |
+|---|---|---|---|---|
+| `rustls` | 0.23.45 | default off; `ring`, `std` (no `tls12`, `logging`, `aws_lc_rs`) | Apache-2.0 OR ISC OR MIT | no (was build-only, now shipped) |
+| `ring` | 0.17.14 | default (`alloc`, `dev_urandom_fallback`), as rustls and rcgen enable them | Apache-2.0 AND ISC | no (now shipped) |
+| `rcgen` | 0.14.10 | default off; `crypto`, `ring`, `zeroize` (no `pem`) | MIT OR Apache-2.0 | yes, with `yasna` 0.6.0 |
+| `zeroize` | 1.9.0 | default off; `alloc` | Apache-2.0 OR MIT | no (already shipped through rustls-pki-types; the locked 1.9.0 kept instead of 1.9.1) |
+| `windows-sys` | 0.61.2 | adds `Win32_Security_Credentials` | MIT OR Apache-2.0 | no |
+
+`rustls-webpki` 0.103.15 and `rustls-pki-types` 1.15.1 are used through rustls' re-exports (`rustls::server::ParsedCertificate`, `rustls::pki_types`), so neither is a direct dependency. Release ages: rustls 2026-09-14, rcgen 2026-08-28, ring 2025-03-11. Cargo additionally locks optional dependencies of `rcgen` and `yasna` that this feature set does not build (`x509-parser`, `asn1-rs` and its derive crates, `der-parser`, `oid-registry`, `num-bigint`, `num-integer`, `bit-vec` 0.9.1, `data-encoding`, `lazy_static`, `rusticata-macros`, `synstructure`). `python scripts/dependency-gate.py cargo` (cargo-deny 0.20.2) passed advisories, bans, licences and sources on the workspace. The macOS Keychain route and the Linux store remain open (questions 5 and 6).
 
 ## What the gate requires
 
