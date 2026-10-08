@@ -113,6 +113,8 @@ export class LaunchedApp {
    */
   async quit() {
     const { process: child, connection, window } = this.#session;
+    // A scenario that quit itself (to time it) leaves nothing to quit.
+    if (child.exitCode !== null) return;
     const exited = new Promise((resolveExit) => {
       if (child.exitCode !== null) resolveExit(true);
       else child.once("exit", () => resolveExit(true));
@@ -195,6 +197,8 @@ async function startApp({ executable, dataDirectory, outputDirectory, logPath })
       "the window's page to be visible (a hidden page paints no frames; is the executable older than the host's always-visible switches?)",
       () => window.evaluate(`document.visibilityState === "visible"`),
     );
+    // Input sent before the interface's script mounted reaches no handler: a Ctrl+Q then is lost.
+    await window.waitUntil("the interface to mount", () => window.evaluate(`document.querySelector(".startup-gate") !== null`));
     return { process: child, connection, window };
   } catch (error) {
     // No scenario can quit an app it never reached; end the process tree this launch started.
