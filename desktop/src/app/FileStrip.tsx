@@ -9,6 +9,7 @@ import {
   type StripTab,
   adjacentFile,
   fileStripModel,
+  stripFiles,
   tabHolds,
   visibleTabCount,
 } from "./fileStripModel";
@@ -143,8 +144,10 @@ export function FileStrip({ documents, shownPath, onOpen }: FileStripProps) {
     const path = adjacentFile(model, shownPath, "previous");
     if (path !== null) onOpen(path);
   }, [model, shownPath, onOpen]);
-  useAppCommand("next_file", nextFile);
-  useAppCommand("previous_file", previousFile);
+  // With a single file there is nothing to move to, so the commands are not offered.
+  const canMove = useMemo(() => stripFiles(model).length > 1, [model]);
+  useAppCommand("next_file", nextFile, canMove);
+  useAppCommand("previous_file", previousFile, canMove);
 
   // Measure the hidden copy of the tabs, and follow the room the strip has.
   useLayoutEffect(() => {

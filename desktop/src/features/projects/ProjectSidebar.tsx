@@ -568,36 +568,42 @@ export function ProjectSidebar({
   };
 
   // The keymap (Ctrl+Shift+O, Ctrl+Alt+F, Ctrl+R; Cmd on macOS) and the host menu run these.
-  useAppCommand("add_project", () => {
-    if (ready) {
+  // A command that cannot act now is not registered, so the palette does not offer it.
+  const projectToChange =
+    ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)
+      ? selectedProjectRow
+      : undefined;
+  const projectToRefresh = ready ? selectedProject : undefined;
+  useAppCommand(
+    "add_project",
+    () => {
       setDialog({ kind: "add" });
-    }
-  });
-  useAppCommand("search_projects", () => {
-    if (ready) {
-      showSearch();
-    }
-  });
-  useAppCommand("refresh_project", () => {
-    if (ready && selectedProject !== undefined) {
-      void refresh(selectedProject);
-    }
-  });
-  useAppCommand("add_specification", () => {
-    if (ready) {
-      startCreation();
-    }
-  });
-  useAppCommand("rename_project", () => {
-    if (ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)) {
-      setDialog({ kind: "rename_project", project: selectedProjectRow });
-    }
-  });
-  useAppCommand("close_project", () => {
-    if (ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)) {
-      void close(selectedProjectRow);
-    }
-  });
+    },
+    ready,
+  );
+  useAppCommand("search_projects", showSearch, ready);
+  useAppCommand(
+    "refresh_project",
+    () => {
+      if (projectToRefresh !== undefined) void refresh(projectToRefresh);
+    },
+    projectToRefresh !== undefined,
+  );
+  useAppCommand("add_specification", startCreation, ready && canStartCreation);
+  useAppCommand(
+    "rename_project",
+    () => {
+      if (projectToChange !== undefined) setDialog({ kind: "rename_project", project: projectToChange });
+    },
+    projectToChange !== undefined,
+  );
+  useAppCommand(
+    "close_project",
+    () => {
+      if (projectToChange !== undefined) void close(projectToChange);
+    },
+    projectToChange !== undefined,
+  );
 
   const isExpanded = useCallback(
     (node: TreeNode) => {

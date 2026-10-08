@@ -3,7 +3,7 @@ import { type KeyboardEvent, useRef, useState } from "react";
 import { Button, Icon } from "../../components";
 import { nextIndexForKey } from "../../components/indexNavigation";
 import { useMinuteClock } from "../../components/useMinuteClock";
-import type { WaitingDiscussion } from "../../ipc/discussions";
+import type { DiscussionInboxRow } from "../../generated/bindings";
 import { type WaitingStrip as StripModel, waitingRow } from "./homeModel";
 
 /**
@@ -16,17 +16,14 @@ import { type WaitingStrip as StripModel, waitingRow } from "./homeModel";
  */
 export function WaitingStrip({
   strip,
-  count,
   expanded,
   onToggleExpanded,
   onOpen,
 }: {
   strip: StripModel;
-  /** Every discussion that waits, which may exceed the rows read. */
-  count: number;
   expanded: boolean;
   onToggleExpanded: () => void;
-  onOpen: (item: WaitingDiscussion) => void;
+  onOpen: (item: DiscussionInboxRow) => void;
 }) {
   const now = useMinuteClock();
   const rows = strip.rows;
@@ -50,7 +47,7 @@ export function WaitingStrip({
         <span className="home-waiting-spacer" />
         {(strip.showAll || strip.showFewer) && (
           <Button size="small" variant="borderless" aria-expanded={expanded} onClick={onToggleExpanded}>
-            {strip.showAll ? `Show all ${String(count)}` : "Show fewer"}
+            {strip.showAll ? `Show all ${String(strip.total)}` : "Show fewer"}
           </Button>
         )}
       </div>
@@ -80,7 +77,7 @@ export function WaitingStrip({
                 <span className="home-waiting-title" title={row.title}>
                   {row.title}
                 </span>
-                <span className="home-waiting-specification" title={row.specificationTitle}>
+                <span className="home-waiting-specification" title={row.specificationTitle ?? undefined}>
                   {row.specificationTitle}
                 </span>
                 {row.badge !== null && (

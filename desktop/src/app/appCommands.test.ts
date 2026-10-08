@@ -3,7 +3,13 @@ import { createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { mount, pressKey } from "../components/mountForTest";
-import { appCommandLabels, appCommandShortcuts, useAppCommand, useAppCommandSources } from "./appCommands";
+import {
+  appCommandLabels,
+  appCommandShortcuts,
+  isAppCommandAvailable,
+  useAppCommand,
+  useAppCommandSources,
+} from "./appCommands";
 
 vi.mock("../ipc/appCommands", () => ({ listenAppCommands: () => Promise.resolve(() => undefined) }));
 
@@ -25,6 +31,26 @@ describe("Add specification command", () => {
     pressKey(view.container, "n", { ctrlKey: true });
     expect(handler).toHaveBeenCalledOnce();
     pressKey(view.container, "n", { ctrlKey: true, shiftKey: true });
+    expect(handler).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+});
+
+describe("A disabled command", () => {
+  it("is not available to the palette and does nothing when its shortcut is pressed", () => {
+    const handler = vi.fn();
+    function Commands({ enabled }: { enabled: boolean }) {
+      useAppCommandSources();
+      useAppCommand("rename_project", handler, enabled);
+      return h("button");
+    }
+    const view = mount(h(Commands, { enabled: false }));
+    expect(isAppCommandAvailable("rename_project")).toBe(false);
+    pressKey(view.container, "r", { ctrlKey: true, shiftKey: true });
+    expect(handler).not.toHaveBeenCalled();
+    view.rerender(h(Commands, { enabled: true }));
+    expect(isAppCommandAvailable("rename_project")).toBe(true);
+    pressKey(view.container, "r", { ctrlKey: true, shiftKey: true });
     expect(handler).toHaveBeenCalledOnce();
     view.unmount();
   });
