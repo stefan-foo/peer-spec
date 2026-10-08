@@ -317,6 +317,17 @@ pub async fn discover_agent(
     .await
 }
 
+/// The latest model discovery's setup for a window that opens (SPEC-014 D12): the launch's
+/// discovery, waited for while it runs, or a later Refresh models. `None` when none ran or the
+/// launch's discovery produced no setup. Starts nothing and holds no lane thread while it waits.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn latest_agent_setup(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Option<AgentSetup>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    Ok(workbench.latest_agent_setup().await)
+}
+
 /// The skills selectable in the discussions of `owner` (a specification's folder, or a project
 /// discussion's repository root), discovered without a model turn. Cancellable under
 /// `operation_id`.

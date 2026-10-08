@@ -129,6 +129,14 @@ export function discoverAgent(operationId: string): Promise<AgentSetup> {
   return call("discover_agent", { operation_id: operationId });
 }
 
+/**
+ * `latest_agent_setup`: the latest discovery's models, waiting while the launch's discovery runs
+ * (SPEC-014 D12); `null` when none ran. Starts nothing.
+ */
+export function latestAgentSetup(): Promise<AgentSetup | null> {
+  return call("latest_agent_setup");
+}
+
 /** `discover_skills`: the skills selectable in a specification's discussions. Cancellable under `operationId`. */
 export function discoverSkills(operationId: string, specificationId: string): Promise<SkillCatalog> {
   return call("discover_skills", { operation_id: operationId, owner: specificationOwner(specificationId) });
