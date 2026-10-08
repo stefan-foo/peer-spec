@@ -34,6 +34,7 @@ mod stop;
 mod submission;
 mod text_edits;
 mod types;
+use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
@@ -138,7 +139,8 @@ pub(crate) struct AgentRuntime {
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
     conversation_id: String,
-    specification_id: String,
+    /// `None` for a project discussion's run, which no specification's close waits for.
+    specification_id: Option<String>,
     editing_worker: bool,
     cancellation: Cancellation,
     commands: mpsc::SyncSender<runner::Command>,
@@ -544,7 +546,16 @@ impl Workbench {
                 return Ok(run);
             }
         }
+        // A project discussion never enters an editing queue (SPEC-014 §2); its admission
+        // refuses Agent mode with the typed error.
+        let in_project = {
+            let reads = self.core.reads()?;
+            crate::conversations::required_conversation(&reads, conversation_id)?
+                .project_id
+                .is_some()
+        };
         if intent == AgentActionIntent::RequestEdit
+            && !in_project
             && self
                 .editing_activity_for_conversation(conversation_id)?
                 .effective_mode
@@ -661,33 +672,43 @@ impl Workbench {
             [run_id],
             |r| r.get(0),
         )?;
-        let admitted_conversation =
-            crate::conversations::required_conversation(transaction, conversation_id)?;
-        let admitted_specification = turn_specification(&admitted_conversation)?.to_owned();
-        // A Git checkout that is changing this specification's folder refuses new turns.
-        let admitted_path: String = transaction.query_row(
-            "SELECT path FROM specifications WHERE id=?1",
-            [&admitted_specification],
-            |row| row.get(0),
-        )?;
-        state
-            .checkouts
-            .require_unreserved(std::path::Path::new(&admitted_path))?;
-        // An untrusted project refuses new turns and queued dispatches before any process (D39).
-        crate::projects::require_trusted_specification(transaction, &admitted_specification)?;
-        if action_request.0 == AgentActionIntent::RequestEdit {
-            scheduling::generation(state, &admitted_specification)?;
-            if queued.is_none() {
-                scheduling::require_editing_admission(&state.store, &admitted_specification)?;
-                let parallel: bool = transaction.query_row(
-                    "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
-                    [&admitted_specification], |row| row.get(0),
+        let admitted_owner =
+            crate::conversations::required_conversation(transaction, conversation_id)?.owner()?;
+        match &admitted_owner {
+            DiscussionOwner::Specification { specification_id } => {
+                // A Git checkout that is changing this specification's folder refuses new turns.
+                let admitted_path: String = transaction.query_row(
+                    "SELECT path FROM specifications WHERE id=?1",
+                    [specification_id],
+                    |row| row.get(0),
                 )?;
-                if !parallel {
-                    return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
+                state
+                    .checkouts
+                    .require_unreserved(std::path::Path::new(&admitted_path))?;
+                // An untrusted project refuses new turns and queued dispatches before any
+                // process (D39).
+                crate::projects::require_trusted_specification(transaction, specification_id)?;
+                if action_request.0 == AgentActionIntent::RequestEdit {
+                    scheduling::generation(state, specification_id)?;
+                    if queued.is_none() {
+                        scheduling::require_editing_admission(&state.store, specification_id)?;
+                        let parallel: bool = transaction.query_row(
+                            "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
+                            [specification_id], |row| row.get(0),
+                        )?;
+                        if !parallel {
+                            return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
+                        }
+                    }
                 }
             }
+            // A project discussion's run starts in the project's repository (SPEC-014 §4.2): an
+            // untrusted project refuses it before any process, as for a specification (SCN-273).
+            DiscussionOwner::Project { project_id } => {
+                crate::projects::require_trusted_project(transaction, project_id)?;
+            }
         }
+        let (admitted_specification, admitted_project) = admitted_owner.columns();
         let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
         let count: i64 =
             transaction.query_row("SELECT COUNT(*) FROM agent_reservations", [], |row| {
@@ -778,7 +799,8 @@ impl Workbench {
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
-            specification_id: admitted_specification.clone(),
+            specification_id: admitted_specification.map(str::to_owned),
+            project_id: admitted_project.map(str::to_owned),
             captured_message_version: expected_message_version,
             context_id,
             status: AgentRunStatus::Preparing,
@@ -810,7 +832,7 @@ impl Workbench {
                 params![run_id, input, digest],
             )?;
         }
-        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,admitted_specification,lease.token,editing_worker])?;
+        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,project_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5,?6)",params![run_id,conversation_id,admitted_specification,admitted_project,lease.token,editing_worker])?;
         Ok(Admitted::Pending(Box::new(PendingStart {
             run,
             frozen,
@@ -878,7 +900,9 @@ impl Workbench {
                 {
                     let state = self.writer()?;
                     persistence::save(&state.store.connection, &run)?;
-                    scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+                    if let Some(specification_id) = &run.specification_id {
+                        scheduling::settle_mode_transition(&state.store, specification_id)?;
+                    }
                     persistence::publish_run(&state, &run.run_id)?;
                 }
                 self.settle_follow_ups(&run.run_id, false, &WorkerPhase::default());
@@ -1174,36 +1198,18 @@ impl Workbench {
             }
         }
         let active = recover_lock(&self.agents.active);
-        if active
-            .values()
-            .any(|r| specification_ids.contains(&r.specification_id) && !r.worker.is_finished())
-        {
+        if active.values().any(|r| {
+            r.specification_id
+                .as_ref()
+                .is_some_and(|id| specification_ids.contains(id))
+                && !r.worker.is_finished()
+        }) {
             return Err(WorkbenchError::Conflict(
                 "Stop this project's active agent turns before closing it.".into(),
             ));
         }
         Ok(())
     }
-}
-
-/// The typed refusal of an Ask or Agent turn, or of steering, in a project discussion: runs from
-/// the project's repository root arrive with SPEC-014 T4b. Refused before anything is posted,
-/// admitted or started.
-pub(crate) fn project_turns_unavailable() -> WorkbenchError {
-    WorkbenchError::Unavailable(
-        "Ask and Agent turns in project discussions are not available yet.".into(),
-    )
-}
-
-/// The specification an agent turn in `conversation` runs for; a project discussion is refused
-/// with [`project_turns_unavailable`].
-pub(crate) fn turn_specification(
-    conversation: &crate::conversations::Conversation,
-) -> Result<&str, WorkbenchError> {
-    conversation
-        .specification_id
-        .as_deref()
-        .ok_or_else(project_turns_unavailable)
 }
 
 /// The typed refusal when every provider turn is in use; queue dispatchers retry it by variant.
@@ -1348,7 +1354,9 @@ fn prepare_run(
             }
             persistence::save(&transaction, &run)?;
             transaction.commit()?;
-            scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+            if let Some(specification_id) = &run.specification_id {
+                scheduling::settle_mode_transition(&state.store, specification_id)?;
+            }
             persistence::publish_run(&state, &run.run_id)?;
         }
     }
@@ -1359,3 +1367,7 @@ fn prepare_run(
 #[cfg(test)]
 #[path = "agent/turn_tests.rs"]
 mod turn_tests;
+
+#[cfg(test)]
+#[path = "agent/project_run_tests.rs"]
+mod project_run_tests;

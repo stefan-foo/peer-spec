@@ -5,6 +5,7 @@ import type {
   PromptRefinementSettings,
   SkillCatalog,
 } from "../generated/bindings";
+import { specificationOwner } from "./composer";
 import { call } from "./host";
 
 /** `agent_prompt_settings`: the saved comment prompt templates, the defaults and the file's path. Starts no provider. */
@@ -58,5 +59,8 @@ export function discoverRefinementSkills(
   operationId: string,
   specificationId: string | null,
 ): Promise<SkillCatalog> {
-  return call("discover_refinement_skills", { operation_id: operationId, specification_id: specificationId });
+  return call("discover_refinement_skills", {
+    operation_id: operationId,
+    owner: specificationId === null ? null : specificationOwner(specificationId),
+  });
 }

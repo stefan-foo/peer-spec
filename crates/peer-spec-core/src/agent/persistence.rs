@@ -443,7 +443,7 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
                 r.get::<_, i64>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)?,
-                r.get::<_, String>(4)?,
+                r.get::<_, Option<String>>(4)?,
                 r.get::<_, String>(5)?,
             ))
         },
@@ -474,9 +474,12 @@ pub(crate) fn publish_run(state: &WriterSection<'_>, run_id: &str) -> Result<(),
             version,
         }
     }))?;
-    super::scheduling::publish_editing(state, &specification_id)?;
-    if run_changed {
-        crate::conversations::publish_groups(state, &specification_id, Some(&conversation_id))?;
+    // A project discussion has no editing queue, and joins the group notices with SPEC-014 T4c.
+    if let Some(specification_id) = &specification_id {
+        super::scheduling::publish_editing(state, specification_id)?;
+        if run_changed {
+            crate::conversations::publish_groups(state, specification_id, Some(&conversation_id))?;
+        }
     }
     let status: Option<AgentRunStatus> =
         serde_json::from_value(serde_json::Value::String(status)).ok();

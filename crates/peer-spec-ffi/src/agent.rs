@@ -347,7 +347,8 @@ impl From<core::AgentQuestionDraft> for AgentQuestionDraft {
 pub struct AgentRun {
     pub run_id: String,
     pub conversation_id: String,
-    pub specification_id: String,
+    /// `None` for a run of a project discussion (SPEC-014 DD-16); the native app has none.
+    pub specification_id: Option<String>,
     pub captured_message_version: i64,
     pub context_id: String,
     pub status: AgentRunStatus,
@@ -961,5 +962,43 @@ impl From<core::AgentSwitches> for AgentSwitches {
             skills_enabled: v.skills_enabled,
             debug_diagnostics: v.debug_diagnostics,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(specification_id: Option<&str>, project_id: Option<&str>) -> core::AgentRun {
+        core::AgentRun {
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            specification_id: specification_id.map(str::to_owned),
+            project_id: project_id.map(str::to_owned),
+            captured_message_version: 1,
+            context_id: "x".into(),
+            status: core::AgentRunStatus::Running,
+            requested_model: core::ModelRef::codex("model"),
+            requested_reasoning_effort: "low".into(),
+            effective_model: None,
+            effective_reasoning_effort: None,
+            provisional_text: String::new(),
+            error: None,
+            question_request: None,
+            capture: core::AgentCaptureState::Pending,
+        }
+    }
+
+    /// SPEC-014 DD-16: a run of a project discussion maps with no specification instead of
+    /// failing; a specification's run keeps its specification.
+    #[test]
+    fn a_run_maps_its_optional_specification() {
+        assert_eq!(
+            AgentRun::from(run(Some("s"), None))
+                .specification_id
+                .as_deref(),
+            Some("s")
+        );
+        assert_eq!(AgentRun::from(run(None, Some("p"))).specification_id, None);
     }
 }

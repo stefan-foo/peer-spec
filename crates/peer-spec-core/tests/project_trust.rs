@@ -2,7 +2,8 @@
 //! refinement and network Git are refused before any provider or Git process starts.
 use peer_spec_core::{
     Cancellation, OperationId, ProjectTrust, Workbench, WorkbenchError,
-    agent::{AgentActionIntent, AgentConfiguration, AgentRunStatus},
+    agent::{AgentActionIntent, AgentConfiguration, AgentRunStatus, SubmitMode, SubmitRequest},
+    conversations::DiscussionOwner,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -161,8 +162,54 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
     ));
     // Skill discovery starts Codex in the project, so it is refused too.
     assert!(matches!(
+        f.app().discover_skills(
+            &DiscussionOwner::specification(&specification_id),
+            &Cancellation::new()
+        ),
+        Err(WorkbenchError::ProjectNotTrusted(_))
+    ));
+
+    // SCN-273: a project discussion's Ask runs from the repository root, so an untrusted project
+    // refuses it before any provider starts; nothing is posted and no run exists. Its skill
+    // discovery is refused the same way.
+    let project_owner = DiscussionOwner::project(&added.project_id);
+    let project_draft = f.app().start_chat_draft(&project_owner, &id()).unwrap();
+    let project_draft = f
+        .app()
+        .save_draft(
+            &project_draft.id,
+            project_draft.revision,
+            "",
+            "What should we specify next?",
+        )
+        .unwrap();
+    let refused = f
+        .app()
+        .submit_and_act(SubmitRequest {
+            draft_id: project_draft.id.clone(),
+            draft_revision: project_draft.revision,
+            submission_id: id(),
+            content_digest: "fixture-digest".into(),
+            mode: SubmitMode::Ask,
+            target_run: None,
+            choice: None,
+            refinement_id: None,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(refused, WorkbenchError::ProjectNotTrusted(_)),
+        "{refused:?}"
+    );
+    assert_eq!(
         f.app()
-            .discover_skills(&specification_id, &Cancellation::new()),
+            .read_draft(&project_draft.id)
+            .unwrap()
+            .conversation_id,
+        None
+    );
+    assert!(matches!(
+        f.app()
+            .discover_skills(&project_owner, &Cancellation::new()),
         Err(WorkbenchError::ProjectNotTrusted(_))
     ));
     assert!(matches!(

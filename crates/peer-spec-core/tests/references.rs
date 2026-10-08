@@ -1,4 +1,5 @@
 //! Clicked message citations resolve against real repository files without source mutation.
+use peer_spec_core::conversations::DiscussionOwner;
 use peer_spec_core::{Cancellation, Workbench, WorkbenchError, references::ReferenceTarget};
 use std::path::{Path, PathBuf};
 
@@ -51,8 +52,11 @@ impl Fixture {
         }
     }
     fn resolve(&self, reference: &str) -> Result<ReferenceTarget, WorkbenchError> {
-        self.app
-            .resolve_reference(&self.spec, reference, &Cancellation::new())
+        self.app.resolve_reference(
+            &DiscussionOwner::specification(&self.spec),
+            reference,
+            &Cancellation::new(),
+        )
     }
 }
 
@@ -165,7 +169,7 @@ fn citations_reveal_spec_source_and_open_repository_code() {
         .unwrap()
         .id;
     assert!(
-        matches!(f.app.resolve_reference(&explicit_id, "README.md:1", &Cancellation::new()).unwrap(),
+        matches!(f.app.resolve_reference(&DiscussionOwner::specification(&explicit_id), "README.md:1", &Cancellation::new()).unwrap(),
         ReferenceTarget::Specification { specification_id, .. } if specification_id == explicit_id)
     );
 }
@@ -246,9 +250,88 @@ fn citations_reject_ambiguity_missing_lines_escapes_and_symlinks() {
     cancellation.cancel();
     assert!(
         f.app
-            .resolve_reference(&f.spec, "tasks.md:1", &cancellation)
+            .resolve_reference(
+                &DiscussionOwner::specification(&f.spec),
+                "tasks.md:1",
+                &cancellation
+            )
             .is_err()
     );
+}
+
+/// SPEC-014 §4.6 (DD-17): in a project discussion a citation is repository-relative only; a file
+/// inside a registered specification of the project opens that specification; escapes, excluded
+/// directories, symlinks and bare specification filenames are refused.
+#[test]
+fn project_citations_resolve_against_the_repository_root() {
+    struct ProjectFixture {
+        root: PathBuf,
+        app: Workbench,
+        /// Declared last, as in [`Fixture`].
+        _cleanup: RemoveOnDrop,
+    }
+    let root =
+        std::env::temp_dir().join(format!("peer-project-references-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(root.join("repo/specs/change")).unwrap();
+    std::fs::create_dir_all(root.join("repo/src")).unwrap();
+    std::fs::create_dir(root.join("repo/.git")).unwrap();
+    std::fs::write(root.join("repo/specs/change/README.md"), "# Change\n").unwrap();
+    std::fs::write(root.join("repo/specs/change/tasks.md"), "# Tasks\nSecond\n").unwrap();
+    std::fs::write(root.join("repo/src/app.rs"), "fn main() {\n}\n").unwrap();
+    let f = ProjectFixture {
+        app: Workbench::new(root.join("state").to_str().unwrap()).unwrap(),
+        _cleanup: RemoveOnDrop(root.clone()),
+        root,
+    };
+    let added = f
+        .app
+        .add_project(
+            f.root.join("repo").to_str().unwrap(),
+            "Repository",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
+        .unwrap();
+    let specification_id = added.catalog.projects[0]
+        .specifications
+        .iter()
+        .find(|specification| Path::new(&specification.path).ends_with("specs/change"))
+        .unwrap()
+        .id
+        .clone();
+    let owner = DiscussionOwner::project(&added.project_id);
+    let resolve = |reference: &str| {
+        f.app
+            .resolve_reference(&owner, reference, &Cancellation::new())
+    };
+    assert!(
+        matches!(resolve("src/app.rs:2").unwrap(), ReferenceTarget::OpenInEditor { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
+    );
+    let ReferenceTarget::Specification {
+        specification_id: resolved,
+        relative_path,
+        ..
+    } = resolve("specs/change/tasks.md#L2").unwrap()
+    else {
+        panic!("expected the specification")
+    };
+    assert_eq!(
+        (resolved.as_str(), relative_path.as_str()),
+        (specification_id.as_str(), "tasks.md")
+    );
+    // No specification base and no search by bare filename.
+    assert!(matches!(
+        resolve("tasks.md:1"),
+        Err(WorkbenchError::NotFound(_))
+    ));
+    std::fs::write(f.root.join("outside.md"), "outside\n").unwrap();
+    for citation in ["../outside.md:1", "src/../../outside.md:1", ".git/config:1"] {
+        assert!(
+            matches!(resolve(citation), Err(WorkbenchError::InvalidInput(_))),
+            "{citation}"
+        );
+    }
+    symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"));
+    assert!(resolve("src/linked.md:1").is_err());
 }
 
 #[test]

@@ -1,7 +1,8 @@
 //! Message file citations are inert until clicked. Resolution stays inside the originating repository.
 use crate::{
     Cancellation, DocumentKind, Workbench, WorkbenchError, agent::repository::RepositoryContext,
-    files, renderer_protocol::MAXIMUM_REFERENCE_PATH_BYTES, spec_path::SpecPath,
+    conversations::DiscussionOwner, files, renderer_protocol::MAXIMUM_REFERENCE_PATH_BYTES,
+    spec_path::SpecPath,
 };
 use std::path::{Component, Path, PathBuf};
 
@@ -208,13 +209,18 @@ impl Workbench {
         }
     }
 
-    /// Resolves a clicked reference against its discussion's specification and live repository.
+    /// Resolves a clicked reference against its discussion's owner and live repository.
     /// Refuses ambiguous paths, escapes, symlinks, binary/oversize files and missing lines as
     /// typed errors. Launcher types outside specification text resolve to `RevealOnly` without
     /// reading their content.
+    ///
+    /// In a specification discussion a path is tried against the specification folder first, then
+    /// the repository, and a bare filename may name a document of the specification. In a project
+    /// discussion (SPEC-014 §4.6) a path is repository-relative only, and a file inside a
+    /// registered specification of the same project resolves to that specification.
     pub fn resolve_reference(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         reference: &str,
         cancellation: &Cancellation,
     ) -> Result<ReferenceTarget, WorkbenchError> {
@@ -224,6 +230,83 @@ impl Workbench {
                 "Use a file path followed by a positive line number.".into(),
             )
         })?;
+        match owner {
+            DiscussionOwner::Specification { specification_id } => self
+                .resolve_specification_reference(specification_id, cited_path, line, cancellation),
+            DiscussionOwner::Project { project_id } => {
+                self.resolve_project_reference(project_id, cited_path, line, cancellation)
+            }
+        }
+    }
+
+    /// [`Self::resolve_reference`] in a project discussion: the path resolves against the
+    /// project's repository root only.
+    fn resolve_project_reference(
+        &self,
+        project_id: &str,
+        cited_path: &str,
+        line: u32,
+        cancellation: &Cancellation,
+    ) -> Result<ReferenceTarget, WorkbenchError> {
+        let catalog = self.core.catalog();
+        let context =
+            RepositoryContext::resolve_owner(&self.core, &DiscussionOwner::project(project_id))?;
+        context.verify()?;
+        let root = files::open_root(&context.root, None)?;
+        let path = Path::new(cited_path);
+        let absolute = normalize(&context.root.join(path))?;
+        let relative = absolute.strip_prefix(&context.root).map_err(|_| {
+            WorkbenchError::InvalidInput(
+                "The reference is outside the originating repository.".into(),
+            )
+        })?;
+        if relative
+            .components()
+            .any(|c| c.as_os_str().to_str().is_some_and(files::skipped))
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The reference is in an excluded directory.".into(),
+            ));
+        }
+        match files::spec_path(relative)
+            .and_then(|relative| files::open_relative(&root, &relative, false))
+        {
+            Ok(file) if file.metadata()?.is_file() => {}
+            Ok(_) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "The reference is not a regular file.".into(),
+                ));
+            }
+            Err(WorkbenchError::NotFound(_)) => {
+                return Err(WorkbenchError::NotFound(
+                    "Referenced file not found. Use its repository-relative path.".into(),
+                ));
+            }
+            Err(error) => return Err(error),
+        }
+        let specifications = catalog
+            .projects
+            .iter()
+            .filter(|project| project.id == project_id)
+            .flat_map(|project| &project.specifications);
+        self.resolve_target(
+            specifications,
+            &context,
+            &root,
+            &absolute,
+            line,
+            cancellation,
+        )
+    }
+
+    /// [`Self::resolve_reference`] in a specification or block discussion.
+    fn resolve_specification_reference(
+        &self,
+        specification_id: &str,
+        cited_path: &str,
+        line: u32,
+        cancellation: &Cancellation,
+    ) -> Result<ReferenceTarget, WorkbenchError> {
         let catalog = self.core.catalog();
         let origin = crate::specification(&catalog, specification_id)?;
         let (identity, project) = {
@@ -303,14 +386,30 @@ impl Workbench {
                 ));
             }
         };
-        let relative = files::spec_path_below(&context.root, target).map_err(|_| {
-            WorkbenchError::InvalidInput("Reference escapes the repository.".into())
-        })?;
-        let spec = catalog
+        let specifications = catalog
             .projects
             .iter()
             .flat_map(|p| &p.specifications)
-            .chain(&catalog.standalone_specs)
+            .chain(&catalog.standalone_specs);
+        self.resolve_target(specifications, &context, &root, target, line, cancellation)
+    }
+
+    /// Reads the checked `target` file below `context.root` and classifies it: a text file inside
+    /// one of `specifications` (the innermost) opens in the reader, a launcher outside them is
+    /// only revealed, anything else opens externally at `line`.
+    fn resolve_target<'a>(
+        &self,
+        specifications: impl Iterator<Item = &'a crate::SpecificationRow>,
+        context: &RepositoryContext,
+        root: &std::fs::File,
+        target: &Path,
+        line: u32,
+        cancellation: &Cancellation,
+    ) -> Result<ReferenceTarget, WorkbenchError> {
+        let relative = files::spec_path_below(&context.root, target).map_err(|_| {
+            WorkbenchError::InvalidInput("Reference escapes the repository.".into())
+        })?;
+        let spec = specifications
             .filter(|s| target.starts_with(&s.path))
             .max_by_key(|s| s.path.len())
             .map(|spec| {
@@ -334,7 +433,7 @@ impl Workbench {
             });
         }
         let bytes = files::read_verified_with_cancellation(
-            &root,
+            root,
             &relative,
             files::TEXT_LIMIT,
             cancellation,
