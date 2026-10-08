@@ -28,11 +28,16 @@ export async function run(app) {
   assertHomeTitleBar(await titleBarContents(window));
   await window.screenshot("01-home");
   if (!(await homeSelected(window))) throw new StepFailure("the sidebar's Home row is not selected on Home");
-  // Home has no composer or destination pop-ups, and with nothing waiting no strip.
-  const extras = await window.evaluate(
-    `document.querySelectorAll("main.home textarea, main.home select, .home-waiting").length`,
-  );
-  if (extras !== 0) throw new StepFailure(`Home shows a composer, a pop-up or an empty strip (${String(extras)} elements)`);
+  // Home has the start composer with no project chosen in a fresh window (SPEC-014 D11), and with
+  // nothing waiting no strip; the composer itself is checked by the project-discussions scenario.
+  const start = await window.evaluate(`({
+    composers: document.querySelectorAll("main.home .home-start-composer textarea").length,
+    project: document.querySelector("main.home .home-project-button")?.textContent ?? null,
+    strips: document.querySelectorAll(".home-waiting").length,
+  })`);
+  if (start.composers !== 1 || start.project !== "Choose project" || start.strips !== 0) {
+    throw new StepFailure(`Home shows ${JSON.stringify(start)}; expected one start composer with "Choose project" and no strip`);
+  }
   const cut = await window.truncatedTexts(".home-title, .sidebar-home-row");
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
 

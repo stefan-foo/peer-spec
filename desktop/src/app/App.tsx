@@ -8,15 +8,16 @@ import { DiscussionsView } from "../features/discussions/DiscussionsView";
 import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
-import { HomeProvider } from "../features/home/HomeState";
+import { HomeProvider, useHome } from "../features/home/HomeState";
 import { HomeSidebarRow } from "../features/home/HomeSidebarRow";
-import { HomeView } from "../features/home/HomeView";
+import { HomeView, ProjectPage } from "../features/home/HomeView";
+import { composerProjectAfterSelection } from "../features/home/startComposerModel";
 import { type CatalogSelection } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { type HostState, loadHostState } from "../ipc/appInfo";
-import type { DiscussionInboxRow } from "../generated/bindings";
+import type { DiscussionInboxRow, DiscussionOwner, SubmitReceipt } from "../generated/bindings";
 import { currentPlatform } from "../theme/platform";
 import type { AppearanceModel } from "../theme/useAppearance";
 import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
@@ -59,14 +60,25 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
     setSelection({ kind: "document", specificationId, path });
   }, []);
 
+  // Whose discussions the window shows: the shown specification's, or the shown project page's.
   const discussionsSpecificationId =
     shownEntry?.kind === "specification" ? shownEntry.specification.id : null;
+  const discussionsProjectId = shownEntry?.kind === "project" ? shownEntry.project.id : null;
+  const discussionsOwner = useMemo<DiscussionOwner | null>(
+    () =>
+      discussionsSpecificationId !== null
+        ? { Specification: { specification_id: discussionsSpecificationId } }
+        : discussionsProjectId !== null
+          ? { Project: { project_id: discussionsProjectId } }
+          : null,
+    [discussionsSpecificationId, discussionsProjectId],
+  );
 
   return (
     <WorkbenchDataProvider>
       <OpenDocumentsProvider>
         <AppearanceSync appearance={appearance} />
-        <DiscussionsProvider specificationId={discussionsSpecificationId} openDocument={openDocument}>
+        <DiscussionsProvider owner={discussionsOwner} openDocument={openDocument}>
           <HomeProvider>
             <ReaderControlsProvider document={readerDocument}>
               <ActivityPresenterProvider>
@@ -109,7 +121,8 @@ function Workbench({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
-  const { specificationId, openDiscussionIn } = useDiscussions();
+  const { specificationId, openDiscussionIn, openProjectDiscussion } = useDiscussions();
+  const { chooseComposerProject } = useHome();
   const openDiscussionAtPassageIn = useOpenAtPassage();
   // One reading of what needs the person in the shown specification, for the Discussions tab's count
   // and the Discussions view's first group.
@@ -140,15 +153,44 @@ function Workbench({
   }, []);
   useAppCommand("open_settings", openSettings);
 
-  // A discussion chosen in Home's "Waiting for you" opens where it lives: a specification
-  // discussion selected in its specification's Discussions view, a block discussion at its passage
-  // card in Document.
+  // Choosing a project row in the sidebar also chooses it in Home's start composer (SPEC-014 D11);
+  // Home, a specification or a document keep the composer's last project.
+  useEffect(() => {
+    const chosen = composerProjectAfterSelection(null, selection);
+    if (chosen !== null) chooseComposerProject(chosen);
+  }, [selection, chooseComposerProject]);
+
+  // A project discussion opens on its project page with its thread shown.
+  const showProjectDiscussion = useCallback(
+    (projectId: string, conversationId: string) => {
+      onSelectionChange({ kind: "project", id: projectId });
+      openProjectDiscussion(projectId, conversationId);
+    },
+    [onSelectionChange, openProjectDiscussion],
+  );
+  const showProject = useCallback(
+    (projectId: string) => {
+      onSelectionChange({ kind: "project", id: projectId });
+    },
+    [onSelectionChange],
+  );
+  const started = useCallback(
+    (projectId: string, receipt: SubmitReceipt) => {
+      showProjectDiscussion(projectId, receipt.conversation_id);
+    },
+    [showProjectDiscussion],
+  );
+
+  // A discussion chosen in Home's "Waiting for you", a project page or Agent Status opens where it
+  // lives: a project discussion on its project page, a specification discussion selected in its
+  // specification's Discussions view, a block discussion at its passage card in Document.
   const openWaiting = useCallback(
     ({ discussion }: DiscussionInboxRow) => {
-      // The inbox lists project discussions, but they have no place in the interface yet
-      // (SPEC-014 gate G2), so choosing one opens nothing.
       const specificationId = discussion.specification_id;
-      if (specificationId === null) return;
+      if (specificationId === null) {
+        if (discussion.project_id !== null) showProjectDiscussion(discussion.project_id, discussion.id);
+        return;
+      }
       onSelectionChange({ kind: "specification", id: specificationId });
       if (discussion.scope === "Inline") {
         openDiscussionAtPassageIn(specificationId, discussion.id);
@@ -156,7 +198,7 @@ function Workbench({
         openDiscussionIn(specificationId, discussion.id);
       }
     },
-    [onSelectionChange, openDiscussionIn, openDiscussionAtPassageIn],
+    [onSelectionChange, openDiscussionIn, openDiscussionAtPassageIn, showProjectDiscussion],
   );
 
   return (
@@ -222,6 +264,8 @@ function Workbench({
                   needsYou={needsYou}
                   onOpenDocument={onOpenDocument}
                   onOpenWaiting={openWaiting}
+                  onShowProject={showProject}
+                  onStarted={started}
                 />
               </div>
             ),
@@ -249,7 +293,8 @@ function Workbench({
 }
 
 /**
- * The content column under the toolbar: Home while nothing is selected, else one of the selected
+ * The content column under the toolbar: Home while nothing is selected, a project's page while a
+ * project is selected without a specification, else one of the selected
  * specification's two views over the whole column, Document (the reader) or Discussions. Both stay
  * mounted once shown and the hidden one is only made invisible and inert, so the reader keeps its
  * reading position and the Discussions view its selection, list scroll and transcripts while the
@@ -262,6 +307,8 @@ function ContentArea({
   needsYou,
   onOpenDocument,
   onOpenWaiting,
+  onShowProject,
+  onStarted,
 }: {
   host: HostState;
   selected: SelectedEntry | null;
@@ -271,6 +318,8 @@ function ContentArea({
   needsYou: DiscussionList;
   onOpenDocument: (specificationId: string, path: string) => void;
   onOpenWaiting: (item: DiscussionInboxRow) => void;
+  onShowProject: (projectId: string) => void;
+  onStarted: (projectId: string, receipt: SubmitReceipt) => void;
 }) {
   const { specificationId, view } = useDiscussions();
   const showsDiscussions = specificationId !== null && view === "discussions" && !showsHome;
@@ -281,7 +330,19 @@ function ContentArea({
   if (opened !== openedFor) setOpenedFor(opened);
 
   if (host.kind === "ready" && showsHome) {
-    return <HomeView onOpen={onOpenWaiting} />;
+    return <HomeView onOpen={onOpenWaiting} onStarted={onStarted} />;
+  }
+  // A project selected without a specification shows its page: Home scoped to the project.
+  if (host.kind === "ready" && selected?.kind === "project") {
+    return (
+      <ProjectPage
+        key={selected.project.id}
+        project={selected.project}
+        onOpen={onOpenWaiting}
+        onShowProject={onShowProject}
+        onStarted={onStarted}
+      />
+    );
   }
   return (
     <div className="content-views">

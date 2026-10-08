@@ -33,6 +33,7 @@ const state: ComposerState = {
   waiting_job_id: null,
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
+  agent_mode_available: true,
 };
 
 const comment = {
@@ -108,7 +109,7 @@ async function readySession(host: ReturnType<typeof fakeApi>) {
       newId: () => `id-${String((counter += 1))}`,
       later: () => () => undefined,
     },
-    "s1",
+    { Specification: { specification_id: "s1" } },
   );
   await session.load();
   // The state read that `load` started settles on later ticks.

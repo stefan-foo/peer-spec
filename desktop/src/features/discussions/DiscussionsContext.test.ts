@@ -53,14 +53,17 @@ const stubs = vi.hoisted(() => {
 });
 
 vi.mock("./useSpecificationAnchors", () => ({ useSpecificationAnchors: () => stubs.anchors }));
-vi.mock("../composer/useSpecificationDrafts", () => ({ useSpecificationDrafts: () => stubs.drafts }));
+vi.mock("../composer/useDiscussionDrafts", () => ({ useDiscussionDrafts: () => stubs.drafts }));
 vi.mock("../composer/ComposerSessions", () => ({
   ComposerSessionsProvider: stubs.passThrough,
   useComposerRegistry: () => stubs.registry,
 }));
 vi.mock("../agent/QuestionSessions", () => ({ QuestionSessionsProvider: stubs.passThrough }));
 vi.mock("../composer/AgentModels", () => ({ AgentModelsProvider: stubs.passThrough }));
-vi.mock("../../ipc/composer", () => ({ startNewDiscussion: vi.fn() }));
+vi.mock("../../ipc/composer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../ipc/composer")>()),
+  startNewDiscussion: vi.fn(),
+}));
 
 describe("the views of the shown specification", () => {
   let state: DiscussionsState | null = null;
@@ -80,7 +83,17 @@ describe("the views of the shown specification", () => {
 
   const openDocument = vi.fn();
   const provider = (specificationId: string | null) =>
-    h(DiscussionsProvider, { specificationId, openDocument, children: h(Probe) });
+    h(DiscussionsProvider, {
+      owner: specificationId === null ? null : { Specification: { specification_id: specificationId } },
+      openDocument,
+      children: h(Probe),
+    });
+  const projectPage = (projectId: string) =>
+    h(DiscussionsProvider, {
+      owner: { Project: { project_id: projectId } },
+      openDocument,
+      children: h(Probe),
+    });
 
   afterEach(() => {
     state = null;
@@ -139,6 +152,28 @@ describe("the views of the shown specification", () => {
     view.rerender(provider("s2"));
     expect(current().view).toBe("discussions");
     expect(current().selectedId).toBe("g1");
+    view.unmount();
+  });
+
+  it("opens a project discussion on its project page, apart from the specifications' selections", () => {
+    const view = mount(provider("s1"));
+    run((discussions) => {
+      discussions.openDiscussion("b1");
+    });
+    run((discussions) => {
+      discussions.openProjectDiscussion("p1", "d1");
+    });
+    view.rerender(projectPage("p1"));
+    expect(current().specificationId).toBeNull();
+    expect(current().selectedId).toBe("d1");
+    // A project has no document: its page never switches a specification's view.
+    expect(current().view).toBe("document");
+    run((discussions) => {
+      discussions.select(null);
+    });
+    expect(current().selectedId).toBeNull();
+    view.rerender(projectPage("p2"));
+    expect(current().selectedId).toBeNull();
     view.unmount();
   });
 });
