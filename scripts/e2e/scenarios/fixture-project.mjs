@@ -22,6 +22,8 @@ export async function addFixtureProject(app) {
   await window.clickByName("Trust", { role: "radio" });
   await window.clickByName("Add", { role: "button" });
   await window.waitForName(FIXTURE_PROJECT_NAME, { role: "treeitem", timeout: 30_000 });
+  // The footer reads `Git…` until the first repository read lands (about 1–2 s), then the branch.
+  await window.waitForName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button", timeout: 20_000 });
 }
 
 /** The reader's content surface: the sandboxed frame of the shared renderer. */
