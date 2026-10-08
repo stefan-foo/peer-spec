@@ -149,11 +149,24 @@ export function MenuButton({
   );
 }
 
+/**
+ * A filter field at the top of a long menu. The owner narrows `actions` by `query`; typing anywhere
+ * in the menu goes into the field.
+ */
+export interface MenuFilter {
+  /** Accessible name and placeholder of the field, for example "Filter documents". */
+  label: string;
+  query: string;
+  onQueryChange: (query: string) => void;
+}
+
 /** Props of {@link MenuPopup}. */
 export interface MenuPopupProps {
   /** Accessible name of the menu. */
   label: string;
   actions: readonly MenuAction[];
+  /** A filter field above the entries; the menu then opens on its checked entry so it is in view. */
+  filter?: MenuFilter;
   /** The control the menu opens under; a press on it is not outside the menu. */
   anchor: RefObject<HTMLElement | null>;
   /** Which edge of the anchor the menu lines up with. */
@@ -166,10 +179,18 @@ export interface MenuPopupProps {
 
 /**
  * An open menu under an anchor that is not an icon button, for controls that draw their own
- * trigger (the file strip's tabs). It owns the keyboard and the outside-press dismissal exactly as
+ * trigger (the document switcher). It owns the keyboard and the outside-press dismissal exactly as
  * {@link MenuButton}'s menu does; mount it only while the menu is open.
  */
-export function MenuPopup({ label, actions, anchor, align = "end", onDismiss, onCloseAll }: MenuPopupProps) {
+export function MenuPopup({
+  label,
+  actions,
+  filter,
+  anchor,
+  align = "end",
+  onDismiss,
+  onCloseAll,
+}: MenuPopupProps) {
   // Holds every panel, so a press inside a submenu is not outside the menu.
   const popupRef = useRef<HTMLSpanElement>(null);
   useDismissOnOutsidePress(true, popupRef, anchor, onDismiss);
@@ -178,6 +199,7 @@ export function MenuPopup({ label, actions, anchor, align = "end", onDismiss, on
       <MenuPanel
         label={label}
         actions={actions}
+        filter={filter}
         anchor={anchor}
         below={align}
         focusFirst
@@ -190,6 +212,8 @@ export function MenuPopup({ label, actions, anchor, align = "end", onDismiss, on
 interface MenuPanelProps {
   label: string;
   actions: readonly MenuAction[];
+  /** The filter field of the menu itself; a submenu has none. */
+  filter?: MenuFilter | undefined;
   /** The element the panel opens next to: the menu button, or the entry of the parent panel. */
   anchor: RefObject<HTMLElement | null>;
   /** Opens the panel under its anchor, lined up with this edge; absent for a submenu, which opens beside it. */
@@ -209,6 +233,7 @@ interface MenuPanelProps {
 function MenuPanel({
   label,
   actions,
+  filter,
   anchor,
   below,
   focusFirst,
@@ -220,6 +245,7 @@ function MenuPanel({
   const submenuId = useId();
   const menuRef = useRef<HTMLUListElement>(null);
   const entryRefs = useRef(new Map<string, HTMLButtonElement>());
+  const filterRef = useRef<HTMLInputElement>(null);
   // The entry the open submenu is anchored to.
   const submenuAnchor = useRef<HTMLButtonElement | null>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
@@ -242,9 +268,17 @@ function MenuPanel({
   useEffect(() => cancelHover, [cancelHover]);
 
   useEffect(() => {
-    if (focusFirst) {
-      menuRef.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus();
+    if (!focusFirst) {
+      return;
     }
+    const menu = menuRef.current;
+    // A long, filterable menu opens on its current choice, which also scrolls it into view.
+    const first =
+      (filter === undefined ? null : menu?.querySelector<HTMLButtonElement>('button[aria-checked="true"]')) ??
+      menu?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+    first?.focus();
+    // Only when the menu opens, not when the filtered entries change under the typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusFirst]);
 
   // A submenu closed by the pointer takes the focus with it; keep the focus in the menu.
@@ -296,18 +330,34 @@ function MenuPanel({
     const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
     const index = items.indexOf(document.activeElement as HTMLButtonElement);
     const focusAt = (next: number) => items[(next + items.length) % items.length]?.focus();
+    const inFilter = filter !== undefined && event.target === filterRef.current;
     switch (event.key) {
       case "ArrowDown":
         focusAt(index + 1);
         break;
       case "ArrowUp":
-        focusAt(index - 1);
+        if (inFilter) {
+          focusAt(items.length - 1);
+        } else if (filter !== undefined && index === 0) {
+          filterRef.current?.focus();
+        } else {
+          focusAt(index - 1);
+        }
         break;
       case "Home":
-        focusAt(0);
-        break;
       case "End":
-        focusAt(items.length - 1);
+        if (inFilter) {
+          // The caret keys of the field.
+          return;
+        }
+        focusAt(event.key === "Home" ? 0 : items.length - 1);
+        break;
+      case "Enter":
+        if (!inFilter) {
+          return;
+        }
+        // Choose the first remaining entry, as typing a name and pressing Return does in a list.
+        items[0]?.click();
         break;
       case "ArrowRight": {
         const entry = actions.find((action) => entryRefs.current.get(entryId(action)) === items[index]);
@@ -334,6 +384,20 @@ function MenuPanel({
         onCloseAll();
         break;
       default:
+        // Typing anywhere in a filterable menu goes into its field.
+        if (
+          filter !== undefined &&
+          !inFilter &&
+          event.key.length === 1 &&
+          event.key !== " " &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.altKey
+        ) {
+          filter.onQueryChange(filter.query + event.key);
+          filterRef.current?.focus();
+          break;
+        }
         return;
     }
     event.preventDefault();
@@ -353,6 +417,23 @@ function MenuPanel({
         onKeyDown={onKeyDown}
         onPointerEnter={onPointerEnterPanel}
       >
+        {filter !== undefined && (
+          <li role="none" className="ps-menu-filter">
+            <input
+              ref={filterRef}
+              type="text"
+              className="ps-menu-filter-field"
+              aria-label={filter.label}
+              placeholder={filter.label}
+              value={filter.query}
+              autoComplete="off"
+              spellCheck={false}
+              onChange={(event) => {
+                filter.onQueryChange(event.target.value);
+              }}
+            />
+          </li>
+        )}
         {actions.map((action) => {
           const submenu = isSubmenu(action);
           return (
