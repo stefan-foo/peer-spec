@@ -84,7 +84,7 @@ const readerModes = [
  * is not drawn. The strip's trailing Discussions tab (improvement 67) switches the specification
  * between Document and Discussions, like Ctrl+Shift+D, and counts the discussions that need the
  * person; Read or Source and the View menu belong to Document and are not drawn in Discussions.
- * One trailing agent status (improvement 69) opens the durable inbox, with editing mode and
+ * One trailing agent status (improvement 70) opens the durable inbox, with editing mode and
  * history in its specification footer.
  */
 export function WindowToolbar({

@@ -827,7 +827,7 @@ Each is a deliberate departure, with its reason:
     `npx vitest run src/features/review src/features/reader src/features/discussions`.
     Real-window appearance, resizing and focus remain unverified.
 
-69. **One agent status, from durable inbox state** (2026-10-08, SPEC-014 T3 / REQ-078,
+70. **One agent status, from durable inbox state** (2026-10-08, SPEC-014 T3 / REQ-078,
     experience direction C). One trailing title-bar item replaces both the bell and Activity:
     a quiet glyph while idle, Working with the core's Working count, or an accent "N need you"
     pill from the inbox's `waiting_for_you_count` (NeedsInput + ReadyForReview), Home's count.
@@ -839,7 +839,7 @@ Each is a deliberate departure, with its reason:
     including block discussions at their passage. For the shown specification only, the footer
     offers Agent mode, Pause / Resume and Edit history…; the existing queue, history, options
     and job details are retained in a dialog, and Settings retains mode and pause controls.
-    Native app: the separate bell and Activity remain until adoption (`mac-session.md` §30).
+    Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
     Seen on screen only empty (toolbar e2e).
 
 ## Implementation map
