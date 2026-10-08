@@ -134,10 +134,24 @@ export async function launchApp(scenario, outputDirectory) {
   child.stdout.pipe(log);
   child.stderr.pipe(log);
 
-  const target = await waitForMainWindowTarget(child, port, logPath);
-  const connection = await CdpConnection.connect(port);
-  const window = await AppWindow.attach(connection, target.id, outputDirectory);
-  return new LaunchedApp({ process: child, connection, window, runDirectory, projectDirectory, logPath });
+  let connection = null;
+  try {
+    const target = await waitForMainWindowTarget(child, port, logPath);
+    connection = await CdpConnection.connect(port);
+    const window = await AppWindow.attach(connection, target.id, outputDirectory);
+    // A hidden page paints no frames, so input and screenshots would wait for one. The debug host
+    // keeps the window visible to Chromium for the harness (`web_engine.rs`); say so if it is not.
+    await window.waitUntil(
+      "the window's page to be visible (a hidden page paints no frames; is the executable older than the host's always-visible switches?)",
+      () => window.evaluate(`document.visibilityState === "visible"`),
+    );
+    return new LaunchedApp({ process: child, connection, window, runDirectory, projectDirectory, logPath });
+  } catch (error) {
+    // No scenario can quit an app it never reached; end the process tree this launch started.
+    connection?.close();
+    if (child.exitCode === null) spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"]);
+    throw error;
+  }
 }
 
 /** Waits for the main window's page target: the packaged interface without a window route query. */
