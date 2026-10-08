@@ -29,7 +29,7 @@ The macOS rows require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolchain.to
 | macOS | Focused Rust tests (args forwarded to `cargo test`; serial by default) | `./scripts/test-core.sh -p peer-spec-core <test-filter>` |
 | macOS | Native suite for one area (needs a prior `build-app.sh`) | `./scripts/test-native-<area>.sh [--<mode>-only]` |
 | macOS | APFS remount identity check (deliberate only) | `python3 scripts/test-identity-remount.py` |
-| Windows | Build and run the Tauri desktop app (prepares CEF and the reviewed SQLite under `%LOCALAPPDATA%`, reuses them when they verify; disposable state in `%LOCALAPPDATA%\peerspec-demo-data`, because data directories under OneDrive are refused; `-DataDirectory`, `-SkipFrontend`, `-BuildOnly`) | `pwsh scripts/run-desktop.ps1` |
+| Windows | Build and run the Tauri desktop app (prepares CEF and the reviewed SQLite under `%LOCALAPPDATA%`, reuses them when they verify; disposable state in `%LOCALAPPDATA%\peerspec-demo-data`, outside the repository; `-DataDirectory`, `-SkipFrontend`, `-BuildOnly`) | `pwsh scripts/run-desktop.ps1` |
 | Windows | End-to-end scenarios that drive the real debug app window over the DevTools protocol (after `run-desktop.ps1 -BuildOnly`); screenshots in `.build/e2e/<scenario>/`, see `scripts/e2e/README.md` | `node scripts/e2e/run.mjs [scenario...]` |
 | Windows | Focused core tests (loads MSVC and the reviewed SQLite; shared target dir; never the full suite while other builds run) | `pwsh scripts/test-core.ps1 [-p <crate>] [<test-filter>]` |
 
