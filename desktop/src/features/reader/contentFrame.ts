@@ -48,8 +48,15 @@ function field(envelope: unknown, name: string): unknown {
  */
 const liveFrames = new Set<() => Window | null>();
 
+/**
+ * The windows of every channel's frame, kept after the frame is closed or replaced: it can still have
+ * envelopes in flight, which belong to no live channel but are not foreign.
+ */
+const openedFrames = new WeakSet<MessageEventSource>();
+
 function isContentFrame(source: MessageEventSource | null): boolean {
   if (source === null) return false;
+  if (openedFrames.has(source)) return true;
   for (const frame of liveFrames) {
     if (frame() === source) return true;
   }
@@ -72,6 +79,8 @@ export class ContentFrameChannel {
     this.check = check;
     this.events = events;
     liveFrames.add(frame);
+    const opened = frame();
+    if (opened !== null) openedFrames.add(opened);
   }
 
   /** Starts a new renderer generation and returns it, for a `render` call. */
@@ -96,17 +105,14 @@ export class ContentFrameChannel {
 
   /** Handles one `message` event of the window. Messages of other windows that are not envelopes are ignored. */
   async receive(event: MessageEvent): Promise<void> {
-    const fromFrame = event.source !== null && event.source === this.frame();
+    // A window that no longer exists (a frame removed after it posted) has no source to judge, and
+    // nothing of it is processed; the reader re-renders cards and message frames routinely.
+    if (event.source === null) return;
+    const fromFrame = event.source === this.frame();
     if (!fromFrame) {
       // Tauri's isolation frame also posts to this window; only an envelope is ours to judge, and
       // another content frame's envelope belongs to that frame's channel.
-      // A message whose sender is gone (`source` is null: a frame closed while its message was on
-      // its way, such as a card's) has nothing left to judge and is no event worth a banner.
-      if (
-        event.source !== null &&
-        field(event.data, versionKey) !== undefined &&
-        !isContentFrame(event.source)
-      ) {
+      if (field(event.data, versionKey) !== undefined && !isContentFrame(event.source)) {
         this.events.diagnostic({
           kind: "rejected",
           message: "A message that did not come from the document view was rejected.",
@@ -114,6 +120,8 @@ export class ContentFrameChannel {
       }
       return;
     }
+    // The frame element can be replaced under one channel; remember each window it showed.
+    openedFrames.add(event.source);
     const generation = this.generation;
     let verdict: FrameMessage;
     try {

@@ -17,6 +17,19 @@ use tauri::State;
 use super::{submit, workbench};
 use crate::state::LaunchedWorkbench;
 
+/// All current outstanding versions and remaining affected files, as derived by the core.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn outstanding_proposals(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<peer_spec_core::review::OutstandingProposals, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.outstanding_proposals(&specification_id)
+    })
+    .await
+}
+
 /// One suggestion of a discussion's history with the two values the core derives from its stored
 /// row, so the interface shows and groups it without a presentation read: the message it follows
 /// and whether it can still be decided. The same values the FFI's `ProposalSummary` carries;

@@ -1,6 +1,6 @@
 import { type ReactNode, createContext, useCallback, useContext, useMemo, useState } from "react";
 
-/** Who may open the Activity popover and which request it shows. */
+/** Who may open the edit-history dialog and which request it shows. */
 export interface ActivityPresenter {
   open: boolean;
   /** The request the popover shows in detail; `null` selects none. */
@@ -16,7 +16,7 @@ export interface ActivityPresenter {
 const ActivityPresenterContext = createContext<ActivityPresenter | null>(null);
 
 /**
- * Owns the state of the main window's Activity popover, so the toolbar button that anchors it and
+ * Owns the state of the main window's edit-history dialog, so Agent Status and
  * the composers whose receipts say "Show activity" agree on it. The detached discussion windows
  * have no popover and no provider: `useActivityPresenter` returns `null` there, and their
  * receipts offer no Show activity.

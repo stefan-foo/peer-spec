@@ -43,7 +43,7 @@ function spokenLabel(entry: RailEntry): string {
 }
 
 /**
- * The discussion rail of the Document view (desktop/DESIGN.md improvement 69; the native
+ * The discussion rail of the Document view (desktop/DESIGN.md improvement 71; the native
  * `ReaderDiscussionRail.swift`): the shown document's block discussions in the margin beside the
  * text, each at the height of its block and stacked below the one before when they would overlap.
  * It lies in the content surface's scroll content like the inline card, so it scrolls with the

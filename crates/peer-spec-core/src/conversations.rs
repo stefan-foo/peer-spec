@@ -22,9 +22,9 @@ pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
 pub(crate) use summaries::publish_groups;
 pub use summaries::{
-    DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention, DiscussionCursor,
-    DiscussionFilter, DiscussionGroup, DiscussionPage, DiscussionPreview, DiscussionSort,
-    DiscussionSummary,
+    BellPage, DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention,
+    DiscussionCursor, DiscussionFilter, DiscussionGroup, DiscussionPage, DiscussionPreview,
+    DiscussionSort, DiscussionSummary,
 };
 
 pub(crate) const SCHEMA: &str = "
@@ -167,6 +167,15 @@ pub struct ResolutionTarget {
     pub conversation_id: String,
     pub message_version: i64,
     pub resolution_version: i64,
+}
+
+/// Observed message version to acknowledge in an atomic cross-discussion read operation.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReadTarget {
+    pub conversation_id: String,
+    pub message_version: i64,
 }
 
 /// One attributed message version. Corrections retain earlier versions unchanged.
@@ -712,6 +721,47 @@ impl Workbench {
 
     pub fn read_conversation(&self, conversation_id: &str) -> Result<Conversation, WorkbenchError> {
         required_conversation(&self.writer()?.store.connection, conversation_id)
+    }
+
+    /// Acknowledges only the observed versions in one writer transaction. Newer messages stay
+    /// unread. Unknown/deleted targets, duplicates and invalid versions refuse the whole call;
+    /// acknowledgements never move backwards. Publishes notices only for changed discussions.
+    pub fn mark_discussions_read(&self, targets: Vec<ReadTarget>) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let mut identities = std::collections::HashSet::new();
+        let mut changed = Vec::new();
+        for target in targets {
+            if !identities.insert(target.conversation_id.clone()) {
+                return Err(conflict("A discussion was included more than once."));
+            }
+            let (message_version, read_message_version): (i64, i64) = transaction
+                .query_row(
+                    "SELECT message_version,read_message_version FROM conversations c WHERE id=?1
+                 AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+                    [&target.conversation_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| WorkbenchError::NotFound("The discussion does not exist.".into()))?;
+            if target.message_version < 0 || target.message_version > message_version {
+                return Err(conflict(
+                    "The read acknowledgement does not identify an observed message version.",
+                ));
+            }
+            if target.message_version > read_message_version {
+                transaction.execute(
+                    "UPDATE conversations SET read_message_version=?2 WHERE id=?1",
+                    params![target.conversation_id, target.message_version],
+                )?;
+                changed.push(target.conversation_id);
+            }
+        }
+        transaction.commit()?;
+        for id in changed {
+            publish_changed(&state, &id)?;
+        }
+        Ok(())
     }
 
     /// Pages current message versions by original submission order, never wall-clock time.

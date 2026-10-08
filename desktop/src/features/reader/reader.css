@@ -53,6 +53,76 @@
   padding: var(--space-2) var(--space-3);
 }
 
+.content-surface-reading-area {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.content-surface-reading-area > .content-surface-scroller {
+  min-width: 0;
+}
+
+/* The track takes wheel input only to forward it to the scroller (ReaderOverview). */
+.reader-overview {
+  position: relative;
+  flex: 0 0 14px;
+  background: var(--color-content);
+}
+
+.reader-overview-mark {
+  position: absolute;
+  left: 1px;
+  width: 5px;
+  min-height: 5px;
+  max-height: calc(100% - 5px);
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: var(--color-accent);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.reader-overview-mark:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.reader-overview-discussion[data-needs-you]::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: -1px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-content);
+}
+
+.reader-overview-suggestion {
+  left: 6px;
+  width: 8px;
+  height: 8px;
+  min-height: 8px;
+  border-radius: 0;
+  background: var(--color-warning);
+  clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+@media (forced-colors: active) {
+  .reader-overview-mark,
+  .reader-overview-discussion[data-needs-you]::after {
+    background: CanvasText;
+  }
+
+  .reader-overview-suggestion {
+    background: Highlight;
+  }
+}
+
 /*
  * The surface owns vertical scrolling (hostScrolling.ts): the frame is as tall as its document and
  * scrolls here with the card and the diagram controls, so the compositor moves them together. The

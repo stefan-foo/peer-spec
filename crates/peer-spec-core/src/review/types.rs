@@ -97,6 +97,16 @@ pub struct ProposalSummary {
     pub after_message_id: Option<String>,
 }
 
+/// Current proposal versions and remaining affected files of one specification, from one database
+/// snapshot. Includes resolved discussions and blocked decisions; excludes superseded versions.
+/// File paths come from retained replacements, so discovery never reads canonical source.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OutstandingProposals {
+    pub proposals: Vec<ProposalSummary>,
+    pub affected_paths: Vec<String>,
+}
+
 /// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
