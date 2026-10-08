@@ -16,11 +16,12 @@
 //! anything; continuing needs Forget and a new pairing.
 //!
 //! Both stores are local, non-secret trust records bounded to [`MAX_KNOWN_ENTRIES`] entries and
-//! live in memory in this build. Persistence is schema 17 or later (SPEC-009 P0 status): a
+//! have bounded in-memory projections and a schema-17 transaction adapter in `persistence`: a
 //! `known_people` table keyed by `key_pin` (lowercase hex) with `label`, `first_admitted_ms`,
 //! `last_admitted_ms` and `last_role`, and a `known_hosts` table keyed by `key_pin` with `label`
 //! and `last_session_id`, both written in the same transaction as the admission or Forget that
-//! changes them, and `known_people` behind the authority restore fence (protocol §2.7).
+//! changes them. A loaded `known_people` snapshot must pass the authority restore fence before
+//! it admits anyone (protocol §2.7); the P0 in-memory session is not a resumable authority.
 //!
 //! Dependency direction: uses `identity` pins, `pairing` modes and `tls` expectations.
 use super::identity::KeyPin;
@@ -36,6 +37,32 @@ pub const MAX_KNOWN_ENTRIES: usize = 1000;
 
 /// Longest label, in UTF-8 bytes.
 pub const MAX_LABEL_BYTES: usize = 128;
+
+/// Host trust persistence in the caller's Admit/Forget/revocation transaction. Loading a
+/// snapshot supplies no authority-continuity proof; admission also needs the external fence.
+pub trait KnownPeopleStore {
+    fn people(&self) -> Result<KnownPeople, TrustStoreError>;
+    fn remember_person(
+        &self,
+        pin: KeyPin,
+        label: &str,
+        role: MemberRole,
+        now_ms: u64,
+    ) -> Result<(), TrustStoreError>;
+    fn forget_person(&self, pin: &KeyPin) -> Result<bool, TrustStoreError>;
+}
+
+/// Guest trust persistence in the caller's admission/Forget transaction.
+pub trait KnownHostsStore {
+    fn hosts(&self) -> Result<KnownHosts, TrustStoreError>;
+    fn remember_host(
+        &self,
+        pin: KeyPin,
+        label: &str,
+        session: WireUuid,
+    ) -> Result<(), TrustStoreError>;
+    fn forget_host(&self, pin: &KeyPin) -> Result<bool, TrustStoreError>;
+}
 
 /// A guest's role in a session (REQ-019). The host is not a member role.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the wire names.
@@ -86,6 +113,12 @@ pub enum TrustStoreError {
     Full,
     /// The label is empty or longer than [`MAX_LABEL_BYTES`].
     Label,
+    /// SQLite could not read or write the trust transaction. No change is acknowledged.
+    Storage,
+    /// A stored pin, session, role or time is invalid; no default authority is supplied.
+    InvalidStoredState,
+    /// Admission time cannot be represented or predates the last admission.
+    InvalidAdmissionTime,
 }
 
 impl fmt::Display for TrustStoreError {
@@ -93,13 +126,22 @@ impl fmt::Display for TrustStoreError {
         formatter.write_str(match self {
             Self::Full => "too many remembered devices; forget one first",
             Self::Label => "the name is empty or too long",
+            Self::Storage => "the trust transaction could not be read or written",
+            Self::InvalidStoredState => "the remembered devices are invalid",
+            Self::InvalidAdmissionTime => "the admission time is invalid",
         })
     }
 }
 
 impl std::error::Error for TrustStoreError {}
 
-fn check_label(label: &str) -> Result<(), TrustStoreError> {
+impl From<rusqlite::Error> for TrustStoreError {
+    fn from(_: rusqlite::Error) -> Self {
+        Self::Storage
+    }
+}
+
+pub(super) fn check_label(label: &str) -> Result<(), TrustStoreError> {
     if label.trim().is_empty() || label.len() > MAX_LABEL_BYTES {
         Err(TrustStoreError::Label)
     } else {

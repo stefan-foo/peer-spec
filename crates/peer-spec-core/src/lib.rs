@@ -93,6 +93,7 @@ impl Drop for Workbench {
         if !self.scheduling.is_owner() {
             return;
         }
+        self.core.collaboration.close();
         self.agents.begin_closing(&self.core);
         self.scheduling.shut_down();
         self.agents.stop_and_join_workers();
