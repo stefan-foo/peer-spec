@@ -149,11 +149,18 @@ export type AgentQuestionRequest = {
 	is_async_message?: boolean,
 };
 
-/**  Native snapshot retains its originating identities through navigation and provider loss. */
+/**
+ *  Native snapshot retains its originating identities through navigation and provider loss.
+ * 
+ *  Exactly one of `specification_id` and `project_id` names the run's owner, the owner of its
+ *  discussion when it was admitted ([`Self::owner`]; SPEC-014 DD-01). Snapshots written before
+ *  project discussions have only a specification and read unchanged.
+ */
 export type AgentRun = {
 	run_id: string,
 	conversation_id: string,
-	specification_id: string,
+	specification_id: string | null,
+	project_id?: string | null,
 	captured_message_version: number,
 	context_id: string,
 	status: AgentRunStatus,
@@ -1957,7 +1964,9 @@ export type ShutdownReport = {
 export type ShutdownRun = {
 	run_id: string,
 	conversation_id: string,
-	specification_id: string,
+	/**  The run's owner columns: exactly one is set (a project discussion's run has a project). */
+	specification_id: string | null,
+	project_id: string | null,
 	status: AgentRunStatus,
 	/**  The turn belongs to a specification's Single worker context. */
 	editing_worker: boolean,

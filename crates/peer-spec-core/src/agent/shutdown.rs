@@ -14,7 +14,9 @@ use std::collections::BTreeMap;
 pub struct ShutdownRun {
     pub run_id: String,
     pub conversation_id: String,
-    pub specification_id: String,
+    /// The run's owner columns: exactly one is set (a project discussion's run has a project).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub status: AgentRunStatus,
     /// The turn belongs to a specification's Single worker context.
     pub editing_worker: bool,
@@ -124,25 +126,34 @@ impl Workbench {
         let connection = &state.store.connection;
         let running_turns = connection
             .prepare(
-                "SELECT r.run_id,r.conversation_id,r.specification_id,json_extract(a.snapshot,'$.status'),r.editing_worker,r.cancel_requested
+                "SELECT r.run_id,r.conversation_id,r.specification_id,r.project_id,json_extract(a.snapshot,'$.status'),r.editing_worker,r.cancel_requested
                  FROM agent_reservations r JOIN agent_runs a ON a.id=r.run_id ORDER BY a.ordinal",
             )?
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, bool>(4)?,
+                    (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                    (
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ),
+                    row.get::<_, String>(4)?,
                     row.get::<_, bool>(5)?,
+                    row.get::<_, bool>(6)?,
                 ))
             })?
             .map(|row| {
-                let (run_id, conversation_id, specification_id, status, editing_worker, stop) = row?;
+                let (
+                    (run_id, conversation_id),
+                    (specification_id, project_id),
+                    status,
+                    editing_worker,
+                    stop,
+                ) = row?;
                 Ok(ShutdownRun {
                     run_id,
                     conversation_id,
                     specification_id,
+                    project_id,
                     status: serde_json::from_value(serde_json::Value::String(status))?,
                     editing_worker,
                     stop_requested: stop,

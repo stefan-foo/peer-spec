@@ -317,19 +317,20 @@ pub async fn discover_agent(
     .await
 }
 
-/// The skills selectable in a specification's discussions, discovered without a model turn.
-/// Cancellable under `operation_id`.
+/// The skills selectable in the discussions of `owner` (a specification's folder, or a project
+/// discussion's repository root), discovered without a model turn. Cancellable under
+/// `operation_id`.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn discover_skills(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
-    specification_id: String,
+    owner: DiscussionOwner,
 ) -> Result<SkillCatalog, WorkbenchFailure> {
     run_operation(
         workbench(&launched)?,
         Lane::External,
         operation_id,
-        move |workbench, cancellation| workbench.discover_skills(&specification_id, &cancellation),
+        move |workbench, cancellation| workbench.discover_skills(&owner, &cancellation),
     )
     .await
 }
@@ -340,7 +341,7 @@ pub async fn discover_skills(
 pub async fn validate_skill_mentions(
     launched: State<'_, LaunchedWorkbench>,
     operation_id: String,
-    specification_id: String,
+    owner: DiscussionOwner,
     body: String,
 ) -> Result<(), WorkbenchFailure> {
     run_operation(
@@ -348,7 +349,7 @@ pub async fn validate_skill_mentions(
         Lane::External,
         operation_id,
         move |workbench, cancellation| {
-            workbench.validate_skill_mentions(&specification_id, &body, &cancellation)
+            workbench.validate_skill_mentions(&owner, &body, &cancellation)
         },
     )
     .await

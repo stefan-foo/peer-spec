@@ -221,19 +221,16 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(&request.submission_id);
-        // A project discussion takes posts; its Ask and Agent turns and steering are refused
-        // until runs from the repository root exist (SPEC-014 T4b), before anything is posted.
-        let specification_id = {
+        // A project discussion's turns run from its repository root (SPEC-014 §4); its Agent
+        // mode creates specifications and is refused until creation proposals exist (T6),
+        // before anything is posted.
+        let owner = {
             let reads = self.core.reads()?;
-            let owner = crate::conversations::required_draft(&reads, &request.draft_id)?.owner()?;
-            match (owner, &request.mode) {
-                (DiscussionOwner::Specification { specification_id }, _) => Some(specification_id),
-                (DiscussionOwner::Project { .. }, SubmitMode::Post) => None,
-                (DiscussionOwner::Project { .. }, _) => {
-                    return Err(super::project_turns_unavailable());
-                }
-            }
+            crate::conversations::required_draft(&reads, &request.draft_id)?.owner()?
         };
+        if matches!(owner, DiscussionOwner::Project { .. }) && request.mode == SubmitMode::Agent {
+            return Err(capture::project_agent_mode_unavailable());
+        }
         let mut needs_turn = match request.mode {
             SubmitMode::Post => false,
             SubmitMode::Ask | SubmitMode::Agent => true,
@@ -247,15 +244,7 @@ impl Workbench {
             let turn = needs_turn.then(|| {
                 TurnPreparation::prepare(
                     &self.core,
-                    specification_id
-                        .as_deref()
-                        .ok_or_else(super::project_turns_unavailable)
-                        .and_then(|specification_id| {
-                            capture::AdmissionContext::prepare_for_specification(
-                                &self.core,
-                                specification_id,
-                            )
-                        }),
+                    capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
                     request.choice.clone(),
                 )
             });
@@ -464,7 +453,7 @@ impl Workbench {
                 }
                 persistence::publish_run(&state, &enqueued.run.run_id)?;
                 drop(state);
-                self.wake_editing_queue(&enqueued.run.specification_id)?;
+                self.wake_editing_queue(enqueued.run.require_specification()?)?;
             }
             Effect::Steered(target) => {
                 persistence::publish_run(&state, &target)?;
@@ -492,7 +481,11 @@ impl Workbench {
         let turn = turn.ok_or_else(|| {
             WorkbenchError::RecoveryRequired("The agent turn was not prepared.".into())
         })?;
-        if intent == AgentActionIntent::RequestEdit {
+        // A project discussion's turn is never queued (SPEC-014 §2); its admission decides.
+        let in_project = crate::conversations::required_conversation(transaction, conversation_id)?
+            .project_id
+            .is_some();
+        if intent == AgentActionIntent::RequestEdit && !in_project {
             let parallel: bool = transaction.query_row(
                 "SELECT e.effective_mode='ParallelSessions' FROM editing_specs e JOIN conversations c ON c.specification_id=e.specification_id WHERE c.id=?1",
                 [conversation_id],

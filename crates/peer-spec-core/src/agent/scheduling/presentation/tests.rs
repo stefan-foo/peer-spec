@@ -8,7 +8,8 @@ fn run(id: &str) -> AgentRun {
     AgentRun {
         run_id: id.into(),
         conversation_id: format!("chat-{id}"),
-        specification_id: "spec".into(),
+        specification_id: Some("spec".into()),
+        project_id: None,
         captured_message_version: 1,
         context_id: "context".into(),
         status: AgentRunStatus::Queued,

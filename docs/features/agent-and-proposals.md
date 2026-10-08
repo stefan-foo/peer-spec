@@ -150,6 +150,20 @@ The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#dis
 
 Not in the desktop app yet: refining a suggestion, the Start new agent context entry and the newer-protection notice, and Settings' containment section. Validate with `npm test` in `desktop/` (`runPresentation.test.ts`, `questionSession.test.ts`, `agentStatusModel.test.ts`, `AgentStatus.test.ts`, `composerAdvice.test.ts`, `entityCache.test.ts`), `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings) and `cargo test -p peer-spec-core --lib wire`; none of it has been checked on screen.
 
+## Agent runs in project discussions
+
+A discussion owned by a project (SPEC-014, no specification yet) takes Ask turns; the core supports them, and no interface creates a project discussion yet (SPEC-014 gate G2).
+
+- **Working directory.** The run starts in the repository root: the Git root above the project folder, or the project folder when it is not in a Git repository. The containment policy is unchanged; the repository is read-only, and the agent is told that the discussion belongs to the project, that no specification exists yet and that source paths are repository-relative.
+- **Trust.** An untrusted project refuses the turn with "Trust project" guidance before anything is posted and before any provider starts; skill discovery for it is refused the same way. A removed project refuses new turns until it is added again.
+- **Capture.** The run's capture freezes the discussion, the project, its identity and its configured specification roots; it copies no source. Runs are never applied automatically and never enter an editing queue.
+- **Turn lifecycle.** Questions, Stop, steering (a steer after the turn ended starts a new Ask turn), follow-ups, provider titles and restart recovery work as in a specification discussion.
+- **Skills.** Discovery runs at the repository root, so Codex lists that repository's skills (labelled with the project's name) and the personal ones; a `$` mention is validated and pinned at send as usual.
+- **Citations.** A cited path is repository-relative (an absolute path inside the repository also works); a file inside a registered specification of the same project opens in that specification. Paths outside the repository, excluded directories and symbolic links are refused; bare filenames are not searched in a specification.
+- **Not yet.** Agent mode is refused with "Agent mode in project discussions creates specifications; it is not available yet." until creation proposals exist (SPEC-014 T6). Project discussions are not in the inbox, the bell or the group notices until SPEC-014 T4c.
+
+Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::project_run_tests agent::repository` and `pwsh scripts/test-core.ps1 -p peer-spec-core --test project_trust --test references` (macOS: `./scripts/test-core.sh -p peer-spec-core project_run_tests`).
+
 ## Follow-ups: send after this turn
 
 While Codex works on a discussion's turn you can keep writing (SPEC-008 D42, `desktop/DESIGN.md` 61). In the desktop app **Enter** keeps the message as a follow-up for the next turn and **Ctrl+Enter** (⌘Return) steers the running turn now. Follow-ups belong to the discussion, not to the window: the core keeps them in order across navigation and windows.

@@ -223,7 +223,7 @@ impl DiscussionOwner {
     /// Refuses an owner that no longer exists or is hidden: a specification must be registered;
     /// a project must be registered and opened (a removed project hides its discussions until it
     /// is added again).
-    fn require_available(&self, connection: &Connection) -> Result<(), WorkbenchError> {
+    pub(crate) fn require_available(&self, connection: &Connection) -> Result<(), WorkbenchError> {
         match self {
             Self::Specification { specification_id } => {
                 crate::storage::spec_identity(connection, specification_id).map(|_| ())

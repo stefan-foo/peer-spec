@@ -190,7 +190,7 @@ impl Workbench {
             persistence::publish_run(&state, run_id)?;
             enqueued
         };
-        self.wake_editing_queue(&enqueued.run.specification_id)?;
+        self.wake_editing_queue(enqueued.run.require_specification()?)?;
         Ok(enqueued.run)
     }
 
@@ -359,7 +359,8 @@ impl Workbench {
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
-            specification_id: id.clone(),
+            specification_id: Some(id.clone()),
+            project_id: None,
             captured_message_version: message_version,
             context_id,
             status: AgentRunStatus::Queued,
