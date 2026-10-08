@@ -1,10 +1,13 @@
 //! Darwin-only implementation, grouped by concern: object identities, renames and `errno`,
-//! volume facts (including directory case sensitivity), and Codex search locations. Shared POSIX calls live in `unix`.
+//! volume facts (including directory case sensitivity), Codex search locations and the
+//! credential store (not implemented yet). Shared POSIX calls live in `unix`.
+mod credentials;
 mod fs;
 mod identity;
 mod programs;
 mod volume;
 
+pub(crate) use credentials::{credential_delete, credential_read, credential_write};
 pub(in crate::platform) use fs::clear_errno;
 pub(crate) use fs::{
     HELD_DIRECTORY_RENAME, SOURCE_REPLACEMENT, exchange, is_sharing_violation, rename_no_replace,

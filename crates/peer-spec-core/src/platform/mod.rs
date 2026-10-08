@@ -21,10 +21,12 @@
 //!   timestamps, file index), `paths` (canonical absolute paths), `process` (process groups behind
 //!   [`ProcessTree`], signal mask, exit status, Git install locations) and the test-only
 //!   `fixtures`.
-//! - `macos/`: `identity` (`fgetattrlist` object identity), `fs` (`renameatx_np`, `errno`) and
-//!   `volume` (`statfs` filesystem kind, `_PC_CASE_SENSITIVE`).
+//! - `macos/`: `identity` (`fgetattrlist` object identity), `fs` (`renameatx_np`, `errno`),
+//!   `volume` (`statfs` filesystem kind, `_PC_CASE_SENSITIVE`) and `credentials` (Keychain, not
+//!   implemented yet: [`CredentialStoreError::Unavailable`]).
 //! - `windows/`: `nt` (handle-relative `NtCreateFile` and NTSTATUS mapping), `names` (Windows
-//!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `metadata` (including
+//!   name rules), `fs`, `access` (owner-only DACLs behind [`AccessMode`]), `credentials` (generic
+//!   Credential Manager items), `metadata` (including
 //!   per-directory case sensitivity), `identity` (`windows-v1` from `FILE_ID_INFO`), `paths`
 //!   (verbatim-prefix removal), `volume`, `process` (Job objects behind [`ProcessTree`], Git for
 //!   Windows install locations) and the test-only `fixtures`.
@@ -56,8 +58,9 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
     HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, SOURCE_REPLACEMENT, codex_fallback,
-    codex_locations, codex_relocation, exchange, filesystem_kind, is_sharing_violation, name_case,
-    native_program_refusal, object_identity, rename_no_replace, rename_replace,
+    codex_locations, codex_relocation, credential_delete, credential_read, credential_write,
+    exchange, filesystem_kind, is_sharing_violation, name_case, native_program_refusal,
+    object_identity, rename_no_replace, rename_replace,
 };
 #[cfg(unix)]
 pub(crate) use unix::{
@@ -73,14 +76,14 @@ pub(crate) use unix::{
 pub(crate) use windows::{
     HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, ProcessTree, SOURCE_REPLACEMENT, access_mode,
     canonicalize, codex_fallback, codex_locations, codex_relocation, create_child_directory,
-    create_directory_with, create_file, create_new_child_file, exchange, exit_signal,
-    filesystem_kind, git_install_locations, grants_group_or_other, inherit_access, is_executable,
-    is_sharing_violation, link_count, modified_time, name_case, native_program_refusal,
-    object_identity, open_child, open_child_metadata, open_directory, open_directory_following,
-    open_guarded, open_refusal, operating_system_release, path_stat, read_directory, remove_child,
-    rename_no_replace, rename_replace, reported_path, set_access_mode, set_file_access_mode,
-    set_modified_time, sync_directory, sync_directory_path, unblock_child_exit_signal,
-    user_folders,
+    create_directory_with, create_file, create_new_child_file, credential_delete, credential_read,
+    credential_write, exchange, exit_signal, filesystem_kind, git_install_locations,
+    grants_group_or_other, inherit_access, is_executable, is_sharing_violation, link_count,
+    modified_time, name_case, native_program_refusal, object_identity, open_child,
+    open_child_metadata, open_directory, open_directory_following, open_guarded, open_refusal,
+    operating_system_release, path_stat, read_directory, remove_child, rename_no_replace,
+    rename_replace, reported_path, set_access_mode, set_file_access_mode, set_modified_time,
+    sync_directory, sync_directory_path, unblock_child_exit_signal, user_folders,
 };
 
 /// Symbolic links, for tests that build link fixtures. Since the enforcement probe (T1.24)
@@ -251,6 +254,52 @@ pub(crate) fn unavailable_reason(error: &std::io::Error) -> Option<&'static str>
         .and_then(|inner| inner.downcast_ref::<Unavailable>())
         .map(|unavailable| unavailable.0)
 }
+
+/// Why the OS credential store did not complete a request for a secret the core keeps outside
+/// its data directory (SPEC-009 ADR-002). A missing item is not an error: reads return `None`.
+#[derive(Debug)]
+pub(crate) enum CredentialStoreError {
+    /// This operating system's module has no credential store yet; the reason is user-facing.
+    #[cfg_attr(
+        windows,
+        allow(dead_code, reason = "constructed only by modules without a store")
+    )]
+    Unavailable(&'static str),
+    /// The target name is empty or holds a NUL character.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "constructed only by the Windows module")
+    )]
+    InvalidTarget,
+    /// The secret is larger than one item may hold.
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "constructed only by the Windows module")
+    )]
+    TooLarge { length: usize, limit: usize },
+    /// The store refused or failed the request (locked, denied, I/O).
+    #[cfg_attr(
+        not(windows),
+        allow(dead_code, reason = "constructed only by the Windows module")
+    )]
+    Os(std::io::Error),
+}
+
+impl std::fmt::Display for CredentialStoreError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unavailable(reason) => formatter.write_str(reason),
+            Self::InvalidTarget => formatter.write_str("invalid credential target name"),
+            Self::TooLarge { length, limit } => write!(
+                formatter,
+                "a {length}-byte secret exceeds the credential store's {limit}-byte item limit"
+            ),
+            Self::Os(error) => write!(formatter, "credential store failure: {error}"),
+        }
+    }
+}
+
+impl std::error::Error for CredentialStoreError {}
 
 /// A filesystem timestamp with the precision the OS reports, compared exactly.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
