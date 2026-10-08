@@ -51,6 +51,9 @@ export interface ReaderControls {
   closeFind: () => void;
   /** Where each document view was scrolled to, for this window's lifetime. */
   positions: ReadingPositions;
+  /** Whether the discussion rail is shown beside the text of documents that have discussions. */
+  railShown: boolean;
+  toggleRail: () => void;
 }
 
 const ReaderControlsContext = createContext<ReaderControls | null>(null);
@@ -76,8 +79,8 @@ function modeKey(document: DocumentKey): string {
 
 /**
  * Owns the reader's presentation state for the window (T2.9): the mode of each document (kept in
- * memory per document, as in the native app), the magnification, the find bar and the reading
- * positions. It registers the zoom and find commands of the keymap, so the keyboard, the host menu
+ * memory per document, as in the native app), the magnification, the find bar, the reading
+ * positions and whether the discussion rail is shown (shown until the person hides it). It registers the zoom and find commands of the keymap, so the keyboard, the host menu
  * and the toolbar all reach it the same way.
  */
 export function ReaderControlsProvider({
@@ -91,6 +94,10 @@ export function ReaderControlsProvider({
   const [zoom, setZoom] = useState<number>(zoomLimits.actual);
   const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [positions] = useState(() => new ReadingPositions());
+  const [railShown, setRailShown] = useState(true);
+  const toggleRail = useCallback(() => {
+    setRailShown((shown) => !shown);
+  }, []);
 
   const presentation = presentationOf(document?.kind ?? null);
   const mode: ReaderMode =
@@ -186,6 +193,8 @@ export function ReaderControlsProvider({
       addFindOverride,
       closeFind,
       positions,
+      railShown,
+      toggleRail,
     }),
     [
       document,
@@ -202,6 +211,8 @@ export function ReaderControlsProvider({
       addFindOverride,
       closeFind,
       positions,
+      railShown,
+      toggleRail,
     ],
   );
   return <ReaderControlsContext.Provider value={value}>{children}</ReaderControlsContext.Provider>;
