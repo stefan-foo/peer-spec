@@ -15,6 +15,7 @@ const row = (
   discussion: {
     id,
     specification_id: "s",
+    project_id: null,
     scope: "Global",
     title: id,
     ordinal: 1,

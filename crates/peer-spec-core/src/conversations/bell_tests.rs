@@ -7,7 +7,9 @@ fn id() -> String {
 }
 
 fn post(app: &Workbench, spec: &str, body: &str) -> String {
-    let draft = app.start_chat_draft(spec, &id()).unwrap();
+    let draft = app
+        .start_chat_draft(&DiscussionOwner::specification(spec), &id())
+        .unwrap();
     let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
     app.submit_message(&draft.id, draft.revision, &id())
         .unwrap()
