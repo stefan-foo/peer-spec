@@ -21,10 +21,13 @@ and Right arrow, Home and End move between tabs, Enter or Space opens one, and *
 next and previous document in the pop-up's order. The shown tab has an accent underline on the bar's
 lower edge; hairlines set the title off from the app name and from the tabs. In a narrower window
 the parts leave in a fixed order: the app name below 860 px of content, the title below 780 and
-Read | Source below 660; the tabs, the View menu and the agent status stay. On Home, with no
+Read | Source below 660 (Read and Source stay in the View menu); the tabs, the View menu and the
+agent status stay. On Home, with no
 specification, the title bar has no document tools. The sidebar still lists the files too.
 
-The **View** button (`…`, shown with Read | Source while a document is open) holds **Zoom out**,
+The **View** button (`…`, shown with Read | Source while a document is open) holds **Read** and
+**Source** (the shown mode checked, with Ctrl+1 and Ctrl+2; the menu is where they are reached once
+the window is too narrow for the Read | Source control), **Zoom out**,
 **Zoom in**, **Actual size** (with the current value and the shortcuts; the menu stays open so a
 step can be repeated), **Open in editor** and the reveal action. **Open in editor** opens the shown
 inventory document using the system's registered application. **Reveal in Explorer** on Windows,
