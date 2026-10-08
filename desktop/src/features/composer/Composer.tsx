@@ -40,7 +40,7 @@ import {
   sendAdvice,
   turnHints,
 } from "./composerAdvice";
-import type { ComposerSession } from "./composerSession";
+import { type ComposerSession, draftSpecificationId } from "./composerSession";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
@@ -78,6 +78,7 @@ export function Composer({
   /** Replaces the mode's prompt in the empty input (Home: "Start a discussion…"). */
   placeholder?: string;
 }) {
+  const specificationId = draftSpecificationId(draft);
   const session = useComposerSession(draft);
   const snapshot = useComposerSnapshot(session);
   const models = useAgentModels();
@@ -97,14 +98,14 @@ export function Composer({
       session.requestState();
     };
     const unsubscribe = [
-      cache.subscribe(entityKeys.editing(draft.specification_id), refresh),
+      cache.subscribe(entityKeys.editing(specificationId), refresh),
       ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
       ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
     ];
     return () => {
       for (const stop of unsubscribe) stop();
     };
-  }, [session, cache, draft.specification_id, conversationId, activeRunId, models.revision]);
+  }, [session, cache, specificationId, conversationId, activeRunId, models.revision]);
 
   // The delivery of a steering comment follows the run's steering notices, and is read again when
   // the composer is shown while the delivery is still open.
@@ -179,7 +180,7 @@ export function Composer({
         placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
       />
       <EditingReceipt
-        specificationId={draft.specification_id}
+        specificationId={specificationId}
         conversationId={conversationId}
         onEditQueued={(instruction) => {
           void session.restoreQueued(instruction).then(() => {
@@ -274,7 +275,7 @@ export function Composer({
         readOnly={busy}
         label="Comment"
         placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state)}
-        catalog={(operationId) => discoverSkills(operationId, draft.specification_id)}
+        catalog={(operationId) => discoverSkills(operationId, specificationId)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
         onSendAlternate={steer}

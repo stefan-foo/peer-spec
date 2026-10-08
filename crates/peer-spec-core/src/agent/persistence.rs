@@ -42,6 +42,35 @@ pub(super) fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 14 → 15, the reservation part (SPEC-014 DD-01): a run reservation names the
+/// specification or the project its discussion belongs to, exactly one. Rebuilt inside the
+/// store's upgrade transaction ([`crate::storage::rebuild_table`]) with every row and rowid kept;
+/// its indexes are recreated and `agent_reservations_project` added. Every existing reservation
+/// keeps its specification.
+pub(super) fn upgrade_to_15(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE agent_reservations_v15 (
+            run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), conversation_id TEXT NOT NULL REFERENCES conversations(id),
+            editing_worker INTEGER NOT NULL DEFAULT 0 CHECK(editing_worker IN(0,1)),
+            specification_id TEXT REFERENCES specifications(id),
+            project_id TEXT REFERENCES projects(id), owner_id TEXT NOT NULL,
+            cancel_requested INTEGER NOT NULL DEFAULT 0 CHECK(cancel_requested IN (0,1)),
+            CHECK((specification_id IS NULL) <> (project_id IS NULL)));
+        INSERT INTO agent_reservations_v15(rowid,run_id,conversation_id,editing_worker,
+            specification_id,project_id,owner_id,cancel_requested)
+        SELECT rowid,run_id,conversation_id,editing_worker,specification_id,NULL,owner_id,
+            cancel_requested
+        FROM agent_reservations;",
+    )?;
+    crate::storage::rebuild_table(connection, "agent_reservations", "agent_reservations_v15")?;
+    connection.execute_batch(
+        "CREATE UNIQUE INDEX agent_personal_reservation ON agent_reservations(conversation_id) WHERE editing_worker=0;
+        CREATE INDEX agent_reservations_specification ON agent_reservations(specification_id);
+        CREATE INDEX agent_reservations_project ON agent_reservations(project_id) WHERE project_id IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
 /// Records what contained `run_id`'s provider session.
 pub(super) fn record_containment(
     connection: &Connection,

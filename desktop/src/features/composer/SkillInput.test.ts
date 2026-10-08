@@ -12,6 +12,7 @@ const draft: Draft = {
   scope: "Global",
   id: "d1",
   specification_id: "s1",
+  project_id: null,
   conversation_id: null,
   revision: 1,
   title: "",

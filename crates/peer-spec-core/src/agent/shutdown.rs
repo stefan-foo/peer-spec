@@ -52,7 +52,9 @@ pub struct ShutdownSourceOperation {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownDraft {
     pub draft_id: String,
-    pub specification_id: String,
+    /// The composer's owner columns: exactly one is set.
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub conversation_id: Option<String>,
 }
 
@@ -201,6 +203,7 @@ impl Workbench {
             .map(|transient| ShutdownDraft {
                 draft_id: transient.draft.id.clone(),
                 specification_id: transient.draft.specification_id.clone(),
+                project_id: transient.draft.project_id.clone(),
                 conversation_id: transient.draft.conversation_id.clone(),
             })
             .collect();

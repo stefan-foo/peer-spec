@@ -34,7 +34,10 @@ fn an_unrecoverable_agent_run_opens_with_a_discussion_blocker() {
     );
     assert!(blockers[0].actions.is_empty());
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     assert!(
         app.save_draft(&draft.id, draft.revision, "Other", "Still works")

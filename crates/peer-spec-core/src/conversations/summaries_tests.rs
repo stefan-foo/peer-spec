@@ -45,7 +45,12 @@ fn attention(app: &Workbench, fixture: &ProposalFixture) -> Option<DiscussionAtt
 
 /// Posts a new global discussion and returns its identity.
 fn post(app: &Workbench, specification_id: &str, body: &str) -> String {
-    let draft = app.start_chat_draft(specification_id, &id()).unwrap();
+    let draft = app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification_id),
+            &id(),
+        )
+        .unwrap();
     let saved = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
     app.submit_message(&saved.id, saved.revision, &id())
         .unwrap()

@@ -93,6 +93,18 @@ export interface ComposerDeps {
 /** How long typing pauses before the draft is saved (the native composer's 200 ms). */
 export const autosaveMilliseconds = 200;
 
+/**
+ * The specification a composer's draft belongs to. Project discussions have no composer in the
+ * interface yet (SPEC-014 gate G2), so a project draft is refused instead of being treated as a
+ * specification's.
+ */
+export function draftSpecificationId(draft: Draft): string {
+  if (draft.specification_id === null) {
+    throw new Error("Project discussions have no composer yet.");
+  }
+  return draft.specification_id;
+}
+
 /** The state of the prompt refinement of the draft. */
 export type RefinementState =
   | { kind: "idle" }

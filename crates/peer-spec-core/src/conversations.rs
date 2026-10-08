@@ -101,6 +101,161 @@ CREATE TABLE resolution_events (
 );
 ";
 
+/// Schema 14 → 15, the discussion part (SPEC-014 DD-01): `conversations` and `drafts` are owned
+/// by exactly one specification or project, and a project discussion has scope `global`. Both
+/// tables are rebuilt inside the store's upgrade transaction ([`crate::storage::rebuild_table`]);
+/// conversations keep their ordinals and drafts their rowids (the order of `list_drafts`). The
+/// `conversation_version` trigger and every index of both tables are recreated, and the partial
+/// indexes `conversations_project` and `drafts_project` added.
+pub(crate) fn upgrade_to_15(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE conversations_v15 (
+            ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            specification_id TEXT REFERENCES specifications(id),
+            project_id TEXT REFERENCES projects(id),
+            title TEXT NOT NULL,
+            composer_preferences TEXT NOT NULL DEFAULT '{\"mode\":\"comment\",\"model\":null}',
+            title_origin TEXT NOT NULL DEFAULT 'user' CHECK(title_origin IN ('fallback','provider','user')),
+            message_version INTEGER NOT NULL DEFAULT 0,
+            resolution_version INTEGER NOT NULL DEFAULT 0,
+            resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1)),
+            scope TEXT NOT NULL CHECK(scope IN ('global','inline')),
+            read_message_version INTEGER NOT NULL DEFAULT 0 CHECK(read_message_version>=0 AND read_message_version<=message_version),
+            version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
+            CHECK((specification_id IS NULL) <> (project_id IS NULL)),
+            CHECK(project_id IS NULL OR scope='global')
+        );
+        INSERT INTO conversations_v15(ordinal,id,specification_id,project_id,title,
+            composer_preferences,title_origin,message_version,resolution_version,resolved,scope,
+            read_message_version,version)
+        SELECT ordinal,id,specification_id,NULL,title,composer_preferences,title_origin,
+            message_version,resolution_version,resolved,scope,read_message_version,version
+        FROM conversations;",
+    )?;
+    crate::storage::rebuild_table(connection, "conversations", "conversations_v15")?;
+    connection.execute_batch(
+        "CREATE INDEX conversations_specification ON conversations(specification_id,ordinal);
+        CREATE INDEX conversations_project ON conversations(project_id,ordinal) WHERE project_id IS NOT NULL;
+        CREATE TRIGGER conversation_version AFTER UPDATE ON conversations WHEN NEW.version=OLD.version BEGIN
+            UPDATE conversations SET version=OLD.version+1 WHERE ordinal=NEW.ordinal;
+        END;
+        CREATE TABLE drafts_v15 (
+            id TEXT PRIMARY KEY,
+            specification_id TEXT REFERENCES specifications(id),
+            project_id TEXT REFERENCES projects(id),
+            conversation_id TEXT REFERENCES conversations(id),
+            revision INTEGER NOT NULL CHECK(revision>0),
+            composer_preferences TEXT NOT NULL DEFAULT '{\"mode\":\"comment\",\"model\":null}',
+            scope TEXT NOT NULL CHECK(scope IN ('global','inline')),
+            CHECK((specification_id IS NULL) <> (project_id IS NULL)),
+            CHECK(project_id IS NULL OR scope='global')
+        );
+        INSERT INTO drafts_v15(rowid,id,specification_id,project_id,conversation_id,revision,
+            composer_preferences,scope)
+        SELECT rowid,id,specification_id,NULL,conversation_id,revision,composer_preferences,scope
+        FROM drafts;",
+    )?;
+    crate::storage::rebuild_table(connection, "drafts", "drafts_v15")?;
+    connection.execute_batch(
+        "CREATE INDEX drafts_specification ON drafts(specification_id);
+        CREATE INDEX drafts_conversation ON drafts(conversation_id);
+        CREATE INDEX drafts_project ON drafts(project_id) WHERE project_id IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
+/// Who a discussion and its drafts belong to: exactly one specification or one project
+/// (SPEC-014 DD-01). A project discussion has scope [`DiscussionScope::Global`] and no anchor.
+/// DTOs mirror the store's two owner columns; [`Conversation::owner`] and [`Draft::owner`] give
+/// this value. As a command input it refuses unknown fields.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionOwner {
+    Specification { specification_id: String },
+    Project { project_id: String },
+}
+
+impl DiscussionOwner {
+    /// The owner of a specification or block discussion of `specification_id`.
+    pub fn specification(specification_id: impl Into<String>) -> Self {
+        Self::Specification {
+            specification_id: specification_id.into(),
+        }
+    }
+
+    /// The owner of a project discussion of `project_id`.
+    pub fn project(project_id: impl Into<String>) -> Self {
+        Self::Project {
+            project_id: project_id.into(),
+        }
+    }
+
+    /// The owner the two stored columns name. Neither or both is a damaged record, refused with
+    /// `RecoveryRequired` (the store's checks make it impossible for stored rows).
+    pub(crate) fn from_columns(
+        specification_id: Option<&str>,
+        project_id: Option<&str>,
+    ) -> Result<Self, WorkbenchError> {
+        match (specification_id, project_id) {
+            (Some(specification_id), None) => Ok(Self::Specification {
+                specification_id: specification_id.to_owned(),
+            }),
+            (None, Some(project_id)) => Ok(Self::Project {
+                project_id: project_id.to_owned(),
+            }),
+            _ => Err(WorkbenchError::RecoveryRequired(
+                "A discussion record names neither or both of a specification and a project."
+                    .into(),
+            )),
+        }
+    }
+
+    /// The `(specification_id, project_id)` column values of this owner.
+    pub(crate) fn columns(&self) -> (Option<&str>, Option<&str>) {
+        match self {
+            Self::Specification { specification_id } => (Some(specification_id), None),
+            Self::Project { project_id } => (None, Some(project_id)),
+        }
+    }
+
+    /// Refuses an owner that no longer exists or is hidden: a specification must be registered;
+    /// a project must be registered and opened (a removed project hides its discussions until it
+    /// is added again).
+    fn require_available(&self, connection: &Connection) -> Result<(), WorkbenchError> {
+        match self {
+            Self::Specification { specification_id } => {
+                crate::storage::spec_identity(connection, specification_id).map(|_| ())
+            }
+            Self::Project { project_id } => {
+                let opened: Option<bool> = connection
+                    .query_row(
+                        "SELECT opened FROM projects WHERE id=?1",
+                        [project_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                match opened {
+                    Some(true) => Ok(()),
+                    Some(false) => Err(WorkbenchError::Unavailable(
+                        "This project was removed. Add it again to continue its discussions."
+                            .into(),
+                    )),
+                    None => Err(WorkbenchError::Unavailable(
+                        "The project is no longer registered.".into(),
+                    )),
+                }
+            }
+        }
+    }
+}
+
+/// The typed refusal of a specification-only action in a project discussion.
+pub(crate) fn specification_required() -> WorkbenchError {
+    WorkbenchError::Conflict("This action needs a specification discussion.".into())
+}
+
 /// A thread belongs either to the entire specification or to retained inline evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -135,11 +290,27 @@ pub struct Draft {
     pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,
     pub id: String,
-    pub specification_id: String,
+    /// Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub conversation_id: Option<String>,
     pub revision: i64,
     pub title: String,
     pub body: String,
+}
+
+impl Draft {
+    /// The specification or project this draft (and its discussion) belongs to.
+    pub fn owner(&self) -> Result<DiscussionOwner, WorkbenchError> {
+        DiscussionOwner::from_columns(self.specification_id.as_deref(), self.project_id.as_deref())
+    }
+
+    /// The owning specification; a project draft is refused with [`specification_required`].
+    pub(crate) fn require_specification(&self) -> Result<&str, WorkbenchError> {
+        self.specification_id
+            .as_deref()
+            .ok_or_else(specification_required)
+    }
 }
 
 /// Stable conversation identity and independent message/resolution concurrency tokens.
@@ -149,7 +320,9 @@ pub struct Conversation {
     pub scope: DiscussionScope,
     pub read_message_version: i64,
     pub id: String,
-    pub specification_id: String,
+    /// Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub title: String,
     pub ordinal: i64,
     pub message_version: i64,
@@ -157,6 +330,22 @@ pub struct Conversation {
     pub resolved: bool,
     /// Global committed message order; absent until the first posted message.
     pub latest_message_ordinal: Option<i64>,
+}
+
+impl Conversation {
+    /// The specification or project this discussion belongs to.
+    pub fn owner(&self) -> Result<DiscussionOwner, WorkbenchError> {
+        DiscussionOwner::from_columns(self.specification_id.as_deref(), self.project_id.as_deref())
+    }
+
+    /// The owning specification of a specification or block discussion; a project discussion is
+    /// refused with [`specification_required`]. Specification-only paths call this instead of
+    /// assuming a specification.
+    pub(crate) fn require_specification(&self) -> Result<&str, WorkbenchError> {
+        self.specification_id
+            .as_deref()
+            .ok_or_else(specification_required)
+    }
 }
 
 /// Observed message and resolution versions authorizing one target in a bulk resolution.
@@ -206,44 +395,46 @@ pub struct Submission {
 }
 
 impl Workbench {
-    /// Opens an empty global composer without creating durable conversation data.
-    /// Caller-generated UUIDs let an uncertain creation retry retrieve the same
-    /// live composer while this workbench remains open.
+    /// Opens an empty global composer of `owner` without creating durable conversation data:
+    /// a specification discussion, or a project discussion (SPEC-014 REQ-079), whose project
+    /// must be registered and opened. Caller-generated UUIDs let an uncertain creation retry
+    /// retrieve the same live composer while this workbench remains open.
     pub fn start_chat_draft(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         let mut state = self.writer()?;
-        state.store.spec_identity(specification_id)?;
+        owner.require_available(&state.store.connection)?;
         deletion::require_draft_identity(&state.store.connection, draft_id)?;
+        let belongs = |draft: &Draft| -> Result<bool, WorkbenchError> {
+            Ok(&draft.owner()? == owner && draft.scope == DiscussionScope::Global)
+        };
         if let Some(existing) = load_draft(&state.store.connection, draft_id)? {
-            if existing.specification_id != specification_id
-                || existing.scope != DiscussionScope::Global
-            {
+            if !belongs(&existing)? {
                 return Err(conflict(
-                    "This draft identity belongs to another specification.",
+                    "This draft identity belongs to another specification or project.",
                 ));
             }
             state.transient_drafts.remove(draft_id);
             return Ok(existing);
         }
         if let Some(existing) = state.transient_drafts.get(draft_id) {
-            if existing.draft.specification_id != specification_id
-                || existing.draft.scope != DiscussionScope::Global
-            {
+            if !belongs(&existing.draft)? {
                 return Err(conflict(
-                    "This draft identity belongs to another specification.",
+                    "This draft identity belongs to another specification or project.",
                 ));
             }
             return Ok(existing.draft.clone());
         }
+        let (specification_id, project_id) = owner.columns();
         let draft = Draft {
             composer_preferences: ComposerPreferences::default(),
             scope: DiscussionScope::Global,
             id: draft_id.to_owned(),
-            specification_id: specification_id.to_owned(),
+            specification_id: specification_id.map(str::to_owned),
+            project_id: project_id.map(str::to_owned),
             conversation_id: None,
             revision: 1,
             title: String::new(),
@@ -309,6 +500,7 @@ impl Workbench {
             scope: conversation.scope,
             id: draft_id.to_owned(),
             specification_id: conversation.specification_id,
+            project_id: conversation.project_id,
             conversation_id: Some(conversation_id.to_owned()),
             revision: 1,
             title: conversation.title,
@@ -348,21 +540,25 @@ impl Workbench {
         required_draft(&state.store.connection, draft_id)
     }
 
-    /// Pages at most 50 saved composers: unposted drafts first, then discussions
+    /// Pages at most 50 saved composers of `owner`: unposted drafts first, then discussions
     /// by their latest committed human or agent message. Creation order breaks ties.
     /// `after_id` locates the preceding page's last draft in the current order;
-    /// callers must restart paging when activity may have moved that boundary.
+    /// callers must restart paging when activity may have moved that boundary. A removed
+    /// project's drafts are hidden (refused) until the project is added again.
     pub fn list_drafts(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         after_id: &str,
     ) -> Result<Vec<Draft>, WorkbenchError> {
         let state = self.writer()?;
-        state.store.spec_identity(specification_id)?;
+        owner.require_available(&state.store.connection)?;
+        let (specification_id, project_id) = owner.columns();
+        // Exactly one owner column is bound; `IS` matches the bound one and ignores the NULL one.
+        let owned = "specification_id IS ?1 AND project_id IS ?2";
         if !after_id.is_empty()
             && !state.store.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM drafts WHERE specification_id=?1 AND id=?2)",
-                params![specification_id, after_id],
+                &format!("SELECT EXISTS(SELECT 1 FROM drafts WHERE {owned} AND id=?3)"),
+                params![specification_id, project_id, after_id],
                 |row| row.get::<_, bool>(0),
             )?
         {
@@ -370,18 +566,18 @@ impl Workbench {
                 "The discussion page changed. Reload discussions before continuing.",
             ));
         }
-        let mut query = state.store.connection.prepare(
+        let mut query = state.store.connection.prepare(&format!(
             "WITH ordered AS (
                 SELECT id,ROW_NUMBER() OVER (ORDER BY conversation_id IS NULL DESC,
                     (SELECT MAX(ordinal) FROM messages WHERE conversation_id=drafts.conversation_id) DESC,
                     rowid DESC) AS position
-                FROM drafts WHERE specification_id=?1
+                FROM drafts WHERE {owned}
              ) SELECT id FROM ordered
-               WHERE position>COALESCE((SELECT position FROM ordered WHERE id=?2),0)
-               ORDER BY position LIMIT 50",
-        )?;
+               WHERE position>COALESCE((SELECT position FROM ordered WHERE id=?3),0)
+               ORDER BY position LIMIT 50"
+        ))?;
         let ids = query
-            .query_map(params![specification_id, after_id], |r| {
+            .query_map(params![specification_id, project_id, after_id], |r| {
                 r.get::<_, String>(0)
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -574,9 +770,11 @@ pub(crate) fn post_submission(
         Some(id) => id,
         None => {
             let id = uuid::Uuid::new_v4().to_string();
+            // The discussion takes the draft's owner; the store's checks refuse a project
+            // discussion with an inline scope.
             transaction.execute(
-                    "INSERT INTO conversations(id,specification_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,'fallback',?4,?5)",
-                    params![id, draft.specification_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
+                    "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,?4,'fallback',?5,?6)",
+                    params![id, draft.specification_id, draft.project_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
                 )?;
             transaction.execute(
                 "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
@@ -668,7 +866,7 @@ impl Workbench {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
              (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
              FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
         )?;
@@ -687,7 +885,7 @@ impl Workbench {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
              (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
              FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND scope=?2 AND ordinal>?3 ORDER BY ordinal LIMIT 50")?;
         Ok(query
@@ -944,7 +1142,7 @@ impl Workbench {
                 return Err(conflict("A discussion was included more than once."));
             }
             let conversation = required_conversation(&transaction, &target.conversation_id)?;
-            if conversation.specification_id != specification_id
+            if conversation.specification_id.as_deref() != Some(specification_id)
                 || scope.is_some_and(|scope| scope != conversation.scope)
             {
                 return Err(conflict(
@@ -1020,9 +1218,9 @@ fn record_resolution(
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences)
+        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
     ).optional()?)
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
@@ -1036,7 +1234,7 @@ pub(crate) fn required_conversation(
 ) -> Result<Conversation, WorkbenchError> {
     deletion::require_live(connection, id)?;
     connection.query_row(
-        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+        "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
          (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) FROM conversations WHERE id=?1", [id], conversation_row,
     ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
 }
@@ -1051,7 +1249,7 @@ pub(crate) fn publish_changed(
     let row = state.store.connection.query_row(
         "SELECT version,specification_id FROM conversations WHERE id=?1",
         [conversation_id],
-        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<String>>(1)?)),
     );
     let Ok((version, specification_id)) = row else {
         state.publish(ChangeKind::Resync)?;
@@ -1063,7 +1261,11 @@ pub(crate) fn publish_changed(
             version,
         }
     }))?;
-    publish_groups(state, &specification_id, Some(conversation_id))?;
+    // Groups are derived for specification and block discussions; project discussions join the
+    // inbox and its group notices with SPEC-014 T4c.
+    if let Some(specification_id) = specification_id {
+        publish_groups(state, &specification_id, Some(conversation_id))?;
+    }
     Ok(())
 }
 
@@ -1132,18 +1334,22 @@ pub(crate) fn adopt_provider_title(
     }
     Ok(Some(required_conversation(connection, conversation_id)?))
 }
+/// Maps the conversation columns `id, specification_id, project_id, title, ordinal,
+/// message_version, resolution_version, resolved, scope, read_message_version` and the latest
+/// message ordinal, in that order.
 fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
     Ok(Conversation {
         id: r.get(0)?,
         specification_id: r.get(1)?,
-        title: r.get(2)?,
-        ordinal: r.get(3)?,
-        message_version: r.get(4)?,
-        resolution_version: r.get(5)?,
-        resolved: r.get(6)?,
-        scope: r.get(7)?,
-        read_message_version: r.get(8)?,
-        latest_message_ordinal: r.get(9)?,
+        project_id: r.get(2)?,
+        title: r.get(3)?,
+        ordinal: r.get(4)?,
+        message_version: r.get(5)?,
+        resolution_version: r.get(6)?,
+        resolved: r.get(7)?,
+        scope: r.get(8)?,
+        read_message_version: r.get(9)?,
+        latest_message_ordinal: r.get(10)?,
     })
 }
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {

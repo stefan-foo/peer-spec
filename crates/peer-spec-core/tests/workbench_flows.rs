@@ -632,7 +632,10 @@ fn branch_removal_and_return_preserve_history_without_missing_root_warnings() {
     assert!(added.catalog.projects[0].warnings.is_empty());
     let original = added.catalog.projects[0].specifications[0].clone();
     let draft = app
-        .start_chat_draft(&original.id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&original.id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     app.save_draft(&draft.id, draft.revision, "Review", "Retain this draft")
         .unwrap();
