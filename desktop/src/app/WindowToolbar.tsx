@@ -78,9 +78,12 @@ const readerModes = [
 ] as const;
 
 /**
- * The content column's part of the unified title bar (desktop/DESIGN.md, improvement 65): the app
- * name, then the selected specification's title as one plain label and its file strip. Document
- * tools appear only while a document is shown: the presentation (Read or Source) and the View menu
+ * The content column's part of the unified title bar (desktop/DESIGN.md, improvements 65 and 73),
+ * in groups left to right: the app name; the selected specification's title as one plain label;
+ * the document tabs (the file strip), which are the only full-height items and mark the shown one
+ * with an underline, set off from the title by hairlines; and the tools, the presentation and View
+ * menu while a document is shown, then the agent status. Narrow windows drop the app name, then the
+ * title, then the presentation (WindowToolbar.css). Document tools appear only while a document is shown: the presentation (Read or Source) and the View menu
  * (zoom, Open in editor, Reveal). On Home, with no specification, the bar holds only the app name
  * and the agent status, and on Windows the caption buttons; a tool of a feature that is not built
  * is not drawn. The strip's trailing Discussions tab (improvement 67) switches the specification
@@ -141,6 +144,9 @@ export function WindowToolbar({
             <span className="toolbar-title" title={title.detail}>
               {title.text}
             </span>
+            {documents.kind === "loaded" && specification !== null && (
+              <span className="toolbar-divider" aria-hidden="true" />
+            )}
           </>
         )}
         <div className="toolbar-middle">
