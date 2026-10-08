@@ -17,8 +17,10 @@
   color: var(--color-text-secondary);
 }
 
+/* Rows keep their height when there are more than fit: the list scrolls, they never shrink into each other. */
 .ps-list-row {
   box-sizing: border-box;
+  flex: none;
   min-height: var(--size-row-height);
   padding: var(--space-3-5) var(--space-3-5);
   color: var(--color-text);
@@ -28,12 +30,14 @@
 }
 
 .ps-list-divider {
+  flex: none;
   height: 1px;
   margin: var(--space-2) var(--space-3-5);
   background: var(--color-separator);
 }
 
 .ps-list-heading {
+  flex: none;
   padding: var(--space-2) var(--space-3-5) var(--space-1);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
