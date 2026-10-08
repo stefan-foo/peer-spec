@@ -775,16 +775,17 @@ pub(crate) fn publish_follow_ups(
             version,
         },
     ))?;
-    let specification_id: Option<String> = state.store.connection.query_row(
-        "SELECT specification_id FROM conversations WHERE id=?1",
-        [conversation_id],
-        |row| row.get(0),
+    let (specification_id, project_id): (Option<String>, Option<String>) =
+        state.store.connection.query_row(
+            "SELECT specification_id,project_id FROM conversations WHERE id=?1",
+            [conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+    let owner = crate::conversations::DiscussionOwner::from_columns(
+        specification_id.as_deref(),
+        project_id.as_deref(),
     )?;
-    // Project discussions join the group notices with SPEC-014 T4c.
-    if let Some(specification_id) = specification_id {
-        crate::conversations::publish_groups(state, &specification_id, Some(conversation_id))?;
-    }
-    Ok(())
+    crate::conversations::publish_groups(state, &owner, Some(conversation_id))
 }
 
 /// The stored outcome of `request`'s identity: a follow-up receipt, or the submission receipt of
