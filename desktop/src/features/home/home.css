@@ -1,7 +1,8 @@
 /*
- * Home (SPEC-014 D6, option C without the start composer): one centered column, at most 640 wide,
- * with the title and New specification…, then the "Waiting for you" strip. It sits where the
- * reader is. The sidebar's Home row is here too, so the two share one definition of "Home".
+ * Home and a project's page (SPEC-014 D6, D11, option C): one centered column, at most 640 wide,
+ * with the title and New specification…, the start composer as a card, then the "Waiting for
+ * you" strip (a project page: the project's discussions). It sits where the reader is. The
+ * sidebar's Home row is here too, so the two share one definition of "Home".
  */
 .home {
   justify-content: flex-start;
@@ -27,6 +28,92 @@
   margin: 0;
   font-size: var(--font-size-title2);
   font-weight: var(--font-weight-semibold);
+}
+
+/* The start composer: the discussion composer as a card, its project the first control of its row. */
+.home-start-composer {
+  margin-top: var(--space-3);
+}
+
+.home-start-composer .composer[data-presentation="start"] {
+  padding: var(--space-3);
+  background: var(--color-content);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-large);
+}
+
+/* Holds the card's usual height while its composer opens, so the page does not jump. */
+.home-start-placeholder {
+  min-height: 120px;
+}
+
+.home-start-reason {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The project pop-up: a compact borderless control, the folder glyph, the name and a chevron. */
+.home-project-selector {
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 220px;
+}
+
+.home-project-button {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: var(--space-2-5);
+  align-items: center;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: default;
+}
+
+.home-project-button > svg {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+}
+
+.home-project-button:hover,
+.home-project-button[aria-expanded="true"] {
+  background: var(--color-borderless-hover);
+}
+
+.home-project-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.home-project-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-empty {
+  margin: var(--space-6) 0 0;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* A project discussion over the page's width, like the Discussions view's thread column. */
+.home-project-thread {
+  flex: 1 1 auto;
 }
 
 .home-waiting {

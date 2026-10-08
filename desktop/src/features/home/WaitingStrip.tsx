@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useRef, useState } from "react";
 
 import { Button } from "../../components";
 import { nextIndexForKey } from "../../components/indexNavigation";
@@ -13,14 +13,17 @@ import { InboxRow } from "./InboxRow";
  * unread dot), the specification it is in and when it last moved. The rows are one roving list:
  * one tab stop, the arrow keys, Home and End move between rows, and Enter or a click opens the
  * discussion where it lives. "Show all N" expands the strip in place. With nothing waiting the
- * caller draws no strip at all.
+ * caller draws no strip at all. A project page lists its open discussions the same way under its
+ * own `title`.
  */
 export function WaitingStrip({
+  title = "Waiting for you",
   strip,
   expanded,
   onToggleExpanded,
   onOpen,
 }: {
+  title?: string;
   strip: StripModel;
   expanded: boolean;
   onToggleExpanded: () => void;
@@ -32,6 +35,7 @@ export function WaitingStrip({
   const [stop, setStop] = useState(0);
   const buttons = useRef<Array<HTMLButtonElement | null>>([]);
   const current = Math.min(stop, rows.length - 1);
+  const titleId = useId();
 
   const navigate = (event: KeyboardEvent<HTMLUListElement>) => {
     const next = nextIndexForKey(event.key, current, rows.length, { axes: "vertical", wrap: false });
@@ -42,9 +46,9 @@ export function WaitingStrip({
   };
 
   return (
-    <section className="home-waiting" aria-labelledby="home-waiting-title">
+    <section className="home-waiting" aria-labelledby={titleId}>
       <div className="home-waiting-heading">
-        <h2 id="home-waiting-title">Waiting for you</h2>
+        <h2 id={titleId}>{title}</h2>
         <span className="home-waiting-spacer" />
         {(strip.showAll || strip.showFewer) && (
           <Button size="small" variant="borderless" aria-expanded={expanded} onClick={onToggleExpanded}>

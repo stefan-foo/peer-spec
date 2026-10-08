@@ -22,6 +22,20 @@ export const composerModes: ReadonlyArray<{ value: DiscussionComposerMode; label
   { value: "agent", label: "Agent", help: "Post your message and ask Codex to propose changes for review" },
 ];
 
+/**
+ * The modes the composer offers: the core leaves Agent out where it is not available (a project
+ * discussion until creation proposals exist). The current mode always stays listed, so a saved
+ * choice is shown as it is and its send is judged by the core.
+ */
+export function offeredModes(
+  mode: DiscussionComposerMode,
+  state: ComposerState | null,
+): ReadonlyArray<(typeof composerModes)[number]> {
+  return composerModes.filter(
+    (entry) => entry.value !== "agent" || entry.value === mode || state?.agent_mode_available !== false,
+  );
+}
+
 /** What the mode is called: Agent hands the draft to the specification’s worker in a Single worker specification. */
 export function modeLabel(mode: DiscussionComposerMode, state: ComposerState | null): string {
   if (mode === "agent" && state?.editing_action === "SubmitWork") return "Submit work";
