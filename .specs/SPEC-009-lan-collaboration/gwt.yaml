@@ -26,6 +26,9 @@ scope:
   - offline reconciliation
   - external review capture
   - native and tauri interoperability
+  - device key pairing
+  - known people
+  - shared project discussions
 assumptions:
 - id: ASM-001
   statement: One host owns shared source; leaving it does not elect a new authority.
@@ -120,14 +123,14 @@ requirements:
       input and prior history
     native_tests: []
   - id: SCN-050
-    title: Another CSR cannot redeem a bound invitation
+    title: Another device key cannot redeem a bound invitation
     kind: counterexample
     given:
-    - An invitation is already bound to a guest CSR
+    - An invitation is already bound to a guest device key
     when:
-    - A different device attempts to redeem it
+    - A device with a different key attempts to redeem it
     then:
-    - Enrollment is denied and no source/history is released
+    - Pairing is denied and no source/history is released
     native_tests: []
 - id: REQ-020
   title: Distinguish host commitment from replica receipt
@@ -166,12 +169,11 @@ requirements:
     title: Lost pairing result does not create a second admission
     kind: example
     given:
-    - An invitation was bound to one CSR and its approval result was lost
+    - An invitation was bound to one device key and its approval result was lost
     when:
-    - The same device retries the same pairing operation and CSR
+    - The same device retries the same pairing operation with the same key
     then:
-    - The host returns the same issued public certificate/membership result without
-      admitting another device
+    - The host returns the same membership result without admitting another device
     native_tests: []
 - id: REQ-026
   title: Restore source while retaining attributed history
@@ -532,7 +534,7 @@ requirements:
     given:
     - "Bob was revoked; the host app database is restored from before revocation while the current platform fence remains"
     when:
-    - "Bob reconnects first with his retained certificate and matching old checkpoint"
+    - "Bob reconnects first with his retained device key and matching old checkpoint"
     then:
     - "The host rejects old-authority access before content transfer and requires new authority and explicit admissions; Bob cannot restore access by presenting an old checkpoint"
     native_tests: []
@@ -560,7 +562,7 @@ requirements:
     title: "Old membership is insufficient for receipt recovery"
     kind: counterexample
     given:
-    - "A guest has an ended-session certificate and an uncertain operation but no fresh receipt grant"
+    - "A guest has an ended-session membership and an uncertain operation but no fresh receipt grant"
     when:
     - "It requests the historical outcome"
     then:
@@ -849,6 +851,152 @@ requirements:
     - "She resumes the retained session"
     then:
     - "The Tauri app uses the existing identity only if it can read it from the credential store; otherwise it requires re-enrollment without copying keys or silently creating a second member"
+    native_tests: []
+- id: REQ-084
+  title: Pair devices by pinned key and remember known people
+  statement: Each device SHALL use its own app-generated key pinned by the other side, a Secured session SHALL compare a code derived from both keys and the TLS session before Admit, an Open session SHALL rely on explicit Admit, and a known name with a different key SHALL never be trusted silently.
+  invariants:
+  - id: INV-030
+    statement: A name, an advertisement, an invitation link or a comparison code never admits a device by itself; only the host's explicit Admit does.
+  - id: INV-031
+    statement: The comparison code is never transmitted, accepted as input or stored, and a known entry alone grants no access.
+  scenarios:
+  - id: SCN-283
+    title: "Secured first-time pairing compares one code on both screens"
+    kind: example
+    given:
+    - "The host's session is Secured and Bob's device has never joined"
+    when:
+    - "Bob picks it in the nearby list and requests to join"
+    then:
+    - "Both screens show the same 6-digit code, the host sees Bob's name, device and key fingerprint, Admit is available only after the host has the code on screen and no content moves until Admit"
+    native_tests: []
+  - id: SCN-284
+    title: "A relayed connection produces different codes"
+    kind: counterexample
+    given:
+    - "A device relays between Bob and the host so each sees a different TLS session"
+    when:
+    - "Both screens show their codes"
+    then:
+    - "The codes differ, the people cancel, nothing is admitted or remembered, a retry shows a fresh code and a code typed anywhere is not accepted as a credential"
+    native_tests: []
+  - id: SCN-285
+    title: "Open pairing shows no code but still needs Admit"
+    kind: example
+    given:
+    - "The host's session is Open"
+    when:
+    - "Bob requests to join"
+    then:
+    - "No code is shown, the host sees Bob's name, device and key fingerprint and must press Admit, and before that Bob receives only pairing status"
+    native_tests: []
+  - id: SCN-286
+    title: "A known person rejoins with one click and no code"
+    kind: example
+    given:
+    - "Bob was admitted to an earlier session and his key is remembered"
+    when:
+    - "He joins the host's next session"
+    then:
+    - "He needs one click and no code, the host gets one Admit request showing the known name and role, and no content moves before it is approved"
+    native_tests: []
+  - id: SCN-287
+    title: "A known name with a different key is a warning, not trust"
+    kind: counterexample
+    given:
+    - "The host remembers Bob's key"
+    when:
+    - "A device with a different key presents the name Bob"
+    then:
+    - "The host sees that this is not the device known as Bob, the code or an extra confirmation is required, Bob's old key stays known and the new key is never merged into it silently"
+    native_tests: []
+  - id: SCN-288
+    title: "A changed host key stops the guest before it sends anything"
+    kind: counterexample
+    given:
+    - "Bob remembers the host's key"
+    when:
+    - "Bob connects to the same session identifier and the host presents a different key"
+    then:
+    - "Bob's app refuses before sending an identity, secret or request, shows a host-key-changed warning and continues only after Bob forgets the old host and pairs again"
+    native_tests: []
+  - id: SCN-289
+    title: "Forgetting a revoked known person restores first-time pairing"
+    kind: example
+    given:
+    - "Bob is a known person and has been revoked from the running session"
+    when:
+    - "The host forgets Bob and Bob later asks to join again"
+    then:
+    - "Revocation closed the old connections, Bob's next join is a first-time pairing with the session's mode and downloaded copies are not claimed erased"
+    native_tests: []
+  - id: SCN-290
+    title: "The invitation fallback verifies the host pin before the secret"
+    kind: example
+    given:
+    - "Multicast is blocked or the guest is on another subnet"
+    when:
+    - "The host copies an invitation and the guest pastes it"
+    then:
+    - "The guest verifies the host key pin before sending the secret and then follows the session's Secured or Open rules, and an expired, replayed or wrong-pin invitation yields no content"
+    native_tests: []
+  - id: SCN-291
+    title: "The advertisement carries only the minimal keys"
+    kind: counterexample
+    given:
+    - "The host turns on Visible nearby"
+    when:
+    - "A neighbor inspects the advertisement"
+    then:
+    - "It contains only the label, host display identity, session identifier, protocol major, mode hint and endpoint hint, with no path, invitation secret, code, source hash or membership"
+    native_tests: []
+- id: REQ-085
+  title: Share project discussions and creation proposals
+  statement: A session's disclosure SHALL be able to include the project's discussions and creation proposals, with private agent discussions kept local and creation of a specification host-only.
+  invariants:
+  - id: INV-032
+    statement: A private project discussion and its creation proposals have no wire presence before their owner publishes them, and a published creation proposal never creates anything without the host.
+  scenarios:
+  - id: SCN-292
+    title: "Selected project discussions and creation proposals are shared"
+    kind: example
+    given:
+    - "Alice shares specification A of project P and selects P's project discussions and a pending creation proposal in the Share preview"
+    when:
+    - "Bob joins"
+    then:
+    - "Bob sees those project discussions and the creation proposal, and does not see Alice's private project discussions, other specifications of P or any host path"
+    native_tests: []
+  - id: SCN-293
+    title: "Only the host creates a specification from a shared proposal"
+    kind: counterexample
+    given:
+    - "A Contributor has published a creation proposal into the session"
+    when:
+    - "The Contributor and then a Viewer submit Create specification"
+    then:
+    - "Both are denied, the host reviews and creates it once through the journalled creation and the new specification is not in the session until the host shares it"
+    native_tests: []
+  - id: SCN-294
+    title: "A private project discussion and its proposal stay private"
+    kind: counterexample
+    given:
+    - "Alice has a private project discussion in which her agent produced a creation proposal"
+    when:
+    - "The session runs and Bob joins"
+    then:
+    - "Bob receives neither, and after Alice makes the discussion public a shared proposal with fresh shared evidence appears and is not acceptable until separately reviewed"
+    native_tests: []
+  - id: SCN-295
+    title: "Existing project discussions and creation proposals stay undisclosed on upgrade"
+    kind: example
+    given:
+    - "A schema upgrade finds local project discussions and creation proposals"
+    when:
+    - "It runs and a session starts"
+    then:
+    - "They remain local and undisclosed and enter a session only through the Share preview or Make public"
     native_tests: []
 references:
   code: []

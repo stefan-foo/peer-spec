@@ -76,6 +76,8 @@ The user merged the former SPEC-002 (live macOS collaboration) and SPEC-003 (por
 | IDs | Owner | Purpose |
 |---|---|---|
 | REQ-074; SCN-259–262 | [SPEC-009 requirements](.specs/SPEC-009-lan-collaboration/requirements.md) | Both desktop apps host and join the same sessions through one core-owned protocol, with exact bytes, reported path collisions and no silent identity adoption between apps. |
+| REQ-084; SCN-283–291 | [SPEC-009 requirements](.specs/SPEC-009-lan-collaboration/requirements.md) | Devices pair by self-signed, pinned keys: discovery and invitation fallback, Secured (comparison code) and Open sessions, known people with one-click rejoin, and warnings on a changed key. |
+| REQ-085; SCN-292–295 | [SPEC-009 requirements](.specs/SPEC-009-lan-collaboration/requirements.md) | Project discussions and creation proposals are shared in a session; private agent discussions stay local and only the host creates a specification. |
 | REQ-063–070; SCN-186–197, 239–244, 253–257 | [SPEC-010 requirements](.specs/SPEC-010-claude-code-provider/requirements.md) | Claude Code as an optional second provider: user's own installation and sign-in, provider-agnostic model selection with a curated allowlist, per-tool-class containment, workflow parity, privacy, version compatibility, invocation contract and fake-provider tests. |
 
 The cross-specification [parity ledger](.specs/PARITY-LEDGER.md) is created by SPEC-007 and extended by SPEC-008 and SPEC-010.
