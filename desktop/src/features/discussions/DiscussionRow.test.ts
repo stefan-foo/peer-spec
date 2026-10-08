@@ -21,6 +21,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   last_activity_at: null,
   preview: { author: "LocalHuman", text: "What do we call it?" },
   attention: null,
+  group: "Recent",
   ...overrides,
 });
 

@@ -1,0 +1,247 @@
+//! Cross-specification inbox over the published catalog (SPEC-014 REQ-077).
+//! One SQLite statement returns a page and open-group counts, including on empty pages.
+//! The summary module owns group derivation; this module owns membership and continuation.
+use super::summaries::{SUMMARY_ROWS, summary_row};
+use super::*;
+
+/// Inbox visibility. Open is the default; resolved rows have no group.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionInboxFilter {
+    #[default]
+    Open,
+    Resolved,
+}
+
+/// Opaque, versioned continuation. Valid only for the project scope and filter that produced it.
+/// It records a key, not a snapshot: a discussion that changes group/activity may move across it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiscussionInboxCursor(String);
+
+impl DiscussionInboxCursor {
+    /// Wraps a previously returned token; the inbox validates it when used.
+    pub fn new(token: String) -> Self {
+        Self(token)
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    fn decode(
+        &self,
+        project_id: Option<&str>,
+        filter: DiscussionInboxFilter,
+    ) -> Result<InboxKey, WorkbenchError> {
+        let invalid = || {
+            WorkbenchError::InvalidInput(
+                "The inbox cursor is not valid for this filter and project.".into(),
+            )
+        };
+        let payload = self.0.strip_prefix("i1.").ok_or_else(invalid)?;
+        let (scope, stored_filter, rank, activity, ordinal): (
+            Option<String>,
+            DiscussionInboxFilter,
+            i64,
+            i64,
+            i64,
+        ) = serde_json::from_str(payload).map_err(|_| invalid())?;
+        if scope.as_deref() != project_id
+            || stored_filter != filter
+            || activity < -1
+            || ordinal <= 0
+            || !(match filter {
+                DiscussionInboxFilter::Open => 0..=4,
+                DiscussionInboxFilter::Resolved => 5..=5,
+            })
+            .contains(&rank)
+        {
+            return Err(invalid());
+        }
+        Ok(InboxKey {
+            rank,
+            activity,
+            ordinal,
+        })
+    }
+}
+
+/// A posted discussion and its catalog destination. Standalone specifications have no project;
+/// specification identity/title are optional so project discussions can join this query later.
+/// This increment returns specification and block discussions only.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiscussionInboxRow {
+    pub discussion: DiscussionSummary,
+    pub project_id: Option<String>,
+    pub project_title: Option<String>,
+    pub specification_id: Option<String>,
+    pub specification_title: Option<String>,
+}
+
+/// Counts of all open discussions in the requested catalog/project scope, independent of paging
+/// and of the visibility filter. Waiting for you is `needs_input + ready_for_review` (REQ-078.1).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiscussionGroupCounts {
+    pub needs_input: u64,
+    pub ready_for_review: u64,
+    pub working: u64,
+    pub unread: u64,
+    pub recent: u64,
+}
+
+/// A bounded page and open-group counts read by the same SQLite statement/snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiscussionInboxPage {
+    pub items: Vec<DiscussionInboxRow>,
+    pub counts: DiscussionGroupCounts,
+    /// Needs input plus Ready for review, from the same snapshot (REQ-078.1).
+    pub waiting_for_you_count: u64,
+    /// Present exactly when `has_more`; return unchanged with the same project scope and filter.
+    pub next_cursor: Option<DiscussionInboxCursor>,
+    pub has_more: bool,
+}
+
+/// Total inbox key: ascending group, descending committed message order, descending creation.
+struct InboxKey {
+    rank: i64,
+    activity: i64,
+    ordinal: i64,
+}
+
+impl InboxKey {
+    fn of(row: &DiscussionInboxRow) -> Self {
+        Self {
+            rank: row.discussion.group.map(DiscussionGroup::rank).unwrap_or(5),
+            activity: row.discussion.latest_message_ordinal.unwrap_or(-1),
+            ordinal: row.discussion.ordinal,
+        }
+    }
+
+    fn cursor(
+        &self,
+        project_id: Option<&str>,
+        filter: DiscussionInboxFilter,
+    ) -> Result<DiscussionInboxCursor, WorkbenchError> {
+        Ok(DiscussionInboxCursor(format!(
+            "i1.{}",
+            serde_json::to_string(&(project_id, filter, self.rank, self.activity, self.ordinal))?
+        )))
+    }
+}
+
+/// One statement: materialize scoped summaries once, count all open groups, then left-join a
+/// bounded keyset page. The count row survives even when the page is empty or beyond its end.
+fn inbox_sql() -> String {
+    format!(
+        "WITH scoped AS MATERIALIZED (
+            SELECT * FROM ({rows}) WHERE specification_id IN (SELECT value FROM json_each(?1))
+              AND (?2 IS NULL OR project_id=?2)
+         ), counts AS (
+            SELECT COUNT(*) FILTER(WHERE inbox_group=0) AS needs_input,
+                   COUNT(*) FILTER(WHERE inbox_group=1) AS ready_for_review,
+                   COUNT(*) FILTER(WHERE inbox_group=2) AS working,
+                   COUNT(*) FILTER(WHERE inbox_group=3) AS unread,
+                   COUNT(*) FILTER(WHERE inbox_group=4) AS recent FROM scoped
+         ), page AS (
+            SELECT * FROM scoped WHERE resolved=?3
+              AND (?4 IS NULL OR COALESCE(inbox_group,5)>?4
+                   OR (COALESCE(inbox_group,5)=?4 AND (activity,ordinal)<(?5,?6)))
+            ORDER BY COALESCE(inbox_group,5),activity DESC,ordinal DESC LIMIT ?7
+         ) SELECT page.*,counts.* FROM counts LEFT JOIN page ON 1=1
+           ORDER BY COALESCE(inbox_group,5),activity DESC,ordinal DESC",
+        rows = *SUMMARY_ROWS,
+    )
+}
+
+/// SQLite COUNT returns a signed integer; reject an impossible negative value at the boundary.
+fn count(row: &rusqlite::Row<'_>, name: &str) -> rusqlite::Result<u64> {
+    let index = row.as_ref().column_index(name)?;
+    let value: i64 = row.get(index)?;
+    u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
+impl Workbench {
+    /// Lists posted discussions of the published open catalog, including unavailable sources
+    /// and standalone specifications; optionally restricts to one project. Reads no files,
+    /// anchors or providers. Groups, then newest message activity, then newest creation break ties.
+    /// A cursor from another project/filter or unknown version is invalid. Counts always cover
+    /// all open discussions in the same scope, including when requesting resolved rows.
+    pub fn discussion_inbox(
+        &self,
+        project_id: Option<&str>,
+        filter: DiscussionInboxFilter,
+        cursor: Option<&DiscussionInboxCursor>,
+    ) -> Result<DiscussionInboxPage, WorkbenchError> {
+        let after = cursor
+            .map(|cursor| cursor.decode(project_id, filter))
+            .transpose()?;
+        let catalog = self.core.catalog();
+        let ids: Vec<&str> = catalog
+            .projects
+            .iter()
+            .flat_map(|project| &project.specifications)
+            .chain(&catalog.standalone_specs)
+            .map(|spec| spec.id.as_str())
+            .collect();
+        let ids = serde_json::to_string(&ids)?;
+        let reads = self.core.reads()?;
+        let mut query = reads.prepare(&inbox_sql())?;
+        let mut rows = query.query(params![
+            ids,
+            project_id,
+            filter == DiscussionInboxFilter::Resolved,
+            after.as_ref().map(|key| key.rank),
+            after.as_ref().map(|key| key.activity),
+            after.as_ref().map(|key| key.ordinal),
+            DISCUSSION_PAGE_SIZE as i64 + 1
+        ])?;
+        let mut items = Vec::new();
+        let mut counts = DiscussionGroupCounts::default();
+        while let Some(row) = rows.next()? {
+            counts = DiscussionGroupCounts {
+                needs_input: count(row, "needs_input")?,
+                ready_for_review: count(row, "ready_for_review")?,
+                working: count(row, "working")?,
+                unread: count(row, "unread")?,
+                recent: count(row, "recent")?,
+            };
+            if row.get::<_, Option<String>>("id")?.is_some() {
+                items.push(DiscussionInboxRow {
+                    discussion: summary_row(row)?,
+                    project_id: row.get("project_id")?,
+                    project_title: row.get("project_title")?,
+                    specification_id: row.get("specification_id")?,
+                    specification_title: row.get("specification_title")?,
+                });
+            }
+        }
+        let has_more = items.len() > DISCUSSION_PAGE_SIZE;
+        items.truncate(DISCUSSION_PAGE_SIZE);
+        let next_cursor = if has_more {
+            items
+                .last()
+                .map(|row| InboxKey::of(row).cursor(project_id, filter))
+                .transpose()?
+        } else {
+            None
+        };
+        Ok(DiscussionInboxPage {
+            items,
+            waiting_for_you_count: counts.needs_input + counts.ready_for_review,
+            counts,
+            next_cursor,
+            has_more,
+        })
+    }
+}
+
+#[cfg(test)]
+#[path = "inbox_tests.rs"]
+mod tests;

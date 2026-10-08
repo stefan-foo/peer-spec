@@ -444,3 +444,45 @@ Written on Windows; nothing built or run on macOS. Supersedes §22.
 - **Verify:** `./scripts/test-core.sh -p peer-spec-core data_directory files:: reader:: catalog`,
   then `build-app.sh` and `scripts/test-native-storage.sh`. Open a specification in an iCloud
   Drive folder with an evicted file (`brctl evict`): it is listed and opens after download.
+
+## 27. 2026-10-08: Core discussion inbox groups (SPEC-014 REQ-077, REQ-078.1)
+
+Written on Windows; scoped core tests, 43 host library tests (including binding regeneration),
+the FFI compile check, TypeScript typecheck/lint and 26 tests in the three changed interface test
+files passed. No native app or desktop window was started. Swift adoption is deferred.
+
+- **Core:** `DiscussionSummary.group: Option<DiscussionGroup>` derives exactly one open group:
+  NeedsInput, ReadyForReview, Working, Unread, Recent. Resolved/deleted discussions have none.
+  Attention keeps its existing precedence and explains the cause; grouping checks needs-input
+  causes before review. Working follows durable active runs, queued/running editing jobs and
+  waiting (not held) follow-ups. No time-based inference or stored group field.
+- **Inbox:** `Workbench::discussion_inbox(project_id: Option<&str>, filter:
+  DiscussionInboxFilter, cursor: Option<&DiscussionInboxCursor>) -> Result<DiscussionInboxPage,
+  WorkbenchError>` returns rows and all open-group counts in one SQLite statement/snapshot over
+  published catalog membership, including unavailable and standalone specifications. Open is the
+  default; Resolved rows have no group. Order is group rank, newest message activity, then newest
+  creation. The opaque versioned cursor rejects another filter/project. Rows carry optional
+  project/specification identities and titles; no project discussions or unposted drafts are built.
+  `waiting_for_you_count` is derived in the core as `counts.needs_input + counts.ready_for_review`.
+- **Store:** schema 13 → 14 adds `editing_jobs(specification_id,conversation_id,state)` and
+  `editing_jobs(reconciliation_run_id)` indexes transactionally, on existing stores and after
+  baseline creation. No existing row or evidence is rewritten. The 301-discussion/300-job plan
+  had correlated full job scans without these indexes; focused plan and upgrade/rollback tests
+  cover them. Older builds refuse the upgraded store; no downgrade is provided.
+- **FFI:** map `DiscussionSummary.group` and replace `discussionAttentionChanged` with
+  `discussionGroupChanged(projectId: String?, specificationId: String?)`. It invalidates inbox
+  rows/counts and destination lists when either group or attention changes, including run,
+  question, review, editing job, follow-up and discussion read/resolution commits. Regenerate
+  bindings with `build-app.sh`; the Swift switch must adopt the new case before it compiles.
+- **Swift adoption:** use the core group on list rows rather than local run/queue classification;
+  forward the inbox filter/cursor/row/count/page types and method through UniFFI when building
+  Home and the bell. Re-read those and affected specification lists on the generalized notice.
+  Standalone rows have no project; optional specification anticipates later project discussions.
+- **Verify on the Mac:** `./scripts/test-core.sh -p peer-spec-core conversations::summaries`,
+  `./scripts/test-core.sh -p peer-spec-core conversations::inbox`,
+  `./scripts/test-core.sh -p peer-spec-core change_feed` and
+  `./scripts/test-core.sh -p peer-spec-core wire` and
+  `./scripts/test-core.sh -p peer-spec-core storage::tests`, then `CARGO_BIN="$(command -v cargo)"
+  ./scripts/build-app.sh` after the Swift switch update, and
+  `scripts/test-native-conversations.sh` after adopting the list. Check group moves without a
+  manual refresh, cursor paging, project closure, resolution and Waiting for you counts.

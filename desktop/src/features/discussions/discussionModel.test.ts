@@ -55,6 +55,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   last_activity_at: null,
   preview: null,
   attention: null,
+  group: "Recent",
   ...overrides,
 });
 

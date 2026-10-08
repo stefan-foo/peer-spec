@@ -32,7 +32,11 @@ const BASELINE_VERSION: i64 = 11;
 /// `BASELINE_VERSION + i` to `BASELINE_VERSION + i + 1` and must preserve every existing row.
 type Upgrade = fn(&Connection) -> Result<(), WorkbenchError>;
 /// Upgrade steps in schema order; a new schema version appends one step.
-const UPGRADES: &[Upgrade] = &[upgrade_to_12, upgrade_to_13];
+const UPGRADES: &[Upgrade] = &[
+    upgrade_to_12,
+    upgrade_to_13,
+    crate::agent::scheduling::upgrade_to_14,
+];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.

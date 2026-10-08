@@ -69,7 +69,7 @@ impl Workbench {
                     [&id],
                     |row| Ok((row.get(0)?, row.get(1)?)),
                 )?;
-            crate::conversations::publish_attention(
+            crate::conversations::publish_groups(
                 &state,
                 &specification_id,
                 Some(&conversation_id),
@@ -957,7 +957,7 @@ fn publish_decision(
     crate::agent::scheduling::publish_editing(state, specification_id)?;
     state.queue_wakeups().raise(specification_id);
     // A decided or recovered proposal no longer waits for review.
-    crate::conversations::publish_attention(state, specification_id, None)?;
+    crate::conversations::publish_groups(state, specification_id, None)?;
     Ok(())
 }
 

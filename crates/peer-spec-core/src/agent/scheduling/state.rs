@@ -29,6 +29,16 @@ CREATE TABLE editing_worker_receipts (
  job_id TEXT PRIMARY KEY REFERENCES editing_jobs(id), receipt TEXT NOT NULL);
 ";
 
+/// Schema 13 → 14: indexed discussion job state and worker reconciliation lookup for inbox
+/// derivation. Called within the store's transactional upgrade; no existing rows are rewritten.
+pub(crate) fn upgrade_to_14(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE INDEX editing_jobs_conversation_state ON editing_jobs(specification_id,conversation_id,state);
+        CREATE INDEX editing_jobs_reconciliation_run ON editing_jobs(reconciliation_run_id);",
+    )?;
+    Ok(())
+}
+
 pub(crate) fn options(
     store: &Store,
     specification_id: Option<&str>,
@@ -218,7 +228,7 @@ pub(crate) fn publish_editing(state: &WriterSection<'_>, id: &str) -> Result<(),
     if published {
         state.queue_wakeups().raise(id);
         // A job's state or the pause can change which discussions hold the queue.
-        crate::conversations::publish_attention(state, id, None)?;
+        crate::conversations::publish_groups(state, id, None)?;
     }
     Ok(())
 }
