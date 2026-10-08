@@ -34,9 +34,10 @@ pub fn save_last_selected_specification(
         .as_deref()
         .is_some_and(|id| id.is_empty() || id.len() > window_selection::MAX_ID_LENGTH)
     {
-        return Err(failure(WorkbenchError::InvalidInput(
-            "A specification id is not empty and at most 64 characters.".into(),
-        )));
+        return Err(failure(WorkbenchError::InvalidInput(format!(
+            "A specification id is not empty and at most {} bytes.",
+            window_selection::MAX_ID_LENGTH
+        ))));
     }
     let Some(data_directory) = launched.opened_data_directory() else {
         return Ok(());

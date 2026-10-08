@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 
 import { Icon } from "../../components";
-import type { WaitingDiscussion } from "../../ipc/discussions";
+import type { DiscussionInboxRow } from "../../generated/bindings";
 import { waitingRow } from "./homeModel";
 
 import "./home.css";
@@ -13,9 +13,9 @@ export function InboxRow({
   onOpen,
   ...buttonProps
 }: {
-  item: WaitingDiscussion;
+  item: DiscussionInboxRow;
   now: Date;
-  onOpen: (item: WaitingDiscussion) => void;
+  onOpen: (item: DiscussionInboxRow) => void;
 } & Omit<ComponentProps<"button">, "onClick" | "children">) {
   const row = waitingRow(item, now);
   return (
@@ -34,7 +34,7 @@ export function InboxRow({
       <span className="home-waiting-title" title={row.title}>
         {row.title}
       </span>
-      <span className="home-waiting-specification" title={row.specificationTitle}>
+      <span className="home-waiting-specification" title={row.specificationTitle ?? undefined}>
         {row.specificationTitle}
       </span>
       {row.badge !== null && (

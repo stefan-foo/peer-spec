@@ -394,7 +394,7 @@ The behavior to match:
 
 Written on Windows; typechecked, linted and unit-tested under happy-dom, not seen on screen (the
 `toolbar`, `home` and `reader` e2e scenarios were updated, not run). Deliberate deviation: DESIGN.md
-improvement 65. Core and FFI are unchanged. The Swift app needs an equivalent of the following.
+improvement 66. Core and FFI are unchanged. The Swift app needs an equivalent of the following.
 
 - **Title bar:** replace the breadcrumb (`repository > specification > document`) by the selected
   specification's title as one plain label (its folder as the tooltip) and a **file strip** of the
@@ -487,7 +487,77 @@ files passed. No native app or desktop window was started. Swift adoption is def
   `scripts/test-native-conversations.sh` after adopting the list. Check group moves without a
   manual refresh, cursor paging, project closure, resolution and Waiting for you counts.
 
-## 28. 2026-10-08: Durable bell and one agent status (SPEC-014 T3, Direction C)
+## 28. 2026-10-08: Document and Discussions views instead of the per-file rail (SPEC-014 T2.2, increment 1)
+
+Written on Windows; typechecked, linted and unit-tested under happy-dom, not seen on screen (the
+`discussions` e2e scenario was rewritten for the acceptance checks, not run). Deliberate deviation:
+DESIGN.md improvement 67, from `desktop/design/discussions-layout-2026-10-08.md` (Option 1). Core
+and FFI are unchanged: the view uses `discussion_summaries` with the `NeedsAttention`, `Open` and
+`Resolved` filters and both scopes. The Swift app keeps its rail until it adopts this (SPEC-014 D4);
+when it does:
+
+- **Replace the rail** (`ReaderDiscussionRail.swift`: the floating or docked list of the *shown
+  file's* discussions beside the text) with two views of a selected specification in the detail
+  column: **Document** (the reader at full width, block markers and the inline overlay) and
+  **Discussions** (replaces the reader: one list of every discussion of the specification, block
+  and specification-wide, every file, beside one thread). Switch with a trailing **Discussions**
+  item after the file strip of §25 (with a count of the `NeedsAttention` rows) and ⇧⌘D; each
+  specification keeps the view it was left in, and both views keep their state (reading position,
+  selection, list scroll) while the other is shown. Read | Source and the View menu belong to
+  Document. The navigator never collapses for discussions; below 760 pt of detail width the view
+  is one column (list, then thread with Back).
+- **List:** a start field "Start a discussion about this specification…" at the top (the only place
+  a specification-wide discussion starts, D8), then **Needs you**, **Open** (unposted composers,
+  then `Open` minus the ids already listed) and **Resolved** behind a Show pop-up ("Open", "Open
+  and resolved"); rows as today's list rows. Select the first row when nothing is selected; ↑/↓
+  select without moving the document, Return moves to the composer.
+- **Thread:** a block discussion's thread starts with the quoted `selected_source` (three lines,
+  then a fade), its location and **Show in document** (⌥Return), which switches to Document,
+  scrolls to the block and opens its overlay. The overlay's action to the list is named **Open in
+  Discussions**. A reply streams in place and never switches views or takes focus.
+- **Keep the scroll-bar marks.** `ReaderScrollOverview.swift` and the overview of verified passage
+  extents beside the scroller (`ReaderDiscussionOverview`) stay in Document: they are the "where
+  are people talking" signal for SPEC-009. The desktop app adds the same track in increment 2 from
+  the renderer's `scrollOverview.markers`; when the rail goes, keep the track and its click (scroll
+  to the block, open the overlay).
+- **Entries:** the bell, Activity and Home's "Waiting for you" open the Discussions view with the
+  discussion selected; a located block discussion from Home still opens at its overlay in Document.
+- **Verify:** `desktop/` `npx vitest run src/features/discussions src/app/FileStrip.test.ts`; on
+  Swift, a native check at 1200 x 800 that Discussions fills the detail column with the navigator
+  visible, ⇧⌘D twice returns to the same reading position, and Show in document opens the overlay.
+
+## 29. 2026-10-08: Suggestions in the document and the review bar (T4.1)
+
+The desktop now uses the core's `InlinePlacement` and the shared renderer's slots, as Swift does.
+It adds a specification-wide review bar and replaces expanded thread diffs with publication records.
+Swift should adopt:
+
+- **Review bar:** pinned above the reader while the specification has outstanding suggestions;
+  counts from the core preview blocks, grouped by inventory file. Accept all names the changes and
+  files in its scope; Reject all names the specification's outstanding suggestions. Both use exact
+  displayed evidence, stop on a refusal and leave the error visible. Unplaceable passages keep
+  “Review exact source”; Source hides slots and offers “Show in Read”.
+- **Previous/Next:** core span order within document inventory order, opening another document
+  through existing navigation. Brackets step while focus is in the host reader, excluding text
+  fields. Swift can handle the chord natively; the desktop's sandboxed frame cannot forward it
+  under today's protocol. No automatic navigation follows arrivals or refused decisions.
+- **Thread record:** “Suggested 4 changes in 2 files · Show in document”, scrolling to the first
+  slot even when the document first needs opening; “Review exact source” retains full review.
+  In discussion on a slot opens and focuses that record. Detached desktop threads retain exact
+  review; opening a document in another window needs a future navigation contract.
+- **Position and actions:** slot insertion/removal uses the shared renderer's existing live-refresh
+  anchor. Slot controls are native host buttons at reported rectangles, at 22 px regardless of reader
+  zoom. Core availability chooses block acceptance or proposal acceptance. The core has no block
+  rejection, so Reject is explicitly a whole-suggestion action.
+- **Verify:** from `desktop/`, `npm run typecheck`, `npm run lint`,
+  `npx vitest run src/features/review src/features/reader src/features/discussions`. Tests cover
+  collection/change-feed refresh, revision drop, ordering, scope labels, exact evidence, stopping on
+  refusal, slot wiring and insertion/removal anchoring. On Windows, typecheck and lint passed;
+  the focused suite passed 20 files and 86 tests before the lint/type corrections (only failed
+  checks were repeated). The e2e scenario also passed `node --check`. No app or e2e harness was run; mounted
+  light/dark, resizing, focus, accessibility and reading-position checks remain required.
+
+## 30. 2026-10-08: Durable bell and one agent status (SPEC-014 T3, Direction C)
 
 Written on Windows. Seen on screen only in its empty state (toolbar e2e screenshots); rows,
 Stop and restart persistence not seen.
@@ -503,7 +573,7 @@ Validation results are recorded in SPEC-014 T3. No schema upgrade (schema 14 ret
   Changed rows publish ConversationChanged and the existing derived group notice.
 - **Desktop:** the bell and Activity button, their warning dot and session-only completions
   are removed. One Agent Status item shows idle, Working (inbox count) or N need you
-  (bell attention count, shared with Home). Popover sections use the shared Home rows;
+  (the inbox's Waiting for you count, shared with Home). Popover sections use the shared Home rows;
   working rows offer Stop on active runs and Mark replies read sends observed versions.
   Replies never navigate or focus by themselves. Reduce Motion uses a static glyph.
   The selected specification's footer and Settings offer mode and Pause / Resume;

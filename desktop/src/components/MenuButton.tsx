@@ -30,6 +30,8 @@ const submenuHoverDelayMilliseconds = 250;
 interface MenuEntry {
   /** Sentence-case label; a trailing ellipsis when the action asks for more input. */
   label: string;
+  /** Identifies the entry when another entry of the menu can share its label; defaults to the label. */
+  id?: string;
   disabled?: boolean;
   /** Draws a separator above this entry. */
   separated?: boolean;
@@ -58,6 +60,11 @@ export type MenuAction = MenuItemAction | MenuSubmenu;
 
 function isSubmenu(action: MenuAction): action is MenuSubmenu {
   return "submenu" in action;
+}
+
+/** What identifies an entry among its siblings: its `id`, else its label. */
+function entryId(action: MenuAction): string {
+  return action.id ?? action.label;
 }
 
 /** Props of {@link MenuButton}. */
@@ -216,7 +223,7 @@ function MenuPanel({
   // The entry the open submenu is anchored to.
   const submenuAnchor = useRef<HTMLButtonElement | null>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
-  const [openSubmenu, setOpenSubmenu] = useState<{ label: string; focusFirst: boolean } | null>(null);
+  const [openSubmenu, setOpenSubmenu] = useState<{ id: string; focusFirst: boolean } | null>(null);
 
   useAnchoredOverlay(
     true,
@@ -252,8 +259,8 @@ function MenuPanel({
 
   const openSubmenuOf = (entry: MenuSubmenu, fromKeyboard: boolean) => {
     cancelHover();
-    submenuAnchor.current = entryRefs.current.get(entry.label) ?? null;
-    setOpenSubmenu({ label: entry.label, focusFirst: fromKeyboard });
+    submenuAnchor.current = entryRefs.current.get(entryId(entry)) ?? null;
+    setOpenSubmenu({ id: entryId(entry), focusFirst: fromKeyboard });
   };
 
   const closeSubmenu = (focusEntry: boolean) => {
@@ -271,7 +278,7 @@ function MenuPanel({
       return;
     }
     if (isSubmenu(entry)) {
-      if (openSubmenu?.label !== entry.label) {
+      if (openSubmenu?.id !== entryId(entry)) {
         hoverTimer.current = window.setTimeout(() => {
           openSubmenuOf(entry, false);
         }, submenuHoverDelayMilliseconds);
@@ -303,7 +310,7 @@ function MenuPanel({
         focusAt(items.length - 1);
         break;
       case "ArrowRight": {
-        const entry = actions.find((action) => entryRefs.current.get(action.label) === items[index]);
+        const entry = actions.find((action) => entryRefs.current.get(entryId(action)) === items[index]);
         if (entry === undefined || !isSubmenu(entry)) {
           return;
         }
@@ -333,7 +340,7 @@ function MenuPanel({
   };
 
   const open =
-    openSubmenu === null ? undefined : actions.find((action) => action.label === openSubmenu.label);
+    openSubmenu === null ? undefined : actions.find((action) => entryId(action) === openSubmenu.id);
 
   return (
     <>
@@ -350,16 +357,16 @@ function MenuPanel({
           const submenu = isSubmenu(action);
           return (
             <li
-              key={action.label}
+              key={entryId(action)}
               role="none"
               className={action.separated === true ? "ps-menu-separated" : undefined}
             >
               <button
                 ref={(element) => {
                   if (element === null) {
-                    entryRefs.current.delete(action.label);
+                    entryRefs.current.delete(entryId(action));
                   } else {
-                    entryRefs.current.set(action.label, element);
+                    entryRefs.current.set(entryId(action), element);
                   }
                 }}
                 type="button"
@@ -367,8 +374,8 @@ function MenuPanel({
                 role={submenu || action.checked === undefined ? "menuitem" : "menuitemradio"}
                 aria-checked={submenu ? undefined : action.checked}
                 aria-haspopup={submenu ? "menu" : undefined}
-                aria-expanded={submenu ? openSubmenu?.label === action.label : undefined}
-                aria-controls={submenu && openSubmenu?.label === action.label ? submenuId : undefined}
+                aria-expanded={submenu ? openSubmenu?.id === entryId(action) : undefined}
+                aria-controls={submenu && openSubmenu?.id === entryId(action) ? submenuId : undefined}
                 disabled={action.disabled}
                 tabIndex={-1}
                 onPointerEnter={() => {

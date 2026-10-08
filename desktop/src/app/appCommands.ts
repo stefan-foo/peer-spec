@@ -73,7 +73,7 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   refresh_project: "Refresh project",
   search_projects: "Search projects and specifications",
   toggle_sidebar: "Show or hide sidebar",
-  toggle_discussions: "Show or hide discussions",
+  toggle_discussions: "Show document or discussions",
   show_notifications: "Show agent status",
   show_activity: "Show edit history",
   find_in_document: "Find in document",
@@ -158,7 +158,21 @@ function register(command: AppCommand, handler: () => void): () => void {
   };
 }
 
+/**
+ * Whether a modal dialog (a sheet, Settings, the command palette) is open. Every dialog of the
+ * interface is a modal `<dialog>`, which owns the keyboard while it is open.
+ */
+function modalDialogOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}
+
 function run(requested: AppCommand, source: CommandSource): void {
+  // A modal dialog suspends the application's shortcuts and menu commands, so nothing acts behind
+  // it. Quit still works: it asks about unsaved work in a dialog of its own. The dialog's own
+  // controls (the palette running a command it was asked for) are `interface` requests.
+  if (source !== "interface" && requested !== "quit" && modalDialogOpen()) {
+    return;
+  }
   // As in the native app, Find searches the projects while the project tree (the only tree) has focus.
   const inCatalogTree = (document.activeElement?.closest('[role="tree"]') ?? null) !== null;
   const command = requested === "find_in_document" && inCatalogTree ? "search_projects" : requested;
@@ -179,14 +193,18 @@ export function runAppCommand(command: AppCommand): void {
   run(command, "interface");
 }
 
-/** Whether a control is mounted that handles `command` now; the palette lists only such commands. */
+/** Whether a mounted, enabled control handles `command` now; the palette lists only such commands. */
 export function isAppCommandAvailable(command: AppCommand): boolean {
   return handlers.has(command);
 }
 
-/** Registers `handler` for `command` while the calling component is mounted; the latest registration wins. */
-export function useAppCommand(command: AppCommand, handler: () => void): void {
-  useEffect(() => register(command, handler), [command, handler]);
+/**
+ * Registers `handler` for `command` while the calling component is mounted and `enabled`; the
+ * latest registration wins. A command that cannot act now (no project selected, one file only) is
+ * not registered, so the palette does not offer it and its shortcut does nothing.
+ */
+export function useAppCommand(command: AppCommand, handler: () => void, enabled = true): void {
+  useEffect(() => (enabled ? register(command, handler) : undefined), [command, handler, enabled]);
 }
 
 /**

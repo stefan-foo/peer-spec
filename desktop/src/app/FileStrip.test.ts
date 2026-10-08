@@ -20,6 +20,9 @@ const specification = [
   entry("gwt.yaml", "SourceText"),
 ];
 
+/** The trailing Discussions tab while Document is shown and nothing needs the person. */
+const discussionsTab = { selected: false, count: null, onShow: () => undefined };
+
 /** Gives every tab a width and the strip the room, as a browser's layout would. */
 function layout(room: number): () => void {
   const spy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -55,14 +58,29 @@ describe("FileStrip", () => {
   it("is a tab list of the files in the core's order with the shown one selected", () => {
     restoreLayout = layout(10_000);
     const view = mount(
-      h(FileStrip, { documents: specification, shownPath: "requirements.md", onOpen: vi.fn() }),
+      h(FileStrip, {
+        discussions: discussionsTab,
+        documents: specification,
+        shownPath: "requirements.md",
+        onOpen: vi.fn(),
+      }),
     );
-    expect(query(view.container, '[role="tablist"]').getAttribute("aria-label")).toBe("Files");
-    expect(labels(view.container)).toEqual(["ADRs", "Design", "Requirements", "Tasks", "More"]);
+    expect(query(view.container, '[role="tablist"]').getAttribute("aria-label")).toBe(
+      "Files and discussions",
+    );
+    expect(labels(view.container)).toEqual([
+      "ADRs",
+      "Design",
+      "Requirements",
+      "Tasks",
+      "More",
+      "Discussions",
+    ]);
     expect(tabs(view.container).map((tab) => tab.getAttribute("aria-selected"))).toEqual([
       "false",
       "false",
       "true",
+      "false",
       "false",
       "false",
     ]);
@@ -72,17 +90,33 @@ describe("FileStrip", () => {
 
   it("makes the selected tab the one tab stop", () => {
     restoreLayout = layout(10_000);
-    const view = mount(h(FileStrip, { documents: specification, shownPath: "design.md", onOpen: vi.fn() }));
-    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
-    view.rerender(h(FileStrip, { documents: specification, shownPath: null, onOpen: vi.fn() }));
-    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+    const view = mount(
+      h(FileStrip, {
+        discussions: discussionsTab,
+        documents: specification,
+        shownPath: "design.md",
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1, -1, -1]);
+    view.rerender(
+      h(FileStrip, {
+        discussions: discussionsTab,
+        documents: specification,
+        shownPath: null,
+        onOpen: vi.fn(),
+      }),
+    );
+    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
     view.unmount();
   });
 
   it("opens a file on click and moves focus with the arrow keys without opening", () => {
     restoreLayout = layout(10_000);
     const onOpen = vi.fn();
-    const view = mount(h(FileStrip, { documents: specification, shownPath: "design.md", onOpen }));
+    const view = mount(
+      h(FileStrip, { discussions: discussionsTab, documents: specification, shownPath: "design.md", onOpen }),
+    );
     const [, design, requirements] = tabs(view.container);
     design?.focus();
     pressKey(design as HTMLElement, "ArrowRight");
@@ -100,7 +134,9 @@ describe("FileStrip", () => {
   it("opens a subfolder's files from its menu tab", () => {
     restoreLayout = layout(10_000);
     const onOpen = vi.fn();
-    const view = mount(h(FileStrip, { documents: specification, shownPath: "design.md", onOpen }));
+    const view = mount(
+      h(FileStrip, { discussions: discussionsTab, documents: specification, shownPath: "design.md", onOpen }),
+    );
     click(tabs(view.container)[0] as HTMLElement);
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
     expect(items.map((item) => item.textContent)).toEqual(["ADR 001 opening"]);
@@ -112,10 +148,18 @@ describe("FileStrip", () => {
   it("collapses trailing tabs into More when they do not fit, never cutting a label", () => {
     // Room for two tabs (2 x 100 + gap) beside More (100).
     restoreLayout = layout(310);
-    const view = mount(h(FileStrip, { documents: specification, shownPath: "tasks.md", onOpen: vi.fn() }));
-    expect(labels(view.container)).toEqual(["ADRs", "Design", "More"]);
+    const view = mount(
+      h(FileStrip, {
+        discussions: discussionsTab,
+        documents: specification,
+        shownPath: "tasks.md",
+        onOpen: vi.fn(),
+      }),
+    );
+    // Discussions is outside the measured files, so it never collapses.
+    expect(labels(view.container)).toEqual(["ADRs", "Design", "More", "Discussions"]);
     // The shown file is in More, which is therefore the selected tab and the tab stop.
-    const more = tabs(view.container).at(-1) as HTMLElement;
+    const more = tabs(view.container).at(-2) as HTMLElement;
     expect(more.getAttribute("aria-selected")).toBe("true");
     click(more);
     const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
@@ -124,10 +168,62 @@ describe("FileStrip", () => {
     view.unmount();
   });
 
-  it("draws nothing for a specification without files", () => {
+  it("lists a collapsed folder and a file that share a label in More as two entries", () => {
+    // No room for any tab: the "notes" folder collapses into More beside the file named "Notes".
+    restoreLayout = layout(100);
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const onOpen = vi.fn();
+    const view = mount(
+      h(FileStrip, {
+        discussions: discussionsTab,
+        documents: [entry("notes/a.md"), entry("Notes", "SourceText")],
+        shownPath: null,
+        onOpen,
+      }),
+    );
+    expect(labels(view.container)).toEqual(["More", "Discussions"]);
+    click(tabs(view.container)[0] as HTMLElement);
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Notes", "Notes"]);
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+    view.unmount();
+  });
+
+  it("keeps only the Discussions tab for a specification without files", () => {
     restoreLayout = layout(10_000);
-    const view = mount(h(FileStrip, { documents: [], shownPath: null, onOpen: vi.fn() }));
-    expect(view.container.querySelector('[role="tablist"]')).toBeNull();
+    const view = mount(
+      h(FileStrip, { discussions: discussionsTab, documents: [], shownPath: null, onOpen: vi.fn() }),
+    );
+    expect(labels(view.container)).toEqual(["Discussions"]);
+    view.unmount();
+  });
+
+  it("selects only the Discussions tab while Discussions is shown, with its needs-you count", () => {
+    restoreLayout = layout(10_000);
+    const onShow = vi.fn();
+    const view = mount(
+      h(FileStrip, {
+        discussions: { selected: true, count: "2", onShow },
+        documents: specification,
+        shownPath: "requirements.md",
+        onOpen: vi.fn(),
+      }),
+    );
+    const all = tabs(view.container);
+    expect(all.map((tab) => tab.getAttribute("aria-selected"))).toEqual([
+      "false",
+      "false",
+      "false",
+      "false",
+      "false",
+      "true",
+    ]);
+    expect(all.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, -1, -1, 0]);
+    const discussions = all.at(-1) as HTMLElement;
+    expect(discussions.textContent).toBe("Discussions2, 2 need you");
+    click(discussions);
+    expect(onShow).toHaveBeenCalledTimes(1);
     view.unmount();
   });
 });

@@ -147,13 +147,29 @@ export function ProjectSidebar({
   // listed again whenever the catalog is stale: a scan after a change on disk (`CatalogChanged`),
   // missed notices (`Resync`) or a manual refresh. The previous listing stays while it reloads.
   const activeSpecification = activeSpecificationId(selection);
-  // A specification that becomes selected, from the tree or from a link or the title bar, is
-  // expanded to show its documents (adjusted while rendering, so no frame shows it collapsed).
-  const [expandedFor, setExpandedFor] = useState<string | null>(null);
-  if (activeSpecification !== expandedFor) {
-    setExpandedFor(activeSpecification);
+  // A specification that becomes selected, from the tree or from a link, the title bar or the
+  // restored window, is expanded to show its documents, inside its expanded project (adjusted while
+  // rendering, so no frame shows it collapsed). The expansion itself is not remembered across
+  // restarts; the selected specification is, and it is never hidden in a collapsed project.
+  const activeProject =
+    activeSpecification === null
+      ? null
+      : (presentation?.projects.find((project) =>
+          project.specifications.some((specification) => specification.id === activeSpecification),
+        )?.id ?? null);
+  const [expandedFor, setExpandedFor] = useState<{ specification: string | null; project: string | null }>({
+    specification: null,
+    project: null,
+  });
+  if (activeSpecification !== expandedFor.specification || activeProject !== expandedFor.project) {
+    setExpandedFor({ specification: activeSpecification, project: activeProject });
     if (activeSpecification !== null) {
-      setExpanded((current) => toggled(current, `specification:${activeSpecification}`, true));
+      setExpanded((current) => {
+        const withSpecification = toggled(current, `specification:${activeSpecification}`, true);
+        return activeProject === null
+          ? withSpecification
+          : toggled(withSpecification, `project:${activeProject}`, true);
+      });
     }
   }
   const [listing, setListing] = useState<DocumentListing | null>(null);
@@ -568,36 +584,42 @@ export function ProjectSidebar({
   };
 
   // The keymap (Ctrl+Shift+O, Ctrl+Alt+F, Ctrl+R; Cmd on macOS) and the host menu run these.
-  useAppCommand("add_project", () => {
-    if (ready) {
+  // A command that cannot act now is not registered, so the palette does not offer it.
+  const projectToChange =
+    ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)
+      ? selectedProjectRow
+      : undefined;
+  const projectToRefresh = ready ? selectedProject : undefined;
+  useAppCommand(
+    "add_project",
+    () => {
       setDialog({ kind: "add" });
-    }
-  });
-  useAppCommand("search_projects", () => {
-    if (ready) {
-      showSearch();
-    }
-  });
-  useAppCommand("refresh_project", () => {
-    if (ready && selectedProject !== undefined) {
-      void refresh(selectedProject);
-    }
-  });
-  useAppCommand("add_specification", () => {
-    if (ready) {
-      startCreation();
-    }
-  });
-  useAppCommand("rename_project", () => {
-    if (ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)) {
-      setDialog({ kind: "rename_project", project: selectedProjectRow });
-    }
-  });
-  useAppCommand("close_project", () => {
-    if (ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)) {
-      void close(selectedProjectRow);
-    }
-  });
+    },
+    ready,
+  );
+  useAppCommand("search_projects", showSearch, ready);
+  useAppCommand(
+    "refresh_project",
+    () => {
+      if (projectToRefresh !== undefined) void refresh(projectToRefresh);
+    },
+    projectToRefresh !== undefined,
+  );
+  useAppCommand("add_specification", startCreation, ready && canStartCreation);
+  useAppCommand(
+    "rename_project",
+    () => {
+      if (projectToChange !== undefined) setDialog({ kind: "rename_project", project: projectToChange });
+    },
+    projectToChange !== undefined,
+  );
+  useAppCommand(
+    "close_project",
+    () => {
+      if (projectToChange !== undefined) void close(projectToChange);
+    },
+    projectToChange !== undefined,
+  );
 
   const isExpanded = useCallback(
     (node: TreeNode) => {

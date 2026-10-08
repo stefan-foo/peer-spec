@@ -208,6 +208,20 @@ export class AppWindow {
     await this.send("Input.insertText", { text });
   }
 
+  /**
+   * Moves keyboard focus out of a sandboxed frame (the reader) to the application page. The app's
+   * keyboard shortcuts listen in the application page only: a key pressed with focus in the reader
+   * frame stays in that frame, so a shortcut must be sent from the page. (A person's shortcut with
+   * focus in the frame reaches the app only where the native menu has the accelerator; the
+   * harness sends no native accelerators.)
+   */
+  async focusApplicationPage() {
+    await this.evaluate(`(() => {
+      const active = document.activeElement;
+      if (active instanceof HTMLIFrameElement) active.blur();
+    })()`);
+  }
+
   /** Presses and releases `key` (`Enter`, `Escape`, `,`, a letter, ...) with optional modifiers. */
   async press(key, { ctrl = false, shift = false, alt = false } = {}) {
     const definition = keyDefinition(key);
