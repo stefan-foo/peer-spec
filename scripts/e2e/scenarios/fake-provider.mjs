@@ -43,6 +43,7 @@ function providerScript(finalText) {
       { method: "config/read", steps: [{ respond: { config: { windows: { sandbox: "elevated" }, web_search: "disabled", features: {} } } }] },
       ...probeRules,
       { method: "thread/start", steps: [{ respond: boundary }] },
+      { method: "thread/resume", steps: [{ respond: boundary }] },
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
         { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
