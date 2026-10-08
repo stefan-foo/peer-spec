@@ -942,8 +942,7 @@ Each is a deliberate departure, with its reason:
     status stay. The tabs keep whole labels (they shorten only below 720 px: a label shrunk by a
     fraction of a pixel already lost four letters to its ellipsis). At the default 1200 px window the column is 890 px and everything
     is drawn. Not done: an icon before the title (it cost 20 px of the 890), moving Read | Source into
-    the View menu when narrow (it is unavailable below 660 px, as before below 540; a View entry is
-    the follow-up), and the app name on Home below 860 px stays. Selectors and accessible names the
+    the View menu when narrow (done in item 81), and the app name on Home below 860 px stays. Selectors and accessible names the
     scenarios use are unchanged; the toolbar scenario now also checks 1200, 1000 and 900 px, dark and
     light, for overflow and overlap (`08-toolbar-*.png`).
 74. **Rounder corners where a discussion is started** (2026-10-08, user: "round some edges in the
@@ -1018,8 +1017,8 @@ Each is a deliberate departure, with its reason:
     state, drafts and composer sessions are keyed by owner (`DiscussionOwner`) instead of a
     specification; the composer reads its send gating, skills, refinement and validation for the
     owner, and only a specification's composer follows its editing queue. _Not built:_ a project
-    discussion's window does not close itself when its project is closed (a specification's does);
-    a project page's list has no Resolved filter. Escape does not leave the thread (the composer
+    discussion's window does not close itself when its project is closed (a specification's does;
+    done in item 81); a project page's list has no Resolved filter. Escape does not leave the thread (the composer
     uses Escape). Focused validation, from `desktop/`:
     `npx vitest run src/features/home src/features/composer src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs home project-discussions`.
@@ -1051,6 +1050,23 @@ Each is a deliberate departure, with its reason:
     Markdown file) with the moved discussion selected in its list. Decided proposals stay read-only
     cards. Focused validation, from `desktop/`: `npx vitest run src/features/review`; on screen:
     `node scripts/e2e/run.mjs creation-review`. Item 81 is not used.
+
+81. **Review fixes: own posts are read, project discussion windows close, Read | Source in View**
+    (2026-10-09, batch review). (a) The core counts the author's own message or correction as read
+    when it is posted, in the posting transaction, unless an unseen agent reply is waiting (then the
+    acknowledgement stays behind it), so the rail, the inbox and the tabs no longer show a person's
+    own post as unread; the interface's read marking is unchanged. (b) A project discussion's
+    window closes when its project is closed, as a specification discussion's does: the window asks
+    the complete catalog whether the discussion's owner (a specification, or an opened project) is
+    still in it (`useOwnerRegistered`); its drafts are saved on page hide as before. (c) The View
+    menu lists **Read** and **Source** first (current mode checked, Ctrl+1 and Ctrl+2) so the mode
+    stays reachable below 660 px, where the Read | Source control leaves the bar; it is listed at
+    every width, like the macOS View menu, so no width measurement leaves the stylesheet. The Git
+    dialog's backdrop was checked too: it is the shared modal sheet and dims the page (dark and
+    light, from the footer and the project menu; the `repository` scenario asserts it). Focused
+    validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --test discussion_rules`, from
+    `desktop/` `npx vitest run src/app src/ipc src/features/discussions`; on screen,
+    `node scripts/e2e/run.mjs toolbar repository project-discussion-window`.
 
 ## Implementation map
 
