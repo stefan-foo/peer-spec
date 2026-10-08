@@ -254,6 +254,15 @@ export type AppInfo = {
 /**  Why a returned attachment refers to the current snapshot. */
 export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
 
+/**
+ *  Durable attention and unread agent replies across the open catalog. Items are bounded,
+ *  while `attention_count` covers every NeedsInput and ReadyForReview discussion.
+ */
+export type BellPage = {
+	items: DiscussionInboxRow[],
+	attention_count: number,
+};
+
 /**  Whether a provider can perform one worker-context maintenance action (REQ-062.3). */
 export type Capability = 
 /**
@@ -765,6 +774,8 @@ export type DiscussionSummary = {
 	latest_message_ordinal: number | null,
 	/**  Messages exist beyond the version the person last read. */
 	is_unread: boolean,
+	/**  Unread messages exist and the newest message's current author is an agent. */
+	has_unread_agent_reply: boolean,
 	/**
 	 *  When the newest message was first committed (its first version's `recorded_at`, UTC
 	 *  `YYYY-MM-DDTHH:MM:SS.sssZ`); corrections do not move it, as they do not move the order.
@@ -1592,6 +1603,12 @@ export type QueuePauseReason =
 "NeedsResubmission" | 
 /**  Dispatching the next request failed unexpectedly; the stored text is the diagnostic. */
 "DispatchFailed";
+
+/**  Observed message version to acknowledge in an atomic cross-discussion read operation. */
+export type ReadTarget = {
+	conversation_id: string,
+	message_version: number,
+};
 
 /**
  *  A confirmed action that resolves a blocker. Source operations take
