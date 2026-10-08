@@ -90,6 +90,7 @@
     "allow-refine-prompt",
     "allow-agent-configuration",
     "allow-discover-agent",
+    "allow-latest-agent-setup",
     "allow-discover-skills",
     "allow-validate-skill-mentions",
     "allow-rank-skills",

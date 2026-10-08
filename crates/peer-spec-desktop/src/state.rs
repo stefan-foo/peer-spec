@@ -111,6 +111,30 @@ impl LaunchedWorkbench {
         Ok(fresh.archived_directory)
     }
 
+    /// Starts the open workbench's provider model discovery for this launch (SPEC-014 D12), so
+    /// the first composer has its models without a manual step. The core runs it on its external
+    /// lane, records the result for every window and cancels it when the workbench closes; a
+    /// second call discovers nothing more. Does nothing while the open is refused. Call it after
+    /// the launch, a retry or a Start fresh opened the workbench.
+    pub(crate) fn discover_provider(&self) {
+        let Ok(workbench) = self.workbench() else {
+            return;
+        };
+        let discovery = workbench.discover_agent_at_launch();
+        tauri::async_runtime::spawn(async move {
+            // A provider that cannot start settles as an unavailable setup the composer shows;
+            // only a discovery that failed outright (other than a shutdown cancel) is logged.
+            if let Err(error) = discovery.await
+                && !matches!(
+                    error,
+                    WorkbenchError::Cancelled(_) | WorkbenchError::Closed(_)
+                )
+            {
+                crate::log::warning("desktop.provider", error.code());
+            }
+        });
+    }
+
     /// Releases the data directory before the process exits, the last step of the quit flow
     /// (T3.5): the core stops every agent and queue dispatcher (queues are paused, not cancelled),
     /// joins them within its own bound and closes storage and the directory lock. Fails with the

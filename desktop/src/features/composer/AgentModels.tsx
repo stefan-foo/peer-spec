@@ -13,7 +13,7 @@ import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type { AgentConfiguration, AgentSetup, AgentSwitches } from "../../generated/bindings";
 import { agentSwitches } from "../../ipc/agentSettings";
-import { agentConfiguration, discoverAgent } from "../../ipc/composer";
+import { agentConfiguration, discoverAgent, latestAgentSetup } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 
@@ -36,7 +36,7 @@ export interface AgentModelsState {
    * `undefined` until read.
    */
   switches: AgentSwitches | undefined;
-  /** The result of the last discovery; `null` until the person asks for the models. */
+  /** The result of the last discovery; `null` until the launch's discovery (or one the person asked for) settled. */
   setup: AgentSetup | null;
   discovering: boolean;
   failure: string | null;
@@ -66,10 +66,12 @@ const AgentModelsContext = createContext<AgentModelsState | null>(null);
 
 /**
  * Owns the provider facts every composer of the window shows (SPEC-008 T3.2). Reading the saved
- * selection starts nothing. Model discovery starts the provider's metadata discovery, so it
- * happens only when the person asks (Choose model, Refresh models), never because a view rendered
- * (REQ-057.5); the core caches the result and `composer_state` then judges the selected model.
- * Settings (S6, S7) shares this state: it shows the same models and saves the same selection.
+ * selection starts nothing. The launch starts the provider's model discovery (SPEC-014 D12, which
+ * overrides REQ-057.5 here): the window adopts that discovery's result, waiting while it runs,
+ * and never starts one because a view rendered; Refresh models (and Choose model, when the launch
+ * produced nothing) asks again. The core caches every result and `composer_state` then judges the
+ * selected model. Settings (S6, S7) shares this state: it shows the same models and saves the
+ * same selection.
  */
 export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
@@ -79,11 +81,15 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const settingsRevision = useSettingsRevision("Agent");
   const [setup, setSetup] = useState<AgentSetup | null>(null);
   const [discovering, setDiscovering] = useState(false);
+  // The launch's discovery is being adopted (D12); composers show it as loading models.
+  const [adopting, setAdopting] = useState(true);
   const [failure, setFailure] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
   const [discoveredAt, setDiscoveredAt] = useState<Date | null>(null);
   const [refusal, setRefusal] = useState<ProviderRefusal | null>(null);
   const operation = useRef<string | null>(null);
+  // Counts discoveries this window asked for, so an adopted launch result never replaces a newer one.
+  const asked = useRef(0);
 
   useEffect(() => {
     if (!ready) return;
@@ -115,6 +121,37 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const settled = useCallback((result: AgentSetup) => {
+    setSetup(result);
+    setDiscoveredAt(new Date());
+    setFailure(result.available ? null : (result.diagnostic ?? "Codex is unavailable."));
+    setRevision((count) => count + 1);
+  }, []);
+
+  // Adopts the launch's discovery (D12): the core waits for it while it runs and starts nothing.
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    const before = asked.current;
+    latestAgentSetup().then(
+      (result) => {
+        if (!current) return;
+        setAdopting(false);
+        if (result !== null && asked.current === before) settled(result);
+      },
+      (error: unknown) => {
+        if (!current) return;
+        setAdopting(false);
+        if (asked.current === before) {
+          setFailure(`Models could not be loaded: ${describeFailure(error)}`);
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ready, settled]);
+
   const noteFailure = useCallback((error: unknown) => {
     if (failureCode(error) === "provider_setup_required") {
       setRefusal({ code: "provider_setup_required", message: describeFailure(error) });
@@ -142,6 +179,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     if (operation.current !== null) return;
     const id = newOperationId();
     operation.current = id;
+    asked.current += 1;
     setDiscovering(true);
     setFailure(null);
     // Refreshing checks again; the next refused turn or save records a refusal anew.
@@ -150,12 +188,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       (result) => {
         operation.current = null;
         setDiscovering(false);
-        setSetup(result);
-        setDiscoveredAt(new Date());
-        if (!result.available) {
-          setFailure(result.diagnostic ?? "Codex is unavailable.");
-        }
-        setRevision((count) => count + 1);
+        settled(result);
       },
       (error: unknown) => {
         operation.current = null;
@@ -167,14 +200,14 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
         setRevision((count) => count + 1);
       },
     );
-  }, [noteFailure]);
+  }, [noteFailure, settled]);
 
   const value = useMemo<AgentModelsState>(
     () => ({
       configuration,
       switches,
       setup,
-      discovering,
+      discovering: discovering || (ready && adopting),
       failure,
       revision,
       discoveredAt,
@@ -190,6 +223,8 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       switches,
       setup,
       discovering,
+      adopting,
+      ready,
       failure,
       revision,
       discoveredAt,

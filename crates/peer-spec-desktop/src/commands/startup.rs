@@ -20,9 +20,14 @@ pub struct FreshStarted {
 /// process that held the data directory. Fails with the core's new refusal when it still applies.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn retry_open<R: Runtime>(app: AppHandle<R>) -> Result<(), WorkbenchFailure> {
-    tauri::async_runtime::spawn_blocking(move || app.state::<LaunchedWorkbench>().retry_open())
-        .await
-        .map_err(|error| failure(WorkbenchError::Unavailable(error.to_string())))?
+    tauri::async_runtime::spawn_blocking(move || {
+        let launched = app.state::<LaunchedWorkbench>();
+        launched.retry_open()?;
+        launched.discover_provider();
+        Ok(())
+    })
+    .await
+    .map_err(|error| failure(WorkbenchError::Unavailable(error.to_string())))?
 }
 
 /// Start fresh for a data directory from an earlier development version: the core archives it
@@ -31,8 +36,12 @@ pub async fn retry_open<R: Runtime>(app: AppHandle<R>) -> Result<(), WorkbenchFa
 #[tauri::command(rename_all = "snake_case")]
 pub async fn start_fresh<R: Runtime>(app: AppHandle<R>) -> Result<FreshStarted, WorkbenchFailure> {
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<LaunchedWorkbench>()
-            .start_fresh()
+        let launched = app.state::<LaunchedWorkbench>();
+        let archived = launched.start_fresh();
+        if archived.is_ok() {
+            launched.discover_provider();
+        }
+        archived
             .and_then(|archived| {
                 archived.into_os_string().into_string().map_err(|_| {
                     failure(WorkbenchError::InvalidInput(
