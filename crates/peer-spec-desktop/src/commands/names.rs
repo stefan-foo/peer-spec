@@ -90,6 +90,7 @@ pub const COMMANDS: &[&str] = &[
     "refine_prompt",
     "agent_configuration",
     "discover_agent",
+    "latest_agent_setup",
     "discover_skills",
     "validate_skill_mentions",
     "rank_skills",

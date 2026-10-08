@@ -396,8 +396,9 @@ export function Composer({
 /**
  * The model and its reasoning effort for this message (`conversations-review.md` §6.2), beside the
  * integrations the message uses. Choosing saves the discussion’s own selection and leaves the
- * Settings defaults alone. Before the models were discovered the model is a button that asks the
- * provider for them; discovery never happens because a composer rendered.
+ * Settings defaults alone. The launch discovers the models (SPEC-014 D12); until a discovery
+ * settled with models the model is a button that asks the provider for them. Discovery never
+ * happens because a composer rendered.
  */
 function AgentControls({ session }: { session: ComposerSession }) {
   const snapshot = useComposerSnapshot(session);

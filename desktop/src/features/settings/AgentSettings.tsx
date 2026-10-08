@@ -46,9 +46,9 @@ function providerState(discovering: boolean, available: boolean | undefined): st
 
 /**
  * The Agent page: Codex's state and executable, one Refresh models for the whole app, and the
- * default models (discussions, prompt refiner, diagram repair). Opening the page reads saved files only; Codex is
- * asked for its models when the person presses Refresh models, never because the page rendered
- * (REQ-057.5). A model pair saves as soon as either pop-up changes.
+ * default models (discussions, prompt refiner, diagram repair). Opening the page reads saved files only; the
+ * models are the launch's discovery (SPEC-014 D12) until the person presses Refresh models, and the
+ * page rendering never asks Codex. A model pair saves as soon as either pop-up changes.
  */
 export function AgentSettings(): ReactElement {
   const models = useAgentModels();
