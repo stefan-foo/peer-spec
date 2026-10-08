@@ -26,6 +26,11 @@ const HEADER_BYTES: usize = 5;
 // Provisional until P0 freezes the field tables (SPEC-009 D5).
 pub const HELLO_MAX_PAYLOAD: u32 = 16 * 1024;
 
+/// Largest payload of a pairing frame on the enrollment listener and of a connection-group
+/// binding frame (protocol §2.4, §3, §7).
+// Provisional until P0 freezes the field tables (SPEC-009 D5): the binding bound.
+pub const PAIRING_MAX_PAYLOAD: u32 = 16 * 1024;
+
 /// Bytes of file data in a full object chunk (protocol §5, §7).
 pub const CHUNK_SIZE: usize = 64 * 1024;
 
@@ -54,8 +59,26 @@ pub enum FrameKind {
     Checkpoint = 0x06,
     /// [`super::control::Heartbeat`].
     Heartbeat = 0x07,
+    /// `GroupAttach` (`collaboration::group`): binds a data connection to a connection group.
+    GroupAttach = 0x08,
+    /// `GroupAccepted` (`collaboration::group`): the host's answer to an attach.
+    GroupAccepted = 0x09,
     /// [`ObjectChunk`]: binary header and raw bytes.
     ObjectChunk = 0x10,
+    /// `PairRequest` (`collaboration::enrollment`).
+    PairRequest = 0x20,
+    /// `PairOffer` (`collaboration::enrollment`).
+    PairOffer = 0x21,
+    /// `PairDenied` (`collaboration::enrollment`).
+    PairDenied = 0x22,
+    /// `PairReveal` (`collaboration::enrollment`).
+    PairReveal = 0x23,
+    /// `PairCodeShown` (`collaboration::enrollment`).
+    PairCodeShown = 0x24,
+    /// `PairStatus` (`collaboration::enrollment`).
+    PairStatus = 0x25,
+    /// `AdmissionResult` (`collaboration::enrollment`).
+    AdmissionResult = 0x26,
 }
 
 impl FrameKind {
@@ -69,7 +92,16 @@ impl FrameKind {
             0x05 => Self::EventBatch,
             0x06 => Self::Checkpoint,
             0x07 => Self::Heartbeat,
+            0x08 => Self::GroupAttach,
+            0x09 => Self::GroupAccepted,
             0x10 => Self::ObjectChunk,
+            0x20 => Self::PairRequest,
+            0x21 => Self::PairOffer,
+            0x22 => Self::PairDenied,
+            0x23 => Self::PairReveal,
+            0x24 => Self::PairCodeShown,
+            0x25 => Self::PairStatus,
+            0x26 => Self::AdmissionResult,
             _ => return None,
         })
     }
@@ -81,15 +113,25 @@ impl FrameKind {
 
 /// Which connection of a member's group a decoder or encoder serves, and its phase.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the presence path has no message
-// table yet, so it has no variant.
+// table yet, so it carries only errors and heartbeats.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionPath {
     /// Before Hello negotiation on any connection: only Hello.
     Handshake,
+    /// An enrollment-listener connection after Hello: pairing messages, errors and heartbeats
+    /// only, each at most [`PAIRING_MAX_PAYLOAD`]. No content kind is allowed, so an
+    /// unadmitted device has no content path (protocol §2.2).
+    Enrollment,
+    /// A data-listener connection after Hello and before it joins a connection group: the
+    /// attach exchange and errors only (protocol §3).
+    Binding,
     /// The control connection after negotiation.
     Control,
     /// The object connection after negotiation: chunks, errors and heartbeats.
     Objects,
+    /// The presence connection after negotiation: errors and heartbeats within the negotiated
+    /// presence bound.
+    Presence,
 }
 
 /// Which frame kinds a connection accepts and the largest payload of each.
@@ -108,11 +150,32 @@ impl FrameLimits {
         }
     }
 
-    /// Limits for `path` after negotiation.
+    /// Limits of an enrollment connection after Hello.
+    pub const fn enrollment() -> Self {
+        Self {
+            path: ConnectionPath::Enrollment,
+            control_payload: PAIRING_MAX_PAYLOAD,
+        }
+    }
+
+    /// Limits of a data connection after Hello, before it joins a group.
+    pub const fn binding() -> Self {
+        Self {
+            path: ConnectionPath::Binding,
+            control_payload: PAIRING_MAX_PAYLOAD,
+        }
+    }
+
+    /// Limits for `path` after negotiation. The presence path takes the negotiated presence
+    /// bound; every other path the control bound.
     pub fn negotiated(path: ConnectionPath, negotiated: &Negotiated) -> Self {
+        let control_payload = match path {
+            ConnectionPath::Presence => negotiated.limits.presence_frame_bytes,
+            _ => negotiated.limits.control_frame_bytes,
+        };
         Self {
             path,
-            control_payload: negotiated.limits.control_frame_bytes,
+            control_payload,
         }
     }
 
@@ -121,6 +184,13 @@ impl FrameLimits {
         use FrameKind::*;
         match (self.path, kind) {
             (ConnectionPath::Handshake, Hello) => Some(HELLO_MAX_PAYLOAD),
+            (
+                ConnectionPath::Enrollment,
+                PairRequest | PairOffer | PairDenied | PairReveal | PairCodeShown | PairStatus
+                | AdmissionResult | Error | Heartbeat,
+            )
+            | (ConnectionPath::Binding, GroupAttach | GroupAccepted | Error)
+            | (ConnectionPath::Presence, Error | Heartbeat) => Some(self.control_payload),
             (
                 ConnectionPath::Control,
                 Command | Receipt | Error | EventBatch | Checkpoint | Heartbeat,
@@ -135,7 +205,10 @@ impl FrameLimits {
     fn largest_payload(&self) -> u32 {
         match self.path {
             ConnectionPath::Handshake => HELLO_MAX_PAYLOAD,
-            ConnectionPath::Control => self.control_payload,
+            ConnectionPath::Enrollment
+            | ConnectionPath::Binding
+            | ConnectionPath::Control
+            | ConnectionPath::Presence => self.control_payload,
             ConnectionPath::Objects => self.control_payload.max(CHUNK_MAX_PAYLOAD),
         }
     }

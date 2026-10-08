@@ -65,6 +65,10 @@ macro_rules! wire_names {
     };
 }
 
+// Lets the enrollment and connection-group message tables outside the codec define their wire
+// names the same way.
+pub(crate) use wire_names;
+
 pub mod command;
 pub mod control;
 pub mod events;
