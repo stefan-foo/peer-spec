@@ -1265,6 +1265,13 @@ export type ProjectRow = {
 	catalog_generation: number,
 	/**  Whether agents and network Git may run for this project's specifications (D39). */
 	trust: ProjectTrust,
+	/**
+	 *  Whether the project folder lies in a cloud-synchronized location (OneDrive and similar,
+	 *  SPEC-008 D26, DR-24): Peer Spec's own reads skip online-only files there, while Git and
+	 *  agent commands are not blocked and may download them. Interfaces show a warning. `None`
+	 *  when the check failed; the failure is logged. Additive; not carried by the FFI yet.
+	 */
+	cloud_synced: boolean | null,
 };
 
 /**  How projects are ordered in the catalog. */
@@ -1963,6 +1970,11 @@ export type SpecificationRow = {
 	modified_at: number | null,
 	/**  Latest committed comment, correction, agent reply or resolution event, in UTC. */
 	last_activity_at: string | null,
+	/**
+	 *  As [`ProjectRow::cloud_synced`], for this specification's folder. A specification inside a
+	 *  project carries its project's value.
+	 */
+	cloud_synced: boolean | null,
 };
 
 /**  How specifications are ordered inside a project and among standalone specifications. */
