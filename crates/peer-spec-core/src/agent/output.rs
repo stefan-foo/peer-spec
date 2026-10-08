@@ -1298,7 +1298,10 @@ mod tests {
             selected.files[0].before_source
         );
         let draft = app
-            .start_chat_draft(&fixture.specification_id, &uuid::Uuid::new_v4().to_string())
+            .start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+                &uuid::Uuid::new_v4().to_string(),
+            )
             .unwrap();
         let draft = app
             .save_draft(&draft.id, draft.revision, "Other", "Other discussion")

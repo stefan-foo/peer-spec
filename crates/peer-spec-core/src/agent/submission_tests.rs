@@ -10,7 +10,10 @@ use std::time::Duration;
 
 fn chat_draft(app: &Workbench, specification_id: &str, text: &str) -> crate::conversations::Draft {
     let draft = app
-        .start_chat_draft(specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     app.save_draft(&draft.id, draft.revision, "Discussion", text)
         .unwrap()

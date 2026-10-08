@@ -16,7 +16,12 @@ fn execute(app: &Workbench, sql: &str, values: impl rusqlite::Params) {
 }
 
 fn post(app: &Workbench, spec: &str, text: &str) -> String {
-    let draft = app.start_chat_draft(spec, &id()).unwrap();
+    let draft = app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(spec),
+            &id(),
+        )
+        .unwrap();
     let draft = app.save_draft(&draft.id, draft.revision, "", text).unwrap();
     app.submit_message(&draft.id, draft.revision, &id())
         .unwrap()
@@ -215,7 +220,7 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
             assert!(row.project_title.as_ref().unwrap().starts_with("Project "));
             assert_eq!(
                 row.specification_id.as_ref(),
-                Some(&row.discussion.specification_id)
+                row.discussion.specification_id.as_ref()
             );
             assert!(row.specification_title.is_some());
         }

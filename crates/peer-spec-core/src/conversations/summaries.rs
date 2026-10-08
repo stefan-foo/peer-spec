@@ -242,7 +242,9 @@ impl DiscussionCursor {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionSummary {
     pub id: String,
-    pub specification_id: String,
+    /// The discussion's owner columns: exactly one is set ([`DiscussionSummary::owner`]).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub scope: DiscussionScope,
     pub title: String,
     /// Creation order of the discussion.
@@ -265,6 +267,13 @@ pub struct DiscussionSummary {
     pub attention: Option<DiscussionAttention>,
     /// The same exclusive group used by the cross-specification inbox; absent when resolved.
     pub group: Option<DiscussionGroup>,
+}
+
+impl DiscussionSummary {
+    /// The specification or project this discussion belongs to.
+    pub fn owner(&self) -> Result<DiscussionOwner, WorkbenchError> {
+        DiscussionOwner::from_columns(self.specification_id.as_deref(), self.project_id.as_deref())
+    }
 }
 
 /// One page of discussions in the requested order.
@@ -433,9 +442,12 @@ impl Workbench {
 
 /// Shared row projection for specification lists and the inbox. Conversation columns stay first
 /// for `conversation_row`; all derived fields come from the same owning-module predicates.
+/// The discussion's own `project_id` (set only for a project discussion) is `owner_project_id`,
+/// so `project_id` stays the project of the specification. Project discussions have no
+/// specification and are not listed here until SPEC-014 T4c extends the inbox.
 pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
-        "SELECT c.id,c.specification_id,c.title,c.ordinal,c.message_version,
+        "SELECT c.id,c.specification_id,c.project_id AS owner_project_id,c.title,c.ordinal,c.message_version,
                 c.resolution_version,c.resolved,c.scope,c.read_message_version,
                 m.ordinal AS latest,origin.recorded_at AS activity_at,
                 substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
@@ -455,8 +467,8 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
 /// Maps a persisted summary without reading source, anchors or provider state.
 pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscussionSummary> {
     let preview = match (
-        row.get::<_, Option<String>>(11)?,
-        row.get::<_, Option<Actor>>(12)?,
+        row.get::<_, Option<String>>(12)?,
+        row.get::<_, Option<Actor>>(13)?,
     ) {
         (Some(body), Some(author)) => Some(DiscussionPreview {
             author,
@@ -466,10 +478,10 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
     };
     Ok(summary(
         conversation_row(row)?,
-        row.get(10)?,
+        row.get(11)?,
         preview,
-        row.get(13)?,
         row.get(14)?,
+        row.get(15)?,
     ))
 }
 
@@ -551,6 +563,7 @@ fn summary(
         is_unread: conversation.message_version > conversation.read_message_version,
         id: conversation.id,
         specification_id: conversation.specification_id,
+        project_id: conversation.project_id,
         scope: conversation.scope,
         title: conversation.title,
         ordinal: conversation.ordinal,

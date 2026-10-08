@@ -56,7 +56,12 @@ impl Fixture {
             Some(c) => self.app().start_reply_draft(c, &id()).unwrap(),
             None => self
                 .app()
-                .start_chat_draft(&self.specification_id, &id())
+                .start_chat_draft(
+                    &peer_spec_core::conversations::DiscussionOwner::specification(
+                        &self.specification_id,
+                    ),
+                    &id(),
+                )
                 .unwrap(),
         };
         let draft = self
@@ -480,7 +485,12 @@ fn oversized_capture_and_closed_project_refuse_provider_start() {
         .unwrap();
     let draft = f
         .app()
-        .start_chat_draft(&project.specifications[0].id, &id())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(
+                &project.specifications[0].id,
+            ),
+            &id(),
+        )
         .unwrap();
     let draft = f
         .app()
@@ -1014,7 +1024,10 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
         .unwrap();
     let private_draft = f
         .app()
-        .start_chat_draft(&f.specification_id, &id())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&f.specification_id),
+            &id(),
+        )
         .unwrap();
     f.app()
         .save_draft(

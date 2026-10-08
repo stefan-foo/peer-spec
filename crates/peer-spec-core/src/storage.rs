@@ -30,12 +30,31 @@ use std::time::Duration;
 const BASELINE_VERSION: i64 = 11;
 /// One schema upgrade step, run inside the caller's open transaction. Step `i` takes a store from
 /// `BASELINE_VERSION + i` to `BASELINE_VERSION + i + 1` and must preserve every existing row.
-type Upgrade = fn(&Connection) -> Result<(), WorkbenchError>;
+struct Upgrade {
+    apply: fn(&Connection) -> Result<(), WorkbenchError>,
+    /// The step rebuilds tables (SQLite's create, copy, drop and rename procedure), so
+    /// [`upgrade`] switches foreign keys off around its transaction and checks them and the
+    /// database's integrity before committing.
+    rebuilds_tables: bool,
+}
 /// Upgrade steps in schema order; a new schema version appends one step.
 const UPGRADES: &[Upgrade] = &[
-    upgrade_to_12,
-    upgrade_to_13,
-    crate::agent::scheduling::upgrade_to_14,
+    Upgrade {
+        apply: upgrade_to_12,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: upgrade_to_13,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: crate::agent::scheduling::upgrade_to_14,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: upgrade_to_15,
+        rebuilds_tables: true,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
@@ -119,6 +138,12 @@ pub(crate) enum StoreGeneration {
 /// Classifies a held directory for the version gate. The database is opened read-only without
 /// changing its journal mode; nothing is created or written.
 pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchError> {
+    inspect_for(directory, SCHEMA_VERSION)
+}
+
+/// [`inspect`] as a build that writes `schema_version` judges the directory; tests use it to show
+/// how an earlier build's gate sees an upgraded store.
+fn inspect_for(directory: &Path, schema_version: i64) -> Result<StoreGeneration, WorkbenchError> {
     let DirectoryContents {
         database_present,
         only_creation_entries,
@@ -135,7 +160,7 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version > SCHEMA_VERSION {
+    if version > schema_version {
         return Ok(StoreGeneration::Newer);
     }
     if version < BASELINE_VERSION {
@@ -257,6 +282,11 @@ fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
 /// Brings a store from its recorded schema to [`SCHEMA_VERSION`] in one immediate transaction:
 /// every pending step runs, then `user_version` is set, so a failure leaves the store at its
 /// earlier version, unmodified. A store already current is not written.
+///
+/// When a pending step rebuilds tables, foreign keys are switched off before the transaction
+/// begins (SQLite ignores the switch inside one) and on again after it commits or rolls back;
+/// before the commit `PRAGMA foreign_key_check` must find nothing and `PRAGMA quick_check` must
+/// report `ok`, otherwise the upgrade rolls back with `RecoveryRequired`.
 fn upgrade(connection: &Connection) -> Result<(), WorkbenchError> {
     let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
     if version == SCHEMA_VERSION {
@@ -270,9 +300,48 @@ fn upgrade(connection: &Connection) -> Result<(), WorkbenchError> {
                 "The local store records schema {version}, which this build cannot upgrade."
             ))
         })?;
+    if !pending.iter().any(|step| step.rebuilds_tables) {
+        return apply_upgrades(connection, pending, false);
+    }
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let upgraded = apply_upgrades(connection, pending, true);
+    // Restored whether the transaction committed or rolled back; the upgrade's own error wins.
+    let restored = connection.pragma_update(None, "foreign_keys", "ON");
+    upgraded?;
+    Ok(restored?)
+}
+
+/// Runs `pending` and records [`SCHEMA_VERSION`] in one transaction. With `verify` (a table
+/// rebuild), the foreign key and integrity checks run before the commit.
+fn apply_upgrades(
+    connection: &Connection,
+    pending: &[Upgrade],
+    verify: bool,
+) -> Result<(), WorkbenchError> {
     let transaction = connection.unchecked_transaction()?;
     for step in pending {
-        step(&transaction)?;
+        (step.apply)(&transaction)?;
+    }
+    if verify {
+        let violations: i64 =
+            transaction.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if violations != 0 {
+            return Err(WorkbenchError::RecoveryRequired(format!(
+                "The local store upgrade found {violations} broken references. Nothing was changed."
+            )));
+        }
+        let findings = transaction
+            .prepare("PRAGMA quick_check")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if findings != ["ok"] {
+            return Err(WorkbenchError::RecoveryRequired(format!(
+                "The upgraded local store failed its integrity check: {}. Nothing was changed.",
+                findings.join("; ")
+            )));
+        }
     }
     transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
     transaction.commit()?;
@@ -301,6 +370,57 @@ fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchError> {
 /// upgraded store as newer.
 fn upgrade_to_13(connection: &Connection) -> Result<(), WorkbenchError> {
     crate::agent::upgrade_to_13(connection)
+}
+
+/// Schema 14 → 15 (SPEC-014 DD-01, DD-02): a discussion, its drafts and its run reservations are
+/// owned by a specification or a project. `conversations`, `drafts` and `agent_reservations` are
+/// rebuilt ([`rebuild_table`]) with a nullable `specification_id`, a new `project_id` and a check
+/// that exactly one is set; every row keeps its values and its ordinal or rowid, and
+/// `conversations` keeps its `AUTOINCREMENT` high-water mark. Builds before schema 15 refuse an
+/// upgraded store as newer.
+fn upgrade_to_15(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::conversations::upgrade_to_15(connection)?;
+    crate::agent::upgrade_to_15(connection)
+}
+
+/// Replaces `table` with `replacement`, which the caller created and filled inside the open
+/// upgrade transaction, keeping the `sqlite_sequence` high-water mark of `table`. The caller then
+/// recreates the table's own indexes and triggers, which `DROP TABLE` removed.
+///
+/// Triggers of other tables whose bodies name `table` (the activity triggers on `message_versions`
+/// and `resolution_events` read `conversations`) must survive. The rename therefore runs with
+/// `PRAGMA legacy_alter_table=ON`: SQLite then renames only the table, and neither rewrites nor
+/// re-parses other schema entries, so those triggers and the foreign keys of other tables keep
+/// naming `table` and now resolve to the replacement. (With the default setting the rename
+/// re-parses every trigger and fails on those naming the dropped table.) The previous setting is
+/// restored afterwards. Foreign keys are off for the whole upgrade ([`upgrade`]).
+pub(crate) fn rebuild_table(
+    connection: &Connection,
+    table: &str,
+    replacement: &str,
+) -> Result<(), WorkbenchError> {
+    let sequence: Option<i64> = connection
+        .query_row(
+            "SELECT seq FROM sqlite_sequence WHERE name=?1",
+            [table],
+            |row| row.get(0),
+        )
+        .optional()?;
+    connection.execute_batch(&format!("DROP TABLE {table};"))?;
+    let legacy: bool = connection.pragma_query_value(None, "legacy_alter_table", |r| r.get(0))?;
+    connection.pragma_update(None, "legacy_alter_table", true)?;
+    let renamed =
+        connection.execute_batch(&format!("ALTER TABLE {replacement} RENAME TO {table};"));
+    connection.pragma_update(None, "legacy_alter_table", legacy)?;
+    renamed?;
+    connection.execute("DELETE FROM sqlite_sequence WHERE name=?1", [table])?;
+    if let Some(sequence) = sequence {
+        connection.execute(
+            "INSERT INTO sqlite_sequence(name,seq) VALUES(?1,?2)",
+            rusqlite::params![table, sequence],
+        )?;
+    }
+    Ok(())
 }
 
 /// One serialized writer, owned by the workbench; each connection configures durability explicitly.

@@ -20,7 +20,10 @@ fn choice(model: &str, effort: &str) -> AgentChoice {
 
 fn new_discussion(app: &Workbench, specification_id: &str, text: &str) -> String {
     let draft = app
-        .start_chat_draft(specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Discussion", text)

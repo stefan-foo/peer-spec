@@ -13,7 +13,12 @@ fn id() -> String {
 }
 
 fn post(app: &Workbench, specification: &str, body: &str) -> String {
-    let draft = app.start_chat_draft(specification, &id()).unwrap();
+    let draft = app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification),
+            &id(),
+        )
+        .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Review note", body)
         .unwrap();
@@ -51,7 +56,10 @@ fn lookup_freezes_only_unresolved_posted_threads_and_retains_historical_anchors(
     app.delete_discussion(&deleted, &preview.revision_token)
         .unwrap();
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     app.save_draft(&draft.id, draft.revision, "Private", "DRAFT_SECRET")
         .unwrap();

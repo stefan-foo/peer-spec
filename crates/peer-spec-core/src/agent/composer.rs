@@ -261,7 +261,7 @@ fn read_conversation_rows(
     let (active_run_id, _) = super::personal_run_ids(connection, conversation_id)?;
     read_rows(
         connection,
-        &conversation.specification_id,
+        conversation.require_specification()?,
         crate::conversations::preferences::for_conversation(connection, conversation_id)?,
         waiting_job_id,
         active_run_id.is_some(),
@@ -340,12 +340,14 @@ impl Workbench {
         if let Some(conversation_id) = &draft.conversation_id {
             return self.composer_state(conversation_id);
         }
+        // The composer of a project draft (its modes and editing state) arrives with SPEC-014 T4b.
+        let specification_id = draft.require_specification()?.to_owned();
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
             read_rows(
                 &transaction,
-                &draft.specification_id,
+                &specification_id,
                 draft.composer_preferences,
                 None,
                 false,

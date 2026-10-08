@@ -6,8 +6,8 @@ use crate::agent::{
 use crate::conversations::{
     Actor, DiscussionAttention, DiscussionCursor, DiscussionFilter, DiscussionGroup,
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
-    DiscussionPage, DiscussionPreview, DiscussionScope, DiscussionSort, DiscussionSummary,
-    ResolutionTarget,
+    DiscussionOwner, DiscussionPage, DiscussionPreview, DiscussionScope, DiscussionSort,
+    DiscussionSummary, ResolutionTarget,
 };
 use crate::references::ReferenceTarget;
 use crate::review::SourceRecoveryKind;
@@ -113,7 +113,8 @@ fn shutdown_preparation_has_a_pinned_shape_with_explicit_nulls() {
             }],
             unsaved_drafts: vec![ShutdownDraft {
                 draft_id: "d".into(),
-                specification_id: "s".into(),
+                specification_id: Some("s".into()),
+                project_id: None,
                 conversation_id: None,
             }],
             operations: vec![ShutdownOperation {
@@ -130,7 +131,8 @@ fn shutdown_preparation_has_a_pinned_shape_with_explicit_nulls() {
                 "queued_job_ids": [], "paused": false}],
             "git_checkouts": ["/repo"],
             "source_operations": [{"specification_id": "s", "operation_id": "op"}],
-            "unsaved_drafts": [{"draft_id": "d", "specification_id": "s", "conversation_id": null}],
+            "unsaved_drafts": [{"draft_id": "d", "specification_id": "s", "project_id": null,
+                "conversation_id": null}],
             "operations": [{"operation_id": "scan", "lane": "External"}],
             "submissions_in_flight": ["sub"],
             "refinements_in_flight": 1
@@ -372,7 +374,8 @@ fn discussion_inputs_round_trip() {
         DiscussionPage {
             items: vec![DiscussionSummary {
                 id: "c".into(),
-                specification_id: "s".into(),
+                specification_id: Some("s".into()),
+                project_id: None,
                 scope: DiscussionScope::Inline,
                 title: "t".into(),
                 ordinal: 1,
@@ -396,13 +399,32 @@ fn discussion_inputs_round_trip() {
             next_cursor: None,
             has_more: false,
         },
-        json!({"items": [{"id": "c", "specification_id": "s", "scope": "Inline", "title": "t",
+        json!({"items": [{"id": "c", "specification_id": "s", "project_id": null, "scope": "Inline", "title": "t",
             "ordinal": 1, "message_version": 2, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
             "is_unread": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
             "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}}, "text": "Done"},
             "attention": "RunFailed", "group": "NeedsInput"}], "next_cursor": null, "has_more": false}),
     );
+}
+
+#[test]
+fn discussion_owners_are_externally_tagged_and_refuse_unknown_fields() {
+    pinned(
+        DiscussionOwner::specification("s"),
+        json!({"Specification": {"specification_id": "s"}}),
+    );
+    pinned(
+        DiscussionOwner::project("p"),
+        json!({"Project": {"project_id": "p"}}),
+    );
+    for refused in [
+        json!({"Project": {"project_id": "p", "specification_id": "s"}}),
+        json!({"Project": {}}),
+        json!("Project"),
+    ] {
+        assert!(serde_json::from_value::<DiscussionOwner>(refused).is_err());
+    }
 }
 
 #[test]
