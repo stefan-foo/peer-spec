@@ -684,3 +684,38 @@ build ran, so the Swift compile and the checks below are open.
   change; `./scripts/test-core.sh -p peer-spec-core project_run_tests repository references`;
   `cargo check -p peer-spec-ffi --target aarch64-apple-darwin`; in the app, an Ask turn, a cited
   file in an answer and the `$` skill list still work in a specification discussion.
+
+## 34. 2026-10-08: Creation proposals and the discussion move (SPEC-014 T6–T7)
+
+Written on Windows; no native build or Swift edit ran. Rebuild from this core before sharing a
+schema-16 data directory; the Mac checks below remain open (SPEC-014 T9).
+
+- **Store:** schema 15 → 16 transactionally adds immutable creation proposals, receipt links and
+  operation manifests/origin/specification links. Existing README creations get one-file manifests,
+  preserving interrupted legacy recovery. A schema-15 build refuses this newer store unmodified.
+- **Core/host:** project Agent turns return reviewed creation proposals, never auto-create even with
+  auto-approve enabled. List/read/preview/reject keep immutable evidence. Explicit Create journals
+  all folders/files, verifies them, publishes with an exclusive rename, then atomically registers
+  the specification, marks the proposal Created and moves its discussion/drafts. Messages, earlier
+  project-run snapshots, captures and provider context retain their identities and evidence.
+  Later turns in that discussion use specification source and cwd; `specification_origin` exposes
+  the first revisions. Review/navigation controls are desktop T8, not this increment.
+- **FFI (DD-16):** mirrored `ChangeKind::CreationProposalChanged { conversation_id, proposal_id }`
+  is additive. Regenerate UniFFI bindings with `build-app.sh`; add an exhaustive Swift switch case
+  that ignores this notice until native adoption. Creation APIs/DTOs are intentionally not exported
+  through UniFFI yet. The T4 `TryFrom` project-value refusals and optional run specification IDs
+  remain; a moved discussion can contain earlier project runs whose `specificationId` is nil.
+- **Swift follow-up:** preserve those older runs in the moved transcript; creation cards stay
+  absent until native review is adopted. If adopting it, map the four proposal operations and
+  `create_specification_from_proposal(proposal_id, folder, plan_id)` / `specification_origin(id)`;
+  use the returned plan without synthesizing paths, and refetch on conversation/catalog/group
+  notices. After Create, select the new specification, open `requirements.md` or the first Markdown
+  file, and show the same discussion. Do not hand-edit generated Swift sources.
+- **Verify on Mac:** `./scripts/test-core.sh -p peer-spec-core --lib -- creation recovery journal
+  review::creation conversations`, `./scripts/test-core.sh -p peer-spec-core --test project_lifecycle
+  --test workbench_flows --test baseline_store`, `cargo check -p peer-spec-ffi --target
+  aarch64-apple-darwin`, then `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`. Open a
+  desktop-created schema-16 store: the moved discussion, drafts and prior project runs remain
+  readable; a later Ask has specification cwd/source, and native specification/block discussions
+  and quitting with live drafts still work. Run `./scripts/test-native-conversations.sh` after
+  binding/switch adoption. Real Codex and on-screen checks remain deliberate follow-ups.

@@ -47,6 +47,7 @@ pub use change_feed::{
     ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
     SettingsArea,
 };
+pub use creation::SpecificationOrigin;
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
 pub use diagnostics_log::{LogLevel, record_application_event};
 pub use domain::*;
@@ -54,6 +55,7 @@ pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
 pub use operations::OperationId;
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
+use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub use watch::{OpenDocument, WatchOwner, WatchRoot, WatchRoots};
@@ -379,14 +381,86 @@ impl Workbench {
                     "Review a current creation preview before creating this specification.".into(),
                 )
             })?;
-        if prepared.project_id != project_id || prepared.root != root || prepared.folder != folder {
+        if prepared.project_id != project_id
+            || prepared.root != root
+            || prepared.folder != folder
+            || prepared.creation_proposal_id.is_some()
+        {
             return Err(WorkbenchError::Conflict(
                 "The creation draft changed after preview.".into(),
             ));
         }
-        let id = creation::create(&self.core, &project, &prepared, title)?;
+        let manifest = creation::readme_manifest(&self.core, title)?;
+        let id = creation::create(&self.core, &project, &prepared, title, manifest)?;
         self.writer()?.creation_previews.remove(plan_id);
         specification(&self.core.catalog(), &id)
+    }
+
+    /// Creates all reviewed files exclusively, then registers and moves the originating project
+    /// discussion atomically. The plan must preview this proposal and folder; failures retain evidence.
+    pub fn create_specification_from_proposal(
+        &self,
+        proposal_id: &str,
+        folder: &str,
+        plan_id: &str,
+    ) -> Result<SpecificationRow, WorkbenchError> {
+        let proposal = {
+            let reads = self.core.reads()?;
+            let proposal = review::creation::load(&reads, proposal_id)?;
+            review::creation::require_pending(&reads, &proposal)?;
+            proposal
+        };
+        let prepared = self
+            .writer()?
+            .creation_previews
+            .get(plan_id)
+            .cloned()
+            .ok_or_else(|| {
+                WorkbenchError::Conflict(
+                    "Review a current creation preview before creating this specification.".into(),
+                )
+            })?;
+        if prepared.creation_proposal_id.as_deref() != Some(proposal_id)
+            || prepared.project_id != proposal.summary.project_id
+            || prepared.root != proposal.summary.root
+            || prepared.folder != folder
+        {
+            return Err(WorkbenchError::Conflict(
+                "The proposal or folder changed after preview.".into(),
+            ));
+        }
+        let project = project(&self.core.catalog(), &proposal.summary.project_id)?;
+        let manifest = proposal
+            .files
+            .iter()
+            .map(|f| creation::ManifestEntry {
+                relative_path: f.relative_path.clone(),
+                digest: f.digest.clone(),
+            })
+            .collect();
+        let id = creation::create(
+            &self.core,
+            &project,
+            &prepared,
+            &proposal.summary.title,
+            manifest,
+        )?;
+        self.writer()?.creation_previews.remove(plan_id);
+        specification(&self.core.catalog(), &id)
+    }
+
+    /// Returns the retained creation history, or explicit absence for a manual or discovered specification.
+    pub fn specification_origin(
+        &self,
+        specification_id: &str,
+    ) -> Result<Option<SpecificationOrigin>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let origin: Option<String>=reads.query_row("SELECT creation_proposal_id FROM creation_operations WHERE specification_id=?1 AND state='complete' AND creation_proposal_id IS NOT NULL",[specification_id],|r|r.get(0)).optional()?;
+        origin.map(|id| {
+            let proposal=review::creation::load(&reads,&id)?;
+            let operation: String=reads.query_row("SELECT id FROM creation_operations WHERE specification_id=?1 AND creation_proposal_id=?2 AND state='complete'",rusqlite::params![specification_id,id],|r|r.get(0))?;
+            creation::origin(&reads,&operation,&proposal,specification_id)
+        }).transpose()
     }
     pub fn list_documents(
         &self,

@@ -132,6 +132,8 @@ pub fn run() {
             commands::locations::set_project_roots,
             commands::specifications::preview_creation,
             commands::specifications::create_specification,
+            commands::specifications::create_specification_from_proposal,
+            commands::specifications::specification_origin,
             commands::specifications::repair_specification,
             commands::specifications::project_specification_selections,
             commands::specifications::save_project_specification_selection,

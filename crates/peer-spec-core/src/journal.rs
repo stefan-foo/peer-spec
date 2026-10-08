@@ -43,7 +43,8 @@ BEGIN SELECT RAISE(ABORT,'Operation steps are append-only.'); END;";
 /// design §4.5), each file's swap pair is replaced by `OriginalMoveIntent`/`OriginalMoved` (the
 /// target moves to its original slot) and `InstallIntent`/`Installed` (the stage moves to the
 /// target); these four names are additive persisted values. Creation uses `Reserved`, `ParentIntent`/`ParentCreated`, the staging
-/// and stage pairs, `PublishIntent`/`Published` and `SettleIntent`/`Settled`.
+/// and stage pairs, `FolderIntent`/`FolderCreated` for manifest directories, `Verified`,
+/// `PublishIntent`/`Published` and `SettleIntent`/`Settled`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum StepKind {
     Reserved,
