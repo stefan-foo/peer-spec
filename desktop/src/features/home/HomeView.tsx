@@ -1,6 +1,6 @@
 import { runAppCommand } from "../../app/appCommands";
 import { Button, Icon, InlineNotice } from "../../components";
-import type { WaitingDiscussion } from "../../ipc/discussions";
+import type { DiscussionInboxRow } from "../../generated/bindings";
 import { canAddSpecification } from "../projects/treeModel";
 import { useCatalog } from "../projects/useCatalog";
 import { useHome } from "./HomeState";
@@ -16,10 +16,10 @@ import "./home.css";
  * discussion calls `onOpen`, which shows it where it lives. With nothing waiting the strip is not
  * drawn at all.
  */
-export function HomeView({ onOpen }: { onOpen: (item: WaitingDiscussion) => void }) {
+export function HomeView({ onOpen }: { onOpen: (item: DiscussionInboxRow) => void }) {
   const home = useHome();
   const catalog = useCatalog("");
-  const strip = waitingStrip(home.waiting.items, home.waiting.count, home.waitingExpanded);
+  const strip = waitingStrip(home.waiting.items, home.waitingExpanded);
   return (
     <main className="reader home" aria-label="Home">
       <div className="home-column">
@@ -47,7 +47,6 @@ export function HomeView({ onOpen }: { onOpen: (item: WaitingDiscussion) => void
         {strip !== null && (
           <WaitingStrip
             strip={strip}
-            count={home.waiting.count}
             expanded={home.waitingExpanded}
             onToggleExpanded={() => {
               home.setWaitingExpanded(!home.waitingExpanded);

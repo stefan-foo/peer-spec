@@ -3,13 +3,12 @@ import { createElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { type Mounted, click, mount, pressKey, query } from "../../components/mountForTest";
-import type { CatalogPresentation, DiscussionSummary } from "../../generated/bindings";
-import type { WaitingDiscussion } from "../../ipc/discussions";
-import { countLabel, waitingRow, waitingStrip } from "./homeModel";
+import type { CatalogPresentation, DiscussionInboxRow, DiscussionSummary } from "../../generated/bindings";
+import { countLabel, stripRows, waitingRow, waitingStrip } from "./homeModel";
 import { restorableSpecification } from "./startSelection";
 import { WaitingStrip } from "./WaitingStrip";
 
-const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): WaitingDiscussion => ({
+const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): DiscussionInboxRow => ({
   discussion: {
     id,
     specification_id: "s",
@@ -25,34 +24,47 @@ const waiting = (id: string, overrides: Partial<DiscussionSummary> = {}): Waitin
     last_activity_at: null,
     preview: null,
     attention: null,
+    group: "Unread",
     ...overrides,
   },
+  project_id: "p",
+  project_title: "Peer Spec",
+  specification_id: "s",
   specification_title: "Updater",
 });
 
-const items = (count: number): WaitingDiscussion[] =>
+const items = (count: number): DiscussionInboxRow[] =>
   Array.from({ length: count }, (_, index) => waiting(`c${String(index)}`));
 
 describe("Home's waiting strip", () => {
   it("is absent when nothing waits, so Home stays calm", () => {
-    expect(waitingStrip([], 0, false)).toBeNull();
-    expect(waitingStrip([], 0, true)).toBeNull();
+    expect(waitingStrip([], false)).toBeNull();
+    expect(waitingStrip([], true)).toBeNull();
   });
 
-  it("shows five rows and offers all of them while more wait", () => {
-    const strip = waitingStrip(items(5), 12, false);
+  it("shows five rows and offers all of them while more were read", () => {
+    const strip = waitingStrip(items(12), false);
     expect(strip?.rows).toHaveLength(5);
-    expect(strip).toMatchObject({ showAll: true, showFewer: false });
-    // Exactly five wait: nothing more to show.
-    expect(waitingStrip(items(5), 5, false)).toMatchObject({ showAll: false, showFewer: false });
+    expect(strip).toMatchObject({ total: 12, showAll: true, showFewer: false });
+    // Exactly five were read: nothing more to show.
+    expect(waitingStrip(items(5), false)).toMatchObject({ showAll: false, showFewer: false });
   });
 
-  it("expands in place to every discussion read, and can collapse again", () => {
-    const strip = waitingStrip(items(12), 12, true);
+  it("expands in place to every row read, and can collapse again", () => {
+    const strip = waitingStrip(items(12), true);
     expect(strip?.rows).toHaveLength(12);
     expect(strip).toMatchObject({ showAll: false, showFewer: true });
-    // A list read for the collapsed strip does not show more than five when collapsed.
-    expect(waitingStrip(items(12), 12, false)?.rows).toHaveLength(5);
+  });
+
+  it("lists what needs input or review, then unread ones, in the core's order and leaves the rest out", () => {
+    const groups = ["NeedsInput", "ReadyForReview", "Working", "Unread", "Recent"] as const;
+    const page = groups.map((group) => waiting(group, { group }));
+    expect(stripRows(page).map((row) => row.discussion.id)).toEqual([
+      "NeedsInput",
+      "ReadyForReview",
+      "Unread",
+    ]);
+    expect(stripRows([waiting("resolved", { group: null, resolved: true })])).toEqual([]);
   });
 
   it("words a row by what it needs, and an unread one by its dot alone", () => {
@@ -131,17 +143,16 @@ describe("WaitingStrip", () => {
   const strip = (count: number) => {
     const opened: string[] = [];
     let toggles = 0;
-    const model = waitingStrip(items(count), count, false);
+    const model = waitingStrip(items(count), false);
     if (model === null) throw new Error("expected a strip");
     mounted = mount(
       createElement(WaitingStrip, {
         strip: model,
-        count,
         expanded: false,
         onToggleExpanded: () => {
           toggles += 1;
         },
-        onOpen: (item: WaitingDiscussion) => opened.push(item.discussion.id),
+        onOpen: (item: DiscussionInboxRow) => opened.push(item.discussion.id),
       }),
     );
     return { opened, toggles: () => toggles };
