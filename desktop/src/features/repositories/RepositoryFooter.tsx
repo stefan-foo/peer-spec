@@ -1,7 +1,6 @@
 import type { ProjectRow } from "../../generated/bindings";
 import { Icon } from "../../components";
-import { type RepositoryEntry, footerTitle, isLinkedWorktree, worktreeLabel } from "./repositoryModel";
-import { WorktreeIcon } from "./WorktreeIcon";
+import { type RepositoryEntry, footerTitle, worktreeLabel } from "./repositoryModel";
 
 interface RepositoryFooterProps {
   project: ProjectRow;
@@ -31,7 +30,7 @@ export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterPro
       onClick={onOpen}
     >
       <span className="sidebar-footer-icon">
-        <WorktreeIcon linked={isLinkedWorktree(snapshot)} size={14} />
+        <Icon name="branch" size={14} />
       </span>
       <span className="sidebar-footer-label">{title}</span>
       {hasChanges && <span className="repository-changes-dot" role="img" aria-label="Local changes" />}
@@ -54,7 +53,7 @@ export function WorktreeBadge({ entry }: { entry: RepositoryEntry }) {
       title={`${label}\n${snapshot.root}`}
       aria-label={`${label}, ${snapshot.root}`}
     >
-      <WorktreeIcon linked={isLinkedWorktree(snapshot)} />
+      <Icon name="branch" size={12} />
     </span>
   );
 }

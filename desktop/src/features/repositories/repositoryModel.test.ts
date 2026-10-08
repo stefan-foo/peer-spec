@@ -12,6 +12,7 @@ import {
   filterBranches,
   footerTitle,
   isLinkedWorktree,
+  worktreeLocation,
   newBranchName,
   progressFigure,
   progressForOperation,
@@ -192,5 +193,29 @@ describe("the worktree sheet", () => {
       "specs/b",
     ]);
     expect(chosenPaths(draft({ showAll: true }))).toBeNull();
+  });
+});
+
+describe("a worktree's location", () => {
+  const listed = {
+    ...snapshot,
+    worktrees: [
+      tree({ path: "C:\\work\\peer-spec", branch: "main" }),
+      tree({ path: "C:\\work\\peer-spec\\.claude\\worktrees\\agent-1" }),
+      tree({ path: "C:\\work\\peer-spec-topic" }),
+    ],
+  };
+
+  it("starts a worktree inside the main one at the main folder's name", () => {
+    expect(worktreeLocation(listed, listed.worktrees[1] as RepositoryWorktree)).toBe(
+      "peer-spec\\.claude\\worktrees\\agent-1",
+    );
+  });
+
+  it("keeps the whole path of the main worktree and of one beside it", () => {
+    expect(worktreeLocation(listed, listed.worktrees[0] as RepositoryWorktree)).toBe("C:\\work\\peer-spec");
+    expect(worktreeLocation(listed, listed.worktrees[2] as RepositoryWorktree)).toBe(
+      "C:\\work\\peer-spec-topic",
+    );
   });
 });
