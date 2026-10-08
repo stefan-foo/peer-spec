@@ -41,11 +41,12 @@ One window: a full-height sidebar and the content column under one unified title
 - **Title bar** (`src/app/WindowToolbar.tsx`), 40 tall. The sidebar column owns its part (the
   sidebar toggle, on the sidebar material), so the sidebar divider runs the full window height as in
   the native window. The content part shows the app name in headline weight, a 14 tall hairline,
-  the breadcrumb (`Breadcrumb.tsx`), a flexible space, then the document tools in groups: panels
-  (discussions, notifications, activity), open in editor (split button with a chevron), the
-  Read | Source segmented control, zoom (out, the value as text, in), and outline. Tools of features
-  not built yet are present and
-  disabled, so the layout is final and nothing pretends to work.
+  the specification's title as one plain label, the file strip (`FileStrip.tsx`, improvement 65),
+  then the tools: panels (discussions, notifications, activity), and, only while a document is
+  shown, the Read | Source segmented control and the View menu (`…`: zoom, Open in editor,
+  Reveal). On Home only the app name and the panels remain. A tool appears only when it works:
+  the earlier rule that unbuilt tools stay as disabled placeholders "so the layout is final" is
+  dropped (improvement 65).
 - **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
   system title bar; the toolbar drags the window (`data-tauri-drag-region="deep"`, double click
   maximizes) and ends with the caption buttons (`WindowControls.tsx`: 46 px wide, full bar height,
@@ -53,8 +54,9 @@ One window: a full-height sidebar and the content column under one unified title
   traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
   environment's title bar above the toolbar.
 - **Narrow windows**: the toolbar drops whole groups by container width instead of an overflow menu
-  hiding arbitrary items: zoom below 760 px, open and panels below 640, presentation below 540; the
-  breadcrumb truncates, the current entry last.
+  hiding arbitrary items: panels below 640 px, presentation below 540. The file strip collapses its
+  trailing tabs into More as it narrows (measured, never cutting a label); the specification title
+  keeps its words up to 15rem and truncates last.
 - **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The reader (360) and an
   open Discussions pane (480) need 841 px, so they fit side by side in the minimum window but not
   beside the sidebar (250 and up). While Discussions is open and the window is narrower than sidebar
@@ -314,11 +316,13 @@ Each is a deliberate departure, with its reason:
 1. **Row actions on hover, focus and selection** (projects.md §15.1). An always-visible `…` on
    every row adds noise at 310 px. The menu stays reachable by keyboard (context-menu key,
    Shift+F10), stays visible without hover (touch and pen) and while it is open.
-2. **Clickable breadcrumb** (app-shell.md §9.13). Each segment selects its project,
-   specification or shown document; in Swift the title is display only. The path is the tooltip
-   (the document's inventory-relative path, without constructing an operating-system path).
+2. _(Superseded by 65: the breadcrumb is gone.)_ **Clickable breadcrumb** (app-shell.md §9.13).
+   Each segment selected its project, specification or shown document; in Swift the title is
+   display only. The path was the tooltip (the document's inventory-relative path, without
+   constructing an operating-system path); it is now the file tab's tooltip.
 3. **Toolbar groups that drop by width** (app-shell.md §9.1). Whole groups leave in a fixed order
-   as the content column narrows, instead of the system overflow hiding arbitrary items.
+   as the content column narrows, instead of the system overflow hiding arbitrary items (the
+   file strip collapses its own tabs, improvement 65).
 4. **Shortcuts in tooltips and menus** (app-shell.md §9.12, §9.10). Tooltips and menu entries show
    the shortcut in the platform's spelling, and the empty sidebar shows the Add project shortcut.
 5. **Search result count** (projects.md §15.7). While searching, the field says how many
@@ -689,6 +693,7 @@ Each is a deliberate departure, with its reason:
     manager. Core-rejected actions show a failure sheet; launcher types only reveal.
     The Swift app's installed-editor and Other application choices remain a later Settings task.
     The menu names the actions that work today and keeps the existing toolbar footprint.
+    _(The split control is superseded by 66: both actions now sit in the View menu.)_
 65. **Home is a start page: "Waiting for you", a Home row and the last specification**
     (2026-10-08, SPEC-014 D6 and REQ-076, REQ-078.1; replaces the Home part of item 62).
     - _Home._ While nothing is selected the reader's place shows a calm column: the title "Home",
@@ -717,6 +722,38 @@ Each is a deliberate departure, with its reason:
       _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
       session that continues where it stopped. Native app: an empty reader and no Home row; it starts
       with nothing selected.
+66. **Title bar: a file strip and a View menu** (2026-10-08, `design/experience-direction-2026-10-08.md`
+    Direction D, increment 1). The breadcrumb is replaced by what the person needs to know and use:
+    - _Title and files._ The selected specification's title is one plain label (its folder is the
+      tooltip) that never shares its room with a path. Beside it the **file strip** lists the
+      specification's documents in the order the core's inventory returns them (today alphabetical
+      by relative path, so Design, Requirements, Tasks), each Markdown file as a 22 px text tab
+      labelled by its stem in sentence case without `.md` ("Requirements"; the relative path is the
+      tooltip). Markdown files in a subfolder are one menu tab named after the folder ("ADRs ▾",
+      `adrs` is spelled as the project does); files that are not Markdown (configuration, images,
+      scripts) are in a trailing "More ▾" menu by file name. The shown file is the selected tab
+      (`role="tab"` in a `tablist` named "Files"; Left and Right arrow, Home and End move the focus,
+      Enter or Space opens, Down arrow opens a menu tab). When the strip does not fit, the trailing
+      tabs collapse into More, never a label cut mid-word: it is measured against a hidden copy of
+      every tab with a `ResizeObserver`. **Ctrl+Tab and Ctrl+Shift+Tab** (the Control key on every
+      OS, because Cmd+Tab is the macOS app switcher) move to the next and previous file, in the
+      strip's order and wrapping, and are listed in the host's View menu and the command palette.
+    - _View menu._ One `…` button (tooltip "View") replaces the zoom group and the Open split
+      button: **Zoom** (the current value, as a title row), **Zoom out**, **Zoom in** and **Actual
+      size** (they keep the menu open so a step can be repeated, and show their shortcuts),
+      **Open in editor** and **Reveal in Explorer / Finder / file manager**. It is drawn only while
+      a document is shown, together with Read | Source; on Home the bar holds only "Peer Spec", the
+      panel tools and the window controls.
+    - _Departures._ The "layout is final" rule of the Window layout section (unbuilt tools stay as
+      disabled placeholders) is dropped: the permanently disabled Outline is gone, and a tool
+      appears when it works. The sidebar still lists the files under the selected specification
+      (they leave in a later increment, with the Direction A work). _Reason:_ at 1200 px the five
+      tool groups left the breadcrumb ~120 px, so every segment ended in an ellipsis, on Home the
+      same disabled tools implied a document, and the breadcrumb repeated the sidebar. _Cost:_ a
+      shown file that has collapsed into More is marked on More and checked in its menu, not named
+      in the bar; the strip lists the core's order, not the conventional Requirements, Design,
+      Tasks (a core-owned order would fix that). Native app: the breadcrumb, the zoom group and the
+      Open split button (see `mac-session.md` §25).
 
 ## Implementation map
 

@@ -1,5 +1,7 @@
 // Steps on the fixture project (`scripts/e2e/fixtures/reading-project`) that several scenarios share.
 
+import { StepFailure } from "../window.mjs";
+
 /** The name the scenarios give the fixture project in the sidebar. */
 export const FIXTURE_PROJECT_NAME = "Reading fixture";
 /** The fixture specification's title, from the first heading of its requirements. */
@@ -24,6 +26,43 @@ export async function addFixtureProject(app) {
   await window.waitForName(FIXTURE_PROJECT_NAME, { role: "treeitem", timeout: 30_000 });
   // The footer reads `Git…` until the first repository read lands (about 1–2 s), then the branch.
   await window.waitForName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button", timeout: 20_000 });
+}
+
+/** The title bar's file strip, in the order the core's inventory lists the fixture specification's files. */
+export const FIXTURE_FILE_TABS = ["Design", "Requirements", "Tasks"];
+
+/** The label of the file strip's selected tab, or null while the strip shows none selected. */
+export function selectedFileTab(window) {
+  return window.evaluate(`document.querySelector('.file-strip [role="tab"][aria-selected="true"]')?.textContent ?? null`);
+}
+
+/**
+ * What the title bar holds, read in the page: the app name, whether the specification title, the
+ * file strip, the presentation control and the View menu are drawn, and the labels of its buttons.
+ */
+export function titleBarContents(window) {
+  return window.evaluate(`(() => {
+    const bar = document.querySelector(".titlebar-content");
+    return {
+      appName: bar.querySelector(".toolbar-app-name")?.textContent ?? null,
+      title: bar.querySelector(".toolbar-title") !== null,
+      strip: bar.querySelector(".file-strip") !== null,
+      presentation: bar.querySelector('[role="radiogroup"][aria-label="Presentation"]') !== null,
+      view: bar.querySelector('button[aria-label="View"]') !== null,
+      buttons: [...bar.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+    };
+  })()`);
+}
+
+/** Fails unless the title bar holds only the app name and the panel tools, as on Home: no document tools. */
+export function assertHomeTitleBar(contents) {
+  if (contents.appName !== "Peer Spec") {
+    throw new StepFailure(`The title bar names the app ${JSON.stringify(contents.appName)}; expected "Peer Spec".`);
+  }
+  const tools = ["title", "strip", "presentation", "view"].filter((tool) => contents[tool]);
+  if (tools.length > 0) {
+    throw new StepFailure(`Home's title bar draws document tools: ${tools.join(", ")} (buttons: ${contents.buttons.join(", ")}).`);
+  }
 }
 
 /** The reader's content surface: the sandboxed frame of the shared renderer. */

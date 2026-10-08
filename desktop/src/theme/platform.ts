@@ -32,11 +32,15 @@ export function applyPlatform(root: HTMLElement, userAgent: string): Platform | 
 export const currentPlatform: Platform | undefined =
   typeof navigator === "undefined" ? undefined : detectPlatform(navigator.userAgent);
 
-/** A keyboard shortcut: the primary modifier (Cmd on macOS, Ctrl elsewhere) plus `key`. */
+/**
+ * A keyboard shortcut: the primary modifier (Cmd on macOS, Ctrl elsewhere) plus `key`, or with
+ * `control` the Control key itself on every OS (Ctrl+Tab: Cmd+Tab is the macOS app switcher).
+ */
 export interface Shortcut {
   key: string;
   shift?: boolean;
   alt?: boolean;
+  control?: boolean;
 }
 
 function keyLabel(key: string, platform: Platform | undefined): string {
@@ -47,6 +51,8 @@ function keyLabel(key: string, platform: Platform | undefined): string {
     // A Mac keyboard names its Enter key Return.
     case "enter":
       return platform === "macos" ? "Return" : "Enter";
+    case "tab":
+      return platform === "macos" ? "⇥" : "Tab";
     default:
       return key.toUpperCase();
   }
@@ -59,7 +65,7 @@ function keyLabel(key: string, platform: Platform | undefined): string {
 export function shortcutLabel(shortcut: Shortcut, platform: Platform | undefined): string {
   const key = keyLabel(shortcut.key, platform);
   if (platform === "macos") {
-    return `${shortcut.alt === true ? "⌥" : ""}${shortcut.shift === true ? "⇧" : ""}⌘${key}`;
+    return `${shortcut.control === true ? "⌃" : ""}${shortcut.alt === true ? "⌥" : ""}${shortcut.shift === true ? "⇧" : ""}${shortcut.control === true ? "" : "⌘"}${key}`;
   }
   return ["Ctrl", shortcut.alt === true ? "Alt" : "", shortcut.shift === true ? "Shift" : "", key]
     .filter((part) => part !== "")
