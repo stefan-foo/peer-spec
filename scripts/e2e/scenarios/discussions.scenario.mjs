@@ -74,6 +74,10 @@ const RAIL_ENTRY = `${DOCUMENT_VIEW} .discussion-rail-entry`;
 async function checkRail(window, mode, shot) {
   await window.evaluate(`document.querySelector(${JSON.stringify(READER_SCROLLER)}).scrollTop = 0`);
   await window.waitForSelector(RAIL_ENTRY);
+  // The rail re-measures its margin after a resize (a ResizeObserver), so wait for the layout to settle.
+  await window.waitUntil(`the rail to show ${mode}`, () => window.evaluate(
+    `document.querySelector(${JSON.stringify(RAIL_ENTRY)})?.closest(".discussion-rail")?.dataset.mode === ${JSON.stringify(mode)}`,
+  ));
   const rail = await window.evaluate(`(() => {
     const entry = document.querySelector(${JSON.stringify(RAIL_ENTRY)});
     const frame = document.querySelector(${JSON.stringify(`${DOCUMENT_VIEW} iframe.content-surface-frame`)});
