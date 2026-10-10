@@ -566,17 +566,24 @@
   border-radius: var(--radius-small);
 }
 
-/* Agent page: the provider status row. */
+/*
+ * Agent page: one section per provider, the same for each. A header (name, state, Check, the on
+ * switch) and, while the provider is on, aligned detail rows for its program and models.
+ */
 .agent-provider {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
 }
 
 .agent-provider-line {
   display: flex;
   gap: var(--space-3);
   align-items: center;
+  min-height: var(--size-control-height);
 }
 
 .agent-provider-name {
@@ -591,25 +598,35 @@
   color: var(--color-warning);
 }
 
-/* Claude Code's optional executable path; empty finds it automatically. */
-.agent-provider-input {
-  min-width: 0;
-  font-family: var(--font-family-mono);
+/* A detail row: label, value (shrinks, one line), then its buttons. */
+.agent-provider-detail {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
   font-size: var(--font-size-callout);
 }
 
-/* The resolved path is one line; the tooltip shows all of it. */
-.agent-provider-path {
-  min-width: 0;
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-callout);
+.agent-provider-label {
   color: var(--color-text-secondary);
+}
+
+.agent-provider-value {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  user-select: text;
+}
+
+/* The program row keeps the whole width for its path: the buttons sit under it. */
+.agent-provider-detail[data-stacked="true"] .agent-provider-actions {
+  grid-column: 2 / -1;
+}
+
+.agent-provider-actions {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: center;
 }
 
 /*

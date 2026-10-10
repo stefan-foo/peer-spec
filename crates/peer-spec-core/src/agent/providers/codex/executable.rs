@@ -26,7 +26,7 @@
 //! Dependency direction: uses `platform` for OS facts and process trees; used by `policy`,
 //! `provider_cache`, `composer`, `skills` and the workbench's discovery.
 use crate::WorkbenchError;
-use crate::agent::{stop::StopCheckpoint, unavailable};
+use crate::agent::{CodexSettings, stop::StopCheckpoint, unavailable};
 use crate::platform::{self, CodexLocations, CodexRelocation, ProgramRefusal};
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -60,6 +60,28 @@ pub(in crate::agent) fn configured_executable(
         is_launchable,
     )?;
     Ok(found.or_else(platform::codex_fallback).unwrap_or_default())
+}
+
+/// Refuses every start of Codex (turn, refinement, discovery, skills, proof) while it is turned
+/// off in Settings (SPEC-010 E14); the typed [`WorkbenchError::Unavailable`] names what resolves it.
+pub(in crate::agent) fn require_enabled(settings: &CodexSettings) -> Result<(), WorkbenchError> {
+    if settings.enabled {
+        return Ok(());
+    }
+    Err(unavailable(DISABLED_MESSAGE))
+}
+
+/// The refusal text of a turned-off Codex.
+pub(in crate::agent) const DISABLED_MESSAGE: &str = "Codex is turned off. Turn it on in Settings, or choose another model. No agent turn was started.";
+
+/// The version in the `userAgent` Codex reports when it initializes (`codex_cli_rs/0.130.0
+/// (Windows 10.0; x86_64)`): its first `major.minor.patch` word. `None` when there is none; the
+/// version is informative, and whether Codex works is decided by what it answers.
+pub(in crate::agent) fn version_from_user_agent(user_agent: &str) -> Option<String> {
+    user_agent
+        .split(|c: char| c.is_whitespace() || c == '/')
+        .find(|word| super::super::check::version_parts(word).is_some())
+        .map(str::to_owned)
 }
 
 /// Refuses a path that is not an installed native program the OS starts directly.

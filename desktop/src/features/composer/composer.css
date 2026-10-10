@@ -102,6 +102,22 @@
   justify-content: flex-end;
 }
 
+/*
+ * Send and Stop are round primary buttons, as tall as the small pop-ups beside them. A disabled
+ * Send keeps its shape and loses its accent fill, so "cannot send yet" reads at a glance.
+ */
+.composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
+  width: var(--size-control-height-small);
+  height: var(--size-control-height-small);
+  padding: 0;
+  border-radius: 50%;
+}
+
+/* Refine: a quiet bordered button with its sparkle, as tall as the Send circle. */
+.composer-refine .ps-button[data-size="small"]:not([data-icon-only="true"]) {
+  gap: var(--space-2);
+}
+
 .composer-controls-spacer {
   flex: 1 1 0;
   min-width: 0;
