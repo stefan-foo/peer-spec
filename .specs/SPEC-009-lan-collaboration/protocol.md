@@ -243,7 +243,7 @@ These are initial protocol limits to prove in P0; negotiated limits can be lower
 | Control frame / event batch | 256 KiB / at most 128 events and 256 KiB encoded; larger payloads use objects |
 | Control queue | 1 MiB per member and 16 MiB per installation; overflow detaches that lagging member into bounded catch-up |
 | Object chunk / outstanding receive credits | 64 KiB / 8 chunks per peer, 128 per installation; no whole-corpus buffers |
-| Presence frame / queue | 4 KiB / one pending latest value per member; 20 Hz maximum |
+| Presence frame / queue | 8 KiB (revised 2026-10-10 for the D16 repository state; minimum 1 KiB) / one pending latest value per member; 20 Hz maximum |
 | Source inventory | Existing 2,000 files/200 MiB; 2 MiB text, 20 MiB asset |
 | Human comment / answer / proposal object | 64 KiB / 256 KiB / 4 MiB, also subject to existing domain validation |
 | Conversation publication | 16 MiB encoded history/evidence index, at most 1,000 messages; referenced source/proposal objects retain their own bounds; oversize refuses the full import |
