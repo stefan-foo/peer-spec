@@ -21,6 +21,7 @@
 //! - [`persistence`]: schema 17 and transaction-scoped trust adapters; schema 19 roles.
 //! - [`share`]: the contracts between transport, the host share domain and the guest replica.
 //! - [`hosting`]: the host share domain: Share, access, the event log, commands and schema 21.
+//! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22).
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
 //! on `mdns-sd`; the other modules on `protocol`, `platform` (credential store), `rustls`, `ring`
@@ -38,6 +39,7 @@ pub mod lifecycle;
 pub mod pairing;
 pub mod persistence;
 pub mod protocol;
+pub mod replica;
 pub mod share;
 pub mod tls;
 pub mod transport;
