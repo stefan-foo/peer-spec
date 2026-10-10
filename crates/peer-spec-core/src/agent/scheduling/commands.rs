@@ -577,6 +577,7 @@ impl Workbench {
                     instruction: Some(instruction),
                     requires,
                     superseded: "Superseded by an explicitly revised request",
+                    supersession: Supersession::Replacement,
                 },
             )?;
             tx.commit()?;
@@ -589,10 +590,11 @@ impl Workbench {
 
     /// Supersedes an unsettled or ended job with a new waiting job at the same queue position,
     /// inside the caller's open transaction: Revise (a new instruction, a fresh context and the
-    /// current options) or Retry (the same frozen input). Dependent waiting jobs follow the new
-    /// job; the old one becomes `Skipped` with `superseded` as its diagnostic. Returns the
-    /// specification. Commits and publishes nothing.
-    fn resubmit(
+    /// current options), Retry (the same frozen input in a fresh context) or Continue after a
+    /// session Stop ([`Supersession::SessionContinuation`]). Dependent waiting jobs follow the new
+    /// job; the old one becomes `Skipped` with `superseded` as its diagnostic and loses any stop
+    /// window. Returns the specification. Commits and publishes nothing.
+    pub(super) fn resubmit(
         state: &WriterSection<'_>,
         tx: &rusqlite::Connection,
         request: Resubmission<'_>,
@@ -605,19 +607,29 @@ impl Workbench {
             instruction,
             requires,
             superseded,
+            supersession,
         } = request;
-        let (spec, conversation, ordinal): (String, String, i64) = tx
+        let continuation = supersession == Supersession::SessionContinuation;
+        let eligible = if continuation {
+            "state IN('Running','Cancelled') AND session_stop_until>julianday('now')"
+        } else {
+            super::presentation::REVISABLE
+        };
+        let (spec, conversation, ordinal, admitted, stored_input): (String, String, i64, i64, String) = tx
             .query_row(
                 &format!(
-                    "SELECT specification_id,conversation_id,ordinal FROM editing_jobs WHERE id=?1 AND version=?2 AND {}",
-                    super::presentation::REVISABLE
+                    "SELECT specification_id,conversation_id,ordinal,generation,input FROM editing_jobs WHERE id=?1 AND version=?2 AND {eligible}"
                 ),
                 params![id, version],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )
             .optional()?
             .ok_or_else(stale)?;
-        generation(state, &spec)?;
+        let current = generation(state, &spec)?;
+        // A continuation runs only in the generation (and so the mode) that admitted it.
+        if continuation && current != admitted {
+            return Err(stale());
+        }
         crate::review::require_no_reservation(&state.store.connection, &spec)?;
         if super::ownership::RunLease::acquire(&state.store.directory, id)?.is_none() {
             return Err(stale());
@@ -636,15 +648,19 @@ impl Workbench {
                 ));
             }
         }
-        let mut frozen = persistence::admission(tx, id)?;
-        if let Some(instruction) = instruction {
-            frozen.revise_instruction(instruction, &state.store)?;
-            let mut settings = options(&state.store, Some(&spec))?.0;
-            settings.fresh_context = true;
-            frozen.prepare_queued(mode, settings)?;
-        }
-        frozen.queue_dependency(requires);
-        let input = serde_json::to_string(&frozen)?;
+        let input = if continuation {
+            stored_input
+        } else {
+            let mut frozen = persistence::admission(tx, id)?;
+            if let Some(instruction) = instruction {
+                frozen.revise_instruction(instruction, &state.store)?;
+                let mut settings = options(&state.store, Some(&spec))?.0;
+                settings.fresh_context = true;
+                frozen.prepare_queued(mode, settings)?;
+            }
+            frozen.queue_dependency(requires);
+            serde_json::to_string(&frozen)?
+        };
         let bytes:i64=tx.query_row(&format!("SELECT COALESCE(SUM(length(CAST(input AS BLOB))),0) FROM editing_jobs WHERE specification_id=?1 AND state IN{UNSETTLED_STATES} AND id!=?2"),params![spec,id],|r|r.get(0))?;
         if bytes + input.len() as i64 > 8 * 1024 * 1024 {
             return Err(WorkbenchError::Limit("Queue input exceeds 8 MiB.".into()));
@@ -661,8 +677,16 @@ impl Workbench {
         let mut run = persistence::load(tx, id)?.ok_or_else(stale)?;
         run.run_id = new_id.into();
         run.status = AgentRunStatus::Queued;
-        run.context_id = uuid::Uuid::new_v4().to_string();
         run.error = None;
+        if continuation {
+            run.capture = AgentCaptureState::Pending;
+            run.provisional_text.clear();
+            run.question_request = None;
+            run.effective_model = None;
+            run.effective_reasoning_effort = None;
+        } else {
+            run.context_id = uuid::Uuid::new_v4().to_string();
+        }
         tx.execute(
             "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
             params![new_id, conversation, serde_json::to_string(&run)?],
@@ -673,7 +697,7 @@ impl Workbench {
         )?;
         tx.execute("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest,requires_job_id,supersedes_job_id) VALUES(?1,?2,?3,?4,(SELECT generation FROM editing_specs WHERE specification_id=?2),?5,?6,?7,?8,?9)",params![new_id,spec,conversation,encoded(&mode)?,ordinal,input,crate::files::digest(input.as_bytes()),requires,id])?;
         tx.execute(
-            "UPDATE editing_jobs SET state='Skipped',version=version+1,diagnostic=?2 WHERE id=?1",
+            "UPDATE editing_jobs SET state='Skipped',session_stop_until=NULL,version=version+1,diagnostic=?2 WHERE id=?1",
             params![id, superseded],
         )?;
         tx.execute("UPDATE editing_jobs SET requires_job_id=?2,version=version+1 WHERE requires_job_id=?1 AND state IN('Queued','NeedsResubmission')",params![id,new_id])?;
@@ -692,7 +716,10 @@ impl Workbench {
     pub fn cancel_queued_edit(&self, id: &str, version: i64) -> Result<(), WorkbenchError> {
         let specification_id = {
             let state = self.writer()?;
-            let tx = state.store.connection.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
             let current: bool = tx.query_row(
                 "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND version=?2)",
                 params![id, version],
@@ -782,6 +809,7 @@ impl Workbench {
                     instruction: None,
                     requires: requires.as_deref(),
                     superseded: "Retried as a new request",
+                    supersession: Supersession::Replacement,
                 },
             )?;
             let holding: bool = tx.query_row(
@@ -837,17 +865,30 @@ pub(in crate::agent) struct QueuedRequest<'a> {
 }
 
 /// One supersession of a job by [`Workbench::resubmit`].
-struct Resubmission<'a> {
-    id: &'a str,
-    version: i64,
+pub(super) struct Resubmission<'a> {
+    pub(super) id: &'a str,
+    pub(super) version: i64,
     /// The queue revision the person saw (Revise); Retry checks only the job's version.
-    queue_revision: Option<i64>,
-    new_id: &'a str,
+    pub(super) queue_revision: Option<i64>,
+    pub(super) new_id: &'a str,
     /// The revised instruction; `None` keeps the frozen input (Retry).
-    instruction: Option<&'a str>,
-    requires: Option<&'a str>,
+    pub(super) instruction: Option<&'a str>,
+    pub(super) requires: Option<&'a str>,
     /// The superseded job's diagnostic.
-    superseded: &'a str,
+    pub(super) superseded: &'a str,
+    pub(super) supersession: Supersession,
+}
+
+/// Which job [`Workbench::resubmit`] supersedes and what the new run keeps.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Supersession {
+    /// Revise or Retry: a revisable job; the new run starts in a fresh provider context.
+    Replacement,
+    /// Continue after an explicit session Stop: a `Running` or `Cancelled` job inside its stop
+    /// window, admitted in the specification's current generation. The new run keeps the stored
+    /// input byte for byte (including its prerequisite provenance) and the provider context, and
+    /// starts with a pending capture and no provisional text, question or effective model.
+    SessionContinuation,
 }
 
 /// The queue admission written by [`Workbench::enqueue_queued`].

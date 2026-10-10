@@ -150,8 +150,9 @@ pub struct EditingJob {
     /// dependent, which `reorder_editing_queue` enforces.
     pub can_move_earlier: bool,
     pub can_move_later: bool,
-    /// A stopped session may explicitly continue during its bounded grace period.
-    pub resume_available: bool,
+    /// `resume_editing_session` admits this job: a stopped ordered job whose run is confirmed
+    /// `Stopped`, inside its continuation window.
+    pub can_resume: bool,
 }
 /// Current and saved policy plus an ordered, attributable view of this specification's editing work.
 #[derive(Clone, Debug, serde::Serialize)]

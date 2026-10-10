@@ -335,7 +335,8 @@ pub(super) fn activity(
 ) -> Result<EditingActivity, WorkbenchError> {
     let (effective,selected,generation,revision,paused,reason):(String,String,i64,i64,bool,Option<String>)=state.store.connection.query_row("SELECT effective_mode,selected_mode,generation,revision,paused,reason FROM editing_specs WHERE specification_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
     let mut jobs = Vec::new();
-    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic FROM editing_jobs WHERE specification_id=?1 AND (?2 OR state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped')) ORDER BY ordinal")?;
+    let mut stop_windows = std::collections::HashSet::new();
+    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic,session_stop_until IS NOT NULL AND session_stop_until>julianday('now') FROM editing_jobs WHERE specification_id=?1 AND (?2 OR state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped')) ORDER BY ordinal")?;
     for row in query.query_map(params![id, include_history], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -345,9 +346,22 @@ pub(super) fn activity(
             r.get::<_, String>(4)?,
             r.get::<_, Option<String>>(5)?,
             r.get::<_, Option<String>>(6)?,
+            r.get::<_, bool>(7)?,
         ))
     })? {
-        let (job_id, conversation_id, mode, version, status, requires_job_id, diagnostic) = row?;
+        let (
+            job_id,
+            conversation_id,
+            mode,
+            version,
+            status,
+            requires_job_id,
+            diagnostic,
+            stop_window,
+        ) = row?;
+        if stop_window {
+            stop_windows.insert(job_id.clone());
+        }
         let effective_run_id: String = state.store.connection.query_row(
             "SELECT COALESCE(reconciliation_run_id,id) FROM editing_jobs WHERE id=?1",
             [&job_id],
@@ -367,10 +381,6 @@ pub(super) fn activity(
             .optional()?
             .flatten();
         let mut job = EditingJob {
-            resume_available: state.store.connection.query_row(
-                "SELECT session_stop_until>julianday('now') FROM editing_jobs WHERE id=?1 AND session_stop_until IS NOT NULL",
-                [&job_id], |r| r.get(0),
-            ).optional()?.unwrap_or(false) && run.status == AgentRunStatus::Stopped && status == "Cancelled",
             instruction: frozen.instruction()?.to_owned(),
             submitted_at: frozen.submitted_at(&state.store)?,
             submission_order: state.store.connection.query_row(
@@ -394,6 +404,7 @@ pub(super) fn activity(
             can_move_later: false,
             can_revise: false,
             can_retry: false,
+            can_resume: false,
             prerequisite_choices: Vec::new(),
         };
         if job.mode == EditingMode::ParallelSessions && !job.run.status.is_active() {
@@ -431,7 +442,6 @@ pub(super) fn activity(
             .optional()?
             .flatten();
         let mut job = EditingJob {
-            resume_available: false,
             submitted_at: input.submitted_at(&state.store)?,
             submission_order: state.store.connection.query_row(
                 "SELECT ordinal FROM agent_runs WHERE id=?1",
@@ -455,6 +465,7 @@ pub(super) fn activity(
             can_move_later: false,
             can_revise: false,
             can_retry: false,
+            can_resume: false,
             prerequisite_choices: Vec::new(),
         };
         if !job.run.status.is_active() {
@@ -477,6 +488,7 @@ pub(super) fn activity(
         effective_mode,
         effective != selected,
         paused,
+        &stop_windows,
         &mut jobs,
     )?;
     let pause_reason = if paused {

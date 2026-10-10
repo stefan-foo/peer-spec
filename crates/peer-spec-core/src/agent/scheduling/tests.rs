@@ -3053,18 +3053,14 @@ fn scheduling_session_controls_owned_stop_cancels_capture_before_provider_and_ho
     std::thread::scope(|scope| {
         let stop = scope.spawn(|| app.stop_editing_session(&run.run_id, version));
         let db = fixture.database();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !db
-            .query_row(
+        await_session_condition(|| {
+            db.query_row(
                 "SELECT cancel_requested FROM agent_reservations WHERE run_id=?1",
                 [&run.run_id],
                 |r| r.get::<_, bool>(0),
             )
             .unwrap()
-        {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
+        });
         release.send(()).unwrap();
         stop.join().unwrap().unwrap();
         await_session_condition(|| {
@@ -3072,30 +3068,15 @@ fn scheduling_session_controls_owned_stop_cancels_capture_before_provider_and_ho
                 .unwrap()
                 .jobs
                 .iter()
-                .any(|j| j.job_id == run.run_id && j.resume_available)
+                .any(|j| j.job_id == run.run_id && j.can_resume)
         });
-        let stopped = app.editing_activity(&fixture.specification_id).unwrap();
-        assert!(
-            stopped
-                .jobs
-                .iter()
-                .find(|j| j.job_id == run.run_id)
-                .unwrap()
-                .resume_available
-        );
     });
     app.scheduling.stop_and_join().unwrap();
     assert_eq!(
         app.agent_run(&run.run_id).unwrap().status,
         AgentRunStatus::Stopped
     );
-    fixture
-        .database()
-        .execute(
-            "UPDATE editing_jobs SET session_stop_until=julianday('now')-1 WHERE id=?1",
-            [&run.run_id],
-        )
-        .unwrap();
+    expire_session_stop(&fixture.database(), &run.run_id);
     assert!(
         !app.dispatch_editing_head(&fixture.specification_id)
             .unwrap()
@@ -3172,15 +3153,13 @@ fn scheduling_session_controls_dequeue_ask_is_atomic_and_preserves_siblings() {
         let updated = app
             .dequeue_editing_session(&fixture.conversation_id, view.revision)
             .unwrap();
-        assert_eq!(
-            updated
-                .jobs
-                .iter()
-                .find(|j| j.job_id == first.run_id)
-                .unwrap()
-                .state,
+        // A Single worker job runs in its own context, so Ask leaves it queued.
+        let withdrawn = if mode == EditingMode::SequentialSessions {
             EditingJobState::Skipped
-        );
+        } else {
+            EditingJobState::Queued
+        };
+        assert_eq!(job_of(&updated, &first.run_id).state, withdrawn);
         assert_eq!(
             app.agent_run(&second.run_id).unwrap().status,
             AgentRunStatus::Queued
@@ -3230,11 +3209,14 @@ fn scheduling_session_controls_stop_waits_for_owner_then_resumes_or_skips() {
             db.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,'fixture',?4)", params![first.run_id,first.conversation_id,first.specification_id,mode==EditingMode::SingleWorker]).unwrap();
             assert!(app.stop_editing_session(&first.run_id, 99).is_err());
             let view = app.stop_editing_session(&first.run_id, 0).unwrap();
-            assert!(!view.jobs[0].resume_available);
-            assert!(
-                app.dequeue_editing_session(&fixture.conversation_id, view.revision)
-                    .is_err()
-            );
+            assert!(!view.jobs[0].can_resume);
+            // Ask shares only a Sequential chat's context; Single worker jobs never block it.
+            if mode == EditingMode::SequentialSessions {
+                assert!(
+                    app.dequeue_editing_session(&fixture.conversation_id, view.revision)
+                        .is_err()
+                );
+            }
             app.scheduling.stop_and_join().unwrap();
             assert!(
                 db.query_row(
@@ -3262,7 +3244,7 @@ fn scheduling_session_controls_stop_waits_for_owner_then_resumes_or_skips() {
             );
             let view = app.editing_activity(&fixture.specification_id).unwrap();
             let stopped = view.jobs.iter().find(|j| j.job_id == first.run_id).unwrap();
-            assert!(stopped.resume_available);
+            assert!(stopped.can_resume);
             if resume {
                 let new_id = uuid::Uuid::new_v4().to_string();
                 let resumed = app
@@ -3292,11 +3274,7 @@ fn scheduling_session_controls_stop_waits_for_owner_then_resumes_or_skips() {
                 );
                 assert!(resumed.paused);
             } else {
-                db.execute(
-                    "UPDATE editing_jobs SET session_stop_until=julianday('now')-1 WHERE id=?1",
-                    [&first.run_id],
-                )
-                .unwrap();
+                expire_session_stop(&db, &first.run_id);
                 assert!(
                     app.resume_editing_session(
                         &first.run_id,
@@ -3330,6 +3308,15 @@ fn scheduling_session_controls_stop_waits_for_owner_then_resumes_or_skips() {
             }
         }
     }
+}
+
+/// Moves a job's session-stop deadline into the past, as if its continuation window elapsed.
+fn expire_session_stop(db: &rusqlite::Connection, job_id: &str) {
+    db.execute(
+        "UPDATE editing_jobs SET session_stop_until=julianday('now')-1 WHERE id=?1",
+        [job_id],
+    )
+    .unwrap();
 }
 
 /// Waits for asynchronously published session settlement without changing provider state.
