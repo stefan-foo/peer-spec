@@ -36,8 +36,9 @@ use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
     CorrectMessageInput, CreateDiscussionInput, DiscussionCreatedBody, DiscussionRef,
     DiscussionRenamedBody, MemberAdmittedBody, MemberIdentity, MessageCorrectedBody,
-    MessagePostedBody, PostMessageInput, ProposalPublishedBody, ProposalRejectedBody,
-    PublishProposalInput, RenameDiscussionInput, Scope, SessionAuthority, Space,
+    MessagePostedBody, PROPOSAL_APPLIED, PROPOSAL_AWAITING_REVIEW, PROPOSAL_OUTCOME,
+    PostMessageInput, ProposalPublishedBody, ProposalRejectedBody, PublishProposalInput,
+    RenameDiscussionInput, Scope, SessionAuthority, Space,
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::shared::{
@@ -46,6 +47,7 @@ use crate::conversations::shared::{
     set_shared_resolution,
 };
 use crate::conversations::{Actor as Author, DiscussionOwner, DiscussionScope, MessageSync};
+use crate::execution::recover_lock as lock;
 use crate::people::PersonId;
 use crate::review::{
     AutomaticApplication, PeerPreparation, PeerPublication, ProposalStatus, ProposalSummary,
@@ -58,7 +60,7 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 
 /// A person's access to the shared specification (`share_access`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -477,8 +479,8 @@ impl ShareAuthority {
         if !disclosed {
             return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
         }
-        Ok(local_conversation(log.connection(), conversation)?
-            .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))?)
+        local_conversation(log.connection(), conversation)?
+            .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))
     }
 
     /// The receipt stored for an identical earlier submission of `command`, if any; a changed
@@ -638,7 +640,11 @@ impl ShareAuthority {
                     },
                 )?;
             }
-            let receipt = committed(command.op, log.view().last_sequence(), "awaiting_review");
+            let receipt = committed(
+                command.op,
+                log.view().last_sequence(),
+                PROPOSAL_AWAITING_REVIEW,
+            );
             store_receipt(
                 connection,
                 self.session,
@@ -732,7 +738,7 @@ impl ShareAuthority {
             let receipt = match refusal {
                 None => {
                     disclosure::disclose_decisions(log, manifest.as_deref())?;
-                    committed(command.op, log.view().last_sequence(), "applied")
+                    committed(command.op, log.view().last_sequence(), PROPOSAL_APPLIED)
                 }
                 Some(category) => {
                     if !crate::review::refuse_peer_publication(connection, &id)? {
@@ -952,7 +958,7 @@ fn refused_reason(category: ErrorCategory) -> &'static str {
 /// A committed receipt whose result names the agent edit's `outcome`.
 fn committed(op: WireUuid, through_seq: Option<Sequence>, outcome: &str) -> Receipt {
     let mut result = Map::new();
-    result.insert("outcome".into(), Value::String(outcome.into()));
+    result.insert(PROPOSAL_OUTCOME.into(), Value::String(outcome.into()));
     Receipt {
         op,
         state: ReceiptState::Committed,
@@ -975,10 +981,6 @@ fn failed(op: WireUuid, category: ErrorCategory) -> Receipt {
         result: None,
         failure: Some(category),
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Milliseconds since the Unix epoch on the host's clock (display only, never ordering).

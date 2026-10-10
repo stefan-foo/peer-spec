@@ -152,6 +152,18 @@ impl EventRecord {
     pub fn encode(&self) -> Result<Vec<u8>, EncodeError> {
         serde_json::to_vec(self).map_err(|_| EncodeError::Serialize)
     }
+
+    /// The record's chained digest ([`event_record_digest`]) over its encoded bytes.
+    pub fn chain_digest(&self) -> Result<Sha256Digest, EncodeError> {
+        let bytes = self.encode()?;
+        let text = std::str::from_utf8(&bytes).map_err(|_| EncodeError::Serialize)?;
+        Ok(event_record_digest(&self.prev_hash, text))
+    }
+
+    /// The body as the kind's typed body `T`.
+    pub fn body_as<T: de::DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
+        serde_json::from_value(Value::Object(self.body.clone()))
+    }
 }
 
 /// The chained digest of one record: `digest-v2` domain `lan-event-record-v1` over the previous

@@ -2,7 +2,7 @@ use super::host::CommitNotifier;
 use super::identity::KeyPin;
 use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::ErrorCategory;
-use super::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind, event_record_digest};
+use super::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
 use super::protocol::hello::ProtocolVersion;
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use super::share::{
@@ -49,8 +49,7 @@ impl Drop for Installation {
 
 /// The chained digest of a record over its exact encoded bytes.
 pub(super) fn record_digest(record: &EventRecord) -> Sha256Digest {
-    let bytes = record.encode().unwrap();
-    event_record_digest(&record.prev_hash, std::str::from_utf8(&bytes).unwrap())
+    record.chain_digest().unwrap()
 }
 
 /// An in-memory session authority: a hash-chained log, roles by key, objects by digest. Every

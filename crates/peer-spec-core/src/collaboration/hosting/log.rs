@@ -366,7 +366,7 @@ fn decode(bytes: &[u8]) -> Result<EventRecord, WorkbenchError> {
 }
 
 fn body<T: DeserializeOwned>(record: &EventRecord) -> Result<T, WorkbenchError> {
-    serde_json::from_value(Value::Object(record.body.clone())).map_err(|_| damaged())
+    record.body_as().map_err(|_| damaged())
 }
 
 fn damaged() -> WorkbenchError {
