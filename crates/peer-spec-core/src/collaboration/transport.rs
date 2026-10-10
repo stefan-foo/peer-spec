@@ -143,6 +143,19 @@ pub(crate) fn connect_registered(
     Ok(secure)
 }
 
+/// Connects for a registered component that owns its sockets itself (the guest replica link);
+/// every socket operation checks `registration`.
+pub(crate) fn connect_in(
+    socket: TcpStream,
+    config: Arc<ClientConfig>,
+    deadline: Instant,
+    registration: Arc<CollaborationRegistration>,
+) -> Result<SecureConnection<ClientConnection>, TransportError> {
+    let connection =
+        ClientConnection::new(config, tls::server_name()).map_err(TransportError::Tls)?;
+    SecureConnection::establish(connection, socket, deadline, Some(registration))
+}
+
 /// Accepts the host side of a connection over an accepted socket.
 pub fn accept(
     socket: TcpStream,

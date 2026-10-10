@@ -8,7 +8,7 @@ use crate::collaboration::guest::{
 use crate::collaboration::invitation::INVITATION_LIFETIME;
 use crate::collaboration::lifecycle::CollaborationConnectionScope;
 use crate::collaboration::protocol::hello::PROTOCOL_MINOR;
-use crate::collaboration::test_fixture::Installation;
+use crate::collaboration::test_fixture::{FakeAuthority, Installation};
 use crate::collaboration::tls::HostKeyExpectation;
 use crate::collaboration::trust::KnownHosts;
 use std::io::{Read, Write};
@@ -28,6 +28,7 @@ struct Host {
     session: HostSession,
     pin: KeyPin,
     known_people: Arc<Mutex<KnownPeople>>,
+    authority: Arc<FakeAuthority>,
     installation: Arc<Installation>,
 }
 
@@ -38,9 +39,10 @@ fn start_host(
     timings: HostTimings,
 ) -> Host {
     let installation = Arc::new(Installation::new());
+    let authority = Arc::new(FakeAuthority::new());
     let config = HostConfig {
-        session: new_uuid(),
-        epoch: new_uuid(),
+        session: authority.session,
+        epoch: authority.epoch,
         mode,
         host_name: name("Alice"),
         interfaces: vec![IpAddr::from([127, 0, 0, 1])],
@@ -48,11 +50,20 @@ fn start_host(
         data_port: 0,
         timings,
     };
+    let session = HostSession::start(
+        &installation,
+        identity,
+        Arc::clone(&known_people),
+        authority.clone(),
+        config,
+    )
+    .unwrap();
+    authority.set_notifier(session.commit_notifier());
     Host {
-        session: HostSession::start(&installation, identity, Arc::clone(&known_people), config)
-            .unwrap(),
+        session,
         pin: identity.pin(),
         known_people,
+        authority,
         installation,
     }
 }
@@ -376,7 +387,7 @@ fn an_open_join_needs_only_admit_and_a_weaker_mode_is_refused() {
 }
 
 #[test]
-fn a_known_person_joins_directly_with_the_last_role() {
+fn a_known_person_joins_directly_only_with_access_and_with_its_current_role() {
     let identity = DeviceIdentity::ephemeral();
     let known_people = Arc::new(Mutex::new(KnownPeople::new()));
     let guest = Guest::new();
@@ -389,13 +400,31 @@ fn a_known_person_joins_directly_with_the_last_role() {
     guest.admitted(&first.session, "Bob", MemberRole::Editor);
     first.session.stop().unwrap();
 
-    // A later Secured session of the same host: no code, no Admit.
+    // A later session of the same host without access for Bob: the first-time route.
+    let without_access = start_host(
+        &identity,
+        Arc::clone(&known_people),
+        JoinMode::Open,
+        HostTimings::default(),
+    );
+    without_access.authority.set_role(guest.pin(), None);
+    let waiting = guest.join("Bob", discovered(&without_access.session, None));
+    let request = wait_until(|| without_access.session.pending().pop());
+    assert_eq!(request.pin, guest.pin());
+    without_access.session.decline(request.id).unwrap();
+    assert!(matches!(join_error(waiting), JoinError::Declined));
+    without_access.session.stop().unwrap();
+
+    // A later Secured session with access: no code, no Admit, the specification's role.
     let second = start_host(
         &identity,
         known_people,
         JoinMode::Secured,
         HostTimings::default(),
     );
+    second
+        .authority
+        .set_role(guest.pin(), Some(MemberRole::Commenter));
     let (joined, codes) = guest
         .join(
             "Bobby",
@@ -405,7 +434,7 @@ fn a_known_person_joins_directly_with_the_last_role() {
         .unwrap();
     let joined = joined.unwrap();
     assert!(codes.is_empty());
-    assert_eq!(joined.admission.role, MemberRole::Editor);
+    assert_eq!(joined.admission.role, MemberRole::Commenter);
     let joined_event = wait_event(&second.session, |event| {
         matches!(event, HostEvent::Joined { .. })
     });
@@ -415,7 +444,7 @@ fn a_known_person_joins_directly_with_the_last_role() {
             member: joined.admission.member,
             label: "Bob".into(),
             pin: guest.pin(),
-            role: MemberRole::Editor,
+            role: MemberRole::Commenter,
         }
     );
     assert!(second.session.pending().is_empty());
