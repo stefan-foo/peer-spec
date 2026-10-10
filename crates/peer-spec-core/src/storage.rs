@@ -80,6 +80,11 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::people::upgrade_to_20,
         rebuilds_tables: true,
     },
+    // The guest replica's tables (SPEC-009 WP-C); follows schema 21 of the host share domain.
+    Upgrade {
+        apply: crate::collaboration::replica::upgrade_to_22,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
