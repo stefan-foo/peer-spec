@@ -605,7 +605,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     let first = f.app().read_proposal(&proposals[0].proposal_id).unwrap();
     assert_eq!(first.summary.conversation_id, conversation);
     assert_eq!(first.summary.specification_id, f.specification_id);
-    assert_eq!(first.summary.run_id, first_run_id);
+    assert_eq!(first.summary.origin.run_id(), Some(first_run_id.as_str()));
     assert_eq!(first.summary.status, ProposalStatus::Pending);
     assert!(first.summary.predecessor_id.is_none());
     assert_eq!(first.summary.affected_paths, ["README.md"]);
@@ -693,7 +693,10 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
         Some(first.summary.proposal_id.as_str())
     );
     assert_eq!(revised.summary.conversation_id, conversation);
-    assert_eq!(revised.summary.run_id, second_run_id);
+    assert_eq!(
+        revised.summary.origin.run_id(),
+        Some(second_run_id.as_str())
+    );
     assert_eq!(revised.summary.status, ProposalStatus::Pending);
     assert_eq!(revised.files.len(), 1);
     assert_eq!(revised.files[0].relative_path, "README.md");
