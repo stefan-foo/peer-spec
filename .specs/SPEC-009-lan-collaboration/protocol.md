@@ -1,5 +1,7 @@
 # Peer Spec LAN protocol, version 1 proposal
 
+> **Revised 2026-10-10.** The [2026-10-10 revision](revision-2026-10-10.md) (decisions D10–D15: per-specification Share, Viewer/Commenter/Editor, automatic agent edits for Editors, own-agent mentions, v1 deferrals, five-person v1 work packages) takes precedence where this document differs.
+
 Status: **Proposed contract, revised after review 2026-10-02, made cross-platform 2026-10-05 and updated for decisions D3, D4 and D6 on 2026-10-08 (self-signed pinned identity, discovery and pairing in section 2; project discussions and creation proposals in section 4); not implemented or interoperability-frozen.** The native macOS app and the Tauri app implement this protocol through the shared Rust core, so one implementation serves every participant (REQ-074). Supports [requirements](requirements.md) REQ-018/019/020/034/041/042/043/044/084/085 and the [architecture](design.md). Normative words describe the implementation target. P0 must supply exact codec schemas and golden vectors, prove platform identity integration and obtain approval for any new dependency before production implementation.
 
 ## 1. Authority and lifecycle

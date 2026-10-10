@@ -1,5 +1,7 @@
 # SPEC-009 LAN collaboration requirements
 
+> **Revised 2026-10-10.** The [2026-10-10 revision](revision-2026-10-10.md) (decisions D10–D15: per-specification Share, Viewer/Commenter/Editor, automatic agent edits for Editors, own-agent mentions, v1 deferrals, five-person v1 work packages) takes precedence where this document differs.
+
 Status: **Proposed for review; implementation not authorized.** LAN plan revised 2026-10-02; merged and made cross-platform 2026-10-05; aligned with decisions D3, D4 and D6 on 2026-10-08 (self-signed pinned device identity, discovery, Secured and Open sessions, known people, shared project discussions; [ADR-002](adrs/002-self-signed-pinned-identity-and-pairing.md), [dependency shortlist](dependency-shortlist.md)). Read the [design](design.md), [protocol](protocol.md), [research and current-state analysis](analysis.md), [delivery plan](tasks.md) and [behavior manifest](gwt.yaml). This specification extends the [v1 requirements](../SPEC-001-local-macos-workbench/requirements.md) and [v1 design](../SPEC-001-local-macos-workbench/design.md) and is delivered after [SPEC-008](../SPEC-008-tauri-desktop/requirements.md).
 
 ## Origin and numbering, 2026-10-05

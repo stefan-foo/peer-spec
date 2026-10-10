@@ -1,5 +1,7 @@
 # SPEC-009 design: LAN collaboration and offline contributions
 
+> **Revised 2026-10-10.** The [2026-10-10 revision](revision-2026-10-10.md) (decisions D10–D15: per-specification Share, Viewer/Commenter/Editor, automatic agent edits for Editors, own-agent mentions, v1 deferrals, five-person v1 work packages) takes precedence where this document differs.
+
 Status: **Proposed for review. Planning only.** LAN design revised 2026-10-02; merged with the former SPEC-003 design and made cross-platform 2026-10-05 (requirements D1, D2). The user confirmed shared discussions, personal agent proposals, accepted source changes and live presence. Simultaneous document typing is outside this increment. This plan updates the existing Phase 2 boundary; it does not authorize implementation or claim that pending v1 features are complete.
 
 Alignment, 2026-10-08 (requirements D3, D4, D6): the Tauri app on Windows is the primary app and evidence is gathered Windows first (D3). Identity is a self-signed device key pinned by the other side instead of CSR-issued client certificates, with discovery, Secured and Open sessions and known people (D6; [ADR-002](adrs/002-self-signed-pinned-identity-and-pairing.md)). Project discussions and creation proposals are shared like specification discussions, with private agent discussions kept local (D4; REQ-085). Schema numbers follow the current store (see Persistence). Open questions are listed in the requirements; where this design depends on one it says so.

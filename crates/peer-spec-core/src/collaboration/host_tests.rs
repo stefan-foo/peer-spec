@@ -283,20 +283,17 @@ fn a_secured_join_shows_equal_codes_and_opens_a_group_of_three() {
     );
     // The guest shows its code, but the host app has not: Admit stays unavailable.
     assert_eq!(
-        host.session.admit(request.id, MemberRole::Contributor),
+        host.session.admit(request.id, MemberRole::Editor),
         Err(AdmitError::CodeNotShown)
     );
     let code = host.session.show_code(request.id).unwrap();
-    let admission = host
-        .session
-        .admit(request.id, MemberRole::Contributor)
-        .unwrap();
+    let admission = host.session.admit(request.id, MemberRole::Editor).unwrap();
 
     let (joined, codes) = joining.join().unwrap();
     let mut joined = joined.unwrap();
     assert_eq!(codes, vec![code]);
     assert_eq!(joined.admission, admission);
-    assert_eq!(joined.admission.role, MemberRole::Contributor);
+    assert_eq!(joined.admission.role, MemberRole::Editor);
     assert_eq!(
         (joined.host, joined.host_name.as_deref()),
         (host.pin, Some("Alice"))
@@ -317,7 +314,7 @@ fn a_secured_join_shows_equal_codes_and_opens_a_group_of_three() {
     });
     assert_eq!(
         (member.member, member.pin, member.role),
-        (admission.member, guest.pin(), MemberRole::Contributor)
+        (admission.member, guest.pin(), MemberRole::Editor)
     );
     wait_event(
         &host.session,
@@ -325,7 +322,7 @@ fn a_secured_join_shows_equal_codes_and_opens_a_group_of_three() {
     );
     assert_eq!(
         host.session.membership(&guest.pin()).map(|m| m.role),
-        Ok(MemberRole::Contributor)
+        Ok(MemberRole::Editor)
     );
     assert_eq!(
         host.known_people
@@ -333,7 +330,7 @@ fn a_secured_join_shows_equal_codes_and_opens_a_group_of_three() {
             .unwrap()
             .get(&guest.pin())
             .map(|person| person.last_role),
-        Some(MemberRole::Contributor)
+        Some(MemberRole::Editor)
     );
     assert_eq!(
         guest
@@ -389,7 +386,7 @@ fn a_known_person_joins_directly_with_the_last_role() {
         JoinMode::Open,
         HostTimings::default(),
     );
-    guest.admitted(&first.session, "Bob", MemberRole::Contributor);
+    guest.admitted(&first.session, "Bob", MemberRole::Editor);
     first.session.stop().unwrap();
 
     // A later Secured session of the same host: no code, no Admit.
@@ -408,7 +405,7 @@ fn a_known_person_joins_directly_with_the_last_role() {
         .unwrap();
     let joined = joined.unwrap();
     assert!(codes.is_empty());
-    assert_eq!(joined.admission.role, MemberRole::Contributor);
+    assert_eq!(joined.admission.role, MemberRole::Editor);
     let joined_event = wait_event(&second.session, |event| {
         matches!(event, HostEvent::Joined { .. })
     });
@@ -418,7 +415,7 @@ fn a_known_person_joins_directly_with_the_last_role() {
             member: joined.admission.member,
             label: "Bob".into(),
             pin: guest.pin(),
-            role: MemberRole::Contributor,
+            role: MemberRole::Editor,
         }
     );
     assert!(second.session.pending().is_empty());
@@ -513,7 +510,7 @@ fn an_unknown_device_cannot_reach_the_data_listener() {
     let stranger = DeviceIdentity::ephemeral();
     let admission = Admission {
         member: new_uuid(),
-        role: MemberRole::Contributor,
+        role: MemberRole::Editor,
         session: host.session.session(),
         epoch: host.session.epoch(),
         membership_version: Sequence(1),
@@ -612,7 +609,7 @@ fn group_tokens_expire_bind_to_the_key_and_a_new_group_fences_the_old() {
 fn revocation_closes_every_path_promptly_and_rejoining_needs_admit() {
     let host = host(JoinMode::Open);
     let guest = Guest::new();
-    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Contributor);
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Editor);
     let member = joined.admission.member;
     wait_until(|| {
         host.session
@@ -776,7 +773,7 @@ fn enrollment_connections_beyond_the_bound_are_closed_at_once() {
 fn a_member_joining_again_keeps_its_membership_and_gets_a_new_group() {
     let host = host(JoinMode::Open);
     let guest = Guest::new();
-    let mut first = guest.admitted(&host.session, "Bob", MemberRole::Contributor);
+    let mut first = guest.admitted(&host.session, "Bob", MemberRole::Editor);
     let (again, codes) = guest
         .join("Bob", discovered(&host.session, None))
         .join()
@@ -784,7 +781,7 @@ fn a_member_joining_again_keeps_its_membership_and_gets_a_new_group() {
     let again = again.unwrap();
     assert!(codes.is_empty());
     assert_eq!(again.admission.member, first.admission.member);
-    assert_eq!(again.admission.role, MemberRole::Contributor);
+    assert_eq!(again.admission.role, MemberRole::Editor);
     assert_eq!(again.host_name, None);
     assert_eq!(host.session.members().len(), 1);
     assert_closed(&mut first.group.control, Duration::from_secs(2));
