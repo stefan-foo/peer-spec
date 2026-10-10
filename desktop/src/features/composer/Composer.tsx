@@ -331,6 +331,7 @@ export function Composer({
                 session.refine();
               }}
             >
+              <Icon name="agent" size={12} />
               Refine
             </Button>
           )}

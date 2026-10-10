@@ -99,7 +99,7 @@ export async function run(app) {
     await guest.screenshot("04-guest-joined");
     // A document shown adds the presentation tools: the sharing group must still fit the bar.
     await guest.clickByName("requirements.md", { role: "treeitem" });
-    await guest.waitForSelector(".titlebar-content [role=radiogroup][aria-label=Presentation]", { timeout: 20_000 });
+    await guest.waitForSelector(".titlebar-content [data-presentation=toggle]", { timeout: 20_000 });
     await guest.screenshot("04b-guest-document");
     await assertTitleBarFits(guest, "in the guest's window with a document");
     const guestGroup = await sharingGroup(guest);

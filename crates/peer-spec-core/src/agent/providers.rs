@@ -11,6 +11,7 @@
 //!
 //! A model choice is a [`ModelRef`]: the provider and its model identifier. Before schema 12
 //! models were bare Codex model strings; [`legacy_model`] reads those stored values explicitly.
+mod check;
 pub(super) mod claude;
 pub(super) mod codex;
 #[cfg(test)]

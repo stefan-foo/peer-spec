@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 #[derive(Clone)]
 pub(in crate::agent) struct Discovery {
     pub models: Vec<AgentModel>,
+    /// The version Codex reported when it initialized; `None` when it reported none.
+    pub version: Option<String>,
 }
 /// Typed subset of the advertised model schema; omitted required values are errors.
 #[derive(Deserialize)]
@@ -302,7 +304,10 @@ pub(in crate::agent) fn discover(
         }));
         cursor = page.next_cursor;
         if cursor.is_none() {
-            return Ok(Discovery { models });
+            return Ok(Discovery {
+                models,
+                version: transport.version(),
+            });
         }
     }
     Err(unavailable(

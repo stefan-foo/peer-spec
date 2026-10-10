@@ -1100,6 +1100,24 @@ Each is a deliberate departure, with its reason:
     new-discussion control. Focused validation: from `desktop/` `npx vitest run
 src/features/collaboration src/features/discussions src/features/settings`; on screen
     `node scripts/e2e/run.mjs share share-join`.
+83. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
+    SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
+    (Zed's and Cursor's per-provider layout): name, state with version, the on switch; while it
+    is on, a Program row (the path on one line, **Find automatically** or **Reset to automatic**,
+    **Choose…** opening the native file dialog, an info popover) and a Models row; a warning
+    notice carries sign-in or install guidance. Both providers look alike and either can be off.
+    (b) The title bar's Read | Source segmented control is **one** toolbar icon toggle that shows
+    the view it switches to (the source icon in the rendered view, the preview icon in the source
+    view), as VS Code's preview toggle does. It is named by the action ("Show source", "Show
+    rendered document"), carries `aria-pressed` while the source is shown and has that tooltip.
+    Its two icons are drawn inline (`app/ReaderModeIcon.tsx`, 16 unit grid, 1.25 stroke,
+    `currentColor`) because the vendored Phosphor set has no matching glyphs; the View menu keeps
+    Read and Source with their shortcuts. (c) Home's sidebar row uses Phosphor's `House`
+    (vendored now, replacing the start-page stand-in of improvement 65). (d) In the composer,
+    Send and Stop are round 19 px primary buttons (as tall as the small pop-ups), Refine is a
+    small bordered button with a sparkle. Keyboard behavior is unchanged. Focused validation:
+    from `desktop/` `npx vitest run src/features/settings src/features/composer src/app`; on
+    screen `node scripts/e2e/run.mjs agent-providers`.
 
 ## Implementation map
 
