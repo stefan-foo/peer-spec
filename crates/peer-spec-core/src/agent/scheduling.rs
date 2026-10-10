@@ -20,13 +20,14 @@ mod commands;
 mod context;
 mod dispatch;
 mod presentation;
-pub(super) mod session_controls;
+mod session_controls;
 mod state;
 mod types;
 pub(super) use context::worker_context;
 pub(crate) use dispatch::{QueueWakeups, SchedulingRuntime};
 pub(crate) use presentation::{HOLDS_PAUSED_QUEUE, PAUSED_DURING_SHUTDOWN, WORKING_JOB};
 pub use presentation::{QueueBlocker, QueueBlockerKind, QueuePauseReason};
+pub(super) use session_controls::require_ask_available;
 pub(crate) use state::{
     SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
     upgrade_to_14, upgrade_to_18,

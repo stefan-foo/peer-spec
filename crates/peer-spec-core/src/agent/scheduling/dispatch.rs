@@ -405,7 +405,8 @@ impl Workbench {
         let reads = self.core.reads()?;
         let remaining: Option<f64> = reads.query_row(
             "SELECT MIN((session_stop_until-julianday('now'))*86400.0) FROM editing_jobs WHERE specification_id=?1 AND session_stop_until IS NOT NULL",
-            [specification_id], |row| row.get(0),
+            [specification_id],
+            |row| row.get(0),
         )?;
         match remaining {
             None => Ok(FALLBACK_RECHECK),

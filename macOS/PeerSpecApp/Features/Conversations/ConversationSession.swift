@@ -76,7 +76,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
     var canDequeueForAsk: Bool {
         guard let job = askConflictingEditingJob else { return true }
-        return !job.run.status.isActive && ([.queued, .needsResubmission].contains(job.state) || job.resumeAvailable)
+        return !job.run.status.isActive && ([.queued, .needsResubmission].contains(job.state) || job.canResume)
     }
     var askModeWarning: String {
         canDequeueForAsk
@@ -111,7 +111,7 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     var stoppedEditingJob: EditingJob? {
         guard composerMode == .proposeChanges else { return nil }
-        return scheduledEditingJob.flatMap { $0.resumeAvailable ? $0 : nil }
+        return scheduledEditingJob.flatMap { $0.canResume ? $0 : nil }
     }
 
     /// The composer stops its originating queue job, including Single worker execution.

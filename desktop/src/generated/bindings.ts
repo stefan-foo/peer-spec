@@ -1039,8 +1039,11 @@ export type EditingJob = {
 	 */
 	can_move_earlier: boolean,
 	can_move_later: boolean,
-	/**  A stopped session may explicitly continue during its bounded grace period. */
-	resume_available: boolean,
+	/**
+	 *  `resume_editing_session` admits this job: a stopped ordered job whose run is confirmed
+	 *  `Stopped`, inside its continuation window.
+	 */
+	can_resume: boolean,
 };
 
 /**  Scheduling and source settlement remain distinct; review and recovery never imply provider activity. */

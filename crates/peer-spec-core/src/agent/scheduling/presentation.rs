@@ -236,13 +236,15 @@ pub(super) fn respects_prerequisites(order: &[(&str, Option<&str>)]) -> bool {
 }
 
 /// Fills the presentation fields of `jobs`, listed in queue order, and returns the blocker of a
-/// paused ordered queue. Reads only; starts nothing.
+/// paused ordered queue. `stop_windows` lists the jobs whose session-stop deadline has not
+/// passed. Reads only; starts nothing.
 pub(super) fn annotate(
     connection: &rusqlite::Connection,
     specification_id: &str,
     effective_mode: EditingMode,
     mode_change_pending: bool,
     paused: bool,
+    stop_windows: &HashSet<String>,
     jobs: &mut [EditingJob],
 ) -> Result<Option<QueueBlocker>, WorkbenchError> {
     let reserved: bool = connection.query_row(
@@ -265,12 +267,14 @@ pub(super) fn annotate(
         mode_change_pending,
         paused,
         &run_now,
+        stop_windows,
         jobs,
     ))
 }
 
 /// [`annotate`] without the database: `run_now` lists the jobs that satisfy [`RUN_NOW_ELIGIBLE`] in
-/// a specification no source operation holds. `jobs` lists the queue rows in queue order and then
+/// a specification no source operation holds; `stop_windows` the jobs inside a session-stop
+/// window. `jobs` lists the queue rows in queue order and then
 /// any Parallel admission records, so the requests before a revisable job are exactly those a
 /// revision may require.
 fn annotate_jobs(
@@ -278,6 +282,7 @@ fn annotate_jobs(
     mode_change_pending: bool,
     paused: bool,
     run_now: &HashSet<String>,
+    stop_windows: &HashSet<String>,
     jobs: &mut [EditingJob],
 ) -> Option<QueueBlocker> {
     let ordered = effective_mode != EditingMode::ParallelSessions;
@@ -320,6 +325,10 @@ fn annotate_jobs(
         job.can_revise = can_revise;
         job.can_retry =
             in_queue && job.mode == effective_mode && !mode_change_pending && job.state.retryable();
+        // The eligibility `resume_editing_session` enforces, once settlement confirmed the stop.
+        job.can_resume = stop_windows.contains(&job.job_id)
+            && job.state == EditingJobState::Cancelled
+            && job.run.status == AgentRunStatus::Stopped;
         job.prerequisite_choices = prerequisite_choices;
     }
     blocker(effective_mode, paused, jobs)

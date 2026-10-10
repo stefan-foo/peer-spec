@@ -167,8 +167,9 @@ pub struct EditingJob {
     /// Swapping with the previous or next waiting job keeps every prerequisite first.
     pub can_move_earlier: bool,
     pub can_move_later: bool,
-    /// A confirmed stopped session may continue before its durable deadline.
-    pub resume_available: bool,
+    /// `resume_editing_session` admits this job: its stop is confirmed and its continuation
+    /// window has not passed.
+    pub can_resume: bool,
     /// `revise_queued_edit` admits this job.
     pub can_revise: bool,
     /// `retry_editing_job` admits this job: it ended without a result in the ordered mode.
@@ -196,7 +197,7 @@ impl From<core::EditingJob> for EditingJob {
             can_run_now: v.can_run_now,
             can_move_earlier: v.can_move_earlier,
             can_move_later: v.can_move_later,
-            resume_available: v.resume_available,
+            can_resume: v.can_resume,
             can_revise: v.can_revise,
             can_retry: v.can_retry,
             prerequisite_choices: v.prerequisite_choices,
@@ -324,7 +325,13 @@ impl Workbench {
     pub fn editing_dispatch_failure(&self, specification_id: String) -> Option<String> {
         self.inner.editing_dispatch_failure(&specification_id)
     }
-    /// Explicitly removes this chat's waiting job before switching it to Ask.
+    /// Withdraws this chat's waiting Sequential work (and a stopped job inside its continuation
+    /// window) after an explicit Ask decision; siblings and Single worker jobs are retained.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` when the queue is not at `revision`, the chat's Sequential job is executing or
+    /// has changes to resolve, or a dispatch claimed a job first.
     pub async fn dequeue_editing_session(
         &self,
         conversation_id: String,
@@ -338,6 +345,11 @@ impl Workbench {
         .into())
     }
     /// Stops queue-owned execution with a five-second continuation window.
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` when the job is not at `version`, is not a running or clarifying ordered job,
+    /// is already stopping, or its run is no longer active.
     pub async fn stop_editing_session(
         &self,
         job_id: String,
@@ -350,7 +362,14 @@ impl Workbench {
         .await?
         .into())
     }
-    /// Continues the exact stopped job; the core rejects elapsed or uncertain cancellation.
+    /// Continues the exact stopped job under `new_run_id` at the same queue position, with its
+    /// captured input and provider context (`EditingJob::can_resume`).
+    ///
+    /// # Errors
+    ///
+    /// `Conflict` when the job is not at `version`, its window elapsed, its stop is not confirmed,
+    /// a provider still owns it or the generation changed; a source operation or deletion of its
+    /// discussion refuses it as for a revision.
     pub async fn resume_editing_session(
         &self,
         job_id: String,

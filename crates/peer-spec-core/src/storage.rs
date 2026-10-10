@@ -28,6 +28,10 @@ use std::time::Duration;
 /// version is refused, never migrated. The baseline definitions (`SCHEMA` and the domain modules'
 /// `SCHEMA` fragments) are frozen at this version: later changes are upgrade steps in [`UPGRADES`].
 const BASELINE_VERSION: i64 = 11;
+/// The schema version native builds recorded for the session Stop/Continue deadline between
+/// adopting the baseline and joining the shared upgrade sequence, which adds that deadline at 18
+/// and project trust at 12. [`inspect`] refuses such a store as pre-baseline.
+const NATIVE_SESSION_STOP_VERSION: i64 = 12;
 /// One schema upgrade step, run inside the caller's open transaction. Step `i` takes a store from
 /// `BASELINE_VERSION + i` to `BASELINE_VERSION + i + 1` and must preserve every existing row.
 struct Upgrade {
@@ -188,57 +192,52 @@ fn inspect_for(directory: &Path, schema_version: i64) -> Result<StoreGeneration,
             },
         );
     }
+    if version == NATIVE_SESSION_STOP_VERSION {
+        // A native session-stop store lacks project trust (this sequence's 12) and the later
+        // steps; it is refused unmodified, as a native 11 below, not upgraded from the wrong step.
+        let native_session_stop: bool = inspection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='trust')",
+            [],
+            |row| row.get(0),
+        )?;
+        if native_session_stop {
+            return Ok(StoreGeneration::PreBaseline);
+        }
+    }
     let objects = directory.join(OBJECTS_DIRECTORY);
+    let layout = match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
+        Ok(layout) => Some(layout.trim().parse::<u32>()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
     if version == BASELINE_VERSION {
-        // The local session-controls branch also used 11 before adopting the common baseline.
-        // Its store lacks the baseline run-version column and submission receipts. Never upgrade it
-        // just because the number matches; a recorded common layout instead indicates damage.
+        // Native stores written before the common baseline also record 11, but lack the
+        // baseline's run-version column and submission receipts. Never upgrade one just because
+        // the number matches; a recorded current layout instead indicates a damaged baseline.
         let common_baseline: bool = inspection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_runs') WHERE name='version') AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='submission_receipts')", [], |row| row.get(0),
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('agent_runs') WHERE name='version') AND EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='submission_receipts')",
+            [],
+            |row| row.get(0),
         )?;
         if !common_baseline {
-            return match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    Ok(StoreGeneration::PreBaseline)
-                }
-                Err(error) => Err(error.into()),
-                Ok(layout)
-                    if layout
-                        .trim()
-                        .parse::<u32>()
-                        .is_ok_and(|layout| layout > OBJECT_LAYOUT) =>
-                {
-                    Ok(StoreGeneration::Newer)
-                }
-                Ok(_) => Err(WorkbenchError::RecoveryRequired(
+            return match layout {
+                None => Ok(StoreGeneration::PreBaseline),
+                Some(Ok(layout)) if layout > OBJECT_LAYOUT => Ok(StoreGeneration::Newer),
+                Some(_) => Err(WorkbenchError::RecoveryRequired(
                     "The common baseline store is missing required schema records.".into(),
                 )),
             };
         }
     }
-    if version == 12 {
-        // Native builds between the common baseline and the shared upgrade sequence wrote 12 for
-        // the session Stop/Continue deadline, which this sequence adds at 18. Such a store lacks
-        // project trust (this sequence's 12) and the later steps; it is refused unmodified, as
-        // the pre-common 11 above, instead of being upgraded from the wrong step.
-        let native_twelve: bool = inspection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='trust')", [], |row| row.get(0),
-        )?;
-        if native_twelve {
-            return Ok(StoreGeneration::PreBaseline);
-        }
-    }
-    match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
-        Ok(layout) => match layout.trim().parse::<u32>() {
-            Ok(OBJECT_LAYOUT) => Ok(StoreGeneration::Baseline {
-                layout_recorded: true,
-            }),
-            Ok(layout) if layout > OBJECT_LAYOUT => Ok(StoreGeneration::Newer),
-            _ => Err(WorkbenchError::RecoveryRequired(
-                "The local object store records an unrecognized layout.".into(),
-            )),
-        },
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+    match layout {
+        Some(Ok(OBJECT_LAYOUT)) => Ok(StoreGeneration::Baseline {
+            layout_recorded: true,
+        }),
+        Some(Ok(layout)) if layout > OBJECT_LAYOUT => Ok(StoreGeneration::Newer),
+        Some(_) => Err(WorkbenchError::RecoveryRequired(
+            "The local object store records an unrecognized layout.".into(),
+        )),
+        None => {
             let installed = match std::fs::read_dir(&objects) {
                 Ok(mut entries) => entries.next().is_some(),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
@@ -253,7 +252,6 @@ fn inspect_for(directory: &Path, schema_version: i64) -> Result<StoreGeneration,
                 layout_recorded: false,
             })
         }
-        Err(error) => Err(error.into()),
     }
 }
 
