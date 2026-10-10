@@ -63,13 +63,17 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
 
 describe("row details", () => {
   it("shows the preview after what is not the usual state, naming only the agent", () => {
-    const fromAgent = { author: { Provider: { provider: "codex", model: "m" } }, text: "Done" } as const;
+    const fromAgent = {
+      author: { Provider: { provider: "codex", model: "m" } },
+      person: { id: "self", label: "", is_self: true },
+      text: "Done",
+    } as const;
     expect(rowSecondLine(summary({ scope: "Global", preview: fromAgent }), undefined, null)).toBe(
       "Codex: Done",
     );
     expect(
       rowSecondLine(
-        summary({ resolved: true, is_unread: true, preview: { author: "LocalHuman", text: "Thanks" } }),
+        summary({ resolved: true, is_unread: true, preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Thanks" } }),
         attachmentOf(anchorWith(attachedAt(0, 1))),
         null,
       ),
@@ -91,7 +95,7 @@ describe("row details", () => {
     // The location sits between what is unusual and the newest message.
     expect(
       rowSecondLine(
-        summary({ resolved: true, preview: { author: "LocalHuman", text: "Why?" } }),
+        summary({ resolved: true, preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Why?" } }),
         attachmentOf(located),
         location(located),
       ),

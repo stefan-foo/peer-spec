@@ -424,6 +424,11 @@ fn discussion_inputs_round_trip() {
                         provider: "codex".into(),
                         model: "m".into(),
                     },
+                    person: crate::people::PersonRef {
+                        id: "self".into(),
+                        label: String::new(),
+                        is_self: true,
+                    },
                     text: "Done".into(),
                 }),
                 attention: Some(DiscussionAttention::RunFailed),
@@ -436,7 +441,8 @@ fn discussion_inputs_round_trip() {
             "ordinal": 1, "message_version": 2, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 9,
             "is_unread": true, "has_unread_agent_reply": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
-            "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}}, "text": "Done"},
+            "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}},
+                "person": {"id": "self", "label": "", "is_self": true}, "text": "Done"},
             "attention": "RunFailed", "group": "NeedsInput"}], "next_cursor": null, "has_more": false}),
     );
 }
