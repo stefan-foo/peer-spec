@@ -697,6 +697,8 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_known_hosts_1",
             "known_people_bound",
             "known_hosts_bound",
+            "sqlite_autoindex_people_1",
+            "sqlite_autoindex_people_2",
         ]
         .map(str::to_owned),
     );
@@ -1044,4 +1046,102 @@ fn a_baseline_store_upgrades_with_the_session_stop_deadline() {
         )
         .unwrap();
     assert!(present);
+}
+
+/// A populated store at schema 19: the schema 16 data upgraded by the 17–19 steps.
+fn populated_schema_19(scratch: &Scratch) {
+    populated_schema_16(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for step in &UPGRADES[(16 - BASELINE_VERSION) as usize..(19 - BASELINE_VERSION) as usize] {
+        (step.apply)(&db).unwrap();
+    }
+    db.execute_batch("PRAGMA user_version=19; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+}
+
+/// Schema 20 (SPEC-009 authorship): every existing message and version becomes the own
+/// person's and committed; nothing else changes, and a schema 19 build refuses the store.
+#[test]
+fn schema_19_messages_upgrade_to_the_own_person_and_committed() {
+    let scratch = Scratch::new("people-upgrade");
+    populated_schema_19(&scratch);
+    let before = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    let people: Vec<(String, Option<String>, String, bool)> = store
+        .connection
+        .prepare("SELECT id,pin,label,is_self FROM people")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(people, [("self".into(), None, String::new(), true)]);
+    let authorship: Vec<(String, String, String)> = store
+        .connection
+        .prepare(
+            "SELECT m.id||'/'||v.version,v.person_id||'/'||m.person_id,m.sync FROM messages m
+             JOIN message_versions v ON v.message_id=m.id ORDER BY m.ordinal,v.version",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        authorship,
+        [
+            ("m1/1".into(), "self/self".into(), "committed".into()),
+            ("m2/1".into(), "self/self".into(), "committed".into())
+        ]
+    );
+    // The new columns are checked: an unknown person or sync state is refused.
+    assert!(
+        store
+            .connection
+            .execute("UPDATE messages SET person_id='nobody' WHERE id='m1'", [])
+            .is_err()
+    );
+    assert!(
+        store
+            .connection
+            .execute("UPDATE messages SET sync='lost' WHERE id='m1'", [])
+            .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 19).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_20_upgrade_leaves_the_schema_19_store_unmodified() {
+    let scratch = Scratch::new("people-rollback");
+    populated_schema_19(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its last statement, after `people` and both person columns were added.
+    db.execute_batch("ALTER TABLE messages ADD COLUMN sync TEXT;")
+        .unwrap();
+    let schema = schema_entries(&db);
+    let rows = owned_rows(&db);
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!(owned_rows(&db), rows);
+    let added: i64 = db
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM sqlite_schema WHERE name='people')
+                + (SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='person_id')
+                + (SELECT COUNT(*) FROM pragma_table_info('message_versions') WHERE name='person_id')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(added, 0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        19
+    );
 }

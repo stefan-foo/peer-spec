@@ -12,6 +12,8 @@ const message = (overrides: Partial<Message>): Message => ({
   html: "<p>Hello</p>",
   actor: "local-human",
   author: "LocalHuman",
+  person: { id: "self", label: "", is_self: true },
+  sync: "Committed",
   recorded_at: "2026-10-05T10:42:00.000Z",
   ...overrides,
 });

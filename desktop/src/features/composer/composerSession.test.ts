@@ -45,6 +45,8 @@ const comment = {
   html: "",
   actor: "local-human",
   author: "LocalHuman",
+  person: { id: "self", label: "", is_self: true },
+  sync: "Committed",
   recorded_at: "2026-10-06T10:00:00Z",
 } satisfies Message;
 
