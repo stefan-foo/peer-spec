@@ -44,15 +44,17 @@ impl From<core::AgentAction> for AgentAction {
     }
 }
 
-/// A registered agent provider (SPEC-008 D22). Release builds register Codex only.
+/// A registered agent provider (SPEC-008 D22): Codex and Claude Code (SPEC-010).
 #[derive(uniffi::Enum, Clone, Copy)]
 pub enum ProviderKind {
     Codex,
+    ClaudeCode,
 }
 impl From<ProviderKind> for core::ProviderKind {
     fn from(value: ProviderKind) -> Self {
         match value {
             ProviderKind::Codex => Self::Codex,
+            ProviderKind::ClaudeCode => Self::ClaudeCode,
         }
     }
 }
@@ -60,6 +62,7 @@ impl From<core::ProviderKind> for ProviderKind {
     fn from(value: core::ProviderKind) -> Self {
         match value {
             core::ProviderKind::Codex => Self::Codex,
+            core::ProviderKind::ClaudeCode => Self::ClaudeCode,
         }
     }
 }
