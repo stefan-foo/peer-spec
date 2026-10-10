@@ -12,12 +12,15 @@ use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 /// The stored author of a local person's messages.
 pub(crate) const LOCAL_HUMAN: &str = "local-human";
 
-/// Who authored one message version.
+/// What authored one message version: a person or a provider's model. Which person wrote it, or
+/// whose agent, is the message's separate person ([`crate::people::PersonRef`]).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum Actor {
-    /// The person using this app; only these messages can be corrected or acted on.
+    /// A person wrote the message: the person using this app or, in a shared specification, a
+    /// remote person. The stored name `local-human` predates sharing and is kept unchanged. Only
+    /// the own person's messages can be corrected ([`super::is_own_human_message`]).
     LocalHuman,
     /// A provider-owned message, attributed to the model that produced it. `provider` is the
     /// registered provider's [`ProviderKind::id`].
@@ -43,9 +46,18 @@ impl Actor {
         }
     }
 
-    /// Whether a person wrote the message, which is the precondition of every message action.
+    /// Whether a person (of any device) wrote the message, the precondition of every message
+    /// action; whether it is the own person's message is [`super::is_own_human_message`].
     pub fn is_local_human(&self) -> bool {
         matches!(self, Self::LocalHuman)
+    }
+
+    /// The stored author string this value decodes from.
+    pub(crate) fn to_stored(&self) -> String {
+        match self {
+            Self::LocalHuman => LOCAL_HUMAN.to_owned(),
+            Self::Provider { provider, model } => format!("{provider}:{model}"),
+        }
     }
 }
 
@@ -62,6 +74,7 @@ mod tests {
     #[test]
     fn stored_authors_map_to_typed_actors_and_unknown_values_are_refused() {
         assert_eq!(Actor::from_stored("local-human"), Ok(Actor::LocalHuman));
+        assert_eq!(Actor::LocalHuman.to_stored(), "local-human");
         assert!(Actor::LocalHuman.is_local_human());
         let provider = Actor::from_stored("codex:gpt-5.1-codex").unwrap();
         assert_eq!(
@@ -72,6 +85,7 @@ mod tests {
             }
         );
         assert!(!provider.is_local_human());
+        assert_eq!(provider.to_stored(), "codex:gpt-5.1-codex");
         // Only the first colon separates the provider; the model keeps any later ones.
         assert_eq!(
             Actor::from_stored("codex:org:model"),
