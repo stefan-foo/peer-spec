@@ -2,11 +2,13 @@
 //! (SPEC-009 protocol §2.2 and §3).
 //!
 //! [`connect`] and [`accept`] run the full TLS 1.3 handshake of a [`super::tls`] configuration,
-//! then require ALPN `peerspec/1` and take the peer's proven [`KeyPin`]. Every socket read and
-//! write is limited by the time left until the caller's deadline, so a peer that sends slowly
-//! cannot stretch an operation past it, and no single call blocks longer than a short slice, so
-//! a socket shut down by another thread ends the operation promptly. Protocol §3 gives each
-//! connection 5 seconds ([`PREFACE_DEADLINE`]) for the handshake, the `PSP1` preface and Hello
+//! then require ALPN `peerspec/1` and take the peer's proven [`KeyPin`]. Sockets are
+//! non-blocking: a read or write that cannot progress waits a short, growing pause (at most
+//! [`MAX_IO_PAUSE`]) and retries until the caller's deadline, so a peer that sends slowly cannot
+//! stretch an operation past it and a socket shut down by another thread ends the operation
+//! promptly. Socket timeouts are never used: on Windows a send or receive that times out may
+//! already have moved bytes the caller is not told about, which corrupts the TLS stream.
+//! Protocol §3 gives each connection 5 seconds ([`PREFACE_DEADLINE`]) for the handshake, the `PSP1` preface and Hello
 //! together ([`SecureConnection::exchange_hello`]). Reads are bounded by rustls' record buffers and the
 //! codec's [`FrameDecoder`], never by a peer-declared size. After Hello, [`FramedConnection`]
 //! sends and receives whole frames under the connection's [`FrameLimits`]. One thread per
@@ -36,11 +38,13 @@ pub const PREFACE_DEADLINE: Duration = Duration::from_secs(5);
 /// Bytes read from the TLS stream per call while waiting for Hello.
 const READ_CHUNK: usize = 4096;
 
-/// Longest single blocking socket call; an operation retries until its deadline. A socket that
-/// another thread shut down (revocation, Stop sharing) fails its next call, so a blocked
-/// operation ends within this time even where `shutdown` does not wake a call already blocked
-/// (Windows).
-const BLOCK_SLICE: Duration = Duration::from_millis(50);
+/// First pause after a socket call that could not progress; each further pause doubles up to
+/// [`MAX_IO_PAUSE`], and progress starts again from this one.
+const MIN_IO_PAUSE: Duration = Duration::from_millis(1);
+
+/// Longest pause between two attempts of a waiting operation, and so the latency of noticing
+/// data, buffer space or a socket another thread shut down (revocation, Stop sharing).
+const MAX_IO_PAUSE: Duration = Duration::from_millis(10);
 
 /// Why a connection failed or was refused. Texts carry no secrets.
 #[derive(Debug)]
@@ -220,6 +224,7 @@ where
         deadline: Instant,
         registration: Option<Arc<CollaborationRegistration>>,
     ) -> Result<Self, TransportError> {
+        socket.set_nonblocking(true).map_err(TransportError::Io)?;
         let mut pending = PendingConnection {
             connection,
             socket,
@@ -557,12 +562,12 @@ where
     C: DerefMut<Target = ConnectionCommon<S>>,
     S: SideData,
 {
+    let mut pause = IoPause::new(deadline);
     let read = loop {
         check_registration(registration)?;
-        limit_socket(socket, deadline)?;
         match connection.read_tls(socket) {
             Ok(read) => break read,
-            Err(error) if is_timeout(&error) => {}
+            Err(error) if would_block(&error) => pause.wait()?,
             Err(error) => return Err(TransportError::from_io(error)),
         }
     };
@@ -589,17 +594,21 @@ where
     C: DerefMut<Target = ConnectionCommon<S>>,
     S: SideData,
 {
+    let mut pause = IoPause::new(deadline);
     while connection.wants_write() {
         check_registration(registration)?;
-        limit_socket(socket, deadline)?;
         let written = match connection.write_tls(socket) {
             Ok(written) => written,
-            Err(error) if is_timeout(&error) => continue,
+            Err(error) if would_block(&error) => {
+                pause.wait()?;
+                continue;
+            }
             Err(error) => return Err(TransportError::from_io(error)),
         };
         if written == 0 {
             return Err(TransportError::Closed);
         }
+        pause.reset();
     }
     socket.flush().map_err(TransportError::from_io)
 }
@@ -615,27 +624,45 @@ fn check_registration(
     Ok(())
 }
 
-/// Whether a socket call ended at its timeout (`WouldBlock` on Unix, `TimedOut` on Windows).
-fn is_timeout(error: &io::Error) -> bool {
+/// Whether a non-blocking socket call could not progress yet; it moved no bytes.
+fn would_block(error: &io::Error) -> bool {
     matches!(
         error.kind(),
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+        io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
     )
 }
 
-/// Limits the next blocking socket call to [`BLOCK_SLICE`] and the time left before `deadline`;
-/// [`TransportError::TimedOut`] once the deadline has passed.
-fn limit_socket(socket: &TcpStream, deadline: Instant) -> Result<(), TransportError> {
-    let remaining = deadline
-        .saturating_duration_since(Instant::now())
-        .min(BLOCK_SLICE);
-    if remaining.is_zero() {
-        return Err(TransportError::TimedOut);
+/// The pauses of one operation between socket calls that could not progress, bounded by the
+/// operation's deadline.
+struct IoPause {
+    deadline: Instant,
+    next: Duration,
+}
+
+impl IoPause {
+    fn new(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            next: MIN_IO_PAUSE,
+        }
     }
-    socket
-        .set_read_timeout(Some(remaining))
-        .and_then(|()| socket.set_write_timeout(Some(remaining)))
-        .map_err(TransportError::Io)
+
+    /// Sleeps the next pause, never past the deadline; [`TransportError::TimedOut`] once the
+    /// deadline has passed.
+    fn wait(&mut self) -> Result<(), TransportError> {
+        let remaining = self.deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(TransportError::TimedOut);
+        }
+        std::thread::sleep(self.next.min(remaining));
+        self.next = (self.next * 2).min(MAX_IO_PAUSE);
+        Ok(())
+    }
+
+    /// The socket progressed: the next wait starts from the shortest pause again.
+    fn reset(&mut self) {
+        self.next = MIN_IO_PAUSE;
+    }
 }
 
 #[cfg(test)]
