@@ -19,7 +19,7 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeSettings, ClaudeCodeStatus, ComposerState,
+    AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeSettings, CodexSettings, ComposerState,
     FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
@@ -153,7 +153,7 @@ fn types() -> Types {
         .register::<AgentSwitches>()
         .register::<ContainmentStatusView>()
         .register::<ClaudeCodeSettings>()
-        .register::<ClaudeCodeStatus>()
+        .register::<CodexSettings>()
         .register::<InlineChatDefaults>()
         .register::<AgentSkill>()
         .register::<SkillCatalog>()

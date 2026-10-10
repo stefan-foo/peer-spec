@@ -195,6 +195,11 @@ export type AgentSetup = {
 	diagnostic: string | null,
 	models: AgentModel[],
 	configuration: AgentConfiguration | null,
+	/**
+	 *  The installation of every registered provider as this discovery found it; a turned-off
+	 *  provider is `Disabled` and was not started.
+	 */
+	providers: ProviderStatus[],
 };
 
 /**  A selectable provider skill retains its exact path; names need not be unique. */
@@ -511,36 +516,23 @@ export type ClaudeCodeSettings = {
 	executable_path: string | null,
 };
 
-/**  The availability of Claude Code for turns. */
-export type ClaudeCodeState = 
-/**  Turned off in Settings; nothing was started. */
-"Disabled" | 
-/**  Installed, at least the minimum version and signed in. */
-"Ready" | 
-/**  No native `claude` executable was found, or the saved path is not one. */
-"NotInstalled" | 
-/**  `claude auth status` reports no sign-in; sign in through Claude Code itself. */
-"NotSignedIn" | 
-/**  Older than the oldest version this Peer Spec supports. */
-({ TooOld: {
-	minimum: string,
-} }) & { Unavailable?: never } | 
-/**  Installed but could not be checked (the program failed or its report was not understood). */
-({ Unavailable: {
-	reason: string,
-} }) & { TooOld?: never };
-
 /**
- *  What Peer Spec found of the user's Claude Code installation (REQ-063.2). Reading it starts
- *  `claude --version` and `claude auth status` only while Claude Code is turned on; only the
- *  sign-in state and method are read from the latter, never the account.
+ *  The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14). Every provider is
+ *  optional. A file without this section reads as [`Default`] (Codex on, executable found by
+ *  detection) except that a legacy `[provider]` `executable_path` stays the saved path.
  */
-export type ClaudeCodeStatus = {
-	/**  The executable that was checked; `None` when it is turned off or none was found. */
+export type CodexSettings = {
+	/**
+	 *  Whether Codex's models are offered and its processes may start. A turned-off provider
+	 *  starts no process, discovery or proof (REQ-063.1).
+	 */
+	enabled: boolean,
+	/**
+	 *  An absolute path to the native `codex` executable chosen by the user; `None` uses
+	 *  detection. The `executable_path` of [`AgentConfiguration`] mirrors the resolved executable
+	 *  for older builds; resolution reads this field.
+	 */
 	executable_path: string | null,
-	/**  The version `claude --version` reported. */
-	version: string | null,
-	state: ClaudeCodeState,
 };
 
 /**  How one person's code compares with the host's. */
@@ -1401,6 +1393,25 @@ export type InlineUnplacedReason =
 	block_id: string,
 } }) & { DocumentUnavailable?: never; NoAdjacentSpan?: never; TooManyPassages?: never };
 
+/**  The availability of one provider for turns. */
+export type InstallState = 
+/**  Turned off in Settings; nothing was started. */
+"Disabled" | 
+/**  Installed, at least the minimum version and, where the provider has one, signed in. */
+"Ready" | 
+/**  No native executable was found, or the saved path is not one. */
+"NotInstalled" | 
+/**  The provider reports no sign-in; sign in through the provider itself. */
+"NotSignedIn" | 
+/**  Older than the oldest version this Peer Spec supports. */
+({ TooOld: {
+	minimum: string,
+} }) & { Unavailable?: never } | 
+/**  Installed but could not be checked (the program failed or its report was not understood). */
+({ Unavailable: {
+	reason: string,
+} }) & { TooOld?: never };
+
 /**
  *  An integration that runs outside the command sandbox (T0.9): MCP servers are child
  *  processes started without the sandbox; the others are hosted or remote.
@@ -1966,6 +1977,22 @@ export type ProviderState =
 ({ Unavailable: {
 	reason: string,
 } }) & { Read?: never };
+
+/**
+ *  What Peer Spec found of one provider's installation (REQ-063.2). Reading it starts the
+ *  provider's version check (for Claude Code also its sign-in check) only while the provider is
+ *  turned on; only the sign-in state and method are read, never the account.
+ */
+export type ProviderStatus = {
+	provider: ProviderKind,
+	/**  Whether the provider is turned on in Settings. */
+	enabled: boolean,
+	/**  The executable that was checked; `None` when it is turned off or none was found. */
+	executable_path: string | null,
+	/**  The version the executable reported. */
+	version: string | null,
+	state: InstallState,
+};
 
 /**  The jobs that hold a paused ordered queue, and why. */
 export type QueueBlocker = {

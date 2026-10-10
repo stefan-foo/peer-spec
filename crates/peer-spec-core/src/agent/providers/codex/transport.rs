@@ -46,6 +46,8 @@ pub(in crate::agent) struct Transport {
     turn_submitted: bool,
     /// Frames already taken from the reader and returned by the next receives, in order.
     held: VecDeque<Frame>,
+    /// The `userAgent` Codex reported when it initialized (`codex_cli_rs/0.130.0 (...)`).
+    user_agent: Option<String>,
 }
 impl Transport {
     pub fn spawn(
@@ -75,14 +77,25 @@ impl Transport {
             trace,
             turn_submitted: false,
             held: VecDeque::new(),
+            user_agent: None,
         };
         transport.trace.record(
             "spawned",
             json!({"pid":transport.process.tree.child().id()}),
         )?;
-        transport.request("initialize", json!({"clientInfo":{"name":"peer_spec","version":"0.1"},"capabilities":{"experimentalApi":true}}))?;
+        let initialized = transport.request("initialize", json!({"clientInfo":{"name":"peer_spec","version":"0.1"},"capabilities":{"experimentalApi":true}}))?;
+        transport.user_agent = initialized
+            .get("userAgent")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         transport.send(&json!({"method":"initialized"}))?;
         Ok(transport)
+    }
+    /// The Codex version in the `userAgent` it reported when it initialized, if it reported one.
+    pub fn version(&self) -> Option<String> {
+        self.user_agent
+            .as_deref()
+            .and_then(super::executable::version_from_user_agent)
     }
     /// Writes one frame to the provider within the input deadline; a stop during the wait
     /// interrupts it (see [`ProviderProcess::send`]).

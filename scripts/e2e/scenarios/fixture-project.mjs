@@ -47,7 +47,7 @@ export function titleBarContents(window) {
       appName: bar.querySelector(".toolbar-app-name")?.textContent ?? null,
       title: bar.querySelector(".toolbar-title") !== null,
       strip: bar.querySelector(".file-strip") !== null,
-      presentation: bar.querySelector('[role="radiogroup"][aria-label="Presentation"]') !== null,
+      presentation: bar.querySelector('[data-presentation="toggle"]') !== null,
       view: bar.querySelector('button[aria-label="View"]') !== null,
       buttons: [...bar.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
     };
