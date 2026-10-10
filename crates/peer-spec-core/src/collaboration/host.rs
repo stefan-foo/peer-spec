@@ -18,18 +18,37 @@
 //! [`MAX_PENDING_REQUESTS`] requests are pending; more are refused with `PendingLimit`. In a
 //! Secured session [`HostSession::admit`] is refused until the host app has taken the code for
 //! display ([`HostSession::show_code`]) and the guest has sent `PairCodeShown`; an Open session
-//! needs only Admit. A known person's key (D9) is admitted directly with the last role and
-//! produces [`HostEvent::Joined`]; a known name on another key is refused (`NameConflict`) and
-//! reported with [`HostEvent::NameConflictRefused`]. A key revoked in this session never takes
-//! the known-person route again: it needs a fresh Admit (REQ-084.7).
+//! needs only Admit. A known person's key (D9) is admitted directly only while the session's
+//! [`SessionAuthority`] gives it a role for this specification, and then with that role; it
+//! produces [`HostEvent::Joined`]. A known person without access takes the first-time route. A
+//! known name on another key is refused (`NameConflict`) and reported with
+//! [`HostEvent::NameConflictRefused`]. A key revoked in this session never takes the
+//! known-person route again: it needs a fresh Admit (REQ-084.7).
 //!
 //! Data (protocol §3): the data listener completes a handshake only for current members' keys
 //! ([`tls::data_listener_config`]). A control attach issues a fresh group token (only its HMAC
 //! tag is kept); the object and presence attaches must present it with the same key within the
 //! attach window. One group per member: a new control attach closes the old group's sockets.
 //! When any path of a group ends, the group ends and its unsent control queue is discarded.
-//! Membership is checked again for every received frame ([`HostSession::membership`] is the same
-//! check for the future command lane).
+//! Membership is checked again for every received frame.
+//!
+//! Replication (revision 2026-10-10): each path's worker thread serves its member alone, so a
+//! slow or stalled guest delays only itself (its blocked send ends at the 5 s send deadline).
+//! - Control: the guest's first message is [`Resume`]; the host verifies the guest's last record
+//!   digest and then streams committed records in [`EventBatch`]es pulled from
+//!   [`SessionAuthority::events_after`], up to the negotiated batch size and frame bound. Delivery
+//!   is pull-based: [`HostSession::notify_committed`] (or a [`CommitNotifier`]) bumps a commit
+//!   counter that every control worker checks each poll slice (20 ms), so catch-up and live
+//!   delivery share one path and no per-member record queue exists. Commands run on the member's
+//!   control worker, in order: the role is resolved again through [`SessionAuthority::role`]
+//!   (no role ends the membership with `RoleDenied`), [`SessionAuthority::command`] executes it,
+//!   the worker delivers the committed records and then sends the [`Receipt`]. The host sends a
+//!   heartbeat after 2 seconds without other control output.
+//! - Objects: [`ObjectRequest`]s are answered per digest with an [`ObjectReply`] and the object's
+//!   chunks from [`SessionAuthority::object`].
+//! - Presence: [`PresenceUpdate`]s closer than 200 ms per member are dropped; every presence
+//!   worker sends the whole [`PresenceState`] on attach and on change, at most every 200 ms. A
+//!   member's entry exists while its presence path is attached.
 //!
 //! State ownership: all session state sits behind one mutex in [`Shared`]; no socket operation
 //! runs while it is held except non-blocking `shutdown`. Lock order: session state, then known
@@ -41,7 +60,7 @@
 //! behind the authority restore fence (protocol §1, §2.7).
 //!
 //! Dependency direction: uses `transport`, `tls`, `identity`, `pairing`, `invitation`, `trust`,
-//! `enrollment`, `group` and the codec.
+//! `enrollment`, `group`, `share` (the authority contract) and the codec.
 use super::enrollment::{
     Admission, AdmissionResult, AdmissionState, DenyReason, DisplayName, PairCodeShown, PairDenied,
     PairOffer, PairRequest, PairReveal, PairState, PairStatus,
@@ -57,12 +76,17 @@ use super::lifecycle::{
 };
 use super::pairing::{ComparisonCode, JoinMode, Nonce, PairingExporter, PairingTranscript};
 use super::protocol::ControlMessage;
+use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
-use super::protocol::frame::{ConnectionPath, FrameKind, FrameLimits};
-use super::protocol::hello::Hello;
-use super::protocol::scalar::{Sequence, WireUuid};
+use super::protocol::events::{EventBatch, EventRecord, event_record_digest};
+use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
+use super::protocol::hello::{Hello, ReceiveLimits};
+use super::protocol::presence::{PresenceState, PresenceUpdate, presence_file};
+use super::protocol::replication::{MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume};
+use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
+use super::share::{MemberIdentity, PresenceEntry, SessionAuthority};
 use super::tls::{self, AdmittedKeys};
-use super::transport::{self, FramedConnection, PREFACE_DEADLINE, TransportError};
+use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
 use super::trust::{AdmissionRefusal, AdmissionRoute, KnownPeople, MemberRole, TrustStoreError};
 use crate::Workbench;
 use ring::hmac;
@@ -72,8 +96,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
 use std::io;
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -112,6 +136,16 @@ const POLL_SLICE: Duration = Duration::from_millis(20);
 
 /// Deadline for sending one queued batch or one reply.
 const SEND_DEADLINE: Duration = Duration::from_secs(5);
+
+/// Control output silence after which the host sends a heartbeat (protocol §6).
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Most event batches a control worker sends before it reads from its guest again.
+const MAX_BATCHES_PER_TURN: usize = 8;
+
+/// Shortest interval between two accepted presence updates of one member, and between two
+/// presence states sent to one member (at most five per second).
+const PRESENCE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// Time limits of a host session. [`Default`] gives the protocol's values; tests shorten them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,7 +304,7 @@ pub enum HostEvent {
     RequestPending { request: RequestId },
     /// A pending request left without a decision (guest cancelled, disconnected or timed out).
     RequestWithdrawn { request: RequestId },
-    /// A known person joined directly with the remembered role (D9).
+    /// A known person joined directly with its role for this specification (D9, D10).
     Joined {
         member: WireUuid,
         label: String,
@@ -394,23 +428,34 @@ impl HostSession {
     /// Registers ownership, then binds both listeners and starts the acceptor. Disabled
     /// installations refuse before binding. `known_people` is the P0 in-memory trust projection;
     /// persisted authority must not be supplied without the P0/P2 restore-fence proof.
+    /// `authority` is the shared specification's domain side: it decides access and roles,
+    /// executes commands and serves records and objects (see [`SessionAuthority`]).
     pub fn start(
         workbench: &Workbench,
         identity: &DeviceIdentity,
         known_people: Arc<Mutex<KnownPeople>>,
+        authority: Arc<dyn SessionAuthority>,
         config: HostConfig,
     ) -> Result<Self, HostError> {
         let component = Arc::new(HostShutdown {
             worker: Mutex::new(None),
         });
         workbench.start_collaboration_component(component.clone(), |registration| {
-            Self::start_registered(identity, known_people, config, component, registration)
+            Self::start_registered(
+                identity,
+                known_people,
+                authority,
+                config,
+                component,
+                registration,
+            )
         })
     }
 
     fn start_registered(
         identity: &DeviceIdentity,
         known_people: Arc<Mutex<KnownPeople>>,
+        authority: Arc<dyn SessionAuthority>,
         config: HostConfig,
         component: Arc<HostShutdown>,
         registration: Arc<CollaborationRegistration>,
@@ -436,6 +481,8 @@ impl HostSession {
             group_key: hmac::Key::generate(hmac::HMAC_SHA256, &random)
                 .map_err(|_| HostError::Random)?,
             known_people,
+            authority,
+            committed: AtomicU64::new(0),
             state: Mutex::new(State {
                 ended: false,
                 invitations: InvitationBook::new().map_err(HostError::Invitation)?,
@@ -450,6 +497,8 @@ impl HostSession {
                 next_connection: 0,
                 next_group: 0,
                 events: VecDeque::new(),
+                host_presence: None,
+                presence_version: 0,
             }),
             changed: Condvar::new(),
         });
@@ -666,6 +715,36 @@ impl HostSession {
         Ok(())
     }
 
+    /// Wakes every attached member's control writer after the authority committed records; each
+    /// pulls them through [`SessionAuthority::events_after`] within one poll slice. Never blocks.
+    pub fn notify_committed(&self) {
+        self.shared.notify_committed();
+    }
+
+    /// A handle the authority keeps to call [`Self::notify_committed`] after its own commits. It
+    /// does nothing once the session is gone.
+    pub fn commit_notifier(&self) -> CommitNotifier {
+        CommitNotifier {
+            shared: Arc::downgrade(&self.shared),
+        }
+    }
+
+    /// Sets the host's own open file (`None`: no file open). A path longer than the presence
+    /// bound is shown as no open file.
+    pub fn set_presence(&self, file: Option<String>) {
+        let mut state = self.shared.state();
+        let file = presence_file(file);
+        if state.host_presence != file {
+            state.host_presence = file;
+            state.presence_version += 1;
+        }
+    }
+
+    /// Everyone's presence: the host first, then each member whose presence path is attached.
+    pub fn presence(&self) -> Vec<PresenceEntry> {
+        self.shared.state().presence()
+    }
+
     /// The next host notice, waiting up to `timeout`.
     pub fn wait_event(&self, timeout: Duration) -> Option<HostEvent> {
         let deadline = Instant::now() + timeout;
@@ -708,6 +787,27 @@ impl HostSession {
             return Err(HostError::ThreadPanicked);
         }
         Ok(())
+    }
+}
+
+/// Wakes a session's control writers after a commit ([`HostSession::notify_committed`]). Holds
+/// the session weakly: it neither keeps the session alive nor fails after it ended.
+#[derive(Clone)]
+pub struct CommitNotifier {
+    shared: Weak<Shared>,
+}
+
+impl fmt::Debug for CommitNotifier {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("CommitNotifier(..)")
+    }
+}
+
+impl CommitNotifier {
+    pub fn notify_committed(&self) {
+        if let Some(shared) = self.shared.upgrade() {
+            shared.notify_committed();
+        }
     }
 }
 
@@ -772,12 +872,76 @@ struct Shared {
     /// Keys the HMAC tags of group tokens.
     group_key: hmac::Key,
     known_people: Arc<Mutex<KnownPeople>>,
+    /// The shared specification's domain side; called only without the state lock.
+    authority: Arc<dyn SessionAuthority>,
+    /// Counts commit notifications; control writers pull records when it changes.
+    committed: AtomicU64,
     state: Mutex<State>,
     /// Signals events and decisions.
     changed: Condvar,
 }
 
 impl Shared {
+    fn notify_committed(&self) {
+        self.committed.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// The member's identity for one command or request with its current `role`, which is also
+    /// recorded for [`HostSession::members`]; `None` when it is no longer a member.
+    fn member_identity(&self, member: WireUuid, role: MemberRole) -> Option<MemberIdentity> {
+        let mut state = self.state();
+        let record = state.members.get_mut(&member)?;
+        record.role = role;
+        Some(MemberIdentity {
+            member,
+            pin: record.pin,
+            label: record.label.clone(),
+            role,
+        })
+    }
+
+    /// Ends the membership of a member the authority no longer gives a role: its paths close and
+    /// its key leaves the data listener. Unlike revocation the key is not marked revoked, so a
+    /// renewed access lets the known person join directly again.
+    fn end_access(&self, member: WireUuid) {
+        let mut state = self.state();
+        let Some(record) = state.members.remove(&member) else {
+            return;
+        };
+        state.by_pin.remove(&record.pin);
+        state.membership_version += 1;
+        if record.presence.is_some() {
+            state.presence_version += 1;
+        }
+        state.close_member(member);
+        self.push_event(&mut state, HostEvent::MemberDisconnected { member });
+    }
+
+    /// Records a member's presence update unless it follows the previous accepted one within
+    /// [`PRESENCE_INTERVAL`].
+    fn update_presence(&self, member: WireUuid, file: Option<String>) {
+        let mut state = self.state();
+        let Some(presence) = state
+            .members
+            .get_mut(&member)
+            .and_then(|record| record.presence.as_mut())
+        else {
+            return;
+        };
+        let now = Instant::now();
+        if presence
+            .accepted
+            .is_some_and(|accepted| now.duration_since(accepted) < PRESENCE_INTERVAL)
+        {
+            return;
+        }
+        presence.accepted = Some(now);
+        if presence.file != file {
+            presence.file = file;
+            state.presence_version += 1;
+        }
+    }
+
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -846,6 +1010,7 @@ impl Shared {
                 group: None,
                 queue: VecDeque::new(),
                 queued_bytes: 0,
+                presence: None,
             },
         );
         state.by_pin.insert(pin, member);
@@ -865,6 +1030,9 @@ impl Shared {
     /// Decides how a verified request proceeds: refused, answered with an earlier result, or
     /// offered (and counted as pending until it ends).
     fn request(&self, request: &PairRequest, pin: KeyPin) -> Result<RequestDecision, DenyReason> {
+        // The specification's access decides a known person's direct join and role (D9, D10);
+        // resolved before the state lock, which never waits on the authority.
+        let access = self.authority.role(&pin);
         let mut state = self.state();
         if state.ended || self.session_ended() {
             return Err(DenyReason::SessionEnded);
@@ -907,6 +1075,10 @@ impl Shared {
             Ok(AdmissionRoute::KnownPerson { .. }) if state.revoked.contains(&pin) => {
                 mode_route(self.mode)
             }
+            Ok(AdmissionRoute::KnownPerson { label, .. }) => match access {
+                Some(role) => AdmissionRoute::KnownPerson { label, role },
+                None => mode_route(self.mode),
+            },
             Ok(route) => route,
             Err(AdmissionRefusal::NameConflict {
                 known_label,
@@ -1145,7 +1317,17 @@ impl Shared {
                     return Err(ErrorCategory::OperationConflict);
                 }
                 *attached = true;
-                (group.id, None)
+                let id = group.id;
+                if *path == GroupPath::Presence
+                    && let Some(record) = state.members.get_mut(&member)
+                {
+                    record.presence = Some(MemberPresence {
+                        file: None,
+                        accepted: None,
+                    });
+                    state.presence_version += 1;
+                }
+                (id, None)
             }
             _ => return Err(ErrorCategory::InvalidFrame),
         };
@@ -1238,9 +1420,34 @@ struct State {
     next_connection: u64,
     next_group: u64,
     events: VecDeque<HostEvent>,
+    /// The host's own open file.
+    host_presence: Option<String>,
+    /// Increases with every presence change; presence writers send when it moved.
+    presence_version: u64,
 }
 
 impl State {
+    /// The host first, then members with an attached presence path by ID.
+    fn presence(&self) -> Vec<PresenceEntry> {
+        let mut members: Vec<_> = self
+            .members
+            .iter()
+            .filter_map(|(member, record)| {
+                record.presence.as_ref().map(|presence| PresenceEntry {
+                    member: Some(*member),
+                    file: presence.file.clone(),
+                })
+            })
+            .collect();
+        members.sort_by_key(|entry| entry.member);
+        let mut entries = vec![PresenceEntry {
+            member: None,
+            file: self.host_presence.clone(),
+        }];
+        entries.extend(members);
+        entries
+    }
+
     fn open_pending(&mut self, request: RequestId) -> Result<&mut Pending, AdmitError> {
         if self.ended {
             return Err(AdmitError::Ended);
@@ -1299,6 +1506,9 @@ impl State {
         record.group = None;
         record.queue.clear();
         record.queued_bytes = 0;
+        if record.presence.take().is_some() {
+            self.presence_version += 1;
+        }
         for registered in self.connections.values() {
             if registered.group == Some(group) {
                 registered.close();
@@ -1325,6 +1535,15 @@ struct Member {
     /// Encoded control frames not yet sent.
     queue: VecDeque<Vec<u8>>,
     queued_bytes: usize,
+    /// Present while the member's presence path is attached.
+    presence: Option<MemberPresence>,
+}
+
+/// A member's transient presence.
+struct MemberPresence {
+    file: Option<String>,
+    /// When the last update was accepted; updates within [`PRESENCE_INTERVAL`] are dropped.
+    accepted: Option<Instant>,
 }
 
 /// A member's active connection group. The token itself is not kept, only its HMAC tag.
@@ -1771,42 +1990,372 @@ impl Worker {
         };
         connection.send(&accepted, deadline())?;
         connection.set_limits(FrameLimits::negotiated(path, connection.negotiated()));
-        let mut last_received = Instant::now();
+        let mut path_connection = PathConnection {
+            connection,
+            pin,
+            member: accepted.member,
+            last_received: Instant::now(),
+            idle: timings.idle,
+        };
+        match path {
+            ConnectionPath::Objects => self.serve_objects(&mut path_connection),
+            ConnectionPath::Presence => self.serve_presence(&mut path_connection),
+            _ => self.serve_control(&mut path_connection),
+        }
+    }
+
+    /// Receives the next frame within `wait`: `None` when none arrived (or a heartbeat did).
+    /// Ends the path when the guest was idle too long, is no longer a member of this group, or
+    /// reported an error.
+    fn next_frame(
+        &self,
+        path: &mut PathConnection,
+        wait: Duration,
+    ) -> Result<Option<OwnedFrame>, WorkerEnd> {
+        if self.shared.stopping.load(Ordering::SeqCst) {
+            return Err(WorkerEnd::Stopped);
+        }
+        let frame = match path.connection.receive(Instant::now() + wait) {
+            Ok(frame) => frame,
+            Err(TransportError::TimedOut) if path.last_received.elapsed() < path.idle => {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        path.last_received = Instant::now();
+        if let Err(category) = self.shared.check_connection(self.connection, &path.pin) {
+            send_error(&mut path.connection, category);
+            return Err(WorkerEnd::Protocol);
+        }
+        match frame.kind {
+            FrameKind::Heartbeat if frame.decode::<Heartbeat>().is_ok() => Ok(None),
+            // The peer reports a failure and closes.
+            FrameKind::Error => Err(WorkerEnd::Protocol),
+            _ => Ok(Some(frame)),
+        }
+    }
+
+    /// Decodes a frame of the expected kind; anything else ends the path with `InvalidFrame`.
+    fn decode<M: ControlMessage>(
+        path: &mut PathConnection,
+        frame: &OwnedFrame,
+    ) -> Result<M, WorkerEnd> {
+        frame.decode::<M>().map_err(|error| {
+            send_error(&mut path.connection, error.category());
+            WorkerEnd::Protocol
+        })
+    }
+
+    /// The member's current role from the authority. Without one the membership ends with
+    /// `RoleDenied` (for the operation `op`, if any) and so does this path.
+    fn current_role(
+        &self,
+        path: &mut PathConnection,
+        op: Option<WireUuid>,
+    ) -> Result<MemberIdentity, WorkerEnd> {
+        let identity = self
+            .shared
+            .authority
+            .role(&path.pin)
+            .and_then(|role| self.shared.member_identity(path.member, role));
+        identity.ok_or_else(|| {
+            send_failure(&mut path.connection, ErrorCategory::RoleDenied, op);
+            self.shared.end_access(path.member);
+            WorkerEnd::Protocol
+        })
+    }
+
+    /// The control path: queued control messages, Resume, event delivery, commands and
+    /// receipts, and heartbeats.
+    fn serve_control(&self, path: &mut PathConnection) -> Result<(), WorkerEnd> {
+        let negotiated = path.connection.negotiated().limits;
+        let mut delivery: Option<Delivery> = None;
+        let mut seen_commit = 0;
+        let mut last_sent = Instant::now();
         loop {
-            if self.shared.stopping.load(Ordering::SeqCst) {
-                return Err(WorkerEnd::Stopped);
+            let queued = self.shared.take_queue(self.connection);
+            if !queued.is_empty() {
+                path.connection.send_encoded(&queued, deadline())?;
+                last_sent = Instant::now();
             }
-            if path == ConnectionPath::Control {
-                let queued = self.shared.take_queue(self.connection);
-                if !queued.is_empty() {
-                    connection.send_encoded(&queued, deadline())?;
+            if let Some(delivery) = delivery.as_mut() {
+                let commit = self.shared.committed.load(Ordering::SeqCst);
+                if commit != seen_commit || !delivery.caught_up {
+                    seen_commit = commit;
+                    if self.deliver(path, delivery, &negotiated)? {
+                        last_sent = Instant::now();
+                    }
                 }
             }
-            let frame = match connection.receive(Instant::now() + POLL_SLICE) {
-                Ok(frame) => frame,
-                Err(TransportError::TimedOut) if last_received.elapsed() < timings.idle => {
-                    continue;
-                }
-                Err(error) => return Err(error.into()),
+            if last_sent.elapsed() >= HEARTBEAT_INTERVAL {
+                path.connection.send(&Heartbeat {}, deadline())?;
+                last_sent = Instant::now();
+            }
+            let wait = match &delivery {
+                Some(delivery) if !delivery.caught_up => Duration::from_millis(1),
+                _ => POLL_SLICE,
             };
-            last_received = Instant::now();
-            if let Err(category) = self.shared.check_connection(self.connection, &pin) {
-                send_error(&mut connection, category);
-                return Ok(());
-            }
-            match frame.kind {
-                FrameKind::Heartbeat if frame.decode::<Heartbeat>().is_ok() => {}
-                // The peer reports a failure and closes.
-                FrameKind::Error => return Ok(()),
-                // Commands have no handler in this increment; membership was checked above.
-                FrameKind::Command => send_error(&mut connection, ErrorCategory::FeatureDisabled),
+            let Some(frame) = self.next_frame(path, wait)? else {
+                continue;
+            };
+            match (frame.kind, &mut delivery) {
+                (FrameKind::Resume, slot) if slot.is_none() => {
+                    let resume: Resume = Self::decode(path, &frame)?;
+                    *slot = Some(self.resume(path, &resume)?);
+                }
+                (FrameKind::Command, Some(position)) => {
+                    let command: CommandEnvelope = Self::decode(path, &frame)?;
+                    let receipt = self.command(path, &command)?;
+                    // The guest receives the operation's records before its receipt.
+                    self.deliver(path, position, &negotiated)?;
+                    path.connection.send(&receipt, deadline())?;
+                    last_sent = Instant::now();
+                }
                 _ => {
-                    send_error(&mut connection, ErrorCategory::InvalidFrame);
+                    send_error(&mut path.connection, ErrorCategory::InvalidFrame);
                     return Err(WorkerEnd::Protocol);
                 }
             }
         }
     }
+
+    /// Checks the guest's resume point against the host's record at that sequence.
+    fn resume(&self, path: &mut PathConnection, resume: &Resume) -> Result<Delivery, WorkerEnd> {
+        let Some((seq, hash)) = resume.applied() else {
+            return Ok(Delivery {
+                after: None,
+                caught_up: false,
+            });
+        };
+        let before = seq.0.checked_sub(1).map(Sequence);
+        let record = match self.shared.authority.events_after(before, 1) {
+            Ok(records) => records.into_iter().next(),
+            Err(category) => {
+                send_error(&mut path.connection, category);
+                return Err(WorkerEnd::Protocol);
+            }
+        };
+        let matches = record
+            .filter(|record| record.seq == seq)
+            .and_then(|record| record_digest(&record))
+            .is_some_and(|digest| digest == hash);
+        if !matches {
+            send_error(&mut path.connection, ErrorCategory::HistoryMismatch);
+            return Err(WorkerEnd::Protocol);
+        }
+        Ok(Delivery {
+            after: Some(seq),
+            caught_up: false,
+        })
+    }
+
+    /// Runs one command for the member, in arrival order on this worker.
+    fn command(
+        &self,
+        path: &mut PathConnection,
+        command: &CommandEnvelope,
+    ) -> Result<Receipt, WorkerEnd> {
+        if command.session != self.shared.session || command.epoch != self.shared.epoch {
+            return Ok(Receipt {
+                op: command.op,
+                state: ReceiptState::Failed,
+                through_seq: None,
+                result: None,
+                failure: Some(ErrorCategory::NotAdmitted),
+            });
+        }
+        let identity = self.current_role(path, Some(command.op))?;
+        Ok(self.shared.authority.command(&identity, command))
+    }
+
+    /// Sends committed records after the delivery position, at most [`MAX_BATCHES_PER_TURN`]
+    /// batches. Returns whether anything was sent; marks the delivery caught up when the
+    /// authority had no more records.
+    fn deliver(
+        &self,
+        path: &mut PathConnection,
+        delivery: &mut Delivery,
+        negotiated: &ReceiveLimits,
+    ) -> Result<bool, WorkerEnd> {
+        let limit = negotiated.event_batch_events as usize;
+        let frame_limits =
+            FrameLimits::negotiated(ConnectionPath::Control, path.connection.negotiated());
+        let mut sent = false;
+        for _ in 0..MAX_BATCHES_PER_TURN {
+            let records = match self.shared.authority.events_after(delivery.after, limit) {
+                Ok(records) => records,
+                Err(category) => {
+                    send_error(&mut path.connection, category);
+                    return Err(WorkerEnd::Protocol);
+                }
+            };
+            let Some(last) = records.last().map(|record| record.seq) else {
+                delivery.caught_up = true;
+                return Ok(sent);
+            };
+            let full = records.len() >= limit;
+            let encoded = records
+                .iter()
+                .map(EventRecord::encode)
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(|_| WorkerEnd::Protocol)?;
+            let frames = match batch_frames(&encoded, negotiated, &frame_limits) {
+                Ok(frames) => frames,
+                Err(category) => {
+                    send_error(&mut path.connection, category);
+                    return Err(WorkerEnd::Protocol);
+                }
+            };
+            path.connection.send_encoded(&frames, deadline())?;
+            sent = true;
+            delivery.after = Some(last);
+            if !full {
+                delivery.caught_up = true;
+                return Ok(sent);
+            }
+        }
+        delivery.caught_up = false;
+        Ok(sent)
+    }
+
+    /// The object path: each request is answered per digest with a reply and the object's chunks.
+    fn serve_objects(&self, path: &mut PathConnection) -> Result<(), WorkerEnd> {
+        let limits = FrameLimits::negotiated(ConnectionPath::Objects, path.connection.negotiated());
+        loop {
+            let Some(frame) = self.next_frame(path, POLL_SLICE)? else {
+                continue;
+            };
+            if frame.kind != FrameKind::ObjectRequest {
+                send_error(&mut path.connection, ErrorCategory::InvalidFrame);
+                return Err(WorkerEnd::Protocol);
+            }
+            let request: ObjectRequest = Self::decode(path, &frame)?;
+            self.current_role(path, None)?;
+            for digest in request.digests {
+                self.send_object(path, &limits, digest)?;
+            }
+        }
+    }
+
+    fn send_object(
+        &self,
+        path: &mut PathConnection,
+        limits: &FrameLimits,
+        digest: Sha256Digest,
+    ) -> Result<(), WorkerEnd> {
+        let bytes = self
+            .shared
+            .authority
+            .object(&digest)
+            .filter(|bytes| bytes.len() as u64 <= MAX_OBJECT_BYTES);
+        let reply = ObjectReply {
+            object: digest,
+            size: bytes.as_ref().map(|bytes| bytes.len() as u64),
+        };
+        path.connection.send(&reply, deadline())?;
+        let Some(bytes) = bytes else {
+            return Ok(());
+        };
+        let mut out = Vec::new();
+        for (index, data) in bytes.chunks(CHUNK_SIZE).enumerate() {
+            out.clear();
+            ObjectChunk {
+                object: digest,
+                // At most MAX_OBJECT_BYTES / CHUNK_SIZE chunks.
+                index: u32::try_from(index).map_err(|_| WorkerEnd::Protocol)?,
+                data,
+            }
+            .encode(limits, &mut out)
+            .map_err(|_| WorkerEnd::Protocol)?;
+            path.connection.send_encoded(&out, deadline())?;
+        }
+        Ok(())
+    }
+
+    /// The presence path: accepts throttled updates and sends the whole state on attach and on
+    /// change, at most every [`PRESENCE_INTERVAL`].
+    fn serve_presence(&self, path: &mut PathConnection) -> Result<(), WorkerEnd> {
+        let mut sent_version = None;
+        let mut last_sent: Option<Instant> = None;
+        loop {
+            let (version, entries) = {
+                let state = self.shared.state();
+                (state.presence_version, state.presence())
+            };
+            let due = last_sent.is_none_or(|sent| sent.elapsed() >= PRESENCE_INTERVAL);
+            if sent_version != Some(version) && due {
+                path.connection
+                    .send(&PresenceState { entries }, deadline())?;
+                sent_version = Some(version);
+                last_sent = Some(Instant::now());
+            }
+            let Some(frame) = self.next_frame(path, POLL_SLICE)? else {
+                continue;
+            };
+            if frame.kind != FrameKind::PresenceUpdate {
+                send_error(&mut path.connection, ErrorCategory::InvalidFrame);
+                return Err(WorkerEnd::Protocol);
+            }
+            let update: PresenceUpdate = Self::decode(path, &frame)?;
+            self.shared.update_presence(path.member, update.file);
+        }
+    }
+}
+
+/// One attached data connection of a member's group, as its worker serves it.
+struct PathConnection {
+    connection: HostConnection,
+    pin: KeyPin,
+    member: WireUuid,
+    last_received: Instant,
+    idle: Duration,
+}
+
+/// A control path's event delivery position after Resume.
+struct Delivery {
+    /// The last record sent; `None` before genesis.
+    after: Option<Sequence>,
+    /// The authority had no record after `after` at the last pull.
+    caught_up: bool,
+}
+
+/// The chained digest of a record as the guest computes it over its exact bytes.
+fn record_digest(record: &EventRecord) -> Option<Sha256Digest> {
+    let bytes = record.encode().ok()?;
+    let text = std::str::from_utf8(&bytes).ok()?;
+    Some(event_record_digest(&record.prev_hash, text))
+}
+
+/// Encodes `records` as event batch frames, each within the negotiated batch size and control
+/// frame bound. A record that does not fit a batch alone is `LimitExceeded`.
+fn batch_frames(
+    records: &[Vec<u8>],
+    negotiated: &ReceiveLimits,
+    frame_limits: &FrameLimits,
+) -> Result<Vec<u8>, ErrorCategory> {
+    let bound = frame_limits
+        .max_payload(FrameKind::EventBatch)
+        .ok_or(ErrorCategory::InvalidFrame)? as usize;
+    let mut out = Vec::new();
+    let mut batch: Vec<&[u8]> = Vec::new();
+    // The count prefix, then a length prefix per record.
+    let mut size = 2;
+    for record in records {
+        let added = 4 + record.len();
+        if !batch.is_empty() && size + added > bound {
+            EventBatch::encode(&batch, negotiated, frame_limits, &mut out)
+                .map_err(|_| ErrorCategory::LimitExceeded)?;
+            batch.clear();
+            size = 2;
+        }
+        batch.push(record);
+        size += added;
+    }
+    if !batch.is_empty() {
+        EventBatch::encode(&batch, negotiated, frame_limits, &mut out)
+            .map_err(|_| ErrorCategory::LimitExceeded)?;
+    }
+    Ok(out)
 }
 
 fn deadline() -> Instant {
@@ -1816,6 +2365,11 @@ fn deadline() -> Instant {
 /// Tells the peer why the connection ends. Delivery is best effort: the connection is closed
 /// next either way, and the original reason is what the worker acts on.
 fn send_error(connection: &mut HostConnection, category: ErrorCategory) {
+    send_failure(connection, category, None);
+}
+
+/// [`send_error`] for the operation `op`, when the failure answers one.
+fn send_failure(connection: &mut HostConnection, category: ErrorCategory, op: Option<WireUuid>) {
     let retry = match category {
         ErrorCategory::InvalidFrame | ErrorCategory::LimitExceeded => Retry::Safe,
         _ => Retry::Reconcile,
@@ -1824,7 +2378,7 @@ fn send_error(connection: &mut HostConnection, category: ErrorCategory) {
         &ErrorMessage {
             category,
             retry,
-            op: None,
+            op,
             detail: None,
         },
         deadline(),

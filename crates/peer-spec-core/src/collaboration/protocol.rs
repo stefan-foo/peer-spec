@@ -4,7 +4,8 @@
 //! transport: the connection preface and frames ([`frame`]), strict control JSON
 //! ([`strict_json`]), wire scalars ([`scalar`]), Hello and version negotiation ([`hello`]),
 //! commands, receipts and the command-input digest ([`command`]), errors and heartbeat
-//! ([`control`]), and the hash-chained event log with its batches and checkpoints ([`events`]).
+//! ([`control`]), the hash-chained event log with its batches and checkpoints ([`events`]),
+//! resume and object transfer ([`replication`]) and presence ([`presence`]).
 //!
 //! Every decoder checks a peer-declared size against its bound before allocating, never panics on
 //! input and reports a typed error. Errors carry no peer text except bounded protocol names, so
@@ -15,7 +16,8 @@
 //! Status: not frozen. Field tables and kind numbers that `protocol.md` leaves open are marked
 //! `Provisional until P0 freezes the field tables (SPEC-009 D5)` where they are defined.
 //!
-//! Dependency direction: leaf over `serde`, `serde_json`, `uuid` and `crate::digest`.
+//! Dependency direction: leaf over `serde`, `serde_json`, `uuid` and `crate::digest`, except that
+//! [`presence`] carries the shared `PresenceEntry` of `collaboration::share`.
 use std::fmt;
 
 /// Defines a closed set of wire names: a unit enum whose variant names are its exact JSON
@@ -74,6 +76,8 @@ pub mod control;
 pub mod events;
 pub mod frame;
 pub mod hello;
+pub mod presence;
+pub mod replication;
 pub mod scalar;
 pub mod strict_json;
 
