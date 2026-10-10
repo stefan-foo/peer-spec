@@ -41,13 +41,18 @@ pub trait SessionAuthority: Send + Sync {
     fn role(&self, pin: &KeyPin) -> Option<MemberRole>;
     /// Executes one authenticated command. The domain change, its events and the receipt commit
     /// in one transaction; an identical retry returns the stored receipt and a changed input
-    /// under the same operation fails with `OperationConflict`. After a commit the authority
-    /// itself fans the new records out through [`super::host::HostSession::publish`].
+    /// under the same operation fails with `OperationConflict`. After a commit (of a command or
+    /// of a host-local change) the authority wakes delivery through
+    /// [`super::host::HostSession::notify_committed`] or its
+    /// [`super::host::CommitNotifier`]; each member's control writer then pulls the new records
+    /// through [`Self::events_after`].
     fn command(&self, member: &MemberIdentity, command: &CommandEnvelope) -> Receipt;
-    /// Committed records with `seq > after`, in order, at most `limit`.
+    /// Committed records with `seq > after` (every record from genesis when `after` is `None`),
+    /// in order, at most `limit`. Each record must re-encode ([`EventRecord::encode`]) to the
+    /// exact bytes its successor's `prev_hash` covers.
     fn events_after(
         &self,
-        after: Sequence,
+        after: Option<Sequence>,
         limit: usize,
     ) -> Result<Vec<EventRecord>, ErrorCategory>;
     /// The bytes of an object referenced by a committed source manifest of this session; `None`
