@@ -2,7 +2,7 @@ import type {
   AgentConfiguration,
   AgentSwitches,
   ClaudeCodeSettings,
-  ClaudeCodeStatus,
+  CodexSettings,
   ContainmentStatusView,
   InlineChatDefaults,
 } from "../generated/bindings";
@@ -50,13 +50,22 @@ export function saveClaudeCodeSettings(settings: ClaudeCodeSettings): Promise<nu
   return call("save_claude_code_settings", { settings });
 }
 
+/** `codex_settings`: Codex's saved settings (turned on, optional path). Reads a file only. */
+export function codexSettings(): Promise<CodexSettings> {
+  return call("codex_settings");
+}
+
+/** `save_codex_settings`: saves Codex's settings; the model selection, switches and Claude Code are kept. */
+export function saveCodexSettings(settings: CodexSettings): Promise<null> {
+  return call("save_codex_settings", { settings });
+}
+
 /**
- * `claude_code_status`: Claude Code's executable, version and sign-in state. While it is turned on
- * this starts its version and sign-in checks (never a turn), so the caller asks for it on a
- * person's action or after a save. Cancellable under `operationId`.
+ * `choose_program_file`: the native file dialog for a provider's executable (named by `title`);
+ * the chosen absolute path, or `null` when cancelled.
  */
-export function claudeCodeStatus(operationId: string): Promise<ClaudeCodeStatus> {
-  return call("claude_code_status", { operation_id: operationId });
+export function chooseProgramFile(title?: string): Promise<string | null> {
+  return call("choose_program_file", { title: title ?? null });
 }
 
 /** The tail of the queued {@link updateAgentConfiguration} and {@link updateAgentSwitches} calls. */

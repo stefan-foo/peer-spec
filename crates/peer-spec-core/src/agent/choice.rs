@@ -24,8 +24,10 @@
 //! before any thread starts. A model is a [`ModelRef`], so the same rules choose between models
 //! of different providers (D22).
 use super::{
-    AgentConfiguration, AgentModel, ClaudeCodeSettings, ModelRef, ProviderKind, persistence,
-    providers::claude, unavailable,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind,
+    persistence,
+    providers::{claude, codex},
+    unavailable,
 };
 use crate::{CoreState, WorkbenchError, preferences::InlineChatDefaults, wire::required_option};
 use serde::{Deserialize, Serialize};
@@ -74,6 +76,8 @@ impl AgentChoice {
 /// (a file read) and the model lists known without starting a provider, per provider.
 pub(super) struct PreparedChoice {
     defaults: Option<AgentConfiguration>,
+    /// Codex's settings; a turned-off Codex refuses its models at admission.
+    codex: CodexSettings,
     /// Claude Code's section; a turned-off Claude Code refuses its models at admission.
     claude: ClaudeCodeSettings,
     explicit: Option<AgentChoice>,
@@ -97,9 +101,11 @@ impl PreparedChoice {
             let configuration = with_integrations(defaults.clone(), explicit.as_ref());
             for &provider in ProviderKind::all() {
                 let models = match provider {
-                    ProviderKind::Codex => {
-                        core.provider_cache().advertised_models(&configuration, cwd)
-                    }
+                    ProviderKind::Codex => settings
+                        .codex
+                        .enabled
+                        .then(|| core.provider_cache().advertised_models(&configuration, cwd))
+                        .flatten(),
                     ProviderKind::ClaudeCode => {
                         settings.claude.enabled.then(claude::models::models)
                     }
@@ -113,6 +119,7 @@ impl PreparedChoice {
         }
         Ok(Self {
             defaults,
+            codex: settings.codex,
             claude: settings.claude,
             explicit,
             advertised,
@@ -134,9 +141,12 @@ impl PreparedChoice {
         let (model, effort) = select_model(self.explicit.as_ref(), saved, worker, &configuration);
         configuration.model = model;
         configuration.reasoning_effort = effort;
+        if configuration.model.provider == ProviderKind::Codex {
+            codex::executable::require_enabled(&self.codex)?;
+        }
         if configuration.model.provider == ProviderKind::ClaudeCode && !self.claude.enabled {
             return Err(claude::executable::refusal(
-                &crate::agent::ClaudeCodeState::Disabled,
+                &crate::agent::InstallState::Disabled,
             ));
         }
         if let Some((_, models)) = self

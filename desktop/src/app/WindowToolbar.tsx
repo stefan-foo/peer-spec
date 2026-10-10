@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 
-import { Icon, IconButton, SegmentedControl } from "../components";
+import { Icon, IconButton } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { AgentStatus } from "../features/agent/AgentStatus";
@@ -9,6 +9,7 @@ import type { DiscussionInboxRow } from "../generated/bindings";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
 import type { DiscussionList } from "../features/discussions/useDiscussionList";
+import { ReaderModeIcon } from "./ReaderModeIcon";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
 import { SpecificationFileStrip } from "./FileStrip";
@@ -72,11 +73,6 @@ interface WindowToolbarProps {
   /** Opens an agent-status row through the same destination path as Home. */
   onOpenAgentDiscussion: (item: DiscussionInboxRow) => void;
 }
-
-const readerModes = [
-  { value: "read", label: "Read" },
-  { value: "source", label: "Source" },
-] as const;
 
 /**
  * The content column's part of the unified title bar (desktop/DESIGN.md, improvements 65 and 73),
@@ -174,12 +170,17 @@ export function WindowToolbar({
         {reader.document !== null && view === "document" && (
           <>
             <div className="toolbar-group toolbar-group-presentation">
-              <SegmentedControl
-                label="Presentation"
-                segments={readerModes}
-                value={reader.mode}
-                onChange={reader.setMode}
+              {/* One toggle that shows the view it switches to, as code editors' preview toggle does. */}
+              <IconButton
+                variant="toolbar"
+                data-presentation="toggle"
+                label={reader.mode === "read" ? "Show source" : "Show rendered document"}
+                icon={<ReaderModeIcon kind={reader.mode === "read" ? "source" : "rendered"} />}
+                aria-pressed={reader.mode === "source"}
                 disabled={!reader.canSwitchMode}
+                onClick={() => {
+                  reader.setMode(reader.mode === "read" ? "source" : "read");
+                }}
               />
             </div>
             <div className="toolbar-group">

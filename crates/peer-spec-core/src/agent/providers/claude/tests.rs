@@ -5,7 +5,7 @@
 use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
-    ClaudeCodeSettings, ClaudeCodeState, Enforcement, ModelRef, ProviderKind,
+    ClaudeCodeSettings, Enforcement, InstallState, ModelRef, ProviderKind,
 };
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
@@ -337,7 +337,7 @@ fn stop_interrupts_a_streaming_turn() {
 fn a_signed_out_claude_code_starts_no_turn() {
     let claude = Claude::new(json!({"auth": {"loggedIn": false, "authMethod": "none"}}));
     let status = claude.app.claude_code_status(&Cancellation::new()).unwrap();
-    assert_eq!(status.state, ClaudeCodeState::NotSignedIn);
+    assert_eq!(status.state, InstallState::NotSignedIn);
     assert_eq!(status.version.as_deref(), Some(TESTED_VERSION));
     let run = claude.finished(AgentActionIntent::Answer);
     assert_eq!(run.status, AgentRunStatus::Failed);
@@ -357,7 +357,7 @@ fn turned_off_or_too_old_claude_code_starts_nothing() {
     let status = claude.app.claude_code_status(&Cancellation::new()).unwrap();
     assert_eq!(
         status.state,
-        ClaudeCodeState::TooOld {
+        InstallState::TooOld {
             minimum: TESTED_VERSION.into()
         }
     );
@@ -381,7 +381,7 @@ fn turned_off_or_too_old_claude_code_starts_nothing() {
             .claude_code_status(&Cancellation::new())
             .unwrap()
             .state,
-        ClaudeCodeState::Disabled
+        InstallState::Disabled
     );
     let setup = claude.app.discover_agent().unwrap();
     assert!(
