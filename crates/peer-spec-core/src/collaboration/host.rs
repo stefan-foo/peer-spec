@@ -83,7 +83,7 @@ use super::pairing::{ComparisonCode, JoinMode, Nonce, PairingExporter, PairingTr
 use super::protocol::ControlMessage;
 use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
-use super::protocol::events::{EventBatch, EventRecord, event_record_digest};
+use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
 use super::protocol::hello::{Hello, ReceiveLimits};
 use super::protocol::presence::{PresenceState, PresenceUpdate, presence_file};
@@ -2234,7 +2234,7 @@ impl Worker {
         };
         let matches = record
             .filter(|record| record.seq == seq)
-            .and_then(|record| record_digest(&record))
+            .and_then(|record| record.chain_digest().ok())
             .is_some_and(|digest| digest == hash);
         if !matches {
             send_error(&mut path.connection, ErrorCategory::HistoryMismatch);
@@ -2415,13 +2415,6 @@ struct Delivery {
     after: Option<Sequence>,
     /// The authority had no record after `after` at the last pull.
     caught_up: bool,
-}
-
-/// The chained digest of a record as the guest computes it over its exact bytes.
-fn record_digest(record: &EventRecord) -> Option<Sha256Digest> {
-    let bytes = record.encode().ok()?;
-    let text = std::str::from_utf8(&bytes).ok()?;
-    Some(event_record_digest(&record.prev_hash, text))
 }
 
 /// Encodes `records` as event batch frames, each within the negotiated batch size and control

@@ -23,8 +23,8 @@ use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::{Sequence, WireUuid};
 use crate::collaboration::share::{
     AgentAuthor, CorrectMessageInput, CreateDiscussionInput, DiscussionRef, LinkTarget,
-    PostMessageInput, PublishProposalInput, RemoteEdit, RenameDiscussionInput, Scope, SharedAnchor,
-    Space,
+    PROPOSAL_APPLIED, PROPOSAL_OUTCOME, PostMessageInput, PublishProposalInput, RemoteEdit,
+    RenameDiscussionInput, Scope, SharedAnchor, Space,
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::shared::{Replication, set_message_sync};
@@ -212,9 +212,9 @@ pub(super) fn settle_receipt(
                     let applied = receipt
                         .result
                         .as_ref()
-                        .and_then(|result| result.get("outcome"))
+                        .and_then(|result| result.get(PROPOSAL_OUTCOME))
                         .and_then(Value::as_str)
-                        == Some("applied");
+                        == Some(PROPOSAL_APPLIED);
                     if applied && let Some(proposal) = value.get("proposal").and_then(Value::as_str)
                     {
                         decided =

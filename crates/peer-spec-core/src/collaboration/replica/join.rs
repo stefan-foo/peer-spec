@@ -339,9 +339,29 @@ fn run_join(
     if slot.cancel.load(Ordering::SeqCst) {
         return slot.fail(JoinFailure::Cancelled);
     }
+    let session = link_target.session;
     if start_live(workbench, &identity, link_target, Some(Arc::clone(slot))).is_err() {
-        slot.fail(JoinFailure::CollaborationOff);
+        return slot.fail(JoinFailure::CollaborationOff);
     }
+    // A cancel between the check above and the start found no live link to stop.
+    if slot.cancel.load(Ordering::SeqCst)
+        && let Err(error) = stop_unregistered(workbench, session)
+    {
+        crate::diagnostics_log::warning(
+            "replica",
+            format_args!("A cancelled join's link could not be stopped: {error}"),
+        );
+    }
+}
+
+/// Stops the live link of a cancelled join whose replica genesis has not registered yet; a
+/// registered replica stays (the person leaves it instead).
+fn stop_unregistered(workbench: &Workbench, session: WireUuid) -> Result<(), WorkbenchError> {
+    let registered = binding::by_session(&*workbench.core.reads()?, session)?.is_some();
+    if !registered && let Some(live) = workbench.core.replicas().remove(session) {
+        live.stop();
+    }
+    Ok(())
 }
 
 impl Workbench {
@@ -513,13 +533,10 @@ impl Workbench {
         }
         slot.fail(JoinFailure::Cancelled);
         let session = *recover_lock(&slot.session);
-        if let Some(session) = session {
-            let registered = binding::by_session(&*self.core.reads()?, session)?.is_some();
-            if !registered && let Some(live) = self.core.replicas().remove(session) {
-                live.stop();
-            }
+        match session {
+            Some(session) => stop_unregistered(self, session),
+            None => Ok(()),
         }
-        Ok(())
     }
 }
 

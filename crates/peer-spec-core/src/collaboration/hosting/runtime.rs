@@ -156,17 +156,14 @@ fn handle(core: &CoreState, share: &ActiveShare, event: HostEvent) {
             // Recorded again with the member's first command if this fails.
             let _recorded = share.record_member(core, member, &pin, &label, role);
         }
-        HostEvent::RequestPending { request } => {
+        // Only people with access or an invitation may ask to join.
+        HostEvent::RequestPending { request }
             if share.general_access() == GeneralAccess::PeopleWithAccess
-                && share
-                    .host
-                    .pending()
-                    .iter()
-                    .any(|pending| pending.id == request && pending.arrival == Arrival::Discovery)
-            {
-                // Only people with access or an invitation may ask to join.
-                let _declined = share.host.decline(request);
-            }
+                && share.host.pending().iter().any(|pending| {
+                    pending.id == request && pending.arrival == Arrival::Discovery
+                }) =>
+        {
+            let _declined = share.host.decline(request);
         }
         _ => {}
     }
