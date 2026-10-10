@@ -569,6 +569,13 @@
   color: var(--color-warning);
 }
 
+/* Claude Code's optional executable path; empty finds it automatically. */
+.agent-provider-input {
+  min-width: 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+}
+
 /* The resolved path is one line; the tooltip shows all of it. */
 .agent-provider-path {
   min-width: 0;

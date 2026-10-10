@@ -85,7 +85,8 @@ export function sendUnavailableMessage(reason: SendUnavailableReason): string {
     return "Codex is not set up. Configure it in Settings before sending.";
   }
   if (reason === "ModelMissing") return "Choose a model before sending.";
-  if ("ProviderUnavailable" in reason) return `Codex is unavailable: ${reason.ProviderUnavailable.detail}`;
+  if ("ProviderUnavailable" in reason)
+    return `The agent is unavailable: ${reason.ProviderUnavailable.detail}`;
   if ("ModelNotAdvertised" in reason) {
     return "This chat’s saved model is unavailable. Choose another model or refresh models.";
   }

@@ -34,7 +34,8 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, ModelRef, ProviderKind, choice, persistence,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, ModelRef, ProviderKind, choice,
+    persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     scheduling::{EditingMode, options_at},
@@ -70,7 +71,7 @@ pub struct ComposerSelection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SendUnavailableReason {
-    /// No provider settings were saved: configure Codex in Settings.
+    /// No default model was saved: choose one in Settings.
     ProviderNotConfigured,
     /// The configured executable cannot be used (it is missing, not absolute or unsupported here).
     ProviderUnavailable { detail: String },
@@ -391,10 +392,8 @@ impl Workbench {
 
     /// The saved provider settings and what is known of every registered provider.
     fn provider_facts(&self, owner: &DiscussionOwner) -> Result<Provider, WorkbenchError> {
-        let Some(saved) =
-            persistence::saved_settings_at(self.core.directory(), || self.core.reads())?
-                .configuration
-        else {
+        let settings = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        let Some(saved) = settings.configuration else {
             return Ok(Provider::NotConfigured);
         };
         let (configuration, unresolved) =
@@ -408,7 +407,7 @@ impl Workbench {
                         (ProviderKind::Codex, Some(detail)) => {
                             Readiness::Unavailable(detail.clone())
                         }
-                        _ => self.readiness(kind, &configuration, owner)?,
+                        _ => self.readiness(kind, &configuration, &settings.claude, owner)?,
                     },
                 ))
             })
@@ -422,11 +421,14 @@ impl Workbench {
     /// What is known of `provider` without starting it. For Codex: the discovery from the owner's
     /// working directory (the specification's folder, or a project's repository root), which is
     /// what its admission validates against (a project-level Codex configuration can change the
-    /// models), else any discovery for the same executable and configuration.
+    /// models), else any discovery for the same executable and configuration. For Claude Code:
+    /// its allowlist while it is turned on; installation and sign-in are checked when a turn
+    /// starts, because checking them here would start a process.
     fn readiness(
         &self,
         provider: ProviderKind,
         configuration: &AgentConfiguration,
+        claude: &ClaudeCodeSettings,
         owner: &DiscussionOwner,
     ) -> Result<Readiness, WorkbenchError> {
         match provider {
@@ -450,6 +452,13 @@ impl Workbench {
                     }
                 }
             }
+            ProviderKind::ClaudeCode if claude.enabled => Ok(Readiness::Discovered(
+                super::providers::claude::models::models(),
+            )),
+            ProviderKind::ClaudeCode => Ok(Readiness::Unavailable(
+                "Claude Code is turned off. Turn it on in Settings, or choose another model."
+                    .into(),
+            )),
             #[cfg(test)]
             ProviderKind::Fake => Ok(Readiness::Discovered(super::providers::fake::models())),
         }
