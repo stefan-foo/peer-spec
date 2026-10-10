@@ -1,6 +1,7 @@
 //! Immutable discussion proposals and exact-byte acceptance. Provider output supplies suggestions;
 //! this module owns the review decision, retained evidence, and durable source reservation.
 mod blocks;
+pub(crate) mod creation;
 mod persistence;
 pub mod presentation;
 mod preview;
@@ -8,9 +9,13 @@ mod relocation;
 mod source_changes;
 mod staging;
 mod types;
+use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
     storage::Store,
+};
+pub use creation::{
+    CreationProposalDetail, CreationProposalFile, CreationProposalStatus, CreationProposalSummary,
 };
 pub use presentation::{
     DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,
@@ -23,15 +28,18 @@ use std::collections::HashSet;
 pub(crate) use types::RefinementEvidence;
 use types::*;
 pub use types::{
-    ProposalBlock, ProposalCurrentFile, ProposalDetail, ProposalFile, ProposalStatus,
-    ProposalSummary, ProposedEdit, SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
+    OutstandingProposals, ProposalBlock, ProposalCurrentFile, ProposalDetail, ProposalFile,
+    ProposalStatus, ProposalSummary, ProposedEdit, SourceOperationStatus, SourceRecoveryAction,
+    SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
 
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
 #[derive(Deserialize)]
 struct RunManifest {
-    specification_id: String,
+    /// None in a project discussion's capture, which never publishes an edit proposal.
+    #[serde(default)]
+    specification_id: Option<String>,
     conversation_id: String,
     sources: Vec<SourceEntry>,
     action: crate::agent::AgentAction,
@@ -59,7 +67,22 @@ impl Workbench {
             edits,
             true,
         )?;
-        let id = publish_prepared(&self.writer()?.store, prepared)?;
+        let id = {
+            let state = self.writer()?;
+            let id = publish_prepared(&state.store, prepared)?;
+            let (conversation_id, specification_id): (String, String) =
+                state.store.connection.query_row(
+                    "SELECT conversation_id,specification_id FROM proposals WHERE id=?1",
+                    [&id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )?;
+            crate::conversations::publish_groups(
+                &state,
+                &crate::conversations::DiscussionOwner::specification(specification_id),
+                Some(&conversation_id),
+            )?;
+            id
+        };
         self.proposal_detail(&id)
     }
 
@@ -425,8 +448,8 @@ pub(crate) fn prepare_publication(
     let mut paths = HashSet::new();
     let mut total = 0usize;
     for entry in &manifest.sources {
-        let relative = files::relative_path(&entry.relative_path)?;
-        if !paths.insert(entry.relative_path.clone()) {
+        let relative = SpecPath::parse(&entry.relative_path)?;
+        if !paths.insert(relative.clone()) {
             return Err(WorkbenchError::RecoveryRequired(
                 "Duplicate captured source path.".into(),
             ));
@@ -455,7 +478,7 @@ pub(crate) fn prepare_publication(
     let mut replacements = Vec::new();
     let mut edited = HashSet::new();
     for edit in edits {
-        files::relative_path(&edit.relative_path)?;
+        SpecPath::parse(&edit.relative_path)?;
         if !edited.insert(edit.relative_path.clone()) {
             return Err(WorkbenchError::InvalidInput(
                 "Overlapping replacements must be one coherent edit per file.".into(),
@@ -582,7 +605,7 @@ pub(crate) fn publish_prepared(
             proposal_id: proposal_id.clone(),
             predecessor_id,
             conversation_id: run.conversation_id.clone(),
-            specification_id: run.specification_id.clone(),
+            specification_id: run.require_specification()?.to_owned(),
             run_id: run_id.clone(),
             rationale,
             group_digest: String::new(),
@@ -599,7 +622,7 @@ pub(crate) fn publish_prepared(
                 [&run.conversation_id], |row| row.get(0),
             ).optional()?,
         },
-        root_identity: store.spec_identity(&run.specification_id)?,
+        root_identity: store.spec_identity(run.require_specification()?)?,
         inventory: sources,
         replacements,
     };
@@ -940,6 +963,12 @@ fn publish_decision(
 ) -> Result<(), WorkbenchError> {
     crate::agent::scheduling::publish_editing(state, specification_id)?;
     state.queue_wakeups().raise(specification_id);
+    // A decided or recovered proposal no longer waits for review.
+    crate::conversations::publish_groups(
+        state,
+        &crate::conversations::DiscussionOwner::specification(specification_id),
+        None,
+    )?;
     Ok(())
 }
 

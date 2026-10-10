@@ -25,13 +25,64 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// The baseline schema (ADR-002). Builds before the baseline wrote 0–10; a store with any lower
-/// version is refused, never migrated.
-const BASELINE_SCHEMA_VERSION: i64 = 11;
-/// Session Stop/Continue adds a nullable deadline to valid baseline stores.
-const SCHEMA_VERSION: i64 = 12;
+/// version is refused, never migrated. The baseline definitions (`SCHEMA` and the domain modules'
+/// `SCHEMA` fragments) are frozen at this version: later changes are upgrade steps in [`UPGRADES`].
+const BASELINE_VERSION: i64 = 11;
+/// One schema upgrade step, run inside the caller's open transaction. Step `i` takes a store from
+/// `BASELINE_VERSION + i` to `BASELINE_VERSION + i + 1` and must preserve every existing row.
+struct Upgrade {
+    apply: fn(&Connection) -> Result<(), WorkbenchError>,
+    /// The step rebuilds tables (SQLite's create, copy, drop and rename procedure), so
+    /// [`upgrade`] switches foreign keys off around its transaction and checks them and the
+    /// database's integrity before committing.
+    rebuilds_tables: bool,
+}
+/// Upgrade steps in schema order; a new schema version appends one step.
+const UPGRADES: &[Upgrade] = &[
+    Upgrade {
+        apply: upgrade_to_12,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: upgrade_to_13,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: crate::agent::scheduling::upgrade_to_14,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: upgrade_to_15,
+        rebuilds_tables: true,
+    },
+    Upgrade {
+        apply: upgrade_to_16,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: crate::collaboration::persistence::upgrade_to_17,
+        rebuilds_tables: false,
+    },
+    Upgrade {
+        apply: crate::agent::scheduling::upgrade_to_18,
+        rebuilds_tables: false,
+    },
+];
+/// The schema this build writes. A store above it is refused as newer, unmodified.
+pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 /// Object store layout: `objects/<first two hex digits>/<digest>`.
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";
+/// The data-directory files that hold the store's records (the database and its SQLite side
+/// files) and the personal provider settings. Agent commands are denied reading them (SPEC-008
+/// T1.23); a file that does not exist yet is still named.
+pub(crate) const PRIVATE_STORE_FILES: &[&str] = &[
+    DATABASE_FILE,
+    "workbench.sqlite-wal",
+    "workbench.sqlite-shm",
+    "workbench.sqlite-journal",
+    "settings.toml",
+];
 pub(crate) const OBJECTS_DIRECTORY: &str = "objects";
 /// Explicit wait for the writer lock instead of relying on the library default (C-15).
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -83,7 +134,8 @@ END;";
 pub(crate) enum StoreGeneration {
     /// Nothing but the lock, holder record and an uninitialized database: create the baseline.
     Empty,
-    /// A baseline store. `layout_recorded` is false only when creation stopped after the database
+    /// A store at the baseline or a later schema this build knows; [`Store::open`] upgrades it to
+    /// [`SCHEMA_VERSION`]. `layout_recorded` is false only when creation stopped after the database
     /// committed and before `objects/LAYOUT` was written, with no objects installed yet.
     Baseline { layout_recorded: bool },
     /// A store from before the baseline: a Peer Spec database with an older schema.
@@ -98,6 +150,12 @@ pub(crate) enum StoreGeneration {
 /// Classifies a held directory for the version gate. The database is opened read-only without
 /// changing its journal mode; nothing is created or written.
 pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchError> {
+    inspect_for(directory, SCHEMA_VERSION)
+}
+
+/// [`inspect`] as a build that writes `schema_version` judges the directory; tests use it to show
+/// how an earlier build's gate sees an upgraded store.
+fn inspect_for(directory: &Path, schema_version: i64) -> Result<StoreGeneration, WorkbenchError> {
     let DirectoryContents {
         database_present,
         only_creation_entries,
@@ -114,10 +172,10 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;
     let version: i64 = inspection.pragma_query_value(None, "user_version", |r| r.get(0))?;
-    if version > SCHEMA_VERSION {
+    if version > schema_version {
         return Ok(StoreGeneration::Newer);
     }
-    if version < BASELINE_SCHEMA_VERSION {
+    if version < BASELINE_VERSION {
         let defined: i64 =
             inspection.query_row("SELECT COUNT(*) FROM sqlite_schema", [], |r| r.get(0))?;
         // An uninitialized database is what an interrupted baseline creation leaves behind; among
@@ -131,7 +189,7 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
         );
     }
     let objects = directory.join(OBJECTS_DIRECTORY);
-    if version == BASELINE_SCHEMA_VERSION {
+    if version == BASELINE_VERSION {
         // The local session-controls branch also used 11 before adopting the common baseline.
         // Its store lacks the baseline run-version column and submission receipts. Never upgrade it
         // just because the number matches; a recorded common layout instead indicates damage.
@@ -156,6 +214,18 @@ pub(crate) fn inspect(directory: &Path) -> Result<StoreGeneration, WorkbenchErro
                     "The common baseline store is missing required schema records.".into(),
                 )),
             };
+        }
+    }
+    if version == 12 {
+        // Native builds between the common baseline and the shared upgrade sequence wrote 12 for
+        // the session Stop/Continue deadline, which this sequence adds at 18. Such a store lacks
+        // project trust (this sequence's 12) and the later steps; it is refused unmodified, as
+        // the pre-common 11 above, instead of being upgraded from the wrong step.
+        let native_twelve: bool = inspection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until') AND NOT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='trust')", [], |row| row.get(0),
+        )?;
+        if native_twelve {
+            return Ok(StoreGeneration::PreBaseline);
         }
     }
     match std::fs::read_to_string(objects.join(OBJECT_LAYOUT_FILE)) {
@@ -219,46 +289,17 @@ impl DirectoryContents {
 }
 
 /// Entries that may exist before a baseline store is complete: the ownership records, a staged
-/// holder record, the database's own files and Finder metadata, which browsing the folder creates.
+/// holder record, the database's own files and OS metadata, which browsing the folder creates.
 fn is_creation_entry(name: &str) -> bool {
     matches!(
         name,
         data_directory::LOCK_FILE
             | data_directory::HOLDER_FILE
-            | ".DS_Store"
             | "workbench.sqlite-wal"
             | "workbench.sqlite-shm"
             | "workbench.sqlite-journal"
-    ) || (name.starts_with(".workbench.holder.") && name.ends_with(".tmp"))
-}
-
-/// Upgrades only the valid common-core baseline, retaining submitted work and source history.
-/// Schema and version commit together; a failed upgrade rolls back without advancing the version.
-fn upgrade_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
-    let transaction = connection.unchecked_transaction()?;
-    let version: i64 = transaction.pragma_query_value(None, "user_version", |row| row.get(0))?;
-    if version == BASELINE_SCHEMA_VERSION {
-        let deadline_present: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until')", [], |row| row.get(0),
-        )?;
-        if !deadline_present {
-            transaction
-                .execute_batch("ALTER TABLE editing_jobs ADD COLUMN session_stop_until REAL;")?;
-        }
-        let check: String = transaction.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-        if check != "ok" {
-            return Err(WorkbenchError::RecoveryRequired(format!(
-                "Baseline upgrade failed its integrity check: {check}"
-            )));
-        }
-        transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
-    } else if version != SCHEMA_VERSION {
-        return Err(WorkbenchError::RecoveryRequired(
-            "The baseline schema changed during upgrade.".into(),
-        ));
-    }
-    transaction.commit()?;
-    Ok(())
+    ) || crate::platform::is_os_metadata(name)
+        || (name.starts_with(".workbench.holder.") && name.ends_with(".tmp"))
 }
 
 /// Creates every baseline table, trigger and index in one immediate transaction, then requires
@@ -274,7 +315,7 @@ fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
     transaction.execute_batch(crate::conversations::deletion::SCHEMA)?;
     transaction.execute_batch(ACTIVITY_TRIGGERS)?;
     transaction.execute_batch(crate::agent::scheduling::SCHEMA)?;
-    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    transaction.pragma_update(None, "user_version", BASELINE_VERSION)?;
     transaction.commit()?;
     let mut query = connection.prepare("PRAGMA quick_check")?;
     let findings = query
@@ -285,6 +326,165 @@ fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
             "The new local store failed its integrity check: {}",
             findings.join("; ")
         )));
+    }
+    Ok(())
+}
+
+/// Brings a store from its recorded schema to [`SCHEMA_VERSION`] in one immediate transaction:
+/// every pending step runs, then `user_version` is set, so a failure leaves the store at its
+/// earlier version, unmodified. A store already current is not written.
+///
+/// When a pending step rebuilds tables, foreign keys are switched off before the transaction
+/// begins (SQLite ignores the switch inside one) and on again after it commits or rolls back;
+/// before the commit `PRAGMA foreign_key_check` must find nothing and `PRAGMA quick_check` must
+/// report `ok`, otherwise the upgrade rolls back with `RecoveryRequired`.
+fn upgrade(connection: &Connection) -> Result<(), WorkbenchError> {
+    let version: i64 = connection.pragma_query_value(None, "user_version", |r| r.get(0))?;
+    if version == SCHEMA_VERSION {
+        return Ok(());
+    }
+    let pending = usize::try_from(version - BASELINE_VERSION)
+        .ok()
+        .and_then(|first| UPGRADES.get(first..))
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(format!(
+                "The local store records schema {version}, which this build cannot upgrade."
+            ))
+        })?;
+    if !pending.iter().any(|step| step.rebuilds_tables) {
+        return apply_upgrades(connection, pending, false);
+    }
+    connection.pragma_update(None, "foreign_keys", "OFF")?;
+    let upgraded = apply_upgrades(connection, pending, true);
+    // Restored whether the transaction committed or rolled back; the upgrade's own error wins.
+    let restored = connection.pragma_update(None, "foreign_keys", "ON");
+    upgraded?;
+    Ok(restored?)
+}
+
+/// Runs `pending` and records [`SCHEMA_VERSION`] in one transaction. With `verify` (a table
+/// rebuild), the foreign key and integrity checks run before the commit.
+fn apply_upgrades(
+    connection: &Connection,
+    pending: &[Upgrade],
+    verify: bool,
+) -> Result<(), WorkbenchError> {
+    let transaction = connection.unchecked_transaction()?;
+    for step in pending {
+        (step.apply)(&transaction)?;
+    }
+    if verify {
+        let violations: i64 =
+            transaction.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+                row.get(0)
+            })?;
+        if violations != 0 {
+            return Err(WorkbenchError::RecoveryRequired(format!(
+                "The local store upgrade found {violations} broken references. Nothing was changed."
+            )));
+        }
+        let findings = transaction
+            .prepare("PRAGMA quick_check")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if findings != ["ok"] {
+            return Err(WorkbenchError::RecoveryRequired(format!(
+                "The upgraded local store failed its integrity check: {}. Nothing was changed.",
+                findings.join("; ")
+            )));
+        }
+    }
+    transaction.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// Schema 11 → 12 (SPEC-008 D18). Project trust (D39): existing projects are trusted, so their
+/// work continues unchanged; the column default is the refusing state and every write names the
+/// trust explicitly. The policy version and provider of agent contexts (D20, D22) and stored
+/// models as provider-carrying `ModelRef` values (D22) come from the agent module.
+///
+/// The Windows journal step kinds of SPEC-008 T1.10 and their optional `original_name` need no
+/// DDL (`operation_steps.kind` is unconstrained text and `observed` is JSON); this version is
+/// what registers them, because older builds refuse a schema 12 store before reading a step.
+fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE projects ADD COLUMN trust TEXT NOT NULL DEFAULT 'Untrusted'
+             CHECK (trust IN ('Trusted','Untrusted'));
+         UPDATE projects SET trust='Trusted';",
+    )?;
+    crate::agent::upgrade_to_12(connection)
+}
+
+/// Schema 12 → 13 (SPEC-008 D42): a discussion's follow-ups, their change versions and queue
+/// receipts, from the agent module. No existing row changes. Builds before schema 13 refuse an
+/// upgraded store as newer.
+fn upgrade_to_13(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::agent::upgrade_to_13(connection)
+}
+
+/// Schema 14 → 15 (SPEC-014 DD-01, DD-02): a discussion, its drafts and its run reservations are
+/// owned by a specification or a project. `conversations`, `drafts` and `agent_reservations` are
+/// rebuilt ([`rebuild_table`]) with a nullable `specification_id`, a new `project_id` and a check
+/// that exactly one is set; every row keeps its values and its ordinal or rowid, and
+/// `conversations` keeps its `AUTOINCREMENT` high-water mark. Builds before schema 15 refuse an
+/// upgraded store as newer.
+fn upgrade_to_15(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::conversations::upgrade_to_15(connection)?;
+    crate::agent::upgrade_to_15(connection)
+}
+
+/// Creation evidence and multi-file operation manifests. Runs in the upgrade transaction;
+/// old README operations retain their exact object digest and journal steps.
+fn upgrade_to_16(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(crate::review::creation::SCHEMA)?;
+    connection.execute_batch(
+        "ALTER TABLE agent_result_receipts ADD COLUMN creation_proposal_id TEXT REFERENCES creation_proposals(id);
+         ALTER TABLE creation_operations ADD COLUMN manifest TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(manifest));
+         ALTER TABLE creation_operations ADD COLUMN creation_proposal_id TEXT REFERENCES creation_proposals(id);
+         ALTER TABLE creation_operations ADD COLUMN specification_id TEXT REFERENCES specifications(id);
+         UPDATE creation_operations SET manifest=json_array(json_object('relative_path','README.md','digest',readme_digest));
+         ALTER TABLE creation_operations DROP COLUMN readme_digest;",
+    )?;
+    Ok(())
+}
+
+/// Replaces `table` with `replacement`, which the caller created and filled inside the open
+/// upgrade transaction, keeping the `sqlite_sequence` high-water mark of `table`. The caller then
+/// recreates the table's own indexes and triggers, which `DROP TABLE` removed.
+///
+/// Triggers of other tables whose bodies name `table` (the activity triggers on `message_versions`
+/// and `resolution_events` read `conversations`) must survive. The rename therefore runs with
+/// `PRAGMA legacy_alter_table=ON`: SQLite then renames only the table, and neither rewrites nor
+/// re-parses other schema entries, so those triggers and the foreign keys of other tables keep
+/// naming `table` and now resolve to the replacement. (With the default setting the rename
+/// re-parses every trigger and fails on those naming the dropped table.) The previous setting is
+/// restored afterwards. Foreign keys are off for the whole upgrade ([`upgrade`]).
+pub(crate) fn rebuild_table(
+    connection: &Connection,
+    table: &str,
+    replacement: &str,
+) -> Result<(), WorkbenchError> {
+    let sequence: Option<i64> = connection
+        .query_row(
+            "SELECT seq FROM sqlite_sequence WHERE name=?1",
+            [table],
+            |row| row.get(0),
+        )
+        .optional()?;
+    connection.execute_batch(&format!("DROP TABLE {table};"))?;
+    let legacy: bool = connection.pragma_query_value(None, "legacy_alter_table", |r| r.get(0))?;
+    connection.pragma_update(None, "legacy_alter_table", true)?;
+    let renamed =
+        connection.execute_batch(&format!("ALTER TABLE {replacement} RENAME TO {table};"));
+    connection.pragma_update(None, "legacy_alter_table", legacy)?;
+    renamed?;
+    connection.execute("DELETE FROM sqlite_sequence WHERE name=?1", [table])?;
+    if let Some(sequence) = sequence {
+        connection.execute(
+            "INSERT INTO sqlite_sequence(name,seq) VALUES(?1,?2)",
+            rusqlite::params![table, sequence],
+        )?;
     }
     Ok(())
 }
@@ -305,8 +505,8 @@ impl Store {
     /// Verifies the SQLite build, then applies the version gate before anything is written: a
     /// pre-baseline store returns `NeedsFreshStart` and a newer one `CreatedByNewerVersion`, both
     /// unmodified. An empty directory receives the baseline schema in one immediate transaction,
-    /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`. A valid schema-11 baseline
-    /// receives the additive session deadline in a transaction that advances its version only on success.
+    /// which must pass `PRAGMA quick_check`, and then `objects/LAYOUT`. A baseline or later store
+    /// below [`SCHEMA_VERSION`] (including a new baseline) is then upgraded in one transaction.
     pub fn open(ownership: DataDirectory) -> Result<Self, WorkbenchError> {
         sqlite_build::verify()?;
         let directory = ownership.path().to_owned();
@@ -349,9 +549,8 @@ impl Store {
         connection.pragma_update(None, "journal_size_limit", JOURNAL_SIZE_LIMIT)?;
         if generation == StoreGeneration::Empty {
             create_baseline(&connection)?;
-        } else {
-            upgrade_baseline(&connection)?;
         }
+        upgrade(&connection)?;
         if matches!(
             generation,
             StoreGeneration::Empty
@@ -394,7 +593,7 @@ impl Store {
     pub fn retained_catalog(&self) -> Result<CatalogSnapshot, WorkbenchError> {
         let mut catalog = CatalogSnapshot::default();
         let mut query = self.connection.prepare(
-            "SELECT id,label,path,roots,catalog_generation,identity FROM projects ORDER BY ordinal,id",
+            "SELECT id,label,path,roots,catalog_generation,identity,trust FROM projects ORDER BY ordinal,id",
         )?;
         let rows = query.query_map([], |r| {
             Ok((
@@ -404,10 +603,11 @@ impl Store {
                 r.get::<_, String>(3)?,
                 catalog_generation(r, 4)?,
                 r.get::<_, String>(5)?,
+                project_trust(r, 6)?,
             ))
         })?;
         for row in rows {
-            let (id, label, path, roots, catalog_generation, identity) = row?;
+            let (id, label, path, roots, catalog_generation, identity, trust) = row?;
             let warnings = match files::identity::RecordedIdentity::require_stable(&identity) {
                 Ok(_) => Vec::new(),
                 Err(error) => vec![error.to_string()],
@@ -420,6 +620,7 @@ impl Store {
                 specifications: Vec::new(),
                 warnings,
                 catalog_generation,
+                trust,
             });
         }
         let mut query = self.connection.prepare(
@@ -581,6 +782,30 @@ pub(crate) fn specification_activity(
 pub(crate) fn catalog_generation(row: &rusqlite::Row<'_>, index: usize) -> rusqlite::Result<u64> {
     let value: i64 = row.get(index)?;
     u64::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(index, value))
+}
+
+/// The stored form of a project's trust (`projects.trust`).
+pub(crate) fn stored_trust(trust: ProjectTrust) -> &'static str {
+    match trust {
+        ProjectTrust::Trusted => "Trusted",
+        ProjectTrust::Untrusted => "Untrusted",
+    }
+}
+
+/// Reads `projects.trust`; a value outside the schema's CHECK is a conversion error, not a default.
+pub(crate) fn project_trust(
+    row: &rusqlite::Row<'_>,
+    index: usize,
+) -> rusqlite::Result<ProjectTrust> {
+    match row.get::<_, String>(index)?.as_str() {
+        "Trusted" => Ok(ProjectTrust::Trusted),
+        "Untrusted" => Ok(ProjectTrust::Untrusted),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            index,
+            rusqlite::types::Type::Text,
+            format!("unrecognized project trust {other:?}").into(),
+        )),
+    }
 }
 
 #[cfg(test)]

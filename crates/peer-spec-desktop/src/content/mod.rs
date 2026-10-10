@@ -1,0 +1,437 @@
+//! The content surface (SPEC-008 T2.4, design §7.3): the protocols that serve the shared renderer
+//! and specification images to the sandboxed content frame.
+//!
+//! The interface shows the renderer in an iframe with `sandbox="allow-scripts"` (an opaque origin)
+//! loaded from the renderer protocol, never `srcdoc`. Every renderer response carries
+//! [`content_security_policy`], which names explicit origins because `'self'` differs between
+//! engines for opaque-origin frames. The renderer's files are compiled into the executable, so the
+//! frame runs packaged scripts only. Images come from the asset protocol, which reads them through
+//! the core's `read_asset` and serves them only when their content still has the revision the
+//! document was rendered against; their bytes are never JSON-encoded.
+//!
+//! The frame has no Tauri bridge: Tauri's scripts run in the main frame only, the window's drag
+//! and drop script is off (`app_windows`), and the frame's CSP allows no connections. CEF installs
+//! `window.ipc` in every frame, but a message through it needs the invoke key of the main frame's
+//! bridge and the Isolation pattern's launch key, and the application capability admits only the
+//! application origin (D24, D37). Messages between the frame and the interface use the `frame`
+//! envelopes of `renderer/protocol.json`; the interface checks their source window and passes each
+//! to `check_frame_message` (`commands::content`), which validates it in the core.
+//!
+//! Both protocols answer application windows only ([`crate::app_windows::is_application_window`]).
+
+mod asset_url;
+
+use std::borrow::Cow;
+
+use peer_spec_core::{Cancellation, Lane, WorkbenchFailure, execution, renderer_protocol};
+use tauri::http::{Method, Request, Response, StatusCode, header};
+use tauri::{Manager as _, Runtime, UriSchemeContext, UriSchemeResponder, Url};
+
+use crate::app_windows::is_application_window;
+use crate::state::LaunchedWorkbench;
+use asset_url::AssetRequest;
+
+/// Scheme of the renderer protocol.
+pub(crate) const RENDERER_SCHEME: &str = "peerspec-renderer";
+/// Scheme of the asset protocol.
+pub(crate) const ASSET_SCHEME: &str = "peerspec-asset";
+
+/// The origins the runtime gives the two schemes (Tauri's custom-scheme URL format): CEF serves a
+/// custom scheme as `http://<scheme>.localhost` (D29, recorded by P5), the system WebKit on macOS as
+/// `<scheme>://localhost`. `tauri.conf.json` names both renderer origins for the window's frames.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod origins {
+    pub(crate) const RENDERER: &str = "http://peerspec-renderer.localhost";
+    pub(crate) const ASSET: &str = "http://peerspec-asset.localhost";
+
+    /// The origin of any custom scheme, in the same format.
+    pub(crate) fn of_scheme(scheme: &str) -> String {
+        format!("http://{scheme}.localhost")
+    }
+}
+#[cfg(target_os = "macos")]
+mod origins {
+    pub(crate) const RENDERER: &str = "peerspec-renderer://localhost";
+    pub(crate) const ASSET: &str = "peerspec-asset://localhost";
+
+    /// The origin of any custom scheme, in the same format.
+    pub(crate) fn of_scheme(scheme: &str) -> String {
+        format!("{scheme}://localhost")
+    }
+}
+
+/// Completes the application windows' `frame-src` (D24): `tauri.conf.json` names the renderer
+/// origins, and this adds the Isolation pattern's frame, whose scheme Tauri generates per build.
+/// Tauri adds that origin to `default-src` only, which an explicit `frame-src` overrides for
+/// frames, so without this the isolation frame, and with it every IPC message, is refused.
+///
+/// # Panics
+///
+/// Panics when a configured policy is not a directive map with a `frame-src`: the packaged
+/// configuration is wrong, and the window must not start with a policy this did not complete.
+pub(crate) fn permit_isolation_frame<R: Runtime>(context: &mut tauri::Context<R>) {
+    let tauri::Pattern::Isolation { schema, .. } = context.pattern() else {
+        return;
+    };
+    let isolation = origins::of_scheme(schema);
+    let security = &mut context.config_mut().app.security;
+    for policy in [security.csp.as_mut(), security.dev_csp.as_mut()] {
+        add_frame_source(policy, &isolation);
+    }
+}
+
+fn add_frame_source(policy: Option<&mut tauri::utils::config::Csp>, source: &str) {
+    match policy {
+        Some(tauri::utils::config::Csp::DirectiveMap(directives)) => directives
+            .get_mut("frame-src")
+            .expect("tauri.conf.json declares frame-src for application windows")
+            .push(source),
+        _ => panic!("tauri.conf.json declares each window CSP as a directive map"),
+    }
+}
+
+/// The content frame's policy (design §7.3, D24): packaged scripts, styles and fonts from the
+/// renderer origin, inline styles for the renderer and Mermaid, images from the asset origin only,
+/// and no connections, frames, forms or base URL.
+pub(crate) fn content_security_policy() -> String {
+    let renderer = origins::RENDERER;
+    let asset = origins::ASSET;
+    format!(
+        "default-src 'none'; script-src {renderer}; style-src {renderer} 'unsafe-inline'; \
+         font-src {renderer}; img-src {asset}; connect-src 'none'; frame-src 'none'; \
+         form-action 'none'; base-uri 'none'"
+    )
+}
+
+/// One file the renderer protocol serves.
+struct PackagedFile {
+    path: &'static str,
+    bytes: &'static [u8],
+    content_type: &'static str,
+}
+
+const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
+const CSS: &str = "text/css; charset=utf-8";
+
+macro_rules! packaged {
+    ($path:literal, $source:literal, $content_type:expr) => {
+        PackagedFile {
+            path: $path,
+            bytes: include_bytes!(concat!("../../../../", $source)),
+            content_type: $content_type,
+        }
+    };
+}
+
+/// The renderer's files at the paths `renderer/hosts/tauri.html` references; the document itself
+/// is served as `index.html`. Vendored libraries come from `vendor/renderer/vendor`, as the native
+/// app bundles them.
+const PACKAGED: &[PackagedFile] = &[
+    packaged!(
+        "index.html",
+        "renderer/hosts/tauri.html",
+        "text/html; charset=utf-8"
+    ),
+    packaged!("hosts/tauri.js", "renderer/hosts/tauri.js", JAVASCRIPT),
+    packaged!("host-bridge.js", "renderer/host-bridge.js", JAVASCRIPT),
+    packaged!(
+        "diagram-viewport.js",
+        "renderer/diagram-viewport.js",
+        JAVASCRIPT
+    ),
+    packaged!("renderer.js", "renderer/renderer.js", JAVASCRIPT),
+    packaged!(
+        "discussion-find.js",
+        "renderer/discussion-find.js",
+        JAVASCRIPT
+    ),
+    packaged!("reader.css", "renderer/reader.css", CSS),
+    packaged!(
+        "vendor/dompurify.js",
+        "vendor/renderer/vendor/dompurify.js",
+        JAVASCRIPT
+    ),
+    packaged!(
+        "vendor/highlight.swift.bundle.js",
+        "vendor/renderer/vendor/highlight.swift.bundle.js",
+        JAVASCRIPT
+    ),
+    packaged!(
+        "vendor/mermaid.js",
+        "vendor/renderer/vendor/mermaid.js",
+        JAVASCRIPT
+    ),
+    packaged!(
+        "vendor/highlight.css",
+        "vendor/renderer/vendor/highlight.css",
+        CSS
+    ),
+];
+
+/// Served at this path: the protocol and the asset origin, generated from the core's protocol
+/// definition so they cannot drift from it. It plays the part of the script the native app injects
+/// to define `window.peerSpecProtocol`.
+const HOST_DEFINITIONS: &str = "host-definitions.js";
+
+fn host_definitions() -> String {
+    let asset_origin =
+        serde_json::to_string(origins::ASSET).expect("a string always serializes to JSON");
+    format!(
+        "\"use strict\";\n\
+         Object.defineProperty(window, \"peerSpecProtocol\", {{ value: Object.freeze({}) }});\n\
+         Object.defineProperty(window, \"peerSpecTauriOrigins\", {{ value: Object.freeze({{ asset: {asset_origin} }}) }});\n",
+        renderer_protocol::document().trim_end()
+    )
+}
+
+fn response(
+    status: StatusCode,
+    content_type: &str,
+    body: Cow<'static, [u8]>,
+) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, content_type)
+        .header(header::CONTENT_SECURITY_POLICY, content_security_policy())
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(body)
+        .expect("static headers are valid")
+}
+
+fn refusal(status: StatusCode, reason: &str) -> Response<Cow<'static, [u8]>> {
+    response(
+        status,
+        "text/plain; charset=utf-8",
+        Cow::Owned(reason.as_bytes().to_vec()),
+    )
+}
+
+/// The renderer protocol: GET of a packaged file or of the generated host definitions.
+pub(crate) fn serve_renderer<R: Runtime>(
+    context: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+) -> Response<Cow<'static, [u8]>> {
+    if !is_application_window(context.webview_label()) {
+        return refusal(
+            StatusCode::FORBIDDEN,
+            "Only application windows show content.",
+        );
+    }
+    if request.method() != Method::GET {
+        return refusal(StatusCode::METHOD_NOT_ALLOWED, "Only GET is served.");
+    }
+    renderer_file(request.uri().path())
+}
+
+fn renderer_file(path: &str) -> Response<Cow<'static, [u8]>> {
+    let path = path.strip_prefix('/').unwrap_or(path);
+    if path == HOST_DEFINITIONS {
+        return response(
+            StatusCode::OK,
+            JAVASCRIPT,
+            Cow::Owned(host_definitions().into_bytes()),
+        );
+    }
+    match PACKAGED.iter().find(|file| file.path == path) {
+        Some(file) => response(StatusCode::OK, file.content_type, Cow::Borrowed(file.bytes)),
+        None => refusal(StatusCode::NOT_FOUND, "The renderer has no such file."),
+    }
+}
+
+/// The asset protocol: GET of a specification image by the [`asset_url`] grammar. The core reads
+/// and verifies the file on the interactive lane; a file whose content no longer has the requested
+/// revision is refused, never served in its place.
+pub(crate) fn serve_asset<R: Runtime>(
+    context: UriSchemeContext<'_, R>,
+    request: Request<Vec<u8>>,
+    responder: UriSchemeResponder,
+) {
+    if !is_application_window(context.webview_label()) {
+        return responder.respond(refusal(
+            StatusCode::FORBIDDEN,
+            "Only application windows show content.",
+        ));
+    }
+    if request.method() != Method::GET {
+        return responder.respond(refusal(
+            StatusCode::METHOD_NOT_ALLOWED,
+            "Only GET is served.",
+        ));
+    }
+    let Some(asset) = Url::parse(&request.uri().to_string())
+        .ok()
+        .and_then(|url| AssetRequest::parse(&url, origins::ASSET))
+    else {
+        return responder.respond(refusal(
+            StatusCode::BAD_REQUEST,
+            "The image URL is malformed.",
+        ));
+    };
+    let workbench = match context
+        .app_handle()
+        .state::<LaunchedWorkbench>()
+        .workbench()
+    {
+        Ok(workbench) => workbench.clone(),
+        Err(failure) => {
+            return responder.respond(refusal(StatusCode::SERVICE_UNAVAILABLE, &failure.message));
+        }
+    };
+    tauri::async_runtime::spawn(async move {
+        let AssetRequest {
+            specification_id,
+            relative_path,
+            revision,
+        } = asset;
+        let read = execution::submit(
+            Lane::Interactive,
+            Cancellation::new(),
+            move |cancellation| {
+                workbench.read_asset_with_cancellation(
+                    &specification_id,
+                    &relative_path,
+                    &cancellation,
+                )
+            },
+        )
+        .await;
+        responder.respond(match read {
+            Ok(data) if data.revision == revision => {
+                response(StatusCode::OK, &data.mime_type, Cow::Owned(data.bytes))
+            }
+            Ok(_) => refusal(
+                StatusCode::CONFLICT,
+                "The image changed after this document was rendered.",
+            ),
+            Err(error) => refusal(
+                StatusCode::NOT_FOUND,
+                &WorkbenchFailure::from(&error).message,
+            ),
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `renderer/hosts/tauri.html` loads exactly `renderer/index.html`'s stylesheets and scripts, in
+    /// the same order, after the host's own two scripts; and the protocol serves each of them.
+    #[test]
+    fn the_tauri_document_loads_the_native_documents_resources() {
+        fn references(html: &str) -> Vec<&str> {
+            html.match_indices(" href=\"")
+                .chain(html.match_indices(" src=\""))
+                .map(|(index, attribute)| {
+                    let start = index + attribute.len();
+                    let end = start + html[start..].find('"').expect("a closing quote");
+                    (start, &html[start..end])
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+                .into_values()
+                .collect()
+        }
+        let native = references(include_str!("../../../../renderer/index.html"));
+        let tauri = references(include_str!("../../../../renderer/hosts/tauri.html"));
+        assert_eq!(tauri[..2], native[..2], "stylesheets");
+        assert_eq!(tauri[2..4], [HOST_DEFINITIONS, "hosts/tauri.js"]);
+        assert_eq!(tauri[4..], native[2..], "scripts");
+        for path in tauri {
+            assert_eq!(renderer_file(path).status(), StatusCode::OK, "{path}");
+        }
+    }
+
+    /// Neither document loads Mermaid: the renderer loads it on first use, for a document with a
+    /// diagram (SPEC-008 T2.5), so the protocol must still serve the path the renderer names.
+    #[test]
+    fn the_renderer_loads_mermaid_on_demand_from_a_served_path() {
+        const MERMAID: &str = "vendor/mermaid.js";
+        for html in [
+            include_str!("../../../../renderer/index.html"),
+            include_str!("../../../../renderer/hosts/tauri.html"),
+        ] {
+            assert!(!html.contains(MERMAID));
+        }
+        assert!(
+            include_str!("../../../../renderer/renderer.js")
+                .contains(&format!("const mermaidScriptPath = \"{MERMAID}\";"))
+        );
+        assert_eq!(renderer_file(MERMAID).status(), StatusCode::OK);
+    }
+
+    #[test]
+    fn the_renderer_serves_nothing_else() {
+        for path in [
+            "/",
+            "/protocol.json",
+            "/hosts/webkit.js",
+            "/../Cargo.toml",
+            "/index.html/",
+        ] {
+            assert_eq!(
+                renderer_file(path).status(),
+                StatusCode::NOT_FOUND,
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_content_policy_names_explicit_origins_and_allows_no_inline_script() {
+        let policy = content_security_policy();
+        let directive = |name: &str| {
+            policy
+                .split("; ")
+                .find_map(|part| part.strip_prefix(&format!("{name} ")))
+                .unwrap_or_else(|| panic!("{policy} has no {name}"))
+                .to_owned()
+        };
+        assert_eq!(directive("default-src"), "'none'");
+        assert_eq!(directive("script-src"), origins::RENDERER);
+        assert_eq!(
+            directive("style-src"),
+            format!("{} 'unsafe-inline'", origins::RENDERER)
+        );
+        assert_eq!(directive("font-src"), origins::RENDERER);
+        assert_eq!(directive("img-src"), origins::ASSET);
+        assert_eq!(directive("connect-src"), "'none'");
+        assert!(!policy.contains("'self'") && !policy.contains("unsafe-eval"));
+    }
+
+    /// The main window's policies keep every other source at `'self'` and allow frames only from
+    /// the renderer origins and, once completed at startup, the isolation frame.
+    #[test]
+    fn the_window_policy_allows_frames_only_from_the_renderer_and_the_isolation_frame() {
+        use tauri::utils::config::Csp;
+
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).expect("valid JSON");
+        let isolation = origins::of_scheme("isolation-generated");
+        for name in ["csp", "devCsp"] {
+            let policy = &config["app"]["security"][name];
+            assert_eq!(policy["default-src"], "'self'", "{name}");
+            assert_eq!(
+                policy["frame-src"],
+                "http://peerspec-renderer.localhost peerspec-renderer://localhost",
+                "{name}"
+            );
+            assert_eq!(policy["object-src"], "'none'", "{name}");
+            let mut csp: Csp = serde_json::from_value(policy.clone()).expect("a CSP");
+            add_frame_source(Some(&mut csp), &isolation);
+            let Csp::DirectiveMap(mut directives) = csp else {
+                panic!("{name} is a directive map");
+            };
+            let frames: Vec<String> = directives.remove("frame-src").expect("frame-src").into();
+            assert_eq!(
+                frames,
+                [
+                    "http://peerspec-renderer.localhost",
+                    "peerspec-renderer://localhost",
+                    isolation.as_str()
+                ],
+                "{name}"
+            );
+        }
+    }
+}

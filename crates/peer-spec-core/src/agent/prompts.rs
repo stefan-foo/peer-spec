@@ -1,9 +1,9 @@
 //! Personal steering templates are file-backed; runtime permissions remain provider-owned settings.
-use crate::{Workbench, WorkbenchError};
+use crate::platform::{self, OpenGuard};
+use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const FILE_NAME: &str = "prompts.json";
@@ -14,6 +14,7 @@ const FILE_LIMIT: u64 = (TEMPLATE_LIMIT * 18 + 4096) as u64;
 /// Personal wording for explicit comment actions. Each template contains exactly one comment token.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentPromptTemplates {
     pub ask: String,
     pub request_edit: String,
@@ -34,6 +35,7 @@ impl Default for AgentPromptTemplates {
 
 /// Current templates, reset values and their authoritative configuration location for settings UI.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentPromptSettings {
     pub templates: AgentPromptTemplates,
     pub defaults: AgentPromptTemplates,
@@ -71,8 +73,7 @@ impl Workbench {
             templates,
         })?;
         let state = self.writer()?;
-        let directory = &state.store.directory;
-        crate::storage::write_personal_settings(directory, FILE_NAME, &body)
+        state.save_personal_settings(FILE_NAME, &body, SettingsArea::Prompts)
     }
 
     /// Validates and previews with example paths `/example/project` and
@@ -92,11 +93,11 @@ impl Workbench {
 }
 
 pub(super) fn load(directory: &Path) -> Result<AgentPromptTemplates, WorkbenchError> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(directory.join(FILE_NAME))
-    {
+    let file = match platform::open_guarded(
+        OpenOptions::new().read(true),
+        &directory.join(FILE_NAME),
+        OpenGuard::NoFollowNonBlocking,
+    ) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(AgentPromptTemplates::default());
@@ -241,7 +242,7 @@ fn render_template(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::fixtures;
 
     #[test]
     fn templates_persist_across_restart_and_are_isolated() {
@@ -268,12 +269,8 @@ mod tests {
             AgentPromptTemplates::default()
         );
         assert_eq!(
-            std::fs::metadata(first.join(FILE_NAME))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
+            fixtures::access_mode(&first.join(FILE_NAME)),
+            crate::platform::AccessMode::OWNER_READ_WRITE
         );
         let before = std::fs::read(first.join(FILE_NAME)).unwrap();
         assert!(

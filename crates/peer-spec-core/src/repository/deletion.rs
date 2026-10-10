@@ -14,7 +14,13 @@ impl Workbench {
         let source = self
             .repository_snapshot(project_id, cancellation)?
             .ok_or_else(non_git)?;
-        removable_worktree(&source, path, self.core.directory(), cancellation)
+        removable_worktree(
+            &self.git()?,
+            &source,
+            path,
+            self.core.directory(),
+            cancellation,
+        )
     }
 
     /// Removes only a clean, unlocked linked worktree after confirmation. Never forces removal or
@@ -33,8 +39,10 @@ impl Workbench {
         let row = project(&self.core.catalog(), project_id)?;
         let identity = storage::project_identity(&*self.core.reads()?, project_id)?;
         files::open_root(Path::new(&row.path), Some(&identity))?;
-        let source = require_snapshot(Path::new(&row.path), expected_revision, cancellation)?;
-        let target = removable_worktree(&source, path, self.core.directory(), cancellation)?;
+        let git = self.git()?;
+        let source = require_snapshot(&git, Path::new(&row.path), expected_revision, cancellation)?;
+        let target = removable_worktree(&git, &source, path, self.core.directory(), cancellation)?;
+        let location = worktree_location(path)?;
         if target.revision != expected_worktree_revision {
             return Err(WorkbenchError::Conflict(
                 "The worktree changed after confirmation. Refresh and review it again.".into(),
@@ -47,12 +55,12 @@ impl Workbench {
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             projects::require_generation(&state.store, project_id, expected_generation)?;
-            state.checkouts.require_unreserved(Path::new(path))?;
+            state.checkouts.require_unreserved(&location)?;
             let retained = state.store.retained_catalog()?;
             let affected = retained
                 .projects
                 .iter()
-                .filter(|p| Path::new(&p.path).starts_with(path))
+                .filter(|p| Path::new(&p.path).starts_with(&location))
                 .map(|p| (p.id.clone(), p.catalog_generation))
                 .collect::<Vec<_>>();
             let specifications = retained
@@ -60,7 +68,7 @@ impl Workbench {
                 .iter()
                 .flat_map(|p| &p.specifications)
                 .chain(&retained.standalone_specs)
-                .filter(|s| Path::new(&s.path).starts_with(path))
+                .filter(|s| Path::new(&s.path).starts_with(&location))
                 .map(|s| s.id.clone())
                 .collect::<Vec<_>>();
             self.require_no_agent_for_specifications(&specifications, &state.store)?;
@@ -84,17 +92,28 @@ impl Workbench {
                 .retain(|_, p| !affected.iter().any(|(id, _)| id == &p.project_id));
             state.publish_catalog()?;
             // Still under the same writer section, so the path checked above is free.
-            let reservation = state.reserve_checkout(Path::new(path))?;
+            let reservation = state.reserve_checkout(&location)?;
             (affected, specifications, reservation)
         };
         // Scans under the removed worktree can no longer publish; stop them now.
-        self.core.operations().cancel_scans_under(Path::new(path));
-        let result = process::run(
-            Path::new(&source.root),
-            &["worktree".into(), "remove".into(), "--".into(), path.into()],
-            cancellation,
-            true,
-        );
+        self.core.operations().cancel_scans_under(&location);
+        let result = git
+            .at(
+                Path::new(&source.root),
+                GitAccess::UserCommand(super::UserOperation::WorktreeDeletion),
+                cancellation,
+            )
+            .and_then(|repository| {
+                repository.run(
+                    &[
+                        "worktree".into(),
+                        "remove".into(),
+                        "--".into(),
+                        files::path_string(&location)?,
+                    ],
+                    cancellation,
+                )
+            });
         let mut state = self.writer()?;
         let reconciled = (|| {
             if result.is_ok() {
@@ -131,23 +150,27 @@ impl Workbench {
 }
 
 fn removable_worktree(
+    git: &Git,
     source: &RepositorySnapshot,
     path: &str,
     state_directory: &Path,
     cancellation: &Cancellation,
 ) -> Result<RepositorySnapshot, WorkbenchError> {
-    let tree = source
-        .worktrees
-        .iter()
-        .find(|w| w.path == path)
-        .ok_or_else(|| {
-            WorkbenchError::Conflict(
-                "This worktree is no longer registered. Refresh the repository.".into(),
-            )
-        })?;
-    let refusal = if path == source.root {
+    let tree = registered_worktree(&source.worktrees, path)?.ok_or_else(|| {
+        WorkbenchError::Conflict(
+            "This worktree is no longer registered. Refresh the repository.".into(),
+        )
+    })?;
+    // Git reports worktrees as it recorded them; existing folders compare in canonical spelling.
+    let root = worktree_location(path)?;
+    let refusal = if root == Path::new(&source.root) {
         Some("Open another worktree before deleting the current worktree.")
-    } else if source.worktrees.first().is_some_and(|w| w.path == path) || tree.bare {
+    } else if source
+        .worktrees
+        .first()
+        .is_some_and(|w| std::ptr::eq(w, tree))
+        || tree.bare
+    {
         Some("The main worktree cannot be deleted here.")
     } else if tree.locked {
         Some("This worktree is locked. Unlock it in Git before deleting it.")
@@ -159,28 +182,26 @@ fn removable_worktree(
     if let Some(message) = refusal {
         return Err(WorkbenchError::Conflict(message.into()));
     }
-    let root = Path::new(path);
-    if Path::new(&source.root).starts_with(root)
-        || Path::new(&source.common_directory).starts_with(root)
-        || state_directory.canonicalize()?.starts_with(root)
-        || source
-            .worktrees
-            .iter()
-            .any(|w| w.path != path && Path::new(&w.path).starts_with(root))
-    {
+    let mut contains_other = Path::new(&source.root).starts_with(&root)
+        || Path::new(&source.common_directory).starts_with(&root)
+        || crate::platform::canonicalize(state_directory)?.starts_with(&root);
+    for other in source.worktrees.iter().filter(|w| !std::ptr::eq(*w, tree)) {
+        contains_other |= worktree_location(&other.path)?.starts_with(&root);
+    }
+    if contains_other {
         return Err(WorkbenchError::Conflict(
             "This worktree contains another worktree or Peer Spec's state and cannot be deleted."
                 .into(),
         ));
     }
-    let target = inspect(root, cancellation)?.ok_or_else(non_git)?;
-    if target.root != path || target.common_directory != source.common_directory {
+    let target = inspect(git, &root, cancellation)?.ok_or_else(non_git)?;
+    if Path::new(&target.root) != root || target.common_directory != source.common_directory {
         return Err(WorkbenchError::Conflict(
             "The worktree's repository identity changed. Refresh the repository.".into(),
         ));
     }
-    let status = process::run(
-        root,
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    let status = repository.run(
         &[
             "status".into(),
             "--porcelain=v1".into(),
@@ -189,14 +210,12 @@ fn removable_worktree(
             "--ignored=matching".into(),
         ],
         cancellation,
-        false,
     )?;
     if !status.is_empty() {
         return Err(WorkbenchError::Conflict("This worktree contains local changes, untracked or ignored files. Commit, stash, move or remove them before deleting the worktree.".into()));
     }
     if target.branch.is_none() {
-        let reachable = process::text(
-            root,
+        let reachable = repository.text(
             &[
                 "for-each-ref",
                 "--contains",

@@ -1,0 +1,26 @@
+/*
+ * Per-OS theme layer (D10, D36). The visual design is shared; only conventions differ: the system
+ * font and the focus ring width. `data-platform` is set on the root element by platform.ts.
+ * Without it (tests, first paint) the system-ui stack applies.
+ */
+:root {
+  --font-family-ui: system-ui, "Segoe UI Variable Text", "Segoe UI", Cantarell, "Noto Sans", sans-serif;
+  --font-family-mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  --size-focus-ring: 2px;
+}
+
+:root[data-platform="macos"] {
+  --font-family-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --font-family-mono: "SF Mono", ui-monospace, Menlo, monospace;
+  --size-focus-ring: 3px;
+}
+
+:root[data-platform="windows"] {
+  --font-family-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-family-mono: "Cascadia Mono", Consolas, ui-monospace, monospace;
+}
+
+:root[data-platform="linux"] {
+  --font-family-ui: system-ui, Cantarell, "Noto Sans", Ubuntu, sans-serif;
+  --font-family-mono: ui-monospace, "DejaVu Sans Mono", "Liberation Mono", monospace;
+}

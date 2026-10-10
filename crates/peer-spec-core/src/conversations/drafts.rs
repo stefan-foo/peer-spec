@@ -74,10 +74,11 @@ pub(crate) fn save_transient_draft(
             ));
         }
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5)",
+            "INSERT INTO drafts(id,specification_id,project_id,revision,scope,composer_preferences) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 transient.draft.id,
                 transient.draft.specification_id,
+                transient.draft.project_id,
                 revision,
                 transient.draft.scope.as_str(),
                 serde_json::to_string(&transient.draft.composer_preferences)?
@@ -129,10 +130,11 @@ pub(crate) fn save_transient_draft(
     if durable.is_none() {
         deletion::require_draft_identity(&transaction, &transient.draft.id)?;
         transaction.execute(
-            "INSERT INTO drafts(id,specification_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5)",
+            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5,?6)",
             params![
                 transient.draft.id,
                 transient.draft.specification_id,
+                transient.draft.project_id,
                 transient.draft.conversation_id,
                 revision,
                 transient.draft.scope.as_str()
@@ -151,6 +153,75 @@ pub(crate) fn save_transient_draft(
     transaction.commit()?;
     state.transient_drafts.remove(&transient.draft.id);
     Ok(saved)
+}
+
+/// Adds `text` to a discussion's reply draft inside the caller's open transaction, after the
+/// draft's current text and a blank line (or as its text when it has none), as a new saved
+/// revision. `transient` is the draft's live value, if the writer holds one; it must still
+/// overlay the durable draft. Refuses a draft of another discussion and a revision that is not
+/// the head. The caller commits, then removes the live value (`transient_drafts.remove`).
+pub(crate) fn append_to_reply(
+    transaction: &Connection,
+    transient: Option<&TransientDraft>,
+    draft_id: &str,
+    conversation_id: &str,
+    expected_revision: i64,
+    text: &str,
+) -> Result<Draft, WorkbenchError> {
+    deletion::require_draft_identity(transaction, draft_id)?;
+    let durable = load_draft(transaction, draft_id)?;
+    let current = match transient {
+        Some(transient) => {
+            if durable.as_ref().map(|draft| draft.revision) != transient.durable_revision {
+                return Err(conflict(
+                    "The draft has newer saved input. Reload before saving.",
+                ));
+            }
+            transient.draft.clone()
+        }
+        None => durable
+            .clone()
+            .ok_or_else(|| WorkbenchError::NotFound("The reply draft does not exist.".into()))?,
+    };
+    if current.conversation_id.as_deref() != Some(conversation_id) {
+        return Err(WorkbenchError::InvalidInput(
+            "This draft is not the reply of the follow-up's discussion.".into(),
+        ));
+    }
+    if current.revision != expected_revision {
+        return Err(conflict(
+            "The draft has newer saved input. Reload before saving.",
+        ));
+    }
+    let body = if current.body.trim().is_empty() {
+        text.to_owned()
+    } else {
+        format!("{}\n\n{text}", current.body)
+    };
+    super::valid_text(&current.title, &body, false)?;
+    let revision = super::next_version(expected_revision)?;
+    if durable.is_none() {
+        transaction.execute(
+            "INSERT INTO drafts(id,specification_id,project_id,conversation_id,revision,scope) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![
+                draft_id,
+                current.specification_id,
+                current.project_id,
+                conversation_id,
+                revision,
+                current.scope.as_str()
+            ],
+        )?;
+    }
+    transaction.execute(
+        "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,?4)",
+        params![draft_id, revision, current.title, body],
+    )?;
+    transaction.execute(
+        "UPDATE drafts SET revision=?2 WHERE id=?1",
+        params![draft_id, revision],
+    )?;
+    required_draft(transaction, draft_id)
 }
 
 fn retain_empty_transient(

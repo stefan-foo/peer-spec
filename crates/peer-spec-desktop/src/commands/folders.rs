@@ -1,0 +1,74 @@
+//! Native folder selection for Add project. The host opens the platform's own folder dialog
+//! (`rfd`) instead of the Tauri dialog plugin, which would also bring in the file-system plugin and
+//! its permissions; the interface receives only the chosen path.
+
+use std::path::PathBuf;
+
+use peer_spec_core::{WorkbenchError, WorkbenchFailure};
+use serde::Serialize;
+use tauri::{Runtime, WebviewWindow};
+
+use super::failure;
+
+/// A folder the user chose in the native dialog.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+pub struct ChosenFolder {
+    /// The absolute path, as the dialog returned it.
+    pub path: String,
+    /// The folder's own name, offered as the project name; `None` for a volume root.
+    pub name: Option<String>,
+}
+
+/// Shows the native folder dialog, attached to the calling window, and returns the chosen folder,
+/// or `None` when the user cancelled. `title` names the dialog (default: choosing a project
+/// folder). Reads nothing in the folder.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn choose_project_folder<R: Runtime>(
+    window: WebviewWindow<R>,
+    title: Option<String>,
+) -> Result<Option<ChosenFolder>, WorkbenchFailure> {
+    let chosen = rfd::AsyncFileDialog::new()
+        .set_title(title.as_deref().unwrap_or("Choose a project folder"))
+        .set_parent(&window)
+        .pick_folder()
+        .await;
+    chosen
+        .map(|folder| chosen_folder(folder.path().to_path_buf()))
+        .transpose()
+        .map_err(failure)
+}
+
+fn chosen_folder(path: PathBuf) -> Result<ChosenFolder, WorkbenchError> {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let path = path.into_os_string().into_string().map_err(|_| {
+        WorkbenchError::InvalidInput(
+            "The chosen folder's path is not valid Unicode, so it cannot be added.".into(),
+        )
+    })?;
+    Ok(ChosenFolder { path, name })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_folder_name_is_offered_as_the_project_name() {
+        let base = std::env::temp_dir();
+        let chosen = chosen_folder(base.join("Specs")).expect("a Unicode path is accepted");
+        assert_eq!(chosen.name.as_deref(), Some("Specs"));
+        assert!(chosen.path.ends_with("Specs"));
+    }
+
+    #[test]
+    fn a_volume_root_has_no_name() {
+        let root = std::env::temp_dir()
+            .ancestors()
+            .last()
+            .expect("an absolute path has a root")
+            .to_path_buf();
+        assert_eq!(chosen_folder(root).expect("accepted").name, None);
+    }
+}

@@ -1,0 +1,1017 @@
+/*
+ * The Discussions view (DESIGN.md, improvement 67): over the whole content column, the list of
+ * every discussion of the specification on the left and one thread on the right; one column below
+ * 760 px of content.
+ */
+.discussions-view {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-content);
+}
+
+.discussions-view-list,
+.discussions-view-thread {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.discussions-view-back {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.discussions-view-empty {
+  margin: auto;
+  padding: var(--space-5);
+  text-align: center;
+}
+
+/* The specification-wide start field (SPEC-014 D8): a field-like button that opens a new composer. */
+.discussion-start-field {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--size-control-height);
+  margin: 0;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  text-align: start;
+  cursor: text;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-field);
+}
+
+.discussion-start-field:hover:not(:disabled) {
+  color: var(--color-text);
+}
+
+.discussion-start-field:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.discussion-start-field > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The list column (conversations-review.md section 2: padding 12 left, 10 between rows of controls). */
+.discussion-list {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  min-width: 0;
+  min-height: 0;
+  padding-top: var(--space-3-5);
+  background: var(--color-list);
+}
+
+.discussion-list-header {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3-5);
+  align-items: stretch;
+  padding: 0 var(--space-3-5) 0 var(--space-4);
+}
+
+.discussion-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.discussion-filter {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.discussion-list-notice {
+  padding: 0 var(--space-3-5) 0 var(--space-4);
+}
+
+.discussion-list > .ps-list {
+  flex: 1 1 auto;
+  padding-top: 0;
+}
+
+.discussion-list-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-callout);
+}
+
+.discussion-list-footer {
+  display: flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.discussion-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.discussion-row-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-accent);
+}
+
+.discussion-row-icon[data-tone="resolved"] {
+  color: var(--color-text-secondary);
+}
+
+.discussion-row-icon[data-tone="problem"] {
+  color: var(--color-warning);
+}
+
+.discussion-row-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.discussion-row-title {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-row-status {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * A posted row's two lines: the title with the last activity time trailing, then the status and
+ * preview with the attention badge trailing. Only the title and the preview shrink and truncate;
+ * the time and badge keep their width. Both lines use the caption or body line height and the
+ * badge's 12px icon fits inside the caption line, so a badge never changes the row's height.
+ */
+.discussion-row-heading,
+.discussion-row-detail {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.discussion-row-heading .discussion-row-title,
+.discussion-row-detail .discussion-row-status {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.discussion-row-time {
+  flex: 0 0 auto;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.discussion-attention {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  align-self: center;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-body);
+  color: var(--color-accent);
+  white-space: nowrap;
+}
+
+.discussion-attention[data-tone="warning"] {
+  color: var(--color-warning);
+}
+
+.discussion-attention[data-tone="error"] {
+  color: var(--color-error);
+}
+
+.discussion-unread-dot {
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
+/*
+ * The detached discussion window: the thread over the whole window, under the system title bar.
+ * The window never scrolls; the transcript's content frame does.
+ */
+.discussion-window,
+.discussion-window-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--color-content);
+}
+
+.discussion-window-page {
+  height: auto;
+}
+
+.discussion-window-notices {
+  flex: 0 0 auto;
+  padding: var(--space-3) var(--space-5) 0;
+}
+
+/* The thread column. */
+.discussion-thread {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-content);
+}
+
+.discussion-thread-empty {
+  align-items: center;
+  justify-content: center;
+}
+
+/*
+ * The thread's text is at most 720 px wide (discussions-layout-2026-10-08.md), centred in its
+ * column. Every part of the thread takes the same side gutter, so the header, passage, transcript
+ * (capped in the renderer frame, hosts/tauri.html) and composer share one edge while their
+ * separators still run the column's full width. The percentage resolves against the thread column.
+ * The card is already narrower than that.
+ */
+.discussion-thread:not([data-presentation="inline"]) {
+  --thread-gutter: max(var(--space-5), calc((100% - 720px) / 2));
+}
+
+.discussion-thread:not([data-presentation="inline"]) .discussion-thread-header,
+.discussion-thread:not([data-presentation="inline"]) .discussion-thread-notices,
+.discussion-thread:not([data-presentation="inline"]) .discussion-passage,
+.discussion-thread:not([data-presentation="inline"]) .discussion-source,
+.discussion-thread:not([data-presentation="inline"]) .proposal-suggestions,
+.discussion-thread:not([data-presentation="inline"]) .composer {
+  padding-inline: var(--thread-gutter);
+}
+
+.discussion-thread-header {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3-5) var(--space-5) var(--space-3);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.discussion-title-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.discussion-title {
+  padding-block: var(--clip-bleed);
+  margin: calc(-1 * var(--clip-bleed)) 0;
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.discussion-rename {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.discussion-rename input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.discussion-rename input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.discussion-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.discussion-actions-spacer {
+  flex: 1 1 0;
+}
+
+/* The transient "Copied" beside the copy button; empty, it takes no room. */
+.discussion-copy-status {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.discussion-copy-status:empty {
+  position: absolute;
+}
+
+.discussion-thread-notices {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+}
+
+.discussion-empty {
+  padding: var(--space-5);
+  text-align: center;
+}
+
+/* An unposted discussion has no transcript: the empty note takes the room above its composer. */
+.discussion-unposted-empty {
+  flex: 1 1 auto;
+  margin: 0;
+}
+
+.discussion-transcript-area {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* No messages: the (hidden) frame stays loaded without taking space. */
+.discussion-transcript-area[data-empty] {
+  flex: 0 0 0;
+  overflow: hidden;
+}
+
+/* An inline discussion's source: a warning when it is not attached, and the evidence. */
+.discussion-source {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) 0;
+}
+
+.discussion-source-action {
+  margin-top: var(--space-2);
+}
+
+.discussion-source-details > summary {
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  cursor: default;
+}
+
+.discussion-source-text {
+  max-height: 140px;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  overflow: auto;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.discussion-source-caption {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.discussion-source-status {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-callout);
+}
+
+.discussion-source-status > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  flex: 1 1 auto;
+}
+
+/*
+ * The inline card (T3.2, conversations-review.md section 4): window background, radius 12, a
+ * separator border and a soft shadow. The element is placed by transform from the renderer's block
+ * reports, and stays hidden until the first one arrives and while none of it is in the frame.
+ */
+.inline-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  min-width: 0;
+  pointer-events: auto;
+  visibility: hidden;
+  outline: none;
+  will-change: transform;
+}
+
+/* The card takes focus when it opens; from the keyboard, the ring shows where it went. */
+.inline-card:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-sheet);
+}
+
+.inline-card-surface {
+  display: flex;
+  flex-direction: column;
+  overflow: clip;
+  background: var(--color-window);
+  border: 1px solid color-mix(in srgb, var(--color-separator) 70%, transparent);
+  border-radius: var(--radius-sheet);
+  box-shadow: 0 2px 9px rgba(0, 0, 0, 0.14);
+  animation: inline-card-open 120ms ease-out;
+}
+
+@keyframes inline-card-open {
+  from {
+    opacity: 0;
+    translate: 0 -8px;
+  }
+
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .inline-card-surface {
+    animation: none;
+  }
+}
+
+/* A 12 px invisible grip on the right edge; the cursor and the focus ring show it. */
+.inline-card-resize {
+  position: absolute;
+  top: var(--space-4);
+  right: -4px;
+  bottom: var(--space-4);
+  width: 12px;
+  cursor: ew-resize;
+  touch-action: none;
+}
+
+/* A 24 px hit area around the grip, without changing what is drawn. */
+.inline-card-resize::before {
+  position: absolute;
+  inset: 0 -6px;
+  content: "";
+}
+
+.inline-card-resize:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -4px;
+  border-radius: var(--radius-small);
+}
+
+/* The card's thread: the header, the block's tabs, then the compact transcript. */
+.discussion-thread[data-presentation="inline"] {
+  background: transparent;
+}
+
+.discussion-card-header {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  padding: 7px var(--space-3-5);
+  background: color-mix(in srgb, var(--color-text) 2.5%, transparent);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.discussion-card-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: calc(1px + var(--clip-bleed)) var(--space-2);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-body);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-thread[data-presentation="inline"] .discussion-thread-notices {
+  padding: var(--space-3-5) var(--space-3-5) 0;
+}
+
+/* The card's messages sit in a rounded inset, like the composer's field below them. */
+.discussion-thread[data-presentation="inline"] .discussion-transcript-area {
+  flex: 0 0 auto;
+  margin: var(--space-3-5);
+  overflow: clip;
+  border-radius: var(--radius-field);
+}
+
+.discussion-thread[data-presentation="inline"] .discussion-transcript-area[data-empty] {
+  margin: 0;
+}
+
+/* The tabs of the discussions on one block. */
+.block-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-2) var(--space-3-5) var(--space-2) var(--space-3-5);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.block-tabs-strip {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-2-5);
+  min-width: 0;
+  padding: var(--space-1) 0;
+  overflow-x: auto;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+}
+
+.block-tabs [data-direction="before"] svg {
+  transform: scaleX(-1);
+}
+
+.block-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-2-5);
+  align-items: center;
+  max-width: 150px;
+  padding: 5px 9px;
+  font: inherit;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  cursor: default;
+  background: color-mix(in srgb, var(--color-text) 5.5%, transparent);
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+
+.block-tab:hover {
+  background: color-mix(in srgb, var(--color-text) 9%, transparent);
+}
+
+.block-tab:active {
+  background: color-mix(in srgb, var(--color-text) 13%, transparent);
+}
+
+.block-tab[aria-current="true"] {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--color-accent) 70%, transparent);
+}
+
+.block-tab[aria-current="true"]:hover {
+  background: color-mix(in srgb, var(--color-accent) 24%, transparent);
+}
+
+.block-tab[aria-current="true"]:active {
+  background: color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+.block-tab:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.block-tab-title {
+  min-width: 0;
+  padding: calc(1px + var(--clip-bleed)) 0;
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.block-tab-unread {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .block-tabs-strip {
+    scroll-behavior: auto;
+  }
+}
+
+/* Dialogs (the sheet itself is components/ModalDialog). */
+.edit-message-dialog {
+  --modal-width: 440px;
+}
+
+.edit-message-text {
+  box-sizing: border-box;
+  width: 100%;
+  height: 110px;
+  padding: var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: inherit;
+  resize: vertical;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-field);
+}
+
+.edit-message-text:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.delete-discussion-dialog {
+  --modal-width: 420px;
+}
+
+/*
+ * The passage a block discussion is about, at the top of its thread in the Discussions view: three
+ * lines of the quoted source, then a fade, its location and Show in document.
+ */
+.discussion-passage {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) 0;
+}
+
+.discussion-passage-quote {
+  --passage-lines: 3;
+
+  max-height: calc(var(--passage-lines) * 1.45em);
+  margin: 0;
+  padding: 0 0 0 var(--space-3);
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  line-height: 1.45;
+  color: var(--color-text-secondary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-left: 2px solid var(--color-accent);
+  mask-image: linear-gradient(to bottom, black calc(100% - 1.45em), transparent);
+}
+
+.discussion-passage-footer {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+}
+
+.discussion-passage-location {
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * The discussion rail (desktop/DESIGN.md improvement 71): the shown document's block discussions in
+ * the margin beside the text, in the scroll content like the inline card, so they scroll with their
+ * blocks. Only the header and the entries take pointer input; the margin around them stays the
+ * document's. The card's layer comes after the rail and covers it.
+ */
+.discussion-rail {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.discussion-rail-column {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+/* The toggle stays at the top of the view; entries scrolling past go under it. */
+.discussion-rail-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  padding-top: var(--space-1);
+  pointer-events: none;
+  background: var(--color-content);
+}
+
+.discussion-rail-header > * {
+  pointer-events: auto;
+}
+
+.discussion-rail-count {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-inline-start: 8px;
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-rail-entries {
+  animation: discussion-rail-in 0.18s ease-in-out;
+}
+
+@keyframes discussion-rail-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
+ * An entry is a two-line card (Swift's rail row: radius 7, selected accent 14 %, a 6 px accent dot):
+ * the state glyph and the title, then where the passage is and its state. It rests on the list
+ * color with a hairline, so it reads as a card against the page; hovering lifts it, an open card's
+ * entry takes the accent.
+ */
+.discussion-rail-entry {
+  position: absolute;
+  left: 0;
+  right: 0;
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: 6px 10px 0 8px;
+  font: inherit;
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  text-align: start;
+  cursor: default;
+  pointer-events: auto;
+  background: var(--color-list);
+  border: 0.5px solid var(--color-separator);
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-control);
+  transition:
+    background-color var(--motion-duration-short) var(--motion-easing-standard),
+    border-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+/* Markers only: a square chip with the glyph centred and the unread dot at its corner. */
+.discussion-rail[data-mode="markers"] .discussion-rail-entry {
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+
+.discussion-rail-entry:hover {
+  background: color-mix(in srgb, var(--color-text) 6%, var(--color-list));
+}
+
+.discussion-rail-entry:active {
+  background: color-mix(in srgb, var(--color-text) 10%, var(--color-list));
+}
+
+.discussion-rail-entry[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--color-accent) 14%, var(--color-list));
+  border-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.discussion-rail-entry[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--color-accent) 20%, var(--color-list));
+}
+
+.discussion-rail-entry:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.discussion-rail-glyph {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  /* On the title's line, so the glyph sits with the first line of text. */
+  height: calc(var(--font-size-callout) * var(--line-height-body));
+  color: var(--color-text-secondary);
+}
+
+.discussion-rail[data-mode="markers"] .discussion-rail-glyph {
+  height: auto;
+}
+
+.discussion-rail-entry[data-tone="accent"] .discussion-rail-glyph {
+  color: var(--color-accent);
+}
+
+.discussion-rail-entry[data-tone="warning"] .discussion-rail-glyph {
+  color: var(--color-warning);
+}
+
+.discussion-rail-entry[data-tone="error"] .discussion-rail-glyph {
+  color: var(--color-error);
+}
+
+.discussion-rail-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.discussion-rail-title {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-rail-entry[data-resolved] .discussion-rail-title {
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-secondary);
+}
+
+.discussion-rail-caption {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.discussion-rail-unread {
+  flex: 0 0 auto;
+  align-self: center;
+  width: 6px;
+  height: 6px;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
+.discussion-rail[data-mode="markers"] .discussion-rail-unread {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  box-shadow: 0 0 0 1px var(--color-list);
+}
+
+/*
+ * The bar beside the text that spans a discussion's passage, drawn where the document's own
+ * discussion marker is not (it is at the text's left). It is quiet until its discussion needs the
+ * person or its card is open.
+ */
+.discussion-rail-extent {
+  position: absolute;
+  left: -6px;
+  width: 2px;
+  pointer-events: none;
+  background: var(--color-text-tertiary);
+  border-radius: 1px;
+}
+
+.discussion-rail-extent[data-needs-you] {
+  background: color-mix(in srgb, var(--color-accent) 55%, transparent);
+}
+
+.discussion-rail-extent[data-open] {
+  background: var(--color-accent);
+}
+
+/* In markers mode, the whole title and where it is, beside the marker while it is hovered or focused. */
+.discussion-rail-detail {
+  position: absolute;
+  top: 0;
+  right: calc(100% + 6px);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: 280px;
+  padding: 5px 9px;
+  font-size: var(--font-size-caption);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  white-space: normal;
+  pointer-events: none;
+  visibility: hidden;
+  background: var(--color-popover);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-menu);
+  opacity: 0;
+  transition:
+    opacity 0.12s ease-out,
+    visibility 0s linear 0.12s;
+}
+
+.discussion-rail-detail-line {
+  font-size: var(--font-size-mini);
+  color: var(--color-text-secondary);
+}
+
+.discussion-rail-entry:hover .discussion-rail-detail,
+.discussion-rail-entry:focus-visible .discussion-rail-detail {
+  visibility: visible;
+  opacity: 1;
+  transition:
+    opacity 0.12s ease-out 0.35s,
+    visibility 0s linear 0.35s;
+}
+
+.discussion-rail-entry:focus-visible .discussion-rail-detail {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .discussion-rail-entries {
+    animation: none;
+  }
+
+  .discussion-rail-detail,
+  .discussion-rail-entry:hover .discussion-rail-detail {
+    transition: visibility 0s linear 0.35s;
+  }
+}
+
+@media (forced-colors: active) {
+  .discussion-rail-entry {
+    border: 1px solid ButtonText;
+  }
+
+  .discussion-rail-unread {
+    background: CanvasText;
+  }
+
+  .discussion-rail-extent {
+    background: CanvasText;
+  }
+}

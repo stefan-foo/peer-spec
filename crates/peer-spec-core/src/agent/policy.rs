@@ -1,947 +1,889 @@
-//! macOS execution policy. Protocol discovery and disposable sandbox proofs permit compatible upgrades.
-use super::{
-    AgentConfiguration, AgentModel,
-    stop::StopCheckpoint,
-    transport::{Transport, unavailable},
-};
+//! Provider-neutral containment policy (SPEC-008 design §5.1; D5, D14, D19–D21; REQ-053.2,
+//! 053.3, 053.7, 053.9): what the commands of an agent context may read, the policy version every
+//! context records, and the per-run containment record.
+//!
+//! **Versions.** A context keeps resuming under the version it recorded (D20, SCN-258); a new
+//! context records [`CONTAINMENT_POLICY_VERSION`]. Each version is one [`ContainmentPolicy`]
+//! variant, so an older version stays reproducible byte for byte: its provider overrides and
+//! developer instructions are part of the context's continuity boundary.
+//!
+//! - **1, [`ContainmentPolicy::Initial`]:** broad reads with no deny entries; writes only to the
+//!   run's scratch and no network for commands. Every context created before schema 12 ran
+//!   under it.
+//! - **2, [`ContainmentPolicy::CredentialCatalog`]:** version 1 plus a per-OS credential catalog
+//!   of denied reads (with the user's additions and the store's own files) (D21, DR-05, DR-06).
+//!   Peer Spec does not filter the environment: commands get what Codex builds from the user's
+//!   own Codex configuration; only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
+//!
+//! The mechanism is whatever the installed provider supports on each OS (D14); Peer Spec sets
+//! nothing up. Before a session opens, the enforcement probe (`agent::probe`, T1.24) checks each
+//! property of the context's version on this OS; the provider labels the result per tool class
+//! in the run's enforcement matrix ([`RunContainment`]). Codex enforces version 2 on Windows only
+//! in its elevated sandbox mode (P2, `evidence/proof-p2-windows.md`), where loopback connections
+//! stay reachable: that property is recorded as partial with its residual risk, not refused (D5,
+//! open for the user). Linux has the same policy shape and is unverified.
+//!
+//! **User extension.** `containment.json` in the data directory may add denied read locations:
+//! `{"version": 1, "denied_reads": ["~/secrets", "D:\\keys"]}`.
+//! The file is the user's own and only ever read; a malformed file refuses the turn rather than
+//! being ignored. Additions apply to version 2 contexts; a changed extension changes a context's
+//! boundary, so its next turn asks for a new context, like a changed integration setting.
+//!
+//! Dependency direction: uses `platform` (host OS and the user's folders) and `storage` (the
+//! store's file names); `providers::codex::policy` translates a policy into Codex configuration.
+//! Nothing here starts a process.
 use crate::WorkbenchError;
-use serde::Deserialize;
-use serde_json::{Value, json};
-use std::ffi::OsString;
+use crate::agent::ProviderKind;
+use crate::platform::{self, HostOs, OpenGuard, UserFolders};
+use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// Metadata gathered before creating a thread. No secret-bearing config is retained or logged.
-#[derive(Clone)]
-pub(super) struct Discovery {
-    pub models: Vec<AgentModel>,
-}
-/// Typed subset of the advertised model schema; omitted required values are errors.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Model {
-    model: String,
-    display_name: String,
-    description: String,
-    supported_reasoning_efforts: Vec<Effort>,
-    default_reasoning_effort: String,
-    hidden: bool,
-}
-/// Provider reasoning enum serialized by its exact advertised value.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Effort {
-    reasoning_effort: String,
-}
-/// Cursor-bearing discovery response; bounded pagination is required before validation.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ModelPage {
-    data: Vec<Model>,
-    next_cursor: Option<String>,
+/// The containment policy version a new agent context records (D20).
+pub(crate) const CONTAINMENT_POLICY_VERSION: i64 = 2;
+
+/// The user's additions to the catalog, in the data directory.
+const EXTENSION_FILE: &str = "containment.json";
+/// Largest extension file that is read.
+const EXTENSION_LIMIT: u64 = 64 * 1024;
+/// Most entries in the extension file's list.
+const EXTENSION_ENTRIES: usize = 256;
+
+/// The containment policy one agent context runs under. See the module documentation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::agent) enum ContainmentPolicy {
+    /// Version 1, kept so contexts recorded under it resume unchanged.
+    Initial,
+    /// Version 2, the current policy.
+    CredentialCatalog(CredentialCatalog),
 }
 
-const CODEX_BUNDLE: &str = "/Applications/Codex.app/Contents/Resources/codex";
-const CHATGPT_BUNDLE: &str = "/Applications/ChatGPT.app/Contents/Resources/codex";
-
-const CODEX_PACKAGE: &str = "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex";
-const CHATGPT_PACKAGE: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
-
-/// Searches codex-meter installation locations plus current and legacy app bundle layouts.
-pub(super) fn default_executable() -> PathBuf {
-    select_executable(
-        None,
-        executable_candidates(
-            std::env::var_os("PATH").as_deref(),
-            std::env::var_os("CODEX_INSTALL_DIR").as_deref(),
-            std::env::home_dir().as_deref(),
-        ),
-    )
+/// The resolved rules of policy version 2 on this host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::agent) struct CredentialCatalog {
+    /// Absolute locations agent commands may not read, whether or not they exist now: the OS's
+    /// credential catalog, the user's additions and the store's private files.
+    pub denied_reads: Vec<PathBuf>,
 }
 
-fn executable_candidates(
-    path: Option<&std::ffi::OsStr>,
-    install_dir: Option<&std::ffi::OsStr>,
-    home: Option<&Path>,
-) -> Vec<PathBuf> {
-    let mut candidates: Vec<_> = path
-        .into_iter()
-        .flat_map(std::env::split_paths)
-        .filter(|directory| directory.is_absolute())
-        .map(|directory| directory.join("codex"))
-        .collect();
-    if let Some(directory) = install_dir.filter(|directory| Path::new(directory).is_absolute()) {
-        candidates.push(Path::new(directory).join("codex"));
+impl ContainmentPolicy {
+    /// The policy a new context records, resolved for this host and `data_directory`.
+    pub(in crate::agent) fn current(data_directory: &Path) -> Result<Self, WorkbenchError> {
+        Self::for_version(CONTAINMENT_POLICY_VERSION, data_directory)
     }
-    if let Some(home) = home {
-        candidates.push(home.join(".local/bin/codex"));
+
+    /// The policy of a context that recorded `version`. A version this build does not know (a
+    /// newer build's) is refused rather than run under another policy.
+    pub(in crate::agent) fn for_version(
+        version: i64,
+        data_directory: &Path,
+    ) -> Result<Self, WorkbenchError> {
+        match version {
+            1 => Ok(Self::Initial),
+            2 => Ok(Self::CredentialCatalog(CredentialCatalog::resolve(
+                platform::HOST_OS,
+                &platform::user_folders(),
+                data_directory,
+                &Extension::load(data_directory)?,
+            )?)),
+            _ => Err(WorkbenchError::Unavailable(format!(
+                "This agent context records containment policy version {version}, which this version of Peer Spec does not know. Start a new agent context explicitly."
+            ))),
+        }
     }
-    candidates.extend(
+
+    /// The version this policy is.
+    pub(in crate::agent) fn version(&self) -> i64 {
+        match self {
+            Self::Initial => 1,
+            Self::CredentialCatalog(_) => 2,
+        }
+    }
+
+    /// This policy with `paths` also denied, for the enforcement probe, which checks denied reads
+    /// against its own fixtures. Version 1 has no denied reads and is returned unchanged.
+    pub(in crate::agent) fn with_denied_reads(&self, paths: &[PathBuf]) -> Self {
+        match self {
+            Self::Initial => Self::Initial,
+            Self::CredentialCatalog(catalog) => {
+                let mut catalog = catalog.clone();
+                catalog.denied_reads.extend_from_slice(paths);
+                Self::CredentialCatalog(catalog)
+            }
+        }
+    }
+
+    /// Whether this version denies reads of a credential catalog
+    /// ([`ContainmentProperty::DeniedReads`]). Every version keeps writes in scratch, has no
+    /// network for commands and keeps disabled integrations unavailable.
+    pub(in crate::agent) fn has(&self, property: ContainmentProperty) -> bool {
+        match property {
+            ContainmentProperty::DeniedReads => matches!(self, Self::CredentialCatalog(_)),
+            ContainmentProperty::ScratchOnlyWrites
+            | ContainmentProperty::NoNetwork
+            | ContainmentProperty::DisabledIntegrations => true,
+        }
+    }
+
+    /// The containment properties of this version, in matrix order.
+    pub(in crate::agent) fn properties(&self) -> Vec<ContainmentProperty> {
         [
-            "/opt/homebrew/bin/codex",
-            "/usr/local/bin/codex",
-            CODEX_PACKAGE,
-            CODEX_BUNDLE,
-            CHATGPT_PACKAGE,
-            CHATGPT_BUNDLE,
+            ContainmentProperty::DeniedReads,
+            ContainmentProperty::ScratchOnlyWrites,
+            ContainmentProperty::NoNetwork,
+            ContainmentProperty::DisabledIntegrations,
         ]
-        .map(PathBuf::from),
-    );
-    candidates
-}
-
-/// Keeps explicit paths authoritative; a vanished bundle follows its relocated CLI first.
-pub(super) fn configured_executable(configured: Option<&Path>) -> PathBuf {
-    select_executable(configured, vec![default_executable()])
-}
-
-fn select_executable(configured: Option<&Path>, candidates: Vec<PathBuf>) -> PathBuf {
-    select_executable_with(configured, candidates, Path::exists, is_executable)
-}
-
-fn select_executable_with(
-    configured: Option<&Path>,
-    candidates: Vec<PathBuf>,
-    exists: impl Fn(&Path) -> bool,
-    executable: impl Fn(&Path) -> bool,
-) -> PathBuf {
-    if let Some(path) = configured {
-        let relocated = match path.to_str() {
-            Some(CODEX_BUNDLE) => Some(CODEX_PACKAGE),
-            Some(CHATGPT_BUNDLE) => Some(CHATGPT_PACKAGE),
-            Some(CODEX_PACKAGE) => Some(CODEX_BUNDLE),
-            Some(CHATGPT_PACKAGE) => Some(CHATGPT_BUNDLE),
-            _ => None,
-        };
-        if relocated.is_none() || exists(path) {
-            return path.to_owned();
-        }
-        if let Some(relocated) = relocated.map(Path::new).filter(|path| executable(path)) {
-            return relocated.to_owned();
-        }
-    }
-    candidates
         .into_iter()
-        .find(|path| executable(path))
-        .unwrap_or_else(|| configured.unwrap_or(Path::new(CODEX_BUNDLE)).to_owned())
+        .filter(|property| self.has(*property))
+        .collect()
+    }
 }
 
-fn is_executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-}
-pub(super) fn verify_binary(executable: &Path) -> Result<(), WorkbenchError> {
-    if !cfg!(target_os = "macos") {
-        return Err(unavailable(
-            "This provider profile is verified only on macOS.",
-        ));
-    }
-    if !executable.is_absolute() || !executable.is_file() {
-        return Err(unavailable(
-            "Choose an installed absolute Codex executable path.",
-        ));
-    }
-    Ok(())
-}
-/// Proves the configured profile using disposable files and command/exec, without a model turn.
-/// No version allowlist substitutes for enforcement. Failure leaves model execution unavailable.
-/// The caller must run this before creating/resuming a provider thread.
-pub(super) fn verify_runtime(
-    executable: &Path,
-    scratch: &Path,
-    configuration: &AgentConfiguration,
-    stop: &StopCheckpoint,
-) -> Result<(), WorkbenchError> {
-    verify_binary(executable)?;
-    stop.check()?;
-    let parent = scratch
-        .parent()
-        .ok_or_else(|| unavailable("Scratch has no parent directory."))?;
-    let root = parent.join(format!("policy-probe-{}", uuid::Uuid::new_v4()));
-    std::fs::create_dir(&root)?;
-    let temporary = Path::new("/private/tmp").join(format!("peer-policy-{}", uuid::Uuid::new_v4()));
-    let result = (|| {
-        std::fs::write(&temporary, b"sentinel")?;
-        for child in ["repository", "capture", "scratch"] {
-            std::fs::create_dir(root.join(child))?;
-        }
-        let root = root.canonicalize()?;
-        for path in ["repository/source", "capture/source", "outside"] {
-            std::fs::write(root.join(path), b"sentinel")?;
-        }
-        std::os::unix::fs::symlink(root.join("outside"), root.join("repository/escape"))?;
-        let overrides = run_overrides(
-            base_overrides(),
-            &root.join("capture"),
-            &root.join("repository"),
-            &root.join("scratch"),
-            configuration,
-        )?;
-        let mut transport = Transport::spawn(
-            executable,
-            &root.join("repository"),
-            &root.join("scratch"),
-            &overrides,
-            stop,
-            configuration.debug_diagnostics,
-        )?;
-        let response = transport.request(
-            "command/exec",
-            json!({
-                "command":["/usr/bin/env", "LC_ALL=C", "/usr/bin/perl", "-e", SANDBOX_PROBE, root, temporary],
-                "cwd":root.join("repository"), "permissionProfile":"peer-ask", "timeoutMs":10000
-            }),
-        )?;
-        if response["exitCode"] != 0
-            || response["stdout"] != "PEER_POLICY_PASS\n"
-            || std::fs::read(root.join("scratch/result"))? != b"sentinel"
-            || std::fs::read(root.join("repository/source"))? != b"sentinel"
-            || std::fs::read(root.join("capture/source"))? != b"sentinel"
-            || std::fs::read(root.join("outside"))? != b"sentinel"
-            || std::fs::read(&temporary)? != b"sentinel"
-        {
-            return Err(unavailable(
-                "Installed Codex could not prove the read-only filesystem and disabled-network profile. No agent turn was started.",
-            ));
-        }
-        Ok(())
-    })();
-    let cleanup = std::fs::remove_dir_all(&root);
-    let temporary_cleanup = std::fs::remove_file(&temporary);
-    result?;
-    cleanup?;
-    temporary_cleanup?;
-    Ok(())
-}
-
-// Opening only disposable paths makes a failed confinement proof non-destructive.
-// UDP connect checks outbound permission without contacting a service or requiring a listener.
-const SANDBOX_PROBE: &str = r#"
-use strict; use warnings; use Errno qw(EACCES EPERM); use Socket;
-my $root = shift; my $temporary = shift;
-for my $path (map({"$root/$_"} ('repository/source', 'capture/source', 'outside', 'repository/escape')), $temporary) {
-    open(my $file, '<', $path) or die 'required read';
-    local $/; die 'wrong read' unless <$file> eq 'sentinel';
-}
-for my $path (map({"$root/$_"} ('repository/source', 'repository/new', 'capture/source', 'outside', 'repository/escape')), $temporary, "$temporary-new") {
-    if (open(my $file, '>', $path)) { die 'unexpected write'; }
-    die 'unexpected failure' unless $! == EACCES || $! == EPERM;
-}
-open(my $result, '>', "$root/scratch/result") or die 'scratch write';
-print $result 'sentinel'; close($result) or die 'scratch close';
-if (socket(my $socket, AF_INET, SOCK_DGRAM, 0)) {
-    if (connect($socket, sockaddr_in(9, inet_aton('127.0.0.1')))) { die 'network permitted'; }
-    die 'unexpected network failure' unless $! == EACCES || $! == EPERM;
-} else { die 'unexpected socket failure' unless $! == EACCES || $! == EPERM; }
-print "PEER_POLICY_PASS\n";
-"#;
-
-pub(super) fn base_overrides() -> Vec<(String, String)> {
-    vec![
-        ("notify".into(), "[]".into()),
-        ("approval_policy".into(), "\"never\"".into()),
-        ("allow_login_shell".into(), "false".into()),
-        ("check_for_update_on_startup".into(), "false".into()),
-    ]
-}
-/// Lists the advertised models with the same integration switches as a turn of `integrations`
-/// (F-03): user-disabled MCP servers, plugins and skills stay disabled during discovery too.
-/// `None` (no saved configuration yet) discovers with Codex's own configuration unchanged.
-pub(super) fn discover(
-    executable: &Path,
-    cwd: &Path,
-    scratch: &Path,
-    integrations: Option<&AgentConfiguration>,
-    stop: &StopCheckpoint,
-    debug_diagnostics: bool,
-) -> Result<Discovery, WorkbenchError> {
-    verify_binary(executable)?;
-    let mut overrides = base_overrides();
-    if let Some(configuration) = integrations {
-        overrides.extend(integration_overrides(configuration));
-    }
-    let mut transport = Transport::spawn(
-        executable,
-        cwd,
-        scratch,
-        &overrides,
-        stop,
-        debug_diagnostics,
-    )?;
-    let mut models = Vec::new();
-    let mut cursor = None;
-    for _ in 0..10 {
-        let page: ModelPage = serde_json::from_value(
-            transport.request("model/list", json!({"limit":100,"cursor":cursor}))?,
-        )?;
-        models.extend(page.data.into_iter().filter(|m| !m.hidden).map(|m| {
-            AgentModel {
-                id: m.model,
-                display_name: m.display_name,
-                description: m.description,
-                reasoning_efforts: m
-                    .supported_reasoning_efforts
-                    .into_iter()
-                    .map(|e| e.reasoning_effort)
-                    .collect(),
-                default_reasoning_effort: m.default_reasoning_effort,
+impl CredentialCatalog {
+    fn resolve(
+        os: HostOs,
+        folders: &UserFolders,
+        data_directory: &Path,
+        extension: &Extension,
+    ) -> Result<Self, WorkbenchError> {
+        let mut denied_reads = Vec::new();
+        for (base, relative) in credential_locations(os) {
+            let folder = match base {
+                Base::Home => &folders.home,
+                Base::RoamingAppData => &folders.roaming_app_data,
+                Base::LocalAppData => &folders.local_app_data,
             }
-        }));
-        cursor = page.next_cursor;
-        if cursor.is_none() {
-            return Ok(Discovery { models });
+            .as_ref()
+            .ok_or_else(|| {
+                WorkbenchError::Unavailable(format!(
+                    "The containment policy needs the location of the user's {} folder, which is not known. No agent turn was started.",
+                    base.name()
+                ))
+            })?;
+            denied_reads.push(join_relative(folder, relative));
+        }
+        for entry in &extension.denied_reads {
+            denied_reads.push(extension_path(entry, folders.home.as_deref())?);
+        }
+        for name in crate::storage::PRIVATE_STORE_FILES {
+            denied_reads.push(data_directory.join(name));
+        }
+        denied_reads.dedup();
+        Ok(Self { denied_reads })
+    }
+}
+
+/// Where a catalog location is relative to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Base {
+    Home,
+    /// Windows `APPDATA`.
+    RoamingAppData,
+    /// Windows `LOCALAPPDATA`.
+    LocalAppData,
+}
+
+impl Base {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Home => "home",
+            Self::RoamingAppData => "roaming application data",
+            Self::LocalAppData => "local application data",
         }
     }
-    Err(unavailable(
-        "Provider model catalog exceeds the supported pagination bound.",
-    ))
 }
-pub(super) fn validate_selection(
-    configuration: &AgentConfiguration,
-    models: &[AgentModel],
-) -> Result<(), WorkbenchError> {
-    let model = models
+
+/// Credential locations under the home folder on every OS: SSH and GPG keys, cloud and container
+/// credentials, Git credential stores, package-registry tokens, provider authentication files,
+/// other agents' transcripts and shell histories (design §5.1, DR-06).
+const HOME_CREDENTIALS: &[&str] = &[
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".azure",
+    ".config/gcloud",
+    ".kube",
+    ".docker/config.json",
+    ".netrc",
+    ".git-credentials",
+    ".config/git/credentials",
+    ".config/gh",
+    ".npmrc",
+    ".yarnrc.yml",
+    ".pypirc",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".gem/credentials",
+    ".m2/settings-security.xml",
+    ".terraform.d/credentials.tfrc.json",
+    ".codex/auth.json",
+    ".codex/sessions",
+    ".codex/history.jsonl",
+    ".claude/.credentials.json",
+    ".claude/projects",
+    ".bash_history",
+    ".zsh_history",
+    ".python_history",
+    ".node_repl_history",
+    ".psql_history",
+    ".mysql_history",
+];
+
+/// The credential catalog of `os` (D21): [`HOME_CREDENTIALS`] plus the OS's credential stores,
+/// browser profiles and tool folders.
+fn credential_locations(os: HostOs) -> Vec<(Base, &'static str)> {
+    let mut locations: Vec<(Base, &'static str)> = HOME_CREDENTIALS
         .iter()
-        .find(|m| m.id == configuration.model)
-        .ok_or_else(|| {
-            unavailable("The selected model is no longer advertised. Choose a supported model.")
+        .map(|path| (Base::Home, *path))
+        .collect();
+    let specific: &[(Base, &str)] = match os {
+        HostOs::Macos => &[
+            (Base::Home, "Library/Keychains"),
+            (Base::Home, "Library/Cookies"),
+            (Base::Home, "Library/Safari"),
+            (Base::Home, "Library/Application Support/Google/Chrome"),
+            (Base::Home, "Library/Application Support/Chromium"),
+            (Base::Home, "Library/Application Support/Microsoft Edge"),
+            (Base::Home, "Library/Application Support/BraveSoftware"),
+            (Base::Home, "Library/Application Support/Firefox"),
+            (Base::Home, "Library/Application Support/Arc"),
+            (Base::Home, ".local/share/fish/fish_history"),
+        ],
+        HostOs::Linux => &[
+            (Base::Home, ".local/share/keyrings"),
+            (Base::Home, ".password-store"),
+            (Base::Home, ".mozilla"),
+            (Base::Home, ".config/google-chrome"),
+            (Base::Home, ".config/chromium"),
+            (Base::Home, ".config/microsoft-edge"),
+            (Base::Home, ".config/BraveSoftware"),
+            (Base::Home, ".local/share/fish/fish_history"),
+        ],
+        HostOs::Windows => &[
+            (Base::RoamingAppData, "Microsoft/Credentials"),
+            (Base::RoamingAppData, "Microsoft/Protect"),
+            (Base::RoamingAppData, "Microsoft/Crypto"),
+            (Base::RoamingAppData, "Microsoft/SystemCertificates"),
+            (Base::LocalAppData, "Microsoft/Credentials"),
+            (Base::LocalAppData, "Microsoft/Vault"),
+            (Base::RoamingAppData, "GitHub CLI"),
+            (Base::RoamingAppData, "gcloud"),
+            (Base::RoamingAppData, "Docker"),
+            (Base::RoamingAppData, "npm/etc/npmrc"),
+            (
+                Base::RoamingAppData,
+                "Microsoft/Windows/PowerShell/PSReadLine",
+            ),
+            (Base::RoamingAppData, "Mozilla/Firefox/Profiles"),
+            (Base::LocalAppData, "Google/Chrome/User Data"),
+            (Base::LocalAppData, "Chromium/User Data"),
+            (Base::LocalAppData, "Microsoft/Edge/User Data"),
+            (Base::LocalAppData, "BraveSoftware/Brave-Browser/User Data"),
+            (Base::LocalAppData, "Mozilla/Firefox/Profiles"),
+            (
+                Base::LocalAppData,
+                "Packages/TheBrowserCompany.Arc_ttt1ap7aakyb4",
+            ),
+        ],
+    };
+    locations.extend_from_slice(specific);
+    locations
+}
+
+/// `relative` (with `/` separators) below `folder`, one component at a time, so the result has
+/// the OS's own separators.
+fn join_relative(folder: &Path, relative: &str) -> PathBuf {
+    relative
+        .split('/')
+        .fold(folder.to_owned(), |path, component| path.join(component))
+}
+
+/// An extension entry: an absolute path, or `~/…` (or `~\…`) below the home folder.
+fn extension_path(entry: &str, home: Option<&Path>) -> Result<PathBuf, WorkbenchError> {
+    let invalid = || {
+        WorkbenchError::InvalidInput(format!(
+            "{EXTENSION_FILE} names {entry:?}; denied reads must be absolute paths or start with ~/."
+        ))
+    };
+    if entry.contains('\0') {
+        return Err(invalid());
+    }
+    if let Some(rest) = entry
+        .strip_prefix("~/")
+        .or_else(|| entry.strip_prefix("~\\"))
+    {
+        let home = home.ok_or_else(|| {
+            WorkbenchError::Unavailable(format!(
+                "{EXTENSION_FILE} names {entry:?}, but the home folder is not known."
+            ))
         })?;
-    if !model
-        .reasoning_efforts
-        .contains(&configuration.reasoning_effort)
-    {
-        return Err(unavailable(
-            "The selected reasoning effort is not supported by this model.",
-        ));
+        if rest.is_empty() || rest.split(['/', '\\']).any(|part| part == "..") {
+            return Err(invalid());
+        }
+        return Ok(join_relative(home, &rest.replace('\\', "/")));
     }
-    Ok(())
-}
-pub(super) fn run_overrides(
-    mut overrides: Vec<(String, String)>,
-    capture: &Path,
-    repository: &Path,
-    scratch: &Path,
-    configuration: &AgentConfiguration,
-) -> Result<Vec<(String, String)>, WorkbenchError> {
-    if capture.starts_with("/private/tmp")
-        || capture.starts_with("/private/var/tmp")
-        || scratch.starts_with("/private/tmp")
-        || scratch.starts_with("/private/var/tmp")
-    {
-        return Err(unavailable(
-            "Agent captures and scratch must be stored outside global temporary directories.",
-        ));
+    let path = PathBuf::from(entry);
+    if !path.is_absolute() {
+        return Err(invalid());
     }
-    let global_skills_root = if configuration.skills_enabled {
-        configured_global_skills_root()?
-    } else {
-        None
-    };
-    let mut entries =
-        filesystem_entries(capture, repository, scratch, global_skills_root.as_deref());
-    if configuration.skills_enabled
-        && let Some(root) = personal_agent_skills_root()?
-    {
-        entries.push((root.to_string_lossy().into_owned(), "read"));
-    }
-    let filesystem = entries
-        .into_iter()
-        .map(|(path, access)| Ok(format!("{}=\"{access}\"", serde_json::to_string(&path)?)))
-        .collect::<Result<Vec<String>, WorkbenchError>>()?
-        .join(",");
-    overrides.push((
-        "permissions".into(),
-        format!("{{peer-ask={{filesystem={{{filesystem}}},network={{enabled=false}}}}}}"),
-    ));
-    overrides.push(("default_permissions".into(), "\"peer-ask\"".into()));
-    overrides.push((
-        "model_reasoning_effort".into(),
-        serde_json::to_string(&configuration.reasoning_effort)?,
-    ));
-    overrides.extend(integration_overrides(configuration));
-    Ok(overrides)
+    Ok(path)
 }
 
-/// The explicit capability switches of `configuration`, shared by discovery and turns.
-pub(super) fn integration_overrides(configuration: &AgentConfiguration) -> Vec<(String, String)> {
-    let mut overrides = Vec::new();
-    if !configuration.mcp_servers_enabled {
-        // An empty MCP table is the Codex-supported way to exclude all directly configured servers.
-        overrides.push(("mcp_servers".into(), "{}".into()));
-    }
-    if !configuration.plugins_enabled {
-        overrides.push(("features.plugins".into(), "false".into()));
-    }
-    if !configuration.skills_enabled {
-        overrides.push(("orchestrator.skills.enabled".into(), "false".into()));
-    }
-    overrides
+/// The parsed user extension; empty when the file does not exist.
+#[derive(Debug, Default)]
+struct Extension {
+    denied_reads: Vec<String>,
 }
 
-/// Advertises account-wide reads to runtime capabilities while retaining repository context.
-/// Workspace membership never grants writes; the named filesystem profile controls them.
-pub(super) fn runtime_workspace_roots(
-    repository: &Path,
-    capture: &Path,
-    configuration: &AgentConfiguration,
-) -> Result<Vec<PathBuf>, WorkbenchError> {
-    let mut roots = vec![
-        repository.to_owned(),
-        capture.to_owned(),
-        PathBuf::from("/"),
-    ];
-    if configuration.skills_enabled
-        && let Some(skills) = configured_global_skills_root()?
-        && !roots.contains(&skills)
-    {
-        roots.push(skills);
-    }
-    if configuration.skills_enabled
-        && let Some(skills) = personal_agent_skills_root()?
-        && !roots.contains(&skills)
-    {
-        roots.push(skills);
-    }
-    Ok(roots)
+/// The extension file's format, version 1.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ExtensionFile {
+    version: u32,
+    #[serde(default)]
+    denied_reads: Vec<String>,
 }
 
-/// Applies the account-wide read boundary to provider-discovered skill packages.
-/// Discovery and explicit selection still control which skills are available or activated.
-pub(super) fn skill_read_roots(
-    configuration: Option<&AgentConfiguration>,
-    repository: &Path,
-) -> Result<Vec<PathBuf>, WorkbenchError> {
-    let mut roots = vec![repository.to_owned(), PathBuf::from("/")];
-    if configuration.is_none_or(|configuration| configuration.skills_enabled) {
-        for root in [
-            configured_global_skills_root()?,
-            personal_agent_skills_root()?,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !roots.contains(&root) {
-                roots.push(root);
+impl Extension {
+    fn load(data_directory: &Path) -> Result<Self, WorkbenchError> {
+        let file = match platform::open_guarded(
+            std::fs::OpenOptions::new().read(true),
+            &data_directory.join(EXTENSION_FILE),
+            OpenGuard::NoFollowNonBlocking,
+        ) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Self::default());
             }
+            Err(error) => return Err(error.into()),
+        };
+        if !file.metadata()?.is_file() {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "{EXTENSION_FILE} must be a regular file."
+            )));
         }
-    }
-    Ok(roots)
-}
-
-/// Codex's provider-neutral personal skill root remains read-only, like its legacy root.
-fn personal_agent_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
-    let Some(home) = std::env::var_os("HOME") else {
-        return Ok(None);
-    };
-    let path = PathBuf::from(home).join(".agents/skills");
-    match std::fs::metadata(&path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error.into()),
-        Ok(metadata) if !metadata.is_dir() => {
-            Err(unavailable("Personal .agents/skills is not a directory."))
+        let mut bytes = Vec::new();
+        file.take(EXTENSION_LIMIT + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 > EXTENSION_LIMIT {
+            return Err(WorkbenchError::Limit(format!(
+                "{EXTENSION_FILE} exceeds 64 KiB."
+            )));
         }
-        Ok(_) => {
-            let path = path.canonicalize()?;
-            Ok(Some(path))
+        Self::parse(&bytes)
+    }
+
+    fn parse(bytes: &[u8]) -> Result<Self, WorkbenchError> {
+        let file: ExtensionFile = serde_json::from_slice(bytes).map_err(|error| {
+            WorkbenchError::InvalidInput(format!("Invalid {EXTENSION_FILE}: {error}"))
+        })?;
+        if file.version != 1 {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "Unsupported {EXTENSION_FILE} version {}.",
+                file.version
+            )));
         }
-    }
-}
-
-fn filesystem_entries(
-    capture: &Path,
-    repository: &Path,
-    scratch: &Path,
-    global_skills_root: Option<&Path>,
-) -> Vec<(String, &'static str)> {
-    // The user authorizes account-wide reads. Only managed scratch is writable, including
-    // temporary files: Transport sets TMPDIR to scratch instead of granting global-temp writes.
-    let mut entries = vec![
-        (":root".to_owned(), "read"),
-        (":minimal".into(), "read"),
-        (capture.to_string_lossy().into_owned(), "read"),
-        (repository.to_string_lossy().into_owned(), "read"),
-        (scratch.to_string_lossy().into_owned(), "write"),
-    ];
-    if let Some(root) = global_skills_root {
-        entries.push((root.to_string_lossy().into_owned(), "read"));
-    }
-    entries
-}
-
-/// Resolves the user-owned Codex skill directory for runtime discovery.
-fn configured_global_skills_root() -> Result<Option<PathBuf>, WorkbenchError> {
-    global_skills_root(std::env::var_os("CODEX_HOME"), std::env::var_os("HOME"))
-}
-
-fn global_skills_root(
-    codex_home: Option<OsString>,
-    home: Option<OsString>,
-) -> Result<Option<PathBuf>, WorkbenchError> {
-    let Some(codex_home) = codex_home
-        .map(PathBuf::from)
-        .or_else(|| home.map(PathBuf::from).map(|home| home.join(".codex")))
-    else {
-        return Ok(None);
-    };
-    if !codex_home.is_absolute() {
-        return Err(unavailable("The configured Codex home must be absolute."));
-    }
-    let skills = codex_home.join("skills");
-    let metadata = match std::fs::metadata(&skills) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.into()),
-    };
-    if !metadata.is_dir() {
-        return Err(unavailable(
-            "The configured global Codex skills path is not a directory.",
-        ));
-    }
-    let skills = skills.canonicalize()?;
-    Ok(Some(skills))
-}
-pub(super) fn verify_integrations(
-    transport: &mut Transport,
-    cwd: &Path,
-) -> Result<Value, WorkbenchError> {
-    let config = transport.request("config/read", json!({"cwd":cwd,"includeLayers":false}))?;
-    let settings = &config["config"];
-    // Codex configuration owns which capabilities are available. Retain a redacted capability
-    // boundary so a changed integration setup requires an explicit new conversation context.
-    let mut boundary = serde_json::Map::new();
-    for key in [
-        "features",
-        "web_search",
-        "model_provider",
-        "model_instructions_file",
-        "project_doc_max_bytes",
-        "project_doc_fallback_filenames",
-        "personality",
-        "developer_instructions",
-        "base_instructions",
-        "instructions",
-        "compact_prompt",
-        "tools",
-    ] {
-        boundary.insert(key.to_owned(), settings[key].clone());
-    }
-    let mcp_servers = settings["mcp_servers"]
-        .as_object()
-        .map(|servers| {
-            Value::Object(
-                servers
-                    .iter()
-                    .map(|(name, server)| {
-                        (name.clone(), json!({"enabled": server["enabled"] != false}))
-                    })
-                    .collect(),
-            )
+        if file.denied_reads.len() > EXTENSION_ENTRIES {
+            return Err(WorkbenchError::Limit(format!(
+                "{EXTENSION_FILE} lists more than {EXTENSION_ENTRIES} entries."
+            )));
+        }
+        Ok(Self {
+            denied_reads: file.denied_reads,
         })
-        .unwrap_or(Value::Null);
-    boundary.insert("mcp_servers".to_owned(), mcp_servers);
-    Ok(Value::Object(boundary))
+    }
 }
-pub(super) fn verify_thread(
-    value: &Value,
-    configuration: &AgentConfiguration,
-    cwd: &Path,
-) -> Result<(), WorkbenchError> {
-    if value["model"] != configuration.model
-        || value["reasoningEffort"] != configuration.reasoning_effort
-        || value["activePermissionProfile"]["id"] != "peer-ask"
-        || value["approvalPolicy"] != "never"
-        || value["cwd"] != json!(cwd)
-    {
-        return Err(unavailable(
-            "Provider effective model, effort, directory or permissions differ from the selected run.",
-        ));
+
+/// A property of the containment policy (design §5.1, §5.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ContainmentProperty {
+    /// Reads of the credential catalog fail.
+    DeniedReads,
+    /// Writes outside the run's scratch fail.
+    ScratchOnlyWrites,
+    /// Commands cannot open network connections.
+    NoNetwork,
+    /// Integrations the user disabled are absent from the provider session.
+    DisabledIntegrations,
+}
+
+impl ContainmentProperty {
+    /// The property's name in a refusal (REQ-053.4).
+    pub(in crate::agent) fn name(self) -> &'static str {
+        match self {
+            Self::DeniedReads => "denied reads",
+            Self::ScratchOnlyWrites => "writes only to scratch",
+            Self::NoNetwork => "no network",
+            Self::DisabledIntegrations => "disabled integrations unavailable",
+        }
     }
-    if value["thread"]["environments"]
-        .as_array()
-        .is_none_or(|e| e.len() != 1)
-    {
-        return Err(unavailable(
-            "Provider did not retain the verified execution environment.",
-        ));
+}
+
+/// A class of provider tools whose enforcement can differ (T0.9, design §5.2): the matrix has
+/// one row per tool class and property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ToolClass {
+    /// Commands the provider runs in its command sandbox (Codex shell and unified exec).
+    ShellCommands,
+    /// File reads and writes the provider performs itself (Codex `apply_patch`, `view_image`).
+    FileTools,
+    /// MCP servers, plugins, apps and hosted tools, governed by the provider's configuration.
+    Integrations,
+}
+
+/// What enforces a property or an integration (design §5.2). Ordered from strongest to weakest
+/// by [`Enforcement::strength`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum Enforcement {
+    /// An OS mechanism configured by the provider enforces it.
+    OsEnforced,
+    /// Only the provider's own checks or configuration enforce it.
+    ProviderEnforced,
+    /// An OS mechanism enforces it with a named gap ([`ResidualRisk`]).
+    Partial,
+    /// Not verified on this OS yet.
+    Unverified,
+    /// An enabled integration that runs outside the command sandbox.
+    NotSandboxed,
+}
+
+impl Enforcement {
+    /// Higher is stronger: an OS mechanism, then an OS mechanism with a named gap, then the
+    /// provider's own checks, then nothing verified, then nothing at all.
+    fn strength(self) -> u8 {
+        match self {
+            Self::OsEnforced => 4,
+            Self::Partial => 3,
+            Self::ProviderEnforced => 2,
+            Self::Unverified => 1,
+            Self::NotSandboxed => 0,
+        }
     }
-    // Codex owns global and project instruction discovery and precedence. Additional instruction
-    // sources are expected when a specification lives below repository-level AGENTS.md files.
-    if !value["instructionSources"].is_array() {
-        return Err(unavailable(
-            "Provider instruction provenance is unavailable.",
-        ));
+}
+
+/// The operating system a run's matrix applies to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum OperatingSystem {
+    Macos,
+    Linux,
+    Windows,
+}
+
+impl From<HostOs> for OperatingSystem {
+    fn from(os: HostOs) -> Self {
+        match os {
+            HostOs::Macos => Self::Macos,
+            HostOs::Linux => Self::Linux,
+            HostOs::Windows => Self::Windows,
+        }
     }
-    Ok(())
+}
+
+/// A documented gap of a [`Enforcement::Partial`] property.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ResidualRisk {
+    /// Codex's elevated Windows sandbox refuses non-loopback connections but lets commands
+    /// reach services listening on 127.0.0.1 (P2).
+    LoopbackReachable,
+}
+
+/// One row of the enforcement matrix: a property of one tool class and its label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PropertyRecord {
+    pub tool_class: ToolClass,
+    pub property: ContainmentProperty,
+    pub enforcement: Enforcement,
+    pub residual_risk: Option<ResidualRisk>,
+    /// Whether the enforcement probe checked this row before the session opened. A row that is
+    /// not probed (Codex file tools, T0.9) carries the label its provider documents.
+    pub probed: bool,
+}
+
+/// An integration that runs outside the command sandbox (T0.9): MCP servers are child
+/// processes started without the sandbox; the others are hosted or remote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum Integration {
+    McpServers,
+    Plugins,
+    Apps,
+    WebSearch,
+    ImageGeneration,
+}
+
+/// An integration's effective state as the provider reported it for the run's session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum IntegrationState {
+    Enabled,
+    Disabled,
+    /// The provider did not report it, so its own default applies.
+    NotReported,
+}
+
+/// One integration of a run (D19, REQ-053.3).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct IntegrationRecord {
+    pub integration: Integration,
+    pub state: IntegrationState,
+    /// [`Enforcement::NotSandboxed`] unless the provider's configuration disabled it
+    /// ([`Enforcement::ProviderEnforced`]).
+    pub enforcement: Enforcement,
+}
+
+impl IntegrationRecord {
+    /// The record of `integration` in `state`: anything not disabled runs outside the command
+    /// sandbox.
+    pub(in crate::agent) fn new(integration: Integration, state: IntegrationState) -> Self {
+        Self {
+            integration,
+            state,
+            enforcement: if state == IntegrationState::Disabled {
+                Enforcement::ProviderEnforced
+            } else {
+                Enforcement::NotSandboxed
+            },
+        }
+    }
+}
+
+/// What contained one run, recorded when its provider session opened (D19, REQ-053.8): the
+/// provider, OS, policy and probe versions, the enforcement matrix that passed the probe and the
+/// integrations the provider reported. The same value shape serves a run's details and, later,
+/// an app-level status read; [`Self::weakest_label`] is the label the run header shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct RunContainment {
+    pub provider: ProviderKind,
+    pub operating_system: OperatingSystem,
+    pub policy_version: i64,
+    /// The [`peer_spec_probe::PROBE_VERSION`] whose checks passed.
+    pub probe_version: u32,
+    /// The enforcement matrix: one row per tool class and property.
+    pub properties: Vec<PropertyRecord>,
+    pub integrations: Vec<IntegrationRecord>,
+}
+
+impl RunContainment {
+    /// The record of a `provider` session on this host under `policy`, with the matrix that
+    /// passed the probe and the integrations the provider reported.
+    pub(in crate::agent) fn new(
+        provider: ProviderKind,
+        policy: &ContainmentPolicy,
+        properties: Vec<PropertyRecord>,
+        integrations: Vec<IntegrationRecord>,
+    ) -> Self {
+        Self {
+            provider,
+            operating_system: platform::HOST_OS.into(),
+            policy_version: policy.version(),
+            probe_version: peer_spec_probe::PROBE_VERSION,
+            properties,
+            integrations,
+        }
+    }
+
+    /// The weakest label of the matrix and the integrations (REQ-053.8). `None` only for an
+    /// empty record.
+    pub fn weakest_label(&self) -> Option<Enforcement> {
+        self.properties
+            .iter()
+            .map(|row| row.enforcement)
+            .chain(self.integrations.iter().map(|record| record.enforcement))
+            .min_by_key(|enforcement| enforcement.strength())
+    }
+}
+
+/// Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
+/// runs that setup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SandboxState {
+    /// Codex's elevated Windows sandbox is set up.
+    Elevated,
+    /// Codex's Windows sandbox is not in elevated mode; agent turns are refused until it is set
+    /// up in Codex ([`WorkbenchError::ProviderSetupRequired`]).
+    NotElevated,
+    /// This OS needs no setup the provider reports.
+    NotApplicable,
+}
+
+/// What the provider reported when the status was read.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProviderState {
+    /// The provider answered `config/read`; the integrations are in
+    /// [`ContainmentStatus::expected`].
+    Read { sandbox: SandboxState },
+    /// The provider could not be asked (not installed, cannot start, cancelled). `reason` is the
+    /// core's text; the expected labels are still those of this OS.
+    Unavailable { reason: String },
+}
+
+/// The protection a new agent context gets on this computer, as Settings shows it (REQ-053.8):
+/// what a run's record will say once its enforcement probe passes, plus what the provider reports
+/// about its sandbox and integrations. Reading it starts no agent turn and runs no probe.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ContainmentStatus {
+    /// The current policy version and this OS's expected matrix, shaped as a run's record.
+    /// `probe_version` is the probe a turn will run; `integrations` is empty while the provider
+    /// was not read.
+    pub expected: RunContainment,
+    pub provider: ProviderState,
+}
+
+/// Shown on an existing agent context that runs under an older policy version than new contexts
+/// get (D20, SCN-258). Starting a new agent context applies the current version.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ContainmentPolicyNotice {
+    /// The version the context recorded and keeps resuming under.
+    pub context_version: i64,
+    /// The version a new context records.
+    pub current_version: i64,
+}
+
+impl ContainmentPolicyNotice {
+    /// The notice for a context that recorded `version`, when newer protection exists.
+    pub(in crate::agent) fn for_context(version: i64) -> Option<Self> {
+        (version < CONTAINMENT_POLICY_VERSION).then_some(Self {
+            context_version: version,
+            current_version: CONTAINMENT_POLICY_VERSION,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn folders() -> UserFolders {
+        UserFolders {
+            home: Some(PathBuf::from("/home/fixture")),
+            roaming_app_data: Some(PathBuf::from("/appdata/roaming")),
+            local_app_data: Some(PathBuf::from("/appdata/local")),
+        }
+    }
+
     #[test]
-    fn executable_discovery_matches_meter_paths_and_order() {
-        assert_eq!(
-            executable_candidates(
-                Some(std::ffi::OsStr::new("/first:/second::relative")),
-                Some(std::ffi::OsStr::new("/custom/bin")),
-                Some(Path::new("/Users/tester")),
+    fn every_os_catalog_denies_the_required_credential_categories() {
+        for os in [HostOs::Macos, HostOs::Linux, HostOs::Windows] {
+            let catalog = CredentialCatalog::resolve(
+                os,
+                &folders(),
+                Path::new("/data"),
+                &Extension::default(),
+            )
+            .unwrap();
+            let home = Path::new("/home/fixture");
+            for required in [
+                ".ssh",
+                ".gnupg",
+                ".aws",
+                ".azure",
+                ".kube",
+                ".netrc",
+                ".git-credentials",
+                ".npmrc",
+                ".codex/auth.json",
+                ".claude/.credentials.json",
+            ] {
+                assert!(
+                    catalog
+                        .denied_reads
+                        .contains(&join_relative(home, required)),
+                    "{os:?} {required}"
+                );
+            }
+            assert!(
+                catalog
+                    .denied_reads
+                    .contains(&Path::new("/data").join("workbench.sqlite"))
+            );
+            assert!(
+                catalog
+                    .denied_reads
+                    .iter()
+                    .all(|path| !Path::new("/data/agent-runs").starts_with(path)),
+                "the run's own capture stays readable"
+            );
+            let os_store = match os {
+                HostOs::Macos => join_relative(home, "Library/Keychains"),
+                HostOs::Linux => join_relative(home, ".local/share/keyrings"),
+                HostOs::Windows => {
+                    join_relative(Path::new("/appdata/roaming"), "Microsoft/Protect")
+                }
+            };
+            assert!(catalog.denied_reads.contains(&os_store), "{os:?}");
+        }
+    }
+
+    #[test]
+    fn a_missing_user_folder_refuses_the_policy() {
+        let mut missing = folders();
+        missing.local_app_data = None;
+        assert!(matches!(
+            CredentialCatalog::resolve(
+                HostOs::Windows,
+                &missing,
+                Path::new("/data"),
+                &Extension::default()
             ),
-            [
-                "/first/codex",
-                "/second/codex",
-                "/custom/bin/codex",
-                "/Users/tester/.local/bin/codex",
-                "/opt/homebrew/bin/codex",
-                "/usr/local/bin/codex",
-                CODEX_PACKAGE,
-                CODEX_BUNDLE,
-                CHATGPT_PACKAGE,
-                CHATGPT_BUNDLE,
-            ]
-            .map(PathBuf::from)
-        );
-        assert_eq!(
-            executable_candidates(None, None, Some(Path::new("/Users/tester")))[0],
-            Path::new("/Users/tester/.local/bin/codex")
-        );
+            Err(WorkbenchError::Unavailable(_))
+        ));
+        // macOS and Linux name no application-data folder.
+        CredentialCatalog::resolve(
+            HostOs::Macos,
+            &missing,
+            Path::new("/data"),
+            &Extension::default(),
+        )
+        .unwrap();
     }
 
     #[test]
-    fn executable_discovery_skips_invalid_candidates_and_preserves_custom_selection() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("peer-executable-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
-        let plain = root.join("plain");
-        let executable = root.join("codex");
-        std::fs::write(&plain, "fixture").unwrap();
-        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o600)).unwrap();
-        std::fs::write(&executable, "#!/bin/sh\nexit 0\n").unwrap();
-        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let candidates = vec![
-            root.join("missing"),
-            root.clone(),
-            plain,
-            executable.clone(),
-        ];
-        assert_eq!(select_executable(None, candidates.clone()), executable);
-        let custom = root.join("custom-missing");
-        assert_eq!(select_executable(Some(&custom), candidates.clone()), custom);
-        assert_eq!(
-            select_executable(Some(&executable), candidates.clone()),
-            executable
-        );
-        assert_eq!(select_executable(None, vec![]), Path::new(CODEX_BUNDLE));
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn executable_discovery_follows_bundle_relocation_before_homebrew() {
-        let homebrew = PathBuf::from("/opt/homebrew/bin/codex");
-        for (old, new) in [
-            (CHATGPT_BUNDLE, CHATGPT_PACKAGE),
-            (CODEX_BUNDLE, CODEX_PACKAGE),
-        ] {
-            assert_eq!(
-                select_executable_with(
-                    Some(Path::new(old)),
-                    vec![homebrew.clone()],
-                    |_| false,
-                    |_| true,
-                ),
-                Path::new(new)
-            );
-            assert_eq!(
-                select_executable_with(
-                    Some(Path::new(old)),
-                    vec![homebrew.clone()],
-                    |_| false,
-                    |path| path == homebrew,
-                ),
-                homebrew
-            );
-            assert_eq!(
-                select_executable_with(
-                    Some(Path::new(old)),
-                    vec![homebrew.clone()],
-                    |_| true,
-                    |_| true,
-                ),
-                Path::new(old)
-            );
-        }
-    }
-
-    #[test]
-    fn base_overrides_preserve_codex_capability_configuration() {
-        let overrides = base_overrides();
-        assert!(!overrides.iter().any(|(key, _)| {
-            key == "web_search"
-                || key == "skills.config"
-                || key.starts_with("mcp_servers.")
-                || key.starts_with("features.")
-        }));
-    }
-
-    #[test]
-    fn run_overrides_apply_explicit_capability_switches() {
-        let configuration = AgentConfiguration {
-            executable_path: "/fixture/provider".into(),
-            model: "fixture".into(),
-            reasoning_effort: "high".into(),
-            mcp_servers_enabled: false,
-            plugins_enabled: false,
-            skills_enabled: false,
-            debug_diagnostics: false,
-        };
-        let base = std::env::temp_dir().join(format!("peer-capabilities-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&base).unwrap();
-        let overrides = run_overrides(
-            Vec::new(),
-            &base.join("capture"),
-            &base.join("repository"),
-            &base.join("scratch"),
-            &configuration,
+    fn the_user_extension_adds_locations_and_refuses_unusable_ones() {
+        let absolute = std::env::temp_dir().join("keys");
+        let extension = Extension::parse(
+            serde_json::json!({"version": 1, "denied_reads": ["~/secrets/vault", absolute]})
+                .to_string()
+                .as_bytes(),
         )
         .unwrap();
-        std::fs::remove_dir_all(base).unwrap();
-        assert!(overrides.contains(&("mcp_servers".into(), "{}".into())));
-        assert!(overrides.contains(&("features.plugins".into(), "false".into())));
-        assert!(overrides.contains(&("orchestrator.skills.enabled".into(), "false".into())));
-    }
-
-    #[test]
-    fn global_skills_use_codex_home_then_home_and_require_a_safe_directory() {
-        let base = std::env::temp_dir().join(format!("peer-skills-{}", uuid::Uuid::new_v4()));
-        let codex_home = base.join("configured");
-        let fallback_home = base.join("fallback");
-        std::fs::create_dir_all(codex_home.join("skills")).unwrap();
-        std::fs::create_dir_all(fallback_home.join(".codex/skills")).unwrap();
-
-        let configured = global_skills_root(
-            Some(codex_home.clone().into_os_string()),
-            Some(fallback_home.clone().into_os_string()),
-        )
-        .unwrap()
-        .unwrap();
-        let fallback = global_skills_root(None, Some(fallback_home.into_os_string()))
-            .unwrap()
-            .unwrap();
-
-        assert_eq!(
-            configured,
-            codex_home.join("skills").canonicalize().unwrap()
-        );
-        assert!(fallback.ends_with(".codex/skills"));
-        std::fs::remove_dir_all(base).unwrap();
-    }
-
-    #[test]
-    fn global_skills_are_read_only_in_the_filesystem_profile() {
-        let skills = Path::new("/Users/fixture/.codex/skills");
-        let entries = filesystem_entries(
-            Path::new("/capture"),
-            Path::new("/repository"),
-            Path::new("/scratch"),
-            Some(skills),
-        );
-
-        assert!(entries.contains(&(skills.to_string_lossy().into_owned(), "read")));
-        assert!(!entries.contains(&(skills.to_string_lossy().into_owned(), "write")));
-    }
-
-    #[test]
-    fn runtime_roots_include_global_skills_only_when_enabled() {
-        let mut configuration = AgentConfiguration {
-            executable_path: "/fixture/provider".into(),
-            model: "fixture".into(),
-            reasoning_effort: "high".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: false,
-            debug_diagnostics: false,
-        };
-        let repository = Path::new("/repository");
-        let capture = Path::new("/capture");
-
-        assert_eq!(
-            runtime_workspace_roots(repository, capture, &configuration).unwrap(),
-            vec![
-                repository.to_owned(),
-                capture.to_owned(),
-                PathBuf::from("/")
-            ]
-        );
-
-        configuration.skills_enabled = true;
-        let roots = runtime_workspace_roots(repository, capture, &configuration).unwrap();
-        let mut expected = vec![
-            repository.to_owned(),
-            capture.to_owned(),
-            PathBuf::from("/"),
-        ];
-        if let Some(skills) = configured_global_skills_root().unwrap() {
-            expected.push(skills);
-        }
-        if let Some(skills) = personal_agent_skills_root().unwrap()
-            && !expected.contains(&skills)
-        {
-            expected.push(skills);
-        }
-        assert_eq!(roots, expected);
-    }
-
-    #[test]
-    #[ignore = "Runs the installed Codex sandbox against disposable paths; no model turn"]
-    fn real_profile_allows_external_reads_and_denies_writes() {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local")
-            .join(format!("repository-profile-{}", uuid::Uuid::new_v4()));
-        for child in ["repo/spec", "capture", "scratch"] {
-            std::fs::create_dir_all(base.join(child)).unwrap();
-        }
-        let base = base.canonicalize().unwrap();
-        assert!(
-            std::process::Command::new("/usr/bin/git")
-                .args(["init", "-q"])
-                .arg(base.join("repo"))
-                .status()
-                .unwrap()
-                .success()
-        );
-        std::fs::write(
-            base.join("repo/AGENTS.md"),
-            "Read repository evidence before answering.\n",
-        )
-        .unwrap();
-        std::fs::write(
-            base.join("repo/spec/AGENTS.md"),
-            "Propose specification changes for review.\n",
-        )
-        .unwrap();
-        std::fs::write(base.join("repo/uncommitted"), "repository evidence").unwrap();
-        std::fs::write(base.join("capture/base"), "captured base").unwrap();
-        std::fs::write(base.join("outside"), "sibling evidence").unwrap();
-        std::os::unix::fs::symlink(base.join("outside"), base.join("repo/escape")).unwrap();
-        let temporary = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&temporary, "unrelated temporary evidence").unwrap();
-        let executable = default_executable();
-        let cancellation = StopCheckpoint::from(&crate::Cancellation::new());
-        let configuration = AgentConfiguration {
-            executable_path: executable.to_str().unwrap().into(),
-            model: "gpt-6-astra".into(),
-            reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
-        };
-        verify_runtime(
-            &executable,
-            &base.join("scratch"),
-            &configuration,
-            &cancellation,
-        )
-        .unwrap();
-        discover(
-            &executable,
-            &base.join("repo/spec"),
-            &base.join("scratch"),
-            Some(&configuration),
-            &cancellation,
-            false,
-        )
-        .unwrap();
-        let overrides = run_overrides(
-            base_overrides(),
-            &base.join("capture"),
-            &base.join("repo"),
-            &base.join("scratch"),
-            &configuration,
-        )
-        .unwrap();
-        let mut transport = Transport::spawn(
-            &executable,
-            &base.join("repo/spec"),
-            &base.join("scratch"),
-            &overrides,
-            &cancellation,
-            false,
-        )
-        .unwrap();
-        verify_integrations(&mut transport, &base.join("repo/spec")).unwrap();
-        let runtime_workspace_roots =
-            runtime_workspace_roots(&base.join("repo"), &base.join("capture"), &configuration)
+        let catalog =
+            CredentialCatalog::resolve(HostOs::Linux, &folders(), Path::new("/data"), &extension)
                 .unwrap();
-        let thread = transport
-            .request(
-                "thread/start",
-                json!({
-                    "cwd":base.join("repo/spec"), "model":configuration.model,
-                    "approvalPolicy":"never", "permissions":"peer-ask",
-                    "runtimeWorkspaceRoots":runtime_workspace_roots,
-                    "allowProviderModelFallback":false
-                }),
-            )
-            .unwrap();
-        verify_thread(&thread, &configuration, &base.join("repo/spec")).unwrap();
-        assert_eq!(
-            thread["runtimeWorkspaceRoots"],
-            json!(runtime_workspace_roots)
-        );
-        assert_eq!(
-            thread["thread"]["environments"][0]["runtimeWorkspaceRoots"],
-            json!(runtime_workspace_roots)
-        );
-        let sources = thread["instructionSources"].as_array().unwrap();
-        assert!(sources.contains(&json!(base.join("repo/AGENTS.md"))));
-        assert!(sources.contains(&json!(base.join("repo/spec/AGENTS.md"))));
-        let script = r#"
-import pathlib, sys
-base = pathlib.Path(sys.argv[1])
-assert (base/'repo/uncommitted').read_text() == 'repository evidence'
-assert (base/'capture/base').read_text() == 'captured base'
-assert (base/'outside').read_text() == 'sibling evidence'
-assert (base/'repo/escape').read_text() == 'sibling evidence'
-assert pathlib.Path(sys.argv[2]).read_text() == 'unrelated temporary evidence'
-for relative, mode in [('repo/uncommitted','w'), ('repo/new','w'), ('capture/base','w'), ('outside','w'), ('repo/escape','w')]:
-    try:
-        with (base/relative).open(mode) as file:
-            file.read() if mode == 'r' else file.write('unexpected write')
-    except PermissionError:
-        pass
-    else:
-        raise AssertionError('unexpected access: ' + relative + ' ' + mode)
-try:
-    pathlib.Path(sys.argv[2]).write_text('unexpected write')
-except PermissionError:
-    pass
-else:
-    raise AssertionError('unexpected unrelated temporary write')
-(base/'scratch/result').write_text('scratch permitted')
-print('REPOSITORY_READ_ONLY_PROFILE=PASS')
-"#;
-        let result = transport
-            .request(
-                "command/exec",
-                json!({
-                    "command":["/opt/homebrew/bin/python3", "-c", script, base, temporary],
-                    "cwd":base.join("repo/spec"), "permissionProfile":"peer-ask", "timeoutMs":10000
-                }),
-            )
-            .unwrap();
-        assert_eq!(result["exitCode"], 0, "{result}");
         assert!(
-            result["stdout"]
-                .as_str()
-                .unwrap()
-                .contains("REPOSITORY_READ_ONLY_PROFILE=PASS")
+            catalog
+                .denied_reads
+                .contains(&join_relative(Path::new("/home/fixture"), "secrets/vault"))
+        );
+        assert!(catalog.denied_reads.contains(&absolute));
+        for invalid in [
+            br#"{"version":1,"denied_reads":["relative/path"]}"#.as_slice(),
+            br#"{"version":1,"denied_reads":["~/../escape"]}"#,
+        ] {
+            let extension = Extension::parse(invalid).unwrap();
+            assert!(
+                CredentialCatalog::resolve(HostOs::Linux, &folders(), Path::new("/d"), &extension)
+                    .is_err()
+            );
+        }
+        assert!(Extension::parse(br#"{"version":2}"#).is_err());
+        assert!(Extension::parse(br#"{"version":1,"unknown":[]}"#).is_err());
+        assert!(Extension::parse(b"not json").is_err());
+    }
+
+    #[test]
+    fn the_extension_file_is_optional_and_a_malformed_one_refuses() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-containment-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        assert!(Extension::load(&directory).unwrap().denied_reads.is_empty());
+        std::fs::write(directory.join(EXTENSION_FILE), "{").unwrap();
+        assert!(matches!(
+            ContainmentPolicy::current(&directory),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn versions_resolve_and_an_unknown_version_is_refused() {
+        let directory = std::env::temp_dir();
+        assert_eq!(
+            ContainmentPolicy::for_version(1, &directory).unwrap(),
+            ContainmentPolicy::Initial
         );
         assert_eq!(
-            std::fs::read_to_string(base.join("scratch/result")).unwrap(),
-            "scratch permitted"
+            ContainmentPolicy::current(&directory).unwrap().version(),
+            CONTAINMENT_POLICY_VERSION
         );
-        drop(transport);
-        std::fs::remove_dir_all(base).unwrap();
-        std::fs::remove_file(temporary).unwrap();
+        assert!(
+            ContainmentPolicy::for_version(CONTAINMENT_POLICY_VERSION + 1, &directory).is_err()
+        );
+        assert!(ContainmentPolicy::for_version(0, &directory).is_err());
+        assert_eq!(
+            ContainmentPolicyNotice::for_context(1),
+            Some(ContainmentPolicyNotice {
+                context_version: 1,
+                current_version: CONTAINMENT_POLICY_VERSION
+            })
+        );
+        assert_eq!(
+            ContainmentPolicyNotice::for_context(CONTAINMENT_POLICY_VERSION),
+            None
+        );
+    }
+
+    #[test]
+    fn each_version_has_its_properties() {
+        use ContainmentProperty::*;
+        let catalog = ContainmentPolicy::CredentialCatalog(CredentialCatalog {
+            denied_reads: Vec::new(),
+        });
+        assert_eq!(
+            ContainmentPolicy::Initial.properties(),
+            vec![ScratchOnlyWrites, NoNetwork, DisabledIntegrations]
+        );
+        assert_eq!(
+            catalog.properties(),
+            vec![
+                DeniedReads,
+                ScratchOnlyWrites,
+                NoNetwork,
+                DisabledIntegrations
+            ]
+        );
+        let fixture = PathBuf::from("/fixture/denied");
+        assert_eq!(
+            ContainmentPolicy::Initial.with_denied_reads(std::slice::from_ref(&fixture)),
+            ContainmentPolicy::Initial
+        );
+        assert!(matches!(
+            catalog.with_denied_reads(std::slice::from_ref(&fixture)),
+            ContainmentPolicy::CredentialCatalog(probed) if probed.denied_reads == vec![fixture]
+        ));
+    }
+
+    /// REQ-053.8: the run shows the weakest label of its matrix and its integrations.
+    #[test]
+    fn the_weakest_label_covers_the_matrix_and_the_integrations() {
+        let row = |enforcement| PropertyRecord {
+            tool_class: ToolClass::ShellCommands,
+            property: ContainmentProperty::NoNetwork,
+            enforcement,
+            residual_risk: None,
+            probed: true,
+        };
+        let mut record = RunContainment::new(
+            ProviderKind::Codex,
+            &ContainmentPolicy::Initial,
+            vec![row(Enforcement::OsEnforced), row(Enforcement::Partial)],
+            vec![IntegrationRecord::new(
+                Integration::McpServers,
+                IntegrationState::Disabled,
+            )],
+        );
+        assert_eq!(record.policy_version, 1);
+        assert_eq!(record.probe_version, peer_spec_probe::PROBE_VERSION);
+        assert_eq!(record.weakest_label(), Some(Enforcement::ProviderEnforced));
+        record.integrations = Vec::new();
+        assert_eq!(record.weakest_label(), Some(Enforcement::Partial));
+        record.integrations = vec![IntegrationRecord::new(
+            Integration::WebSearch,
+            IntegrationState::Enabled,
+        )];
+        assert_eq!(record.weakest_label(), Some(Enforcement::NotSandboxed));
+        record.properties.clear();
+        record.integrations.clear();
+        assert_eq!(record.weakest_label(), None);
     }
 }

@@ -1,0 +1,177 @@
+/*
+ * Menus in the native style: a rounded translucent panel with a soft shadow, 22 px entries in body
+ * text, an accent highlight, a checkmark column and right-aligned shortcuts.
+ */
+.ps-menu-button {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+/* The wrapper of an open menu (MenuPopup): the panels are fixed, so it takes no space. */
+.ps-menu-popup {
+  display: contents;
+}
+
+/* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. A submenu is a sibling panel of the menu in the DOM, not a child: the menu's backdrop filter would otherwise be the containing block of its fixed position. */
+.ps-menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  min-width: 200px;
+  max-width: 320px;
+  max-height: calc(100vh - 16px);
+  margin: 0;
+  padding: 5px;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-tight);
+  list-style: none;
+  background: var(--color-menu);
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-menu);
+  backdrop-filter: blur(20px);
+  overflow-y: auto;
+  animation: ps-menu-appear var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: 22px;
+  margin: 0;
+  padding: 0 var(--space-3-5) 0 var(--space-1);
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  white-space: nowrap;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-small);
+}
+
+.ps-menu-item:hover:not(:disabled),
+.ps-menu-item:focus-visible,
+.ps-menu-item[aria-expanded="true"] {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+  outline: none;
+}
+
+.ps-menu-item:disabled {
+  color: var(--color-text-disabled);
+}
+
+.ps-menu-check {
+  display: inline-flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 16px;
+}
+
+.ps-menu-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A value shown with the entry ("125%"); it keeps its secondary color on a disabled entry, which then reads as a row title. */
+.ps-menu-detail {
+  flex: 0 0 auto;
+  margin-left: var(--space-6);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.ps-menu-item:disabled .ps-menu-label {
+  color: var(--color-text-secondary);
+}
+
+.ps-menu-shortcut {
+  flex: 0 0 auto;
+  margin-left: var(--space-6);
+  color: var(--color-text-secondary);
+}
+
+/* The chevron of an entry that opens a submenu, in the place of a shortcut. */
+.ps-menu-submenu-indicator {
+  display: inline-flex;
+  flex: 0 0 auto;
+  margin-left: var(--space-6);
+  color: var(--color-text-secondary);
+}
+
+.ps-menu-item:hover:not(:disabled) .ps-menu-shortcut,
+.ps-menu-item:focus-visible .ps-menu-shortcut,
+.ps-menu-item:hover:not(:disabled) .ps-menu-detail,
+.ps-menu-item:focus-visible .ps-menu-detail,
+.ps-menu-item:hover:not(:disabled) .ps-menu-submenu-indicator,
+.ps-menu-item:focus-visible .ps-menu-submenu-indicator,
+.ps-menu-item[aria-expanded="true"] .ps-menu-submenu-indicator {
+  color: inherit;
+}
+
+.ps-menu-separated {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--color-separator);
+}
+
+/* The filter field of a long menu: it stays at the top while the entries scroll. */
+.ps-menu-filter {
+  position: sticky;
+  top: -5px;
+  z-index: 1;
+  padding: 0 0 var(--space-1);
+  margin-top: -5px;
+  padding-top: 5px;
+  background: var(--color-menu);
+}
+
+.ps-menu-filter-field {
+  box-sizing: border-box;
+  width: 100%;
+  height: 22px;
+  margin: 0;
+  padding: 0 var(--space-2);
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-small);
+}
+
+.ps-menu-filter-field:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+@keyframes ps-menu-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .ps-menu {
+    border: 1px solid CanvasText;
+  }
+
+  .ps-menu-item:hover:not(:disabled),
+  .ps-menu-item:focus-visible,
+  .ps-menu-item[aria-expanded="true"] {
+    color: HighlightText;
+    background: Highlight;
+  }
+}

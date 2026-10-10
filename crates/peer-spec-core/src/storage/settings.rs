@@ -1,9 +1,8 @@
 //! Crash-consistent, owner-only replacement for small, core-owned personal settings files.
 
 use crate::WorkbenchError;
-use std::fs::{File, OpenOptions};
+use crate::platform::{self, AccessMode, FileCreation};
 use std::io::Write;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 /// Replaces one settings file only after its complete new contents reach stable storage.
@@ -18,19 +17,31 @@ pub(crate) fn write_personal_settings(
     filename: &str,
     bytes: &[u8],
 ) -> Result<(), WorkbenchError> {
+    let parent = platform::open_directory(directory)?;
     let staged_path = directory.join(format!(".{filename}.{}.tmp", uuid::Uuid::new_v4()));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&staged_path)?;
+    let mut file = platform::create_file(
+        &staged_path,
+        FileCreation::New,
+        AccessMode::OWNER_READ_WRITE,
+    )?;
     let mut staged = StagedFile::new(staged_path);
 
     file.write_all(bytes)?;
     file.sync_all()?;
-    std::fs::rename(staged.path(), directory.join(filename))?;
+    let staged_name = staged.path().file_name().ok_or_else(|| {
+        WorkbenchError::InvalidInput("The staged settings path has no filename.".into())
+    })?;
+    platform::rename_replace(&parent, staged_name, &parent, filename.as_ref()).map_err(|error| {
+        if platform::is_sharing_violation(&error) {
+            WorkbenchError::Conflict(format!(
+                "The settings file {filename} is held open by another program after bounded retries. Close it and retry."
+            ))
+        } else {
+            error.into()
+        }
+    })?;
     staged.disarm();
-    File::open(directory)?.sync_all()?;
+    platform::sync_directory_path(directory)?;
     Ok(())
 }
 
@@ -65,7 +76,7 @@ impl Drop for StagedFile {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::fixtures;
 
     fn fixture_directory(label: &str) -> PathBuf {
         let directory =
@@ -78,23 +89,16 @@ mod tests {
     fn replaces_existing_contents_owner_only() {
         let directory = fixture_directory("replace");
         std::fs::write(directory.join("settings.json"), b"old").unwrap();
-        std::fs::set_permissions(
-            directory.join("settings.json"),
-            std::fs::Permissions::from_mode(0o644),
-        )
-        .unwrap();
+        platform::set_access_mode(&directory.join("settings.json"), AccessMode::SHARED_FILE)
+            .unwrap();
 
         write_personal_settings(&directory, "settings.json", b"new").unwrap();
 
         let target = directory.join("settings.json");
         assert_eq!(std::fs::read(target).unwrap(), b"new");
         assert_eq!(
-            std::fs::metadata(directory.join("settings.json"))
-                .unwrap()
-                .permissions()
-                .mode()
-                & 0o777,
-            0o600
+            fixtures::access_mode(&directory.join("settings.json")),
+            AccessMode::OWNER_READ_WRITE
         );
         assert!(std::fs::read_dir(&directory).unwrap().all(|entry| {
             !entry
@@ -123,6 +127,54 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".settings.json.")
         }));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// DR-12: a real editor handle blocks Windows replacement through the entire retry budget.
+    /// Unix has no mandatory sharing modes and replaces the target while that handle stays open.
+    #[test]
+    fn a_held_target_returns_a_typed_conflict_after_bounded_retries() {
+        let directory = fixture_directory("sharing-conflict");
+        let target = directory.join("settings.json");
+        std::fs::write(&target, b"old").unwrap();
+        let held = fixtures::hold_without_delete_sharing(&target);
+        let started = std::time::Instant::now();
+        let result = write_personal_settings(&directory, "settings.json", b"new");
+        if platform::HOST_OS == platform::HostOs::Windows {
+            assert!(
+                matches!(result, Err(WorkbenchError::Conflict(_))),
+                "{result:?}"
+            );
+            assert!(started.elapsed() >= std::time::Duration::from_millis(600));
+            assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        } else {
+            result.unwrap();
+            assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        }
+        assert_eq!(
+            std::fs::read_dir(&directory).unwrap().count(),
+            1,
+            "the failed stage must be removed"
+        );
+        drop(held);
+        write_personal_settings(&directory, "settings.json", b"after release").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"after release");
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn a_transient_sharing_violation_is_retried_before_settings_publication() {
+        let directory = fixture_directory("sharing-retry");
+        let target = directory.join("settings.json");
+        std::fs::write(&target, b"old").unwrap();
+        let held = fixtures::hold_without_delete_sharing(&target);
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(70));
+            drop(held);
+        });
+        write_personal_settings(&directory, "settings.json", b"new").unwrap();
+        release.join().unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

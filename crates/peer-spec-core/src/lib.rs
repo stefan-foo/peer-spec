@@ -2,12 +2,16 @@
 //! Native clients own view state. Serialized commands own all durable/catalog state in this crate.
 pub mod agent;
 pub mod anchors;
+mod application_job;
 mod cancellation;
 mod catalog;
 mod catalog_view;
 mod change_feed;
+pub mod collaboration;
 pub mod conversations;
 mod creation;
+mod diagnostics;
+mod diagnostics_log;
 mod digest;
 pub mod discussions;
 pub mod domain;
@@ -17,6 +21,7 @@ pub mod heading_anchor;
 mod instrumentation;
 mod journal;
 mod operations;
+mod platform;
 pub mod preferences;
 mod projects;
 mod reader;
@@ -27,21 +32,36 @@ pub mod repository;
 pub mod review;
 pub mod skill_mentions;
 pub mod source_diff;
+mod spec_path;
 mod storage;
 pub mod storage_maintenance;
+#[cfg(test)]
+mod test_support;
 mod watch;
+mod wire;
 mod workbench_state;
+pub use application_job::{
+    ApplicationContainment, ApplicationJobError, contain_application_processes,
+    launch_outside_application_job,
+};
 pub use cancellation::Cancellation;
 pub use catalog_view::{
     CatalogPresentation, CatalogSort, CatalogVisibility, ProjectSort, RepositoryMembership,
     SpecificationSort,
 };
-pub use change_feed::{ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, SUBSCRIBER_QUEUE};
+pub use change_feed::{
+    ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
+    SettingsArea,
+};
+pub use creation::SpecificationOrigin;
+pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
+pub use diagnostics_log::{LogLevel, record_application_event};
 pub use domain::*;
 pub use execution::{Executor, ExecutorConfig, Lane, LaneLimits};
 pub use instrumentation::HistogramSnapshot;
 pub use operations::OperationId;
 pub use recovery::{RecoveryAction, RecoveryBlocker, RecoveryBlockerKind, RecoveryScope};
+use rusqlite::OptionalExtension;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 pub use watch::{OpenDocument, WatchOwner, WatchRoot, WatchRoots};
@@ -62,6 +82,24 @@ pub struct Workbench {
     scheduling: agent::scheduling::SchedulingRuntime,
     data_directory: PathBuf,
 }
+impl Drop for Workbench {
+    /// The owning workbench (the one [`Workbench::open`] returned, not the handles its queue
+    /// dispatchers and run workers use) stops everything that writes to its store before its
+    /// state is released: it marks the runtime closing, so no follow-up is delivered and no queue
+    /// starts, then cancels and joins the queue dispatchers (none admits a turn afterwards), then
+    /// cancels and joins every run worker, including one that is settling follow-ups. Handles
+    /// stop and join nothing, so no thread ever joins itself.
+    fn drop(&mut self) {
+        if !self.scheduling.is_owner() {
+            return;
+        }
+        self.core.collaboration.close();
+        self.agents.begin_closing(&self.core);
+        self.scheduling.shut_down();
+        self.agents.stop_and_join_workers();
+    }
+}
+
 /// A baseline store opened by [`Workbench::start_fresh`], with the archived earlier directory.
 /// The core never opens, modifies or deletes the archive.
 pub struct FreshStart {
@@ -72,9 +110,9 @@ impl Workbench {
     /// Resolves, checks, locks and opens a data directory for `interface` (REQ-051).
     ///
     /// The directory is `data_directory` when given, else `PEERSPEC_HOME`, else `~/.peerspec`;
-    /// it is created owner-only. Network filesystems, cloud-provider roots, unwritable
-    /// directories, a directory held by another workbench, a store from before the baseline and a
-    /// store from a newer version are refused with [`WorkbenchError::StoreRefused`]; no other
+    /// it is created owner-only. Network filesystems, unwritable directories, a directory held
+    /// by another workbench, a store from before the baseline and a store from a newer version
+    /// are refused with [`WorkbenchError::StoreRefused`]; no other
     /// directory is tried. The lock is taken before the store is read, so a refused open runs no
     /// recovery, scan, watcher or provider. Opening never starts a provider, network service or
     /// source scan.
@@ -83,6 +121,13 @@ impl Workbench {
         Self::from_store(storage::Store::open(storage::DataDirectory::acquire(
             &path, interface,
         )?)?)
+    }
+
+    /// The data directory [`Workbench::open`] and [`Workbench::start_fresh`] would use for
+    /// `data_directory`, without opening, creating or locking it. An interface keys per-directory
+    /// state (single instance, window state) by it before it opens the workbench.
+    pub fn resolve_data_directory(data_directory: Option<&str>) -> Result<PathBuf, WorkbenchError> {
+        storage::data_directory::resolve_for_process(data_directory)
     }
 
     /// Opens an explicit data directory as [`Workbench::open`] does, without consulting the
@@ -96,13 +141,15 @@ impl Workbench {
     /// Holding the old directory's lock, re-checks that it still holds a store from before the
     /// baseline, renames it without replacing anything to `<name>-archived-<UTC yyyymmdd-hhmmss>`
     /// beside it, then creates, locks and opens a new baseline directory at the original path.
+    /// On Windows the old directory's own lock is closed for the rename and the sibling
+    /// `<name>.start-fresh.lock` guards both directories instead (SPEC-008 design §4.6).
     /// Nothing is deleted. A failed rename leaves the original untouched and returns the error.
     pub fn start_fresh(
         data_directory: Option<&str>,
         interface: &str,
     ) -> Result<FreshStart, WorkbenchError> {
         let path = storage::data_directory::resolve_for_process(data_directory)?;
-        let previous = storage::DataDirectory::acquire(&path, interface)?;
+        let previous = storage::DataDirectory::acquire_for_start_fresh(&path, interface)?;
         match storage::inspect(&path)? {
             storage::StoreGeneration::PreBaseline => {}
             storage::StoreGeneration::Newer => {
@@ -126,13 +173,15 @@ impl Workbench {
                 )));
             }
         }
-        let archived_directory = previous.archive(std::time::SystemTime::now())?;
-        let opened = storage::DataDirectory::acquire(&path, interface)
+        let archived = previous.archive(std::time::SystemTime::now())?;
+        let archived_directory = archived.path().to_owned();
+        let opened = archived
+            .acquire_replacement(interface)
             .and_then(storage::Store::open)
             .and_then(Self::from_store);
-        // The archive stays locked until its replacement is held, so no other process can open it
-        // in between.
-        drop(previous);
+        // The archive stays guarded until its replacement is held, so no other process can open
+        // either directory in between.
+        drop(archived);
         match opened {
             Ok(workbench) => Ok(FreshStart {
                 workbench,
@@ -157,7 +206,12 @@ impl Workbench {
     /// for its specification, project or discussion ([`Workbench::recovery_blockers`]) and never
     /// prevents opening. Only a store that cannot be read at all refuses to open.
     fn from_store(store: storage::Store) -> Result<Self, WorkbenchError> {
+        // First, so the warnings recovery reports are logged in this directory. The core state
+        // keeps the hold; a failed open releases it here.
+        let log = diagnostics_log::attach(&store.directory);
         let runs = agent::recover(&store)?.failures;
+        // Follow-ups are never sent automatically after a restart; the person sends them again.
+        agent::hold_follow_ups_after_restart(&store.connection)?;
         let operations = review::recover(&store)?
             .into_iter()
             .map(|unrecorded| {
@@ -206,6 +260,7 @@ impl Workbench {
                 store,
                 catalog,
                 recovery::RecoveryRegistry::new(session),
+                log,
             )?),
             agents: Arc::new(agent::AgentRuntime::default()),
             scheduling: agent::scheduling::SchedulingRuntime::default(),
@@ -333,14 +388,86 @@ impl Workbench {
                     "Review a current creation preview before creating this specification.".into(),
                 )
             })?;
-        if prepared.project_id != project_id || prepared.root != root || prepared.folder != folder {
+        if prepared.project_id != project_id
+            || prepared.root != root
+            || prepared.folder != folder
+            || prepared.creation_proposal_id.is_some()
+        {
             return Err(WorkbenchError::Conflict(
                 "The creation draft changed after preview.".into(),
             ));
         }
-        let id = creation::create(&self.core, &project, &prepared, title)?;
+        let manifest = creation::readme_manifest(&self.core, title)?;
+        let id = creation::create(&self.core, &project, &prepared, title, manifest)?;
         self.writer()?.creation_previews.remove(plan_id);
         specification(&self.core.catalog(), &id)
+    }
+
+    /// Creates all reviewed files exclusively, then registers and moves the originating project
+    /// discussion atomically. The plan must preview this proposal and folder; failures retain evidence.
+    pub fn create_specification_from_proposal(
+        &self,
+        proposal_id: &str,
+        folder: &str,
+        plan_id: &str,
+    ) -> Result<SpecificationRow, WorkbenchError> {
+        let proposal = {
+            let reads = self.core.reads()?;
+            let proposal = review::creation::load(&reads, proposal_id)?;
+            review::creation::require_pending(&reads, &proposal)?;
+            proposal
+        };
+        let prepared = self
+            .writer()?
+            .creation_previews
+            .get(plan_id)
+            .cloned()
+            .ok_or_else(|| {
+                WorkbenchError::Conflict(
+                    "Review a current creation preview before creating this specification.".into(),
+                )
+            })?;
+        if prepared.creation_proposal_id.as_deref() != Some(proposal_id)
+            || prepared.project_id != proposal.summary.project_id
+            || prepared.root != proposal.summary.root
+            || prepared.folder != folder
+        {
+            return Err(WorkbenchError::Conflict(
+                "The proposal or folder changed after preview.".into(),
+            ));
+        }
+        let project = project(&self.core.catalog(), &proposal.summary.project_id)?;
+        let manifest = proposal
+            .files
+            .iter()
+            .map(|f| creation::ManifestEntry {
+                relative_path: f.relative_path.clone(),
+                digest: f.digest.clone(),
+            })
+            .collect();
+        let id = creation::create(
+            &self.core,
+            &project,
+            &prepared,
+            &proposal.summary.title,
+            manifest,
+        )?;
+        self.writer()?.creation_previews.remove(plan_id);
+        specification(&self.core.catalog(), &id)
+    }
+
+    /// Returns the retained creation history, or explicit absence for a manual or discovered specification.
+    pub fn specification_origin(
+        &self,
+        specification_id: &str,
+    ) -> Result<Option<SpecificationOrigin>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let origin: Option<String>=reads.query_row("SELECT creation_proposal_id FROM creation_operations WHERE specification_id=?1 AND state='complete' AND creation_proposal_id IS NOT NULL",[specification_id],|r|r.get(0)).optional()?;
+        origin.map(|id| {
+            let proposal=review::creation::load(&reads,&id)?;
+            let operation: String=reads.query_row("SELECT id FROM creation_operations WHERE specification_id=?1 AND creation_proposal_id=?2 AND state='complete'",rusqlite::params![specification_id,id],|r|r.get(0))?;
+            creation::origin(&reads,&operation,&proposal,specification_id)
+        }).transpose()
     }
     pub fn list_documents(
         &self,
@@ -353,21 +480,34 @@ impl Workbench {
         specification_id: &str,
         cancellation: &Cancellation,
     ) -> Result<Vec<DocumentEntry>, WorkbenchError> {
+        Ok(self
+            .document_inventory_with_cancellation(specification_id, cancellation)?
+            .entries)
+    }
+    /// The documents of a specification together with a warning for every entry that could not
+    /// be inventoried (unreadable, not Unicode, or a name that is no specification path). Such an
+    /// entry never fails the inventory; the other documents stay readable (REQ-048.6).
+    pub fn document_inventory_with_cancellation(
+        &self,
+        specification_id: &str,
+        cancellation: &Cancellation,
+    ) -> Result<DocumentInventory, WorkbenchError> {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
-        Ok(files::inventory_with_cancellation(&root, cancellation)?
-            .into_iter()
-            .map(|file| DocumentEntry {
-                title: Path::new(&file.relative)
-                    .file_name()
-                    .and_then(|v| v.to_str())
-                    .unwrap_or(&file.relative)
-                    .into(),
-                kind: files::kind(&file.relative),
-                size: file.metadata.len(),
-                relative_path: file.relative,
-            })
-            .collect())
+        let inventory = files::inventory_with_cancellation(&root, cancellation)?;
+        Ok(DocumentInventory {
+            entries: inventory
+                .files
+                .into_iter()
+                .map(|file| DocumentEntry {
+                    title: file.relative.file_name().into(),
+                    kind: files::kind(file.relative.as_str()),
+                    size: file.metadata.len(),
+                    relative_path: file.relative.into_string(),
+                })
+                .collect(),
+            warnings: inventory.warnings,
+        })
     }
     pub fn read_document(
         &self,
@@ -500,11 +640,9 @@ impl Workbench {
             ));
         }
         let root = self.specification_root(specification_id)?;
-        let path = files::relative_path(relative_path)?;
-        if !files::inventory_with_cancellation(&root, cancellation)?
-            .iter()
-            .any(|entry| entry.relative == relative_path)
-        {
+        let path = spec_path::SpecPath::parse(relative_path)?;
+        let relative_path = path.as_str();
+        if files::inventory_entry(&root, &path, cancellation)?.is_none() {
             return Err(WorkbenchError::Unavailable(
                 "The anchor source is outside this specification inventory.".into(),
             ));
@@ -548,11 +686,8 @@ impl Workbench {
     ) -> Result<AssetData, WorkbenchError> {
         cancellation.check()?;
         let root = self.specification_root(specification_id)?;
-        let path = files::relative_path(relative_path)?;
-        if !files::inventory_with_cancellation(&root, cancellation)?
-            .iter()
-            .any(|entry| entry.relative == relative_path)
-        {
+        let path = spec_path::SpecPath::parse(relative_path)?;
+        if files::inventory_entry(&root, &path, cancellation)?.is_none() {
             return Err(WorkbenchError::Unavailable(
                 "The asset is outside this specification inventory.".into(),
             ));

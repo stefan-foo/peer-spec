@@ -41,14 +41,28 @@
     return content <= available ? (available - content) / 2 : Math.min(0, Math.max(available - content, offset));
   }
 
+  // Wraps a diagram's SVG in its clipping viewport and transformed canvas inside `container`.
+  function mountViewport(container, svg, id) {
+    const viewport = document.createElement("div");
+    viewport.className = "diagram-viewport";
+    const canvas = document.createElement("div");
+    canvas.className = "diagram-canvas";
+    canvas.appendChild(svg);
+    viewport.appendChild(canvas);
+    container.appendChild(viewport);
+    container.dataset.peerSpecDiagramId = id;
+    return { container, svg, viewport, canvas };
+  }
+
   // Owns one SVG's fit size, focal transform and pointer interaction within a stable clipping rectangle.
+  // `mounted` comes from mountViewport; `width` is the viewport's measured width.
   class DiagramViewport {
-    constructor(container, svg, id, definition, previous) {
-      this.container = container;
+    constructor(mounted, id, definition, previous, width) {
+      this.container = mounted.container;
       this.id = id;
       this.definition = definition;
-      this.naturalWidth = svg.viewBox.baseVal.width;
-      this.naturalHeight = svg.viewBox.baseVal.height;
+      this.naturalWidth = mounted.svg.viewBox.baseVal.width;
+      this.naturalHeight = mounted.svg.viewBox.baseVal.height;
       this.scale = previous?.definition === definition ? previous.scale : 1;
       this.x = 0;
       this.y = 0;
@@ -56,22 +70,15 @@
       this.height = 0;
       this.drag = null;
       this.suppressClick = false;
-      this.viewport = document.createElement("div");
-      this.viewport.className = "diagram-viewport";
-      this.canvas = document.createElement("div");
-      this.canvas.className = "diagram-canvas";
-      this.canvas.appendChild(svg);
-      this.viewport.appendChild(this.canvas);
-      container.appendChild(this.viewport);
-      container.dataset.peerSpecDiagramId = id;
-      this.resize(previous);
+      this.viewport = mounted.viewport;
+      this.canvas = mounted.canvas;
+      this.resize(previous, width);
       this.resizeObserver = new ResizeObserver(() => this.resize());
       this.resizeObserver.observe(this.viewport);
       this.bindPan();
     }
 
-    resize(previous) {
-      const width = this.viewport.clientWidth;
+    resize(previous, width = this.viewport.clientWidth) {
       if (width <= 0 || (width === this.width && !previous)) return;
       const height = Math.min(480, Math.max(96, this.naturalHeight * Math.min(1, width / this.naturalWidth)));
       const old = previous?.definition === this.definition ? previous : this;
@@ -219,15 +226,28 @@
       schedule();
     },
     install(container, id, definition, value) {
-      if (String(value) !== generation) return false;
-      const svg = container.querySelector("svg");
-      const bounds = svg?.viewBox?.baseVal;
-      if (!bounds || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height)
-        || bounds.width <= 0 || bounds.height <= 0) return false;
-      const previous = viewports.get(id);
-      previous?.release();
-      viewports.set(id, new DiagramViewport(container, svg, id, definition, previous));
-      return true;
+      return this.installAll([{ container, diagramID: id, definition }], value)[0];
+    },
+    // Installs several viewports and says, for each, whether it was installed. Their widths are measured
+    // together, after every viewport is in the document: one layout for all of them, not one per diagram.
+    installAll(entries, value) {
+      const mounted = entries.map(({ container, diagramID: id }) => {
+        if (String(value) !== generation) return null;
+        const svg = container.querySelector("svg");
+        const bounds = svg?.viewBox?.baseVal;
+        if (!bounds || !Number.isFinite(bounds.width) || !Number.isFinite(bounds.height)
+          || bounds.width <= 0 || bounds.height <= 0) return null;
+        const previous = viewports.get(id);
+        previous?.release();
+        return { previous, elements: mountViewport(container, svg, id) };
+      });
+      const widths = mounted.map(entry => entry?.elements.viewport.clientWidth);
+      mounted.forEach((entry, index) => {
+        if (entry === null) return;
+        const { diagramID: id, definition } = entries[index];
+        viewports.set(id, new DiagramViewport(entry.elements, id, definition, entry.previous, widths[index]));
+      });
+      return mounted.map(entry => entry !== null);
     },
     pruneDetached() {
       for (const [id, entry] of viewports) {

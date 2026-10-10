@@ -38,7 +38,11 @@ fn rename_is_persistent_label_only_and_rejects_blank_or_stale_commands() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
-        .add_project(&fixture.path("project"), "Original label")
+        .add_project(
+            &fixture.path("project"),
+            "Original label",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project = &added.catalog.projects[0];
     let specification = &project.specifications[0];
@@ -97,7 +101,11 @@ fn remove_and_reopen_preserve_identity_configuration_discussions_and_other_proje
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
-        .add_project(&fixture.path("project"), "Retained label")
+        .add_project(
+            &fixture.path("project"),
+            "Retained label",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project_id = &added.project_id;
     let configured = app
@@ -133,7 +141,11 @@ fn remove_and_reopen_preserve_identity_configuration_discussions_and_other_proje
         .unwrap();
     std::fs::create_dir_all(fixture.root.join("other")).unwrap();
     let other = app
-        .add_project(&fixture.path("other"), "Other project")
+        .add_project(
+            &fixture.path("other"),
+            "Other project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let preview = app
         .preview_creation(project_id, "specs", "Pending preview")
@@ -160,7 +172,11 @@ fn remove_and_reopen_preserve_identity_configuration_discussions_and_other_proje
     assert_eq!(app.list_catalog().unwrap().projects.len(), 1);
     assert!(app.list_catalog().unwrap().standalone_specs.is_empty());
     let restored = app
-        .add_project(&fixture.path("project"), "Ignored replacement label")
+        .add_project(
+            &fixture.path("project"),
+            "Ignored replacement label",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(restored.project_id, *project_id);
     let restored = restored
@@ -225,7 +241,11 @@ fn failed_creation_never_blocks_removal_and_retained_recovery_ignores_tree_visib
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project = &added.catalog.projects[0];
     let preview = app
@@ -233,10 +253,12 @@ fn failed_creation_never_blocks_removal_and_retained_recovery_ignores_tree_visib
         .unwrap();
     let database = fixture.database();
     database.execute_batch("CREATE TRIGGER interrupt_registration BEFORE INSERT ON specifications BEGIN SELECT RAISE(FAIL, 'Injected registration failure'); END;").unwrap();
-    assert!(matches!(
-        app.create_specification(&project.id, "specs", "Created", "Created", &preview.plan_id),
-        Err(WorkbenchError::Storage(_))
-    ));
+    let created =
+        app.create_specification(&project.id, "specs", "Created", "Created", &preview.plan_id);
+    assert!(
+        matches!(created, Err(WorkbenchError::Storage(_))),
+        "{created:?}"
+    );
     // The published folder could not be registered: the creation is failed, offered for
     // discard, and does not block the project (REQ-049.3, SCN-160).
     assert_eq!(
@@ -277,7 +299,11 @@ fn failed_creation_never_blocks_removal_and_retained_recovery_ignores_tree_visib
         "complete"
     );
     let restored = restarted
-        .add_project(&fixture.path("project"), "Ignored")
+        .add_project(
+            &fixture.path("project"),
+            "Ignored",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(restored.catalog.projects[0].specifications.len(), 2);
     assert_eq!(
@@ -301,7 +327,11 @@ fn failed_removal_keeps_the_opened_catalog_and_current_creation_preview() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let added = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project = &added.catalog.projects[0];
     let preview = app
@@ -332,7 +362,9 @@ fn filesystem_update_and_posted_activity_are_independent_and_durable() {
     let source = fixture.root.join("project/specs/Original/README.md");
     let stamp = std::time::SystemTime::now() + std::time::Duration::from_secs(600);
     let set_modified = |path: &std::path::Path, time| {
-        std::fs::File::open(path)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(path)
             .unwrap()
             .set_times(std::fs::FileTimes::new().set_modified(time))
             .unwrap();
@@ -347,7 +379,11 @@ fn filesystem_update_and_posted_activity_are_independent_and_durable() {
     );
     let app = fixture.app();
     let project = app
-        .add_project(&fixture.path("project"), "Project")
+        .add_project(
+            &fixture.path("project"),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let spec = project.catalog.projects[0].specifications[0].clone();
     let epoch = stamp
@@ -357,7 +393,10 @@ fn filesystem_update_and_posted_activity_are_independent_and_durable() {
     assert_eq!(spec.modified_at, Some(epoch));
     assert_eq!(spec.last_activity_at, None);
     let draft = app
-        .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&spec.id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Discussion", "Posted comment")

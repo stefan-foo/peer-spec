@@ -88,11 +88,11 @@ final class AgentSettings: ObservableObject {
         } catch { editPreferencesFailure = WorkbenchErrorPresentation.describe(error) }
         do {
             let defaults = try await workbench.inlineChatDefaults()
-            defaultModelID = defaults?.model ?? ""
+            defaultModelID = defaults?.model.modelId ?? ""
             defaultReasoningEffort = defaults?.reasoningEffort ?? ""
             do {
                 let repair = try await workbench.diagramRepairDefaults()
-                diagramRepairModelID = repair?.model ?? ""
+                diagramRepairModelID = repair?.model.modelId ?? ""
                 diagramRepairReasoningEffort = repair?.reasoningEffort ?? ""
             } catch {
                 failure = "Diagram repair settings: \(WorkbenchErrorPresentation.describe(error))"
@@ -100,7 +100,7 @@ final class AgentSettings: ObservableObject {
             let configuration = try await workbench.agentConfiguration()
             guard setup == nil, !isDiscovering, modelID.isEmpty, let configuration else { return }
             executablePath = configuration.executablePath
-            modelID = defaults?.model ?? configuration.model
+            modelID = (defaults?.model ?? configuration.model).modelId
             reasoningEffort = defaults?.reasoningEffort ?? configuration.reasoningEffort
             mcpServersEnabled = configuration.mcpServersEnabled
             pluginsEnabled = configuration.pluginsEnabled
@@ -192,7 +192,7 @@ final class AgentSettings: ObservableObject {
                 editingActivities.values.forEach { $0.models = result.models }
                 executablePath = result.configuration?.executablePath ?? result.executablePath
                 if modelID.isEmpty {
-                    modelID = defaultModelID.isEmpty ? (result.configuration?.model ?? "") : defaultModelID
+                    modelID = defaultModelID.isEmpty ? (result.configuration?.model.modelId ?? "") : defaultModelID
                     reasoningEffort = defaultModelID.isEmpty ? (result.configuration?.reasoningEffort ?? "") : defaultReasoningEffort
                 }
                 if defaultModelID.isEmpty {
@@ -249,7 +249,7 @@ final class AgentSettings: ObservableObject {
         guard canSaveDiagramRepairSettings else { return false }
         do {
             try await workbench.saveDiagramRepairDefaults(defaults: InlineChatDefaults(
-                model: diagramRepairModelID, reasoningEffort: diagramRepairReasoningEffort
+                model: .codex(diagramRepairModelID), reasoningEffort: diagramRepairReasoningEffort
             ))
             failure = nil
             return true
@@ -267,10 +267,10 @@ final class AgentSettings: ObservableObject {
     /// Saves startup defaults separately from temporary selections made in a composer.
     func saveProviderSettings() async -> Bool {
         guard canSaveProviderSettings else { return false }
-        let defaults = InlineChatDefaults(model: defaultModelID, reasoningEffort: defaultReasoningEffort)
+        let defaults = InlineChatDefaults(model: .codex(defaultModelID), reasoningEffort: defaultReasoningEffort)
         let previousModel = modelID
         let previousEffort = reasoningEffort
-        modelID = defaults.model
+        modelID = defaults.model.modelId
         reasoningEffort = defaults.reasoningEffort
         guard await configure() else {
             modelID = previousModel
@@ -289,7 +289,7 @@ final class AgentSettings: ObservableObject {
 
     /// Stores the exact model and effort the caller validated against the discovered models. It never replaces a choice.
     func configure(selection: InlineChatDefaults? = nil) async -> Bool {
-        let selection = selection ?? InlineChatDefaults(model: modelID, reasoningEffort: reasoningEffort)
+        let selection = selection ?? InlineChatDefaults(model: .codex(modelID), reasoningEffort: reasoningEffort)
         guard !isDiscovering, !isConfiguring else { return false }
         isConfiguring = true
         defer { isConfiguring = false }

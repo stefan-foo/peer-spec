@@ -2,6 +2,7 @@
 use peer_spec_core::{StoreRefusal, Workbench, WorkbenchError};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
+#[cfg(unix)] // Permission-bit fixtures; Windows tests skip those steps.
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
@@ -36,6 +37,7 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
+        #[cfg(unix)]
         let _ = std::fs::set_permissions(&self.root, std::fs::Permissions::from_mode(0o700));
         let _ = std::fs::remove_dir_all(&self.root);
     }
@@ -60,6 +62,22 @@ fn contents(directory: &Path) -> BTreeMap<String, Vec<u8>> {
         }
     }
     found
+}
+
+/// The number of entries in `root`, without the sibling `*.start-fresh.lock` files that Windows
+/// openers take beside a data directory (SPEC-008 design §4.6).
+fn entries(root: &Path) -> usize {
+    std::fs::read_dir(root)
+        .unwrap()
+        .filter(|entry| {
+            !entry
+                .as_ref()
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".start-fresh.lock")
+        })
+        .count()
 }
 
 fn user_version(directory: &Path) -> i64 {
@@ -92,7 +110,8 @@ fn earlier_development_stores_are_refused_byte_for_byte_unmodified() {
 #[test]
 fn newer_stores_are_refused_unmodified_without_deletion_advice() {
     let fixture = Fixture::new();
-    fixture.fabricate(12);
+    // One above this build's schema 18: how an older build sees an upgraded store.
+    fixture.fabricate(19);
     let before = contents(&fixture.data());
     let Err(error) = fixture.open() else {
         panic!("a newer store must be refused");
@@ -127,7 +146,7 @@ fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
     assert_eq!(stamp.as_bytes()[8], b'-');
     assert_eq!(contents(&archived), before);
     assert_eq!(fresh.workbench.data_directory(), fixture.data());
-    assert_eq!(user_version(&fixture.data()), 11);
+    assert_eq!(user_version(&fixture.data()), 18);
     assert_eq!(
         std::fs::read_to_string(fixture.data().join("objects/LAYOUT")).unwrap(),
         "1"
@@ -138,11 +157,10 @@ fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
 }
 
 #[test]
-fn a_folder_of_other_files_is_refused_and_never_archived_or_narrowed() {
+fn a_folder_of_other_files_is_refused_and_never_archived() {
     let fixture = Fixture::new();
     std::fs::create_dir_all(fixture.data()).unwrap();
     std::fs::write(fixture.data().join("notes.txt"), b"user file").unwrap();
-    std::fs::set_permissions(fixture.data(), std::fs::Permissions::from_mode(0o755)).unwrap();
     let before = contents(&fixture.data());
     let refused = StoreRefusal::NotADataDirectory {
         path: fixture.data().to_string_lossy().into_owned(),
@@ -156,11 +174,18 @@ fn a_folder_of_other_files_is_refused_and_never_archived_or_narrowed() {
         Err(WorkbenchError::StoreRefused(refusal)) if refusal == refused
     ));
     assert_eq!(contents(&fixture.data()), before);
-    assert_eq!(
-        std::fs::read_dir(&fixture.root).unwrap().count(),
-        1,
-        "nothing archived"
-    );
+    assert_eq!(entries(&fixture.root), 1, "nothing archived");
+}
+
+#[cfg(unix)] // Unix-only: permission bits of a refused folder of other files are never narrowed.
+#[test]
+fn a_folder_of_other_files_keeps_its_permission_bits() {
+    let fixture = Fixture::new();
+    std::fs::create_dir_all(fixture.data()).unwrap();
+    std::fs::write(fixture.data().join("notes.txt"), b"user file").unwrap();
+    std::fs::set_permissions(fixture.data(), std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(fixture.open().is_err());
+    assert!(Workbench::start_fresh(Some(fixture.data().to_str().unwrap()), "test").is_err());
     assert_eq!(
         std::fs::metadata(fixture.data())
             .unwrap()
@@ -179,9 +204,10 @@ fn start_fresh_is_refused_for_a_current_store() {
         Workbench::start_fresh(Some(fixture.data().to_str().unwrap()), "test"),
         Err(WorkbenchError::Conflict(_))
     ));
-    assert_eq!(std::fs::read_dir(&fixture.root).unwrap().count(), 1);
+    assert_eq!(entries(&fixture.root), 1);
 }
 
+#[cfg(unix)] // Unix-only: refuses the rename through the parent's permission bits.
 #[test]
 fn a_failed_archive_rename_leaves_the_original_untouched() {
     let fixture = Fixture::new();
@@ -193,7 +219,7 @@ fn a_failed_archive_rename_leaves_the_original_untouched() {
     std::fs::set_permissions(&fixture.root, std::fs::Permissions::from_mode(0o700)).unwrap();
     assert!(matches!(result, Err(WorkbenchError::Io(_))));
     assert_eq!(contents(&fixture.data()), before);
-    assert_eq!(std::fs::read_dir(&fixture.root).unwrap().count(), 1);
+    assert_eq!(entries(&fixture.root), 1);
     assert_eq!(user_version(&fixture.data()), 10);
 }
 
@@ -207,6 +233,6 @@ fn a_held_store_is_not_archived() {
         Err(WorkbenchError::StoreRefused(StoreRefusal::InUse { holder: Some(holder), .. }))
             if holder.interface == "First"
     ));
-    assert_eq!(std::fs::read_dir(&fixture.root).unwrap().count(), 2);
+    assert_eq!(entries(&fixture.root), 2);
     drop(first);
 }

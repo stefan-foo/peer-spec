@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 /// Behavior for the next explicit submission; restoring this value never starts an agent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionComposerMode {
     #[default]
     Comment,
@@ -17,11 +18,12 @@ pub enum DiscussionComposerMode {
 /// Durable discussion choices. An absent model uses the saved provider defaults until selected.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerPreferences {
     pub mode: DiscussionComposerMode,
     pub model: Option<InlineChatDefaults>,
     /// None follows app settings; an explicit choice survives changes to those defaults.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub automatically_apply_edits: Option<bool>,
 }
 

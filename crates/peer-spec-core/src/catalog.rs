@@ -1,4 +1,6 @@
 //! Catalog discovery and filtering. Only configured roots are enumerated; queries use cached values.
+use crate::platform::OpenRefusal;
+use crate::spec_path::SpecPath;
 use crate::{cancellation::Cancellation, domain::*, files, storage::Store};
 use rusqlite::params;
 use std::path::Path;
@@ -49,22 +51,29 @@ pub(crate) fn filter(catalog: &CatalogSnapshot, query: &str) -> CatalogSnapshot 
         .collect();
     result
 }
+/// Parses configured discovery roots into canonical specification paths. Overlap is decided
+/// name by name on case- and accent-folded names, stricter than any volume's own comparison, so a
+/// root can never enclose another on any filesystem.
 pub(crate) fn validate_roots(roots: &[String]) -> Result<Vec<String>, WorkbenchError> {
-    let mut normalized = Vec::new();
+    let mut normalized: Vec<(SpecPath, SpecPath)> = Vec::new();
     for root in roots {
-        let path = files::relative_path(root)?;
-        let value = files::path_string(&path)?;
-        if normalized.iter().any(|other: &String| {
-            Path::new(&folded(&value)).starts_with(folded(other))
-                || Path::new(&folded(other)).starts_with(folded(&value))
-        }) {
+        let path = SpecPath::parse(root)?;
+        // Folding never introduces a separator, so the folded text is a specification path too.
+        let key = SpecPath::parse(&folded(path.as_str()))?;
+        if normalized
+            .iter()
+            .any(|(_, other)| key.starts_with(other) || other.starts_with(&key))
+        {
             return Err(WorkbenchError::InvalidInput(format!(
                 "Discovery roots overlap at {root}. Keep only one of the overlapping roots."
             )));
         }
-        normalized.push(value);
+        normalized.push((path, key));
     }
-    Ok(normalized)
+    Ok(normalized
+        .into_iter()
+        .map(|(path, _)| path.into_string())
+        .collect())
 }
 pub(crate) fn register_spec(
     store: &Store,
@@ -88,13 +97,20 @@ pub(crate) fn register_spec(
             return Err(WorkbenchError::Conflict("This folder is inside another registered specification. Open its existing root instead.".into()));
         }
     }
-    let prefix = format!("{path_text}/");
-    let upper = format!("{path_text}0");
-    let descendant: bool = store.connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM specifications WHERE path>=?1 AND path<?2 AND identity!=?3)",
-        params![prefix, upper, folder_identity],
-        |r| r.get(0),
+    // Descendants are decided by path components, so the platform's separator never matters;
+    // the text prefix only narrows the candidates.
+    let mut candidates = store.connection.prepare(
+        "SELECT path FROM specifications WHERE path>?1 AND substr(path,1,length(?1))=?1 AND identity!=?2",
     )?;
+    let mut descendant = false;
+    for other in candidates.query_map(params![path_text, folder_identity], |r| {
+        r.get::<_, String>(0)
+    })? {
+        if Path::new(&other?).starts_with(path) {
+            descendant = true;
+            break;
+        }
+    }
     if descendant {
         return Err(WorkbenchError::Conflict(
             "This folder encloses another registered specification.".into(),
@@ -134,7 +150,7 @@ impl ProjectScan {
 }
 /// One configured root and the candidates observed beneath it.
 struct RootScan {
-    relative: std::path::PathBuf,
+    relative: SpecPath,
     complete: bool,
     unavailable: bool,
     specifications: Vec<ObservedSpecification>,
@@ -143,7 +159,7 @@ struct RootScan {
 struct ObservedSpecification {
     path: String,
     identity: String,
-    relative: String,
+    relative: SpecPath,
     modified_at: i64,
 }
 
@@ -178,7 +194,7 @@ pub(crate) fn observe_project(
     let mut roots = Vec::new();
     for relative_root in &project.roots {
         cancellation.check()?;
-        let path = files::relative_path(relative_root)?;
+        let path = SpecPath::parse(relative_root)?;
         let directory = match files::open_relative(&root, &path, true) {
             Ok(directory) => directory,
             Err(error) => {
@@ -198,8 +214,18 @@ pub(crate) fn observe_project(
         let mut specifications = Vec::new();
         let mut examined = 0;
         let mut complete = true;
-        let names = match files::names_with_cancellation(&directory, cancellation) {
-            Ok(names) => names,
+        let names = match files::listing_with_cancellation(&directory, cancellation) {
+            Ok(listing) => {
+                complete &= !listing
+                    .warnings
+                    .iter()
+                    .any(|warning| matches!(warning, files::EntryWarning::CaseCollision(_)));
+                examined += listing.warnings.len();
+                for warning in &listing.warnings {
+                    warnings.push(warning.message(Some(relative_root)));
+                }
+                listing.names
+            }
             Err(error) => {
                 warnings.push(format!("{relative_root}: {error}"));
                 roots.push(RootScan {
@@ -228,8 +254,10 @@ pub(crate) fn observe_project(
                 Ok(child) => child,
                 Err(error)
                     if matches!(
-                        error.raw_os_error(),
-                        Some(libc::ENOTDIR) | Some(libc::ELOOP) | Some(libc::ENOENT)
+                        crate::platform::open_refusal(&error),
+                        Some(
+                            OpenRefusal::Link | OpenRefusal::NotFound | OpenRefusal::NotADirectory
+                        )
                     ) =>
                 {
                     continue;
@@ -255,7 +283,20 @@ pub(crate) fn observe_project(
                 }
                 Ok(metadata) => metadata,
             };
-            let relative = path.join(&name);
+            warnings.extend(
+                metadata
+                    .warnings
+                    .iter()
+                    .map(|warning| format!("{relative_root}/{name}/{warning}")),
+            );
+            let relative = match path.join(&name) {
+                Ok(relative) => relative,
+                Err(error) => {
+                    warnings.push(format!("{relative_root}/{name}: {error}"));
+                    complete = false;
+                    continue;
+                }
+            };
             let identity = files::identity(&child)?;
             // Reopen from the held project descriptor before publishing an observed identity.
             let current = match files::open_relative(&root, &relative, true) {
@@ -272,9 +313,9 @@ pub(crate) fn observe_project(
                 continue;
             }
             specifications.push(ObservedSpecification {
-                path: files::path_string(&Path::new(&project.path).join(&relative))?,
+                path: files::path_string(&files::os_path(Path::new(&project.path), &relative))?,
                 identity,
-                relative: files::path_string(&relative)?,
+                relative,
                 modified_at: metadata.modified_at,
             });
         }
@@ -290,6 +331,13 @@ pub(crate) fn observe_project(
         project_available: true,
         roots,
     })
+}
+
+/// Whether a registered specification's stored project-relative path names a folder directly in
+/// `root`, compared name by name. A stored value that is not a specification path (a standalone
+/// specification's empty path) is in no root.
+pub(crate) fn directly_under(relative_path: &str, root: &SpecPath) -> bool {
+    SpecPath::parse(relative_path).is_ok_and(|path| path.parent().as_ref() == Some(root))
 }
 
 // Runs once on the observing thread while a project walk is in progress (tests only).
@@ -348,7 +396,7 @@ pub(crate) fn publish_project_scan(
             }
             for prior in &project.specifications {
                 cancellation.check()?;
-                if Path::new(&prior.relative_path).parent() == Some(root.relative.as_path()) {
+                if directly_under(&prior.relative_path, &root.relative) {
                     store.connection.execute(
                         "UPDATE specifications SET available=0 WHERE id=?",
                         [&prior.id],
@@ -360,19 +408,18 @@ pub(crate) fn publish_project_scan(
         let mut observed = Vec::new();
         for candidate in &root.specifications {
             cancellation.check()?;
-            let current =
-                match files::open_relative(&project_root, Path::new(&candidate.relative), true) {
-                    Ok(current) => current,
-                    Err(WorkbenchError::NotFound(_)) => continue,
-                    Err(error) => {
-                        warnings.push(format!(
-                            "{}: changed during discovery ({error}).",
-                            candidate.relative
-                        ));
-                        root.complete = false;
-                        continue;
-                    }
-                };
+            let current = match files::open_relative(&project_root, &candidate.relative, true) {
+                Ok(current) => current,
+                Err(WorkbenchError::NotFound(_)) => continue,
+                Err(error) => {
+                    warnings.push(format!(
+                        "{}: changed during discovery ({error}).",
+                        candidate.relative
+                    ));
+                    root.complete = false;
+                    continue;
+                }
+            };
             if files::identity(&current)? != candidate.identity {
                 root.complete = false;
                 continue;
@@ -382,7 +429,7 @@ pub(crate) fn publish_project_scan(
                 Path::new(&candidate.path),
                 &candidate.identity,
                 Some(&project.id),
-                &candidate.relative,
+                candidate.relative.as_str(),
             ) {
                 Ok(id) => {
                     store.connection.execute(
@@ -400,7 +447,7 @@ pub(crate) fn publish_project_scan(
         if root.complete {
             for prior in &project.specifications {
                 cancellation.check()?;
-                if Path::new(&prior.relative_path).parent() == Some(root.relative.as_path())
+                if directly_under(&prior.relative_path, &root.relative)
                     && !observed.contains(&prior.id)
                 {
                     store.connection.execute(
@@ -421,6 +468,69 @@ mod tests {
     use super::*;
 
     #[test]
+    fn discovery_root_name_warnings_leave_other_candidates_available_and_collisions_incomplete() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-spec-names-{}", uuid::Uuid::new_v4()));
+        let project_path = directory.join("project");
+        let specs = project_path.join("specs");
+        std::fs::create_dir_all(&specs).unwrap();
+        if let Err(error) = crate::platform::fixtures::make_case_sensitive(&specs) {
+            if crate::platform::HOST_OS != crate::platform::HostOs::Windows
+                && error.kind() == std::io::ErrorKind::Unsupported
+            {
+                std::fs::remove_dir_all(&directory).unwrap();
+                eprintln!("case-collision fixture unavailable: {error}");
+                return;
+            }
+            panic!("enable directory case sensitivity: {error}");
+        }
+        for name in ["COLLISION", "Collision", "Readable"] {
+            std::fs::create_dir(specs.join(name)).unwrap();
+            std::fs::write(specs.join(name).join("README.md"), "# Specification\n").unwrap();
+        }
+        let non_unicode = crate::platform::fixtures::create_non_unicode_file(&specs, "metadata");
+        let store = Store::open(
+            crate::storage::DataDirectory::acquire(&directory.join("data"), "test").unwrap(),
+        )
+        .unwrap();
+        let (canonical, identity) = files::canonical_directory(&project_path).unwrap();
+        let id = crate::projects::register_project(
+            &store,
+            &canonical,
+            &identity,
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
+        let project = store.catalog().unwrap().projects.remove(0);
+        let mut scan = observe_project(&project, &identity, &Cancellation::new()).unwrap();
+        let root = scan
+            .roots
+            .iter()
+            .find(|root| root.relative.as_str() == "specs")
+            .unwrap();
+        assert!(!root.complete);
+        assert!(!root.unavailable);
+        assert_eq!(root.specifications.len(), 1);
+        assert_eq!(scan.warnings().len(), 2 + usize::from(non_unicode));
+        for name in ["COLLISION", "Collision"] {
+            assert!(
+                scan.warnings()
+                    .iter()
+                    .any(|warning| warning.starts_with(&format!("specs/{name}: ")))
+            );
+        }
+        publish_project_scan(&store, &project, &mut scan, &Cancellation::new()).unwrap();
+        let specifications = store.catalog().unwrap().projects.remove(0).specifications;
+        assert_eq!(specifications.len(), 1);
+        assert!(specifications[0].path.ends_with("Readable"));
+        assert!(specifications[0].available);
+        assert_eq!(store.project_identity(&id).unwrap(), identity);
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn reappearing_project_cannot_publish_an_obsolete_unavailable_scan() {
         let directory =
             std::env::temp_dir().join(format!("peer-spec-scan-race-{}", uuid::Uuid::new_v4()));
@@ -436,8 +546,14 @@ mod tests {
         )
         .unwrap();
         let (canonical, identity) = files::canonical_directory(&project_path).unwrap();
-        let id =
-            crate::projects::register_project(&store, &canonical, &identity, "Project").unwrap();
+        let id = crate::projects::register_project(
+            &store,
+            &canonical,
+            &identity,
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap();
         let expected = store.project_identity(&id).unwrap();
         let project = store.catalog().unwrap().projects.remove(0);
         let cancellation = Cancellation::new();

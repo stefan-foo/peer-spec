@@ -23,6 +23,7 @@ pub const MESSAGE_PAGE_SIZE: usize = 50;
 
 /// One conversation with the derived state its interface needs, read in one consistent snapshot.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConversationSnapshot {
     pub conversation: Conversation,
     /// The message a person may still correct, when there is one.
@@ -32,11 +33,15 @@ pub struct ConversationSnapshot {
     pub active_run_id: Option<String>,
     /// The conversation's newest personal run of any status, with the same filtering.
     pub latest_run_id: Option<String>,
+    /// Present when the discussion's agent context runs under an older containment policy than
+    /// a new context would (D20, SCN-258); starting a new agent context applies the newer one.
+    pub newer_containment_policy: Option<crate::agent::ContainmentPolicyNotice>,
 }
 
 /// One transcript page. `after` is the cursor that produced it: the ordinal of the message
 /// before the page, or 0 for the first page. The next page starts after the last message.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct MessagePage {
     pub after: i64,
     pub messages: Vec<Message>,
@@ -56,11 +61,14 @@ impl Workbench {
         let editable_message_id = editable_message_id(&transaction, &conversation)?;
         let (active_run_id, latest_run_id) =
             crate::agent::personal_run_ids(&transaction, conversation_id)?;
+        let newer_containment_policy =
+            crate::agent::containment_notice(&transaction, conversation_id)?;
         Ok(ConversationSnapshot {
             conversation,
             editable_message_id,
             active_run_id,
             latest_run_id,
+            newer_containment_policy,
         })
     }
 

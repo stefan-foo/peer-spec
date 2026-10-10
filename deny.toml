@@ -1,0 +1,72 @@
+# cargo-deny configuration for the dependency gate (SPEC-008 ADR-005, REQ-059).
+# The licence lists must match supply-chain/policy.toml; `scripts/dependency-gate.py consistency`
+# checks that. Run through `python scripts/dependency-gate.py cargo`.
+
+[graph]
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+]
+all-features = true
+
+[advisories]
+# RustSec; yanked versions fail. Each ignored advisory needs an id and a reason.
+yanked = "deny"
+# Both are unmaintained notices, not vulnerabilities; re-check on every Tauri upgrade.
+ignore = [
+    { id = "RUSTSEC-2025-0057", reason = "fxhash is unmaintained; reached on Windows and Linux through selectors 0.24 <- kuchikiki <- tauri-utils and tauri-runtime-cef. No safe upgrade; the maintained replacement needs an upstream Tauri change (D34)." },
+    { id = "RUSTSEC-2024-0370", reason = "proc-macro-error is unmaintained, a build-time proc-macro only; appears only in cargo-deny's merged multi-target graph via tauri-runtime-wry's tauri/gtk3 on the macOS path. The real Linux build uses GTK4 and does not contain it (D34)." },
+]
+
+[licenses]
+# Shipped allowlist from supply-chain/policy.toml. GPL, AGPL, LGPL, SSPL, BUSL and non-commercial
+# licences are not listed, so they fail. MPL-2.0 is allowed for packages used unmodified from
+# crates.io only (D30): `[sources]` below refuses git and foreign registries, and a `[patch]` of an
+# MPL package needs the user's approval (supply-chain/policy.toml).
+allow = [
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CC0-1.0",
+    "ISC",
+    "MIT",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.93
+# The allowlist is shared with npm, so a Rust graph need not use every entry.
+unused-allowed-license = "allow"
+# Weak-copyleft exceptions from supply-chain/policy.toml: unmodified, listed in notices, replaceable.
+# Redundant for MPL-2.0 since D30, kept equal to the policy's UniFFI record.
+exceptions = [
+    { allow = ["MPL-2.0"], crate = "uniffi" },
+    { allow = ["MPL-2.0"], crate = "uniffi_bindgen" },
+    { allow = ["MPL-2.0"], crate = "uniffi_core" },
+    { allow = ["MPL-2.0"], crate = "uniffi_internal_macros" },
+    { allow = ["MPL-2.0"], crate = "uniffi_macros" },
+    { allow = ["MPL-2.0"], crate = "uniffi_meta" },
+    { allow = ["MPL-2.0"], crate = "uniffi_pipeline" },
+    { allow = ["MPL-2.0"], crate = "uniffi_udl" },
+    # Build-only licences (D34): cargo-deny cannot express a class, so each is scoped to the exact
+    # crate version. Both are reached only through cef-dll-sys's build-dependency download-cef.
+    { allow = ["bzip2-1.0.6"], crate = "libbz2-rs-sys@0.2.5" },
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots@1.0.9" },
+]
+
+[licenses.private]
+# Workspace crates use the repository LICENSE and are unpublished (`publish = false`).
+ignore = true
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []

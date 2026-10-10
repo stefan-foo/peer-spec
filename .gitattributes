@@ -1,2 +1,24 @@
+# Text files use LF in the repository and in every checkout, so builds, digests and lock hashes
+# match on every OS (SPEC-008 REQ-060.2).
+* text=auto eol=lf
+
+# Binary types are never converted.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.icns binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.tar binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.sqlite binary
+*.db binary
+
 # Preserve verified third-party inputs exactly, including upstream whitespace.
 vendor/** -text -whitespace linguist-vendored
