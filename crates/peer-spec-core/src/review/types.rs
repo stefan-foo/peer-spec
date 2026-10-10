@@ -84,7 +84,10 @@ pub struct ProposalSummary {
     pub predecessor_id: Option<String>,
     pub conversation_id: String,
     pub specification_id: String,
-    pub run_id: String,
+    /// Who proposed it. Flattened so that a local run's summary keeps its original `run_id`
+    /// field in retained evidence and admission inputs.
+    #[serde(flatten)]
+    pub origin: ProposalOrigin,
     pub rationale: String,
     pub group_digest: String,
     pub base_revision: String,
@@ -95,6 +98,59 @@ pub struct ProposalSummary {
     /// Transcript placement; the committed run answer takes precedence over this publication anchor.
     #[serde(default)]
     pub after_message_id: Option<String>,
+}
+
+/// Where an immutable proposal came from (SPEC-009 design, "Persistence and compatibility").
+///
+/// Serialized without a tag: a local run is the original `{"run_id": …}` shape of every proposal
+/// retained before schema 23, and a peer publication is `{"publication": {…}}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProposalOrigin {
+    /// An agent run on this device (`proposals.run_id`, a real `agent_runs` row).
+    LocalRun { run_id: String },
+    /// An Editor's agent edit that the host of a shared specification received (D12). No local
+    /// run exists; the submitter is authenticated, the agent is the submitter's claim.
+    PeerPublication { publication: PeerPublication },
+}
+
+impl ProposalOrigin {
+    /// The originating local run, `None` for a peer publication.
+    pub fn run_id(&self) -> Option<&str> {
+        match self {
+            Self::LocalRun { run_id } => Some(run_id),
+            Self::PeerPublication { .. } => None,
+        }
+    }
+
+    /// The peer publication, `None` for a local run.
+    pub fn publication(&self) -> Option<&PeerPublication> {
+        match self {
+            Self::LocalRun { .. } => None,
+            Self::PeerPublication { publication } => Some(publication),
+        }
+    }
+}
+
+/// The evidence of a peer publication: the authenticated submitter as recorded when the host
+/// received it, the agent the submitter claims wrote the edit, and the shared session operation
+/// that carried it. Interfaces show the proposer as "‹provider› · ‹person›'s agent"; whoever
+/// decides it on this device is the acceptor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PeerPublication {
+    /// The submitter (`people.id`), never the own person.
+    pub person_id: String,
+    /// The submitter's name when the host received the edit.
+    pub person_label: String,
+    /// Claimed agent provider (stored provider id, for example `codex`).
+    pub agent_provider: String,
+    /// Claimed agent model.
+    pub agent_model: String,
+    /// The shared session (UUID) and the submitter's operation (UUID) that carried the edit.
+    pub session: String,
+    pub operation: String,
 }
 
 /// Current proposal versions and remaining affected files of one specification, from one database

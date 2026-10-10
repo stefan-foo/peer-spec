@@ -2322,7 +2322,7 @@ struct ConversationSessionDriver {
         notificationRun.runId = UUID().uuidString
         let suggestion = ProposalSummary(ordinal: 1, proposalId: UUID().uuidString, predecessorId: nil,
             conversationId: notificationConversation.id, specificationId: modelSpecification.id,
-            runId: notificationRun.runId, rationale: "Fixture", groupDigest: "fixture", baseRevision: "fixture",
+            origin: .localRun(runId: notificationRun.runId), rationale: "Fixture", groupDigest: "fixture", baseRevision: "fixture",
             affectedPaths: ["README.md"], status: .pending, operationStatus: nil, diagnostic: nil, afterMessageId: nil,
             placementMessageId: notificationRun.runId, isOutstanding: true)
         let editOutcome = AgentActionOutcome(action: AgentAction(intent: .requestEdit,

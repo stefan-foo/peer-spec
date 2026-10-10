@@ -7,16 +7,24 @@
 //! messages; an Editor also publishes agent edits. Every other command kind is host-only and
 //! refused with `RoleDenied`.
 //!
+//! An Editor's agent edit (`PublishProposal`, D12) becomes a `PeerPublication` proposal of the
+//! review module. With automatic application it is applied through the journalled source
+//! writer between two writer transactions (the proposal, then the answer with its records);
+//! otherwise it waits in the host's review list, and the share runtime announces the host's later
+//! decision ([`disclosure::disclose_decisions`]).
+//!
 //! Deduplication: a receipt is stored under (session, member, op) with the command's
 //! [`command_input_digest`]. An identical retry returns the stored receipt; a changed input under
 //! the same operation fails with `OperationConflict` and stores nothing. Terminal refusals are
 //! stored like successes; a storage failure is not, so the guest may retry it.
 //!
-//! Lock order: writer, then the session view, then the access list. `role`, `events_after` and
+//! Lock order: the share's agent-edit lock (held without the writer across one edit), then the
+//! writer, then the session view, then the access list. `role`, `events_after` and
 //! `object` never take the writer.
 use super::ShareScope;
 use super::disclosure::{self, local_conversation, local_message};
 use super::log::{LogWriter, SessionView, records_after};
+use crate::agent::scheduling::ConflictPolicy;
 use crate::collaboration::host::CommitNotifier;
 use crate::collaboration::identity::KeyPin;
 use crate::collaboration::protocol::command::{
@@ -28,8 +36,8 @@ use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
     CorrectMessageInput, CreateDiscussionInput, DiscussionCreatedBody, DiscussionRef,
     DiscussionRenamedBody, MemberAdmittedBody, MemberIdentity, MessageCorrectedBody,
-    MessagePostedBody, PostMessageInput, PublishProposalInput, RenameDiscussionInput, Scope,
-    SessionAuthority, Space,
+    MessagePostedBody, PostMessageInput, ProposalPublishedBody, ProposalRejectedBody,
+    PublishProposalInput, RenameDiscussionInput, Scope, SessionAuthority, Space,
 };
 use crate::collaboration::trust::MemberRole;
 use crate::conversations::shared::{
@@ -39,18 +47,18 @@ use crate::conversations::shared::{
 };
 use crate::conversations::{Actor as Author, DiscussionOwner, DiscussionScope, MessageSync};
 use crate::people::PersonId;
-use crate::spec_path::SpecPath;
+use crate::review::{
+    AutomaticApplication, PeerPreparation, PeerPublication, ProposalStatus, ProposalSummary,
+    ProposedEdit,
+};
 use crate::{ChangeKind, CoreState, WorkbenchError, files};
 use rusqlite::{OptionalExtension, params};
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-
-/// Largest total of an agent edit's new text (D12 bound, as for local proposals).
-const MAX_EDIT_BYTES: usize = 4 * 1024 * 1024;
 
 /// A person's access to the shared specification (`share_access`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,6 +113,16 @@ pub(super) struct ShareAuthority {
     access: Mutex<HashMap<KeyPin, Access>>,
     auto_apply: AtomicBool,
     notifier: Mutex<Option<CommitNotifier>>,
+    /// Serializes this share's Editor agent edits (D12), from the base check to the answer.
+    edits: Mutex<()>,
+}
+
+/// How far the publication transaction of an agent edit answered it.
+enum Publication {
+    /// Answered (a stored receipt, a refusal, or an edit waiting for the host's review).
+    Answered(Receipt),
+    /// Recorded for automatic application, or already decided: answer with its application.
+    Apply(WireUuid),
 }
 
 impl ShareAuthority {
@@ -127,6 +145,7 @@ impl ShareAuthority {
             access: Mutex::new(access),
             auto_apply: AtomicBool::new(auto_apply),
             notifier: Mutex::new(None),
+            edits: Mutex::new(()),
         }
     }
 
@@ -220,52 +239,17 @@ impl ShareAuthority {
         command: &CommandEnvelope,
         digest: &str,
     ) -> Result<Receipt, Refusal> {
-        // An agent edit's bases are compared with the files outside the writer.
-        let edit = match command.kind {
-            CommandKind::PublishProposal if member.role >= MemberRole::Editor => {
-                Some(self.check_edit(core, command))
-            }
-            _ => None,
-        };
-        let (receipt, _) = self.transact(core, false, |log, replications| {
+        if command.kind == CommandKind::PublishProposal {
+            return self.publish_proposal(core, member, command, digest);
+        }
+        let (receipt, _) = self.transact::<_, Refusal>(core, false, |log, replications| {
             let connection = log.connection();
-            let stored: Option<(String, String)> = connection
-                .query_row(
-                    "SELECT input_digest,receipt FROM share_receipts
-                     WHERE session=?1 AND member=?2 AND op=?3",
-                    params![
-                        self.session.to_string(),
-                        member.member.to_string(),
-                        command.op.to_string()
-                    ],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )
-                .optional()
-                .map_err(WorkbenchError::from)?;
-            if let Some((stored_digest, receipt)) = stored {
-                if stored_digest != digest {
-                    return Err(Refusal {
-                        category: ErrorCategory::OperationConflict,
-                        stored: false,
-                    });
-                }
-                return Ok(serde_json::from_str::<Receipt>(&receipt)
-                    .map_err(|_| Refusal::terminal(ErrorCategory::ReceiptUnavailable))?);
+            if let Some(receipt) = self.stored_receipt(log, member, command, digest)? {
+                return Ok(receipt);
             }
-            let required =
-                required_role(command.kind).ok_or(Refusal::terminal(ErrorCategory::RoleDenied))?;
-            if member.role < required {
-                return Err(Refusal::terminal(ErrorCategory::RoleDenied));
-            }
-            ensure_member(log, member.member, &member.pin, &member.label, member.role)?;
+            self.admit(log, member, command.kind)?;
             let person = crate::people::upsert_remote(connection, &member.pin, &member.label)?;
-            let result = match edit {
-                Some(edit) => {
-                    edit?;
-                    None
-                }
-                None => self.execute(log, replications, member, &person, command)?,
-            };
+            let result = self.execute(log, replications, member, &person, command)?;
             let receipt = Receipt {
                 op: command.op,
                 state: ReceiptState::Committed,
@@ -497,35 +481,296 @@ impl ShareAuthority {
             .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))?)
     }
 
-    /// Checks an Editor's agent edit against the current files (D12): bounded size, distinct
-    /// specification paths, and every base equal to the file's current digest (`StaleReview`
-    /// otherwise). Applying it is refused with `FeatureDisabled`: the journalled source writer
-    /// applies only proposals that originate in a local agent run (`proposals.run_id`), and a
-    /// remote edit has none, so neither automatic application nor host review exists yet.
-    fn check_edit(&self, core: &CoreState, command: &CommandEnvelope) -> Result<(), Refusal> {
-        let input: PublishProposalInput = input(command)?;
-        let total: usize = input.edits.iter().map(|edit| edit.after_source.len()).sum();
-        if input.edits.is_empty()
-            || input.edits.len() > files::INVENTORY_LIMIT
-            || total + input.rationale.len() > MAX_EDIT_BYTES
-        {
-            return Err(Refusal::terminal(ErrorCategory::LimitExceeded));
+    /// The receipt stored for an identical earlier submission of `command`, if any; a changed
+    /// input under the same operation is refused with `OperationConflict` and stores nothing.
+    fn stored_receipt(
+        &self,
+        log: &LogWriter<'_>,
+        member: &MemberIdentity,
+        command: &CommandEnvelope,
+        digest: &str,
+    ) -> Result<Option<Receipt>, Refusal> {
+        let stored: Option<(String, String)> = log
+            .connection()
+            .query_row(
+                "SELECT input_digest,receipt FROM share_receipts
+                 WHERE session=?1 AND member=?2 AND op=?3",
+                params![
+                    self.session.to_string(),
+                    member.member.to_string(),
+                    command.op.to_string()
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(WorkbenchError::from)?;
+        let Some((stored_digest, receipt)) = stored else {
+            return Ok(None);
+        };
+        if stored_digest != digest {
+            return Err(Refusal {
+                category: ErrorCategory::OperationConflict,
+                stored: false,
+            });
         }
-        let mut paths = HashSet::new();
-        for edit in &input.edits {
-            let path = SpecPath::parse(&edit.relative_path)
-                .map_err(|_| Refusal::terminal(ErrorCategory::InvalidFrame))?;
-            if !paths.insert(path.as_str().to_owned()) {
-                return Err(Refusal::terminal(ErrorCategory::InvalidFrame));
+        serde_json::from_str::<Receipt>(&receipt)
+            .map(Some)
+            .map_err(|_| Refusal::terminal(ErrorCategory::ReceiptUnavailable))
+    }
+
+    /// Checks the member's role for `kind` (D11) and records the member in the session.
+    fn admit(
+        &self,
+        log: &mut LogWriter<'_>,
+        member: &MemberIdentity,
+        kind: CommandKind,
+    ) -> Result<(), Refusal> {
+        let required = required_role(kind).ok_or(Refusal::terminal(ErrorCategory::RoleDenied))?;
+        if member.role < required {
+            return Err(Refusal::terminal(ErrorCategory::RoleDenied));
+        }
+        ensure_member(log, member.member, &member.pin, &member.label, member.role)?;
+        Ok(())
+    }
+
+    /// `PublishProposal` (D12): an Editor's agent edit becomes a `PeerPublication` proposal of
+    /// the host's specification, attributed to the authenticated member and the agent it names.
+    ///
+    /// A new edit is checked against the current files outside the writer (an edit whose base
+    /// differs from a current file is refused `StaleReview` and records nothing). With
+    /// "Apply agent edits automatically" off, the proposal, its `ProposalPublished` record and the
+    /// `awaiting_review` receipt commit together and the edit waits in the host's review list.
+    /// With it on, the proposal commits first, the journalled source writer applies it
+    /// ([`Self::apply_publication`]) and the answer commits afterwards. A retry of an operation
+    /// that recorded its proposal and stopped before its receipt continues from the proposal.
+    ///
+    /// Agent edits of one share run one at a time, so the base check of a later edit sees every
+    /// earlier edit's files: two edits of different files both apply, and of two edits from the
+    /// same base the later one is out of date.
+    fn publish_proposal(
+        &self,
+        core: &CoreState,
+        member: &MemberIdentity,
+        command: &CommandEnvelope,
+        digest: &str,
+    ) -> Result<Receipt, Refusal> {
+        let _serial = lock(&self.edits);
+        let parsed: Result<PublishProposalInput, Refusal> = input(command);
+        // Raised only for an edit not recorded yet, after deduplication: an applied edit's base
+        // is no longer current, and its retry must still find its receipt.
+        let prepared = match &parsed {
+            Ok(input) if member.role >= MemberRole::Editor => {
+                Some(prepare_edit(core, &self.scope.specification_id, input))
             }
-            let current = disclosure::current_digest(core, &self.scope.specification_id, &path)?;
-            if current.as_deref() != Some(edit.base_digest.as_str()) {
-                return Err(Refusal::terminal(ErrorCategory::StaleReview));
+            _ => None,
+        };
+        let auto_apply = self.auto_apply.load(Ordering::SeqCst);
+        let (step, _) = self.transact::<_, Refusal>(core, false, |log, _| {
+            if let Some(receipt) = self.stored_receipt(log, member, command, digest)? {
+                return Ok(Publication::Answered(receipt));
+            }
+            self.admit(log, member, command.kind)?;
+            let input = parsed?;
+            let connection = log.connection();
+            let proposal = input.proposal.to_string();
+            let undecided = match crate::review::find_proposal(connection, &proposal)? {
+                Some(summary) => {
+                    let own = summary.origin.publication().is_some_and(|publication| {
+                        publication.session == self.session.to_string()
+                            && publication.operation == command.op.to_string()
+                    });
+                    if !own {
+                        return Err(Refusal::terminal(ErrorCategory::OperationConflict));
+                    }
+                    matches!(
+                        summary.status,
+                        ProposalStatus::Pending | ProposalStatus::Conflicted
+                    )
+                }
+                None => {
+                    let prepared =
+                        prepared.ok_or(Refusal::terminal(ErrorCategory::RoleDenied))??;
+                    let PeerPreparation::Ready(prepared) = prepared else {
+                        return Err(Refusal::terminal(ErrorCategory::StaleReview));
+                    };
+                    let conversation = input
+                        .conversation
+                        .ok_or(Refusal::terminal(ErrorCategory::InvalidFrame))?;
+                    let local = self.disclosed_conversation(log, conversation)?;
+                    let person =
+                        crate::people::upsert_remote(connection, &member.pin, &member.label)?;
+                    let person_label = crate::people::person(connection, &person)?.label;
+                    crate::review::publish_peer_prepared(
+                        connection,
+                        prepared,
+                        &proposal,
+                        &local,
+                        PeerPublication {
+                            person_id: person.as_str().to_owned(),
+                            person_label,
+                            agent_provider: input.agent.provider.clone(),
+                            agent_model: input.agent.model.clone(),
+                            session: self.session.to_string(),
+                            operation: command.op.to_string(),
+                        },
+                    )?;
+                    true
+                }
+            };
+            // A decided proposal is answered with its decision whatever the setting is now.
+            if auto_apply || !undecided {
+                return Ok(Publication::Apply(input.proposal));
+            }
+            if !log.view().proposals.contains_key(&input.proposal) {
+                log.push(
+                    KnownEventKind::ProposalPublished,
+                    Actor::Member(member.member),
+                    &ProposalPublishedBody {
+                        proposal: input.proposal,
+                        conversation: input.conversation,
+                        rationale: input.rationale.clone(),
+                        files: input
+                            .edits
+                            .iter()
+                            .map(|edit| edit.relative_path.clone())
+                            .collect(),
+                        agent: input.agent.clone(),
+                    },
+                )?;
+            }
+            let receipt = committed(command.op, log.view().last_sequence(), "awaiting_review");
+            store_receipt(
+                connection,
+                self.session,
+                member.member,
+                command.op,
+                digest,
+                &receipt,
+            )?;
+            Ok(Publication::Answered(receipt))
+        })?;
+        match step {
+            Publication::Answered(receipt) => Ok(receipt),
+            Publication::Apply(proposal) => {
+                self.apply_publication(core, member, command, digest, proposal)
             }
         }
-        // Read for its intent: the outcome is the same until remote edits have a source writer.
-        let _auto_apply = self.auto_apply.load(Ordering::SeqCst);
-        Err(Refusal::terminal(ErrorCategory::FeatureDisabled))
+    }
+
+    /// Applies a recorded peer publication through the journalled source writer, the path of an
+    /// automatically applied local agent edit (admission, journal steps, crash recovery), then
+    /// answers in one transaction with the records: applied, a `SourceRevisionPublished` naming
+    /// the proposal and agent with the member as actor, and the `applied` receipt; or refused,
+    /// the proposal rejected, `ProposalRejected` and the failed receipt. A changed affected file
+    /// is `StaleReview` with no file written. While a source operation of the specification is in
+    /// flight or awaits the host's recovery decision, the answer is `RecoveryRequired` and is not
+    /// stored, so a retry continues once the host resolved it.
+    fn apply_publication(
+        &self,
+        core: &CoreState,
+        member: &MemberIdentity,
+        command: &CommandEnvelope,
+        digest: &str,
+        proposal: WireUuid,
+    ) -> Result<Receipt, Refusal> {
+        let id = proposal.to_string();
+        let recorded = |core: &CoreState| -> Result<ProposalSummary, Refusal> {
+            crate::review::find_proposal(&*core.reads()?, &id)?.ok_or(Refusal {
+                category: ErrorCategory::StorageUnavailable,
+                stored: false,
+            })
+        };
+        let summary = recorded(core)?;
+        let attempt = match (summary.status, summary.operation_status) {
+            (ProposalStatus::Accepted, _) => Ok(()),
+            (ProposalStatus::Rejected, _) => Err(ErrorCategory::StaleReview),
+            (ProposalStatus::Pending | ProposalStatus::Conflicted, None) => {
+                match crate::review::apply_agent_proposal_with_policy(
+                    core,
+                    &id,
+                    None,
+                    ConflictPolicy::CurrentBehavior,
+                ) {
+                    Ok(AutomaticApplication::Applied | AutomaticApplication::AlreadySatisfied) => {
+                        Ok(())
+                    }
+                    Ok(AutomaticApplication::LeftForReview(_))
+                    | Err(WorkbenchError::Conflict(_)) => Err(ErrorCategory::StaleReview),
+                    Err(WorkbenchError::RecoveryRequired(_)) => {
+                        Err(ErrorCategory::RecoveryRequired)
+                    }
+                    Ok(AutomaticApplication::StoppedOnError(_)) | Err(_) => {
+                        Err(ErrorCategory::StorageUnavailable)
+                    }
+                }
+            }
+            _ => Err(ErrorCategory::RecoveryRequired),
+        };
+        // Settled by its source operation even when a later step of the attempt failed.
+        let applied = recorded(core)?.status == ProposalStatus::Accepted;
+        let refusal = match attempt {
+            _ if applied => None,
+            Err(ErrorCategory::RecoveryRequired) => {
+                return Err(Refusal {
+                    category: ErrorCategory::RecoveryRequired,
+                    stored: false,
+                });
+            }
+            Err(category) => Some(category),
+            Ok(()) => Some(ErrorCategory::StorageUnavailable),
+        };
+        let manifest = if applied {
+            Some(disclosure::read_manifest(
+                core,
+                &self.scope.specification_id,
+            )?)
+        } else {
+            None
+        };
+        let (receipt, _) = self.transact(core, false, |log, _| {
+            let connection = log.connection();
+            let receipt = match refusal {
+                None => {
+                    disclosure::disclose_decisions(log, manifest.as_deref())?;
+                    committed(command.op, log.view().last_sequence(), "applied")
+                }
+                Some(category) => {
+                    if !crate::review::refuse_peer_publication(connection, &id)? {
+                        return Err(Refusal {
+                            category: ErrorCategory::RecoveryRequired,
+                            stored: false,
+                        });
+                    }
+                    if !log
+                        .view()
+                        .proposals
+                        .get(&proposal)
+                        .is_some_and(|viewed| viewed.decided())
+                    {
+                        log.push(
+                            KnownEventKind::ProposalRejected,
+                            Actor::Host,
+                            &ProposalRejectedBody {
+                                proposal,
+                                reason: refused_reason(category).into(),
+                            },
+                        )?;
+                    }
+                    failed(command.op, category)
+                }
+            };
+            store_receipt(
+                connection,
+                self.session,
+                member.member,
+                command.op,
+                digest,
+                &receipt,
+            )?;
+            Ok::<_, Refusal>(receipt)
+        })?;
+        crate::review::publish_peer_decision(core, &self.scope.specification_id)?;
+        Ok(receipt)
     }
 
     fn store_refusal(
@@ -667,6 +912,53 @@ fn required_role(kind: CommandKind) -> Option<MemberRole> {
         | CommandKind::ReopenDiscussion => Some(MemberRole::Commenter),
         CommandKind::PublishProposal => Some(MemberRole::Editor),
         _ => None,
+    }
+}
+
+/// Checks an agent edit against the host's current files and installs its objects, without the
+/// writer (see [`crate::review::prepare_peer_publication`]).
+fn prepare_edit(
+    core: &CoreState,
+    specification_id: &str,
+    input: &PublishProposalInput,
+) -> Result<PeerPreparation, Refusal> {
+    let edits = input
+        .edits
+        .iter()
+        .map(|edit| ProposedEdit {
+            relative_path: edit.relative_path.clone(),
+            expected_revision: edit.base_digest.clone(),
+            after_source: edit.after_source.clone(),
+        })
+        .collect();
+    Ok(crate::review::prepare_peer_publication(
+        core,
+        specification_id,
+        &input.rationale,
+        edits,
+    )?)
+}
+
+/// The reason a refused agent edit returns to its submitter with.
+fn refused_reason(category: ErrorCategory) -> &'static str {
+    match category {
+        ErrorCategory::StaleReview => {
+            "The documents changed since this edit was made. Run the agent again on the latest version."
+        }
+        _ => "The host could not apply this change.",
+    }
+}
+
+/// A committed receipt whose result names the agent edit's `outcome`.
+fn committed(op: WireUuid, through_seq: Option<Sequence>, outcome: &str) -> Receipt {
+    let mut result = Map::new();
+    result.insert("outcome".into(), Value::String(outcome.into()));
+    Receipt {
+        op,
+        state: ReceiptState::Committed,
+        through_seq,
+        result: Some(result),
+        failure: None,
     }
 }
 
