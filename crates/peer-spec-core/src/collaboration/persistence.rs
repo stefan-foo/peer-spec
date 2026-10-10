@@ -45,6 +45,40 @@ pub(crate) fn upgrade_to_17(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 18 → 19 (revision 2026-10-10, D11): `known_people.last_role` takes Viewer, Commenter
+/// and Editor; a remembered Contributor becomes an Editor. Rebuilds `known_people` with its bound
+/// trigger inside the store's upgrade transaction; every row is kept.
+pub(crate) fn upgrade_to_19(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE known_people_19 (
+            key_pin TEXT NOT NULL PRIMARY KEY CHECK(length(key_pin)=64 AND key_pin NOT GLOB '*[^0-9a-f]*'),
+            label TEXT NOT NULL CHECK(length(CAST(label AS BLOB)) BETWEEN 1 AND 128 AND length(trim(label))>0),
+            first_admitted_ms INTEGER NOT NULL CHECK(typeof(first_admitted_ms)='integer' AND first_admitted_ms>=0),
+            last_admitted_ms INTEGER NOT NULL CHECK(typeof(last_admitted_ms)='integer' AND last_admitted_ms>=first_admitted_ms),
+            last_role TEXT NOT NULL CHECK(last_role IN('Viewer','Commenter','Editor')));
+         INSERT INTO known_people_19
+            SELECT key_pin,label,first_admitted_ms,last_admitted_ms,
+                   CASE last_role WHEN 'Contributor' THEN 'Editor' ELSE last_role END
+            FROM known_people;
+         DROP TABLE known_people;
+         ALTER TABLE known_people_19 RENAME TO known_people;
+         CREATE TRIGGER known_people_bound BEFORE INSERT ON known_people
+            WHEN NOT EXISTS(SELECT 1 FROM known_people WHERE key_pin=NEW.key_pin)
+            AND (SELECT count(*) FROM known_people)>=1000
+            BEGIN SELECT RAISE(ABORT,'known_people full'); END;",
+    )?;
+    Ok(())
+}
+
+/// The stored name of a role in `known_people.last_role`.
+fn stored_role(role: MemberRole) -> &'static str {
+    match role {
+        MemberRole::Viewer => "Viewer",
+        MemberRole::Commenter => "Commenter",
+        MemberRole::Editor => "Editor",
+    }
+}
+
 /// Checked persisted choice. Missing/corrupt records never become a default preference.
 pub(crate) struct StoredCapability {
     pub enabled: bool,
@@ -139,7 +173,8 @@ impl KnownPeopleStore for SqliteTrustStore<'_> {
             let pin = KeyPin::parse(&pin).map_err(|_| TrustStoreError::InvalidStoredState)?;
             let role = match role.as_str() {
                 "Viewer" => MemberRole::Viewer,
-                "Contributor" => MemberRole::Contributor,
+                "Commenter" => MemberRole::Commenter,
+                "Editor" => MemberRole::Editor,
                 _ => return Err(TrustStoreError::InvalidStoredState),
             };
             if last < first {
@@ -169,7 +204,7 @@ impl KnownPeopleStore for SqliteTrustStore<'_> {
         people.remember(pin, label, role, now_ms)?;
         self.transaction.execute("INSERT INTO known_people VALUES(?1,?2,?3,?3,?4)
             ON CONFLICT(key_pin) DO UPDATE SET label=excluded.label,last_admitted_ms=excluded.last_admitted_ms,last_role=excluded.last_role",
-            params![pin.to_string(),label,now_ms as i64,match role { MemberRole::Viewer => "Viewer", MemberRole::Contributor => "Contributor" }])?;
+            params![pin.to_string(),label,now_ms as i64,stored_role(role)])?;
         Ok(())
     }
     fn forget_person(&self, pin: &KeyPin) -> Result<bool, TrustStoreError> {
