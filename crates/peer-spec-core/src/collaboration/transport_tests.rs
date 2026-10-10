@@ -407,10 +407,14 @@ fn transfer(stall: Duration) {
     let mut polls = 0_u32;
     let until = Instant::now() + Duration::from_secs(60);
     while received.len() < TOTAL {
-        assert!(Instant::now() < until, "transfer stalled at {}", received.len());
+        assert!(
+            Instant::now() < until,
+            "transfer stalled at {}",
+            received.len()
+        );
         polls += 1;
         // The sender's buffers fill meanwhile, so it waits for space.
-        if polls % 32 == 0 {
+        if polls.is_multiple_of(32) {
             thread::sleep(stall);
         }
         match connection.read(&mut buffer, Instant::now() + Duration::from_millis(1)) {
