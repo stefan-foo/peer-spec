@@ -616,6 +616,7 @@ fn open_paths(
 
 /// Opens one data connection with the host pinned and attaches it as `path`: a control attach
 /// (no token) returns the new group's token; an object or presence attach presents it.
+#[allow(clippy::too_many_arguments)]
 pub fn attach(
     scope: &Arc<CollaborationConnectionScope>,
     identity: &DeviceIdentity,

@@ -342,7 +342,7 @@ pub struct RenameDiscussionInput {
     pub title: String,
 }
 
-/// `ResolveDiscussion` and `ReopenDiscussion` take a [`DiscussionRef`].
+// `ResolveDiscussion` and `ReopenDiscussion` take a [`DiscussionRef`].
 
 /// One file of an agent edit: the base it was made from and the complete new text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,9 +355,16 @@ pub struct RemoteEdit {
     pub after_source: String,
 }
 
+/// The key of a committed `PublishProposal` receipt's `result` that names what became of the edit.
+pub const PROPOSAL_OUTCOME: &str = "outcome";
+/// [`PROPOSAL_OUTCOME`]: the edit was applied to the host's files.
+pub const PROPOSAL_APPLIED: &str = "applied";
+/// [`PROPOSAL_OUTCOME`]: the edit waits for the host's review.
+pub const PROPOSAL_AWAITING_REVIEW: &str = "awaiting_review";
+
 /// `PublishProposal` (Editor): an agent edit. With automatic application on, the host applies it
 /// at once when every base is current; otherwise it waits for the host's review. The receipt's
-/// `result` carries `{"outcome": "applied" | "awaiting_review"}`.
+/// `result` carries `{"outcome": "applied" | "awaiting_review"}` ([`PROPOSAL_OUTCOME`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PublishProposalInput {

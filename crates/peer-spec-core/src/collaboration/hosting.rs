@@ -45,17 +45,18 @@ use super::host::{
 use super::identity::{DeviceIdentity, KeyPin};
 use super::lifecycle::{CollaborationPhase, CollaborationRegistration};
 use super::pairing::JoinMode;
-use super::persistence::SqliteTrustStore;
+use super::persistence::{SqliteTrustStore, role_from_stored, stored_role};
 use super::protocol::events::{Actor, KnownEventKind};
 use super::protocol::scalar::WireUuid;
 use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody};
 use super::trust::{KnownPeople, KnownPeopleStore, MemberRole};
+use crate::execution::recover_lock as lock;
 use crate::{ChangeKind, CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::num::NonZeroU16;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// How long the end of a session or a removal waits to reach connected members before their
@@ -1228,12 +1229,7 @@ fn load_access(
     for row in rows {
         let (pin, label, role) = row?;
         let pin = KeyPin::parse(&pin).map_err(|_| damaged())?;
-        let role = match role.as_str() {
-            "Viewer" => MemberRole::Viewer,
-            "Commenter" => MemberRole::Commenter,
-            "Editor" => MemberRole::Editor,
-            _ => return Err(damaged()),
-        };
+        let role = role_from_stored(&role).ok_or_else(damaged)?;
         access.insert(pin, Access { label, role });
     }
     Ok(access)
@@ -1268,14 +1264,6 @@ fn load_known_people(workbench: &Workbench) -> Result<KnownPeople, WorkbenchErro
         .map_err(|error| WorkbenchError::Storage(error.to_string()))?;
     drop(transaction);
     Ok(people)
-}
-
-fn stored_role(role: MemberRole) -> &'static str {
-    match role {
-        MemberRole::Viewer => "Viewer",
-        MemberRole::Commenter => "Commenter",
-        MemberRole::Editor => "Editor",
-    }
 }
 
 /// The address of the default route's local network: a private or link-local address of the
@@ -1316,10 +1304,6 @@ fn not_shared() -> WorkbenchError {
 
 fn damaged() -> WorkbenchError {
     WorkbenchError::RecoveryRequired("A shared specification's record is damaged.".into())
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

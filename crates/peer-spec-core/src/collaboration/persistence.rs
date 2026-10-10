@@ -70,12 +70,22 @@ pub(crate) fn upgrade_to_19(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
-/// The stored name of a role in `known_people.last_role`.
-fn stored_role(role: MemberRole) -> &'static str {
+/// The stored name of a role (`known_people.last_role`, `share_access.role`).
+pub(super) fn stored_role(role: MemberRole) -> &'static str {
     match role {
         MemberRole::Viewer => "Viewer",
         MemberRole::Commenter => "Commenter",
         MemberRole::Editor => "Editor",
+    }
+}
+
+/// The role with the stored name `name` ([`stored_role`]).
+pub(super) fn role_from_stored(name: &str) -> Option<MemberRole> {
+    match name {
+        "Viewer" => Some(MemberRole::Viewer),
+        "Commenter" => Some(MemberRole::Commenter),
+        "Editor" => Some(MemberRole::Editor),
+        _ => None,
     }
 }
 
@@ -171,12 +181,7 @@ impl KnownPeopleStore for SqliteTrustStore<'_> {
             let first = u64::try_from(first).map_err(|_| TrustStoreError::InvalidStoredState)?;
             let last = u64::try_from(last).map_err(|_| TrustStoreError::InvalidStoredState)?;
             let pin = KeyPin::parse(&pin).map_err(|_| TrustStoreError::InvalidStoredState)?;
-            let role = match role.as_str() {
-                "Viewer" => MemberRole::Viewer,
-                "Commenter" => MemberRole::Commenter,
-                "Editor" => MemberRole::Editor,
-                _ => return Err(TrustStoreError::InvalidStoredState),
-            };
+            let role = role_from_stored(&role).ok_or(TrustStoreError::InvalidStoredState)?;
             if last < first {
                 return Err(TrustStoreError::InvalidStoredState);
             }
