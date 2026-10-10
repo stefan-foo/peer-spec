@@ -189,6 +189,78 @@
   }
 }
 
+/*
+ * Sharing (features/collaboration): a shared or joined specification adds a group before the agent
+ * status, and the bar is already full at the default 1200 px window (a 890 px column with a document
+ * shown), so the group is compact and gives way in a fixed order like the parts above. Host: the
+ * Share label goes below 960 px (the button keeps its icon and name), the avatar row below 820 px.
+ * Guest: the other people's avatars go below 1100 px; below 1000 px the host's name (its tooltip
+ * stays), the state label of a healthy link (the dot stays; Reconnecting, Paused and Ended keep
+ * theirs) and the Reconnect and Leave buttons (one "more" menu holds them) go; the state label
+ * of the other states goes below 760 px.
+ */
+.shared-actions-inline {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.shared-actions-menu {
+  display: none;
+}
+
+@container content (width < 1000px) {
+  .shared-actions-inline {
+    display: none;
+  }
+
+  .shared-actions-menu {
+    display: inline-flex;
+  }
+
+  .shared-by[data-link="Connected"] .shared-by-state {
+    display: none;
+  }
+}
+
+/* A host with two or more avatars gives the room of the Read | Source control (the View menu still has both). */
+@container content (820px <= width < 1000px) {
+  .toolbar:has(.toolbar-group-sharing:not(:has(.shared-by)) .avatar:nth-child(2))
+    .toolbar-group-presentation {
+    display: none;
+  }
+}
+
+@container content (width < 1100px) {
+  .toolbar-group-sharing:has(.shared-by) .avatar-row {
+    display: none;
+  }
+}
+
+@container content (width < 1000px) {
+  .toolbar-group-sharing .shared-by-text {
+    display: none;
+  }
+}
+
+@container content (width < 960px) {
+  .toolbar-group-sharing .share-button-label {
+    display: none;
+  }
+}
+
+@container content (width < 820px) {
+  .toolbar-group-sharing .avatar-row {
+    display: none;
+  }
+}
+
+@container content (width < 760px) {
+  .toolbar-group-sharing .shared-by-state {
+    display: none;
+  }
+}
+
 /* Windows caption buttons: 46 px by the bar height, Segoe Fluent Icons glyphs at 10 px. */
 .window-controls {
   display: flex;

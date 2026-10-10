@@ -67,7 +67,11 @@ pub trait KnownHostsStore {
 /// A guest's role in one shared specification (revision 2026-10-10, D11). The host is the
 /// owner, not a member role. Ordered by capability: each role includes the ones before it.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the wire names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum MemberRole {
     /// Reads the specification and its discussions.
     Viewer,
@@ -95,19 +99,6 @@ impl MemberRole {
             "editor" => Some(Self::Editor),
             _ => None,
         }
-    }
-}
-
-impl serde::Serialize for MemberRole {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for MemberRole {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        Self::from_name(&name).ok_or_else(|| serde::de::Error::custom("unknown MemberRole"))
     }
 }
 

@@ -169,7 +169,7 @@ export function InlineDiscussionCard({
         onSelect={(id) => {
           openInline(id, path);
         }}
-        onNew={host.startOnFocusedBlock}
+        onNew={discussions.canComment ? host.startOnFocusedBlock : null}
       />
     );
 
