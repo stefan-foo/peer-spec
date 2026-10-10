@@ -14,6 +14,7 @@ use crate::collaboration::protocol::events::{
     Actor as RecordActor, ChainError, ChainPosition, EventKind, EventRecord, EventStep,
     KnownEventKind, event_record_digest, verify_next,
 };
+use crate::collaboration::protocol::presence::is_commit;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
     DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, LinkState,
@@ -302,6 +303,10 @@ impl Applying<'_> {
             || record.actor != RecordActor::Host
             || genesis.project_label.trim().is_empty()
             || genesis.host_label.trim().is_empty()
+            || genesis
+                .repository_identity
+                .as_deref()
+                .is_some_and(|identity| !is_commit(identity))
         {
             return Err(ReplicaFailure::Invalid);
         }
@@ -347,15 +352,17 @@ impl Applying<'_> {
             .map_err(failure)?;
         self.connection
             .execute(
-                "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,host_label,role,state)
-                 VALUES(?1,?2,?3,?4,?5,?6,'joining')",
+                "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,host_label,role,state,
+                    host_repository)
+                 VALUES(?1,?2,?3,?4,?5,?6,'joining',?7)",
                 params![
                     specification_id,
                     project_id,
                     self.session().to_string(),
                     serde_json::to_string(target).map_err(|_| ReplicaFailure::Invalid)?,
                     genesis.host_label,
-                    role.as_str()
+                    role.as_str(),
+                    genesis.repository_identity
                 ],
             )
             .map_err(|error| failure(error.into()))?;

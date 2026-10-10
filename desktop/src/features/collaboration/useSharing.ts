@@ -3,8 +3,9 @@ import { useCallback, useEffect, useState } from "react";
 import { entityKeys } from "../../app/entityCache";
 import { useEntityRevision } from "../../app/useEntityRevision";
 import { useSettingsRevision } from "../../app/useSettingsChanged";
-import type { ReplicaStatus, ShareStatus } from "../../generated/bindings";
+import type { CodeContextStatus, ReplicaStatus, ShareStatus } from "../../generated/bindings";
 import {
+  collaborationContext,
   collaborationProfile,
   collaborationState,
   replicaStatus,
@@ -77,6 +78,32 @@ export function useSharing(specificationId: string | null): SharingReading {
     setTick((count) => count + 1);
   }, []);
   return { sharing: reading?.specificationId === specificationId ? reading : null, reload };
+}
+
+/**
+ * Everyone's code context in `specificationId` (SPEC-009 D16), read again with each `ShareChanged`
+ * notice (presence changes publish one). `null` while it is not shared now, not connected, or
+ * could not be read: the code context is advisory, so a failed reading shows nothing.
+ */
+export function useCodeContext(specificationId: string | null): CodeContextStatus | null {
+  const revision = useEntityRevision(entityKeys.sharing(specificationId ?? ""));
+  const [reading, setReading] = useState<{ id: string; context: CodeContextStatus | null } | null>(null);
+  useEffect(() => {
+    if (specificationId === null || !hasHost()) return;
+    let current = true;
+    collaborationContext(specificationId).then(
+      (context) => {
+        if (current) setReading({ id: specificationId, context });
+      },
+      () => {
+        if (current) setReading({ id: specificationId, context: null });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [specificationId, revision]);
+  return reading?.id === specificationId ? reading.context : null;
 }
 
 /** Whether the Collaboration capability is on; `null` until the core answered. */

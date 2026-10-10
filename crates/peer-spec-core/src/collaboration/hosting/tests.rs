@@ -796,3 +796,80 @@ fn a_crash_while_applying_an_agent_edit_is_recovered_by_the_source_journal() {
     assert_eq!(outcome(&receipt), "applied", "{receipt:?}");
     assert_eq!(revisions_naming(&fixture.records(), &proposal).len(), 1);
 }
+
+/// D16: Genesis names the host's repository by its root commit, and the host's branch, HEAD
+/// and outside changes reach presence and the code context; specification edits never count.
+#[test]
+fn a_shared_specification_carries_the_hosts_code_context() {
+    let root = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-spec-hosting-code-{}", uuid::Uuid::new_v4()));
+    let repo = root.join("repo");
+    let identity = crate::test_support::git::repository(
+        &repo,
+        &[(".specs/plan/README.md", "# Plan\n"), ("src/lib.rs", "")],
+    );
+    let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+    let specification_id = app
+        .open_specification(repo.join(".specs/plan").to_str().unwrap())
+        .unwrap()
+        .id;
+    app.set_collaboration_enabled(true).unwrap();
+    app.core.shares.use_for_tests(DeviceIdentity::ephemeral());
+    let fixture = Fixture {
+        root,
+        app: Some(app),
+        specification_id,
+    };
+    fixture.share(false);
+    let genesis: GenesisBody =
+        serde_json::from_value(serde_json::Value::Object(fixture.records()[0].body.clone()))
+            .unwrap();
+    assert_eq!(
+        genesis.repository_identity.as_deref(),
+        Some(identity.as_str())
+    );
+
+    let context = || {
+        fixture
+            .app()
+            .collaboration_context(&fixture.specification_id)
+            .unwrap()
+    };
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(10),
+        || { context().is_some_and(|context| context.you.head_short.is_some()) }
+    ));
+    let status = context().unwrap();
+    assert_eq!(status.you.branch.as_deref(), Some("main"));
+    assert_eq!(status.you.head_short.as_deref(), Some(&identity[..7]));
+    assert!(status.you.is_host && status.you.is_self && status.aligned);
+    assert_eq!(status.you.state, code_context::CodeContextState::Matches);
+
+    // A specification edit is not an outside change; a code edit is, once a notice wakes the
+    // refresh.
+    std::fs::write(repo.join("src/lib.rs"), "fn changed() {}\n").unwrap();
+    fixture.active().refresh_code();
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(10),
+        || { context().is_some_and(|context| context.you.outside_spec_changes) }
+    ));
+    assert_eq!(
+        context().unwrap().you.state,
+        code_context::CodeContextState::UncommittedCode
+    );
+    // Alone in the share, nothing is out of line with anyone.
+    assert!(context().unwrap().aligned);
+    std::fs::write(repo.join("src/lib.rs"), "").unwrap();
+    std::fs::write(repo.join(".specs/plan/README.md"), "# Changed plan\n").unwrap();
+    fixture.active().refresh_code();
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(10),
+        || { context().is_some_and(|context| !context.you.outside_spec_changes) }
+    ));
+
+    fixture
+        .app()
+        .stop_sharing(&fixture.specification_id)
+        .unwrap();
+    assert_eq!(context(), None);
+}

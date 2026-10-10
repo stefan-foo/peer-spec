@@ -48,12 +48,14 @@ use super::protocol::frame::{
     CHUNK_SIZE, ConnectionPath, Frame, FrameKind, FrameLimits, ObjectChunk,
 };
 use super::protocol::hello::Hello;
-use super::protocol::presence::{PresenceState, PresenceUpdate, presence_file};
+use super::protocol::presence::{
+    PresenceState, PresenceUpdate, presence_file, presence_repository,
+};
 use super::protocol::replication::{
     MAX_OBJECT_REQUEST_DIGESTS, ObjectReply, ObjectRequest, Resume,
 };
 use super::protocol::scalar::{Sha256Digest, WireUuid};
-use super::share::{LinkState, LinkTarget, ReplicaFailure, ReplicaSink};
+use super::share::{LinkState, LinkTarget, ReplicaFailure, ReplicaSink, RepositoryState};
 use super::tls::{self, HostKeyExpectation, PinRefusal};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
 use super::trust::{KnownHosts, TrustStoreError};
@@ -834,6 +836,7 @@ impl ReplicaLink {
             objects_wake: AtomicBool::new(false),
             presence: Mutex::new(LocalPresence {
                 file: None,
+                repository: None,
                 version: 0,
             }),
             sockets: Mutex::new(Vec::new()),
@@ -887,6 +890,26 @@ impl ReplicaLink {
         }
     }
 
+    /// Sets this person's code context (D16; `None`: no code context), sent to the host promptly.
+    /// A branch longer than the presence bound is shortened.
+    pub fn set_presence_repository(&self, repository: Option<RepositoryState>) {
+        let mut presence = self
+            .shared
+            .presence
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let repository = presence_repository(repository);
+        if presence.repository != repository {
+            presence.repository = repository;
+            presence.version += 1;
+        }
+    }
+
+    /// Whether the link still runs: false once it stopped or Collaboration was turned off.
+    pub fn is_active(&self) -> bool {
+        self.registration.with_active(|| ()).is_ok()
+    }
+
     /// Tells the link that [`ReplicaSink::outgoing`] or [`ReplicaSink::missing_objects`] may
     /// have grown, so it sends and fetches within one poll slice.
     pub fn wake(&self) {
@@ -933,6 +956,7 @@ impl LinkShared {
 /// This person's presence as last set; `version` grows with every change.
 struct LocalPresence {
     file: Option<String>,
+    repository: Option<RepositoryState>,
     version: u64,
 }
 
@@ -1417,17 +1441,23 @@ impl LinkWorker {
         let mut last_sent = Instant::now();
         loop {
             self.check(group_end)?;
-            let (version, file) = {
+            let (version, update) = {
                 let presence = self
                     .shared()
                     .presence
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                (presence.version, presence.file.clone())
+                (
+                    presence.version,
+                    PresenceUpdate {
+                        file: presence.file.clone(),
+                        repository: presence.repository.clone(),
+                    },
+                )
             };
             let due = last_update.is_none_or(|sent| sent.elapsed() >= PRESENCE_SEND_INTERVAL);
             if sent_version != Some(version) && due {
-                Self::send(connection, &PresenceUpdate { file })?;
+                Self::send(connection, &update)?;
                 sent_version = Some(version);
                 last_update = Some(Instant::now());
                 last_sent = Instant::now();

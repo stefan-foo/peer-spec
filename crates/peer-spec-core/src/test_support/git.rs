@@ -44,3 +44,28 @@ fn empty_home() -> &'static PathBuf {
         home
     })
 }
+
+/// Runs [`command`] with `args` in `root`, asserts success and returns trimmed standard output.
+pub(crate) fn run(root: &Path, args: &[&str]) -> String {
+    let output = command(root).args(args).output().unwrap();
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).unwrap().trim_end().into()
+}
+
+/// A new repository at `root` on `main` whose first commit holds `files` (relative path, text);
+/// returns that commit.
+pub(crate) fn repository(root: &Path, files: &[(&str, &str)]) -> String {
+    for (path, text) in files {
+        let path = root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    run(root, &["init", "--initial-branch=main"]);
+    run(root, &["add", "."]);
+    run(root, &["commit", "-m", "First"]);
+    run(root, &["rev-parse", "HEAD"])
+}

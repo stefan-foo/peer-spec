@@ -107,7 +107,8 @@ impl ReceiveLimits {
         control_frame_bytes: 256 * 1024,
         event_batch_events: 128,
         object_credits: 8,
-        presence_frame_bytes: 4 * 1024,
+        // A full presence state with every person's code context (D16).
+        presence_frame_bytes: 8 * 1024,
     };
 
     /// The smallest limits that still let every version-1 message through: a 64 KiB comment
@@ -116,7 +117,7 @@ impl ReceiveLimits {
         control_frame_bytes: 80 * 1024,
         event_batch_events: 1,
         object_credits: 1,
-        presence_frame_bytes: 512,
+        presence_frame_bytes: 1024,
     };
 
     fn min(self, other: Self) -> Self {

@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::Arc;
 
+/// The specification roots of a newly added project, relative to its folder.
+pub(crate) const DEFAULT_ROOTS: [&str; 2] = [".specs", "specs"];
+
 impl Workbench {
     /// Reconciles explicitly opened locators without enumerating their parents or granting writes.
     /// A recreated folder gets a new identity; unavailable histories remain retained.
@@ -444,7 +447,7 @@ pub(crate) fn register_project(
     }
     let label = project_label(label)?;
     let id = uuid::Uuid::new_v4().to_string();
-    store.connection.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal,trust) VALUES(?1,?2,?3,?4,?5,COALESCE((SELECT MAX(ordinal)+1 FROM projects),0),?6)",params![id,identity,path_text,label,"[\".specs\",\"specs\"]",storage::stored_trust(trust)])?;
+    store.connection.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal,trust) VALUES(?1,?2,?3,?4,?5,COALESCE((SELECT MAX(ordinal)+1 FROM projects),0),?6)",params![id,identity,path_text,label,serde_json::to_string(&DEFAULT_ROOTS)?,storage::stored_trust(trust)])?;
     Ok(id)
 }
 
