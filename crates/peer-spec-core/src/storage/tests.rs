@@ -712,6 +712,7 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_replica_outbox_1",
             "replica_outbox_session",
             "sqlite_autoindex_replica_sent_1",
+            "proposals_share_session",
         ]
         .map(str::to_owned),
     );
@@ -1223,5 +1224,165 @@ fn a_failed_schema_21_upgrade_leaves_the_schema_20_store_unmodified() {
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
         20
+    );
+}
+
+/// A populated store at schema 22 holding local-run proposals with their source operation,
+/// journal step, conflict evidence and result receipt: the schema 20 data upgraded by the share
+/// and replica steps.
+fn populated_schema_22(scratch: &Scratch) {
+    populated_schema_20(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for step in &UPGRADES[(20 - BASELINE_VERSION) as usize..(22 - BASELINE_VERSION) as usize] {
+        (step.apply)(&db).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,
+             status,digest_version)
+             VALUES('p1','d1','s1','r1',NULL,'{\"evidence\":\"first\"}','\"Accepted\"',2);
+         INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,
+             status,digest_version)
+             VALUES('p2','d1','s1','r1','p1','{\"evidence\":\"second\"}','\"Pending\"',2);
+         UPDATE sqlite_sequence SET seq=40 WHERE name='proposals';
+         INSERT INTO source_operations(id,proposal_id,specification_id,journal)
+             VALUES('o1','p1','s1','{\"status\":\"Applied\"}');
+         INSERT INTO operation_steps(operation_id,sequence,kind,relative_path,observed)
+             VALUES('o1',1,'Reserved','README.md','{}');
+         INSERT INTO proposal_conflicts(proposal_id,inventory) VALUES('p2','[]');
+         INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES('r1','digest','p1');
+         PRAGMA user_version=22; COMMIT; PRAGMA foreign_keys=ON;",
+    )
+    .unwrap();
+}
+
+/// The proposals and the records that reference them, with ordinals and rowids.
+fn proposal_rows(db: &Connection) -> Vec<String> {
+    [
+        "SELECT json_array(rowid,ordinal,id,conversation_id,specification_id,run_id,
+            predecessor_id,evidence,status,digest_version) FROM proposals ORDER BY ordinal",
+        "SELECT json_array(rowid,id,proposal_id,specification_id,journal) FROM source_operations",
+        "SELECT json_array(operation_id,sequence,kind,relative_path,observed) FROM operation_steps",
+        "SELECT json_array(proposal_id,inventory) FROM proposal_conflicts",
+        "SELECT json_array(run_id,digest,proposal_id) FROM agent_result_receipts",
+        "SELECT json_array(name,seq) FROM sqlite_sequence WHERE name='proposals'",
+    ]
+    .iter()
+    .flat_map(|sql| {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    })
+    .collect()
+}
+
+/// Schema 23 (SPEC-009 WP-E) tags every proposal's origin: existing proposals become local runs
+/// with every column, ordinal, reference and the sequence kept; the store refuses a local run
+/// without its run and a peer publication without its submitter or with a run, and a schema 22
+/// build refuses the store.
+#[test]
+fn schema_22_proposals_upgrade_to_local_run_origins_preserving_rows_and_references() {
+    let scratch = Scratch::new("origin-upgrade");
+    populated_schema_22(&scratch);
+    let (owned, proposals) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), proposal_rows(&db))
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    assert_eq!(proposal_rows(db), proposals);
+    let origins: Vec<(String, String)> = db
+        .prepare("SELECT id,origin FROM proposals ORDER BY ordinal")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        origins,
+        [
+            ("p1".into(), "local_run".into()),
+            ("p2".into(), "local_run".into())
+        ]
+    );
+    let violations: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(violations, 0);
+    for index in ["proposals_conversation", "proposals_share_session"] {
+        let present: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?1)",
+                [index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(present, "{index}");
+    }
+    db.execute(
+        "INSERT INTO people(id,pin,label,is_self) VALUES('ana',?1,'Ana',0)",
+        ["a".repeat(64)],
+    )
+    .unwrap();
+    let insert = |id: &str, origin: &str, run: Option<&str>, person: Option<&str>| {
+        db.execute(
+            "INSERT INTO proposals(id,conversation_id,specification_id,origin,run_id,person_id,
+                 agent_provider,agent_model,share_session,share_operation,evidence,status,
+                 digest_version)
+             VALUES(?1,'d1','s1',?2,?3,?4,?5,?5,?6,?6,'{}','\"Pending\"',2)",
+            rusqlite::params![
+                id,
+                origin,
+                run,
+                person,
+                person.map(|_| "codex"),
+                person.map(|_| uuid::Uuid::nil().to_string())
+            ],
+        )
+    };
+    assert!(insert("x1", "local_run", None, None).is_err());
+    assert!(insert("x2", "peer_publication", None, None).is_err());
+    assert!(insert("x3", "peer_publication", Some("r1"), Some("ana")).is_err());
+    assert!(insert("x4", "peer_publication", None, Some("self")).is_err());
+    insert("x5", "peer_publication", None, Some("ana")).unwrap();
+    insert("x6", "local_run", Some("r1"), None).unwrap();
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 22).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_23_upgrade_leaves_the_schema_22_proposals_unmodified() {
+    let scratch = Scratch::new("origin-rollback");
+    populated_schema_22(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its last statement, after the table was rebuilt.
+    db.execute_batch("CREATE INDEX proposals_share_session ON messages(id);")
+        .unwrap();
+    let schema = schema_entries(&db);
+    let rows = (owned_rows(&db), proposal_rows(&db));
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!((owned_rows(&db), proposal_rows(&db)), rows);
+    let origin: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('proposals') WHERE name='origin'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(origin, 0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        22
     );
 }

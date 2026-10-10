@@ -585,16 +585,16 @@ fn the_replica_upgrade_adds_its_tables_and_keeps_existing_rows() {
             .unwrap()
             .id
     };
-    // The same store one version earlier: before the replica tables.
+    // The same store at schema 21: before the replica tables (schema 22). Later steps run again
+    // over their own (already upgraded) tables.
     {
         let database = rusqlite::Connection::open(state.join("workbench.sqlite")).unwrap();
         database
-            .execute_batch(&format!(
+            .execute_batch(
                 "DROP TABLE replica_sent; DROP TABLE replica_outbox; DROP TABLE replica_files;
                  DROP TABLE replica_members; DROP TABLE replica_bindings;
-                 PRAGMA user_version={};",
-                crate::storage::SCHEMA_VERSION - 1
-            ))
+                 PRAGMA user_version=21;",
+            )
             .unwrap();
     }
     let app = Workbench::new(state.to_str().unwrap()).unwrap();

@@ -1220,7 +1220,7 @@ mod tests {
         let proposals = app.list_proposals(&fixture.conversation_id, 0).unwrap();
         assert_eq!(proposals.len(), 1);
         assert_eq!(proposals[0].status, crate::review::ProposalStatus::Pending);
-        assert_eq!(proposals[0].run_id, run.run_id);
+        assert_eq!(proposals[0].origin.run_id(), Some(run.run_id.as_str()));
         let proposal = app.read_proposal(&proposals[0].proposal_id).unwrap();
         assert!(
             proposal.files[0]
