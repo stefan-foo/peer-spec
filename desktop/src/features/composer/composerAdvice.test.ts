@@ -215,7 +215,7 @@ describe("Stop", () => {
 describe("wording", () => {
   it("names each typed reason and the mode a pending change switches to", () => {
     expect(sendUnavailableMessage({ ProviderUnavailable: { detail: "missing" } })).toBe(
-      "Codex is unavailable: missing",
+      "The agent is unavailable: missing",
     );
     expect(sendUnavailableMessage({ ModeChangePending: { selected_mode: "SingleWorker" } })).toContain(
       "Switching to Single worker.",

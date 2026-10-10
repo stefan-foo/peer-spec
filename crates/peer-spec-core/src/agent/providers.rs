@@ -1,28 +1,36 @@
 //! The provider seam (REQ-062.3, D22, design §5.6).
 //!
-//! Providers are a closed [`ProviderKind`] enum, not a trait: Codex, plus a test-only fake that
-//! proves the rest of `agent` is provider-neutral (SCN-235, SCN-252). Every place that needs
-//! provider-specific behavior matches on the kind; everything Codex speaks (its JSON-RPC
-//! protocol, process, discovery and policy translation) lives in [`codex`]. Runs, answers,
-//! questions, steering, proposals, editing jobs and worker-context maintenance use the neutral
-//! types of `agent`, so a second provider adds a variant and its module, not new interfaces.
+//! Providers are a closed [`ProviderKind`] enum, not a trait: Codex, Claude Code (SPEC-010), plus
+//! a test-only fake that proves the rest of `agent` is provider-neutral (SCN-235, SCN-252). Every
+//! place that needs provider-specific behavior matches on the kind; everything Codex speaks (its
+//! JSON-RPC protocol, discovery and policy translation) lives in [`codex`], everything Claude Code
+//! speaks (its headless stream-json CLI) in [`claude`]. Both run as child processes owned by the
+//! shared NDJSON [`process`] owner. Runs, answers, questions, steering, proposals, editing jobs
+//! and worker-context maintenance use the neutral types of `agent`, so a provider adds a variant
+//! and its module, not new interfaces.
 //!
 //! A model choice is a [`ModelRef`]: the provider and its model identifier. Before schema 12
 //! models were bare Codex model strings; [`legacy_model`] reads those stored values explicitly.
+pub(super) mod claude;
 pub(super) mod codex;
 #[cfg(test)]
 pub(super) mod fake;
+pub(super) mod process;
 
-use super::AgentModel;
+use super::{AgentModel, ClaudeCodeSettings};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-/// A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`); its
-/// [`id`](Self::id) is the lowercase prefix of a provider message's stored author.
+/// A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`,
+/// `"ClaudeCode"`); its [`id`](Self::id) is the lowercase prefix of a provider message's stored
+/// author.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProviderKind {
     Codex,
+    /// Anthropic's Claude Code CLI, installed and signed in by the user (SPEC-010). Off until the
+    /// user turns it on in Settings (E12).
+    ClaudeCode,
     /// A scripted in-process provider for core tests (SCN-235, SCN-252). It cannot compact
     /// context. Never part of a release build.
     #[cfg(test)]
@@ -45,15 +53,18 @@ impl ProviderKind {
     pub fn all() -> &'static [Self] {
         &[
             Self::Codex,
+            Self::ClaudeCode,
             #[cfg(test)]
             Self::Fake,
         ]
     }
 
-    /// The stable identifier used in stored message authors (`codex:<model>`).
+    /// The stable identifier used in stored message authors (`codex:<model>`, `claude:<model>`)
+    /// and context bindings (SPEC-010 E11).
     pub fn id(self) -> &'static str {
         match self {
             Self::Codex => "codex",
+            Self::ClaudeCode => "claude",
             #[cfg(test)]
             Self::Fake => "fake",
         }
@@ -68,6 +79,7 @@ impl ProviderKind {
     pub fn display_name(self) -> &'static str {
         match self {
             Self::Codex => "Codex",
+            Self::ClaudeCode => "Claude Code",
             #[cfg(test)]
             Self::Fake => "Fake provider",
         }
@@ -78,19 +90,48 @@ impl ProviderKind {
     pub fn compact_context(self) -> Capability {
         match self {
             Self::Codex => Capability::Available,
+            // No compaction proof has passed for Claude Code (REQ-067.9, SCN-255).
+            Self::ClaudeCode => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
     }
+
+    /// Steering a turn in progress. A provider without it refuses steering visibly; the comment
+    /// stays posted (SPEC-010 E13: Claude Code's interrupt-then-queue steering is a later
+    /// increment).
+    pub fn steer_turn(self) -> Capability {
+        match self {
+            Self::Codex => Capability::Available,
+            Self::ClaudeCode => Capability::Unavailable,
+            #[cfg(test)]
+            Self::Fake => Capability::Unavailable,
+        }
+    }
+
+    /// Whether the provider can write staged files into the run's scratch for a proposal. Claude
+    /// Code runs with read-only file tools in this increment (E13), so its instructions ask for
+    /// inline replacements or full text instead.
+    pub(super) fn stages_files(self) -> bool {
+        match self {
+            Self::Codex => true,
+            Self::ClaudeCode => false,
+            #[cfg(test)]
+            Self::Fake => true,
+        }
+    }
 }
 
-/// The models of providers that list them without discovery, for the shared selector. Codex
-/// models come from its discovery (`codex::policy::discover`); release builds list none here.
-pub(super) fn listed_models() -> Vec<AgentModel> {
+/// The models of providers that list them without discovery, for the shared selector: Claude
+/// Code's curated allowlist while it is turned on (E9, E12). Codex models come from its discovery
+/// (`codex::policy::discover`).
+pub(super) fn listed_models(claude: &ClaudeCodeSettings) -> Vec<AgentModel> {
     ProviderKind::all()
         .iter()
         .flat_map(|kind| match kind {
             ProviderKind::Codex => Vec::new(),
+            ProviderKind::ClaudeCode if claude.enabled => claude::models::models(),
+            ProviderKind::ClaudeCode => Vec::new(),
             #[cfg(test)]
             ProviderKind::Fake => fake::models(),
         })
@@ -179,6 +220,15 @@ mod tests {
         }
         assert_eq!(ProviderKind::from_id("other"), None);
         assert_eq!(ProviderKind::from_id("Codex"), None);
+        // SPEC-010 E11: the stored identifier and the wire form of Claude Code.
+        assert_eq!(
+            ProviderKind::from_id("claude"),
+            Some(ProviderKind::ClaudeCode)
+        );
+        assert_eq!(
+            serde_json::to_value(ProviderKind::ClaudeCode).unwrap(),
+            json!("ClaudeCode")
+        );
     }
 
     #[test]

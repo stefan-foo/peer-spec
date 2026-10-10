@@ -388,7 +388,9 @@ impl Workbench {
     /// setup windows adopt ([`Self::latest_agent_setup`]).
     ///
     /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
-    /// the models of every registered provider in one selector (D22, SCN-235).
+    /// the models of every registered provider in one selector (D22, SCN-235), Claude Code's
+    /// allowlist only while it is turned on. Claude Code's installation is read separately
+    /// ([`Self::claude_code_status`]).
     pub fn discover_agent_with_cancellation(
         &self,
         cancellation: &Cancellation,
@@ -432,7 +434,7 @@ impl Workbench {
             Err(error) => (false, Some(error.to_string()), Vec::new()),
         };
         let mut models = models;
-        models.extend(providers::listed_models());
+        models.extend(providers::listed_models(&settings.claude));
         let setup = AgentSetup {
             executable_path: executable.to_string_lossy().into_owned(),
             available,
@@ -470,6 +472,17 @@ impl Workbench {
                     &discovery.models,
                 )?;
             }
+            ProviderKind::ClaudeCode => {
+                let settings =
+                    persistence::settings_at(self.core.directory(), || self.core.reads())?;
+                if !settings.claude.enabled {
+                    return Err(providers::claude::executable::refusal(
+                        &ClaudeCodeState::Disabled,
+                    ));
+                }
+                choice::validate_selection(&configuration, &providers::claude::models::models())?;
+                self.save_selection(&configuration)?;
+            }
             #[cfg(test)]
             ProviderKind::Fake => {
                 choice::validate_selection(&configuration, &providers::fake::models())?;
@@ -477,6 +490,47 @@ impl Workbench {
             }
         }
         Ok(())
+    }
+
+    /// The saved Claude Code section of `settings.toml` (SPEC-010 E12); off when none is saved.
+    /// Reads the file only.
+    pub fn claude_code_settings(&self) -> Result<ClaudeCodeSettings, WorkbenchError> {
+        Ok(persistence::saved_settings_at(self.core.directory(), || self.core.reads())?.claude)
+    }
+
+    /// Saves Claude Code's section, keeping the Codex selection and the switches. A saved path
+    /// must be absolute; it is checked when Claude Code's status is read or a turn starts. Turning
+    /// Claude Code off does not change saved model choices that name its models: their turns are
+    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_claude_code_settings(
+        &self,
+        settings: ClaudeCodeSettings,
+    ) -> Result<(), WorkbenchError> {
+        if let Some(path) = &settings.executable_path
+            && (path.len() > 4096 || !Path::new(path).is_absolute())
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Choose an absolute path to the claude program, or leave the path empty to find it automatically.".into(),
+            ));
+        }
+        let state = self.writer()?;
+        persistence::save_claude(&state.store, &settings)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// Reads Claude Code's installation for Settings (REQ-063.2): its executable, version and
+    /// sign-in state. Starts `claude --version` and `claude auth status` only while Claude Code is
+    /// turned on, never a turn; reads only the sign-in state and method, never the account.
+    /// Cancellable through `cancellation`.
+    pub fn claude_code_status(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<ClaudeCodeStatus, WorkbenchError> {
+        cancellation.check()?;
+        let settings = self.claude_code_settings()?;
+        let directory = self.core.directory().join("agent-setup");
+        std::fs::create_dir_all(&directory)?;
+        providers::claude::executable::status(&settings, &directory, cancellation)
     }
 
     /// Writes the validated selection and announces it.

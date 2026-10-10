@@ -1,14 +1,21 @@
-//! Owns a provider process tree, its stdin writer and bounded pipe readers from spawn through
-//! teardown. JSON-RPC correlation and diagnostics remain in the parent transport.
+//! Owns a provider process tree that speaks newline-delimited JSON (NDJSON) on stdio, its stdin
+//! writer and bounded pipe readers from spawn through teardown. Shared by every provider that
+//! runs as a child process (Codex's app-server, Claude Code's headless CLI); what the lines mean
+//! (JSON-RPC correlation, stream decoding) and diagnostics stay in each provider's module.
+//!
+//! The provider builds its own [`Command`] (program and arguments); [`ProviderProcess::spawn`]
+//! adds what every provider gets: the working directory, `TMPDIR`/`TEMP`/`TMP` pointing at the
+//! run's scratch, piped stdio and the child-exit signal mask.
 //!
 //! Every wait here is bounded (SPEC-008 T1.17, design §5.5): a write waits at most
 //! [`INPUT_DEADLINE`], teardown waits at most [`EXIT_GRACE`] for a graceful exit and
 //! [`TEARDOWN_DEADLINE`] for the killed child and each pipe thread. A thread still blocked after
 //! that (a descendant that escaped the tree still holds a pipe) is detached with a diagnostic.
-use super::{Frame, unavailable};
+use crate::agent::unavailable;
 use crate::platform;
 use crate::{Cancellation, WorkbenchError};
 use serde::Serialize;
+use serde::de::DeserializeOwned;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{ChildStdin, Command, Stdio};
@@ -34,29 +41,32 @@ const TEARDOWN_DEADLINE: Duration = Duration::from_secs(2);
 /// Drop closes stdin, terminates the exclusive process tree and joins the pipe threads within
 /// [`TEARDOWN_DEADLINE`]. Explicit termination is idempotent and never signals a previously
 /// reaped process twice.
-pub(super) struct ProviderProcess {
-    pub(super) tree: platform::ProcessTree,
+///
+/// `F` is the provider's line type: each stdout line is decoded into it, and a line that does not
+/// decode ends the stream with an error.
+pub(in crate::agent) struct ProviderProcess<F> {
+    pub(in crate::agent) tree: platform::ProcessTree,
     input: Option<InputWriter>,
-    pub(super) receiver: Receiver<Result<Frame, String>>,
+    pub(in crate::agent) receiver: Receiver<Result<F, String>>,
     reader: Option<JoinHandle<()>>,
     stderr_reader: Option<JoinHandle<()>>,
-    pub(super) stderr_bytes: Arc<AtomicU64>,
+    pub(in crate::agent) stderr_bytes: Arc<AtomicU64>,
     terminated: bool,
     /// What teardown left behind: pipe threads detached after their deadline, or a child that
     /// did not exit after the kill. Empty after a complete teardown.
-    pub(super) teardown_incomplete: Vec<&'static str>,
+    pub(in crate::agent) teardown_incomplete: Vec<&'static str>,
 }
 
-impl ProviderProcess {
-    pub(super) fn spawn(
-        executable: &Path,
+impl<F: DeserializeOwned + Send + 'static> ProviderProcess<F> {
+    /// Starts `command` (the provider's program and arguments) in `cwd` with its temporary files
+    /// in `scratch`. `provider` names the provider in the bounded input-deadline failure.
+    pub(in crate::agent) fn spawn(
+        mut command: Command,
         cwd: &Path,
         scratch: &Path,
-        overrides: &[(String, String)],
+        provider: &'static str,
     ) -> Result<Self, WorkbenchError> {
-        let mut command = Command::new(executable);
         command
-            .args(["app-server", "--stdio"])
             .current_dir(cwd)
             // Temporary files of the provider and its commands go to the run's scratch, the only
             // writable folder, under every OS's variable name (design §5.5).
@@ -68,17 +78,17 @@ impl ProviderProcess {
             // Provider diagnostics may contain private source or transcript bytes.
             // Product failures come from the bounded protocol, never an inherited log stream.
             .stderr(Stdio::piped());
-        for (key, value) in overrides {
-            command.arg("-c").arg(format!("{key}={value}"));
-        }
         // Dispatch workers block SIGCHLD, and Rust workers inherit their caller's mask.
         // Codex needs child-exit delivery during thread setup. Change only the child mask.
         platform::unblock_child_exit_signal(&mut command);
-        Self::from_tree(platform::ProcessTree::spawn(&mut command)?)
+        Self::from_tree(platform::ProcessTree::spawn(&mut command)?, provider)
     }
 
     /// Takes ownership before inspecting pipes or starting readers, so setup errors reap the child.
-    fn from_tree(tree: platform::ProcessTree) -> Result<Self, WorkbenchError> {
+    fn from_tree(
+        tree: platform::ProcessTree,
+        provider: &'static str,
+    ) -> Result<Self, WorkbenchError> {
         let (sender, receiver) = mpsc::sync_channel(64);
         let mut process = Self {
             tree,
@@ -112,7 +122,7 @@ impl ProviderProcess {
         // Count and discard bounded chunks: even debug mode never stores arbitrary stderr.
         process.stderr_reader = Some(
             std::thread::Builder::new()
-                .name("peer-codex-stderr".into())
+                .name("peer-provider-stderr".into())
                 .spawn(move || {
                     let mut buffer = [0u8; 8192];
                     while let Ok(count) = stderr.read(&mut buffer) {
@@ -125,7 +135,7 @@ impl ProviderProcess {
         );
         process.reader = Some(
             std::thread::Builder::new()
-                .name("peer-codex-jsonl".into())
+                .name("peer-provider-ndjson".into())
                 .spawn(move || {
                     let mut output = BufReader::new(output);
                     loop {
@@ -150,16 +160,18 @@ impl ProviderProcess {
                     }
                 })?,
         );
-        process.input = Some(InputWriter::start(input)?);
+        process.input = Some(InputWriter::start(input, provider)?);
         Ok(process)
     }
+}
 
+impl<F> ProviderProcess<F> {
     /// Writes one JSONL frame and waits until the provider accepted it, at most
     /// [`INPUT_DEADLINE`]. Fails with [`WorkbenchError::Cancelled`] when `cancellation` is
     /// cancelled during the wait (a send that starts after cancellation, such as a best-effort
     /// interrupt, still gets the whole deadline). After a failed or unfinished write the stream
     /// may hold a partial frame, so every later send fails.
-    pub(super) fn send(
+    pub(in crate::agent) fn send(
         &mut self,
         value: &impl Serialize,
         cancellation: &Cancellation,
@@ -175,7 +187,7 @@ impl ProviderProcess {
     /// Closes stdin, gives the provider [`EXIT_GRACE`] to exit, kills its tree, then waits for
     /// the child and joins the pipe threads within [`TEARDOWN_DEADLINE`] each. Whatever is still
     /// running after its deadline is detached and named in [`Self::teardown_incomplete`].
-    pub fn terminate(&mut self) {
+    pub(in crate::agent) fn terminate(&mut self) {
         if self.terminated {
             return;
         }
@@ -264,14 +276,16 @@ struct InputWriter {
     thread: JoinHandle<()>,
     /// A write failed or missed its deadline; the stream may hold a partial frame.
     broken: bool,
+    /// The provider's name in the input-deadline failure.
+    provider: &'static str,
 }
 
 impl InputWriter {
-    fn start(mut input: ChildStdin) -> Result<Self, WorkbenchError> {
+    fn start(mut input: ChildStdin, provider: &'static str) -> Result<Self, WorkbenchError> {
         let (frames, pending) = mpsc::sync_channel::<Vec<u8>>(1);
         let (done, written) = mpsc::sync_channel(1);
         let thread = std::thread::Builder::new()
-            .name("peer-codex-stdin".into())
+            .name("peer-provider-stdin".into())
             .spawn(move || {
                 for frame in pending {
                     let result = input.write_all(&frame).and_then(|()| input.flush());
@@ -286,6 +300,7 @@ impl InputWriter {
             written,
             thread,
             broken: false,
+            provider,
         })
     }
 
@@ -318,7 +333,8 @@ impl InputWriter {
                     if Instant::now() >= deadline {
                         self.broken = true;
                         return Err(unavailable(&format!(
-                            "Codex did not read its input within {} seconds. Delivery is uncertain; the request was not retried.",
+                            "{} did not read its input within {} seconds. Delivery is uncertain; the request was not retried.",
+                            self.provider,
                             INPUT_DEADLINE.as_secs()
                         )));
                     }
@@ -335,7 +351,7 @@ impl InputWriter {
     }
 }
 
-impl Drop for ProviderProcess {
+impl<F> Drop for ProviderProcess<F> {
     fn drop(&mut self) {
         self.terminate();
     }
@@ -357,9 +373,15 @@ mod tests {
             std::fs::create_dir(&path).unwrap();
             Self(path)
         }
-        fn spawn(&self, script: serde_json::Value) -> ProviderProcess {
+        fn spawn(&self, script: serde_json::Value) -> ProviderProcess<serde_json::Value> {
             let executable = fake_provider::install(&self.0, "provider", &script);
-            ProviderProcess::spawn(&executable, &self.0, &self.0, &[]).unwrap()
+            ProviderProcess::spawn(
+                std::process::Command::new(executable),
+                &self.0,
+                &self.0,
+                "Codex",
+            )
+            .unwrap()
         }
     }
     impl Drop for Folder {
@@ -556,7 +578,9 @@ mod tests {
             let tree = platform::ProcessTree::spawn(&mut command).unwrap();
             let owned = TestChild(tree.child().id());
 
-            let error = ProviderProcess::from_tree(tree).err().unwrap();
+            let error = ProviderProcess::<serde_json::Value>::from_tree(tree, "Codex")
+                .err()
+                .unwrap();
 
             assert!(error.to_string().contains(missing), "{error}");
             assert!(fixtures::process_is_gone(owned.0));
@@ -571,7 +595,7 @@ mod tests {
         command.stdin(Stdio::piped());
         let mut tree = platform::ProcessTree::spawn(&mut command).unwrap();
         let owned = TestChild(tree.child().id());
-        let (sender, receiver) = mpsc::sync_channel(1);
+        let (sender, receiver) = mpsc::sync_channel::<Result<serde_json::Value, String>>(1);
         sender.send(Err("queued frame".into())).unwrap();
         assert!(matches!(
             sender.try_send(Err("next frame".into())),
@@ -581,7 +605,7 @@ mod tests {
             // No consumer runs before terminate: this send cannot finish until teardown drains.
             sender.send(Err("next frame".into())).unwrap();
         });
-        let input = InputWriter::start(tree.child_mut().stdin.take().unwrap()).unwrap();
+        let input = InputWriter::start(tree.child_mut().stdin.take().unwrap(), "Codex").unwrap();
         let mut process = ProviderProcess {
             input: Some(input),
             tree,

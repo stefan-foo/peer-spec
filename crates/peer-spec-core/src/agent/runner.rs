@@ -102,6 +102,9 @@ fn turn(
         ProviderKind::Codex => {
             providers::codex::thread::turn(state, run, configuration, capture, stop, commands)
         }
+        ProviderKind::ClaudeCode => {
+            providers::claude::turn::turn(state, run, configuration, capture, stop, commands)
+        }
         #[cfg(test)]
         ProviderKind::Fake => providers::fake::turn(state, run, capture, stop, commands),
     }

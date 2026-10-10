@@ -1,0 +1,28 @@
+//! The Claude Code provider (SPEC-010): Anthropic's headless CLI, installed and signed in by the
+//! user, driven with newline-delimited JSON on stdio (E2). Peer Spec never bundles, installs,
+//! updates or signs in to it (REQ-063.3, REQ-064).
+//!
+//! Increment 1 (E13) runs Ask and Request edit turns that return the shared structured output,
+//! with read-only file tools, streaming, session resumption and Stop:
+//!
+//! - `executable`: finding the installation, its version and sign-in state;
+//! - `models`: the curated model allowlist (E9);
+//! - `invocation`: the versioned command line and environment of a turn (the contract);
+//! - `stream`: decoding the output lines and verifying the session-start report;
+//! - `turn`: one turn from checks to its completed output.
+//!
+//! Not yet: steering (refused, `ProviderKind::steer_turn`), clarifying-question forms (questions
+//! come as prose), `$` skills, prompt refinement, compaction, reconciliation, usage reporting and
+//! write tools.
+//!
+//! Dependency direction: uses the neutral `agent` modules (runs, captures, continuity, output,
+//! policy) and the shared process owner; they reach Claude Code only through `ProviderKind`
+//! dispatch.
+pub(in crate::agent) mod executable;
+pub(in crate::agent) mod invocation;
+pub(in crate::agent) mod models;
+mod stream;
+pub(in crate::agent) mod turn;
+
+#[cfg(test)]
+mod tests;

@@ -66,6 +66,10 @@ export type AgentChoice = {
 
 /**  Explicit personal provider selection, persisted independently of discussion drafts. */
 export type AgentConfiguration = {
+	/**
+	 *  The Codex executable, whichever provider the model belongs to; Claude Code's executable is
+	 *  in [`ClaudeCodeSettings`] (SPEC-010 E12).
+	 */
 	executable_path: string,
 	/**  The default model; its provider runs turns that do not choose another (D22). */
 	model: ModelRef,
@@ -478,6 +482,56 @@ export type ChosenFolder = {
 	path: string,
 	/**  The folder's own name, offered as the project name; `None` for a volume root. */
 	name: string | null,
+};
+
+/**
+ *  The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). Codex keeps
+ *  its own fields in `[provider]`; a file without this section reads as [`Default`]: Claude Code
+ *  off, its executable found by detection.
+ */
+export type ClaudeCodeSettings = {
+	/**
+	 *  Whether Claude Code's models are offered and its turns may start. A turned-off provider
+	 *  starts no process, detection or turn (REQ-063.1).
+	 */
+	enabled: boolean,
+	/**
+	 *  An absolute path to the native `claude` executable chosen by the user; `None` uses
+	 *  detection.
+	 */
+	executable_path: string | null,
+};
+
+/**  The availability of Claude Code for turns. */
+export type ClaudeCodeState = 
+/**  Turned off in Settings; nothing was started. */
+"Disabled" | 
+/**  Installed, at least the minimum version and signed in. */
+"Ready" | 
+/**  No native `claude` executable was found, or the saved path is not one. */
+"NotInstalled" | 
+/**  `claude auth status` reports no sign-in; sign in through Claude Code itself. */
+"NotSignedIn" | 
+/**  Older than the oldest version this Peer Spec supports. */
+({ TooOld: {
+	minimum: string,
+} }) & { Unavailable?: never } | 
+/**  Installed but could not be checked (the program failed or its report was not understood). */
+({ Unavailable: {
+	reason: string,
+} }) & { TooOld?: never };
+
+/**
+ *  What Peer Spec found of the user's Claude Code installation (REQ-063.2). Reading it starts
+ *  `claude --version` and `claude auth status` only while Claude Code is turned on; only the
+ *  sign-in state and method are read from the latter, never the account.
+ */
+export type ClaudeCodeStatus = {
+	/**  The executable that was checked; `None` when it is turned off or none was found. */
+	executable_path: string | null,
+	/**  The version `claude --version` reported. */
+	version: string | null,
+	state: ClaudeCodeState,
 };
 
 /**  Visible fail-closed reasons. Error messages never include identity or received content. */
@@ -1685,10 +1739,16 @@ export type ProposalTranscriptPlacement = {
 };
 
 /**
- *  A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`); its
- *  [`id`](Self::id) is the lowercase prefix of a provider message's stored author.
+ *  A registered agent provider. Its wire and persisted form is the variant name (`"Codex"`,
+ *  `"ClaudeCode"`); its [`id`](Self::id) is the lowercase prefix of a provider message's stored
+ *  author.
  */
-export type ProviderKind = "Codex";
+export type ProviderKind = "Codex" | 
+/**
+ *  Anthropic's Claude Code CLI, installed and signed in by the user (SPEC-010). Off until the
+ *  user turns it on in Settings (E12).
+ */
+"ClaudeCode";
 
 /**  What the provider reported when the status was read. */
 export type ProviderState = 
@@ -1963,7 +2023,7 @@ export type SandboxState =
  *  the action that resolves it; none is a transient interface state.
  */
 export type SendUnavailableReason = 
-/**  No provider settings were saved: configure Codex in Settings. */
+/**  No default model was saved: choose one in Settings. */
 "ProviderNotConfigured" | 
 /**  The configured executable cannot be used (it is missing, not absolute or unsupported here). */
 ({ ProviderUnavailable: {
