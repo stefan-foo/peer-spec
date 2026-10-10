@@ -21,12 +21,15 @@
 //! - [`persistence`]: schema 17 and transaction-scoped trust adapters; schema 19 roles.
 //! - [`share`]: the contracts between transport, the host share domain and the guest replica.
 //! - [`hosting`]: the host share domain: Share, access, the event log, commands and schema 21.
-//! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22).
+//! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22;
+//!   the linked checkout, schema 24).
+//! - [`code_context`]: everyone's code context and the divergence rule (D16).
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
 //! on `mdns-sd`; the other modules on `protocol`, `platform` (credential store), `rustls`, `ring`
 //! and `rcgen`; `host` and `guest` on the modules above except `discovery`. The future session
 //! runtime, storage and interface bindings will depend on this module, never the reverse.
+pub mod code_context;
 pub mod discovery;
 pub mod enrollment;
 pub mod group;

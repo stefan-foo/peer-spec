@@ -280,17 +280,28 @@ pub(super) fn start_live(
             return Err(error);
         }
     };
+    let code = match super::watch_linked_code(workbench, session) {
+        Ok(code) => code,
+        Err(error) => {
+            follower.stop();
+            link.stop();
+            return Err(error);
+        }
+    };
     let replaced = workbench.core.replicas().insert(
         session,
         Live {
             link,
             follower,
             status,
+            code,
         },
     );
     if let Some(replaced) = replaced {
         replaced.stop();
     }
+    // The first read may have run before the replica was live.
+    workbench.core.replicas().refresh_code(session);
     Ok(())
 }
 

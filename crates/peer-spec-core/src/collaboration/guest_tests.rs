@@ -319,17 +319,32 @@ fn presence_is_relayed_both_ways_and_ends_with_the_connection() {
     let target = guest.target(&host, "Bob", MemberRole::Viewer);
     let sink = Arc::new(FakeSink::default());
     let link = guest.link(&target, &sink);
+    let bob_code = RepositoryState {
+        branch: Some("feature/x".into()),
+        head: Some("a".repeat(40)),
+        outside_spec_changes: true,
+    };
     link.set_presence(Some("design.md".into()));
+    link.set_presence_repository(Some(bob_code.clone()));
     let bob = PresenceEntry {
         member: Some(target.member),
         file: Some("design.md".into()),
+        repository: Some(bob_code),
     };
     wait_until(|| host.session.presence().contains(&bob).then_some(()));
 
+    let host_code = RepositoryState {
+        branch: None,
+        head: Some("b".repeat(40)),
+        outside_spec_changes: false,
+    };
     host.session.set_presence(Some("tasks.md".into()));
+    host.session
+        .set_presence_repository(Some(host_code.clone()));
     let host_entry = PresenceEntry {
         member: None,
         file: Some("tasks.md".into()),
+        repository: Some(host_code),
     };
     wait_until(|| (sink.last_presence() == vec![host_entry.clone(), bob.clone()]).then_some(()));
 

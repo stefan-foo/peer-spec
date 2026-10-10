@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Icon, IconButton, SplitView } from "../components";
+import { CodeContextNotice } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
@@ -270,6 +271,9 @@ function Workbench({
                   onOpenAgentDiscussion={openWaiting}
                 />
                 <OpenDocumentNotice />
+                <CodeContextNotice
+                  specificationId={shownEntry?.kind === "specification" ? shownEntry.specification.id : null}
+                />
                 <ContentArea
                   host={host}
                   selected={shownEntry}
