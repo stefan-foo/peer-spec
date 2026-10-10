@@ -21,14 +21,15 @@ export function ThreadComposer({
   /** Called once the core recorded a message; the thread reads the discussion again. */
   onPosted: (receipt: SubmitReceipt) => void;
 }) {
-  const { drafts } = useDiscussions();
+  const { drafts, canComment } = useDiscussions();
   const [reply, setReply] = useState<
     { conversationId: string; draft: Draft } | { conversationId: string; failure: string } | null
   >(null);
   const { loaded, replyDraft } = drafts;
 
   useEffect(() => {
-    if (!loaded) return;
+    // A Viewer of a joined specification reads only: no reply draft is started for them.
+    if (!loaded || !canComment) return;
     let current = true;
     replyDraft(conversationId).then(
       (draft) => {
@@ -46,8 +47,17 @@ export function ThreadComposer({
     return () => {
       current = false;
     };
-  }, [loaded, replyDraft, conversationId]);
+  }, [loaded, canComment, replyDraft, conversationId]);
 
+  if (!canComment) {
+    return (
+      <div className="composer" data-presentation={presentation}>
+        <p className="dialog-note">
+          You can read this discussion. Ask the host for the Commenter role to reply.
+        </p>
+      </div>
+    );
+  }
   if (reply?.conversationId !== conversationId) return null;
   if ("failure" in reply) {
     return (

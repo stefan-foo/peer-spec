@@ -11,6 +11,8 @@ import {
 
 import type { DiscussionAnchor, DiscussionOwner, Draft, SubmitReceipt } from "../../generated/bindings";
 import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
+import { canComment } from "../collaboration/collaborationModel";
+import { useSharing } from "../collaboration/useSharing";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
 import { ReviewNavigationProvider } from "../review/ReviewNavigation";
 import { AgentModelsProvider } from "../composer/AgentModels";
@@ -80,6 +82,11 @@ export interface DiscussionsState {
    * document, scrolls to the passage and opens its card there.
    */
   selectAtPassage: (id: string) => void;
+  /**
+   * Whether the person may post in the shown specification's discussions: always, except as a
+   * Viewer of a joined specification (the core reports the role; composers are not drawn then).
+   */
+  canComment: boolean;
   /** The open unposted discussion (a composer that has not posted its first message), or `null`. */
   selectedDraftId: string | null;
   selectDraft: (id: string) => void;
@@ -203,6 +210,7 @@ function DiscussionsStateProvider({
     owner !== null && "Specification" in owner ? owner.Specification.specification_id : null;
   const shownKey = owner === null ? null : ownerKey(owner);
   const anchors = useSpecificationAnchors(specificationId);
+  const mayComment = canComment(useSharing(specificationId).sharing?.replica ?? null);
   const drafts = useDiscussionDrafts(owner);
   const registry = useComposerRegistry();
 
@@ -457,6 +465,7 @@ function DiscussionsStateProvider({
       selectedId,
       select,
       selectAtPassage,
+      canComment: mayComment,
       selectedDraftId,
       selectDraft,
       openDiscussion,
@@ -496,7 +505,7 @@ function DiscussionsStateProvider({
       selectedId,
       select,
       selectAtPassage,
-
+      mayComment,
       selectedDraftId,
       selectDraft,
       openDiscussion,

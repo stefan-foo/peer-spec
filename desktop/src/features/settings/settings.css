@@ -425,6 +425,28 @@
   width: 250px;
 }
 
+/* A text field of a row, like the dialogs' fields and as wide as a row's pop-up. */
+.settings-text-input {
+  box-sizing: border-box;
+  flex: 0 0 250px;
+  width: 250px;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+}
+
+.settings-text-input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
 .settings-row-info {
   display: flex;
   align-items: center;
