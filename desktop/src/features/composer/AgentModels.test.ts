@@ -27,6 +27,7 @@ const setup: AgentSetup = {
   diagnostic: null,
   models: [],
   configuration: null,
+  providers: [],
 };
 
 let mounted: Mounted | undefined;
@@ -86,5 +87,19 @@ describe("AgentModelsProvider (SPEC-014 D12)", () => {
     expect(latest()?.discovering).toBe(false);
     expect(latest()?.setup).toBeNull();
     expect(discoverAgent).not.toHaveBeenCalled();
+  });
+
+  it("does not report a turned-off Codex as a failure", async () => {
+    vi.mocked(latestAgentSetup).mockResolvedValue({
+      ...setup,
+      available: false,
+      diagnostic: null,
+      providers: [
+        { provider: "Codex", enabled: false, executable_path: null, version: null, state: "Disabled" },
+      ],
+    });
+    await render();
+    expect(latest()?.setup?.providers[0]?.enabled).toBe(false);
+    expect(latest()?.failure).toBeNull();
   });
 });

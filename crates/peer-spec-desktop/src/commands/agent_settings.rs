@@ -5,7 +5,7 @@
 //! files; these commands only forward its calls on the lane the native app's FFI uses.
 
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentSwitches, ClaudeCodeSettings, ClaudeCodeStatus, ContainmentStatus,
+    AgentConfiguration, AgentSwitches, ClaudeCodeSettings, CodexSettings, ContainmentStatus,
     ProviderState,
 };
 use peer_spec_core::preferences::InlineChatDefaults;
@@ -99,20 +99,26 @@ pub async fn save_claude_code_settings(
     .await
 }
 
-/// Claude Code's installation: executable, version and sign-in state. Starts `claude --version`
-/// and `claude auth status` only while it is turned on, never a turn; cancellable under
-/// `operation_id`.
+/// The saved Codex settings (turned on, optional executable path). Reads the settings file only;
+/// nothing starts.
 #[tauri::command(rename_all = "snake_case")]
-pub async fn claude_code_status(
+pub async fn codex_settings(
     launched: State<'_, LaunchedWorkbench>,
-    operation_id: String,
-) -> Result<ClaudeCodeStatus, WorkbenchFailure> {
-    run_operation(
-        workbench(&launched)?,
-        Lane::External,
-        operation_id,
-        move |workbench, cancellation| workbench.claude_code_status(&cancellation),
-    )
+) -> Result<CodexSettings, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.codex_settings()).await
+}
+
+/// Saves the Codex settings, keeping the model selection, the switches and Claude Code's section.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_codex_settings(
+    launched: State<'_, LaunchedWorkbench>,
+    settings: CodexSettings,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_codex_settings(settings)
+    })
     .await
 }
 

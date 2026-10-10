@@ -34,3 +34,15 @@ Real provider (deliberate, bounded; Claude Code 2.1.293 signed in with claude.ai
 Also read without a model turn: the `initialize` control response lists `opus`, `sonnet`, `haiku` (resolved `claude-*-5-5`) with efforts low…max, which fixed the allowlist.
 
 Not validated: macOS and the Swift app (FFI enum gained `ClaudeCode`; Swift does not switch on it exhaustively, but no Swift build ran), Linux, the real CLI through the Rust driver (only the fake), managed settings with hooks or MCP (SCN-240 is proven with the fake only), whether `Read` deny rules in `//c/...` form match on Windows (no deny-read probe), Desktop UI in the running app (no screenshot run).
+
+## Increment 2 (E14) — implemented 2026-10-11
+
+| Task | State | Covers |
+|---|---|---|
+| T2.1 `[provider.codex]` settings (enabled, executable), legacy files read unchanged | Done | E14 |
+| T2.2 Typed refusal of a turned-off Codex at every start (admission, dispatch, refinement, skills, containment, composer) | Done | E14, REQ-063.1 |
+| T2.3 `AgentSetup.providers`: every provider's installation from the launch and manual discovery; Codex version from `initialize` | Done | E14, REQ-063.2 |
+| T2.4 Settings → Agent: one section per provider, native file picker, Reset to automatic | Done | E14 |
+| T2.5 Toolbar presentation toggle, Home icon, composer Send and Refine buttons (desktop/DESIGN.md 83) | Done | |
+
+Validation (Windows 11, 2026-10-11, private target dir `peerspec-target-wpS`): `cargo test --locked -p peer-spec-core --lib -- agent`: 297 passed, 11 ignored, 1 failed (`codex::diagnostics::trace_is_private_bounded_and_marks_truncation`, a timing-sensitive trace test that passes alone and in a filtered run; unrelated to this increment); the new `provider_settings` and `persistence` tests pass. `cargo test -p peer-spec-desktop --lib` (bindings regenerated, then checked): 47 passed. `cargo check -p peer-spec-ffi` and `cargo fmt --all -- --check`: clean. `desktop/`: `tsc`, eslint and `vitest run src/features/settings src/features/composer src/app src/components` (234 passed) clean. On screen: `node scripts/e2e/run.mjs agent-providers settings toolbar home reader` passed (screenshots in `.build/e2e/`). Not validated: macOS and the Swift app (the FFI maps `AgentSetup` by field and gained nothing), Linux, a real sign-in flow of Claude Code in the running app (it was signed in on the test machine), the file dialog (the harness cannot drive native dialogs).

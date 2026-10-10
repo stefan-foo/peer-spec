@@ -108,19 +108,20 @@ impl Workbench {
         }
         // Prepared without the writer: rows from the published catalog and the read pool, then
         // settings files, the folder check and the repository walk with nothing held.
-        let (settings, mut configuration, repository, directory) = {
+        let (settings, mut configuration, codex, repository, directory) = {
             let settings = load(self.core.directory())?;
-            let configuration =
-                persistence::configuration_at(self.core.directory(), || self.core.reads())?
-                    .ok_or_else(|| {
-                        WorkbenchError::Unavailable(
-                            "Choose a default model in Settings before refining a prompt.".into(),
-                        )
-                    })?;
+            let provider_settings =
+                persistence::settings_at(self.core.directory(), || self.core.reads())?;
+            let configuration = provider_settings.configuration.ok_or_else(|| {
+                WorkbenchError::Unavailable(
+                    "Choose a default model in Settings before refining a prompt.".into(),
+                )
+            })?;
             let repository = RepositoryContext::resolve_owner(&self.core, owner)?;
             (
                 settings,
                 configuration,
+                provider_settings.codex,
                 repository,
                 self.core
                     .directory()
@@ -137,6 +138,9 @@ impl Workbench {
         configuration
             .reasoning_effort
             .clone_from(&model.reasoning_effort);
+        if configuration.model.provider == ProviderKind::Codex {
+            providers::codex::executable::require_enabled(&codex)?;
+        }
         std::fs::create_dir_all(directory.join("scratch"))?;
         std::fs::create_dir(directory.join("capture"))?;
         let result = match configuration.model.provider {

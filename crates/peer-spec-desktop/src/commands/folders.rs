@@ -38,6 +38,39 @@ pub async fn choose_project_folder<R: Runtime>(
         .map_err(failure)
 }
 
+/// Shows the native file dialog, attached to the calling window, for the executable of an agent
+/// provider (Settings > Agent > Choose…), and returns the chosen file's absolute path, or `None`
+/// when the user cancelled. `title` names the dialog. Reads nothing in the file: the core checks
+/// that the path is a native program when it uses it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn choose_program_file<R: Runtime>(
+    window: WebviewWindow<R>,
+    title: Option<String>,
+) -> Result<Option<String>, WorkbenchFailure> {
+    let mut dialog = rfd::AsyncFileDialog::new()
+        .set_title(title.as_deref().unwrap_or("Choose a program"))
+        .set_parent(&window);
+    if cfg!(windows) {
+        dialog = dialog.add_filter("Programs", &["exe"]);
+    }
+    dialog
+        .pick_file()
+        .await
+        .map(|file| {
+            file.path()
+                .to_path_buf()
+                .into_os_string()
+                .into_string()
+                .map_err(|_| {
+                    WorkbenchError::InvalidInput(
+                        "The chosen file's path is not valid Unicode, so it cannot be used.".into(),
+                    )
+                })
+        })
+        .transpose()
+        .map_err(failure)
+}
+
 fn chosen_folder(path: PathBuf) -> Result<ChosenFolder, WorkbenchError> {
     let name = path
         .file_name()
