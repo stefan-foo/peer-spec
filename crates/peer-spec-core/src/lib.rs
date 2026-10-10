@@ -54,6 +54,9 @@ pub use change_feed::{
     ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
     SettingsArea,
 };
+pub use collaboration::hosting::{
+    GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
+};
 pub use creation::SpecificationOrigin;
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
 pub use diagnostics_log::{LogLevel, record_application_event};

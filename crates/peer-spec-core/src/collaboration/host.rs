@@ -50,6 +50,11 @@
 //!   worker sends the whole [`PresenceState`] on attach and on change, at most every 200 ms. A
 //!   member's entry exists while its presence path is attached.
 //!
+//! Ending and resuming (revision 2026-10-10): the share domain persists members and ports;
+//! [`HostSession::restore_member`] restores a member under its earlier ID when a share resumes on
+//! its stored ports, and [`HostSession::await_delivery`] lets a session's end or a member's
+//! removal reach connected members (bounded) before their connections close.
+//!
 //! State ownership: all session state sits behind one mutex in [`Shared`]; no socket operation
 //! runs while it is held except non-blocking `shutdown`. Lock order: session state, then known
 //! people. Membership and known people live in memory only: schema 17 must persist members
@@ -258,6 +263,19 @@ impl From<CollaborationGateError> for HostError {
 /// Identifies one pending pairing request within a session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RequestId(u64);
+
+impl RequestId {
+    /// The request's number within its session, for interfaces that name a request.
+    pub fn number(self) -> u64 {
+        self.0
+    }
+
+    /// The request named by [`Self::number`]; an unknown number is refused as `NotPending` by
+    /// every decision.
+    pub fn from_number(number: u64) -> Self {
+        Self(number)
+    }
+}
 
 /// How a pairing request arrived.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -668,6 +686,70 @@ impl HostSession {
             .membership(pin, self.shared.session_ended())
     }
 
+    /// Restores a member admitted before the host app restarted, under its earlier member ID, so
+    /// the guest's link reattaches with its key without pairing again (revision 2026-10-10,
+    /// Resume). Call right after [`Self::start`]; a key that is already a member keeps its
+    /// membership. Returns whether the member was restored.
+    pub fn restore_member(
+        &self,
+        member: WireUuid,
+        pin: KeyPin,
+        label: &str,
+        role: MemberRole,
+    ) -> bool {
+        let mut state = self.shared.state();
+        if state.ended || state.members.contains_key(&member) || state.by_pin.contains_key(&pin) {
+            return false;
+        }
+        state.membership_version += 1;
+        state.members.insert(
+            member,
+            Member {
+                pin,
+                label: label.to_owned(),
+                role,
+                group: None,
+                queue: VecDeque::new(),
+                queued_bytes: 0,
+                presence: None,
+            },
+        );
+        state.by_pin.insert(pin, member);
+        true
+    }
+
+    /// Waits until every connected member's control path (or only `member`'s) has sent the
+    /// committed records through `through`, at most `grace`. Used to deliver a session's end or a
+    /// member's revocation before the connections close. Returns whether everyone was reached;
+    /// members without a connection group are not waited for.
+    pub fn await_delivery(
+        &self,
+        through: Sequence,
+        member: Option<WireUuid>,
+        grace: Duration,
+    ) -> bool {
+        self.shared.notify_committed();
+        let deadline = Instant::now() + grace;
+        loop {
+            let reached = {
+                let state = self.shared.state();
+                state
+                    .members
+                    .iter()
+                    .filter(|(id, _)| member.is_none_or(|wanted| wanted == **id))
+                    .filter_map(|(_, record)| record.group.as_ref())
+                    .all(|group| group.delivered.is_some_and(|sent| sent >= through))
+            };
+            if reached {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(ACCEPT_POLL);
+        }
+    }
+
     /// Revokes a member: its key leaves the data listener, every path closes, its queued unsent
     /// content is discarded and the key needs a fresh Admit to rejoin this session. With
     /// `forget`, the known-people entry is removed too. Returns whether it was a member.
@@ -898,6 +980,18 @@ impl Shared {
             label: record.label.clone(),
             role,
         })
+    }
+
+    /// Records the last record a member's control path sent, for [`HostSession::await_delivery`].
+    fn record_delivered(&self, member: WireUuid, through: Sequence) {
+        let mut state = self.state();
+        if let Some(group) = state
+            .members
+            .get_mut(&member)
+            .and_then(|record| record.group.as_mut())
+        {
+            group.delivered = Some(through);
+        }
     }
 
     /// Ends the membership of a member the authority no longer gives a role: its paths close and
@@ -1291,6 +1385,7 @@ impl Shared {
                         objects: false,
                         presence: false,
                         control_limits,
+                        delivered: None,
                     });
                 }
                 self.push_event(&mut state, HostEvent::MemberConnected { member });
@@ -1554,6 +1649,8 @@ struct Group {
     objects: bool,
     presence: bool,
     control_limits: FrameLimits,
+    /// The last record the group's control path sent.
+    delivered: Option<Sequence>,
 }
 
 struct Pending {
@@ -2209,6 +2306,7 @@ impl Worker {
             path.connection.send_encoded(&frames, deadline())?;
             sent = true;
             delivery.after = Some(last);
+            self.shared.record_delivered(path.member, last);
             if !full {
                 delivery.caught_up = true;
                 return Ok(sent);
