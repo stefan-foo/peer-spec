@@ -94,6 +94,11 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::review::upgrade_to_23,
         rebuilds_tables: true,
     },
+    // The host's repository identity and the guest's linked checkout (SPEC-009 D16, WP-G).
+    Upgrade {
+        apply: crate::collaboration::replica::upgrade_to_24,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

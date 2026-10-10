@@ -1,4 +1,5 @@
 import type {
+  CodeContextStatus,
   CollaborationProfile,
   CollaborationState,
   GeneralAccess,
@@ -10,6 +11,7 @@ import type {
   ReplicaStatus,
   ShareOptions,
   ShareStatus,
+  SuggestedCheckout,
 } from "../generated/bindings";
 import { call } from "./host";
 
@@ -166,4 +168,24 @@ export function replicaStatus(specificationId: string): Promise<ReplicaStatus | 
 /** `set_replica_open_file`: the file this person has open in a joined specification. */
 export function setReplicaOpenFile(specificationId: string, relativePath: string | null): Promise<null> {
   return call("set_replica_open_file", { specification_id: specificationId, relative_path: relativePath });
+}
+
+/** `collaboration_context`: everyone's code context compared with the host's; `null` when not shared now. */
+export function collaborationContext(specificationId: string): Promise<CodeContextStatus | null> {
+  return call("collaboration_context", { specification_id: specificationId });
+}
+
+/** `suggested_replica_checkouts`: local projects of the repository the host shares. */
+export function suggestedReplicaCheckouts(specificationId: string): Promise<SuggestedCheckout[]> {
+  return call("suggested_replica_checkouts", { specification_id: specificationId });
+}
+
+/** `link_replica_checkout`: links this person's checkout; a different repository is refused. */
+export function linkReplicaCheckout(specificationId: string, path: string): Promise<null> {
+  return call("link_replica_checkout", { specification_id: specificationId, path });
+}
+
+/** `unlink_replica_checkout`: the joined specification's agents read no code afterwards. */
+export function unlinkReplicaCheckout(specificationId: string): Promise<null> {
+  return call("unlink_replica_checkout", { specification_id: specificationId });
 }

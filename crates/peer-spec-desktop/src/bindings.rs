@@ -83,6 +83,8 @@ fn types() -> Types {
         .register::<peer_spec_core::collaboration::replica::JoinId>()
         .register::<peer_spec_core::collaboration::replica::JoinStatus>()
         .register::<peer_spec_core::collaboration::replica::ReplicaStatus>()
+        .register::<peer_spec_core::collaboration::replica::SuggestedCheckout>()
+        .register::<peer_spec_core::collaboration::code_context::CodeContextStatus>()
         .register::<WorkbenchFailure>()
         .register::<CatalogSort>()
         .register::<CatalogVisibility>()

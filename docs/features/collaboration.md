@@ -83,12 +83,30 @@ could not store it right now (for example its storage was unavailable), the mess
 **Sending…** and is sent again on its own after a short wait. Only the host deletes the
 discussions of a shared specification: a joined specification offers no Delete.
 
-The interface holds no sharing rules: roles, access, codes, presence and message states are the
-core's. The title bar reports the file you have open so the others' avatars can show it.
+**Same code for everyone's agents.** The specification files are the host's, so they are the same
+for everyone; the code each person's agents read comes from their own checkout. The host shares
+its repository's identity (its root commit, never a remote URL or path). Everyone's branch, commit
+and whether they have uncommitted code changes travel with their presence and are never stored.
+Avatar tooltips add `‹branch› @‹commit›` and `uncommitted code changes`. When people's code
+differs, a warning under the title bar names who is on what, for example `Different code: Ana is
+on feature/x @abc1234 · you are on main @def5678`, with an info icon explaining why; nothing is
+blocked. Code matches when the commits are equal, whatever the branch names (a new branch from
+`dev` with no commits of its own matches `dev`); uncommitted changes count only outside the
+project's specification roots, so editing specification files never warns. In a joined
+specification the sidebar footer shows **Link your checkout…** (your local projects of the same
+repository first, then **Choose folder…**); once linked it shows the checkout's branch, and its
+menu shows the path with **Unlink**. A different repository is refused. Your agents then read the
+linked checkout as their read-only code; without a link they read no code. The state is read off
+the agent lanes, at most every 10 seconds and after file changes.
+
+The interface holds no sharing rules: roles, access, codes, presence, code context and message
+states are the core's. The title bar reports the file you have open so the others' avatars can
+show it.
 
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/settings
 src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib` (commands and
-bindings); on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs
+bindings); code context: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration repository
+storage`; on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs
 share share-join` (the second needs two apps on one computer and the host's listener allowed by
 the firewall).
 

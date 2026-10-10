@@ -17,7 +17,7 @@ use crate::collaboration::share::{
 use crate::collaboration::test_fixture::{record_digest, sha256};
 use crate::conversations::MessageSync;
 use crate::review::test_support::ProposalFixture;
-use crate::{ProjectTrust, Workbench, files};
+use crate::{ProjectTrust, Workbench, WorkbenchError, files};
 use rusqlite::params;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -98,6 +98,11 @@ impl Replica {
 
     /// Genesis plus the own member's admission with the target's role.
     fn joined(&mut self) -> String {
+        self.joined_sharing(None)
+    }
+
+    /// [`Self::joined`] with the host's repository identity in Genesis.
+    fn joined_sharing(&mut self, repository_identity: Option<String>) -> String {
         let genesis = self.record(
             KnownEventKind::Genesis,
             Actor::Host,
@@ -107,6 +112,7 @@ impl Replica {
                 project_label: "Host project".into(),
                 host_pin: HOST_PIN.into(),
                 host_label: "Ana".into(),
+                repository_identity,
             },
         );
         let own = MemberAdmittedBody {
@@ -705,7 +711,8 @@ fn the_replica_upgrade_adds_its_tables_and_keeps_existing_rows() {
         let database = rusqlite::Connection::open(state.join("workbench.sqlite")).unwrap();
         database
             .execute_batch(
-                "DROP TABLE replica_sent; DROP TABLE replica_outbox; DROP TABLE replica_files;
+                "DROP TABLE replica_checkouts;
+                 DROP TABLE replica_sent; DROP TABLE replica_outbox; DROP TABLE replica_files;
                  DROP TABLE replica_members; DROP TABLE replica_bindings;
                  PRAGMA user_version=21;",
             )
@@ -737,4 +744,140 @@ fn the_replica_upgrade_adds_its_tables_and_keeps_existing_rows() {
     drop(reads);
     drop(app);
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// D16: only a checkout of the host's repository (same root commit) can be linked; the linked
+/// checkout becomes the replica's agent code context through the same repository resolution
+/// the capture uses, and unlinking returns the agents to the replica folder.
+#[test]
+fn a_linked_checkout_must_be_the_hosts_repository_and_becomes_the_agents_code_context() {
+    use crate::agent::repository::RepositoryContext;
+    use crate::conversations::DiscussionOwner;
+    use crate::test_support::git;
+
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-checkouts-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(
+        &same,
+        &[(".specs/plan/README.md", "# Plan\n"), ("src/lib.rs", "")],
+    );
+    let other = checkouts.join("other");
+    git::repository(&other, &[("README.md", "# Other\n")]);
+    let plain = checkouts.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let app = &replica.app;
+    let owner = DiscussionOwner::specification(&specification_id);
+    let replica_root = RepositoryContext::resolve_owner(&app.core, &owner)
+        .unwrap()
+        .root;
+
+    let refused = app.link_replica_checkout(&specification_id, other.to_str().unwrap());
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+    let refused = app.link_replica_checkout(&specification_id, plain.to_str().unwrap());
+    assert!(
+        matches!(refused, Err(WorkbenchError::InvalidInput(_))),
+        "{refused:?}"
+    );
+    let status = app.replica_status(&specification_id).unwrap().unwrap();
+    assert!(status.host_shares_repository);
+    assert_eq!(status.linked_checkout, None);
+
+    // Any folder in the checkout links its repository root.
+    app.link_replica_checkout(&specification_id, same.join("src").to_str().unwrap())
+        .unwrap();
+    let canonical = crate::platform::canonicalize(&same).unwrap();
+    let status = app.replica_status(&specification_id).unwrap().unwrap();
+    assert_eq!(
+        status.linked_checkout.as_deref(),
+        Some(files::path_string(&canonical).unwrap().as_str())
+    );
+    // The capture's resolution: the specification's locator, then the live repository.
+    let specification = crate::specification(&app.core.catalog(), &specification_id).unwrap();
+    let locator =
+        RepositoryContext::registered_project(&app.core.reads().unwrap(), &specification_id)
+            .unwrap();
+    let context =
+        RepositoryContext::resolve(locator, std::path::Path::new(&specification.path)).unwrap();
+    assert_eq!(context.root, canonical);
+    assert_eq!(context.working_directory, canonical);
+    context.verify().unwrap();
+    assert_eq!(
+        RepositoryContext::resolve_owner(&app.core, &owner)
+            .unwrap()
+            .root,
+        canonical
+    );
+
+    app.unlink_replica_checkout(&specification_id).unwrap();
+    assert_eq!(
+        app.replica_status(&specification_id)
+            .unwrap()
+            .unwrap()
+            .linked_checkout,
+        None
+    );
+    assert_eq!(
+        RepositoryContext::resolve_owner(&app.core, &owner)
+            .unwrap()
+            .root,
+        replica_root
+    );
+    let _ = std::fs::remove_dir_all(&checkouts);
+}
+
+/// A host that shares no repository leaves nothing to link and suggests nothing.
+#[test]
+fn without_the_hosts_repository_no_checkout_can_be_linked() {
+    let mut replica = Replica::new("viewer");
+    let specification_id = replica.joined();
+    let app = &replica.app;
+    assert!(
+        !app.replica_status(&specification_id)
+            .unwrap()
+            .unwrap()
+            .host_shares_repository
+    );
+    assert_eq!(
+        app.suggested_replica_checkouts(&specification_id).unwrap(),
+        Vec::new()
+    );
+    let refused = app.link_replica_checkout(&specification_id, replica.root.to_str().unwrap());
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+}
+
+/// Projects of the same repository are suggested by repository root; others are not.
+#[test]
+fn projects_of_the_hosts_repository_are_suggested() {
+    use crate::test_support::git;
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-suggested-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(&same, &[(".specs/plan/README.md", "# Plan\n")]);
+    let other = checkouts.join("other");
+    git::repository(&other, &[(".specs/x/README.md", "# X\n")]);
+    let mut replica = Replica::new("viewer");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let app = &replica.app;
+    for (path, label) in [(&same, "Same"), (&other, "Other")] {
+        app.add_project(path.to_str().unwrap(), label, ProjectTrust::Trusted)
+            .unwrap();
+    }
+    let suggested = app.suggested_replica_checkouts(&specification_id).unwrap();
+    assert_eq!(suggested.len(), 1, "{suggested:?}");
+    assert_eq!(suggested[0].project_label, "Same");
+    assert_eq!(
+        suggested[0].path,
+        files::path_string(&crate::platform::canonicalize(&same).unwrap()).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&checkouts);
 }

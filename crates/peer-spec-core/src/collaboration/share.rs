@@ -100,6 +100,26 @@ pub struct PresenceEntry {
     /// The specification-relative path of the open file, if any.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// The person's code context (D16); `None` when they have none (a guest without a linked
+    /// checkout, or a specification outside a Git repository).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<RepositoryState>,
+}
+
+/// One person's code context (D16): their checkout's branch and HEAD and whether it has
+/// uncommitted changes outside the project's specification roots. Transient presence only.
+/// `code_context::context_state` owns the rule that compares them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryState {
+    /// The checked-out branch; `None` when HEAD is detached. Informational only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The full lowercase-hex HEAD commit; `None` before the first commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// Uncommitted changes (untracked files included) outside the specification roots.
+    pub outside_spec_changes: bool,
 }
 
 /// Why a replica refused received data. The link resynchronizes on `Diverged`.
@@ -174,6 +194,11 @@ pub struct GenesisBody {
     pub project_label: String,
     pub host_pin: String,
     pub host_label: String,
+    /// The host's repository identity (D16): the lexicographically smallest root commit of its
+    /// HEAD, lowercase hex; never a remote URL or path. `None` outside a Git repository or before
+    /// its first commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_identity: Option<String>,
 }
 
 /// `MemberAdmitted`: maps the member ID in event actors to a person.

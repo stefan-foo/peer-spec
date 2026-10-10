@@ -34,6 +34,7 @@ import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
+import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
 import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
 import { firstChosenSpecification, worktreeLabel } from "../repositories/repositoryModel";
 import { useRepositories } from "../repositories/useRepositories";
@@ -904,6 +905,7 @@ export function ProjectSidebar({
         (selectedProject !== undefined && selectedRepository !== undefined)) && (
         <div className="sidebar-footer">
           {footerLeading}
+          <LinkedCheckoutFooter specificationId={activeSpecification} />
           {selectedProject !== undefined && selectedRepository !== undefined && (
             <RepositoryFooter
               project={selectedProject}
