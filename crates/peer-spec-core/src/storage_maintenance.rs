@@ -104,8 +104,8 @@ impl TemporaryFilesLease {
 ///
 /// Sources (each a text column scanned for 64-hex-digit digests): discussion anchors and
 /// reattachments, proposals, proposal conflicts and source-operation journals; agent admissions
-/// and captures of runs that are active, queued or reserved; and inputs of editing jobs that
-/// are not finally settled. Captured-asset rows are not references: no record refers to them.
+/// and captures of runs that are active, queued or reserved; inputs of editing jobs that are
+/// not finally settled; and the source manifests of shared-specification event logs. Captured-asset rows are not references: no record refers to them.
 /// The sweep is skipped entirely while a source operation or a capture preparation is active.
 struct ObjectSweep {
     referenced: HashSet<String>,
@@ -154,7 +154,7 @@ fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
 }
 
 /// Every text column that can name an object, as described on [`ObjectSweep`].
-const REFERENCE_QUERIES: [&str; 8] = [
+const REFERENCE_QUERIES: [&str; 9] = [
     "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
     "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
     "SELECT evidence FROM proposals",
@@ -162,6 +162,8 @@ const REFERENCE_QUERIES: [&str; 8] = [
     "SELECT manifest FROM creation_operations",
     "SELECT inventory FROM proposal_conflicts",
     "SELECT journal FROM source_operations",
+    // Shared source manifests: guests fetch their objects from the host (SPEC-009).
+    "SELECT CAST(record AS TEXT) FROM share_events",
     "SELECT input FROM editing_jobs
         WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped')",
 ];

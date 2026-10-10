@@ -20,6 +20,7 @@
 //! - [`lifecycle`]: installation-local capability, ownership, generation fences and teardown;
 //! - [`persistence`]: schema 17 and transaction-scoped trust adapters; schema 19 roles.
 //! - [`share`]: the contracts between transport, the host share domain and the guest replica.
+//! - [`hosting`]: the host share domain: Share, access, the event log, commands and schema 21.
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
 //! on `mdns-sd`; the other modules on `protocol`, `platform` (credential store), `rustls`, `ring`
@@ -30,6 +31,7 @@ pub mod enrollment;
 pub mod group;
 pub mod guest;
 pub mod host;
+pub mod hosting;
 pub mod identity;
 pub mod invitation;
 pub mod lifecycle;
