@@ -320,10 +320,10 @@ fn roles_decide_which_commands_a_member_may_submit() {
         failure(&fixture.run(&editor, &edit(&stale))),
         Some(ErrorCategory::StaleReview)
     );
-    // A current edit is not applied yet: remote edits have no source writer (recorded gap).
+    // An agent edit belongs to a shared discussion: one without it records nothing.
     assert_eq!(
         failure(&fixture.run(&editor, &edit(&current))),
-        Some(ErrorCategory::FeatureDisabled)
+        Some(ErrorCategory::InvalidFrame)
     );
     assert_eq!(
         std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
@@ -423,4 +423,295 @@ fn sharing_needs_the_collaboration_capability() {
         ),
         Err(WorkbenchError::Unavailable(_))
     ));
+}
+
+// ---- Editor agent edits (D12) ----
+
+impl Fixture {
+    /// An Editor's agent edit in `conversation`: per file its path, the base bytes the agent read
+    /// and the complete new text.
+    fn agent_edit(&self, conversation: &str, edits: &[(&str, &[u8], &str)]) -> CommandEnvelope {
+        let edits: Vec<_> = edits
+            .iter()
+            .map(|(path, base, after)| {
+                json!({"relative_path": path, "base_digest": crate::files::digest(base),
+                       "after_source": after})
+            })
+            .collect();
+        self.command(
+            CommandKind::PublishProposal,
+            json!({"proposal": new_id(), "conversation": conversation.to_lowercase(),
+                   "rationale": "Tighten the plan",
+                   "agent": {"provider": "codex", "model": "gpt-5"}, "edits": edits}),
+        )
+    }
+
+    fn read(&self, path: &str) -> Vec<u8> {
+        std::fs::read(self.root.join("spec").join(path)).unwrap()
+    }
+
+    fn count(&self, sql: &str) -> i64 {
+        let reads = self.app().core.reads().unwrap();
+        reads.query_row(sql, [], |row| row.get(0)).unwrap()
+    }
+
+    /// Closes the workbench as a crashed process would be left and opens it again.
+    fn restart(&mut self) {
+        if let Some(app) = self.app.take() {
+            app.close().unwrap();
+        }
+        let app = Workbench::new(self.root.join("state").to_str().unwrap()).unwrap();
+        app.set_collaboration_enabled(true).unwrap();
+        app.core.shares.use_for_tests(DeviceIdentity::ephemeral());
+        self.app = Some(app);
+    }
+}
+
+fn outcome(receipt: &Receipt) -> &str {
+    receipt.result.as_ref().unwrap()["outcome"]
+        .as_str()
+        .unwrap()
+}
+
+fn proposal_of(command: &CommandEnvelope) -> String {
+    command.input["proposal"].as_str().unwrap().to_owned()
+}
+
+/// The records that announce `proposal` as applied.
+fn revisions_naming<'a>(records: &'a [EventRecord], proposal: &str) -> Vec<&'a EventRecord> {
+    records
+        .iter()
+        .filter(|record| {
+            record.kind == EventKind::Known(KnownEventKind::SourceRevisionPublished)
+                && record.body.get("proposal").and_then(|p| p.as_str()) == Some(proposal)
+        })
+        .collect()
+}
+
+#[test]
+fn an_agent_edit_applies_automatically_through_the_journal_as_one_attributed_revision() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Tighten the plan");
+    fixture.share(true);
+    let editor = fixture.member(MemberRole::Editor);
+    let after = "# Shared\r\nCafé 🚀 tightened\n";
+    let edit = fixture.agent_edit(&conversation, &[("README.md", b"# Shared\n", after)]);
+    let receipt = fixture.run(&editor, &edit);
+    assert_eq!(receipt.state, ReceiptState::Committed, "{receipt:?}");
+    assert_eq!(outcome(&receipt), "applied");
+    assert_eq!(fixture.read("README.md"), after.as_bytes());
+    // The runtime may disclose the change too; either way one revision names the edit.
+    fixture
+        .active()
+        .disclose(&fixture.app().core, true)
+        .unwrap();
+    let proposal = proposal_of(&edit);
+    let records = fixture.records();
+    let named = revisions_naming(&records, &proposal);
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].actor, Actor::Member(editor.member));
+    assert_eq!(
+        named[0].body["agent"],
+        json!({"provider": "codex", "model": "gpt-5"})
+    );
+    assert_eq!(
+        named[0].body["files"][0]["digest"],
+        crate::files::digest(after.as_bytes())
+    );
+    assert!(receipt.through_seq >= Some(named[0].seq));
+    // The host's proposal is accepted, attributed to Ana's agent and applied by a journalled
+    // source operation.
+    let detail = fixture.app().read_proposal(&proposal).unwrap();
+    assert_eq!(
+        detail.summary.status,
+        crate::review::ProposalStatus::Accepted
+    );
+    assert_eq!(
+        detail.summary.operation_status,
+        Some(crate::review::SourceOperationStatus::Applied)
+    );
+    assert_eq!(detail.summary.origin.run_id(), None);
+    let publication = detail.summary.origin.publication().unwrap();
+    assert_eq!(publication.person_label, "Ana");
+    assert_eq!(
+        (
+            publication.agent_provider.as_str(),
+            publication.agent_model.as_str()
+        ),
+        ("codex", "gpt-5")
+    );
+    assert_eq!(detail.summary.conversation_id, conversation);
+    assert!(
+        fixture.count(
+            "SELECT COUNT(*) FROM operation_steps s JOIN source_operations o
+             ON o.id=s.operation_id WHERE o.proposal_id IS NOT NULL"
+        ) > 0
+    );
+    // An identical retry is answered from its receipt and appends nothing.
+    let count = fixture.records().len();
+    assert_eq!(fixture.run(&editor, &edit), receipt);
+    assert_eq!(fixture.records().len(), count);
+}
+
+#[test]
+fn a_stale_agent_edit_is_refused_and_records_and_writes_nothing() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let editor = fixture.member(MemberRole::Editor);
+    let stale = fixture.agent_edit(&conversation, &[("README.md", b"# Older\n", "# Mine\n")]);
+    assert_eq!(
+        failure(&fixture.run(&editor, &stale)),
+        Some(ErrorCategory::StaleReview)
+    );
+    assert_eq!(fixture.read("README.md"), b"# Shared\n");
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM proposals"), 0);
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM source_operations"), 0);
+}
+
+#[test]
+fn agent_edits_of_different_files_both_apply_and_of_one_base_only_the_first() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.root.join("spec/notes.md"), "Notes\n").unwrap();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let ana = fixture.member(MemberRole::Editor);
+    let bo = fixture.member(MemberRole::Editor);
+    let readme = fixture.agent_edit(&conversation, &[("README.md", b"# Shared\n", "# Ana\n")]);
+    let notes = fixture.agent_edit(&conversation, &[("notes.md", b"Notes\n", "Bo's notes\n")]);
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| fixture.run(&ana, &readme));
+        let second = scope.spawn(|| fixture.run(&bo, &notes));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    assert_eq!(outcome(&first), "applied", "{first:?}");
+    assert_eq!(outcome(&second), "applied", "{second:?}");
+    assert_eq!(fixture.read("README.md"), b"# Ana\n");
+    assert_eq!(fixture.read("notes.md"), b"Bo's notes\n");
+
+    // Two edits made from the same version of one file: the first applies, the second is out
+    // of date and its agent runs again on the latest version.
+    let ana_again = fixture.agent_edit(&conversation, &[("README.md", b"# Ana\n", "# Ana 2\n")]);
+    let bo_again = fixture.agent_edit(&conversation, &[("README.md", b"# Ana\n", "# Bo 2\n")]);
+    let (first, second) = std::thread::scope(|scope| {
+        let first = scope.spawn(|| fixture.run(&ana, &ana_again));
+        let second = scope.spawn(|| fixture.run(&bo, &bo_again));
+        (first.join().unwrap(), second.join().unwrap())
+    });
+    let (applied, refused, text) = if first.state == ReceiptState::Committed {
+        (first, second, "# Ana 2\n")
+    } else {
+        (second, first, "# Bo 2\n")
+    };
+    assert_eq!(outcome(&applied), "applied", "{applied:?}");
+    assert_eq!(failure(&refused), Some(ErrorCategory::StaleReview));
+    assert_eq!(fixture.read("README.md"), text.as_bytes());
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM proposals"), 3);
+}
+
+#[test]
+fn without_automatic_application_an_agent_edit_waits_for_the_hosts_decision() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let app = fixture.app();
+    app.set_share_options(&fixture.specification_id, None, Some(false))
+        .unwrap();
+    let editor = fixture.member(MemberRole::Editor);
+    let edit = fixture.agent_edit(&conversation, &[("README.md", b"# Shared\n", "# Ana\n")]);
+    let receipt = fixture.run(&editor, &edit);
+    assert_eq!(outcome(&receipt), "awaiting_review", "{receipt:?}");
+    assert_eq!(fixture.read("README.md"), b"# Shared\n");
+    let proposal = proposal_of(&edit);
+    let records = fixture.records();
+    let published = records.last().unwrap();
+    assert_eq!(
+        published.kind,
+        EventKind::Known(KnownEventKind::ProposalPublished)
+    );
+    assert_eq!(published.actor, Actor::Member(editor.member));
+    assert_eq!(published.body["proposal"], proposal.as_str());
+    assert_eq!(published.body["files"], json!(["README.md"]));
+    assert_eq!(receipt.through_seq, Some(published.seq));
+    // It waits in the host's normal review list of the discussion.
+    let listed = app.list_proposals(&conversation, 0).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].proposal_id, proposal);
+    assert_eq!(listed[0].status, crate::review::ProposalStatus::Pending);
+    assert!(listed[0].origin.publication().is_some());
+
+    // The host accepts it: the revision is announced as the proposer's agent edit.
+    app.accept_proposal(&proposal, &listed[0].group_digest, &listed[0].base_revision)
+        .unwrap();
+    assert_eq!(fixture.read("README.md"), b"# Ana\n");
+    let share = fixture.active();
+    share.disclose(&app.core, true).unwrap();
+    let records = fixture.records();
+    let named = revisions_naming(&records, &proposal);
+    assert_eq!(named.len(), 1);
+    assert_eq!(named[0].actor, Actor::Member(editor.member));
+    assert_eq!(named[0].body["agent"]["provider"], "codex");
+
+    // The host rejects the next one: it is announced as rejected and nothing changes.
+    let next = fixture.agent_edit(&conversation, &[("README.md", b"# Ana\n", "# Again\n")]);
+    assert_eq!(outcome(&fixture.run(&editor, &next)), "awaiting_review");
+    let rejected = proposal_of(&next);
+    let summary = app.read_proposal(&rejected).unwrap().summary;
+    app.reject_proposal(&rejected, &summary.group_digest, &summary.base_revision)
+        .unwrap();
+    share.disclose(&app.core, false).unwrap();
+    let records = fixture.records();
+    let refusals: Vec<_> = records
+        .iter()
+        .filter(|record| record.kind == EventKind::Known(KnownEventKind::ProposalRejected))
+        .collect();
+    assert_eq!(refusals.len(), 1);
+    assert_eq!(refusals[0].body["proposal"], rejected.as_str());
+    assert_eq!(refusals[0].actor, Actor::Host);
+    assert!(revisions_naming(&records, &rejected).is_empty());
+    assert_eq!(fixture.read("README.md"), b"# Ana\n");
+}
+
+#[test]
+fn a_crash_while_applying_an_agent_edit_is_recovered_by_the_source_journal() {
+    use crate::journal::{Phase, StepKind, faults};
+    let mut fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let editor = fixture.member(MemberRole::Editor);
+    let after = "# Recovered\n";
+    let edit = fixture.agent_edit(&conversation, &[("README.md", b"# Shared\n", after)]);
+    let crash = faults::arm(
+        fixture.app().data_directory(),
+        StepKind::Verified,
+        Phase::BeforeRecord,
+        1,
+    );
+    let crashed =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| fixture.run(&editor, &edit)));
+    assert!(crashed.is_err());
+    assert!(crash.fired());
+    fixture.restart();
+    // Startup recovery settled the journalled operation with every file installed.
+    let proposal = proposal_of(&edit);
+    assert_eq!(fixture.read("README.md"), after.as_bytes());
+    assert_eq!(
+        fixture
+            .app()
+            .read_proposal(&proposal)
+            .unwrap()
+            .summary
+            .status,
+        crate::review::ProposalStatus::Accepted
+    );
+    // Resuming announces the applied edit; the retried operation is answered as applied.
+    fixture
+        .app()
+        .resume_sharing(&fixture.specification_id)
+        .unwrap();
+    let named = revisions_naming(&fixture.records(), &proposal).len();
+    assert_eq!(named, 1);
+    let receipt = fixture.run(&editor, &edit);
+    assert_eq!(outcome(&receipt), "applied", "{receipt:?}");
+    assert_eq!(revisions_naming(&fixture.records(), &proposal).len(), 1);
 }
