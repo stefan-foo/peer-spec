@@ -85,6 +85,8 @@ pub(crate) struct CoreState {
     operations: OperationRegistry,
     changes: Arc<ChangeFeed>,
     pub(crate) collaboration: Arc<crate::collaboration::lifecycle::CollaborationRuntime>,
+    /// The shared specifications this process hosts (SPEC-009 WP-B).
+    pub(crate) shares: crate::collaboration::hosting::Shares,
     queue_wakeups: QueueWakeups,
     watch: Arc<ProjectWatchSet>,
     recovery: RecoveryRegistry,
@@ -210,6 +212,7 @@ impl CoreState {
             operations: OperationRegistry::new(),
             changes,
             collaboration,
+            shares: crate::collaboration::hosting::Shares::default(),
             queue_wakeups: QueueWakeups::default(),
             watch: Arc::new(ProjectWatchSet::new()),
             recovery,
