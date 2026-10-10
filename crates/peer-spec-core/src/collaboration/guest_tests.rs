@@ -1,0 +1,421 @@
+//! The replica link against a real host over `127.0.0.1` with std threads, a fake session
+//! authority and fake replica sinks: commands and receipts, catch-up then live delivery,
+//! resume without duplicates, history mismatch, object transfer, presence, five people with a
+//! stalled guest, and removed access.
+use super::*;
+use crate::collaboration::host::{HostConfig, HostSession, HostTimings};
+use crate::collaboration::protocol::command::{CommandEnvelope, CommandKind, ReceiptState};
+use crate::collaboration::protocol::hello::ProtocolVersion;
+use crate::collaboration::protocol::scalar::Sequence;
+use crate::collaboration::share::PresenceEntry;
+use crate::collaboration::test_fixture::{FakeAuthority, FakeSink, Installation, record_digest};
+use crate::collaboration::trust::{KnownPeople, MemberRole};
+use std::net::IpAddr;
+
+/// Upper bound for anything the tests wait for; real waits are milliseconds.
+const WAIT: Duration = Duration::from_secs(10);
+
+fn wait_until<T>(mut probe: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(value) = probe() {
+            return value;
+        }
+        assert!(Instant::now() < deadline, "condition not reached");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+struct Host {
+    session: HostSession,
+    authority: Arc<FakeAuthority>,
+    _installation: Installation,
+}
+
+fn host() -> Host {
+    let installation = Installation::new();
+    let authority = Arc::new(FakeAuthority::new());
+    let session = HostSession::start(
+        &installation,
+        &DeviceIdentity::ephemeral(),
+        Arc::new(Mutex::new(KnownPeople::new())),
+        authority.clone(),
+        HostConfig {
+            session: authority.session,
+            epoch: authority.epoch,
+            mode: JoinMode::Open,
+            host_name: DisplayName::new("Alice").unwrap(),
+            interfaces: vec![IpAddr::from([127, 0, 0, 1])],
+            enrollment_port: 0,
+            data_port: 0,
+            timings: HostTimings::default(),
+        },
+    )
+    .unwrap();
+    authority.set_notifier(session.commit_notifier());
+    Host {
+        session,
+        authority,
+        _installation: installation,
+    }
+}
+
+/// A guest device with its own installation.
+struct Guest {
+    installation: Installation,
+    identity: DeviceIdentity,
+    known_hosts: Mutex<KnownHosts>,
+}
+
+impl Guest {
+    fn new() -> Self {
+        Self {
+            installation: Installation::new(),
+            identity: DeviceIdentity::ephemeral(),
+            known_hosts: Mutex::new(KnownHosts::new()),
+        }
+    }
+
+    /// Joins by discovery and has the host admit the request with `role`.
+    fn admitted(&self, host: &Host, label: &str, role: MemberRole) -> JoinedSession {
+        let name = DisplayName::new(label).unwrap();
+        let target = JoinTarget::Discovered {
+            session: host.session.session(),
+            endpoints: host.session.enrollment_addresses().to_vec(),
+            mode_hint: None,
+        };
+        let pin = self.identity.pin();
+        thread::scope(|scope| {
+            let joining = scope.spawn(|| {
+                join(
+                    &self.installation,
+                    JoinRequest {
+                        identity: &self.identity,
+                        name: &name,
+                        target: &target,
+                        timings: JoinTimings::default(),
+                    },
+                    &self.known_hosts,
+                    &mut |_| {},
+                    &AtomicBool::new(false),
+                )
+            });
+            let request = wait_until(|| {
+                host.session
+                    .pending()
+                    .into_iter()
+                    .find(|pending| pending.pin == pin)
+            });
+            host.session.admit(request.id, role).unwrap();
+            joining.join().unwrap().unwrap()
+        })
+    }
+
+    /// Joins, closes the join's own group and returns the stored target.
+    fn target(&self, host: &Host, label: &str, role: MemberRole) -> LinkTarget {
+        let joined = self.admitted(host, label, role);
+        let target = joined.link_target();
+        drop(joined);
+        wait_until(|| {
+            host.session
+                .members()
+                .iter()
+                .all(|member| !member.connected || member.member != target.member)
+                .then_some(())
+        });
+        target
+    }
+
+    fn link(&self, target: &LinkTarget, sink: &Arc<FakeSink>) -> ReplicaLink {
+        ReplicaLink::start(
+            &self.installation,
+            &self.identity,
+            target.clone(),
+            &self.known_hosts,
+            sink.clone(),
+        )
+        .unwrap()
+    }
+}
+
+fn command(target: &LinkTarget) -> CommandEnvelope {
+    CommandEnvelope {
+        v: ProtocolVersion,
+        session: target.session,
+        epoch: target.epoch,
+        op: WireUuid(uuid::Uuid::new_v4()),
+        kind: CommandKind::PostMessage,
+        membership_version: Sequence(1),
+        expected_version: None,
+        expected_digest: None,
+        input: serde_json::Map::new(),
+    }
+}
+
+fn applied_count(sink: &FakeSink, count: usize) -> Option<()> {
+    (sink.applied().len() == count).then_some(())
+}
+
+#[test]
+fn a_command_returns_its_receipt_after_its_record() {
+    let host = host();
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Commenter);
+    assert_eq!(target.role, "commenter");
+    assert_eq!(target.host_name, "Alice");
+    let sink = Arc::new(FakeSink::default());
+    let link = guest.link(&target, &sink);
+    wait_until(|| sink.states().contains(&LinkState::Connected).then_some(()));
+
+    let submitted = command(&target);
+    sink.submit(submitted.clone());
+    link.wake();
+    let receipt = wait_until(|| sink.receipts().pop());
+    assert_eq!(
+        (receipt.op, receipt.state, receipt.through_seq),
+        (submitted.op, ReceiptState::Committed, Some(Sequence(0)))
+    );
+    // The record the command produced arrived before its receipt.
+    let applied = sink.applied();
+    assert_eq!(applied.len(), 1);
+    assert_eq!(
+        applied[0].actor,
+        crate::collaboration::protocol::events::Actor::Member(target.member)
+    );
+    assert_eq!(
+        host.authority
+            .executed
+            .load(std::sync::atomic::Ordering::SeqCst),
+        1
+    );
+    link.stop();
+}
+
+#[test]
+fn catch_up_from_genesis_continues_live_and_resumes_without_duplicates() {
+    let host = host();
+    for _ in 0..300 {
+        host.authority.commit(64);
+    }
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Viewer);
+    let sink = Arc::new(FakeSink::default());
+    let link = guest.link(&target, &sink);
+    wait_until(|| applied_count(&sink, 300));
+
+    // Live delivery after a commit notification.
+    host.authority.commit(0);
+    wait_until(|| applied_count(&sink, 301));
+
+    // Another control attach with the guest's key replaces the link's group: the link
+    // reconnects by itself and resumes after its last record.
+    let scope = CollaborationConnectionScope::new(&guest.installation).unwrap();
+    let admission = Admission {
+        member: target.member,
+        role: MemberRole::Viewer,
+        session: target.session,
+        epoch: target.epoch,
+        membership_version: Sequence(0),
+        data_port: target.data_address.port(),
+    };
+    let host_pin = KeyPin::parse(&target.host_pin).unwrap();
+    let intruding = attach(
+        &scope,
+        &guest.identity,
+        host_pin,
+        target.data_address,
+        &admission,
+        GroupPath::Control,
+        None,
+        JoinTimings::default(),
+    )
+    .unwrap();
+    wait_until(|| {
+        sink.states()
+            .iter()
+            .any(|state| matches!(state, LinkState::Reconnecting { .. }))
+            .then_some(())
+    });
+    drop(intruding);
+    host.authority.commit(0);
+    host.authority.commit(0);
+    wait_until(|| applied_count(&sink, 303));
+    assert!(
+        sink.applied()
+            .iter()
+            .enumerate()
+            .all(|(index, record)| record.seq == Sequence(index as u64))
+    );
+    link.stop();
+
+    // A new link (as after an app restart) from the stored target alone.
+    host.authority.commit(0);
+    let restarted = guest.link(&target, &sink);
+    wait_until(|| applied_count(&sink, 304));
+    restarted.stop();
+}
+
+#[test]
+fn a_forked_history_ends_the_link_with_history_mismatch() {
+    let host = host();
+    host.authority.commit(0);
+    host.authority.commit(0);
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Viewer);
+    let genuine = record_digest(&host.authority.records()[1]);
+    let forked = Sha256Digest([7; 32]);
+    assert_ne!(genuine, forked);
+    let sink = Arc::new(FakeSink::at(Sequence(1), forked));
+    let link = guest.link(&target, &sink);
+    wait_until(|| {
+        sink.states()
+            .contains(&LinkState::Ended {
+                reason: ErrorCategory::HistoryMismatch,
+            })
+            .then_some(())
+    });
+    assert!(sink.applied().is_empty());
+    link.stop();
+
+    // The genuine position resumes normally.
+    let resumed = Arc::new(FakeSink::at(Sequence(1), genuine));
+    let link = guest.link(&target, &resumed);
+    host.authority.commit(0);
+    wait_until(|| applied_count(&resumed, 1));
+    assert_eq!(resumed.applied()[0].seq, Sequence(2));
+    link.stop();
+}
+
+#[test]
+fn a_multi_chunk_object_is_fetched_and_an_unknown_one_is_unavailable() {
+    let host = host();
+    let bytes: Vec<u8> = (0..(2 * CHUNK_SIZE + 1234))
+        .map(|i| (i % 251) as u8)
+        .collect();
+    let digest = host.authority.add_object(bytes.clone());
+    let unknown = Sha256Digest([3; 32]);
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Viewer);
+    let sink = Arc::new(FakeSink::default());
+    sink.want(unknown);
+    sink.want(digest);
+    let link = guest.link(&target, &sink);
+    let fetched = wait_until(|| sink.object(&digest));
+    assert_eq!(fetched, bytes);
+    assert_eq!(sink.object(&unknown), None);
+    assert!(
+        !sink
+            .states()
+            .iter()
+            .any(|state| matches!(state, LinkState::Reconnecting { .. }))
+    );
+    link.stop();
+}
+
+#[test]
+fn presence_is_relayed_both_ways_and_ends_with_the_connection() {
+    let host = host();
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Viewer);
+    let sink = Arc::new(FakeSink::default());
+    let link = guest.link(&target, &sink);
+    link.set_presence(Some("design.md".into()));
+    let bob = PresenceEntry {
+        member: Some(target.member),
+        file: Some("design.md".into()),
+    };
+    wait_until(|| host.session.presence().contains(&bob).then_some(()));
+
+    host.session.set_presence(Some("tasks.md".into()));
+    let host_entry = PresenceEntry {
+        member: None,
+        file: Some("tasks.md".into()),
+    };
+    wait_until(|| (sink.last_presence() == vec![host_entry.clone(), bob.clone()]).then_some(()));
+
+    link.stop();
+    wait_until(|| (host.session.presence() == vec![host_entry.clone()]).then_some(()));
+}
+
+#[test]
+fn five_people_receive_the_same_records_and_a_stalled_guest_delays_only_itself() {
+    const RECORDS: usize = 400;
+    let host = host();
+    let guests: Vec<Guest> = (0..4).map(|_| Guest::new()).collect();
+    let mut links = Vec::new();
+    let mut sinks = Vec::new();
+    for (index, guest) in guests.iter().take(3).enumerate() {
+        let target = guest.target(&host, &format!("Guest {index}"), MemberRole::Viewer);
+        let sink = Arc::new(FakeSink::default());
+        links.push(guest.link(&target, &sink));
+        sinks.push(sink);
+    }
+    // The fourth guest resumes but never reads its control connection.
+    let mut stalled = guests[3].admitted(&host, "Stalled", MemberRole::Viewer);
+    stalled
+        .group
+        .control
+        .send(&Resume::from_applied(None), Instant::now() + WAIT)
+        .unwrap();
+    wait_until(|| {
+        (host
+            .session
+            .members()
+            .iter()
+            .filter(|m| m.connected)
+            .count()
+            == 4)
+            .then_some(())
+    });
+
+    let started = Instant::now();
+    for _ in 0..RECORDS {
+        host.authority.commit(16 * 1024);
+    }
+    for sink in &sinks {
+        wait_until(|| applied_count(sink, RECORDS));
+    }
+    assert!(
+        started.elapsed() < Duration::from_secs(8),
+        "{:?}",
+        started.elapsed()
+    );
+    let expected = host.authority.records();
+    for sink in &sinks {
+        assert_eq!(sink.applied(), expected);
+    }
+    drop(stalled);
+    for link in links {
+        link.stop();
+    }
+}
+
+#[test]
+fn removed_access_refuses_the_command_and_ends_the_link() {
+    let host = host();
+    let guest = Guest::new();
+    let target = guest.target(&host, "Bob", MemberRole::Commenter);
+    let sink = Arc::new(FakeSink::default());
+    let link = guest.link(&target, &sink);
+    wait_until(|| sink.states().contains(&LinkState::Connected).then_some(()));
+
+    host.authority.set_role(guest.identity.pin(), None);
+    sink.submit(command(&target));
+    link.wake();
+    wait_until(|| {
+        sink.states()
+            .contains(&LinkState::Ended {
+                reason: ErrorCategory::RoleDenied,
+            })
+            .then_some(())
+    });
+    assert_eq!(
+        host.authority
+            .executed
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    assert!(sink.receipts().is_empty());
+    assert!(host.session.members().is_empty());
+    link.stop();
+}
