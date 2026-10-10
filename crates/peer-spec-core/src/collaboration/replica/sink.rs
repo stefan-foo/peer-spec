@@ -60,8 +60,7 @@ pub(super) fn failure(error: WorkbenchError) -> ReplicaFailure {
 }
 
 fn body<T: DeserializeOwned>(record: &EventRecord) -> Result<T, ReplicaFailure> {
-    serde_json::from_value(serde_json::Value::Object(record.body.clone()))
-        .map_err(|_| ReplicaFailure::Invalid)
+    record.body_as().map_err(|_| ReplicaFailure::Invalid)
 }
 
 /// What a committed batch must announce after its commit.
