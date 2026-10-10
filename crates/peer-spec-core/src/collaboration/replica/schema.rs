@@ -64,3 +64,27 @@ pub(crate) fn upgrade_to_22(connection: &Connection) -> Result<(), WorkbenchErro
     )?;
     Ok(())
 }
+
+/// Schema 23 → 24 (D16, WP-G): the host's repository identity from Genesis and the guest's own
+/// checkout linked to a replica. One added nullable column and one new table; no existing row
+/// changes (replicas joined before keep no host identity until they join again). Builds before
+/// schema 24 refuse an upgraded store as newer.
+///
+/// - `replica_bindings.host_repository`: the host's root-commit identity, lowercase hex, or
+///   NULL when the host shares none.
+/// - `replica_checkouts`: at most one linked checkout per replica specification: the canonical
+///   repository root and its folder identity (`files::canonical_directory`), so a replaced folder
+///   is refused rather than read.
+pub(crate) fn upgrade_to_24(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE replica_bindings ADD COLUMN host_repository TEXT
+            CHECK(host_repository IS NULL OR (length(host_repository) IN (40,64)
+                AND host_repository NOT GLOB '*[^0-9a-f]*'));
+         CREATE TABLE replica_checkouts (
+            specification_id TEXT PRIMARY KEY REFERENCES replica_bindings(specification_id),
+            path TEXT NOT NULL CHECK(length(path)>0),
+            identity TEXT NOT NULL CHECK(length(identity)>0)
+         );",
+    )?;
+    Ok(())
+}

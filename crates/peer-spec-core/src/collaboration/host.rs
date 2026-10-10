@@ -46,9 +46,10 @@
 //!   heartbeat after 2 seconds without other control output.
 //! - Objects: [`ObjectRequest`]s are answered per digest with an [`ObjectReply`] and the object's
 //!   chunks from [`SessionAuthority::object`].
-//! - Presence: [`PresenceUpdate`]s closer than 200 ms per member are dropped; every presence
-//!   worker sends the whole [`PresenceState`] on attach and on change, at most every 200 ms. A
-//!   member's entry exists while its presence path is attached.
+//! - Presence: [`PresenceUpdate`]s (open file and code context, D16) closer than 200 ms per
+//!   member are dropped; every presence worker sends the whole [`PresenceState`] on attach and
+//!   on change, at most every 200 ms. A member's entry exists while its presence path is
+//!   attached.
 //!
 //! Ending and resuming (revision 2026-10-10): the share domain persists members and ports;
 //! [`HostSession::restore_member`] restores a member under its earlier ID when a share resumes on
@@ -86,10 +87,12 @@ use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat, Retry};
 use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{CHUNK_SIZE, ConnectionPath, FrameKind, FrameLimits, ObjectChunk};
 use super::protocol::hello::{Hello, ReceiveLimits};
-use super::protocol::presence::{PresenceState, PresenceUpdate, presence_file};
+use super::protocol::presence::{
+    PresenceState, PresenceUpdate, presence_file, presence_repository,
+};
 use super::protocol::replication::{MAX_OBJECT_BYTES, ObjectReply, ObjectRequest, Resume};
 use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
-use super::share::{MemberIdentity, PresenceEntry, SessionAuthority};
+use super::share::{MemberIdentity, PresenceEntry, RepositoryState, SessionAuthority};
 use super::tls::{self, AdmittedKeys};
 use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, TransportError};
 use super::trust::{AdmissionRefusal, AdmissionRoute, KnownPeople, MemberRole, TrustStoreError};
@@ -516,6 +519,7 @@ impl HostSession {
                 next_group: 0,
                 events: VecDeque::new(),
                 host_presence: None,
+                host_repository: None,
                 presence_version: 0,
             }),
             changed: Condvar::new(),
@@ -822,6 +826,17 @@ impl HostSession {
         }
     }
 
+    /// Sets the host's own code context (D16; `None`: no code context). A branch longer than the
+    /// presence bound is shortened.
+    pub fn set_presence_repository(&self, repository: Option<RepositoryState>) {
+        let mut state = self.shared.state();
+        let repository = presence_repository(repository);
+        if state.host_repository != repository {
+            state.host_repository = repository;
+            state.presence_version += 1;
+        }
+    }
+
     /// Everyone's presence: the host first, then each member whose presence path is attached.
     pub fn presence(&self) -> Vec<PresenceEntry> {
         self.shared.state().presence()
@@ -1013,7 +1028,7 @@ impl Shared {
 
     /// Records a member's presence update unless it follows the previous accepted one within
     /// [`PRESENCE_INTERVAL`].
-    fn update_presence(&self, member: WireUuid, file: Option<String>) {
+    fn update_presence(&self, member: WireUuid, update: PresenceUpdate) {
         let mut state = self.state();
         let Some(presence) = state
             .members
@@ -1030,8 +1045,9 @@ impl Shared {
             return;
         }
         presence.accepted = Some(now);
-        if presence.file != file {
-            presence.file = file;
+        if presence.file != update.file || presence.repository != update.repository {
+            presence.file = update.file;
+            presence.repository = update.repository;
             state.presence_version += 1;
         }
     }
@@ -1418,6 +1434,7 @@ impl Shared {
                 {
                     record.presence = Some(MemberPresence {
                         file: None,
+                        repository: None,
                         accepted: None,
                     });
                     state.presence_version += 1;
@@ -1517,6 +1534,8 @@ struct State {
     events: VecDeque<HostEvent>,
     /// The host's own open file.
     host_presence: Option<String>,
+    /// The host's own code context (D16).
+    host_repository: Option<RepositoryState>,
     /// Increases with every presence change; presence writers send when it moved.
     presence_version: u64,
 }
@@ -1531,6 +1550,7 @@ impl State {
                 record.presence.as_ref().map(|presence| PresenceEntry {
                     member: Some(*member),
                     file: presence.file.clone(),
+                    repository: presence.repository.clone(),
                 })
             })
             .collect();
@@ -1538,6 +1558,7 @@ impl State {
         let mut entries = vec![PresenceEntry {
             member: None,
             file: self.host_presence.clone(),
+            repository: self.host_repository.clone(),
         }];
         entries.extend(members);
         entries
@@ -1637,6 +1658,7 @@ struct Member {
 /// A member's transient presence.
 struct MemberPresence {
     file: Option<String>,
+    repository: Option<RepositoryState>,
     /// When the last update was accepted; updates within [`PRESENCE_INTERVAL`] are dropped.
     accepted: Option<Instant>,
 }
@@ -2395,7 +2417,7 @@ impl Worker {
                 return Err(WorkerEnd::Protocol);
             }
             let update: PresenceUpdate = Self::decode(path, &frame)?;
-            self.shared.update_presence(path.member, update.file);
+            self.shared.update_presence(path.member, update);
         }
     }
 }

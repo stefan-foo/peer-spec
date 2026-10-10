@@ -713,6 +713,7 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "replica_outbox_session",
             "sqlite_autoindex_replica_sent_1",
             "proposals_share_session",
+            "sqlite_autoindex_replica_checkouts_1",
         ]
         .map(str::to_owned),
     );
@@ -1385,4 +1386,63 @@ fn a_failed_schema_23_upgrade_leaves_the_schema_22_proposals_unmodified() {
             .unwrap(),
         22
     );
+}
+
+/// Schema 24 (SPEC-009 D16, WP-G) adds the host's repository identity to replica bindings and
+/// the linked-checkout table: an existing binding keeps its row with no identity, the new
+/// constraints hold, and a schema 23 build refuses the store.
+#[test]
+fn a_schema_23_replica_binding_upgrades_with_code_context() {
+    let scratch = Scratch::new("replica-code-context");
+    populated_schema_22(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        (UPGRADES[(22 - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,
+                 host_label,role,state)
+                 VALUES('s1','p1','00000000-0000-0000-0000-000000000001','{}','Ana','viewer',
+                 'paused');
+             PRAGMA user_version=23; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    }
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let (label, identity): (String, Option<String>) = db
+        .query_row(
+            "SELECT host_label,host_repository FROM replica_bindings WHERE specification_id='s1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((label.as_str(), identity), ("Ana", None));
+    assert!(
+        db.execute(
+            "UPDATE replica_bindings SET host_repository='NOT-A-COMMIT' WHERE specification_id='s1'",
+            [],
+        )
+        .is_err()
+    );
+    db.execute(
+        "UPDATE replica_bindings SET host_repository=?1 WHERE specification_id='s1'",
+        ["a".repeat(40)],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO replica_checkouts(specification_id,path,identity) VALUES('s1','/work/two','i')",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO replica_checkouts(specification_id,path,identity) VALUES('s1','/x','i')",
+            [],
+        )
+        .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 23).unwrap(), StoreGeneration::Newer);
 }
