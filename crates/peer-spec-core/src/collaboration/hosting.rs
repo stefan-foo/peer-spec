@@ -16,10 +16,11 @@
 //! it for at most [`END_GRACE`] and makes the share `ended`. Sharing an ended specification
 //! starts a new session and discards the previous session's log.
 //!
-//! Deferred (recorded in the report of WP-B): applying an Editor's agent edit. The journalled
-//! source writer applies only proposals that originate in a local agent run, so
-//! `PublishProposal` is checked (bounds, paths, stale bases) and then refused with
-//! `FeatureDisabled`.
+//! An Editor's agent edit (`PublishProposal`, D12) becomes a `PeerPublication` proposal of the
+//! host's specification: applied at once through the journalled source writer when "Apply agent
+//! edits automatically" is on and every base is current, otherwise left for the host's review,
+//! whose decision the runtime announces (`SourceRevisionPublished` naming the proposal and agent,
+//! or `ProposalRejected`).
 //!
 //! Lock order: [`Shares::transition`], then the writer, then a session's view. No writer is held
 //! while a collaboration component starts or stops.
@@ -322,7 +323,17 @@ impl ActiveShare {
             .map(|_| ())
     }
 
-    /// Discloses the host's local discussion changes, and with `files` its file changes.
+    /// Whether the host decided an Editor's agent edit that the session has not announced yet.
+    fn awaits_decision(&self, core: &CoreState) -> Result<bool, WorkbenchError> {
+        disclosure::awaits_decision(
+            &*core.reads()?,
+            &self.authority.view(),
+            self.authority.session,
+        )
+    }
+
+    /// Discloses the host's local discussion changes and decisions on Editor agent edits, and
+    /// with `files` its file changes.
     fn disclose(&self, core: &CoreState, files: bool) -> Result<(), WorkbenchError> {
         let manifest = if files {
             Some(disclosure::read_manifest(
@@ -335,6 +346,7 @@ impl ActiveShare {
         let scope = self.authority.scope.clone();
         self.authority
             .transact(core, false, |log, _| {
+                disclosure::disclose_decisions(log, manifest.as_deref())?;
                 if let Some(manifest) = manifest {
                     // The host cannot tell who changed a file on disk.
                     disclosure::disclose_manifest(log, manifest, Actor::External)?;

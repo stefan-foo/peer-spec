@@ -509,3 +509,44 @@ fn seed_native_inline_proposal_fixture() {
     std::mem::forget(fixture);
     println!("NATIVE_INLINE_PROPOSAL_FIXTURE={}", root.display());
 }
+
+/// Schema 23 keeps a local run's evidence and digest: its summary still serializes the original
+/// `run_id` field (retained evidence and admission inputs read it back), and its group digest is
+/// the original `proposal-group` encoding, distinct from a peer publication of the same content.
+#[test]
+fn a_local_run_proposal_keeps_its_evidence_shape_and_original_digest() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let detail = fixture.propose(&app);
+    let summary = serde_json::to_value(&detail.summary).unwrap();
+    assert_eq!(summary["run_id"].as_str(), detail.summary.origin.run_id());
+    assert!(summary.get("publication").is_none());
+    let proposal = persistence::load(&fixture.database(), &detail.summary.proposal_id).unwrap();
+    let mut encoder = crate::digest::DigestEncoder::new("proposal-group");
+    encoder
+        .text(&proposal.summary.proposal_id)
+        .optional_text(proposal.summary.predecessor_id.as_deref())
+        .text(proposal.summary.origin.run_id().unwrap())
+        .text(&proposal.summary.conversation_id)
+        .text(&proposal.summary.specification_id)
+        .text(&proposal.summary.rationale)
+        .text(&proposal.root_identity);
+    encode_inventory(&mut encoder, &proposal.inventory);
+    encode_replacements(&mut encoder, &proposal.replacements);
+    assert_eq!(encoder.finish(), proposal.summary.group_digest);
+    let mut peer = proposal.clone();
+    peer.summary.origin = ProposalOrigin::PeerPublication {
+        publication: PeerPublication {
+            person_id: "person".into(),
+            person_label: "Ana".into(),
+            agent_provider: "codex".into(),
+            agent_model: "gpt-5".into(),
+            session: uuid::Uuid::nil().to_string(),
+            operation: uuid::Uuid::nil().to_string(),
+        },
+    };
+    assert_ne!(group_digest(&peer), proposal.summary.group_digest);
+    let decoded: ProposalSummary =
+        serde_json::from_value(serde_json::to_value(&peer.summary).unwrap()).unwrap();
+    assert_eq!(decoded.origin, peer.summary.origin);
+}

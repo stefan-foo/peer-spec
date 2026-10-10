@@ -112,6 +112,11 @@ fn run(
                 _ => {}
             }
         }
+        // A decision on an Editor's agent edit is announced even when no notice named it (a
+        // rejection changes no file); an unreadable store is retried like a failed disclosure.
+        if !files && share.awaits_decision(&core).unwrap_or(true) {
+            files = true;
+        }
         // A failed disclosure is retried with the next change; the session keeps its view.
         if (discussions || files) && share.disclose(&core, files).is_err() {
             changed = true;

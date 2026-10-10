@@ -89,6 +89,11 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::collaboration::replica::upgrade_to_22,
         rebuilds_tables: false,
     },
+    // The tagged proposal origin (SPEC-009 WP-E): `proposals` is rebuilt with a nullable run.
+    Upgrade {
+        apply: crate::review::upgrade_to_23,
+        rebuilds_tables: true,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

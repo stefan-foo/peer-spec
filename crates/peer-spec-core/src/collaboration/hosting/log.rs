@@ -21,7 +21,7 @@ use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
     DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, GenesisBody, ManifestFile,
     MemberAdmittedBody, MemberRevokedBody, MessageCorrectedBody, MessagePostedBody,
-    SourceRevisionBody,
+    ProposalPublishedBody, ProposalRejectedBody, SourceRevisionBody,
 };
 use rusqlite::{Connection, Transaction, params};
 use serde::Serialize;
@@ -37,6 +37,24 @@ pub(super) struct ViewedConversation {
     pub title: Option<String>,
     pub resolved: bool,
     pub deleted: bool,
+}
+
+/// What the session announced about one Editor's agent edit (D12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ViewedProposal {
+    /// `ProposalPublished`: waiting for the host's review.
+    AwaitingReview,
+    /// A `SourceRevisionPublished` named it: applied.
+    Applied,
+    /// `ProposalRejected`.
+    Rejected,
+}
+
+impl ViewedProposal {
+    /// Whether the session announced the host's decision.
+    pub(super) fn decided(self) -> bool {
+        self != Self::AwaitingReview
+    }
 }
 
 /// What one session has disclosed, by wire identity (canonical lowercase UUIDs).
@@ -57,6 +75,8 @@ pub(super) struct SessionView {
     pub members: HashMap<WireUuid, KeyPin>,
     /// The host's display name from Genesis.
     pub host_label: Option<String>,
+    /// Agent edits the session announced, by proposal identity.
+    pub proposals: HashMap<WireUuid, ViewedProposal>,
 }
 
 impl SessionView {
@@ -166,6 +186,20 @@ impl SessionView {
                 self.objects
                     .extend(body.files.iter().map(|file| file.digest.clone()));
                 self.manifest = Some(body.files);
+                if let Some(proposal) = body.proposal {
+                    self.proposals.insert(proposal, ViewedProposal::Applied);
+                }
+            }
+            KnownEventKind::ProposalPublished => {
+                let body: ProposalPublishedBody = body(record)?;
+                self.proposals
+                    .entry(body.proposal)
+                    .or_insert(ViewedProposal::AwaitingReview);
+            }
+            KnownEventKind::ProposalRejected => {
+                let body: ProposalRejectedBody = body(record)?;
+                self.proposals
+                    .insert(body.proposal, ViewedProposal::Rejected);
             }
             _ => {}
         }

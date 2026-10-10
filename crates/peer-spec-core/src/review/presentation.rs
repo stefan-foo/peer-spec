@@ -126,13 +126,15 @@ pub struct ProposalTranscriptPlacement {
 }
 
 /// The message a suggestion follows in its discussion: the answer the run committed, else the last
-/// message at publication, else the run identity. Stored rows alone decide it, so list rows carry
-/// it without a presentation read.
+/// message at publication, else the run identity (a peer publication: its own identity). Stored
+/// rows alone decide it, so list rows carry it without a presentation read.
 pub fn placement_message_id(summary: &ProposalSummary) -> &str {
-    summary
-        .after_message_id
-        .as_deref()
-        .unwrap_or(&summary.run_id)
+    summary.after_message_id.as_deref().unwrap_or(
+        summary
+            .origin
+            .run_id()
+            .unwrap_or(summary.proposal_id.as_str()),
+    )
 }
 
 /// Places a suggestion in the transcript.

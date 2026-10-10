@@ -14,10 +14,10 @@ use crate::collaboration::protocol::events::{Actor, KnownEventKind};
 use crate::collaboration::protocol::scalar::WireUuid;
 use crate::collaboration::share::{
     AgentAuthor, DiscussionCreatedBody, DiscussionRef, DiscussionRenamedBody, ManifestFile,
-    MessageCorrectedBody, MessagePostedBody, Scope, SharedAnchor, SourceRevisionBody, Space,
+    MessageCorrectedBody, MessagePostedBody, ProposalRejectedBody, Scope, SharedAnchor,
+    SourceRevisionBody, Space,
 };
 use crate::conversations::Actor as Author;
-use crate::spec_path::SpecPath;
 use crate::{Cancellation, CoreState, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 
@@ -51,22 +51,6 @@ pub(super) fn read_manifest(
     Ok(manifest)
 }
 
-/// The current bytes' digest of one specification file, or `None` when it does not exist.
-pub(super) fn current_digest(
-    core: &CoreState,
-    specification_id: &str,
-    path: &SpecPath,
-) -> Result<Option<String>, WorkbenchError> {
-    let cancellation = Cancellation::new();
-    let root = core.specification_root(specification_id)?;
-    if files::inventory_entry(&root, path, &cancellation)?.is_none() {
-        return Ok(None);
-    }
-    let bytes =
-        files::read_verified_with_cancellation(&root, path, files::ASSET_LIMIT, &cancellation)?;
-    Ok(Some(files::digest(&bytes)))
-}
-
 /// Appends `SourceRevisionPublished` when `manifest` differs from the session's latest one.
 pub(super) fn disclose_manifest(
     log: &mut LogWriter<'_>,
@@ -86,6 +70,85 @@ pub(super) fn disclose_manifest(
         },
     )?;
     Ok(())
+}
+
+/// Appends the host's decisions on this session's Editor agent edits that the session does not
+/// hold yet (D12): an accepted edit becomes `SourceRevisionPublished` with the complete current
+/// `manifest`, naming the proposal and the claimed agent, its actor the submitting member; a
+/// rejected one becomes `ProposalRejected`. Without a manifest (no file change was read) accepted
+/// edits wait for the next disclosure that reads the files. Runs before [`disclose_manifest`],
+/// which then finds the manifest already disclosed.
+pub(super) fn disclose_decisions(
+    log: &mut LogWriter<'_>,
+    manifest: Option<&[ManifestFile]>,
+) -> Result<(), WorkbenchError> {
+    let connection = log.connection();
+    let session = log.session().to_string();
+    for summary in crate::review::session_publications(connection, &session)? {
+        let (Some(publication), Some(proposal)) =
+            (summary.origin.publication(), wire_id(&summary.proposal_id))
+        else {
+            continue;
+        };
+        if log
+            .view()
+            .proposals
+            .get(&proposal)
+            .is_some_and(|viewed| viewed.decided())
+        {
+            continue;
+        }
+        match summary.status {
+            crate::review::ProposalStatus::Accepted => {
+                let Some(manifest) = manifest else {
+                    continue;
+                };
+                let actor = person_actor(connection, log.view(), &publication.person_id)?;
+                log.push(
+                    KnownEventKind::SourceRevisionPublished,
+                    actor,
+                    &SourceRevisionBody {
+                        files: manifest.to_vec(),
+                        proposal: Some(proposal),
+                        agent: Some(AgentAuthor {
+                            provider: publication.agent_provider.clone(),
+                            model: publication.agent_model.clone(),
+                        }),
+                    },
+                )?;
+            }
+            crate::review::ProposalStatus::Rejected => {
+                log.push(
+                    KnownEventKind::ProposalRejected,
+                    Actor::Host,
+                    &ProposalRejectedBody {
+                        proposal,
+                        reason: REJECTED_BY_HOST.into(),
+                    },
+                )?;
+            }
+            crate::review::ProposalStatus::Pending | crate::review::ProposalStatus::Conflicted => {}
+        }
+    }
+    Ok(())
+}
+
+/// The reason a guest shows for an agent edit the host rejected in review.
+const REJECTED_BY_HOST: &str = "The host rejected this change.";
+
+/// Whether the host decided an Editor agent edit of this session that the session has not
+/// announced yet, so the next disclosure must run and read the files.
+pub(super) fn awaits_decision(
+    connection: &Connection,
+    view: &SessionView,
+    session: WireUuid,
+) -> Result<bool, WorkbenchError> {
+    let decided = view
+        .proposals
+        .values()
+        .filter(|viewed| viewed.decided())
+        .count();
+    Ok(crate::review::decided_publications(connection, &session.to_string())? > decided)
 }
 
 /// One discussion of a shared space as the store holds it.
