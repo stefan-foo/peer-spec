@@ -401,7 +401,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
     commit(&app.core, &edit_run, &suggestion).unwrap();
     commit(&app.core, &edit_run, &suggestion).unwrap();
     let result = app.agent_run_proposal(&edit_run.run_id).unwrap().unwrap();
-    assert_eq!(result.run_id, edit_run.run_id);
+    assert_eq!(result.origin.run_id(), Some(edit_run.run_id.as_str()));
     assert_ne!(result.proposal_id, earlier.summary.proposal_id);
     assert!(
         app.list_messages(&fixture.conversation_id, 0)
