@@ -1,0 +1,334 @@
+/* Sharing: the title-bar controls, avatars, and the Share and Join dialogs. */
+
+/* Avatars: initials in a circle; a dot marks a person who is connected now. */
+.avatar-row {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  padding-inline-end: var(--space-1);
+}
+
+.avatar {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  font-size: var(--font-size-mini);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  color: var(--color-text-secondary);
+  background: var(--color-control);
+  border: 1px solid var(--color-toolbar);
+  border-radius: 50%;
+  box-shadow: 0 0 0 0.5px var(--color-control-border);
+}
+
+.avatar-row .avatar + .avatar {
+  margin-inline-start: -6px;
+}
+
+.avatar[data-self] {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+}
+
+.avatar:not([data-connected]) {
+  opacity: 0.55;
+}
+
+/* Connected: a small dot at the lower end, ringed in the surface color. */
+.avatar[data-connected]::after {
+  content: "";
+  position: absolute;
+  inset-inline-end: -2px;
+  inset-block-end: -2px;
+  width: 7px;
+  height: 7px;
+  background: var(--color-accent);
+  border: 1.5px solid var(--color-toolbar);
+  border-radius: 50%;
+}
+
+.avatar[data-self][data-connected]::after {
+  background: var(--color-text-secondary);
+}
+
+.share-dialog .avatar,
+.join-dialog .avatar {
+  border-color: var(--color-window);
+}
+
+.share-dialog .avatar[data-connected]::after {
+  border-color: var(--color-window);
+}
+
+/* Title bar. */
+.toolbar-group-sharing {
+  gap: var(--space-3);
+}
+
+.toolbar-group-sharing .ps-button {
+  gap: var(--space-2);
+}
+
+.toolbar-group-sharing .ps-button[data-state="shared"] {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+  border-color: transparent;
+}
+
+.toolbar-group-sharing .ps-button[data-state="paused"] {
+  color: var(--color-warning);
+}
+
+/* "Shared by Alex  Connected": who shares the specification and the state of the link. */
+.shared-by {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.shared-by-text {
+  min-width: 0;
+  max-width: 12rem;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+}
+
+.shared-by-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
+.shared-by[data-link="Reconnecting"] .shared-by-dot,
+.shared-by[data-link="Connecting"] .shared-by-dot {
+  background: var(--color-warning);
+}
+
+.shared-by[data-link="Paused"] .shared-by-dot,
+.shared-by[data-link="Left"] .shared-by-dot,
+.shared-by[data-link="Ended"] .shared-by-dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--color-text-secondary);
+}
+
+/* The Share and Join dialogs. */
+.share-dialog {
+  --modal-width: 520px;
+}
+
+.join-dialog {
+  --modal-width: 460px;
+}
+
+.share-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-height: min(68vh, 640px);
+  /* Room for the focus ring of the controls at the scroll edge. */
+  padding: 3px;
+  margin: -3px;
+  overflow-y: auto;
+}
+
+.share-active {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.share-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.share-section-title {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.share-people,
+.share-requests,
+.join-nearby {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-person,
+.join-nearby-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-row-height-two-line);
+  padding-block: var(--space-2);
+}
+
+.share-person + .share-person,
+.join-nearby-row + .join-nearby-row,
+.share-request + .share-request {
+  border-top: 1px solid var(--color-separator);
+}
+
+.share-person-name {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.share-person-detail {
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.share-person-name > .share-person-detail {
+  display: block;
+}
+
+.share-person-role {
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.share-empty {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.share-request {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+}
+
+.share-request-head {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.share-request-actions {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.share-code {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+}
+
+.share-code-digits {
+  margin: 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-title2);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: 0.08em;
+  font-variant-numeric: tabular-nums;
+}
+
+.share-code-question {
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.share-row {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--size-row-height);
+}
+
+.share-row-label {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.share-row-control {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+
+.share-fixed {
+  color: var(--color-text-secondary);
+}
+
+.share-invite {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+}
+
+.share-invite-status {
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.share-invite-link {
+  box-sizing: border-box;
+  width: 100%;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+/* Stop sharing (or its question) at the start; the dialog's other choices at the end. */
+.share-footer > :first-child {
+  margin-right: auto;
+}
+
+/* Join dialog. */
+.join-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.join-step {
+  margin: 0;
+}
+
+.join-code {
+  font-size: var(--font-size-title1);
+}
+
+/* Narrow windows: the avatar row leaves first, then the labels shrink (see WindowToolbar.css). */

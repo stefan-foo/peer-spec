@@ -53,6 +53,9 @@ const stubs = vi.hoisted(() => {
 });
 
 vi.mock("./useSpecificationAnchors", () => ({ useSpecificationAnchors: () => stubs.anchors }));
+vi.mock("../collaboration/useSharing", () => ({
+  useSharing: () => ({ sharing: null, reload: () => undefined }),
+}));
 vi.mock("../composer/useDiscussionDrafts", () => ({ useDiscussionDrafts: () => stubs.drafts }));
 vi.mock("../composer/ComposerSessions", () => ({
   ComposerSessionsProvider: stubs.passThrough,

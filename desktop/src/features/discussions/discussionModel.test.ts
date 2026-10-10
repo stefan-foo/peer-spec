@@ -5,8 +5,10 @@ import {
   activityTime,
   attachmentOf,
   attentionBadge,
+  authorLabel,
   discussionMarkers,
   linesLabel,
+  previewLine,
   rowLocation,
   rowSecondLine,
   rowStatus,
@@ -202,5 +204,33 @@ describe("discussionMarkers", () => {
         document,
       ),
     ).toEqual({});
+  });
+});
+
+describe("who a message is from", () => {
+  const me = { id: "self", label: "", is_self: true };
+  const anna = { id: "p-anna", label: "Anna", is_self: false };
+  const codex = (person: typeof me) => authorLabel({ Provider: { provider: "codex", model: "gpt" } }, person);
+
+  it("calls the own message You and another person's message by their name", () => {
+    expect(authorLabel("LocalHuman", me)).toBe("You");
+    expect(authorLabel("LocalHuman", anna)).toBe("Anna");
+  });
+
+  it("names the own agent by itself and another person's agent with its owner", () => {
+    expect(codex(me)).toBe("Codex");
+    expect(codex(anna)).toBe("Codex · Anna's agent");
+    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, me)).toBe("Claude Code");
+    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, anna)).toBe(
+      "Claude Code · Anna's agent",
+    );
+  });
+
+  it("shows another person's message in a preview with their name and the own message as written", () => {
+    expect(previewLine({ author: "LocalHuman", person: me, text: "Thanks" })).toBe("Thanks");
+    expect(previewLine({ author: "LocalHuman", person: anna, text: "Thanks" })).toBe("Anna: Thanks");
+    expect(
+      previewLine({ author: { Provider: { provider: "codex", model: "gpt" } }, person: anna, text: "Done" }),
+    ).toBe("Codex · Anna's agent: Done");
   });
 });

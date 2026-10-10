@@ -112,6 +112,7 @@ pub(crate) fn upgrade_to_21(connection: &Connection) -> Result<(), WorkbenchErro
 
 /// Who may ask to join a shared specification (the Share dialog's General access).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum GeneralAccess {
     /// Only people with access, and people with an invite link.
     PeopleWithAccess,
@@ -129,7 +130,9 @@ impl GeneralAccess {
 }
 
 /// The choices of a new Share.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShareOptions {
     pub general_access: GeneralAccess,
     pub join_mode: JoinMode,
@@ -143,6 +146,7 @@ pub struct ShareOptions {
 
 /// Where a share stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ShareState {
     /// This app hosts it now.
     Active,
@@ -153,8 +157,11 @@ pub enum ShareState {
 }
 
 /// One person with access, with their connection while the share is active.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SharePerson {
+    /// The device key pin, lowercase hex.
+    #[cfg_attr(feature = "specta", specta(type = String))]
     pub pin: KeyPin,
     pub label: String,
     pub role: MemberRole,
@@ -164,11 +171,14 @@ pub struct SharePerson {
 }
 
 /// A first-time device asking to join.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShareRequest {
     /// The request's number for Admit, Decline and Show code.
     pub request: u64,
     pub label: String,
+    /// The device key pin, lowercase hex.
+    #[cfg_attr(feature = "specta", specta(type = String))]
     pub pin: KeyPin,
     /// The key fingerprint people compare ([`KeyPin::fingerprint`]).
     pub fingerprint: String,
@@ -183,7 +193,8 @@ pub struct ShareRequest {
 }
 
 /// A shared specification as the Share dialog shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShareStatus {
     pub specification_id: String,
     pub state: ShareState,

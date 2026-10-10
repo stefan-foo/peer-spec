@@ -178,6 +178,8 @@ pub enum SettingsArea {
     Prompts,
     /// The prompt refiner's model and instructions.
     PromptRefinement,
+    /// The person's name shown to the people they share with (`collaboration-profile.json`).
+    Collaboration,
 }
 
 /// How a registered operation settled.
