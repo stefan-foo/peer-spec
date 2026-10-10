@@ -11,7 +11,7 @@ import {
 
 import type { DiscussionAnchor, DiscussionOwner, Draft, SubmitReceipt } from "../../generated/bindings";
 import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
-import { canComment } from "../collaboration/collaborationModel";
+import { canComment, canDeleteDiscussions } from "../collaboration/collaborationModel";
 import { useSharing } from "../collaboration/useSharing";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
 import { ReviewNavigationProvider } from "../review/ReviewNavigation";
@@ -87,6 +87,11 @@ export interface DiscussionsState {
    * Viewer of a joined specification (the core reports the role; composers are not drawn then).
    */
   canComment: boolean;
+  /**
+   * Whether Delete is offered for the shown specification's discussions: not in a joined
+   * specification, whose discussions only the host deletes.
+   */
+  canDelete: boolean;
   /** The open unposted discussion (a composer that has not posted its first message), or `null`. */
   selectedDraftId: string | null;
   selectDraft: (id: string) => void;
@@ -210,7 +215,9 @@ function DiscussionsStateProvider({
     owner !== null && "Specification" in owner ? owner.Specification.specification_id : null;
   const shownKey = owner === null ? null : ownerKey(owner);
   const anchors = useSpecificationAnchors(specificationId);
-  const mayComment = canComment(useSharing(specificationId).sharing?.replica ?? null);
+  const replica = useSharing(specificationId).sharing?.replica ?? null;
+  const mayComment = canComment(replica);
+  const mayDelete = canDeleteDiscussions(replica);
   const drafts = useDiscussionDrafts(owner);
   const registry = useComposerRegistry();
 
@@ -466,6 +473,7 @@ function DiscussionsStateProvider({
       select,
       selectAtPassage,
       canComment: mayComment,
+      canDelete: mayDelete,
       selectedDraftId,
       selectDraft,
       openDiscussion,
@@ -506,6 +514,7 @@ function DiscussionsStateProvider({
       select,
       selectAtPassage,
       mayComment,
+      mayDelete,
       selectedDraftId,
       selectDraft,
       openDiscussion,

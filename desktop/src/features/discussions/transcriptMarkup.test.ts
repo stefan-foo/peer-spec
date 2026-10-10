@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../../generated/bindings";
-import { messageTimes, syncText, transcriptMarkup } from "./transcriptMarkup";
+import { messageTimes, syncText, transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 
 const message = (overrides: Partial<Message>): Message => ({
   id: "m1",
@@ -62,6 +62,18 @@ describe("transcriptMarkup", () => {
     expect(confirmed).not.toContain("Sending…");
     expect(confirmed).not.toContain("Not sent");
     expect(syncText("Committed")).toBeNull();
+  });
+
+  it("offers Retry only for the person's own messages that were not sent", () => {
+    const anna = { id: "anna", label: "Anna", is_self: false };
+    const unsent = unsentMessages([
+      message({ id: "sent" }),
+      message({ id: "sending", sync: "Pending" }),
+      message({ id: "refused", sync: "Rejected" }),
+      message({ id: "agent", sync: "Rejected", author: { Provider: { provider: "codex", model: "gpt" } } }),
+      message({ id: "theirs", sync: "Rejected", person: anna }),
+    ]);
+    expect(unsent.map((entry) => entry.id)).toEqual(["refused", "agent"]);
   });
 
   it("escapes what it adds around the message", () => {

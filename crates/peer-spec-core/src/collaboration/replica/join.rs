@@ -22,10 +22,11 @@ use crate::collaboration::share::LinkTarget;
 use crate::collaboration::trust::{KnownHosts, KnownHostsStore};
 use crate::execution::recover_lock;
 use crate::{Workbench, WorkbenchError};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A listing found nearby while the Join sheet is open. Untrusted: pairing proves the host.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
@@ -154,6 +155,12 @@ fn deny_name(reason: DenyReason) -> &'static str {
     reason.as_str()
 }
 
+/// How long a finished join's outcome stays readable after it was first read.
+const FINISHED_JOIN_RETENTION: Duration = Duration::from_secs(120);
+
+/// The most joins kept in memory, in progress or finished.
+const MAX_JOINS: usize = 16;
+
 /// One join's shared state: written by its thread and by the replica sink, read by status.
 pub(crate) struct JoinSlot {
     status: Mutex<JoinStatus>,
@@ -161,9 +168,48 @@ pub(crate) struct JoinSlot {
     /// The admitted session once the link started.
     session: Mutex<Option<WireUuid>>,
     thread: Mutex<Option<JoinHandle<()>>>,
+    started: Instant,
+    /// When the finished outcome (joined, failed or cancelled) was first read.
+    outcome_read: Mutex<Option<Instant>>,
 }
 
 impl JoinSlot {
+    fn new(started: Instant) -> Self {
+        Self {
+            status: Mutex::new(JoinStatus::Connecting),
+            cancel: AtomicBool::new(false),
+            session: Mutex::new(None),
+            thread: Mutex::new(None),
+            started,
+            outcome_read: Mutex::new(None),
+        }
+    }
+
+    /// The current status; reading a finished outcome the first time starts its retention.
+    fn read(&self, now: Instant) -> JoinStatus {
+        let status = recover_lock(&self.status).clone();
+        if finished(&status) {
+            recover_lock(&self.outcome_read).get_or_insert(now);
+        }
+        status
+    }
+
+    /// Finished, with its thread ended (and joined here).
+    fn settled(&self) -> bool {
+        if !finished(&recover_lock(&self.status)) {
+            return false;
+        }
+        let mut thread = recover_lock(&self.thread);
+        if thread.as_ref().is_some_and(|thread| !thread.is_finished()) {
+            return false;
+        }
+        // The thread reports only through its slot, which already holds the outcome.
+        if let Some(finished) = thread.take() {
+            let _outcome = finished.join();
+        }
+        true
+    }
+
     fn set(&self, status: JoinStatus) {
         let mut current = recover_lock(&self.status);
         // A finished join keeps its outcome.
@@ -190,6 +236,38 @@ impl JoinSlot {
     fn fail(&self, reason: JoinFailure) {
         self.set(JoinStatus::Failed { reason });
     }
+}
+
+/// A join ended: joined, failed or cancelled.
+fn finished(status: &JoinStatus) -> bool {
+    matches!(
+        status,
+        JoinStatus::Joined { .. } | JoinStatus::Failed { .. }
+    )
+}
+
+/// Drops settled joins whose outcome was read at least [`FINISHED_JOIN_RETENTION`] ago. To make
+/// room for a new join at [`MAX_JOINS`], the oldest settled joins go first even if unread;
+/// `false` when every kept join is still in progress.
+fn prune_joins(joins: &mut HashMap<String, Arc<JoinSlot>>, now: Instant, room: bool) -> bool {
+    joins.retain(|_, slot| {
+        let expired = recover_lock(&slot.outcome_read)
+            .is_some_and(|read| now.saturating_duration_since(read) >= FINISHED_JOIN_RETENTION);
+        !(expired && slot.settled())
+    });
+    if !room || joins.len() < MAX_JOINS {
+        return true;
+    }
+    let mut settled: Vec<_> = joins
+        .iter()
+        .filter(|(_, slot)| slot.settled())
+        .map(|(id, slot)| (slot.started, id.clone()))
+        .collect();
+    settled.sort();
+    for (_, id) in settled.into_iter().take(joins.len() + 1 - MAX_JOINS) {
+        joins.remove(&id);
+    }
+    joins.len() < MAX_JOINS
 }
 
 fn storage(error: impl std::fmt::Display) -> WorkbenchError {
@@ -479,13 +557,14 @@ impl Workbench {
                 }
             }
         };
+        let mut joins = recover_lock(&self.core.replicas().joins);
+        if !prune_joins(&mut joins, Instant::now(), true) {
+            return Err(WorkbenchError::Limit(
+                "Too many joins are in progress. Wait for one to finish or cancel it.".into(),
+            ));
+        }
         let id = JoinId(uuid::Uuid::new_v4().to_string());
-        let slot = Arc::new(JoinSlot {
-            status: Mutex::new(JoinStatus::Connecting),
-            cancel: AtomicBool::new(false),
-            session: Mutex::new(None),
-            thread: Mutex::new(None),
-        });
+        let slot = Arc::new(JoinSlot::new(Instant::now()));
         let handle = self.replica_handle();
         let thread_slot = Arc::clone(&slot);
         let thread = std::thread::Builder::new()
@@ -493,30 +572,19 @@ impl Workbench {
             .spawn(move || run_join(&handle, &thread_slot, target, name))
             .map_err(|error| WorkbenchError::Io(format!("The join could not start: {error}")))?;
         *recover_lock(&slot.thread) = Some(thread);
-        let mut joins = recover_lock(&self.core.replicas().joins);
-        // A new join starts after the previous outcome was shown: failed joins whose thread
-        // ended are dropped and their threads joined.
-        joins.retain(|_, slot| {
-            let failed = matches!(*recover_lock(&slot.status), JoinStatus::Failed { .. });
-            let mut thread = recover_lock(&slot.thread);
-            if !(failed && thread.as_ref().is_some_and(JoinHandle::is_finished)) {
-                return true;
-            }
-            // The thread reports only through its slot, which already holds the failure.
-            if let Some(finished) = thread.take() {
-                let _outcome = finished.join();
-            }
-            false
-        });
         joins.insert(id.0.clone(), slot);
         Ok(id)
     }
 
-    /// The current state of a join.
+    /// The current state of a join. A finished join stays readable for
+    /// [`FINISHED_JOIN_RETENTION`] after its outcome was first read, then it is unknown.
     pub fn join_status(&self, id: &JoinId) -> Result<JoinStatus, WorkbenchError> {
-        recover_lock(&self.core.replicas().joins)
+        let now = Instant::now();
+        let mut joins = recover_lock(&self.core.replicas().joins);
+        prune_joins(&mut joins, now, false);
+        joins
             .get(&id.0)
-            .map(|slot| recover_lock(&slot.status).clone())
+            .map(|slot| slot.read(now))
             .ok_or_else(|| WorkbenchError::Unavailable("This join is unknown.".into()))
     }
 
@@ -545,4 +613,69 @@ pub(super) fn reconnect(workbench: &Workbench, target: LinkTarget) -> Result<(),
     require_collaboration(workbench)?;
     let identity = device_identity(workbench, false)?;
     start_live(workbench, &identity, target, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn slot(
+        joins: &mut HashMap<String, Arc<JoinSlot>>,
+        started: Instant,
+        status: JoinStatus,
+    ) -> String {
+        let slot = JoinSlot::new(started);
+        *recover_lock(&slot.status) = status;
+        let id = uuid::Uuid::new_v4().to_string();
+        joins.insert(id.clone(), Arc::new(slot));
+        id
+    }
+
+    #[test]
+    fn a_finished_join_is_kept_until_two_minutes_after_its_outcome_was_read() {
+        let start = Instant::now();
+        let mut joins = HashMap::new();
+        let failed = JoinStatus::Failed {
+            reason: JoinFailure::Cancelled,
+        };
+        let unread = slot(&mut joins, start, failed.clone());
+        let read = slot(&mut joins, start, failed);
+        let running = slot(&mut joins, start, JoinStatus::Connecting);
+        joins[&read].read(start);
+        joins[&running].read(start);
+
+        prune_joins(&mut joins, start + Duration::from_secs(119), false);
+        assert_eq!(joins.len(), 3);
+        prune_joins(&mut joins, start + FINISHED_JOIN_RETENTION, false);
+        assert!(!joins.contains_key(&read));
+        assert!(joins.contains_key(&unread) && joins.contains_key(&running));
+    }
+
+    #[test]
+    fn the_map_is_capped_by_dropping_the_oldest_finished_joins() {
+        let start = Instant::now();
+        let mut joins = HashMap::new();
+        let oldest = slot(
+            &mut joins,
+            start,
+            JoinStatus::Joined {
+                specification_id: "s".into(),
+            },
+        );
+        for index in 1..MAX_JOINS {
+            slot(
+                &mut joins,
+                start + Duration::from_secs(index as u64),
+                JoinStatus::Connecting,
+            );
+        }
+        assert!(prune_joins(&mut joins, start, true));
+        assert_eq!(joins.len(), MAX_JOINS - 1);
+        assert!(!joins.contains_key(&oldest));
+
+        slot(&mut joins, start, JoinStatus::Connecting);
+        // Every join is in progress: no room.
+        assert!(!prune_joins(&mut joins, start, true));
+        assert_eq!(joins.len(), MAX_JOINS);
+    }
 }

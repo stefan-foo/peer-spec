@@ -70,7 +70,9 @@ pub(super) struct Access {
 }
 
 /// A command refused with `category`. `stored` refusals are terminal and recorded as the
-/// operation's receipt; the others (storage failures) may be retried.
+/// operation's receipt. A transient refusal ([`ErrorCategory::is_transient`]) is never stored, so
+/// the guest's retry of the same operation runs again; a changed input under a stored operation
+/// (`OperationConflict`) is definitive but stores nothing either.
 #[derive(Debug)]
 struct Refusal {
     category: ErrorCategory,
@@ -79,9 +81,21 @@ struct Refusal {
 
 impl Refusal {
     fn terminal(category: ErrorCategory) -> Self {
+        debug_assert!(
+            !category.is_transient(),
+            "a transient refusal is never stored"
+        );
         Self {
             category,
             stored: true,
+        }
+    }
+
+    fn transient(category: ErrorCategory) -> Self {
+        debug_assert!(category.is_transient());
+        Self {
+            category,
+            stored: false,
         }
     }
 }
@@ -95,11 +109,8 @@ impl From<WorkbenchError> for Refusal {
             | WorkbenchError::NotFound(_)
             | WorkbenchError::Unavailable(_) => Self::terminal(ErrorCategory::InvalidFrame),
             WorkbenchError::Limit(_) => Self::terminal(ErrorCategory::LimitExceeded),
-            WorkbenchError::RecoveryRequired(_) => Self::terminal(ErrorCategory::RecoveryRequired),
-            _ => Self {
-                category: ErrorCategory::StorageUnavailable,
-                stored: false,
-            },
+            WorkbenchError::RecoveryRequired(_) => Self::transient(ErrorCategory::RecoveryRequired),
+            _ => Self::transient(ErrorCategory::StorageUnavailable),
         }
     }
 }
@@ -681,10 +692,8 @@ impl ShareAuthority {
     ) -> Result<Receipt, Refusal> {
         let id = proposal.to_string();
         let recorded = |core: &CoreState| -> Result<ProposalSummary, Refusal> {
-            crate::review::find_proposal(&*core.reads()?, &id)?.ok_or(Refusal {
-                category: ErrorCategory::StorageUnavailable,
-                stored: false,
-            })
+            crate::review::find_proposal(&*core.reads()?, &id)?
+                .ok_or(Refusal::transient(ErrorCategory::StorageUnavailable))
         };
         let summary = recorded(core)?;
         let attempt = match (summary.status, summary.operation_status) {
@@ -716,14 +725,13 @@ impl ShareAuthority {
         let applied = recorded(core)?.status == ProposalStatus::Accepted;
         let refusal = match attempt {
             _ if applied => None,
-            Err(ErrorCategory::RecoveryRequired) => {
-                return Err(Refusal {
-                    category: ErrorCategory::RecoveryRequired,
-                    stored: false,
-                });
+            // Nothing is decided: the proposal stays recorded and a retry of the operation
+            // continues from it.
+            Err(category) if category.is_transient() => {
+                return Err(Refusal::transient(category));
             }
             Err(category) => Some(category),
-            Ok(()) => Some(ErrorCategory::StorageUnavailable),
+            Ok(()) => return Err(Refusal::transient(ErrorCategory::StorageUnavailable)),
         };
         let manifest = if applied {
             Some(disclosure::read_manifest(
@@ -742,10 +750,7 @@ impl ShareAuthority {
                 }
                 Some(category) => {
                     if !crate::review::refuse_peer_publication(connection, &id)? {
-                        return Err(Refusal {
-                            category: ErrorCategory::RecoveryRequired,
-                            stored: false,
-                        });
+                        return Err(Refusal::transient(ErrorCategory::RecoveryRequired));
                     }
                     if !log
                         .view()
