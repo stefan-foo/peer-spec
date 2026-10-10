@@ -366,16 +366,25 @@ export type ChangeKind =
  */
 ({ CollaborationChanged: {
 	generation: number | null,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+/**
+ *  A shared specification changed on this device: as host, its state, options, people with
+ *  access, connections, open files, pending requests or invite link; as guest, the replica's
+ *  link, people, presence, role or pending commands. Not versioned and not tied to one commit;
+ *  re-read `Workbench::share_status` or `Workbench::replica_status`.
+ */
+({ ShareChanged: {
+	specification_id: string,
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**  Immutable creation evidence was published or its review decision changed. */
 ({ CreationProposalChanged: {
 	conversation_id: string,
 	proposal_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -384,7 +393,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -392,7 +401,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -400,7 +409,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -408,7 +417,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
 /**
  *  A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
  *  removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
@@ -416,7 +425,7 @@ export type ChangeKind =
 ({ FollowUpsChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -424,12 +433,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -438,14 +447,14 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An application setting was saved (by this or another window of the person's interface):
  *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
@@ -453,7 +462,7 @@ export type ChangeKind =
  */
 ({ SettingsChanged: {
 	area: SettingsArea,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The exclusive group or attention of one or more discussions changed. Re-read the inbox,
  *  counts and the destination's discussion lists. The fields name the owner: a specification
@@ -465,7 +474,7 @@ export type ChangeKind =
 ({ DiscussionGroupChanged: {
 	project_id: string | null,
 	specification_id: string | null,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -539,6 +548,15 @@ export type CollaborationFailure = "MissingStoredState" | "InvalidStoredState" |
 
 /**  Capability phase; only EnabledIdle and Active admit collaboration work. */
 export type CollaborationPhase = "Disabled" | "EnabledIdle" | "Active" | "ShuttingDown" | { Failed: CollaborationFailure };
+
+/**
+ *  The person's name in shared specifications: what hosts and guests see in the Share dialog,
+ *  the people list and discussion authors. Absent until the person chooses one; interfaces
+ *  suggest a name (the operating-system user) rather than the core inventing it.
+ */
+export type CollaborationProfile = {
+	display_name: string | null,
+};
 
 /**  Installation-local snapshot. Missing/invalid persisted state has no known generation. */
 export type CollaborationState = {
@@ -1277,6 +1295,13 @@ export type FreshStarted = {
 	archived_directory: string,
 };
 
+/**  Who may ask to join a shared specification (the Share dialog's General access). */
+export type GeneralAccess = 
+/**  Only people with access, and people with an invite link. */
+"PeopleWithAccess" | 
+/**  The share is also announced nearby, and anyone nearby can ask to join. */
+"AnyoneNearby";
+
 /**
  *  A specification image shown as a document of its own: the digest of its bytes, which names the
  *  image in the asset protocol (`crate::content`) so that a changed file is refused, not served.
@@ -1373,6 +1398,77 @@ export type IntegrationState = "Enabled" | "Disabled" |
 /**  The provider did not report it, so its own default applies. */
 "NotReported";
 
+/**  Why a join failed. Reachability, pairing and admission stay apart (REQ-018.4). */
+export type JoinFailure = 
+/**  Collaboration is off, or was turned off during the join. */
+"CollaborationOff" | 
+/**  The device key could not be read or created. */
+"Identity" | 
+/**  The host could not be reached. */
+"Unreachable" | 
+/**
+ *  The host presented another key than the one this device remembers or the invitation
+ *  names.
+ */
+"HostKeyChanged" | 
+/**  The host refused the request; `reason` is its typed refusal name. */
+({ Refused: {
+	reason: string,
+} }) & { Ended?: never } | "Declined" | 
+/**  The request waited too long for the host person. */
+"Expired" | 
+/**  The host offered a weaker join mode than promised. */
+"ModeDowngraded" | 
+/**  The host broke the protocol. */
+"Protocol" | 
+/**  Local storage failed. */
+"Storage" | 
+/**  The person cancelled (also "Codes differ"). */
+"Cancelled" | 
+/**  The link ended before the specification arrived. */
+({ Ended: {
+	reason: string,
+} }) & { Refused?: never };
+
+/**  The identity of one join in progress. */
+export type JoinId = string;
+
+/**  How a session admits first-time devices (protocol §2.4, D6c). Default Secured (OQ-8). */
+export type JoinMode = 
+/**  A first-time pairing shows the comparison code on both screens before Admit. */
+"secured" | 
+/**  No code; the host sees the name and device and admits explicitly (trust on first use). */
+"open";
+
+/**  Where a join is. */
+export type JoinStatus = 
+/**  Connecting to the host and pairing. */
+"Connecting" | 
+/**
+ *  A first-time Secured pairing: show this code; the person compares it with the host's
+ *  screen and cancels the join when the codes differ.
+ */
+({ CompareCode: {
+	code: string,
+} }) & { Failed?: never; Joined?: never } | 
+/**  Admitted; receiving the shared specification. */
+"WaitingForHost" | ({ Joined: {
+	specification_id: string,
+} }) & { CompareCode?: never; Failed?: never } | ({ Failed: {
+	reason: JoinFailure,
+} }) & { CompareCode?: never; Joined?: never };
+
+/**  What to join. */
+export type JoinTarget = 
+/**  A listing of [`Workbench::nearby_shares`]; the nearby search must still be running. */
+({ Nearby: {
+	session: string,
+} }) & { Invitation?: never } | 
+/**  A pasted invitation link. */
+({ Invitation: {
+	link: string,
+} }) & { Nearby?: never };
+
 /**  The kind of work a request performs, which selects the lane it runs on (see the module table). */
 export type Lane = 
 /**  Reads that should answer quickly while other work runs. */
@@ -1398,6 +1494,18 @@ export type LocatedSkillMention = {
 	start_utf16: number,
 	end_utf16: number,
 };
+
+/**
+ *  A guest's role in one shared specification (revision 2026-10-10, D11). The host is the
+ *  owner, not a member role. Ordered by capability: each role includes the ones before it.
+ */
+export type MemberRole = 
+/**  Reads the specification and its discussions. */
+"viewer" | 
+/**  Also posts in discussions and publishes their own agents' answers. */
+"commenter" | 
+/**  Also has their own agents change the documents (D12). */
+"editor";
 
 /**  One attributed message version. Corrections retain earlier versions unchanged. */
 export type Message = {
@@ -1444,6 +1552,25 @@ export type MessageSync = "Committed" | "Pending" | "Rejected";
 export type ModelRef = {
 	provider: ProviderKind,
 	model_id: string,
+};
+
+export type NearbyJoinMode = 
+/**  A first-time pairing compares a code on both screens. */
+"Secured" | 
+/**  The host admits without a code. */
+"Open";
+
+/**  A listing found nearby while the Join sheet is open. Untrusted: pairing proves the host. */
+export type NearbyShare = {
+	/**  The session to pass in [`JoinTarget::Nearby`]. */
+	session: string,
+	/**  The listing's label. */
+	title: string,
+	host_name: string,
+	/**  The listing's join mode hint; the host's offer is authoritative and may not be weaker. */
+	join_mode: NearbyJoinMode,
+	/**  This device already paired with the host of this session. */
+	known_host: boolean,
 };
 
 /**  A document the interface displays, with the revision it displays. */
@@ -1906,12 +2033,61 @@ export type ReferenceTarget =
 	path: string,
 } }) & { OpenInEditor?: never; Specification?: never };
 
+/**  An agent edit the host refused, with the reason to show. */
+export type RefusedProposal = {
+	proposal_id: string,
+	reason: string,
+};
+
 /**  Untrusted renderer endpoints; the core resolves them against a freshly verified source map. */
 export type RenderedSelection = {
 	start_span: number,
 	start_offset: number,
 	end_span: number,
 	end_offset: number,
+};
+
+/**  The replica link's connection as interfaces show it. */
+export type ReplicaLinkStatus = "Connecting" | "Connected" | { Reconnecting: {
+	attempt: number,
+} } | 
+/**  Not connected: after a restart, or while Collaboration is off. Reconnect resumes it. */
+"Paused" | 
+/**  The person left; the replica stays readable. */
+"Left" | 
+/**  The host ended sharing or removed this person, or the histories differ. */
+"Ended";
+
+/**  One person in a shared specification. */
+export type ReplicaPerson = {
+	person: PersonRef,
+	role: ReplicaRole,
+	/**  Connected now (has a presence entry). */
+	present: boolean,
+	/**  The specification-relative path of the file this person has open. */
+	open_file: string | null,
+};
+
+/**  A guest's role in a shared specification, as interfaces show it. */
+export type ReplicaRole = 
+/**  The host. */
+"Owner" | "Viewer" | "Commenter" | "Editor";
+
+/**  A replica's sharing state. */
+export type ReplicaStatus = {
+	specification_id: string,
+	host_label: string,
+	/**
+	 *  This person's current role; interfaces hide composers for a Viewer and edit actions for
+	 *  anyone but an Editor.
+	 */
+	role: ReplicaRole,
+	link: ReplicaLinkStatus,
+	/**  The host first, then the members in admission order; revoked members are omitted. */
+	people: ReplicaPerson[],
+	/**  Commands waiting for the host's answer. */
+	pending_count: number,
+	refused_proposals: RefusedProposal[],
 };
 
 /**  One exact local or remote ref. A checked-out local branch names the worktree already owning it. */
@@ -2074,7 +2250,76 @@ export type SettingsArea =
 /**  The comment prompt templates. */
 "Prompts" | 
 /**  The prompt refiner's model and instructions. */
-"PromptRefinement";
+"PromptRefinement" | 
+/**  The person's name shown to the people they share with (`collaboration-profile.json`). */
+"Collaboration";
+
+/**  The choices of a new Share. */
+export type ShareOptions = {
+	general_access: GeneralAccess,
+	join_mode: JoinMode,
+	/**  Apply agent edits automatically (D12). */
+	auto_apply: boolean,
+	/**  The host's display name shown to people who join. */
+	host_label: string,
+	/**  Disclose the specification's and its project's existing discussions. */
+	include_existing_discussions: boolean,
+};
+
+/**  One person with access, with their connection while the share is active. */
+export type SharePerson = {
+	/**  The device key pin, lowercase hex. */
+	pin: string,
+	label: string,
+	role: MemberRole,
+	connected: boolean,
+	/**  The specification-relative path of the file they have open. */
+	open_file: string | null,
+};
+
+/**  A first-time device asking to join. */
+export type ShareRequest = {
+	/**  The request's number for Admit, Decline and Show code. */
+	request: number,
+	label: string,
+	/**  The device key pin, lowercase hex. */
+	pin: string,
+	/**  The key fingerprint people compare ([`KeyPin::fingerprint`]). */
+	fingerprint: string,
+	/**  Arrived with an invite link rather than from the nearby list. */
+	invited: boolean,
+	/**  A Secured share shows the comparison code on both screens before Admit. */
+	needs_code: boolean,
+	/**  The code, once the host took it for display. */
+	comparison_code: string | null,
+	/**  A recorded person with the same name on another device: "Not the device you know as …". */
+	name_conflict: string | null,
+};
+
+/**  Where a share stands. */
+export type ShareState = 
+/**  This app hosts it now. */
+"Active" | 
+/**  Shared before this app (or collaboration) stopped; Resume sharing continues it. */
+"Paused" | 
+/**  Sharing was stopped. */
+"Ended";
+
+/**  A shared specification as the Share dialog shows it. */
+export type ShareStatus = {
+	specification_id: string,
+	state: ShareState,
+	session: string,
+	general_access: GeneralAccess,
+	auto_apply: boolean,
+	join_mode: JoinMode,
+	/**  The host's own open file. */
+	host_open_file: string | null,
+	people: SharePerson[],
+	pending: ShareRequest[],
+	/**  The last invite link created in this session. */
+	invite_link: string | null,
+};
 
 /**
  *  A live composer with unsaved text, which closing would lose. A composer with no content yet

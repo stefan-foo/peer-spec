@@ -12,6 +12,7 @@ import { type Shortcut, currentPlatform, shortcutLabel } from "../theme/platform
 export type AppCommand =
   | "add_project"
   | "add_specification"
+  | "join_specification"
   | "rename_project"
   | "close_project"
   | "refresh_project"
@@ -38,6 +39,7 @@ export type AppCommand =
 export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   add_project: { key: "o", shift: true },
   add_specification: { key: "n" },
+  join_specification: { key: "j", shift: true },
   rename_project: { key: "r", shift: true },
   close_project: { key: "delete", shift: true },
   refresh_project: { key: "r" },
@@ -68,6 +70,7 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
 export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   add_project: "Add project…",
   add_specification: "Add specification…",
+  join_specification: "Join shared specification…",
   rename_project: "Rename project…",
   close_project: "Close project",
   refresh_project: "Refresh project",

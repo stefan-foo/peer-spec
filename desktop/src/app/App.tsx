@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { Icon, IconButton, SplitView } from "../components";
+import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
 import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
@@ -126,6 +127,7 @@ function Workbench({
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [joinOpen, setJoinOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
   const { specificationId, openDiscussionIn, openProjectDiscussion } = useDiscussions();
@@ -159,6 +161,10 @@ function Workbench({
     setSettingsOpen(true);
   }, []);
   useAppCommand("open_settings", openSettings);
+  const openJoin = useCallback(() => {
+    setJoinOpen(true);
+  }, []);
+  useAppCommand("join_specification", openJoin);
 
   // Choosing a project row in the sidebar also chooses it in Home's start composer (SPEC-014 D11);
   // Home, a specification or a document keep the composer's last project.
@@ -285,6 +291,17 @@ function Workbench({
           onSelectionChange({ kind: "specification", id });
         }}
       />
+      {joinOpen && (
+        <JoinDialog
+          onClose={() => {
+            setJoinOpen(false);
+          }}
+          onJoined={(specificationId) => {
+            setJoinOpen(false);
+            onSelectionChange({ kind: "specification", id: specificationId });
+          }}
+        />
+      )}
       {settingsOpen && (
         <SettingsDialog
           appearance={appearance}

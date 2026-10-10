@@ -52,6 +52,7 @@ export interface PaletteSection {
  */
 export const paletteCommands: readonly AppCommand[] = [
   "add_specification",
+  "join_specification",
   "search_projects",
   "toggle_discussions",
   "show_activity",

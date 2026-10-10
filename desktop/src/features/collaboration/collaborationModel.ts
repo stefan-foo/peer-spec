@@ -1,0 +1,280 @@
+import type {
+  GeneralAccess,
+  JoinFailure,
+  JoinMode,
+  JoinStatus,
+  MemberRole,
+  ReplicaLinkStatus,
+  ReplicaRole,
+  ReplicaStatus,
+  ShareRequest,
+  ShareStatus,
+} from "../../generated/bindings";
+import type { PopUpOption } from "../../components";
+
+/**
+ * Presentation of sharing (SPEC-009 revision 2026-10-10, "Names"). Roles, access, admission,
+ * codes, presence and the link state are the core's; this file only words what the core reported
+ * and derives what a control may offer from it, so the Share and Join dialogs hold no rules.
+ */
+
+/** The roles a host can give, in the order the Share dialog lists them. */
+export const memberRoleOptions: ReadonlyArray<PopUpOption<MemberRole>> = [
+  { value: "viewer", label: "Viewer" },
+  { value: "commenter", label: "Commenter" },
+  { value: "editor", label: "Editor" },
+];
+
+/** What a role can do, for the role pop-up's help. */
+export const roleExplanation =
+  "Viewers read. Commenters also post in discussions and ask their own agents. Editors also have their agents change the documents.";
+
+/** The label of a role a host gives. */
+export function memberRoleLabel(role: MemberRole): string {
+  return memberRoleOptions.find((option) => option.value === role)?.label ?? role;
+}
+
+/** The label of a person's role in a joined specification; the host is the Owner. */
+export function replicaRoleLabel(role: ReplicaRole): string {
+  return role;
+}
+
+/** General access choices (the Share dialog's section). */
+export const generalAccessOptions: ReadonlyArray<PopUpOption<GeneralAccess>> = [
+  { value: "PeopleWithAccess", label: "Only people with access" },
+  { value: "AnyoneNearby", label: "Anyone nearby can ask to join" },
+];
+
+/** Join mode choices; Secured is the default. */
+export const joinModeOptions: ReadonlyArray<PopUpOption<JoinMode>> = [
+  { value: "secured", label: "Secured" },
+  { value: "open", label: "Open" },
+];
+
+/** Why Secured exists, behind the Join mode info icon. */
+export const joinModeExplanation =
+  "Secured: a person who asks to join for the first time sees a code that you must see on their screen too, so you know the request is theirs. Open: you admit by name without a code. Use Open only on a network you trust.";
+
+/** The initials of a name for an avatar: the first letters of its first two words, or "?" for none. */
+export function initials(name: string): string {
+  const words = name
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word !== "");
+  if (words.length === 0) return "?";
+  const letters = words.slice(0, 2).map((word) => Array.from(word)[0] ?? "");
+  return letters.join("").toLocaleUpperCase();
+}
+
+/** One person in the avatar row. */
+export interface AvatarEntry {
+  key: string;
+  name: string;
+  isSelf: boolean;
+  connected: boolean;
+  openFile: string | null;
+}
+
+/** "‹Name› · viewing ‹file›"; a person who is not connected says so instead of a file. */
+export function avatarTooltip(entry: AvatarEntry): string {
+  const name = entry.isSelf ? `${entry.name} (you)` : entry.name;
+  if (!entry.connected) return `${name} · not connected`;
+  return entry.openFile === null ? name : `${name} · viewing ${entry.openFile}`;
+}
+
+/**
+ * The avatar row of a specification the person shares: the people with access, and the person
+ * themselves only while nobody else has access (the bar is narrow, and the host needs no avatar
+ * to know who they are). `selfName` is the name the person gave; it falls back to "You".
+ */
+export function hostAvatars(share: ShareStatus, selfName: string | null): AvatarEntry[] {
+  if (share.people.length === 0) {
+    return [
+      {
+        key: "self",
+        name: selfName ?? "You",
+        isSelf: true,
+        connected: true,
+        openFile: share.host_open_file,
+      },
+    ];
+  }
+  return share.people.map((person) => ({
+    key: person.pin,
+    name: person.label,
+    isSelf: false,
+    connected: person.connected,
+    openFile: person.open_file,
+  }));
+}
+
+/** The avatar row of a joined specification: the host first, as the core lists the people. */
+export function guestAvatars(replica: ReplicaStatus): AvatarEntry[] {
+  return replica.people.map((entry) => ({
+    key: entry.person.id,
+    name: entry.person.is_self ? "You" : entry.person.label,
+    isSelf: entry.person.is_self,
+    connected: entry.present,
+    openFile: entry.open_file,
+  }));
+}
+
+/** The visible state of a joined specification's link. */
+export function linkLabel(link: ReplicaLinkStatus): string {
+  if (typeof link === "object") return "Reconnecting…";
+  switch (link) {
+    case "Connecting":
+      return "Connecting…";
+    case "Connected":
+      return "Connected";
+    case "Paused":
+      return "Paused";
+    case "Left":
+      return "Left";
+    case "Ended":
+      return "Sharing ended";
+  }
+}
+
+/** Whether Reconnect is offered: a link that is paused or that the person left (never an ended share). */
+export function canReconnect(link: ReplicaLinkStatus): boolean {
+  return link === "Paused" || link === "Left";
+}
+
+/** Whether Leave is offered: the person is still part of the share. */
+export function canLeave(link: ReplicaLinkStatus): boolean {
+  return link !== "Left" && link !== "Ended";
+}
+
+/** Whether the person may post in this joined specification's discussions (a Viewer reads only). */
+export function canComment(replica: ReplicaStatus | null): boolean {
+  return replica === null || replica.role !== "Viewer";
+}
+
+/**
+ * Admit is available once the host could compare the codes: a Secured request needs the code
+ * shown first (the core reports it as `comparison_code`), an Open one does not.
+ */
+export function canAdmit(request: ShareRequest): boolean {
+  return !request.needs_code || request.comparison_code !== null;
+}
+
+/** "Not the device you know as ‹name›", the warning on a request whose name belongs to another device. */
+export function nameConflictText(known: string): string {
+  return `Not the device you know as ${known}`;
+}
+
+/** Where the Share dialog stands, from the core's share. */
+export type ShareStage = "new" | "active" | "paused";
+
+/** An ended or never-shared specification starts a new share; a paused one resumes. */
+export function shareStage(share: ShareStatus | null): ShareStage {
+  if (share === null || share.state === "Ended") return "new";
+  return share.state === "Active" ? "active" : "paused";
+}
+
+/** Whether the specification is shared now, which the toolbar shows with people. */
+export function isSharedNow(share: ShareStatus | null): share is ShareStatus {
+  return share !== null && share.state === "Active";
+}
+
+/** A pasted invitation link, trimmed; empty text is not a link. */
+export function invitationLink(text: string): string | null {
+  const link = text.trim();
+  return link === "" ? null : link;
+}
+
+/** The name a person typed for hosts and guests, trimmed; blank is not a name. */
+export function usableName(text: string): string | null {
+  const name = text.trim();
+  return name === "" ? null : name;
+}
+
+/** The reasons a host refused a request, as people read them. */
+const refusals: Readonly<Record<string, string>> = {
+  UnknownSession: "The host is no longer sharing this specification.",
+  SessionEnded: "The host stopped sharing this specification.",
+  InvitationUnknown: "This invitation link is not valid. Ask the host for a new one.",
+  InvitationExpired: "This invitation link has expired. Ask the host for a new one.",
+  InvitationConsumed: "This invitation link was already used. Ask the host for a new one.",
+  OperationConflict: "This invitation belongs to another device. Ask the host for a new one.",
+  PendingLimit: "The host has too many requests waiting. Try again later.",
+  NameConflict:
+    "The host knows another person by this name. Join with a different name, or ask the host to remove the other person first.",
+  Revoked: "The host removed your access to this specification.",
+  FeatureDisabled: "The host has turned collaboration off.",
+  NotAdmitted: "The host did not admit you.",
+  RoleDenied: "Your role does not allow this.",
+  IncompatibleProtocol: "The host runs an incompatible version of Peer Spec.",
+  HistoryMismatch: "Your copy and the host's histories differ. Remove the copy and join again.",
+};
+
+/** The text of a failed join (reachability, pairing and admission stay apart, REQ-018.4). */
+export function joinFailureText(reason: JoinFailure): string {
+  if (typeof reason === "object") {
+    if ("Refused" in reason) {
+      return refusals[reason.Refused.reason] ?? `The host refused the request (${reason.Refused.reason}).`;
+    }
+    return (
+      refusals[reason.Ended.reason] ??
+      `The connection ended before the specification arrived (${reason.Ended.reason}).`
+    );
+  }
+  switch (reason) {
+    case "CollaborationOff":
+      return "Collaboration is off. Turn it on in Settings.";
+    case "Identity":
+      return "This device's identity could not be read or created.";
+    case "Unreachable":
+      return "The host could not be reached. Check that you are on the same network and that the host is sharing.";
+    case "HostKeyChanged":
+      return "The host presented a different device key than the one you know. Do not continue unless the host confirms the change.";
+    case "Declined":
+      return "The host declined your request.";
+    case "Expired":
+      return "The host did not answer in time. Ask the host to admit you and try again.";
+    case "ModeDowngraded":
+      return "The host offered weaker pairing than it announced, so joining was stopped.";
+    case "Protocol":
+      return "The host sent something this version does not understand.";
+    case "Storage":
+      return "This device could not save the join. Check the available disk space.";
+    case "Cancelled":
+      return "Joining was cancelled.";
+  }
+}
+
+/** What the join dialog shows for a join in progress, from the core's status. */
+export type JoinView =
+  | { kind: "connecting" }
+  | { kind: "compare"; code: string }
+  | { kind: "waiting" }
+  | { kind: "joined"; specificationId: string }
+  | { kind: "failed"; message: string; cancelled: boolean };
+
+/** Words the core's join status for the dialog; the codes are compared by people, never by code. */
+export function joinView(status: JoinStatus): JoinView {
+  if (typeof status === "object") {
+    if ("CompareCode" in status) return { kind: "compare", code: status.CompareCode.code };
+    if ("Joined" in status) return { kind: "joined", specificationId: status.Joined.specification_id };
+    return {
+      kind: "failed",
+      message: joinFailureText(status.Failed.reason),
+      cancelled: status.Failed.reason === "Cancelled",
+    };
+  }
+  return status === "WaitingForHost" ? { kind: "waiting" } : { kind: "connecting" };
+}
+
+/** A join that no longer changes by itself: the dialog stops asking the core for its status. */
+export function joinSettled(view: JoinView): boolean {
+  return view.kind === "joined" || view.kind === "failed";
+}
+
+/** The text of a nearby listing's second line: who shares it and how first-time people are admitted. */
+export function nearbyDetail(hostName: string, joinMode: "Secured" | "Open", knownHost: boolean): string {
+  const parts = [`Shared by ${hostName}`];
+  if (knownHost) parts.push("You know this host");
+  else if (joinMode === "Secured") parts.push("Compares a code");
+  return parts.join(" · ");
+}

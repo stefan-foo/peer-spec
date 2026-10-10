@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../../generated/bindings";
-import { messageTimes, transcriptMarkup } from "./transcriptMarkup";
+import { messageTimes, syncText, transcriptMarkup } from "./transcriptMarkup";
 
 const message = (overrides: Partial<Message>): Message => ({
   id: "m1",
@@ -35,6 +35,33 @@ describe("transcriptMarkup", () => {
     expect(markup.indexOf("<p>Hello</p>")).toBeLessThan(markup.indexOf("<p>An answer</p>"));
     expect(markup).toContain("<strong>You</strong>");
     expect(markup).toContain("<strong>Codex</strong>");
+  });
+
+  it("names another person and another person's agent, and the own agent by itself", () => {
+    const anna = { id: "p-anna", label: "Anna", is_self: false };
+    const markup = transcriptMarkup([
+      message({ person: anna }),
+      message({
+        person: anna,
+        actor: "codex:gpt",
+        author: { Provider: { provider: "codex", model: "gpt" } },
+      }),
+      message({ actor: "claude:sonnet", author: { Provider: { provider: "claude", model: "sonnet" } } }),
+    ]);
+    expect(markup).toContain("<strong>Anna</strong>");
+    expect(markup).toContain("<strong>Codex · Anna's agent</strong>");
+    expect(markup).toContain("<strong>Claude Code</strong>");
+  });
+
+  it("says Sending… while the host has not confirmed a message and Not sent when it refused it", () => {
+    const sending = transcriptMarkup([message({ sync: "Pending" })]);
+    const refused = transcriptMarkup([message({ sync: "Rejected" })]);
+    const confirmed = transcriptMarkup([message({ sync: "Committed" })]);
+    expect(sending).toContain("Sending…");
+    expect(refused).toContain("Not sent");
+    expect(confirmed).not.toContain("Sending…");
+    expect(confirmed).not.toContain("Not sent");
+    expect(syncText("Committed")).toBeNull();
   });
 
   it("escapes what it adds around the message", () => {
