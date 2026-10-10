@@ -35,6 +35,7 @@ mod runtime;
 
 use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
 use self::log::SessionView;
+use super::code_context::{self, CodeWatch, PresentPerson};
 use super::discovery::{
     Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
 };
@@ -51,7 +52,7 @@ use super::protocol::scalar::WireUuid;
 use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody};
 use super::trust::{KnownPeople, KnownPeopleStore, MemberRole};
 use crate::execution::recover_lock as lock;
-use crate::{ChangeKind, CoreState, Workbench, WorkbenchError};
+use crate::{Cancellation, ChangeKind, CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::net::IpAddr;
@@ -306,6 +307,8 @@ struct ActiveShare {
     title: String,
     invite: Mutex<Option<String>>,
     codes: Mutex<HashMap<RequestId, String>>,
+    /// Refreshes the host's own code context in presence (D16) while the share is active.
+    code: Mutex<Option<CodeWatch>>,
 }
 
 impl ActiveShare {
@@ -368,8 +371,18 @@ impl ActiveShare {
             .map(|_| ())
     }
 
-    /// Stops the runtime thread, the advertisement and the session, in that order.
+    /// Asks for a fresh read of the host's code context (a file or catalog change).
+    fn refresh_code(&self) {
+        if let Some(code) = lock(&self.code).as_ref() {
+            code.wake();
+        }
+    }
+
+    /// Stops the code context, the runtime thread, the advertisement and the session, in that
+    /// order.
     fn shut_down(self: Arc<Self>) {
+        let code = lock(&self.code).take();
+        drop(code);
         if let Some(runtime) = lock(&self.runtime).take() {
             runtime.stop();
         }
@@ -505,6 +518,7 @@ impl Workbench {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
         let manifest = disclosure::read_manifest(&self.core, specification_id)?;
+        let repository_identity = self.share_repository_identity(specification_id)?;
         let device = shares.device(self)?;
         let (session, epoch) = (
             WireUuid(uuid::Uuid::new_v4()),
@@ -562,6 +576,7 @@ impl Workbench {
             title: row.title.clone(),
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
+            code: Mutex::new(None),
         });
         let previous = stored.map(|stored| stored.session);
         let baseline = authority.transact(&self.core, false, |log, _| {
@@ -606,6 +621,7 @@ impl Workbench {
                     project_label,
                     host_pin: device.identity.pin().to_string(),
                     host_label: host_label.clone(),
+                    repository_identity,
                 },
             )?;
             disclosure::disclose_manifest(log, manifest, Actor::Host)?;
@@ -707,6 +723,7 @@ impl Workbench {
             title: row.title.clone(),
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
+            code: Mutex::new(None),
         });
         let resumed = authority.transact(&self.core, false, |log, _| {
             log.connection().execute(
@@ -744,6 +761,13 @@ impl Workbench {
             }
         };
         *lock(&share.runtime) = Some(runtime);
+        match self.watch_host_code(&share, specification_id) {
+            Ok(code) => *lock(&share.code) = Some(code),
+            Err(error) => {
+                share.shut_down();
+                return Err(error);
+            }
+        }
         if share.general_access() == GeneralAccess::AnyoneNearby {
             match self.advertise(&share) {
                 Ok(handle) => *lock(&share.advertisement) = Some(handle),
@@ -755,6 +779,106 @@ impl Workbench {
         }
         lock(&self.core.shares.active).insert(specification_id.to_owned(), share);
         Ok(())
+    }
+
+    /// The repository identity Genesis shares (D16): `None` outside Git, before the first commit,
+    /// or when Git cannot be used (logged; the share then carries no code context).
+    fn share_repository_identity(
+        &self,
+        specification_id: &str,
+    ) -> Result<Option<String>, WorkbenchError> {
+        let (folder, _) =
+            code_context::specification_code_folder(&self.core.catalog(), specification_id)?;
+        match crate::repository::repository_identity(
+            self.core.directory(),
+            &folder,
+            &Cancellation::new(),
+        ) {
+            Ok(found) => Ok(found.map(|(_, identity)| identity)),
+            Err(error) => {
+                crate::diagnostics_log::warning(
+                    "share",
+                    format_args!("The repository identity could not be read: {error}"),
+                );
+                Ok(None)
+            }
+        }
+    }
+
+    /// Starts the thread that keeps the host's code context in the share's presence (D16). A
+    /// read that fails is reported as no code context and logged once per distinct failure.
+    fn watch_host_code(
+        &self,
+        share: &Arc<ActiveShare>,
+        specification_id: &str,
+    ) -> Result<CodeWatch, WorkbenchError> {
+        let core = Arc::downgrade(&self.core);
+        let weak = Arc::downgrade(share);
+        let specification_id = specification_id.to_owned();
+        let mut failure: Option<String> = None;
+        CodeWatch::start(move |cancellation| {
+            let (Some(core), Some(share)) = (core.upgrade(), weak.upgrade()) else {
+                return;
+            };
+            let state = match code_context::local_repository_state(
+                &core,
+                &specification_id,
+                cancellation,
+            ) {
+                Ok(state) => {
+                    failure = None;
+                    state
+                }
+                Err(_) if cancellation.is_cancelled() => return,
+                Err(error) => {
+                    let message = error.to_string();
+                    if failure.as_ref() != Some(&message) {
+                        crate::diagnostics_log::warning(
+                            "share",
+                            format_args!("The code context could not be read: {message}"),
+                        );
+                        failure = Some(message);
+                    }
+                    None
+                }
+            };
+            share.host.set_presence_repository(state);
+        })
+    }
+
+    /// The present people of an active share with their code context, host first (D16); `None`
+    /// when this device does not host the specification now.
+    pub(crate) fn host_code_context(
+        &self,
+        specification_id: &str,
+    ) -> Result<Option<Vec<PresentPerson>>, WorkbenchError> {
+        let Some(share) = self.core.shares.live(specification_id) else {
+            return Ok(None);
+        };
+        let members = share.host.members();
+        Ok(Some(
+            share
+                .host
+                .presence()
+                .into_iter()
+                .map(|entry| {
+                    let label = match entry.member {
+                        None => share.host_label.clone(),
+                        Some(member) => members
+                            .iter()
+                            .find(|summary| summary.member == member)
+                            .map(|summary| summary.label.clone())
+                            .unwrap_or_default(),
+                    };
+                    PresentPerson {
+                        label,
+                        is_self: entry.member.is_none(),
+                        is_host: entry.member.is_none(),
+                        repository: entry.repository,
+                    }
+                })
+                .collect(),
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]

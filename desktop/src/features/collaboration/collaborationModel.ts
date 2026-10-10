@@ -73,13 +73,21 @@ export interface AvatarEntry {
   isSelf: boolean;
   connected: boolean;
   openFile: string | null;
+  /** The person's code context (D16), for example "feature/x @abc1234 · uncommitted code changes". */
+  code?: string | null;
 }
 
-/** "‹Name› · viewing ‹file›"; a person who is not connected says so instead of a file. */
+/**
+ * "‹Name› · viewing ‹file› · ‹branch› @‹head›"; a person who is not connected says so instead of
+ * a file and a checkout.
+ */
 export function avatarTooltip(entry: AvatarEntry): string {
   const name = entry.isSelf ? `${entry.name} (you)` : entry.name;
   if (!entry.connected) return `${name} · not connected`;
-  return entry.openFile === null ? name : `${name} · viewing ${entry.openFile}`;
+  const parts = [name];
+  if (entry.openFile !== null) parts.push(`viewing ${entry.openFile}`);
+  if (entry.code !== undefined && entry.code !== null) parts.push(entry.code);
+  return parts.join(" · ");
 }
 
 /**

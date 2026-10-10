@@ -12,8 +12,14 @@ pub(crate) struct RepositoryContext {
     working_identity: String,
 }
 
-/// The registered project locator (path, identity) of a specification, if it belongs to one.
-pub(crate) type ProjectLocator = Option<(String, String)>;
+/// Where a specification's agents read code: the registered project locator (path, identity) of
+/// the specification, if it belongs to one, and for a joined shared specification the guest's own
+/// checkout linked to it (canonical repository root, identity; SPEC-009 D16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ProjectLocator {
+    project: Option<(String, String)>,
+    linked_checkout: Option<(String, String)>,
+}
 
 impl RepositoryContext {
     /// Reads the specification's registered project locator. This is the only database input of
@@ -24,9 +30,20 @@ impl RepositoryContext {
         specification_id: &str,
     ) -> Result<ProjectLocator, WorkbenchError> {
         Ok(connection.query_row(
-            "SELECT p.path,p.identity FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
+            "SELECT p.path,p.identity,c.path,c.identity FROM specifications s
+             LEFT JOIN projects p ON p.id=s.project_id
+             LEFT JOIN replica_checkouts c ON c.specification_id=s.id WHERE s.id=?1",
             [specification_id],
-            |row| Ok(row.get::<_, Option<String>>(0)?.zip(row.get::<_, Option<String>>(1)?)),
+            |row| {
+                Ok(ProjectLocator {
+                    project: row
+                        .get::<_, Option<String>>(0)?
+                        .zip(row.get::<_, Option<String>>(1)?),
+                    linked_checkout: row
+                        .get::<_, Option<String>>(2)?
+                        .zip(row.get::<_, Option<String>>(3)?),
+                })
+            },
         )?)
     }
 
@@ -44,10 +61,13 @@ impl RepositoryContext {
     }
 
     /// Canonicalizes the specification folder and walks its ancestors for the enclosing Git root.
+    /// A joined shared specification with a linked checkout reads that checkout instead, opened by
+    /// its recorded identity, as its root and working directory (D16); its specification files
+    /// still come from the replica folder through the capture.
     /// File-system work only: callers hold no lock or connection while it runs.
-    pub fn resolve(project: ProjectLocator, path: &Path) -> Result<Self, WorkbenchError> {
+    pub fn resolve(locator: ProjectLocator, path: &Path) -> Result<Self, WorkbenchError> {
         let (working_directory, working_identity) = files::canonical_directory(path)?;
-        if let Some((path, identity)) = &project {
+        if let Some((path, identity)) = &locator.project {
             files::open_root(Path::new(path), Some(identity))?;
             if !working_directory.starts_with(path) {
                 return Err(WorkbenchError::Conflict(
@@ -55,9 +75,13 @@ impl RepositoryContext {
                 ));
             }
         }
+        if let Some((checkout, identity)) = &locator.linked_checkout {
+            return Self::resolve_project(Path::new(checkout), identity);
+        }
         // Non-Git projects use their configured root; an independent folder uses itself.
         let root = git_root(&working_directory)?.unwrap_or_else(|| {
-            project
+            locator
+                .project
                 .map(|(path, _)| PathBuf::from(path))
                 .unwrap_or_else(|| working_directory.clone())
         });

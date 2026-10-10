@@ -543,6 +543,31 @@ export type ClaudeCodeStatus = {
 	state: ClaudeCodeState,
 };
 
+/**  How one person's code compares with the host's. */
+export type CodeContextState = 
+/**  Same HEAD commit as the host and no uncommitted changes outside the specification roots. */
+"Matches" | 
+/**  A different HEAD commit than the host's. */
+"DifferentCommit" | 
+/**  Uncommitted changes outside the specification roots. */
+"UncommittedCode" | 
+/**  No checkout: a guest who has not linked one, or a specification outside Git. */
+"NoCodeContext" | 
+/**  Not comparable: the host has no code context, or a HEAD is not known yet. */
+"Unknown";
+
+/**  Everyone's code context in a shared specification, compared with the host's. */
+export type CodeContextStatus = {
+	you: PersonContext,
+	/**  Everyone present, host first, this device's person included. */
+	people: PersonContext[],
+	/**
+	 *  False when someone present has a different commit or uncommitted code changes; always
+	 *  true while only one person is present. Interfaces warn, never block, when false.
+	 */
+	aligned: boolean,
+};
+
 /**  Visible fail-closed reasons. Error messages never include identity or received content. */
 export type CollaborationFailure = "MissingStoredState" | "InvalidStoredState" | "PreferenceWrite" | "GenerationExhausted" | "ComponentShutdown";
 
@@ -1648,6 +1673,20 @@ export type PeerPublication = {
 	operation: string,
 };
 
+/**  One person's code context in a shared specification. */
+export type PersonContext = {
+	/**  The person's name; empty for this device's own person on a guest, who is "you". */
+	person: string,
+	is_self: boolean,
+	is_host: boolean,
+	/**  The checked-out branch, for information; `None` when detached or without code context. */
+	branch: string | null,
+	/**  The first seven characters of the HEAD commit. */
+	head_short: string | null,
+	outside_spec_changes: boolean,
+	state: CodeContextState,
+};
+
 /**  A message's person as interfaces show it. */
 export type PersonRef = {
 	id: string,
@@ -2122,6 +2161,10 @@ export type ReplicaStatus = {
 	/**  Commands waiting for the host's answer. */
 	pending_count: number,
 	refused_proposals: RefusedProposal[],
+	/**  The host shares a repository identity, so a checkout can be linked (D16). */
+	host_shares_repository: boolean,
+	/**  The repository root of this person's linked checkout, if any. */
+	linked_checkout: string | null,
 };
 
 /**  One exact local or remote ref. A checked-out local branch names the worktree already owning it. */
@@ -2679,6 +2722,13 @@ export type SubmitRequest = {
 	choice: AgentChoice | null,
 	/**  The proposal an `Agent` submission refines; refused for other modes. */
 	refinement_id: string | null,
+};
+
+/**  A local project whose repository is the one the host shares (D16), suggested for linking. */
+export type SuggestedCheckout = {
+	/**  The repository root to pass to [`Workbench::link_replica_checkout`]. */
+	path: string,
+	project_label: string,
 };
 
 /**

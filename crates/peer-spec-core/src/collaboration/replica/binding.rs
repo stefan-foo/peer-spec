@@ -57,6 +57,8 @@ pub(crate) struct Binding {
     pub role: MemberRole,
     pub last: Option<(Sequence, Sha256Digest)>,
     pub state: ReplicaState,
+    /// The host's repository identity from Genesis (D16); `None` when it shares none.
+    pub host_repository: Option<String>,
 }
 
 impl Binding {
@@ -69,8 +71,7 @@ fn invalid(message: String) -> rusqlite::Error {
     rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, message.into())
 }
 
-const COLUMNS: &str =
-    "specification_id,project_id,link_target,host_label,role,last_seq,last_hash,state";
+const COLUMNS: &str = "specification_id,project_id,link_target,host_label,role,last_seq,last_hash,state,host_repository";
 
 fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Binding> {
     let target: LinkTarget = serde_json::from_str(&row.get::<_, String>(2)?)
@@ -95,6 +96,7 @@ fn row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Binding> {
             .ok_or_else(|| invalid(format!("unknown role {role:?}")))?,
         last,
         state: ReplicaState::parse(&row.get::<_, String>(7)?)?,
+        host_repository: row.get(8)?,
     })
 }
 
@@ -153,6 +155,54 @@ pub(crate) fn set_state(
         "UPDATE replica_bindings SET state=?2 WHERE session=?1",
         params![session.to_string(), state.as_str()],
     )?;
+    Ok(())
+}
+
+/// The guest's own checkout linked to a replica (D16): the canonical repository root and its
+/// folder identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LinkedCheckout {
+    pub path: String,
+    pub identity: String,
+}
+
+/// The checkout linked to `specification_id`, if any.
+pub(crate) fn linked_checkout(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<Option<LinkedCheckout>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT path,identity FROM replica_checkouts WHERE specification_id=?1",
+            [specification_id],
+            |row| {
+                Ok(LinkedCheckout {
+                    path: row.get(0)?,
+                    identity: row.get(1)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Links `checkout` to `specification_id`, replacing an earlier link; `None` unlinks.
+pub(crate) fn set_linked_checkout(
+    connection: &Connection,
+    specification_id: &str,
+    checkout: Option<&LinkedCheckout>,
+) -> Result<(), WorkbenchError> {
+    match checkout {
+        Some(checkout) => connection.execute(
+            "INSERT INTO replica_checkouts(specification_id,path,identity) VALUES(?1,?2,?3)
+             ON CONFLICT(specification_id) DO UPDATE SET path=excluded.path,
+                identity=excluded.identity",
+            params![specification_id, checkout.path, checkout.identity],
+        )?,
+        None => connection.execute(
+            "DELETE FROM replica_checkouts WHERE specification_id=?1",
+            [specification_id],
+        )?,
+    };
     Ok(())
 }
 

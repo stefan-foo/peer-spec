@@ -1100,6 +1100,19 @@ Each is a deliberate departure, with its reason:
     new-discussion control. Focused validation: from `desktop/` `npx vitest run
 src/features/collaboration src/features/discussions src/features/settings`; on screen
     `node scripts/e2e/run.mjs share share-join`.
+83. **Different code is a warning under the title bar; the checkout link is in the sidebar footer**
+    (2026-10-10, SPEC-009 D16, WP-G; no Swift counterpart). The title bar has no room for a
+    sentence, so a shared or joined specification whose people work from different code shows a
+    dismissible warning `InlineNotice` under it (`Different code: ‹Name› is on ‹branch› @‹commit›
+    · you are on …`) with an info icon saying why it matters and that nothing is blocked;
+    dismissing hides that wording until the divergence changes. Avatar tooltips add
+    `‹branch› @‹commit›` and `uncommitted code changes`. A joined specification's app-owned folder
+    has no Git control, so the sidebar footer shows its linked checkout's branch in that place, or
+    **Link your checkout…**; its menu lists the local projects of the host's repository first,
+    then **Choose folder…**, and shows the linked path with **Unlink**. Nothing is drawn when
+    nothing is shared or the host shares no repository. The core decides what matches; the
+    interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
+run src/features/collaboration`.
 
 ## Implementation map
 
