@@ -44,6 +44,8 @@ export const entityKeys = {
   followUps: (conversationId: string) => `follow-ups:${conversationId}`,
   editing: (specificationId: string) => `editing:${specificationId}`,
   recovery: (specificationId: string) => `recovery:${specificationId}`,
+  /** A specification's sharing: the host's share and the guest's replica of it, which one change notice covers. */
+  sharing: (specificationId: string) => `sharing:${specificationId}`,
   /** One area of the saved settings; any window's save makes it stale. */
   settings: (area: SettingsArea) => `settings:${area}`,
 } as const;
@@ -84,6 +86,9 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   }
   if ("RecoveryChanged" in kind) {
     return { kind: "entity", key: entityKeys.recovery(kind.RecoveryChanged.specification_id), version: null };
+  }
+  if ("ShareChanged" in kind) {
+    return { kind: "entity", key: entityKeys.sharing(kind.ShareChanged.specification_id), version: null };
   }
   if ("DiscussionGroupChanged" in kind) {
     // What a discussion needs is part of the lists' rows, not of a discussion snapshot.

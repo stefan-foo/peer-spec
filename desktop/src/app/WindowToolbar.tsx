@@ -4,6 +4,7 @@ import { Icon, IconButton, SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { AgentStatus } from "../features/agent/AgentStatus";
+import { CollaborationControls } from "../features/collaboration/CollaborationControls";
 import type { DiscussionInboxRow } from "../generated/bindings";
 import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
@@ -89,7 +90,8 @@ const readerModes = [
  * is not drawn. The strip's trailing Discussions tab (improvement 67) switches the specification
  * between Document and Discussions, like Ctrl+Shift+D, and counts the discussions that need the
  * person; Read or Source and the View menu belong to Document and are not drawn in Discussions.
- * One trailing agent status (improvement 70) opens the durable inbox, with editing mode and
+ * A shared or joined specification adds its sharing controls before the agent status
+ * (features/collaboration; improvement 82). One trailing agent status (improvement 70) opens the durable inbox, with editing mode and
  * history in its specification footer.
  */
 export function WindowToolbar({
@@ -185,6 +187,7 @@ export function WindowToolbar({
             </div>
           </>
         )}
+        <CollaborationControls specification={specification} shownPath={shownPath} />
         <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
       </div>
       {chrome === "custom" && <WindowControls />}
