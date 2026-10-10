@@ -4,7 +4,7 @@
 //! message a person may still correct, and `loadMessages(after:)` with a client-side page size of
 //! 50 reset the transcript to its first page after every post (F-11). The core now owns both:
 //!
-//! - **Editable message.** The newest message of the conversation, only when a person wrote it, no
+//! - **Editable message.** The newest message of the conversation, only when the own person wrote it, no
 //!   provider turn is active for it (agent turns of a Single worker queue do not count, as in the
 //!   queue's own presentation) and no run, queued or settled, captured its version or a later one.
 //!   Interface-local states (a post or a start still in flight, an open correction sheet) stay in
@@ -26,7 +26,7 @@ pub const MESSAGE_PAGE_SIZE: usize = 50;
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ConversationSnapshot {
     pub conversation: Conversation,
-    /// The message a person may still correct, when there is one.
+    /// The own message the person may still correct, when there is one.
     pub editable_message_id: Option<String>,
     /// The conversation's newest personal run whose provider turn is in progress. A run the
     /// specification's Single worker executes for a queued request is not the discussion's own.
@@ -156,11 +156,11 @@ fn page_after(
     conversation_id: &str,
     after: i64,
 ) -> Result<MessagePage, WorkbenchError> {
-    let mut query = connection.prepare(
-        "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+    let mut query = connection.prepare(&format!(
+        "SELECT {MESSAGE_COLUMNS}
          FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
-         WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT ?3",
-    )?;
+         {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT ?3"
+    ))?;
     let mut messages = query
         .query_map(
             params![conversation_id, after, MESSAGE_PAGE_SIZE as i64 + 1],
@@ -176,14 +176,15 @@ fn page_after(
     })
 }
 
-/// Applies the editable-message rule to committed rows.
+/// Applies the editable-message rule to committed rows: only the own person's message
+/// ([`super::is_own_human_message`]) can be corrected.
 fn editable_message_id(
     connection: &Connection,
     conversation: &Conversation,
 ) -> Result<Option<String>, WorkbenchError> {
     let sql = format!(
         "SELECT m.id FROM messages m
-         WHERE m.conversation_id=?1 AND m.actor=?3
+         WHERE m.conversation_id=?1 AND m.actor=?3 AND m.person_id=?4
            AND m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=?1)
            AND NOT EXISTS (
                SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1
@@ -200,7 +201,8 @@ fn editable_message_id(
             params![
                 conversation.id,
                 conversation.message_version,
-                actor::LOCAL_HUMAN
+                actor::LOCAL_HUMAN,
+                crate::people::SELF_PERSON_ID
             ],
             |row| row.get(0),
         )
