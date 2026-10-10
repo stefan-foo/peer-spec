@@ -133,13 +133,6 @@ pub(crate) fn upsert_remote(
 }
 
 /// The remote person recorded for a device key pin, if any.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "mapped by the share domain and the replica (SPEC-009 WP-B, WP-C)"
-    )
-)]
 pub(crate) fn by_pin(
     connection: &Connection,
     pin: &KeyPin,

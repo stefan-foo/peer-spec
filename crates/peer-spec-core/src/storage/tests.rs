@@ -705,6 +705,13 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "sqlite_autoindex_share_members_1",
             "sqlite_autoindex_share_events_1",
             "sqlite_autoindex_share_receipts_1",
+            "sqlite_autoindex_replica_bindings_1",
+            "sqlite_autoindex_replica_bindings_2",
+            "sqlite_autoindex_replica_members_1",
+            "sqlite_autoindex_replica_files_1",
+            "sqlite_autoindex_replica_outbox_1",
+            "replica_outbox_session",
+            "sqlite_autoindex_replica_sent_1",
         ]
         .map(str::to_owned),
     );

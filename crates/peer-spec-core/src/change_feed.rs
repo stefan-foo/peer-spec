@@ -81,9 +81,10 @@ pub enum ChangeKind {
     /// The optional durable preference generation is context, not a deduplication version:
     /// several runtime phases can change without another preference commit.
     CollaborationChanged { generation: Option<u64> },
-    /// A shared specification's share changed: its state, options, people with access, members'
-    /// connections or open files, pending requests or invite link. Re-read
-    /// `Workbench::share_status`. Not versioned and not tied to one commit.
+    /// A shared specification changed on this device: as host, its state, options, people with
+    /// access, connections, open files, pending requests or invite link; as guest, the replica's
+    /// link, people, presence, role or pending commands. Not versioned and not tied to one commit;
+    /// re-read `Workbench::share_status` or `Workbench::replica_status`.
     ShareChanged { specification_id: String },
     /// Immutable creation evidence was published or its review decision changed.
     CreationProposalChanged {
