@@ -699,6 +699,12 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "known_hosts_bound",
             "sqlite_autoindex_people_1",
             "sqlite_autoindex_people_2",
+            "sqlite_autoindex_shares_1",
+            "sqlite_autoindex_shares_2",
+            "sqlite_autoindex_share_access_1",
+            "sqlite_autoindex_share_members_1",
+            "sqlite_autoindex_share_events_1",
+            "sqlite_autoindex_share_receipts_1",
         ]
         .map(str::to_owned),
     );
@@ -1143,5 +1149,72 @@ fn a_failed_schema_20_upgrade_leaves_the_schema_19_store_unmodified() {
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
         19
+    );
+}
+
+/// A populated store at schema 20: the schema 19 data upgraded by the authorship step.
+fn populated_schema_20(scratch: &Scratch) {
+    populated_schema_19(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    (UPGRADES[(19 - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+    db.execute_batch("PRAGMA user_version=20; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+}
+
+/// Schema 21 (SPEC-009 host share domain) adds only the share tables: every existing row is
+/// kept, the new tables start empty and check their values, and a schema 20 build refuses it.
+#[test]
+fn schema_20_store_upgrades_to_the_share_tables_preserving_data() {
+    let scratch = Scratch::new("share-upgrade");
+    populated_schema_20(&scratch);
+    let before = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    for table in [
+        "shares",
+        "share_access",
+        "share_members",
+        "share_events",
+        "share_receipts",
+    ] {
+        let rows: i64 = store
+            .connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    assert!(
+        store
+            .connection
+            .execute(
+                "INSERT INTO share_members VALUES('short',?1,?1)",
+                ["a".repeat(64)],
+            )
+            .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 20).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_21_upgrade_leaves_the_schema_20_store_unmodified() {
+    let scratch = Scratch::new("share-rollback");
+    populated_schema_20(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its last table, after the others were created.
+    db.execute_batch("CREATE TABLE share_receipts(x);").unwrap();
+    let schema = schema_entries(&db);
+    let rows = owned_rows(&db);
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!(owned_rows(&db), rows);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        20
     );
 }

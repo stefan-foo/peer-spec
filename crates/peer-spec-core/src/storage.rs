@@ -80,6 +80,10 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::people::upgrade_to_20,
         rebuilds_tables: true,
     },
+    Upgrade {
+        apply: crate::collaboration::hosting::upgrade_to_21,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

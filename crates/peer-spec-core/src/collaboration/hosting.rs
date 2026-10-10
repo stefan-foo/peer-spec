@@ -1,0 +1,1314 @@
+//! The host share domain (SPEC-009 revision 2026-10-10, D10–D13): sharing one specification as
+//! one hosted session, its access list and options, the hash-chained event log, the command
+//! authority and the disclosure of the host's own changes.
+//!
+//! A Share starts the existing [`HostSession`] with a [`authority::ShareAuthority`], writes the
+//! disclosure baseline (Genesis, the complete source manifest and, when chosen, the existing
+//! discussions of the specification and its project) and starts a runtime thread
+//! ([`runtime`]) that turns the host's later local changes into records. Access is per
+//! specification (`share_access`) and survives sessions; pairing and known people are per
+//! device (`known_people`).
+//!
+//! Lifecycle of a share (`shares.state`): `active` while this process hosts it; a share whose
+//! process ended (restart, collaboration turned off) is reported `Paused` and never restarts
+//! networking by itself — [`Workbench::resume_sharing`] rebinds its stored ports, restores its
+//! members and continues the same session and log; Stop sharing appends `SessionEnded`, delivers
+//! it for at most [`END_GRACE`] and makes the share `ended`. Sharing an ended specification
+//! starts a new session and discards the previous session's log.
+//!
+//! Deferred (recorded in the report of WP-B): applying an Editor's agent edit. The journalled
+//! source writer applies only proposals that originate in a local agent run, so
+//! `PublishProposal` is checked (bounds, paths, stale bases) and then refused with
+//! `FeatureDisabled`.
+//!
+//! Lock order: [`Shares::transition`], then the writer, then a session's view. No writer is held
+//! while a collaboration component starts or stops.
+//!
+//! Dependency direction: uses `host`, `discovery`, `identity`, `trust`, `persistence`, the codec,
+//! `conversations::shared`, `people`, `files` and the store; nothing in `collaboration` depends
+//! on it.
+mod authority;
+mod disclosure;
+mod log;
+mod runtime;
+
+use self::authority::{Access, ShareAuthority, ensure_member, wall_clock_ms};
+use self::log::SessionView;
+use super::discovery::{
+    Advertisement, AdvertisingHandle, DisplayIdentity, InterfacePolicy, JoinModeHint, SessionLabel,
+};
+use super::enrollment::DisplayName;
+use super::host::{
+    AdmitError, Arrival, HostConfig, HostError, HostSession, HostTimings, RequestId,
+};
+use super::identity::{DeviceIdentity, KeyPin};
+use super::lifecycle::{CollaborationPhase, CollaborationRegistration};
+use super::pairing::JoinMode;
+use super::persistence::SqliteTrustStore;
+use super::protocol::events::{Actor, KnownEventKind};
+use super::protocol::scalar::WireUuid;
+use super::share::{GenesisBody, MemberRevokedBody, MemberRoleChangedBody};
+use super::trust::{KnownPeople, KnownPeopleStore, MemberRole};
+use crate::{ChangeKind, CoreState, Workbench, WorkbenchError};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::num::NonZeroU16;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+/// How long the end of a session or a removal waits to reach connected members before their
+/// connections close.
+pub const END_GRACE: Duration = Duration::from_millis(500);
+
+/// Schema 20 → 21: the host's shares, access lists, session members, event logs and command
+/// receipts. Only new tables; existing rows are untouched.
+///
+/// `disclosed_after_ordinal` (beyond the planned columns) records which discussions a share
+/// discloses automatically: those with a larger `conversations.ordinal`, so discussions that
+/// existed before a share without existing discussions stay private across Resume.
+pub(crate) fn upgrade_to_21(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE shares (
+            specification_id TEXT PRIMARY KEY REFERENCES specifications(id),
+            session TEXT NOT NULL UNIQUE CHECK(length(session)=36),
+            epoch TEXT NOT NULL CHECK(length(epoch)=36),
+            general_access TEXT NOT NULL CHECK(general_access IN('people','nearby')),
+            auto_apply INTEGER NOT NULL CHECK(auto_apply IN(0,1)),
+            join_mode TEXT NOT NULL CHECK(join_mode IN('secured','open')),
+            enrollment_port INTEGER NOT NULL CHECK(enrollment_port BETWEEN 1 AND 65535),
+            data_port INTEGER NOT NULL CHECK(data_port BETWEEN 1 AND 65535),
+            started_at_ms INTEGER NOT NULL CHECK(started_at_ms>=0),
+            state TEXT NOT NULL CHECK(state IN('active','paused','ended')),
+            disclosed_after_ordinal INTEGER NOT NULL CHECK(disclosed_after_ordinal>=0));
+         CREATE TABLE share_access (
+            specification_id TEXT NOT NULL REFERENCES specifications(id),
+            pin TEXT NOT NULL CHECK(length(pin)=64 AND pin NOT GLOB '*[^0-9a-f]*'),
+            label TEXT NOT NULL CHECK(length(trim(label))>0 AND length(CAST(label AS BLOB))<=128),
+            role TEXT NOT NULL CHECK(role IN('Viewer','Commenter','Editor')),
+            PRIMARY KEY(specification_id,pin));
+         CREATE TABLE share_members (
+            session TEXT NOT NULL CHECK(length(session)=36),
+            member TEXT NOT NULL CHECK(length(member)=36),
+            pin TEXT NOT NULL CHECK(length(pin)=64 AND pin NOT GLOB '*[^0-9a-f]*'),
+            PRIMARY KEY(session,member));
+         CREATE TABLE share_events (
+            session TEXT NOT NULL CHECK(length(session)=36),
+            seq INTEGER NOT NULL CHECK(seq>=0),
+            hash TEXT NOT NULL CHECK(length(hash)=64),
+            record BLOB NOT NULL,
+            PRIMARY KEY(session,seq));
+         CREATE TABLE share_receipts (
+            session TEXT NOT NULL CHECK(length(session)=36),
+            member TEXT NOT NULL CHECK(length(member)=36),
+            op TEXT NOT NULL CHECK(length(op)=36),
+            input_digest TEXT NOT NULL CHECK(length(input_digest)=64),
+            receipt TEXT NOT NULL,
+            PRIMARY KEY(session,member,op));",
+    )?;
+    Ok(())
+}
+
+/// Who may ask to join a shared specification (the Share dialog's General access).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum GeneralAccess {
+    /// Only people with access, and people with an invite link.
+    PeopleWithAccess,
+    /// The share is also announced nearby, and anyone nearby can ask to join.
+    AnyoneNearby,
+}
+
+impl GeneralAccess {
+    fn stored(self) -> &'static str {
+        match self {
+            Self::PeopleWithAccess => "people",
+            Self::AnyoneNearby => "nearby",
+        }
+    }
+}
+
+/// The choices of a new Share.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareOptions {
+    pub general_access: GeneralAccess,
+    pub join_mode: JoinMode,
+    /// Apply agent edits automatically (D12).
+    pub auto_apply: bool,
+    /// The host's display name shown to people who join.
+    pub host_label: String,
+    /// Disclose the specification's and its project's existing discussions.
+    pub include_existing_discussions: bool,
+}
+
+/// Where a share stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum ShareState {
+    /// This app hosts it now.
+    Active,
+    /// Shared before this app (or collaboration) stopped; Resume sharing continues it.
+    Paused,
+    /// Sharing was stopped.
+    Ended,
+}
+
+/// One person with access, with their connection while the share is active.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SharePerson {
+    pub pin: KeyPin,
+    pub label: String,
+    pub role: MemberRole,
+    pub connected: bool,
+    /// The specification-relative path of the file they have open.
+    pub open_file: Option<String>,
+}
+
+/// A first-time device asking to join.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareRequest {
+    /// The request's number for Admit, Decline and Show code.
+    pub request: u64,
+    pub label: String,
+    pub pin: KeyPin,
+    /// The key fingerprint people compare ([`KeyPin::fingerprint`]).
+    pub fingerprint: String,
+    /// Arrived with an invite link rather than from the nearby list.
+    pub invited: bool,
+    /// A Secured share shows the comparison code on both screens before Admit.
+    pub needs_code: bool,
+    /// The code, once the host took it for display.
+    pub comparison_code: Option<String>,
+    /// A recorded person with the same name on another device: "Not the device you know as …".
+    pub name_conflict: Option<String>,
+}
+
+/// A shared specification as the Share dialog shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShareStatus {
+    pub specification_id: String,
+    pub state: ShareState,
+    pub session: String,
+    pub general_access: GeneralAccess,
+    pub auto_apply: bool,
+    pub join_mode: JoinMode,
+    /// The host's own open file.
+    pub host_open_file: Option<String>,
+    pub people: Vec<SharePerson>,
+    pub pending: Vec<ShareRequest>,
+    /// The last invite link created in this session.
+    pub invite_link: Option<String>,
+}
+
+/// Which discussions and files a session discloses.
+#[derive(Clone, Debug)]
+struct ShareScope {
+    specification_id: String,
+    project_id: Option<String>,
+    disclosed_after_ordinal: i64,
+}
+
+/// The installation's device identity and known people, loaded once for every share.
+struct Device {
+    identity: Arc<DeviceIdentity>,
+    known_people: Arc<Mutex<KnownPeople>>,
+}
+
+/// The process's hosted shares, owned by the core state and shared by every Workbench handle.
+#[derive(Default)]
+pub(crate) struct Shares {
+    active: Mutex<HashMap<String, Arc<ActiveShare>>>,
+    /// Serializes Share, Resume, Stop and access changes.
+    transition: Mutex<()>,
+    device: Mutex<Option<Arc<Device>>>,
+    /// Interface addresses chosen instead of the automatic one (tests use loopback).
+    interfaces: Mutex<Option<Vec<IpAddr>>>,
+}
+
+impl Shares {
+    fn live(&self, specification_id: &str) -> Option<Arc<ActiveShare>> {
+        let mut active = lock(&self.active);
+        match active.get(specification_id) {
+            Some(share) if share.is_live() => Some(Arc::clone(share)),
+            Some(_) => {
+                // Stopped underneath (collaboration turned off): forget the stale handle.
+                active.remove(specification_id);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn require_live(&self, specification_id: &str) -> Result<Arc<ActiveShare>, WorkbenchError> {
+        self.live(specification_id).ok_or_else(|| {
+            WorkbenchError::Unavailable(
+                "This specification is not being shared right now. Resume sharing first.".into(),
+            )
+        })
+    }
+
+    fn device(&self, workbench: &Workbench) -> Result<Arc<Device>, WorkbenchError> {
+        let mut device = lock(&self.device);
+        if let Some(device) = device.as_ref() {
+            return Ok(Arc::clone(device));
+        }
+        let namespace = workbench.collaboration_identity_namespace()?;
+        let identity = DeviceIdentity::load_or_create(&namespace).map_err(|error| {
+            WorkbenchError::Unavailable(format!("The device identity is unavailable: {error}"))
+        })?;
+        let loaded = Arc::new(Device {
+            identity: Arc::new(identity),
+            known_people: Arc::new(Mutex::new(load_known_people(workbench)?)),
+        });
+        *device = Some(Arc::clone(&loaded));
+        Ok(loaded)
+    }
+
+    /// The listener addresses: the chosen ones, or the address of the default local network.
+    fn interfaces(&self) -> Result<Vec<IpAddr>, WorkbenchError> {
+        if let Some(chosen) = lock(&self.interfaces).clone() {
+            return Ok(chosen);
+        }
+        local_network_address().map(|address| vec![address])
+    }
+
+    /// Uses `identity` and loopback listeners instead of the credential store and the network.
+    #[cfg(test)]
+    pub(crate) fn use_for_tests(&self, identity: DeviceIdentity) {
+        *lock(&self.device) = Some(Arc::new(Device {
+            identity: Arc::new(identity),
+            known_people: Arc::new(Mutex::new(KnownPeople::new())),
+        }));
+        *lock(&self.interfaces) = Some(vec![IpAddr::from([127, 0, 0, 1])]);
+    }
+}
+
+/// One share this process hosts now.
+struct ActiveShare {
+    authority: Arc<ShareAuthority>,
+    host: HostSession,
+    runtime: Mutex<Option<Arc<CollaborationRegistration>>>,
+    advertisement: Mutex<Option<AdvertisingHandle>>,
+    general_access: Mutex<GeneralAccess>,
+    join_mode: JoinMode,
+    host_label: String,
+    title: String,
+    invite: Mutex<Option<String>>,
+    codes: Mutex<HashMap<RequestId, String>>,
+}
+
+impl ActiveShare {
+    fn is_live(&self) -> bool {
+        lock(&self.runtime)
+            .as_ref()
+            .is_some_and(|runtime| runtime.with_active(|| ()).is_ok())
+    }
+
+    fn general_access(&self) -> GeneralAccess {
+        *lock(&self.general_access)
+    }
+
+    /// Records a member who joined (known person or admitted) in the session.
+    fn record_member(
+        &self,
+        core: &CoreState,
+        member: WireUuid,
+        pin: &KeyPin,
+        label: &str,
+        role: MemberRole,
+    ) -> Result<(), WorkbenchError> {
+        self.authority
+            .transact(core, true, |log, _| {
+                ensure_member(log, member, pin, label, role)
+            })
+            .map(|_| ())
+    }
+
+    /// Discloses the host's local discussion changes, and with `files` its file changes.
+    fn disclose(&self, core: &CoreState, files: bool) -> Result<(), WorkbenchError> {
+        let manifest = if files {
+            Some(disclosure::read_manifest(
+                core,
+                &self.authority.scope.specification_id,
+            )?)
+        } else {
+            None
+        };
+        let scope = self.authority.scope.clone();
+        self.authority
+            .transact(core, false, |log, _| {
+                if let Some(manifest) = manifest {
+                    // The host cannot tell who changed a file on disk.
+                    disclosure::disclose_manifest(log, manifest, Actor::External)?;
+                }
+                disclosure::disclose_discussions(log, &scope)
+            })
+            .map(|_| ())
+    }
+
+    /// Stops the runtime thread, the advertisement and the session, in that order.
+    fn shut_down(self: Arc<Self>) {
+        if let Some(runtime) = lock(&self.runtime).take() {
+            runtime.stop();
+        }
+        if let Some(advertisement) = lock(&self.advertisement).take() {
+            // A withdrawal that is not confirmed stays owned by the lifecycle for retry.
+            let _stopped = advertisement.stop();
+        }
+        // Dropping the last handle stops the session too; `stop` also reports a failed thread.
+        if let Ok(share) = Arc::try_unwrap(self) {
+            let _stopped = share.host.stop();
+        }
+    }
+}
+
+/// The stored record of a share.
+struct StoredShare {
+    session: WireUuid,
+    epoch: WireUuid,
+    general_access: GeneralAccess,
+    auto_apply: bool,
+    join_mode: JoinMode,
+    enrollment_port: u16,
+    data_port: u16,
+    state: String,
+    disclosed_after_ordinal: i64,
+}
+
+impl StoredShare {
+    fn load(
+        connection: &Connection,
+        specification_id: &str,
+    ) -> Result<Option<Self>, WorkbenchError> {
+        let row = connection
+            .query_row(
+                "SELECT session,epoch,general_access,auto_apply,join_mode,enrollment_port,
+                        data_port,state,disclosed_after_ordinal
+                 FROM shares WHERE specification_id=?1",
+                [specification_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, bool>(3)?,
+                        row.get::<_, String>(4)?,
+                        row.get::<_, u16>(5)?,
+                        row.get::<_, u16>(6)?,
+                        row.get::<_, String>(7)?,
+                        row.get::<_, i64>(8)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            session: WireUuid::parse(&row.0).map_err(|_| damaged())?,
+            epoch: WireUuid::parse(&row.1).map_err(|_| damaged())?,
+            general_access: match row.2.as_str() {
+                "people" => GeneralAccess::PeopleWithAccess,
+                _ => GeneralAccess::AnyoneNearby,
+            },
+            auto_apply: row.3,
+            join_mode: match row.4.as_str() {
+                "open" => JoinMode::Open,
+                _ => JoinMode::Secured,
+            },
+            enrollment_port: row.5,
+            data_port: row.6,
+            state: row.7,
+            disclosed_after_ordinal: row.8,
+        }))
+    }
+
+    fn ended(&self) -> bool {
+        self.state == "ended"
+    }
+}
+
+impl Workbench {
+    /// Shares a specification as a new hosted session (D10): starts the listeners, writes the
+    /// disclosure baseline and, for [`GeneralAccess::AnyoneNearby`], announces it nearby.
+    /// Refused while it is already shared or paused (resume it instead), and with `Unavailable`
+    /// while the Collaboration capability is off. Run on the control lane: it reads the
+    /// specification's files and binds sockets.
+    pub fn share_specification(
+        &self,
+        specification_id: &str,
+        options: ShareOptions,
+    ) -> Result<ShareStatus, WorkbenchError> {
+        self.require_collaboration()?;
+        let interfaces = self.core.shares.interfaces()?;
+        self.start_share(specification_id, options, interfaces)
+    }
+
+    fn start_share(
+        &self,
+        specification_id: &str,
+        options: ShareOptions,
+        interfaces: Vec<IpAddr>,
+    ) -> Result<ShareStatus, WorkbenchError> {
+        let shares = &self.core.shares;
+        let transition = lock(&shares.transition);
+        if shares.live(specification_id).is_some() {
+            return Err(WorkbenchError::Conflict(
+                "This specification is already shared.".into(),
+            ));
+        }
+        let stored = StoredShare::load(&*self.core.reads()?, specification_id)?;
+        if stored.as_ref().is_some_and(|stored| !stored.ended()) {
+            return Err(WorkbenchError::Conflict(
+                "Sharing this specification is paused. Resume sharing to continue.".into(),
+            ));
+        }
+        let host_label = options.host_label.trim().to_owned();
+        let host_name = DisplayName::new(host_label.clone()).map_err(|_| {
+            WorkbenchError::InvalidInput("Choose a name of at most 128 bytes to share.".into())
+        })?;
+        if host_label.is_empty() {
+            return Err(WorkbenchError::InvalidInput(
+                "Choose a name to share with.".into(),
+            ));
+        }
+        let catalog = self.core.catalog();
+        let row = crate::specification(&catalog, specification_id)?;
+        let project_label = match &row.project_id {
+            Some(project_id) => crate::project(&catalog, project_id)?.label,
+            None => String::new(),
+        };
+        let folder = std::path::Path::new(&row.path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let manifest = disclosure::read_manifest(&self.core, specification_id)?;
+        let device = shares.device(self)?;
+        let (session, epoch) = (
+            WireUuid(uuid::Uuid::new_v4()),
+            WireUuid(uuid::Uuid::new_v4()),
+        );
+        let (access, floor) = {
+            let reads = self.core.reads()?;
+            let floor: i64 = if options.include_existing_discussions {
+                0
+            } else {
+                reads.query_row(
+                    "SELECT COALESCE(MAX(ordinal),0) FROM conversations",
+                    [],
+                    |row| row.get(0),
+                )?
+            };
+            (load_access(&reads, specification_id)?, floor)
+        };
+        let scope = ShareScope {
+            specification_id: specification_id.to_owned(),
+            project_id: row.project_id.clone(),
+            disclosed_after_ordinal: floor,
+        };
+        let authority = Arc::new(ShareAuthority::new(
+            &self.core,
+            scope.clone(),
+            session,
+            epoch,
+            SessionView::default(),
+            access,
+            options.auto_apply,
+        ));
+        let host = self.start_host(
+            &device,
+            &authority,
+            session,
+            epoch,
+            options.join_mode,
+            host_name,
+            interfaces,
+            (0, 0),
+        )?;
+        let ports = (
+            host.enrollment_addresses()[0].port(),
+            host.data_addresses()[0].port(),
+        );
+        let share = Arc::new(ActiveShare {
+            authority: Arc::clone(&authority),
+            host,
+            runtime: Mutex::new(None),
+            advertisement: Mutex::new(None),
+            general_access: Mutex::new(options.general_access),
+            join_mode: options.join_mode,
+            host_label: host_label.clone(),
+            title: row.title.clone(),
+            invite: Mutex::new(None),
+            codes: Mutex::new(HashMap::new()),
+        });
+        let previous = stored.map(|stored| stored.session);
+        let baseline = authority.transact(&self.core, false, |log, _| {
+            let connection = log.connection();
+            if let Some(previous) = previous {
+                for table in ["share_events", "share_members", "share_receipts"] {
+                    connection.execute(
+                        &format!("DELETE FROM {table} WHERE session=?1"),
+                        [previous.to_string()],
+                    )?;
+                }
+            }
+            connection.execute(
+                "INSERT INTO shares(specification_id,session,epoch,general_access,auto_apply,
+                    join_mode,enrollment_port,data_port,started_at_ms,state,disclosed_after_ordinal)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',?10)
+                 ON CONFLICT(specification_id) DO UPDATE SET session=excluded.session,
+                    epoch=excluded.epoch,general_access=excluded.general_access,
+                    auto_apply=excluded.auto_apply,join_mode=excluded.join_mode,
+                    enrollment_port=excluded.enrollment_port,data_port=excluded.data_port,
+                    started_at_ms=excluded.started_at_ms,state='active',
+                    disclosed_after_ordinal=excluded.disclosed_after_ordinal",
+                params![
+                    specification_id,
+                    session.to_string(),
+                    epoch.to_string(),
+                    options.general_access.stored(),
+                    options.auto_apply,
+                    options.join_mode.as_str(),
+                    ports.0,
+                    ports.1,
+                    log.recorded_at_ms() as i64,
+                    floor
+                ],
+            )?;
+            log.push(
+                KnownEventKind::Genesis,
+                Actor::Host,
+                &GenesisBody {
+                    specification_title: row.title.clone(),
+                    specification_folder: folder,
+                    project_label,
+                    host_pin: device.identity.pin().to_string(),
+                    host_label: host_label.clone(),
+                },
+            )?;
+            disclosure::disclose_manifest(log, manifest, Actor::Host)?;
+            disclosure::disclose_discussions(log, &scope)
+        });
+        if let Err(error) = baseline {
+            share.shut_down();
+            return Err(error);
+        }
+        self.activate(share, specification_id)?;
+        drop(transition);
+        self.published_status(specification_id)
+    }
+
+    /// Continues a paused share (D14 keeps networking off until the person resumes): rebinds its
+    /// stored ports, restores its members with their current access, so guests reattach without
+    /// pairing again, and discloses what changed while it was paused.
+    pub fn resume_sharing(&self, specification_id: &str) -> Result<ShareStatus, WorkbenchError> {
+        self.require_collaboration()?;
+        let interfaces = self.core.shares.interfaces()?;
+        self.resume_share(specification_id, interfaces)
+    }
+
+    fn resume_share(
+        &self,
+        specification_id: &str,
+        interfaces: Vec<IpAddr>,
+    ) -> Result<ShareStatus, WorkbenchError> {
+        let shares = &self.core.shares;
+        let transition = lock(&shares.transition);
+        if shares.live(specification_id).is_some() {
+            drop(transition);
+            return self.published_status(specification_id);
+        }
+        let reads = self.core.reads()?;
+        let stored = StoredShare::load(&reads, specification_id)?.ok_or_else(not_shared)?;
+        if stored.ended() {
+            return Err(WorkbenchError::Conflict(
+                "Sharing of this specification was stopped. Share it again.".into(),
+            ));
+        }
+        let view = SessionView::load(&reads, stored.session)?;
+        let access = load_access(&reads, specification_id)?;
+        let members: Vec<(String, String)> = reads
+            .prepare("SELECT member,pin FROM share_members WHERE session=?1")?
+            .query_map([stored.session.to_string()], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        drop(reads);
+        let host_label = view.host_label.clone().ok_or_else(damaged)?;
+        let row = crate::specification(&self.core.catalog(), specification_id)?;
+        let device = shares.device(self)?;
+        let scope = ShareScope {
+            specification_id: specification_id.to_owned(),
+            project_id: row.project_id.clone(),
+            disclosed_after_ordinal: stored.disclosed_after_ordinal,
+        };
+        let authority = Arc::new(ShareAuthority::new(
+            &self.core,
+            scope,
+            stored.session,
+            stored.epoch,
+            view,
+            access.clone(),
+            stored.auto_apply,
+        ));
+        let host_name = DisplayName::new(host_label.clone()).map_err(|_| damaged())?;
+        let host = self.start_host(
+            &device,
+            &authority,
+            stored.session,
+            stored.epoch,
+            stored.join_mode,
+            host_name,
+            interfaces,
+            (stored.enrollment_port, stored.data_port),
+        )?;
+        let session_members = authority.view().members;
+        for (member, pin) in members {
+            let (Ok(member), Ok(pin)) = (WireUuid::parse(&member), KeyPin::parse(&pin)) else {
+                continue;
+            };
+            // Only members still recorded in the session and still with access come back.
+            if let (Some(access), true) =
+                (access.get(&pin), session_members.get(&member) == Some(&pin))
+            {
+                host.restore_member(member, pin, &access.label, access.role);
+            }
+        }
+        let share = Arc::new(ActiveShare {
+            authority: Arc::clone(&authority),
+            host,
+            runtime: Mutex::new(None),
+            advertisement: Mutex::new(None),
+            general_access: Mutex::new(stored.general_access),
+            join_mode: stored.join_mode,
+            host_label,
+            title: row.title.clone(),
+            invite: Mutex::new(None),
+            codes: Mutex::new(HashMap::new()),
+        });
+        let resumed = authority.transact(&self.core, false, |log, _| {
+            log.connection().execute(
+                "UPDATE shares SET state='active' WHERE specification_id=?1",
+                [specification_id],
+            )?;
+            Ok::<_, WorkbenchError>(())
+        });
+        if let Err(error) = resumed {
+            share.shut_down();
+            return Err(error);
+        }
+        let disclosed = share.disclose(&self.core, true);
+        if let Err(error) = disclosed {
+            share.shut_down();
+            return Err(error);
+        }
+        self.activate(share, specification_id)?;
+        drop(transition);
+        self.published_status(specification_id)
+    }
+
+    /// Starts the runtime thread and the nearby announcement of a share whose session and
+    /// baseline are ready, and registers it. On failure everything started is stopped.
+    fn activate(
+        &self,
+        share: Arc<ActiveShare>,
+        specification_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        let runtime = match runtime::start(self, &share) {
+            Ok(runtime) => runtime,
+            Err(error) => {
+                share.shut_down();
+                return Err(host_error(error));
+            }
+        };
+        *lock(&share.runtime) = Some(runtime);
+        if share.general_access() == GeneralAccess::AnyoneNearby {
+            match self.advertise(&share) {
+                Ok(handle) => *lock(&share.advertisement) = Some(handle),
+                Err(error) => {
+                    share.shut_down();
+                    return Err(error);
+                }
+            }
+        }
+        lock(&self.core.shares.active).insert(specification_id.to_owned(), share);
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn start_host(
+        &self,
+        device: &Device,
+        authority: &Arc<ShareAuthority>,
+        session: WireUuid,
+        epoch: WireUuid,
+        mode: JoinMode,
+        host_name: DisplayName,
+        interfaces: Vec<IpAddr>,
+        (enrollment_port, data_port): (u16, u16),
+    ) -> Result<HostSession, WorkbenchError> {
+        let host = HostSession::start(
+            self,
+            &device.identity,
+            Arc::clone(&device.known_people),
+            authority.clone(),
+            HostConfig {
+                session,
+                epoch,
+                mode,
+                host_name,
+                interfaces,
+                enrollment_port,
+                data_port,
+                timings: HostTimings::default(),
+            },
+        )
+        .map_err(host_error)?;
+        authority.set_notifier(host.commit_notifier());
+        Ok(host)
+    }
+
+    fn advertise(&self, share: &ActiveShare) -> Result<AdvertisingHandle, WorkbenchError> {
+        let invalid = |_| WorkbenchError::InvalidInput("The share cannot be announced.".into());
+        let port = share
+            .host
+            .enrollment_addresses()
+            .first()
+            .and_then(|address| NonZeroU16::new(address.port()))
+            .ok_or_else(|| WorkbenchError::Unavailable("The share has no listener.".into()))?;
+        Advertisement::new(
+            SessionLabel::sanitize(&share.title).map_err(invalid)?,
+            share.authority.session,
+            DisplayIdentity::sanitize(&share.host_label).map_err(invalid)?,
+            match share.join_mode {
+                JoinMode::Secured => JoinModeHint::Secured,
+                JoinMode::Open => JoinModeHint::Open,
+            },
+            port,
+        )
+        .start(self, &InterfacePolicy::automatic())
+        .map_err(|error| WorkbenchError::Unavailable(error.to_string()))
+    }
+
+    /// The share of a specification, or `None` if it was never shared.
+    pub fn share_status(
+        &self,
+        specification_id: &str,
+    ) -> Result<Option<ShareStatus>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let Some(stored) = StoredShare::load(&reads, specification_id)? else {
+            return Ok(None);
+        };
+        let access: Vec<(KeyPin, Access)> = {
+            let mut entries: Vec<_> = load_access(&reads, specification_id)?.into_iter().collect();
+            entries.sort_by(|a, b| a.1.label.cmp(&b.1.label).then(a.0.cmp(&b.0)));
+            entries
+        };
+        let live = self.core.shares.live(specification_id);
+        let state = match (&live, stored.ended()) {
+            (_, true) => ShareState::Ended,
+            (Some(_), false) => ShareState::Active,
+            (None, false) => ShareState::Paused,
+        };
+        let mut status = ShareStatus {
+            specification_id: specification_id.to_owned(),
+            state,
+            session: stored.session.to_string(),
+            general_access: stored.general_access,
+            auto_apply: stored.auto_apply,
+            join_mode: stored.join_mode,
+            host_open_file: None,
+            people: access
+                .into_iter()
+                .map(|(pin, access)| SharePerson {
+                    pin,
+                    label: access.label,
+                    role: access.role,
+                    connected: false,
+                    open_file: None,
+                })
+                .collect(),
+            pending: Vec::new(),
+            invite_link: None,
+        };
+        let Some(share) = live.filter(|_| state == ShareState::Active) else {
+            return Ok(Some(status));
+        };
+        let members = share.host.members();
+        let presence = share.host.presence();
+        for person in &mut status.people {
+            if let Some(member) = members.iter().find(|member| member.pin == person.pin) {
+                person.connected = member.connected;
+                person.open_file = presence
+                    .iter()
+                    .find(|entry| entry.member == Some(member.member))
+                    .and_then(|entry| entry.file.clone());
+            }
+        }
+        status.host_open_file = presence
+            .iter()
+            .find(|entry| entry.member.is_none())
+            .and_then(|entry| entry.file.clone());
+        let codes = lock(&share.codes).clone();
+        for pending in share.host.pending() {
+            let name_conflict: Option<String> = reads
+                .query_row(
+                    "SELECT label FROM people WHERE is_self=0 AND pin<>?1 AND lower(label)=lower(?2)
+                     LIMIT 1",
+                    params![pending.pin.to_string(), pending.label],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            status.pending.push(ShareRequest {
+                request: pending.id.number(),
+                fingerprint: pending.pin.fingerprint(),
+                pin: pending.pin,
+                label: pending.label,
+                invited: pending.arrival == Arrival::Invitation,
+                needs_code: pending.needs_code,
+                comparison_code: codes.get(&pending.id).cloned(),
+                name_conflict,
+            });
+        }
+        status.invite_link = lock(&share.invite).clone();
+        Ok(Some(status))
+    }
+
+    /// Changes General access and Apply agent edits automatically (`None` keeps a choice). An
+    /// active share starts or withdraws its nearby announcement at once.
+    pub fn set_share_options(
+        &self,
+        specification_id: &str,
+        general_access: Option<GeneralAccess>,
+        auto_apply: Option<bool>,
+    ) -> Result<ShareStatus, WorkbenchError> {
+        let shares = &self.core.shares;
+        let transition = lock(&shares.transition);
+        let stored = StoredShare::load(&*self.core.reads()?, specification_id)?
+            .filter(|stored| !stored.ended())
+            .ok_or_else(not_shared)?;
+        let general_access = general_access.unwrap_or(stored.general_access);
+        let auto_apply = auto_apply.unwrap_or(stored.auto_apply);
+        let live = shares.live(specification_id);
+        if let Some(share) = &live {
+            if general_access == GeneralAccess::AnyoneNearby && lock(&share.advertisement).is_none()
+            {
+                *lock(&share.advertisement) = Some(self.advertise(share)?);
+            }
+            if general_access == GeneralAccess::PeopleWithAccess
+                && let Some(advertisement) = lock(&share.advertisement).take()
+            {
+                advertisement
+                    .stop()
+                    .map_err(|error| WorkbenchError::Unavailable(error.to_string()))?;
+            }
+            *lock(&share.general_access) = general_access;
+            share.authority.set_auto_apply(auto_apply);
+        }
+        {
+            let state = self.writer()?;
+            state.store.connection.execute(
+                "UPDATE shares SET general_access=?2,auto_apply=?3 WHERE specification_id=?1",
+                params![specification_id, general_access.stored(), auto_apply],
+            )?;
+        }
+        drop(transition);
+        self.published_status(specification_id)
+    }
+
+    /// Gives a known person `role` in this specification, changes it, or with `None` removes
+    /// their access. A member of the active session receives `MemberRoleChanged`, or
+    /// `MemberRevoked` (delivered for at most [`END_GRACE`]) before their connections close.
+    pub fn set_share_access(
+        &self,
+        specification_id: &str,
+        pin: &str,
+        role: Option<MemberRole>,
+    ) -> Result<ShareStatus, WorkbenchError> {
+        let pin = KeyPin::parse(pin)
+            .map_err(|_| WorkbenchError::InvalidInput("Unknown device key.".into()))?;
+        let shares = &self.core.shares;
+        let transition = lock(&shares.transition);
+        let reads = self.core.reads()?;
+        StoredShare::load(&reads, specification_id)?.ok_or_else(not_shared)?;
+        let current = load_access(&reads, specification_id)?.remove(&pin);
+        let label = match &current {
+            Some(access) => access.label.clone(),
+            None => known_label(&reads, &pin)?.ok_or_else(|| {
+                WorkbenchError::NotFound("Pair with this person before giving access.".into())
+            })?,
+        };
+        drop(reads);
+        let live = shares.live(specification_id);
+        let member = live.as_ref().and_then(|share| {
+            share
+                .host
+                .members()
+                .into_iter()
+                .find(|member| member.pin == pin)
+                .map(|member| member.member)
+        });
+        let write = |connection: &Connection| -> Result<(), WorkbenchError> {
+            match role {
+                Some(role) => connection.execute(
+                    "INSERT INTO share_access(specification_id,pin,label,role) VALUES(?1,?2,?3,?4)
+                     ON CONFLICT(specification_id,pin) DO UPDATE SET role=excluded.role",
+                    params![specification_id, pin.to_string(), label, stored_role(role)],
+                )?,
+                None => connection.execute(
+                    "DELETE FROM share_access WHERE specification_id=?1 AND pin=?2",
+                    params![specification_id, pin.to_string()],
+                )?,
+            };
+            Ok(())
+        };
+        match &live {
+            Some(share) => {
+                let (_, last) = share.authority.transact(&self.core, true, |log, _| {
+                    write(log.connection())?;
+                    let recorded = log.view().member_of(&pin);
+                    match (role, recorded) {
+                        (Some(role), Some(member))
+                            if current.as_ref().map(|access| access.role) != Some(role) =>
+                        {
+                            log.push(
+                                KnownEventKind::MemberRoleChanged,
+                                Actor::Host,
+                                &MemberRoleChangedBody {
+                                    member,
+                                    role: role.as_str().to_owned(),
+                                },
+                            )?;
+                        }
+                        (None, Some(member)) => {
+                            log.push(
+                                KnownEventKind::MemberRevoked,
+                                Actor::Host,
+                                &MemberRevokedBody { member },
+                            )?;
+                        }
+                        _ => {}
+                    }
+                    Ok::<_, WorkbenchError>(())
+                })?;
+                share
+                    .authority
+                    .set_access(pin, role.map(|role| Access { label, role }));
+                if role.is_none()
+                    && let (Some(member), Some(last)) = (member, last)
+                {
+                    share.host.await_delivery(last, Some(member), END_GRACE);
+                    share.host.revoke(member, false);
+                }
+            }
+            None => {
+                let state = self.writer()?;
+                write(&state.store.connection)?;
+                state.publish(ChangeKind::ShareChanged {
+                    specification_id: specification_id.to_owned(),
+                })?;
+            }
+        }
+        drop(transition);
+        self.published_status(specification_id)
+    }
+
+    /// Admits a first-time device with `role`: it gets access to this specification, becomes a
+    /// known person of this device and a member of the session.
+    pub fn admit_share_request(
+        &self,
+        specification_id: &str,
+        request: u64,
+        role: MemberRole,
+    ) -> Result<ShareStatus, WorkbenchError> {
+        let share = self.core.shares.require_live(specification_id)?;
+        let request = RequestId::from_number(request);
+        let pending = share
+            .host
+            .pending()
+            .into_iter()
+            .find(|pending| pending.id == request)
+            .ok_or_else(|| admit_error(AdmitError::NotPending))?;
+        let previous = share.authority.access(&pending.pin);
+        // The guest may connect as soon as it is admitted: give the access first.
+        share.authority.set_access(
+            pending.pin,
+            Some(Access {
+                label: pending.label.clone(),
+                role,
+            }),
+        );
+        let admission = match share.host.admit(request, role) {
+            Ok(admission) => admission,
+            Err(error) => {
+                share.authority.set_access(pending.pin, previous);
+                return Err(admit_error(error));
+            }
+        };
+        share.authority.transact(&self.core, true, |log, _| {
+            log.connection().execute(
+                "INSERT INTO share_access(specification_id,pin,label,role) VALUES(?1,?2,?3,?4)
+                 ON CONFLICT(specification_id,pin) DO UPDATE SET label=excluded.label,
+                    role=excluded.role",
+                params![
+                    specification_id,
+                    pending.pin.to_string(),
+                    pending.label,
+                    stored_role(role)
+                ],
+            )?;
+            crate::people::upsert_remote(log.connection(), &pending.pin, &pending.label)?;
+            SqliteTrustStore::new(log.transaction())
+                .remember_person(pending.pin, &pending.label, role, wall_clock_ms())
+                .map_err(|error| WorkbenchError::Storage(error.to_string()))?;
+            ensure_member(log, admission.member, &pending.pin, &pending.label, role)
+        })?;
+        self.published_status(specification_id)
+    }
+
+    /// Declines a pending request; nothing about the device is remembered.
+    pub fn decline_share_request(
+        &self,
+        specification_id: &str,
+        request: u64,
+    ) -> Result<ShareStatus, WorkbenchError> {
+        let share = self.core.shares.require_live(specification_id)?;
+        share
+            .host
+            .decline(RequestId::from_number(request))
+            .map_err(admit_error)?;
+        self.publish_share_changed(specification_id);
+        self.published_status(specification_id)
+    }
+
+    /// The comparison code of a pending request in a Secured share, for display; taking it
+    /// records that the host shows it.
+    pub fn show_share_code(
+        &self,
+        specification_id: &str,
+        request: u64,
+    ) -> Result<String, WorkbenchError> {
+        let share = self.core.shares.require_live(specification_id)?;
+        let request = RequestId::from_number(request);
+        let code = share
+            .host
+            .show_code(request)
+            .map_err(admit_error)?
+            .to_string();
+        lock(&share.codes).insert(request, code.clone());
+        self.publish_share_changed(specification_id);
+        Ok(code)
+    }
+
+    /// Creates an invite link to the active share, valid for 10 minutes and for one device.
+    pub fn create_share_invitation(
+        &self,
+        specification_id: &str,
+    ) -> Result<String, WorkbenchError> {
+        let share = self.core.shares.require_live(specification_id)?;
+        let link = share
+            .host
+            .invite(wall_clock_ms())
+            .map_err(host_error)?
+            .encode();
+        *lock(&share.invite) = Some(link.clone());
+        self.publish_share_changed(specification_id);
+        Ok(link)
+    }
+
+    /// Sets the file the host has open (`None`: none), shown to everyone in the share.
+    pub fn set_host_open_file(
+        &self,
+        specification_id: &str,
+        relative_path: Option<String>,
+    ) -> Result<(), WorkbenchError> {
+        let share = self.core.shares.require_live(specification_id)?;
+        share.host.set_presence(relative_path);
+        Ok(())
+    }
+
+    /// Stops sharing: appends `SessionEnded`, delivers it to connected members for at most
+    /// [`END_GRACE`], closes every connection and records the share as ended. A paused share
+    /// is ended without networking.
+    pub fn stop_sharing(&self, specification_id: &str) -> Result<(), WorkbenchError> {
+        let shares = &self.core.shares;
+        let transition = lock(&shares.transition);
+        let live = shares.live(specification_id);
+        let reads = self.core.reads()?;
+        let stored = StoredShare::load(&reads, specification_id)?.ok_or_else(not_shared)?;
+        if stored.ended() {
+            return Ok(());
+        }
+        let authority = match &live {
+            Some(share) => Arc::clone(&share.authority),
+            None => Arc::new(ShareAuthority::new(
+                &self.core,
+                ShareScope {
+                    specification_id: specification_id.to_owned(),
+                    project_id: None,
+                    disclosed_after_ordinal: stored.disclosed_after_ordinal,
+                },
+                stored.session,
+                stored.epoch,
+                SessionView::load(&reads, stored.session)?,
+                HashMap::new(),
+                stored.auto_apply,
+            )),
+        };
+        drop(reads);
+        let (_, last) = authority.transact(&self.core, true, |log, _| {
+            log.push_object(
+                KnownEventKind::SessionEnded,
+                Actor::Host,
+                Default::default(),
+            )?;
+            log.connection().execute(
+                "UPDATE shares SET state='ended' WHERE specification_id=?1",
+                [specification_id],
+            )?;
+            Ok::<_, WorkbenchError>(())
+        })?;
+        if let Some(share) = live {
+            lock(&shares.active).remove(specification_id);
+            if let Some(last) = last {
+                share.host.await_delivery(last, None, END_GRACE);
+            }
+            share.shut_down();
+        }
+        drop(transition);
+        self.publish_share_changed(specification_id);
+        Ok(())
+    }
+
+    fn require_collaboration(&self) -> Result<(), WorkbenchError> {
+        match self.collaboration_state()?.phase {
+            CollaborationPhase::EnabledIdle | CollaborationPhase::Active => Ok(()),
+            _ => Err(WorkbenchError::Unavailable(
+                "Turn on Collaboration in Settings to share specifications.".into(),
+            )),
+        }
+    }
+
+    fn publish_share_changed(&self, specification_id: &str) {
+        self.core.changes().publish(ChangeKind::ShareChanged {
+            specification_id: specification_id.to_owned(),
+        });
+    }
+
+    fn published_status(&self, specification_id: &str) -> Result<ShareStatus, WorkbenchError> {
+        self.share_status(specification_id)?.ok_or_else(not_shared)
+    }
+}
+
+/// The access list of a specification.
+fn load_access(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<HashMap<KeyPin, Access>, WorkbenchError> {
+    let mut statement =
+        connection.prepare("SELECT pin,label,role FROM share_access WHERE specification_id=?1")?;
+    let rows = statement.query_map([specification_id], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
+        ))
+    })?;
+    let mut access = HashMap::new();
+    for row in rows {
+        let (pin, label, role) = row?;
+        let pin = KeyPin::parse(&pin).map_err(|_| damaged())?;
+        let role = match role.as_str() {
+            "Viewer" => MemberRole::Viewer,
+            "Commenter" => MemberRole::Commenter,
+            "Editor" => MemberRole::Editor,
+            _ => return Err(damaged()),
+        };
+        access.insert(pin, Access { label, role });
+    }
+    Ok(access)
+}
+
+/// The name of a paired device: its known-person label, else its recorded person's.
+fn known_label(connection: &Connection, pin: &KeyPin) -> Result<Option<String>, WorkbenchError> {
+    let pin = pin.to_string();
+    let known: Option<String> = connection
+        .query_row(
+            "SELECT label FROM known_people WHERE key_pin=?1",
+            [&pin],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if known.is_some() {
+        return Ok(known);
+    }
+    Ok(connection
+        .query_row("SELECT label FROM people WHERE pin=?1", [&pin], |row| {
+            row.get(0)
+        })
+        .optional()?)
+}
+
+/// The installation's known people, read in a transaction that changes nothing.
+fn load_known_people(workbench: &Workbench) -> Result<KnownPeople, WorkbenchError> {
+    let state = workbench.writer()?;
+    let transaction = state.store.connection.unchecked_transaction()?;
+    let people = SqliteTrustStore::new(&transaction)
+        .people()
+        .map_err(|error| WorkbenchError::Storage(error.to_string()))?;
+    drop(transaction);
+    Ok(people)
+}
+
+fn stored_role(role: MemberRole) -> &'static str {
+    match role {
+        MemberRole::Viewer => "Viewer",
+        MemberRole::Commenter => "Commenter",
+        MemberRole::Editor => "Editor",
+    }
+}
+
+/// The address of the default route's local network: a private or link-local address of the
+/// interface the operating system would use for local multicast. Sends nothing.
+fn local_network_address() -> Result<IpAddr, WorkbenchError> {
+    let unavailable =
+        || WorkbenchError::Unavailable("No local network is available for sharing.".into());
+    let socket = std::net::UdpSocket::bind(("0.0.0.0", 0)).map_err(|_| unavailable())?;
+    socket
+        .connect(("224.0.0.251", 5353))
+        .map_err(|_| unavailable())?;
+    let address = socket.local_addr().map_err(|_| unavailable())?.ip();
+    match address {
+        IpAddr::V4(v4) if v4.is_private() || v4.is_link_local() => Ok(address),
+        _ => Err(unavailable()),
+    }
+}
+
+fn host_error(error: HostError) -> WorkbenchError {
+    match error {
+        HostError::Capability(_) => WorkbenchError::Unavailable(
+            "Turn on Collaboration in Settings to share specifications.".into(),
+        ),
+        error => WorkbenchError::Unavailable(error.to_string()),
+    }
+}
+
+fn admit_error(error: AdmitError) -> WorkbenchError {
+    match error {
+        AdmitError::Ended => WorkbenchError::Unavailable(error.to_string()),
+        error => WorkbenchError::Conflict(error.to_string()),
+    }
+}
+
+fn not_shared() -> WorkbenchError {
+    WorkbenchError::NotFound("This specification is not shared.".into())
+}
+
+fn damaged() -> WorkbenchError {
+    WorkbenchError::RecoveryRequired("A shared specification's record is damaged.".into())
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests;
