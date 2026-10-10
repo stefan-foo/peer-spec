@@ -4,8 +4,9 @@
 //! Each tick (at most [`TICK`]) it records members who joined, declines requests that arrived
 //! without an invitation while only people with access may join, discloses the host's own
 //! discussion and file changes when the feed reports one (a discussion change, a document,
-//! catalog or recovery change of the specification, or a Resync), and publishes
-//! `ShareChanged` when the session's people, requests or presence changed. Disabling
+//! catalog or recovery change of the specification, or a Resync), asks for a fresh read of the
+//! host's code context on such a change, and publishes `ShareChanged` when the session's people,
+//! requests or presence (code context included) changed. Disabling
 //! collaboration or Stop sharing stops the component, which joins the thread.
 use super::{ActiveShare, GeneralAccess};
 use crate::collaboration::host::{Arrival, HostError, HostEvent};
@@ -111,6 +112,10 @@ fn run(
                 }
                 _ => {}
             }
+        }
+        // A file or catalog change may change the host's code context too (D16).
+        if files {
+            share.refresh_code();
         }
         // A decision on an Editor's agent edit is announced even when no notice named it (a
         // rejection changes no file); an unreadable store is retried like a failed disclosure.

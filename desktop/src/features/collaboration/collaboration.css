@@ -316,6 +316,37 @@
   margin-right: auto;
 }
 
+/* Different code (D16): a warning under the title bar, the explanation behind its info icon. */
+.code-context-notice {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-3) 0;
+}
+
+.code-context-notice .ps-notice {
+  padding-block: var(--space-2);
+}
+
+.code-context-text {
+  margin-inline-end: var(--space-2);
+}
+
+/* The joined specification's checkout in the sidebar footer, styled like the Git control. */
+.linked-checkout {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  height: 28px;
+  padding-inline-start: var(--space-3);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.linked-checkout .sidebar-footer-label[data-failed] {
+  color: var(--color-error);
+}
+
 /* Join dialog. */
 .join-progress {
   display: flex;

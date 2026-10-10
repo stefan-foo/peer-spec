@@ -5,10 +5,11 @@
 //! and message states are the core's (SPEC-009 revision 2026-10-10).
 use super::{submit, workbench};
 use crate::state::LaunchedWorkbench;
+use peer_spec_core::collaboration::code_context::CodeContextStatus;
 use peer_spec_core::collaboration::hosting::{GeneralAccess, ShareOptions, ShareStatus};
 use peer_spec_core::collaboration::lifecycle::CollaborationState;
 use peer_spec_core::collaboration::replica::{
-    JoinId, JoinStatus, JoinTarget, NearbyShare, ReplicaStatus,
+    JoinId, JoinStatus, JoinTarget, NearbyShare, ReplicaStatus, SuggestedCheckout,
 };
 use peer_spec_core::collaboration::trust::MemberRole;
 use peer_spec_core::preferences::CollaborationProfile;
@@ -335,6 +336,61 @@ pub async fn set_replica_open_file(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.set_replica_open_file(&specification_id, relative_path)
+    })
+    .await
+}
+
+/// Everyone's code context in a shared or joined specification compared with the host's
+/// (SPEC-009 D16); `null` when it is not shared now or not connected.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn collaboration_context(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<Option<CodeContextStatus>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.collaboration_context(&specification_id)
+    })
+    .await
+}
+
+/// Local projects of the repository the host of a joined specification shares. Reads Git.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn suggested_replica_checkouts(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<Vec<SuggestedCheckout>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |_| {
+        workbench.suggested_replica_checkouts(&specification_id)
+    })
+    .await
+}
+
+/// Links this person's own checkout of the host's repository to a joined specification; a
+/// different repository is refused. Reads Git.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn link_replica_checkout(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    path: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |_| {
+        workbench.link_replica_checkout(&specification_id, &path)
+    })
+    .await
+}
+
+/// Removes the checkout linked to a joined specification.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn unlink_replica_checkout(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.unlink_replica_checkout(&specification_id)
     })
     .await
 }

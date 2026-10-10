@@ -1,10 +1,12 @@
 //! Local Git inspection and explicit checkout commands. Rust owns subprocesses and file authority;
 //! native clients receive snapshots and explicitly choose which worktrees to open in the catalog.
+mod checkout;
 mod deletion;
 mod locks;
 mod policy;
 mod process;
 mod selection;
+pub(crate) use checkout::{CheckoutState, checkout_state, repository_identity};
 pub use selection::ProjectSpecificationSelection;
 #[cfg(test)]
 mod hardening_tests;
@@ -784,23 +786,7 @@ fn inspect(
     cancellation: &Cancellation,
 ) -> Result<Option<RepositorySnapshot>, WorkbenchError> {
     let (project_path, _) = files::canonical_directory(path)?;
-    let mut root = None;
-    for ancestor in project_path.ancestors() {
-        match std::fs::symlink_metadata(ancestor.join(".git")) {
-            Ok(m) if m.is_dir() || m.is_file() => {
-                root = Some(ancestor.to_path_buf());
-                break;
-            }
-            Ok(_) => {
-                return Err(WorkbenchError::InvalidInput(
-                    "The .git entry is not a regular file or directory.".into(),
-                ));
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    let Some(root) = root else {
+    let Some(root) = enclosing_root(&project_path)? else {
         return Ok(None);
     };
     let (_, root_identity) = files::canonical_directory(&root)?;
@@ -907,6 +893,24 @@ fn inspect(
         branches,
         worktrees,
     }))
+}
+
+/// The nearest ancestor of the canonical `directory` (itself included) holding a `.git` directory
+/// or file; an irregular `.git` entry is refused.
+fn enclosing_root(directory: &Path) -> Result<Option<PathBuf>, WorkbenchError> {
+    for ancestor in directory.ancestors() {
+        match std::fs::symlink_metadata(ancestor.join(".git")) {
+            Ok(m) if m.is_dir() || m.is_file() => return Ok(Some(ancestor.to_path_buf())),
+            Ok(_) => {
+                return Err(WorkbenchError::InvalidInput(
+                    "The .git entry is not a regular file or directory.".into(),
+                ));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(None)
 }
 
 fn parse_worktrees(bytes: &[u8]) -> Result<Vec<RepositoryWorktree>, WorkbenchError> {

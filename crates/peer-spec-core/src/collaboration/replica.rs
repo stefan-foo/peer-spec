@@ -16,7 +16,10 @@
 //! - [`outbox`]: turns the person's local changes in a replica's discussions into commands (a
 //!   registered follower thread of the change feed) and an agent edit into `PublishProposal`
 //!   ([`submit_edit`], called at the source-write boundary of `review`);
-//! - [`runtime`]: the in-memory links, joins and nearby browser of one workbench.
+//! - [`runtime`]: the in-memory links, joins and nearby browser of one workbench;
+//! - the linked checkout (D16, schema 24): the person's own checkout of the host's repository,
+//!   which the replica's agents read as code context ([`Workbench::link_replica_checkout`]) and
+//!   whose branch, HEAD and outside changes travel in presence.
 //!
 //! Domain modules stay unaware of collaboration: discussions change through
 //! `conversations::shared`, people through `people`, and `review` asks [`authority`] at its one
@@ -35,16 +38,20 @@ mod sink;
 #[cfg(test)]
 mod tests;
 
+use super::code_context::{self, CodeWatch, PresentPerson};
 use super::protocol::scalar::WireUuid;
+use super::share::RepositoryState;
 use super::trust::MemberRole;
-use crate::{Workbench, WorkbenchError};
+use crate::{Cancellation, CoreState, Workbench, WorkbenchError, files};
 use rusqlite::Connection;
+use std::path::Path;
+use std::sync::Arc;
 
 pub(crate) use binding::ReplicaState;
 pub use join::{JoinFailure, JoinId, JoinStatus, JoinTarget, NearbyJoinMode, NearbyShare};
 pub(crate) use outbox::{ReplicaEdit, submit_edit};
 pub(crate) use runtime::ReplicaRuntime;
-pub(crate) use schema::upgrade_to_22;
+pub(crate) use schema::{upgrade_to_22, upgrade_to_24};
 
 /// Who may write a specification's source files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +157,19 @@ pub struct ReplicaStatus {
     /// Commands waiting for the host's answer.
     pub pending_count: u64,
     pub refused_proposals: Vec<RefusedProposal>,
+    /// The host shares a repository identity, so a checkout can be linked (D16).
+    pub host_shares_repository: bool,
+    /// The repository root of this person's linked checkout, if any.
+    pub linked_checkout: Option<String>,
+}
+
+/// A local project whose repository is the one the host shares (D16), suggested for linking.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SuggestedCheckout {
+    /// The repository root to pass to [`Workbench::link_replica_checkout`].
+    pub path: String,
+    pub project_label: String,
 }
 
 impl Workbench {
@@ -320,6 +340,9 @@ impl Workbench {
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        drop(query);
+        let linked_checkout =
+            binding::linked_checkout(&reads, specification_id)?.map(|checkout| checkout.path);
         Ok(Some(ReplicaStatus {
             specification_id: binding.specification_id.clone(),
             host_label: binding.host_label.clone(),
@@ -328,7 +351,159 @@ impl Workbench {
             people,
             pending_count: u64::try_from(pending_count).unwrap_or(0),
             refused_proposals,
+            host_shares_repository: binding.host_repository.is_some(),
+            linked_checkout,
         }))
+    }
+
+    /// The present people of a connected replica with their code context, host first (D16);
+    /// `None` for a specification that is not a replica or while it is not connected. This
+    /// person's own state is the latest local read rather than the host's echo.
+    pub(crate) fn replica_code_context(
+        &self,
+        specification_id: &str,
+    ) -> Result<Option<Vec<PresentPerson>>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        let Some(binding) = binding::by_specification(&reads, specification_id)? else {
+            return Ok(None);
+        };
+        let Some(live) = self.core.replicas().status(binding.session()) else {
+            return Ok(None);
+        };
+        if live.link() != super::share::LinkState::Connected {
+            return Ok(None);
+        }
+        let own = binding.target.member;
+        let mut people = Vec::new();
+        for entry in live.presence() {
+            let (label, repository) = match entry.member {
+                None => (binding.host_label.clone(), entry.repository),
+                Some(member) if member == own => (String::new(), live.repository()),
+                Some(member) => (
+                    member_label(&reads, binding.session(), member)?,
+                    entry.repository,
+                ),
+            };
+            people.push(PresentPerson {
+                label,
+                is_self: entry.member == Some(own),
+                is_host: entry.member.is_none(),
+                repository,
+            });
+        }
+        Ok(Some(people))
+    }
+
+    /// Local projects whose repository is the one the host of `specification_id` shares, by
+    /// repository root (D16). Empty when the host shares none. Reads each project's Git
+    /// metadata (bounded); run it off the interactive lane.
+    pub fn suggested_replica_checkouts(
+        &self,
+        specification_id: &str,
+    ) -> Result<Vec<SuggestedCheckout>, WorkbenchError> {
+        let (host, replica_projects) = {
+            let reads = self.core.reads()?;
+            let binding =
+                binding::by_specification(&reads, specification_id)?.ok_or_else(not_shared)?;
+            let replica_projects: Vec<String> = reads
+                .prepare("SELECT project_id FROM replica_bindings")?
+                .query_map([], |row| row.get(0))?
+                .collect::<Result<_, _>>()?;
+            (binding.host_repository, replica_projects)
+        };
+        let Some(host) = host else {
+            return Ok(Vec::new());
+        };
+        let cancellation = Cancellation::new();
+        let mut suggestions: Vec<SuggestedCheckout> = Vec::new();
+        for project in &self.core.catalog().projects {
+            if replica_projects.contains(&project.id) {
+                continue;
+            }
+            // A project whose Git cannot be read is simply not suggested.
+            let Ok(Some((root, identity))) = crate::repository::repository_identity(
+                self.core.directory(),
+                Path::new(&project.path),
+                &cancellation,
+            ) else {
+                continue;
+            };
+            let path = files::path_string(&root)?;
+            if identity == host && !suggestions.iter().any(|known| known.path == path) {
+                suggestions.push(SuggestedCheckout {
+                    path,
+                    project_label: project.label.clone(),
+                });
+            }
+        }
+        Ok(suggestions)
+    }
+
+    /// Links this person's own checkout of the host's repository to a joined specification
+    /// (D16): its agents then read that checkout as their read-only code context, and its
+    /// branch, HEAD and outside changes travel in presence. `path` is any folder in the
+    /// checkout; the repository root is recorded with its folder identity. Refused with
+    /// `Conflict` when the host shares no repository or the checkout is a different repository
+    /// (another root commit), and with `InvalidInput` outside a Git repository with commits.
+    pub fn link_replica_checkout(
+        &self,
+        specification_id: &str,
+        path: &str,
+    ) -> Result<(), WorkbenchError> {
+        let binding = binding::by_specification(&*self.core.reads()?, specification_id)?
+            .ok_or_else(not_shared)?;
+        let host = binding.host_repository.clone().ok_or_else(|| {
+            WorkbenchError::Conflict("The host does not share a repository to link.".into())
+        })?;
+        let (root, identity) = crate::repository::repository_identity(
+            self.core.directory(),
+            Path::new(path),
+            &Cancellation::new(),
+        )?
+        .ok_or_else(|| {
+            WorkbenchError::InvalidInput(
+                "Choose a folder in a Git repository with at least one commit.".into(),
+            )
+        })?;
+        if identity != host {
+            return Err(WorkbenchError::Conflict(
+                "This checkout is a different repository than the one the host shares.".into(),
+            ));
+        }
+        let (root, folder_identity) = files::canonical_directory(&root)?;
+        let checkout = binding::LinkedCheckout {
+            path: files::path_string(&root)?,
+            identity: folder_identity,
+        };
+        self.set_replica_checkout(&binding, Some(&checkout))
+    }
+
+    /// Removes the linked checkout: the replica's agents read no code, and presence carries no
+    /// code context. Nothing happens when none is linked.
+    pub fn unlink_replica_checkout(&self, specification_id: &str) -> Result<(), WorkbenchError> {
+        let binding = binding::by_specification(&*self.core.reads()?, specification_id)?
+            .ok_or_else(not_shared)?;
+        self.set_replica_checkout(&binding, None)
+    }
+
+    fn set_replica_checkout(
+        &self,
+        binding: &binding::Binding,
+        checkout: Option<&binding::LinkedCheckout>,
+    ) -> Result<(), WorkbenchError> {
+        {
+            let state = self.writer()?;
+            binding::set_linked_checkout(
+                &state.store.connection,
+                &binding.specification_id,
+                checkout,
+            )?;
+            state.publish(crate::ChangeKind::ShareChanged {
+                specification_id: binding.specification_id.clone(),
+            })?;
+        }
+        self.core.replicas().refresh_code(binding.session());
+        Ok(())
     }
 
     /// Sets the file this person has open in a replica (`None`: none), shown to the others.
@@ -343,6 +518,95 @@ impl Workbench {
         self.core.replicas().set_presence(session, relative_path);
         Ok(())
     }
+}
+
+/// The name of a recorded session member; empty when the member is not recorded yet.
+fn member_label(
+    connection: &Connection,
+    session: WireUuid,
+    member: WireUuid,
+) -> Result<String, WorkbenchError> {
+    use rusqlite::OptionalExtension;
+    let person: Option<crate::people::PersonId> = connection
+        .query_row(
+            "SELECT person_id FROM replica_members WHERE session=?1 AND member=?2",
+            [session.to_string(), member.to_string()],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match person {
+        Some(person) => crate::people::person(connection, &person)?.label,
+        None => String::new(),
+    })
+}
+
+/// The guest's own code context for `session` (D16): read from the checkout linked to its
+/// specification, opened by its recorded folder identity; `None` without a link. Also returns
+/// the replica's specification once the session is registered.
+fn linked_repository_state(
+    core: &CoreState,
+    session: WireUuid,
+    cancellation: &Cancellation,
+) -> Result<(Option<String>, Option<RepositoryState>), WorkbenchError> {
+    let (specification_id, checkout) = {
+        let reads = core.reads()?;
+        let Some(binding) = binding::by_session(&reads, session)? else {
+            return Ok((None, None));
+        };
+        let checkout = binding::linked_checkout(&reads, &binding.specification_id)?;
+        (binding.specification_id, checkout)
+    };
+    let Some(checkout) = checkout else {
+        return Ok((Some(specification_id), None));
+    };
+    files::open_root(Path::new(&checkout.path), Some(&checkout.identity))?;
+    let state =
+        code_context::checkout_repository_state(core, Path::new(&checkout.path), cancellation)?;
+    Ok((Some(specification_id), state))
+}
+
+/// Starts the thread that keeps this person's code context from the linked checkout in the
+/// replica's presence (D16). It reads nothing while the link does not run; a read that fails is
+/// reported as no code context and logged once per distinct failure.
+pub(super) fn watch_linked_code(
+    workbench: &Workbench,
+    session: WireUuid,
+) -> Result<CodeWatch, WorkbenchError> {
+    let core = Arc::downgrade(&workbench.core);
+    let mut failure: Option<String> = None;
+    CodeWatch::start(move |cancellation| {
+        let Some(core) = core.upgrade() else {
+            return;
+        };
+        if !core.replicas().is_running(session) {
+            return;
+        }
+        let (specification_id, state) = match linked_repository_state(&core, session, cancellation)
+        {
+            Ok(read) => {
+                failure = None;
+                read
+            }
+            Err(_) if cancellation.is_cancelled() => return,
+            Err(error) => {
+                let message = error.to_string();
+                if failure.as_ref() != Some(&message) {
+                    crate::diagnostics_log::warning(
+                        "replica",
+                        format_args!("The linked checkout could not be read: {message}"),
+                    );
+                    failure = Some(message);
+                }
+                (None, None)
+            }
+        };
+        if core.replicas().set_presence_repository(session, state)
+            && let Some(specification_id) = specification_id
+        {
+            core.changes()
+                .publish(crate::ChangeKind::ShareChanged { specification_id });
+        }
+    })
 }
 
 fn not_shared() -> WorkbenchError {

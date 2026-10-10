@@ -7,7 +7,7 @@ const LOCAL_HELLO: &str = concat!(
     r#""required":["durable-review","verified-objects","role-enforcement"],"#,
     r#""optional":["presence"],"#,
     r#""limits":{"control_frame_bytes":262144,"event_batch_events":128,"object_credits":8,"#,
-    r#""presence_frame_bytes":4096}}"#
+    r#""presence_frame_bytes":8192}}"#
 );
 
 fn decode(json: &str) -> Result<Hello, DecodeError> {
@@ -40,8 +40,8 @@ fn ignores_unknown_optional_fields_and_capabilities() {
     let later = LOCAL_HELLO
         .replacen('{', r#"{"future_field":{"nested":[1,2]},"#, 1)
         .replace(
-            r#""presence_frame_bytes":4096"#,
-            r#""presence_frame_bytes":4096,"future_limit":9"#,
+            r#""presence_frame_bytes":8192"#,
+            r#""presence_frame_bytes":8192,"future_limit":9"#,
         )
         .replace(r#"["presence"]"#, r#"["presence","future-thing"]"#);
     let peer = decode(&later).unwrap();
@@ -90,8 +90,8 @@ fn refuses_malformed_hellos() {
     // Limits must be an object, not a positional array.
     assert_eq!(
         decode(&LOCAL_HELLO.replace(
-            r#"{"control_frame_bytes":262144,"event_batch_events":128,"object_credits":8,"presence_frame_bytes":4096}"#,
-            "[262144,128,8,4096]"
+            r#"{"control_frame_bytes":262144,"event_batch_events":128,"object_credits":8,"presence_frame_bytes":8192}"#,
+            "[262144,128,8,8192]"
         )),
         Err(DecodeError::Schema)
     );
