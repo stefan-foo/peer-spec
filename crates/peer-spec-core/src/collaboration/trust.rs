@@ -271,6 +271,11 @@ impl KnownPeople {
         Ok(())
     }
 
+    /// Puts back an entry exactly as it was before an admission that could not be stored.
+    pub fn restore(&mut self, person: KnownPerson) {
+        self.people.insert(person.pin, person);
+    }
+
     /// Forgets a device (Forget, or the revocation of its membership). Returns whether it was
     /// known.
     pub fn forget(&mut self, pin: &KeyPin) -> bool {

@@ -35,6 +35,9 @@ pub(in crate::agent) const MINIMUM_VERSION: &str = TESTED_VERSION;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// Largest check output that is read.
 const OUTPUT_LIMIT: u64 = 64 * 1024;
+/// How long the output may stay open after the check exited (a descendant that inherited stdout
+/// holds it), and again after the tree was ended.
+const OUTPUT_GRACE: Duration = Duration::from_secs(2);
 
 /// The executable for `settings`: the saved path, else the first launchable candidate of the
 /// module documentation; `None` when nothing is found.
@@ -232,7 +235,8 @@ fn parse_sign_in(output: &[u8]) -> Result<bool, WorkbenchError> {
 
 /// Runs `executable arguments` in `cwd` without a shell and returns whether it succeeded and its
 /// stdout (at most [`OUTPUT_LIMIT`]). Stderr is discarded. Bounded by [`CHECK_TIMEOUT`] and
-/// `cancellation`.
+/// `cancellation`; after the check exited, its output must end within [`OUTPUT_GRACE`], else the
+/// process tree (a descendant still holding stdout) is ended and the output awaited once more.
 fn run(
     executable: &Path,
     arguments: &[&str],
@@ -255,12 +259,16 @@ fn run(
         .stdout
         .take()
         .ok_or_else(|| unavailable("Claude Code output is unavailable."))?;
-    let reader = std::thread::Builder::new()
+    // The reader is never joined: a descendant that inherited stdout may keep it open after the
+    // check exited, so its output is awaited only for a bounded time (see below).
+    let (sender, output) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
         .name("peer-claude-check".into())
         .spawn(move || {
             let mut bytes = Vec::new();
             let _ = stdout.take(OUTPUT_LIMIT).read_to_end(&mut bytes);
-            bytes
+            // The receiver is gone when the check gave up waiting.
+            let _ = sender.send(bytes);
         })?;
     let deadline = Instant::now() + CHECK_TIMEOUT;
     let outcome = loop {
@@ -286,9 +294,16 @@ fn run(
         let _ = tree.child_mut().wait();
     }
     let succeeded = outcome?;
-    let output = reader
-        .join()
-        .map_err(|_| unavailable("Claude Code output could not be read."))?;
+    let output = match output.recv_timeout(OUTPUT_GRACE) {
+        Ok(output) => output,
+        Err(_) => {
+            // A descendant still holds stdout: end the tree, which closes it.
+            tree.kill();
+            output.recv_timeout(OUTPUT_GRACE).map_err(|_| {
+                unavailable("Claude Code output did not end after the check finished.")
+            })?
+        }
+    };
     Ok((succeeded, output))
 }
 
@@ -317,6 +332,26 @@ mod tests {
         assert!(parse_sign_in(report).unwrap());
         assert!(!parse_sign_in(br#"{"loggedIn":false,"authMethod":"none"}"#).unwrap());
         assert!(parse_sign_in(b"not json").is_err());
+    }
+
+    /// A descendant that inherited stdout and outlives the check cannot hold the detection: the
+    /// output is read once the tree is ended.
+    #[test]
+    fn a_descendant_holding_stdout_cannot_hang_the_check() {
+        let folder = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-claude-check-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let executable = crate::test_support::fake_provider::install_claude(
+            &folder,
+            &serde_json::json!({"hold_output_seconds": 60}),
+        );
+        let started = Instant::now();
+        let (succeeded, output) =
+            run(&executable, &["--version"], &folder, &Cancellation::new()).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(20));
+        assert!(succeeded);
+        assert_eq!(parse_version(&output).as_deref(), Some("2.1.293"));
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

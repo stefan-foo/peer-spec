@@ -133,6 +133,7 @@ pub fn run() {
             commands::collaboration::cancel_join,
             commands::collaboration::leave_share,
             commands::collaboration::reconnect_share,
+            commands::collaboration::retry_message,
             commands::collaboration::replica_status,
             commands::collaboration::set_replica_open_file,
             commands::catalog::catalog_view,
