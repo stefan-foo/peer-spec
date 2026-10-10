@@ -372,6 +372,39 @@
   padding: var(--space-3) var(--space-5) 0;
 }
 
+/* The person's own messages the host refused, each with Retry, under the transcript. */
+.discussion-unsent {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-2) var(--thread-gutter, var(--space-3-5));
+  list-style: none;
+}
+
+.discussion-unsent-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: var(--font-size-caption);
+}
+
+.discussion-unsent-status {
+  flex: 0 0 auto;
+  color: var(--color-warning);
+}
+
+.discussion-unsent-excerpt {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .discussion-empty {
   padding: var(--space-5);
   text-align: center;

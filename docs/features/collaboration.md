@@ -78,7 +78,10 @@ short note.
 **Discussions.** A message shows its author: `You`, `‹Name›`, `‹Agent›` for your own agent
 (Codex, Claude Code) and `‹Agent› · ‹Name›'s agent` for another person's. In a joined
 specification a message shows **Sending…** until the host confirms it and **Not sent** if the host
-refused it.
+refused it; **Retry** under the messages sends your own refused message again. When the host only
+could not store it right now (for example its storage was unavailable), the message stays
+**Sending…** and is sent again on its own after a short wait. Only the host deletes the
+discussions of a shared specification: a joined specification offers no Delete.
 
 The interface holds no sharing rules: roles, access, codes, presence and message states are the
 core's. The title bar reports the file you have open so the others' avatars can show it.

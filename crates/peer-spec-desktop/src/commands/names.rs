@@ -30,6 +30,7 @@ pub const COMMANDS: &[&str] = &[
     "cancel_join",
     "leave_share",
     "reconnect_share",
+    "retry_message",
     "replica_status",
     "set_replica_open_file",
     "catalog_view",
