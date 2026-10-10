@@ -67,6 +67,21 @@ pub(crate) fn authority(
     })
 }
 
+/// Whether a discussion with these owner columns belongs to a joined specification or to the
+/// project of one. Shared discussions are the host's: only the host deletes them, and a replica
+/// never sends or applies a deletion (D14).
+pub(crate) fn owns_discussion(
+    connection: &Connection,
+    specification_id: Option<&str>,
+    project_id: Option<&str>,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM replica_bindings WHERE specification_id=?1 OR project_id=?2)",
+        rusqlite::params![specification_id, project_id],
+        |row| row.get(0),
+    )?)
+}
+
 /// After a restart no replica is connected: every joining or active binding becomes `paused`
 /// until the person reconnects it ([`Workbench::reconnect_share`]). Runs when the store opens.
 pub(crate) fn pause_after_restart(connection: &Connection) -> Result<(), WorkbenchError> {
@@ -329,6 +344,14 @@ impl Workbench {
             pending_count: u64::try_from(pending_count).unwrap_or(0),
             refused_proposals,
         }))
+    }
+
+    /// Sends the person's own message that the host refused ("Not sent") again, as a new
+    /// operation: it shows as sending until the host answers. Refused with `Unavailable` for a
+    /// message never sent to a host and with `Conflict` for any other message, a Viewer's, or one
+    /// of a replica that no longer takes changes.
+    pub fn retry_message(&self, message_id: &str) -> Result<(), WorkbenchError> {
+        outbox::retry_message(&self.core, message_id)
     }
 
     /// Sets the file this person has open in a replica (`None`: none), shown to the others.

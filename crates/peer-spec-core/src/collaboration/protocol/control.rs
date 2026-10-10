@@ -31,6 +31,21 @@ wire_names! {
     }
 }
 
+impl ErrorCategory {
+    /// Whether a failed command with this category is transient: the host answers it without
+    /// storing a receipt (its storage is unavailable, a source operation must recover first, or
+    /// the source is reserved), so the same operation may succeed when it is sent again. Every
+    /// other failure of a command is definitive. The host stores no receipt for a transient
+    /// category and a guest keeps such a command queued and sends it again under the same
+    /// operation; this is the one place that decides which categories are transient.
+    pub fn is_transient(self) -> bool {
+        matches!(
+            self,
+            Self::StorageUnavailable | Self::RecoveryRequired | Self::SourceReserved
+        )
+    }
+}
+
 wire_names! {
     /// What the receiver of an error may do next (protocol §4).
     // Provisional until P0 freezes the field tables (SPEC-009 D5).

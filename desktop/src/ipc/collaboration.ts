@@ -153,6 +153,11 @@ export function reconnectShare(specificationId: string): Promise<null> {
   return call("reconnect_share", { specification_id: specificationId });
 }
 
+/** `retry_message`: sends the person's own message that the host refused ("Not sent") again. */
+export function retryMessage(messageId: string): Promise<null> {
+  return call("retry_message", { message_id: messageId });
+}
+
 /** `replica_status`: `null` for a specification that is not a joined one. */
 export function replicaStatus(specificationId: string): Promise<ReplicaStatus | null> {
   return call("replica_status", { specification_id: specificationId });

@@ -419,3 +419,29 @@ fn removed_access_refuses_the_command_and_ends_the_link() {
     assert!(host.session.members().is_empty());
     link.stop();
 }
+
+#[test]
+fn a_transient_answer_is_sent_again_after_a_growing_delay_until_it_leaves_the_outbox() {
+    let op = WireUuid(uuid::Uuid::new_v4());
+    let start = Instant::now();
+    let mut resends = TransientResends::default();
+    resends.failed(op, start);
+    assert!(resends.take_due(start).is_empty());
+    assert_eq!(resends.take_due(start + Duration::from_secs(1)), vec![op]);
+    // Returned once per answer.
+    assert!(resends.take_due(start + Duration::from_secs(60)).is_empty());
+
+    let second = start + Duration::from_secs(1);
+    resends.failed(op, second);
+    assert!(resends.take_due(second + Duration::from_secs(1)).is_empty());
+    assert_eq!(resends.take_due(second + Duration::from_secs(2)), vec![op]);
+
+    // Commands that left the outbox are forgotten.
+    resends.failed(op, second);
+    resends.retain_queued(&[]);
+    assert!(
+        resends
+            .take_due(second + Duration::from_secs(60))
+            .is_empty()
+    );
+}

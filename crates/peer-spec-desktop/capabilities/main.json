@@ -30,6 +30,7 @@
     "allow-cancel-join",
     "allow-leave-share",
     "allow-reconnect-share",
+    "allow-retry-message",
     "allow-replica-status",
     "allow-set-replica-open-file",
     "allow-catalog-view",

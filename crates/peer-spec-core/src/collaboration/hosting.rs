@@ -1043,7 +1043,12 @@ impl Workbench {
         request: u64,
         role: MemberRole,
     ) -> Result<ShareStatus, WorkbenchError> {
-        let share = self.core.shares.require_live(specification_id)?;
+        let shares = &self.core.shares;
+        // All or nothing under the share's transition lock: the in-memory admission is undone
+        // when its access cannot be stored.
+        let transition = lock(&shares.transition);
+        let share = shares.require_live(specification_id)?;
+        let device = shares.device(self)?;
         let request = RequestId::from_number(request);
         let pending = share
             .host
@@ -1052,6 +1057,7 @@ impl Workbench {
             .find(|pending| pending.id == request)
             .ok_or_else(|| admit_error(AdmitError::NotPending))?;
         let previous = share.authority.access(&pending.pin);
+        let previously_known = lock(&device.known_people).get(&pending.pin).cloned();
         // The guest may connect as soon as it is admitted: give the access first.
         share.authority.set_access(
             pending.pin,
@@ -1067,7 +1073,7 @@ impl Workbench {
                 return Err(admit_error(error));
             }
         };
-        share.authority.transact(&self.core, true, |log, _| {
+        let stored = share.authority.transact(&self.core, true, |log, _| {
             log.connection().execute(
                 "INSERT INTO share_access(specification_id,pin,label,role) VALUES(?1,?2,?3,?4)
                  ON CONFLICT(specification_id,pin) DO UPDATE SET label=excluded.label,
@@ -1084,7 +1090,22 @@ impl Workbench {
                 .remember_person(pending.pin, &pending.label, role, wall_clock_ms())
                 .map_err(|error| WorkbenchError::Storage(error.to_string()))?;
             ensure_member(log, admission.member, &pending.pin, &pending.label, role)
-        })?;
+        });
+        if let Err(error) = stored {
+            // Nothing was stored: the guest leaves the session and the device is remembered as
+            // before, so memory matches the stored access.
+            share.host.revoke(admission.member, false);
+            share.authority.set_access(pending.pin, previous);
+            let mut known = lock(&device.known_people);
+            match previously_known {
+                Some(person) => known.restore(person),
+                None => {
+                    known.forget(&pending.pin);
+                }
+            }
+            return Err(error);
+        }
+        drop(transition);
         self.published_status(specification_id)
     }
 
