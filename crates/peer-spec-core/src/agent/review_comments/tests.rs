@@ -7,14 +7,18 @@ use crate::{
     review::test_support::ProposalFixture,
 };
 use serde_json::{Value, json};
-use std::os::unix::fs::PermissionsExt;
 
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
 
 fn post(app: &Workbench, specification: &str, body: &str) -> String {
-    let draft = app.start_chat_draft(specification, &id()).unwrap();
+    let draft = app
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification),
+            &id(),
+        )
+        .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Review note", body)
         .unwrap();
@@ -30,7 +34,7 @@ fn snapshot(app: &Workbench, specification: &str) -> Snapshot {
 fn configuration() -> AgentConfiguration {
     AgentConfiguration {
         executable_path: "/unused".into(),
-        model: "fixture".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
         reasoning_effort: "high".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,
@@ -52,7 +56,10 @@ fn lookup_freezes_only_unresolved_posted_threads_and_retains_historical_anchors(
     app.delete_discussion(&deleted, &preview.revision_token)
         .unwrap();
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &id(),
+        )
         .unwrap();
     app.save_draft(&draft.id, draft.revision, "Private", "DRAFT_SECRET")
         .unwrap();
@@ -122,8 +129,8 @@ fn lookup_freezes_only_unresolved_posted_threads_and_retains_historical_anchors(
     assert_eq!(discussion["original_anchor"]["selected_source"], "Café 🚀");
     assert!(!String::from_utf8(bytes).unwrap().contains("LATER_REPLY"));
     assert_eq!(
-        std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
-        0o400
+        crate::platform::fixtures::access_mode(&path),
+        crate::platform::AccessMode::OWNER_READ
     );
     let fresh = serde_json::to_value(snapshot(&app, &fixture.specification_id)).unwrap();
     assert_eq!(fresh["discussions"].as_array().unwrap().len(), 2);

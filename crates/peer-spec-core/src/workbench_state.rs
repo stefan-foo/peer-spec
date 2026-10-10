@@ -50,7 +50,8 @@
 //! writer revalidates generations, revisions and identities before it commits.
 use crate::agent::ProviderCache;
 use crate::agent::scheduling::QueueWakeups;
-use crate::change_feed::{ChangeFeed, ChangeKind};
+use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
+use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
 use crate::operations::OperationRegistry;
 use crate::recovery::RecoveryRegistry;
@@ -72,6 +73,9 @@ const READ_CONNECTIONS: usize = 2;
 /// until the last worker that writes storage has finished. Dropping it truncates the write-ahead
 /// log after the read connections are closed (REQ-052.4).
 pub(crate) struct CoreState {
+    /// Declared first so it drops first: the log's writer is stopped, with its queue written,
+    /// before the store and the data-directory hold are released.
+    log: Attachment,
     /// `None` only after [`CoreState::close`]; a [`WriterSection`] is created only while it holds
     /// the state, and closing takes the mutex, so no section exists without a state.
     writer: Mutex<Option<WriterState>>,
@@ -79,7 +83,8 @@ pub(crate) struct CoreState {
     catalog: CatalogView,
     objects: Arc<storage::ObjectStore>,
     operations: OperationRegistry,
-    changes: ChangeFeed,
+    changes: Arc<ChangeFeed>,
+    pub(crate) collaboration: Arc<crate::collaboration::lifecycle::CollaborationRuntime>,
     queue_wakeups: QueueWakeups,
     watch: Arc<ProjectWatchSet>,
     recovery: RecoveryRegistry,
@@ -177,10 +182,17 @@ impl CoreState {
         store: storage::Store,
         catalog: CatalogSnapshot,
         recovery: RecoveryRegistry,
+        log: Attachment,
     ) -> Result<Self, WorkbenchError> {
         let directory = store.directory.clone();
         let objects = store.objects().clone();
+        let changes = Arc::new(ChangeFeed::new());
+        let collaboration = Arc::new(crate::collaboration::lifecycle::CollaborationRuntime::new(
+            &store.connection,
+            Arc::clone(&changes),
+        ));
         Ok(Self {
+            log,
             reads: ReadPool::open(&directory)?,
             catalog: CatalogView {
                 published: RwLock::new(PublishedCatalog {
@@ -196,7 +208,8 @@ impl CoreState {
             })),
             objects,
             operations: OperationRegistry::new(),
-            changes: ChangeFeed::new(),
+            changes,
+            collaboration,
             queue_wakeups: QueueWakeups::default(),
             watch: Arc::new(ProjectWatchSet::new()),
             recovery,
@@ -280,7 +293,9 @@ impl CoreState {
     /// [`WorkbenchError::Closed`]. Idempotent. The caller stops every worker that writes storage
     /// first; a worker still running afterwards receives `Closed` from its next writer section.
     pub(crate) fn close(&self) {
+        self.collaboration.close();
         let state = crate::execution::recover_lock(&self.writer).take();
+        self.watch.stop_file_events();
         self.reads.close();
         if let Some(state) = state {
             checkpoint_at_close(&state.store);
@@ -318,6 +333,11 @@ impl CoreState {
     pub(crate) fn directory(&self) -> &Path {
         &self.directory
     }
+
+    /// The application log of the held data directory, with its writer thread.
+    pub(crate) fn application_log(&self) -> &Attachment {
+        &self.log
+    }
 }
 
 impl Drop for CoreState {
@@ -339,8 +359,15 @@ impl Drop for CoreState {
 fn checkpoint_at_close(store: &storage::Store) {
     match store.checkpoint_wal() {
         Ok(checkpoint) if checkpoint.complete => {}
-        Ok(_) => eprintln!("Peer Spec: the shutdown checkpoint left frames in the database log."),
-        Err(error) => eprintln!("Peer Spec: the shutdown checkpoint failed: {error}"),
+        Ok(_) => crate::diagnostics_log::warning(
+            "storage.shutdown",
+            "the shutdown checkpoint left frames in the database log.",
+        ),
+        // The code only: a storage error's text can carry the text of the row it failed on.
+        Err(error) => crate::diagnostics_log::warning(
+            "storage.shutdown",
+            format_args!("the shutdown checkpoint failed ({}).", error.code()),
+        ),
     }
 }
 
@@ -406,6 +433,7 @@ impl<'a> WriterSection<'a> {
         self.core
             .changes
             .publish(ChangeKind::CatalogChanged { generation });
+        self.core.watch.watch_roots_changed();
         Ok(generation)
     }
 
@@ -419,6 +447,49 @@ impl<'a> WriterSection<'a> {
     pub(crate) fn publish(&self, kind: ChangeKind) -> Result<bool, WorkbenchError> {
         self.require_committed("A change notice")?;
         Ok(self.core.changes.publish(kind))
+    }
+
+    /// Announces the group and attention just derived from committed rows for discussions of
+    /// one owner when it changed (`ChangeFeed::publish_groups`). Refuses while a
+    /// transaction is open, like [`Self::publish`].
+    pub(crate) fn publish_groups(
+        &self,
+        project_id: Option<String>,
+        specification_id: Option<&str>,
+        observed: Vec<(
+            String,
+            Option<crate::conversations::DiscussionAttention>,
+            Option<crate::conversations::DiscussionGroup>,
+        )>,
+    ) -> Result<bool, WorkbenchError> {
+        self.require_committed("A change notice")?;
+        Ok(self
+            .core
+            .changes
+            .publish_groups(project_id, specification_id, observed))
+    }
+
+    /// Replaces the personal settings file `filename` of the data directory (see
+    /// [`storage::write_personal_settings`]) and announces that the saved settings of `area`
+    /// changed. The notice follows the write, so a reader that reacts to it finds the new file.
+    pub(crate) fn save_personal_settings(
+        &self,
+        filename: &str,
+        bytes: &[u8],
+        area: SettingsArea,
+    ) -> Result<(), WorkbenchError> {
+        storage::write_personal_settings(&self.store.directory, filename, bytes)?;
+        self.publish_settings_changed(area)
+    }
+
+    /// Announces that the saved settings of `area` changed, for settings written elsewhere (the
+    /// database, or a file the agent persistence owns). Call after the write committed.
+    pub(crate) fn publish_settings_changed(
+        &self,
+        area: SettingsArea,
+    ) -> Result<(), WorkbenchError> {
+        self.publish(ChangeKind::SettingsChanged { area })?;
+        Ok(())
     }
 
     /// The wake signals of running queue dispatchers, raised by commits that can make a queue's

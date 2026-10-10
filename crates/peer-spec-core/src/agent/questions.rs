@@ -31,6 +31,12 @@ CREATE TRIGGER agent_answer_delivery AFTER UPDATE OF delivery ON agent_answers B
         UPDATE agent_runs SET version=version+1 WHERE id=NEW.run_id;
 END;";
 
+/// SQL condition, for an `agent_question_drafts` row aliased `d` whose run is aliased `r`, that the
+/// request waits for the person's answer: it is live and nothing was submitted for it, which is
+/// [`AgentQuestionDraft::is_live`] `&& !submitted` as [`load`] derives them. Liveness also needs the
+/// run in progress, so callers add [`ACTIVE_RUN`](super::ACTIVE_RUN) for `r`.
+pub(crate) const AWAITING_ANSWER: &str = "d.resolved=0 AND NOT EXISTS(SELECT 1 FROM agent_answers a WHERE a.run_id=d.run_id AND a.request_id=d.request_id)";
+
 /// Publishes metadata with the WaitingForAnswers snapshot in the caller's transaction.
 pub(super) fn record(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
     let request = run.question_request.as_ref().ok_or_else(|| {

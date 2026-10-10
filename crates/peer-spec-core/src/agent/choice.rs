@@ -18,16 +18,20 @@
 //! then, it replaces model and effort (frozen at dispatch, not taken from the composer); see
 //! `capture::FrozenInput::apply_worker_selection`.
 //!
-//! The resolved model and effort are validated against the cached discovery result for the same
-//! executable and configuration when one exists (no provider process starts during admission);
-//! otherwise the turn's own session opening validates them before any thread starts.
-use super::{AgentConfiguration, AgentModel, persistence, policy, transport::unavailable};
-use crate::{CoreState, WorkbenchError, preferences::InlineChatDefaults};
+//! The resolved model and effort are validated against the models its provider advertises when
+//! they are known without starting a process (for Codex, the cached discovery result for the
+//! same executable and configuration); otherwise the turn's own session opening validates them
+//! before any thread starts. A model is a [`ModelRef`], so the same rules choose between models
+//! of different providers (D22).
+use super::{AgentConfiguration, AgentModel, ModelRef, ProviderKind, persistence, unavailable};
+use crate::{CoreState, WorkbenchError, preferences::InlineChatDefaults, wire::required_option};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
 /// Integration switches chosen for one turn.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentIntegrations {
     pub mcp_servers_enabled: bool,
     pub plugins_enabled: bool,
@@ -35,19 +39,24 @@ pub struct AgentIntegrations {
 }
 
 /// The provider choice an interface made for one turn. `integrations` absent uses the Settings
-/// switches.
+/// switches. On the interface wire `integrations` is required (`null` for absent) and unknown
+/// fields are refused.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentChoice {
-    pub model: String,
+    pub model: ModelRef,
     pub reasoning_effort: String,
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<AgentIntegrations>))]
     pub integrations: Option<AgentIntegrations>,
 }
 
 impl AgentChoice {
     fn validate(&self) -> Result<(), WorkbenchError> {
-        if self.model.trim().is_empty()
+        if self.model.model_id.trim().is_empty()
             || self.reasoning_effort.trim().is_empty()
-            || self.model.len() > 256
+            || self.model.model_id.len() > 256
             || self.reasoning_effort.len() > 64
         {
             return Err(WorkbenchError::InvalidInput(
@@ -59,11 +68,11 @@ impl AgentChoice {
 }
 
 /// The inputs of choice resolution read before the admission transaction: the Settings defaults
-/// (a file read) and the cached model list.
+/// (a file read) and the model lists known without starting a provider, per provider.
 pub(super) struct PreparedChoice {
     defaults: Option<AgentConfiguration>,
     explicit: Option<AgentChoice>,
-    advertised: Option<Vec<AgentModel>>,
+    advertised: Vec<(ProviderKind, Vec<AgentModel>)>,
 }
 
 impl PreparedChoice {
@@ -77,12 +86,22 @@ impl PreparedChoice {
             choice.validate()?;
         }
         let defaults = persistence::configuration_at(core.directory(), || core.reads())?;
-        let advertised = match (&defaults, working_directory) {
-            (Some(defaults), Some(cwd)) => core
-                .provider_cache()
-                .advertised_models(&with_integrations(defaults.clone(), explicit.as_ref()), cwd),
-            _ => None,
-        };
+        let mut advertised = Vec::new();
+        if let (Some(defaults), Some(cwd)) = (&defaults, working_directory) {
+            let configuration = with_integrations(defaults.clone(), explicit.as_ref());
+            for &provider in ProviderKind::all() {
+                let models = match provider {
+                    ProviderKind::Codex => {
+                        core.provider_cache().advertised_models(&configuration, cwd)
+                    }
+                    #[cfg(test)]
+                    ProviderKind::Fake => Some(super::providers::fake::models()),
+                };
+                if let Some(models) = models {
+                    advertised.push((provider, models));
+                }
+            }
+        }
         Ok(Self {
             defaults,
             explicit,
@@ -96,7 +115,7 @@ impl PreparedChoice {
     pub(super) fn resolve(
         &self,
         saved: Option<&InlineChatDefaults>,
-        worker: Option<(&str, &str)>,
+        worker: Option<(&ModelRef, &str)>,
     ) -> Result<AgentConfiguration, WorkbenchError> {
         let defaults = self.defaults.clone().ok_or_else(|| {
             unavailable(
@@ -107,8 +126,12 @@ impl PreparedChoice {
         let (model, effort) = select_model(self.explicit.as_ref(), saved, worker, &configuration);
         configuration.model = model;
         configuration.reasoning_effort = effort;
-        if let Some(models) = &self.advertised {
-            policy::validate_selection(&configuration, models)?;
+        if let Some((_, models)) = self
+            .advertised
+            .iter()
+            .find(|(provider, _)| *provider == configuration.model.provider)
+        {
+            validate_selection(&configuration, models)?;
         }
         Ok(configuration)
     }
@@ -134,13 +157,36 @@ fn with_integrations(
 pub(super) fn select_model(
     explicit: Option<&AgentChoice>,
     saved: Option<&InlineChatDefaults>,
-    worker: Option<(&str, &str)>,
+    worker: Option<(&ModelRef, &str)>,
     defaults: &AgentConfiguration,
-) -> (String, String) {
+) -> (ModelRef, String) {
     match (explicit, saved, worker) {
         (Some(choice), _, _) => (choice.model.clone(), choice.reasoning_effort.clone()),
         (None, Some(saved), _) => (saved.model.clone(), saved.reasoning_effort.clone()),
-        (None, None, Some((model, effort))) => (model.to_owned(), effort.to_owned()),
+        (None, None, Some((model, effort))) => (model.clone(), effort.to_owned()),
         (None, None, None) => (defaults.model.clone(), defaults.reasoning_effort.clone()),
     }
+}
+
+/// Refuses a configuration whose model its provider no longer advertises in `models`, or whose
+/// reasoning effort that model does not support.
+pub(super) fn validate_selection(
+    configuration: &AgentConfiguration,
+    models: &[AgentModel],
+) -> Result<(), WorkbenchError> {
+    let model = models
+        .iter()
+        .find(|m| m.is(&configuration.model))
+        .ok_or_else(|| {
+            unavailable("The selected model is no longer advertised. Choose a supported model.")
+        })?;
+    if !model
+        .reasoning_efforts
+        .contains(&configuration.reasoning_effort)
+    {
+        return Err(unavailable(
+            "The selected reasoning effort is not supported by this model.",
+        ));
+    }
+    Ok(())
 }

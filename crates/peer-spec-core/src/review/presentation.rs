@@ -28,6 +28,7 @@ pub const MAXIMUM_INLINE_PASSAGES: usize = 64;
 
 /// Why a decision cannot be made from the displayed evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DecisionBlocker {
     /// The proposal was accepted or rejected; no further decision is possible.
     AlreadyDecided,
@@ -43,6 +44,7 @@ pub enum DecisionBlocker {
 
 /// Whether one decision is possible from the displayed evidence.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DecisionAvailability {
     Available,
     Blocked { reason: DecisionBlocker },
@@ -56,6 +58,7 @@ impl DecisionAvailability {
 
 /// The decisions one proposal currently offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalDecisions {
     /// Accept every remaining change of every file.
     pub accept_all: DecisionAvailability,
@@ -99,8 +102,14 @@ pub fn is_outstanding(status: ProposalStatus) -> bool {
     matches!(status, ProposalStatus::Pending | ProposalStatus::Conflicted)
 }
 
+/// SQL condition, for a `proposals` row aliased `p`, that the proposal waits for review: it is
+/// [`is_outstanding`] (the status list changes with it) and no later version of the discussion
+/// revises it.
+pub(crate) const CURRENT_OUTSTANDING_PROPOSAL: &str = "json_extract(p.status,'$') IN('Pending','Conflicted') AND NOT EXISTS(SELECT 1 FROM proposals successor WHERE successor.conversation_id=p.conversation_id AND successor.predecessor_id=p.id)";
+
 /// Where a suggestion sits in its discussion's transcript and what its inline controls offer.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalTranscriptPlacement {
     /// The message the suggestion follows: the answer the run committed, else the last message at
     /// publication, else the run identity.
@@ -144,6 +153,7 @@ pub fn transcript_placement(
 
 /// One changed passage placed over a verified source span of the open document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct InlinePassage {
     /// The `ProposalBlock` this passage shows.
     pub block_id: String,
@@ -155,6 +165,7 @@ pub struct InlinePassage {
 
 /// Why a file's passages cannot be placed inline in the open document.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum InlineUnplacedReason {
     /// The proposal was decided; only outstanding proposals are placed.
     NotOutstanding,
@@ -182,6 +193,7 @@ pub enum InlineUnplacedReason {
 
 /// Inline placement of one file's changed passages.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum InlinePlacement {
     /// Every changed passage has a span of the document at `document_revision`, in block order.
     Placed {
@@ -195,6 +207,7 @@ pub enum InlinePlacement {
 
 /// The displayed form of one affected file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalFilePresentation {
     pub relative_path: String,
     pub placement: InlinePlacement,
@@ -203,6 +216,7 @@ pub struct ProposalFilePresentation {
 /// One proposal as the interface shows it: the retained or current evidence plus every derived
 /// rule, from one read.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalPresentation {
     /// The exact evidence: a current preview of an outstanding proposal, the retained versions
     /// of a decided one. Exact-source views, diffs and acceptance digests come from here.
@@ -347,6 +361,53 @@ fn line_ending_markup(label: &str) -> String {
 }
 
 impl Workbench {
+    /// Reads every current outstanding version in creation order, independently of discussion
+    /// attention or resolution. Uses one read transaction and verifies immutable evidence; does
+    /// not read source, start providers or mutate the store. Applied partial decisions contribute
+    /// only their remaining files; preparing/recovery operations remain visible for review.
+    pub fn outstanding_proposals(
+        &self,
+        specification_id: &str,
+    ) -> Result<super::OutstandingProposals, WorkbenchError> {
+        crate::specification(&self.core.catalog(), specification_id)?;
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        let ids = {
+            let mut query = transaction.prepare(&format!(
+                "SELECT p.id FROM conversations c JOIN proposals p ON p.conversation_id=c.id
+                 WHERE c.specification_id=?1 AND p.specification_id=?1
+                 AND {CURRENT_OUTSTANDING_PROPOSAL}
+                 AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
+                 ORDER BY p.ordinal"
+            ))?;
+            query
+                .query_map([specification_id], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        let mut proposals = Vec::with_capacity(ids.len());
+        let mut paths = std::collections::BTreeSet::new();
+        for id in ids {
+            let proposal = super::persistence::load(&transaction, &id)?;
+            let operation = super::persistence::operation(&transaction, &id)?;
+            let remaining = operation
+                .as_ref()
+                .filter(|op| op.status == SourceOperationStatus::Applied)
+                .and_then(|op| op.remaining.as_ref())
+                .unwrap_or(&proposal.replacements);
+            paths.extend(
+                remaining
+                    .iter()
+                    .map(|replacement| replacement.relative_path.clone()),
+            );
+            proposals.push(proposal.summary);
+        }
+        transaction.commit()?;
+        Ok(super::OutstandingProposals {
+            proposals,
+            affected_paths: paths.into_iter().collect(),
+        })
+    }
+
     /// Reads one proposal for display: its current preview (retained evidence once decided), the
     /// decisions it offers, its place in the discussion and, for each affected file of an
     /// outstanding proposal, the passages placed over the file's current document.

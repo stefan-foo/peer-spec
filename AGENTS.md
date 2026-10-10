@@ -20,7 +20,7 @@ Peer Spec is a native desktop application for authoring and reviewing implementa
 
 ## Commands
 
-All current scripts require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolchain.toml`, Swift 6, Python 3.11+, macOS Command Line Tools). Builds run offline from the checked-in locks and `vendor/`.
+The macOS rows require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolchain.toml`, Swift 6, Python 3.11+, macOS Command Line Tools); builds run offline from the checked-in locks and `vendor/`. The Windows rows need PowerShell 7, Visual Studio Build Tools (MSVC x64 and its CMake tools), Python 3.11.4+, Node and Rust.
 
 | Host | Purpose | Command |
 |---|---|---|
@@ -29,12 +29,15 @@ All current scripts require an Apple Silicon Mac (Rust 1.98.1 from `rust-toolcha
 | macOS | Focused Rust tests (args forwarded to `cargo test`; serial by default) | `./scripts/test-core.sh -p peer-spec-core <test-filter>` |
 | macOS | Native suite for one area (needs a prior `build-app.sh`) | `./scripts/test-native-<area>.sh [--<mode>-only]` |
 | macOS | APFS remount identity check (deliberate only) | `python3 scripts/test-identity-remount.py` |
+| Windows | Build and run the Tauri desktop app (prepares CEF and the reviewed SQLite under `%LOCALAPPDATA%`, reuses them when they verify; disposable state in `%LOCALAPPDATA%\peerspec-demo-data`, outside the repository; `-DataDirectory`, `-SkipFrontend`, `-BuildOnly`) | `pwsh scripts/run-desktop.ps1` |
+| Windows | End-to-end scenarios that drive the real debug app window over the DevTools protocol (after `run-desktop.ps1 -BuildOnly`); screenshots in `.build/e2e/<scenario>/`, see `scripts/e2e/README.md` | `node scripts/e2e/run.mjs [scenario...]` |
+| Windows | Focused core tests (loads MSVC and the reviewed SQLite; shared target dir; never the full suite while other builds run) | `pwsh scripts/test-core.ps1 [-p <crate>] [<test-filter>]` |
 
-On a non-macOS host these scripts cannot run (`test-core.sh` forces `aarch64-apple-darwin`, and the core uses Darwin APIs). Do not work around the target or stub platform code to make them run; report validation as not run and give the macOS command. Platform scripts for other hosts will be added to this table when they exist.
+On a non-macOS host the macOS scripts cannot run (`test-core.sh` forces `aarch64-apple-darwin`, and the core uses Darwin APIs). Do not work around the target or stub platform code to make them run; report validation as not run and give the macOS command. Windows core tests run through `scripts/test-core.ps1`, which loads the MSVC environment itself.
 
 ## Repository map
 
-- `crates/peer-spec-core/` — Rust core. `Workbench` (`src/lib.rs`) owns the serialized SQLite writer, catalog and agent runtime; the core, not the FFI crate, owns the execution lanes and the change feed. Modules: `agent` (Codex process, policy, transport; `choice`, `opening`, `provider_cache`, `submission` (`submit_and_act`), `shutdown`, `stop`, `composer`), `execution` (interactive/mutation/background/control lanes), `operations` (cancellable long operations), `change_feed` (typed change notices and long-poll), `workbench_state` (shared state by access pattern), `instrumentation`, `catalog`/`projects` (discovery), `catalog_view` (ordering, archive and repository rules), `watch` (watch roots and coalescing), `files` (exact source and filesystem identity), `digest` (`digest-v2`), `journal`/`recovery` (filesystem-step journal, recovery blockers), `conversations`/`discussions`/`anchors`, `heading_anchor` (anchor and slug grammar), `skill_mentions`, `renderer_protocol`, `review` (proposals, source changes), `repository` (Git), `storage` (baseline schema and version gate), `storage_maintenance`. Unit tests sit in `*_tests.rs` beside modules; integration tests in `tests/`.
+- `crates/peer-spec-core/` — Rust core. `Workbench` (`src/lib.rs`) owns the serialized SQLite writer, catalog and agent runtime; the core, not the FFI crate, owns the execution lanes and the change feed. Modules: `agent` (Codex process, policy, transport; `choice`, `opening`, `provider_cache`, `submission` (`submit_and_act`), `shutdown`, `stop`, `composer`), `execution` (interactive/mutation/background/control lanes), `operations` (cancellable long operations), `change_feed` (typed change notices and long-poll), `workbench_state` (shared state by access pattern), `instrumentation`, `catalog`/`projects` (discovery), `catalog_view` (ordering, archive and repository rules), `watch` (watch roots and coalescing), `files` (exact source and filesystem identity), `digest` (`digest-v2`), `journal`/`recovery` (filesystem-step journal, recovery blockers), `conversations`/`discussions`/`anchors`, `heading_anchor` (anchor and slug grammar), `skill_mentions`, `renderer_protocol`, `review` (proposals, source changes), `repository` (Git), `storage` (baseline schema and version gate), `storage_maintenance`, `wire` (JSON format of interface DTOs, SPEC-008 D28). Unit tests sit in `*_tests.rs` beside modules; integration tests in `tests/`.
 - `crates/peer-spec-ffi/` — UniFFI boundary for Swift. It only maps types and forwards each call to the core, which runs it on its own lane; Rust definitions own the contract.
 - `macOS/PeerSpecApp/` — SwiftUI/AppKit app: `App/` (entry, commands, view model, FSEvents watch set) and `Features/{Projects,Reader,Conversations,Agent,Review}`.
 - `renderer/` — the shared renderer used by every interface (document and message presentation). It talks to its host only through `window.peerSpecHost.post(name, payload)`; `renderer/hosts/webkit.js` is the native macOS WebKit shim the app injects. `renderer/protocol.json` (message schemas, limits, reference attributes) is generated from `crates/peer-spec-core/src/renderer_protocol.rs`; after changing that module run `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1 ./scripts/test-core.sh -p peer-spec-core renderer_protocol`. `build-app.sh` copies it, with `vendor/renderer/`, into the app bundle's `Resources/Renderer`.
@@ -71,6 +74,7 @@ On a non-macOS host these scripts cannot run (`test-core.sh` forces `aarch64-app
 - Real provider/model calls (for example `test-native-transcript.sh --ask`), mounted GUI checks and APFS remount checks are deliberate choices, not routine.
 - Script- or documentation-only changes need no product suites.
 - Keep `.build` caches. Do not clean them or rebuild dependencies as routine validation.
+- Builds are slow. Rebuild as few times as possible: finish all edits first, then build and validate once at the end. Do not rebuild after each small edit or to confirm a change you can verify by reading. Rebuild again only after a failure or a relevant change.
 - Never claim a UI, security or recovery property from a mockup, schema field or lint result.
 
 ## Definition of done

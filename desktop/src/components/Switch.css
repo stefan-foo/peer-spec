@@ -1,0 +1,76 @@
+/* Switch: a 36 x 20 track with a round thumb; accent track when on (macOS switch, regular size). */
+.ps-switch {
+  box-sizing: border-box;
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  background: var(--color-segment-track);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: 10px;
+  cursor: default;
+  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-switch[aria-checked="true"] {
+  background: var(--color-accent);
+  border-color: transparent;
+}
+
+.ps-switch-thumb {
+  position: absolute;
+  top: 1.5px;
+  left: 1.5px;
+  width: 16px;
+  height: 16px;
+  background: #ffffff;
+  border-radius: 50%;
+  box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.35);
+  transition: transform var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-switch[aria-checked="true"] .ps-switch-thumb {
+  transform: translateX(16px);
+}
+
+.ps-switch:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ps-switch:disabled {
+  opacity: 0.5;
+}
+
+@media (forced-colors: active) {
+  .ps-switch {
+    background: Canvas;
+    border: 1px solid ButtonText;
+  }
+
+  .ps-switch-thumb {
+    background: ButtonText;
+    box-shadow: none;
+  }
+
+  .ps-switch[aria-checked="true"] {
+    background: Highlight;
+    border-color: Highlight;
+  }
+
+  .ps-switch[aria-checked="true"] .ps-switch-thumb {
+    background: HighlightText;
+  }
+
+  .ps-switch:disabled {
+    border-color: GrayText;
+    opacity: 1;
+  }
+
+  .ps-switch:disabled .ps-switch-thumb {
+    background: GrayText;
+  }
+}

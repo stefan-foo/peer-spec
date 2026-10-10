@@ -1,13 +1,15 @@
 //! Global prompt-refinement preferences and isolated, cancellable draft transformations.
 //! Refinement never posts messages or borrows a discussion's provider continuity.
-mod provider;
 
-use super::{persistence, repository::RepositoryContext};
-use crate::{Cancellation, Workbench, WorkbenchError, preferences::InlineChatDefaults};
+use super::{ProviderKind, persistence, providers, repository::RepositoryContext};
+use crate::platform::{self, OpenGuard};
+use crate::{
+    Cancellation, SettingsArea, Workbench, WorkbenchError, conversations::DiscussionOwner,
+    preferences::InlineChatDefaults,
+};
 use serde::{Deserialize, Serialize};
 use std::fs::OpenOptions;
 use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 const FILE_NAME: &str = "prompt-refinement.json";
@@ -18,6 +20,7 @@ const FILE_LIMIT: u64 = (TEXT_LIMIT * 6 + 4096) as u64;
 /// An absent model requires explicit global setup; discussion model choices never substitute for it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PromptRefinementSettings {
     pub instructions: String,
     pub model: Option<InlineChatDefaults>,
@@ -46,7 +49,7 @@ impl PromptRefinementSettings {
         super::prompts::render_optional_comment(&self.instructions, "", "", "")?;
         if let Some(model) = &self.model {
             model.validate()?;
-            if model.model.len() > 256 || model.reasoning_effort.len() > 64 {
+            if model.model.model_id.len() > 256 || model.reasoning_effort.len() > 64 {
                 return Err(WorkbenchError::InvalidInput(
                     "Refinement model selection is too long.".into(),
                 ));
@@ -73,16 +76,17 @@ impl Workbench {
             settings,
         })?;
         let state = self.writer()?;
-        let directory = &state.store.directory;
-        crate::storage::write_personal_settings(directory, FILE_NAME, &bytes)
+        state.save_personal_settings(FILE_NAME, &bytes, SettingsArea::PromptRefinement)
     }
 
     /// Explicitly refines an unsent draft in a fresh provider thread using global settings.
     /// The caller owns cancellation and must compare its draft revision before applying the result.
     /// No conversation, draft or source record is modified, including on failure or cancellation.
+    /// The provider runs where the discussion `owner`'s turns run: the specification's repository,
+    /// or a project discussion's repository root (SPEC-014 T5).
     pub fn refine_prompt(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         draft: &str,
         cancellation: &Cancellation,
     ) -> Result<String, WorkbenchError> {
@@ -90,6 +94,18 @@ impl Workbench {
         let _in_flight = self.agents.begin_refinement();
         cancellation.check()?;
         validate_text(draft, "Draft")?;
+        // Refinement starts a provider in the project; an untrusted one refuses it first (D39).
+        {
+            let reads = self.core.reads()?;
+            match owner {
+                DiscussionOwner::Specification { specification_id } => {
+                    crate::projects::require_trusted_specification(&reads, specification_id)?;
+                }
+                DiscussionOwner::Project { project_id } => {
+                    crate::projects::require_trusted_project(&reads, project_id)?;
+                }
+            }
+        }
         // Prepared without the writer: rows from the published catalog and the read pool, then
         // settings files, the folder check and the repository walk with nothing held.
         let (settings, mut configuration, repository, directory) = {
@@ -101,16 +117,7 @@ impl Workbench {
                             "Configure Codex in Settings before refining a prompt.".into(),
                         )
                     })?;
-            let specification = crate::specification(&self.core.catalog(), specification_id)?;
-            let (identity, project) = {
-                let reads = self.core.reads()?;
-                (
-                    crate::storage::spec_identity(&reads, specification_id)?,
-                    RepositoryContext::registered_project(&reads, specification_id)?,
-                )
-            };
-            crate::files::open_root(Path::new(&specification.path), Some(&identity))?;
-            let repository = RepositoryContext::resolve(project, Path::new(&specification.path))?;
+            let repository = RepositoryContext::resolve_owner(&self.core, owner)?;
             (
                 settings,
                 configuration,
@@ -132,15 +139,22 @@ impl Workbench {
             .clone_from(&model.reasoning_effort);
         std::fs::create_dir_all(directory.join("scratch"))?;
         std::fs::create_dir(directory.join("capture"))?;
-        let result = provider::execute(
-            self.core.provider_cache(),
-            &configuration,
-            &repository,
-            &directory.canonicalize()?,
-            &settings.instructions,
-            draft,
-            cancellation,
-        );
+        let result = match configuration.model.provider {
+            ProviderKind::Codex => providers::codex::refinement::execute(
+                self.core.provider_cache(),
+                &configuration,
+                &super::policy::ContainmentPolicy::current(self.core.directory())?,
+                &repository,
+                &crate::platform::canonicalize(&directory)?,
+                &settings.instructions,
+                draft,
+                cancellation,
+            ),
+            #[cfg(test)]
+            ProviderKind::Fake => Err(super::unavailable(
+                "The fake provider does not refine prompts.",
+            )),
+        };
         let cleanup = std::fs::remove_dir_all(&directory);
         let result = result?;
         cleanup?;
@@ -150,11 +164,11 @@ impl Workbench {
 }
 
 fn load(directory: &Path) -> Result<PromptRefinementSettings, WorkbenchError> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(directory.join(FILE_NAME))
-    {
+    let file = match platform::open_guarded(
+        OpenOptions::new().read(true),
+        &directory.join(FILE_NAME),
+        OpenGuard::NoFollowNonBlocking,
+    ) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok(PromptRefinementSettings::default());
@@ -173,9 +187,12 @@ fn load(directory: &Path) -> Result<PromptRefinementSettings, WorkbenchError> {
             "Refinement settings exceed their size limit.".into(),
         ));
     }
-    let saved: SettingsFile = serde_json::from_slice(&bytes).map_err(|error| {
+    let invalid = |error: serde_json::Error| {
         WorkbenchError::InvalidInput(format!("Invalid prompt-refinement.json: {error}"))
-    })?;
+    };
+    let mut saved: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+    providers::legacy_model(&mut saved, "/settings/model/model");
+    let saved: SettingsFile = serde_json::from_value(saved).map_err(invalid)?;
     if saved.version != 1 {
         return Err(WorkbenchError::InvalidInput(format!(
             "Unsupported refinement settings version {}.",

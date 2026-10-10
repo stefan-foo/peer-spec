@@ -1,0 +1,138 @@
+//! The provider defaults the Settings Agent pages edit: the saved provider selection (default
+//! model, executable path, integration switches, diagnostics) and the model choices of inline
+//! discussions and diagram repair. Reading the saved selection and discovering models are
+//! `composer.rs` commands, shared with the composers. The core validates every value and owns the
+//! files; these commands only forward its calls on the lane the native app's FFI uses.
+
+use peer_spec_core::agent::{AgentConfiguration, AgentSwitches, ContainmentStatus, ProviderState};
+use peer_spec_core::preferences::InlineChatDefaults;
+use peer_spec_core::{Lane, WorkbenchFailure};
+use serde::Serialize;
+use tauri::State;
+
+use super::agent_runs::RunContainmentView;
+use super::{run_operation, submit, workbench};
+use crate::state::LaunchedWorkbench;
+
+/// The protection new agent contexts get on this computer: the expected matrix as a run's record,
+/// with the core's weakest label beside it, and what the provider reported.
+#[derive(Clone, Debug, Serialize, specta::Type)]
+pub struct ContainmentStatusView {
+    pub expected: RunContainmentView,
+    pub provider: ProviderState,
+}
+
+impl From<ContainmentStatus> for ContainmentStatusView {
+    fn from(status: ContainmentStatus) -> Self {
+        Self {
+            expected: status.expected.into(),
+            provider: status.provider,
+        }
+    }
+}
+
+/// The saved provider switches (MCP servers, plugins, skills, debug diagnostics). They exist
+/// without a default model; nothing is discovered and no provider process starts.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_switches(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<AgentSwitches, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.agent_switches()).await
+}
+
+/// Saves the provider switches. They need no default model and no discovery; the saved model
+/// selection is kept, new agent contexts use the switches and running ones keep theirs.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_agent_switches(
+    launched: State<'_, LaunchedWorkbench>,
+    switches: AgentSwitches,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_agent_switches(switches)
+    })
+    .await
+}
+
+/// The protection new agent contexts get, with what Codex reports about its sandbox and
+/// integrations. Starts only Codex's metadata read, never a turn or the enforcement probe;
+/// cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn containment_status(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+) -> Result<ContainmentStatusView, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.containment_status(&cancellation),
+    )
+    .await
+    .map(ContainmentStatusView::from)
+}
+
+/// Validates `configuration` against the models its provider advertises (for Codex, a real
+/// discovery, which starts the provider's metadata process but never a turn) and saves it as the
+/// personal provider selection. Running agents keep the selection they captured.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn configure_agent(
+    launched: State<'_, LaunchedWorkbench>,
+    configuration: AgentConfiguration,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::External, move |_| {
+        workbench.configure_agent(configuration)
+    })
+    .await
+}
+
+/// The saved default model and reasoning effort of new inline discussions; `null` when none is
+/// saved.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn inline_chat_defaults(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Option<InlineChatDefaults>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.inline_chat_defaults()).await
+}
+
+/// Saves the default model and reasoning effort of new inline discussions.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_inline_chat_defaults(
+    launched: State<'_, LaunchedWorkbench>,
+    defaults: InlineChatDefaults,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_inline_chat_defaults(defaults)
+    })
+    .await
+}
+
+/// The saved model and reasoning effort of one-click diagram repair; `null` leaves the action
+/// unconfigured.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn diagram_repair_defaults(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Option<InlineChatDefaults>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.diagram_repair_defaults()
+    })
+    .await
+}
+
+/// Saves the model and reasoning effort of one-click diagram repair.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_diagram_repair_defaults(
+    launched: State<'_, LaunchedWorkbench>,
+    defaults: InlineChatDefaults,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_diagram_repair_defaults(defaults)
+    })
+    .await
+}

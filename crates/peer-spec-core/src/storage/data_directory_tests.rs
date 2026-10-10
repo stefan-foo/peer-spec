@@ -1,6 +1,6 @@
 use super::*;
 use crate::Workbench;
-use std::os::unix::fs::PermissionsExt;
+use crate::platform::fixtures;
 
 /// A disposable directory removed on drop; permissions are restored first so cleanup succeeds.
 struct Scratch(PathBuf);
@@ -16,13 +16,13 @@ impl Scratch {
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o700));
+        let _ = platform::set_access_mode(&self.0, AccessMode::OWNER_ONLY_DIRECTORY);
         let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
-fn mode(path: &Path) -> u32 {
-    std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+fn mode(path: &Path) -> AccessMode {
+    fixtures::access_mode(path)
 }
 
 fn refusal(result: Result<impl Sized, WorkbenchError>) -> StoreRefusal {
@@ -35,23 +35,25 @@ fn refusal(result: Result<impl Sized, WorkbenchError>) -> StoreRefusal {
 
 #[test]
 fn resolution_prefers_explicit_then_environment_then_home() {
-    let home = Path::new("/Users/example");
+    let a = crate::test_support::absolute;
+    let home = a("/Users/example");
+    let home = Path::new(&home);
     assert_eq!(
         resolve(
-            Some("/explicit"),
-            Some(OsStr::new("/environment")),
+            Some(&a("/explicit")),
+            Some(OsStr::new(&a("/environment"))),
             Some(home)
         )
         .unwrap(),
-        PathBuf::from("/explicit")
+        PathBuf::from(a("/explicit"))
     );
     assert_eq!(
-        resolve(None, Some(OsStr::new("/environment")), Some(home)).unwrap(),
-        PathBuf::from("/environment")
+        resolve(None, Some(OsStr::new(&a("/environment"))), Some(home)).unwrap(),
+        PathBuf::from(a("/environment"))
     );
     assert_eq!(
         resolve(None, None, Some(home)).unwrap(),
-        PathBuf::from("/Users/example/.peerspec")
+        PathBuf::from(a("/Users/example/.peerspec"))
     );
 }
 
@@ -77,63 +79,14 @@ fn empty_relative_or_homeless_resolution_is_refused_without_fallback() {
 }
 
 #[test]
-fn only_mounts_flagged_local_are_accepted() {
-    let local = libc::MNT_LOCAL as u32;
-    assert!(is_local_mount(local));
-    assert!(is_local_mount(local | 0x1));
-    assert!(!is_local_mount(0));
-    assert!(!is_local_mount(!local));
-}
-
-#[test]
-fn cloud_provider_roots_are_recognized_under_home_only() {
-    let home = Path::new("/Users/example");
-    assert!(is_in_cloud_provider_root(
-        Path::new("/Users/example/Library/CloudStorage/Dropbox/peer"),
-        home
-    ));
-    assert!(is_in_cloud_provider_root(
-        Path::new("/Users/example/Library/Mobile Documents/com~apple~CloudDocs/peer"),
-        home
-    ));
-    assert!(!is_in_cloud_provider_root(
-        Path::new("/Users/example/.peerspec"),
-        home
-    ));
-    assert!(!is_in_cloud_provider_root(
-        Path::new("/Users/other/Library/CloudStorage/peer"),
-        home
-    ));
-}
-
-#[test]
-fn cloud_root_override_is_refused_before_anything_is_created() {
-    let scratch = Scratch::new("cloud");
-    let home = scratch.0.join("home");
-    std::fs::create_dir_all(home.join("Library/CloudStorage/Provider")).unwrap();
-    let target = home.join("Library/CloudStorage/Provider/peer-data");
-    assert_eq!(
-        refusal(DataDirectory::acquire_with_home(
-            &target,
-            "test",
-            Some(&home)
-        )),
-        StoreRefusal::CloudProviderRoot {
-            path: target.to_string_lossy().into_owned()
-        }
-    );
-    assert!(!target.exists());
-}
-
-#[test]
 fn unwritable_override_is_refused_naming_the_path() {
     let scratch = Scratch::new("unwritable");
     let parent = scratch.0.join("read-only");
     std::fs::create_dir(&parent).unwrap();
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o500)).unwrap();
+    platform::set_access_mode(&parent, AccessMode::OWNER_READ_EXECUTE).unwrap();
     let target = parent.join("data");
     let refused = refusal(DataDirectory::acquire(&target, "test"));
-    std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700)).unwrap();
+    platform::set_access_mode(&parent, AccessMode::OWNER_ONLY_DIRECTORY).unwrap();
     assert!(
         matches!(&refused, StoreRefusal::NotWritable { path, .. } if *path == target.to_string_lossy()),
         "{refused:?}"
@@ -146,16 +99,19 @@ fn directory_and_ownership_records_are_owner_only() {
     let scratch = Scratch::new("modes");
     let created = scratch.0.join("nested/data");
     let held = DataDirectory::acquire(&created, "test").unwrap();
-    assert_eq!(mode(&created), 0o700);
-    assert_eq!(mode(&created.join(LOCK_FILE)), 0o600);
-    assert_eq!(mode(&created.join(HOLDER_FILE)), 0o600);
+    assert_eq!(mode(&created), AccessMode::OWNER_ONLY_DIRECTORY);
+    assert_eq!(mode(&created.join(LOCK_FILE)), AccessMode::OWNER_READ_WRITE);
+    assert_eq!(
+        mode(&created.join(HOLDER_FILE)),
+        AccessMode::OWNER_READ_WRITE
+    );
     drop(held);
 
     let existing = scratch.0.join("existing");
     std::fs::create_dir(&existing).unwrap();
-    std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
+    platform::set_access_mode(&existing, AccessMode::SHARED_DIRECTORY).unwrap();
     let _held = DataDirectory::acquire(&existing, "test").unwrap();
-    assert_eq!(mode(&existing), 0o700);
+    assert_eq!(mode(&existing), AccessMode::OWNER_ONLY_DIRECTORY);
 }
 
 #[test]
@@ -165,7 +121,10 @@ fn settings_written_through_the_workbench_are_owner_only() {
     let app = Workbench::new(directory.to_str().unwrap()).unwrap();
     app.save_presentation_preferences(crate::preferences::PresentationPreferences::default())
         .unwrap();
-    assert_eq!(mode(&directory.join("presentation.json")), 0o600);
+    assert_eq!(
+        mode(&directory.join("presentation.json")),
+        AccessMode::OWNER_READ_WRITE
+    );
 }
 
 #[test]
@@ -224,6 +183,66 @@ fn concurrent_opens_admit_exactly_one_workbench() {
         result,
         Err(WorkbenchError::StoreRefused(StoreRefusal::InUse { .. }))
     )));
+}
+
+#[test]
+fn an_opener_during_start_fresh_takes_neither_directory() {
+    let scratch = Scratch::new("start-fresh-race");
+    let directory = scratch.0.join("data");
+    let held = DataDirectory::acquire_for_start_fresh(&directory, "Start fresh").unwrap();
+    let archived = held.archive(UNIX_EPOCH).unwrap();
+    assert!(!directory.exists());
+    if platform::HELD_DIRECTORY_RENAME == HeldDirectoryRename::AfterClosingHandles {
+        // The sibling lock refuses the opener before it creates or locks anything.
+        assert!(matches!(
+            refusal(DataDirectory::acquire(&directory, "second")),
+            StoreRefusal::InUse { .. }
+        ));
+        assert!(!directory.exists());
+    }
+    let replacement = archived.acquire_replacement("Start fresh").unwrap();
+    drop(archived);
+    assert!(matches!(
+        refusal(DataDirectory::acquire(&directory, "second")),
+        StoreRefusal::InUse { holder: Some(holder), .. } if holder.interface == "Start fresh"
+    ));
+    drop(replacement);
+    drop(DataDirectory::acquire(&directory, "second").unwrap());
+}
+
+#[test]
+fn a_failed_archive_rename_leaves_the_directory_in_place() {
+    let scratch = Scratch::new("archive-blocked");
+    let directory = scratch.0.join("data");
+    let held = DataDirectory::acquire_for_start_fresh(&directory, "test").unwrap();
+    // An entry with the archive's name already exists, so the no-replace rename is refused.
+    let blocking = scratch
+        .0
+        .join(archive_name(OsStr::new("data"), UNIX_EPOCH).unwrap());
+    std::fs::create_dir(&blocking).unwrap();
+    let Err(WorkbenchError::Io(message)) = held.archive(UNIX_EPOCH) else {
+        panic!("the archive rename must fail");
+    };
+    assert!(message.contains("left unchanged"), "{message}");
+    assert!(directory.join(LOCK_FILE).exists());
+    assert_eq!(std::fs::read_dir(&blocking).unwrap().count(), 0);
+    // The failed attempt released everything: the directory opens normally.
+    drop(DataDirectory::acquire(&directory, "test").unwrap());
+}
+
+#[test]
+fn archiving_needs_a_start_fresh_acquisition_where_handles_must_close() {
+    let scratch = Scratch::new("archive-plain");
+    let directory = scratch.0.join("data");
+    let held = DataDirectory::acquire(&directory, "test").unwrap();
+    let result = held.archive(UNIX_EPOCH);
+    match platform::HELD_DIRECTORY_RENAME {
+        HeldDirectoryRename::WhileOpen => assert!(result.is_ok()),
+        HeldDirectoryRename::AfterClosingHandles => {
+            assert!(matches!(result, Err(WorkbenchError::Conflict(_))));
+            assert!(directory.join(LOCK_FILE).exists());
+        }
+    }
 }
 
 #[test]

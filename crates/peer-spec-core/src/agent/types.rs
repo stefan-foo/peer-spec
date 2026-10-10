@@ -1,8 +1,10 @@
 //! Stable product values; provider-private thread identifiers never enter native presentation.
+use super::{ModelRef, ProviderKind};
 use serde::{Deserialize, Serialize};
 
 /// Explicit discussion actions separate answering from authoring immutable review suggestions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentActionIntent {
     Answer,
     RequestEdit,
@@ -12,6 +14,7 @@ pub enum AgentActionIntent {
 
 /// Retained action metadata names the exact posted human message version in an immutable capture.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentAction {
     pub intent: AgentActionIntent,
     pub trigger_message_id: String,
@@ -20,9 +23,11 @@ pub struct AgentAction {
 
 /// Explicit personal provider selection, persisted independently of discussion drafts.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentConfiguration {
     pub executable_path: String,
-    pub model: String,
+    /// The default model; its provider runs turns that do not choose another (D22).
+    pub model: ModelRef,
     pub reasoning_effort: String,
     /// Allows configured direct MCP servers in provider sessions.
     #[serde(default = "enabled_by_default")]
@@ -38,21 +43,85 @@ pub struct AgentConfiguration {
     pub debug_diagnostics: bool,
 }
 
+impl AgentConfiguration {
+    /// The model-independent switches of this selection.
+    pub fn switches(&self) -> AgentSwitches {
+        AgentSwitches {
+            mcp_servers_enabled: self.mcp_servers_enabled,
+            plugins_enabled: self.plugins_enabled,
+            skills_enabled: self.skills_enabled,
+            debug_diagnostics: self.debug_diagnostics,
+        }
+    }
+
+    /// This selection with `switches` in place of its own.
+    pub fn with_switches(self, switches: AgentSwitches) -> Self {
+        Self {
+            mcp_servers_enabled: switches.mcp_servers_enabled,
+            plugins_enabled: switches.plugins_enabled,
+            skills_enabled: switches.skills_enabled,
+            debug_diagnostics: switches.debug_diagnostics,
+            ..self
+        }
+    }
+}
+
+/// The provider switches of `settings.toml` that do not depend on a model: the integrations
+/// provider sessions may use and the diagnostics output. They are saved on their own
+/// ([`crate::Workbench::save_agent_switches`]), so they work before a default model is chosen.
+/// Every provider spawn applies them (turns, refinement, discovery, skill listing); an
+/// [`AgentConfiguration`] carries the same four values for the turns that use it.
+///
+/// [`Default`] is the state of a store that never saved them: integrations on, diagnostics off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct AgentSwitches {
+    /// Allows configured direct MCP servers in provider sessions.
+    pub mcp_servers_enabled: bool,
+    /// Allows installed Codex plugins and their bundled capabilities in provider sessions.
+    pub plugins_enabled: bool,
+    /// Allows the Codex skills catalog and skill invocation in provider sessions.
+    pub skills_enabled: bool,
+    /// Opt-in troubleshooting output for newly started provider processes.
+    pub debug_diagnostics: bool,
+}
+
+impl Default for AgentSwitches {
+    fn default() -> Self {
+        Self {
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        }
+    }
+}
+
 /// Existing saved provider selections predate capability switches and must retain their behavior.
 fn enabled_by_default() -> bool {
     true
 }
-/// One supported model and its exact advertised reasoning choices.
+/// One supported model of one provider and its exact advertised reasoning choices. Models of
+/// every registered provider share one selector (SCN-235).
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentModel {
+    pub provider: ProviderKind,
     pub id: String,
     pub display_name: String,
     pub description: String,
     pub reasoning_efforts: Vec<String>,
     pub default_reasoning_effort: String,
 }
+impl AgentModel {
+    /// Whether this entry describes `model`.
+    pub fn is(&self, model: &ModelRef) -> bool {
+        self.provider == model.provider && self.id == model.model_id
+    }
+}
 /// Explicit setup result; absence or verification failure never starts a turn.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSetup {
     pub executable_path: String,
     pub available: bool,
@@ -62,6 +131,7 @@ pub struct AgentSetup {
 }
 /// Durable execution state. Terminal states cannot accept clarification answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentRunStatus {
     Preparing,
     Running,
@@ -80,15 +150,24 @@ impl AgentRunStatus {
             Self::Preparing | Self::Running | Self::WaitingForAnswers | Self::Applying
         )
     }
+
+    /// The turn ended without a confirmed outcome for a reason other than the person's Stop: it
+    /// failed, or its owner stopped before the outcome was confirmed (`Interrupted`). The SQL form
+    /// is [`ENDED_WITHOUT_RESULT`](super::run_summaries::ENDED_WITHOUT_RESULT).
+    pub fn ended_without_result(self) -> bool {
+        matches!(self, Self::Failed | Self::Interrupted)
+    }
 }
 /// A provider option is untrusted text presented without executing it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestionOption {
     pub label: String,
     pub description: String,
 }
 /// A bounded clarification question with its provider-owned identity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestion {
     pub id: String,
     pub header: String,
@@ -100,6 +179,7 @@ pub struct AgentQuestion {
 }
 /// A live request belongs to exactly one originating run and provider turn.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestionRequest {
     pub request_id: String,
     pub questions: Vec<AgentQuestion>,
@@ -111,12 +191,15 @@ pub struct AgentQuestionRequest {
 }
 /// Explicit submitted text; empty or stale answers are never inferred as consent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(deny_unknown_fields)]
 pub struct AgentAnswer {
     pub question_id: String,
     pub answers: Vec<String>,
 }
 /// Distinguishes local admission from confirmed provider delivery or a posted-only response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentAnswerDelivery {
     Queued,
     Delivered,
@@ -126,6 +209,7 @@ pub enum AgentAnswerDelivery {
 
 /// Versioned local input for one immutable question request; submission is a separate operation.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentQuestionDraft {
     pub run_id: String,
     pub request: AgentQuestionRequest,
@@ -138,6 +222,7 @@ pub struct AgentQuestionDraft {
 }
 /// Capture publication is separate from admission; Pending never supplies source evidence to a provider.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentCaptureState {
     Pending,
     Ready { digest: String },
@@ -154,17 +239,24 @@ impl AgentCaptureState {
     }
 }
 /// Native snapshot retains its originating identities through navigation and provider loss.
+///
+/// Exactly one of `specification_id` and `project_id` names the run's owner, the owner of its
+/// discussion when it was admitted ([`Self::owner`]; SPEC-014 DD-01). Snapshots written before
+/// project discussions have only a specification and read unchanged.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentRun {
     pub run_id: String,
     pub conversation_id: String,
-    pub specification_id: String,
+    pub specification_id: Option<String>,
+    #[serde(default)]
+    pub project_id: Option<String>,
     pub captured_message_version: i64,
     pub context_id: String,
     pub status: AgentRunStatus,
-    pub requested_model: String,
+    pub requested_model: ModelRef,
     pub requested_reasoning_effort: String,
-    pub effective_model: Option<String>,
+    pub effective_model: Option<ModelRef>,
     pub effective_reasoning_effort: Option<String>,
     pub provisional_text: String,
     pub error: Option<String>,
@@ -172,8 +264,28 @@ pub struct AgentRun {
     pub capture: AgentCaptureState,
 }
 
+impl AgentRun {
+    /// The specification or project the run belongs to. A snapshot naming neither or both is a
+    /// damaged record (`RecoveryRequired`); no build writes one.
+    pub fn owner(&self) -> Result<crate::conversations::DiscussionOwner, crate::WorkbenchError> {
+        crate::conversations::DiscussionOwner::from_columns(
+            self.specification_id.as_deref(),
+            self.project_id.as_deref(),
+        )
+    }
+
+    /// The run's specification, for specification-only paths (editing queues, workers, edit
+    /// publication); a project run is refused with `Conflict`, never defaulted.
+    pub(crate) fn require_specification(&self) -> Result<&str, crate::WorkbenchError> {
+        self.specification_id
+            .as_deref()
+            .ok_or_else(crate::conversations::specification_required)
+    }
+}
+
 /// Durable steering acknowledgement; queued or sending never implies model delivery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AgentSteeringStatus {
     Queued,
     Sending,
@@ -184,6 +296,7 @@ pub enum AgentSteeringStatus {
 
 /// Exact posted comment and delivery status for an explicit, idempotent steering request.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSteering {
     pub request_id: String,
     pub run_id: String,

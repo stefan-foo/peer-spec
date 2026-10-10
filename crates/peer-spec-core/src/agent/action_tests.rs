@@ -10,8 +10,10 @@ pub(crate) fn configure(fixture: &ProposalFixture) {
         .execute(
             "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
             [serde_json::to_string(&AgentConfiguration {
-                executable_path: "/missing/peer-spec-action-test-codex".into(),
-                model: "fixture".into(),
+                executable_path: crate::test_support::absolute(
+                    "/missing/peer-spec-action-test-codex",
+                ),
+                model: crate::agent::ModelRef::codex("fixture"),
                 reasoning_effort: "high".into(),
                 mcp_servers_enabled: true,
                 plugins_enabled: true,
@@ -557,7 +559,10 @@ fn ask_and_request_edit_share_context_but_explicit_reset_and_other_discussions_d
         first.context_id
     );
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(

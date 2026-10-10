@@ -1,5 +1,10 @@
 [build]
 target-dir = ".build/cargo"
 
+# LLVM's lld shipped with the Rust toolchain; much faster than link.exe. It
+# needs the MSVC library paths, so build from a developer prompt (vcvars64.bat).
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+
 [term]
 color = "never"

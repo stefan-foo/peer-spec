@@ -727,10 +727,10 @@ struct ProposalReviewDriver {
             try await waitUntil { element(window, identifier: "settings-saved-confirmation") != nil }
             if section == "Diagram repair" {
                 let saved = try await workbench.diagramRepairDefaults()
-                guard saved?.model == providerModel.id else { fatalError("Diagram success preceded persistence") }
+                guard saved?.model.modelId == providerModel.id else { fatalError("Diagram success preceded persistence") }
             } else if section == "Inline chat" {
                 let saved = try await workbench.inlineChatDefaults()
-                guard saved?.model == providerModel.id else { fatalError("Provider success preceded persistence") }
+                guard saved?.model.modelId == providerModel.id else { fatalError("Provider success preceded persistence") }
             }
             try checkSettingsPickerAlignment(window, minimumMenuCount: section == "Agent edits" ? 1 : 2)
             try snapshot(window, name: "settings-saved-\(section.lowercased().replacingOccurrences(of: " ", with: "-"))")
@@ -1143,7 +1143,7 @@ struct ProposalReviewDriver {
         }
         model.savePreferences(appearance: .dark)
         try await waitUntil { !model.isSavingPreferences }
-        try await workbench.saveInlineChatDefaults(defaults: InlineChatDefaults(model: "fixture", reasoningEffort: "high"))
+        try await workbench.saveInlineChatDefaults(defaults: InlineChatDefaults(model: .codex("fixture"), reasoningEffort: "high"))
         // The core admits one workbench per data directory, so fresh settings read through the model's own workbench.
         let reopenedSettings = AgentSettings(workbench: workbench, changes: changes)
         await reopenedSettings.loadConfiguration()

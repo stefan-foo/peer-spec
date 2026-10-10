@@ -191,7 +191,7 @@ fn overlap_missing_binary_and_linked_targets_never_write_any_file() {
             "binary" => std::fs::write(&path, [0xff]).unwrap(),
             "symlink" => {
                 std::fs::remove_file(&path).unwrap();
-                std::os::unix::fs::symlink("rules.yaml", &path).unwrap();
+                crate::platform::symlink("rules.yaml", &path).unwrap();
             }
             "hardlink" => std::fs::hard_link(&path, fixture.root.join("other.md")).unwrap(),
             _ => unreachable!(),
@@ -439,7 +439,10 @@ fn posting_rejects_pending_suggestions_atomically_and_preserves_their_transcript
 /// Captures another discussion against the same exact files, as two parallel agent sessions would.
 fn parallel_run(fixture: &Fixture, app: &Workbench) -> String {
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(

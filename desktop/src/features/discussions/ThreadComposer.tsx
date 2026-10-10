@@ -1,0 +1,60 @@
+import { useEffect, useState } from "react";
+
+import { InlineNotice } from "../../components";
+import type { Draft, SubmitReceipt } from "../../generated/bindings";
+import { describeFailure } from "../../ipc/host";
+import { Composer, type ComposerPresentation } from "../composer/Composer";
+import { useDiscussions } from "./DiscussionsContext";
+
+/**
+ * The reply composer under a posted discussion's thread, in every presentation (pane, inline card,
+ * detached page). The composer is the discussion's saved draft, or a new one the first time the
+ * discussion is shown, so an unsent reply is still there after navigation and restart.
+ */
+export function ThreadComposer({
+  conversationId,
+  presentation,
+  onPosted,
+}: {
+  conversationId: string;
+  presentation: ComposerPresentation;
+  /** Called once the core recorded a message; the thread reads the discussion again. */
+  onPosted: (receipt: SubmitReceipt) => void;
+}) {
+  const { drafts } = useDiscussions();
+  const [reply, setReply] = useState<
+    { conversationId: string; draft: Draft } | { conversationId: string; failure: string } | null
+  >(null);
+  const { loaded, replyDraft } = drafts;
+
+  useEffect(() => {
+    if (!loaded) return;
+    let current = true;
+    replyDraft(conversationId).then(
+      (draft) => {
+        if (current) setReply({ conversationId, draft });
+      },
+      (error: unknown) => {
+        if (current) {
+          setReply({
+            conversationId,
+            failure: `The composer could not be opened: ${describeFailure(error)}`,
+          });
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [loaded, replyDraft, conversationId]);
+
+  if (reply?.conversationId !== conversationId) return null;
+  if ("failure" in reply) {
+    return (
+      <div className="composer" data-presentation={presentation}>
+        <InlineNotice>{reply.failure}</InlineNotice>
+      </div>
+    );
+  }
+  return <Composer draft={reply.draft} presentation={presentation} onPosted={onPosted} />;
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "window-discussion",
+  "description": "What a detached discussion window does to itself (app_windows.rs, T3.1): it keeps the system title bar, so it only sets the title to its discussion's and closes itself when the discussion is deleted or its project closes. No other window command; application commands come from capabilities/main.json.",
+  "windows": ["discussion-*"],
+  "local": true,
+  "permissions": ["core:window:allow-set-title", "core:window:allow-close"]
+}

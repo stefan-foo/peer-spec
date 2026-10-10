@@ -114,7 +114,7 @@ pub struct EditingOptions {
     pub default_mode: EditingMode,
     pub conflict_policy: ConflictPolicy,
     pub fresh_context: bool,
-    pub worker_model: Option<String>,
+    pub worker_model: Option<crate::agent::ModelRef>,
     pub worker_reasoning: Option<String>,
     pub idle_context_minutes: Option<u32>,
 }
@@ -124,7 +124,7 @@ impl From<EditingOptions> for core::EditingOptions {
             default_mode: v.default_mode.into(),
             conflict_policy: v.conflict_policy.into(),
             fresh_context: v.fresh_context,
-            worker_model: v.worker_model,
+            worker_model: v.worker_model.map(Into::into),
             worker_reasoning: v.worker_reasoning,
             idle_context_minutes: v.idle_context_minutes,
         }
@@ -136,7 +136,7 @@ impl From<core::EditingOptions> for EditingOptions {
             default_mode: v.default_mode.into(),
             conflict_policy: v.conflict_policy.into(),
             fresh_context: v.fresh_context,
-            worker_model: v.worker_model,
+            worker_model: v.worker_model.map(Into::into),
             worker_reasoning: v.worker_reasoning,
             idle_context_minutes: v.idle_context_minutes,
         }
@@ -169,6 +169,12 @@ pub struct EditingJob {
     pub can_move_later: bool,
     /// A confirmed stopped session may continue before its durable deadline.
     pub resume_available: bool,
+    /// `revise_queued_edit` admits this job.
+    pub can_revise: bool,
+    /// `retry_editing_job` admits this job: it ended without a result in the ordered mode.
+    pub can_retry: bool,
+    /// The earlier requests a revision may require, in queue order; empty unless `can_revise`.
+    pub prerequisite_choices: Vec<String>,
 }
 impl From<core::EditingJob> for EditingJob {
     fn from(v: core::EditingJob) -> Self {
@@ -191,13 +197,47 @@ impl From<core::EditingJob> for EditingJob {
             can_move_earlier: v.can_move_earlier,
             can_move_later: v.can_move_later,
             resume_available: v.resume_available,
+            can_revise: v.can_revise,
+            can_retry: v.can_retry,
+            prerequisite_choices: v.prerequisite_choices,
+        }
+    }
+}
+/// Why an ordered queue is paused.
+#[derive(uniffi::Enum)]
+pub enum QueuePauseReason {
+    User,
+    /// The app quit or restarted with unsettled work; the queue waits for Resume.
+    Restart,
+    /// The queue could not be restored after restart.
+    RestoreFailed,
+    RequestFailed,
+    ResultRejected,
+    NeedsClarification,
+    RecoveryRequired,
+    NeedsResubmission,
+    /// Dispatch failed unexpectedly; `EditingActivity.reason` holds the diagnostic.
+    DispatchFailed,
+}
+impl From<core::QueuePauseReason> for QueuePauseReason {
+    fn from(value: core::QueuePauseReason) -> Self {
+        match value {
+            core::QueuePauseReason::User => Self::User,
+            core::QueuePauseReason::Restart => Self::Restart,
+            core::QueuePauseReason::RestoreFailed => Self::RestoreFailed,
+            core::QueuePauseReason::RequestFailed => Self::RequestFailed,
+            core::QueuePauseReason::ResultRejected => Self::ResultRejected,
+            core::QueuePauseReason::NeedsClarification => Self::NeedsClarification,
+            core::QueuePauseReason::RecoveryRequired => Self::RecoveryRequired,
+            core::QueuePauseReason::NeedsResubmission => Self::NeedsResubmission,
+            core::QueuePauseReason::DispatchFailed => Self::DispatchFailed,
         }
     }
 }
 /// Why a paused ordered queue does not continue.
 #[derive(uniffi::Enum)]
 pub enum QueueBlockerKind {
-    /// Failed, Rejected or NeedsClarification jobs; skipping them resumes the queue.
+    /// Failed, Rejected or NeedsClarification jobs; retrying or skipping them resumes the queue.
     NeedsAttention,
     /// A source operation needs the user's resolution; it cannot be skipped.
     RecoveryRequired,
@@ -236,7 +276,12 @@ pub struct EditingActivity {
     pub generation: i64,
     pub revision: i64,
     pub paused: bool,
+    /// The stored pause text (the diagnostic of a failed dispatch).
     pub reason: Option<String>,
+    /// Why the queue is paused; absent while it runs.
+    pub pause_reason: Option<QueuePauseReason>,
+    /// A request needs attention, or the queue is paused for a reason other than Pause.
+    pub needs_attention: bool,
     pub mode_change_pending: bool,
     pub options: EditingOptions,
     pub uses_app_default: bool,
@@ -245,6 +290,9 @@ pub struct EditingActivity {
     pub blocker: Option<QueueBlocker>,
     pub context_events: Vec<String>,
     pub next_context_action: Option<String>,
+    /// Whether the worker's provider can compact its context; absent while no provider is
+    /// configured. Fresh context is always available.
+    pub compact_context: Option<crate::agent::Capability>,
 }
 impl From<core::EditingActivity> for EditingActivity {
     fn from(v: core::EditingActivity) -> Self {
@@ -256,6 +304,8 @@ impl From<core::EditingActivity> for EditingActivity {
             revision: v.revision,
             paused: v.paused,
             reason: v.reason,
+            pause_reason: v.pause_reason.map(Into::into),
+            needs_attention: v.needs_attention,
             mode_change_pending: v.mode_change_pending,
             options: v.options.into(),
             uses_app_default: v.uses_app_default,
@@ -263,6 +313,7 @@ impl From<core::EditingActivity> for EditingActivity {
             blocker: v.blocker.map(Into::into),
             context_events: v.context_events,
             next_context_action: v.next_context_action,
+            compact_context: v.compact_context.map(Into::into),
         }
     }
 }
@@ -381,10 +432,17 @@ impl Workbench {
         .await?
         .into())
     }
-    /// Starts retained queues after explicit application setup; storage opening alone never starts them.
-    pub async fn start_editing_queues(&self) -> Result<(), WorkbenchError> {
+    pub async fn pause_editing_queue(
+        &self,
+        specification_id: String,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
         let inner = self.inner.clone();
-        run(Lane::Mutation, move |_| inner.start_editing_queues()).await
+        Ok(run(Lane::Mutation, move |_| {
+            inner.pause_editing_queue(&specification_id, revision)
+        })
+        .await?
+        .into())
     }
     pub async fn resume_editing_queue(
         &self,
@@ -422,6 +480,21 @@ impl Workbench {
             inner.cancel_queued_edit(&job_id, version)
         })
         .await
+    }
+    /// Runs a request that ended without a result again under `new_id` (same input, same queue
+    /// position) and resumes the queue when nothing else holds it and it was not paused by Pause.
+    pub async fn retry_editing_job(
+        &self,
+        job_id: String,
+        version: i64,
+        new_id: String,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Mutation, move |_| {
+            inner.retry_editing_job(&job_id, version, &new_id)
+        })
+        .await?
+        .into())
     }
     /// Explicitly starts one eligible Sequential request in parallel, retaining its captured input.
     /// Stale versions, dependencies, pending mode changes and provider/source limits remain checked.

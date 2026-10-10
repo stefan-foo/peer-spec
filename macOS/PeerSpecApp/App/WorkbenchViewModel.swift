@@ -589,8 +589,6 @@ final class WorkbenchViewModel: ObservableObject {
             await reloadCatalog()
             await refreshRegisteredProjects()
             await refreshStandaloneSpecifications()
-            try Task.checkCancellation()
-            try await startedWorkbench.startEditingQueues()
         } catch let error where Self.isCancellation(error) {
             return
         } catch {
@@ -1049,7 +1047,7 @@ final class WorkbenchViewModel: ObservableObject {
         defer { addProjectOperationID = nil }
         do {
             let result = try await workbench.perform(operationID: operationID) { id in
-                try await workbench.addProject(operationId: id, path: draft.path, label: draft.label)
+                try await workbench.addProject(operationId: id, path: draft.path, label: draft.label, trust: .trusted) // T1.27: ask (D39)
             }
             invalidateCatalogRequests()
             await reloadCatalog()
@@ -1369,9 +1367,11 @@ final class WorkbenchViewModel: ObservableObject {
             setReaderMode(.source)
             sourceReveal = SourceRevealRequest(relativePath: relativePath, revision: revision, startUtf8: start, endUtf8: end)
             isChatVisible = false
-        case let .external(path, line):
+        case let .openInEditor(path, line):
             try await ExternalEditor.open(fileURL: URL(fileURLWithPath: path), line: line,
                                           applicationPath: externalApplicationPath)
+        case let .revealOnly(path):
+            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
         }
     }
 

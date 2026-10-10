@@ -11,6 +11,7 @@ pub struct ProposedEdit {
 
 /// A decision does not resolve its originating conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProposalStatus {
     Pending,
     Accepted,
@@ -26,6 +27,7 @@ pub enum ProposalStatus {
 /// `Applied` (every file installed), `Failed` (no file changed), `Reverted` (installed files were
 /// swapped back) and `Abandoned` (released by the user with every file kept as found).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceOperationStatus {
     Preparing,
     Applied,
@@ -37,6 +39,7 @@ pub enum SourceOperationStatus {
 
 /// Why an operation needs a decision, which also fixes the actions it offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceRecoveryKind {
     /// Some files were installed and others not, or an installed file no longer verifies:
     /// Complete, Revert and Abandon (keep files) apply.
@@ -62,6 +65,7 @@ impl SourceRecoveryKind {
 
 /// A user-confirmed resolution of an operation that needs recovery (REQ-049.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceRecoveryAction {
     /// Install the remaining files, then settle `Applied`.
     Complete,
@@ -73,6 +77,7 @@ pub enum SourceRecoveryAction {
 
 /// Bounded history rows retain the exact immutable version and acceptance-group identity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalSummary {
     pub ordinal: i64,
     pub proposal_id: String,
@@ -92,8 +97,19 @@ pub struct ProposalSummary {
     pub after_message_id: Option<String>,
 }
 
+/// Current proposal versions and remaining affected files of one specification, from one database
+/// snapshot. Includes resolved discussions and blocked decisions; excludes superseded versions.
+/// File paths come from retained replacements, so discovery never reads canonical source.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OutstandingProposals {
+    pub proposals: Vec<ProposalSummary>,
+    pub affected_paths: Vec<String>,
+}
+
 /// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalFile {
     pub relative_path: String,
     pub before_source: String,
@@ -107,6 +123,7 @@ pub struct ProposalFile {
 /// One contiguous line edit in the displayed preview, identified by its exact bytes and offsets.
 /// Context rows are presentation only; acceptance revalidates the ID and complete preview digest.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalBlock {
     pub id: String,
     pub before_start: u64,
@@ -117,6 +134,7 @@ pub struct ProposalBlock {
 
 /// A review reads retained objects even when the canonical folder is unavailable or has changed.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalDetail {
     pub summary: ProposalSummary,
     pub files: Vec<ProposalFile>,
@@ -130,6 +148,7 @@ pub struct ProposalDetail {
 
 /// First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalCurrentFile {
     pub relative_path: String,
     pub bytes: Option<Vec<u8>>,

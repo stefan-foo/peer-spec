@@ -39,12 +39,13 @@ pub(crate) fn worker_context(
         || saved.as_ref() != Some(&desired)
         || idle
         || completed_jobs >= 20;
-    if rotates && !frozen.fresh_worker_context() {
-        if let Some(current) = &context {
-            let uncertain:bool=state.store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_continuity WHERE context_id=?1 AND pending_run_id IS NOT NULL)",[current],|r|r.get(0))?;
-            if uncertain {
-                return Err(super::continuity::refused());
-            }
+    if rotates
+        && !frozen.fresh_worker_context()
+        && let Some(current) = &context
+    {
+        let uncertain:bool=state.store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_continuity WHERE context_id=?1 AND pending_run_id IS NOT NULL)",[current],|r|r.get(0))?;
+        if uncertain {
+            return Err(super::continuity::refused());
         }
     }
     let context = if rotates {

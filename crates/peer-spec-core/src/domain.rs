@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 
 /// A stable catalog view; unavailable specifications retain their local identities.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CatalogSnapshot {
     pub projects: Vec<ProjectRow>,
     pub standalone_specs: Vec<SpecificationRow>,
@@ -10,6 +11,7 @@ pub struct CatalogSnapshot {
 
 /// A registered project and its configured discovery scope.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectRow {
     pub id: String,
     pub label: String,
@@ -19,10 +21,26 @@ pub struct ProjectRow {
     pub warnings: Vec<String>,
     /// Monotonic lifecycle revision; mutations must name the displayed generation.
     pub catalog_generation: u64,
+    /// Whether agents and network Git may run for this project's specifications (D39).
+    pub trust: ProjectTrust,
+}
+
+/// The user's answer to "Do you trust the files in this folder?" for one project (D39).
+///
+/// The core owns it and enforces it where agent runs, refinement, editing jobs and user-started
+/// network Git operations start; interfaces only ask and display. An untrusted project stays
+/// readable: reading, rendering and passive Git inspection are unaffected. Stored as the variant
+/// name in `projects.trust`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProjectTrust {
+    Trusted,
+    Untrusted,
 }
 
 /// A catalog identity that survives temporary source unavailability.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SpecificationRow {
     pub id: String,
     pub project_id: Option<String>,
@@ -38,6 +56,7 @@ pub struct SpecificationRow {
 
 /// Supported presentation kinds; unsupported files remain explicit inventory entries.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DocumentKind {
     Markdown,
     Image,
@@ -47,6 +66,7 @@ pub enum DocumentKind {
 
 /// A regular file in the bounded specification inventory.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentEntry {
     pub relative_path: String,
     pub title: String,
@@ -54,8 +74,18 @@ pub struct DocumentEntry {
     pub size: u64,
 }
 
+/// The documents of a specification and a warning naming each entry that was skipped.
+/// Additive: the desktop interface reads it (`document_inventory`); the FFI does not carry it yet.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DocumentInventory {
+    pub entries: Vec<DocumentEntry>,
+    pub warnings: Vec<String>,
+}
+
 /// Exact saved UTF-8 document source and its escaped presentation, bound to a byte digest.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentSnapshot {
     pub specification_id: String,
     pub relative_path: String,
@@ -68,6 +98,7 @@ pub struct DocumentSnapshot {
 
 /// A renderer location is either text with UTF-16 endpoints or a complete diagram source block.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceSpanKind {
     Text,
     Diagram,
@@ -75,6 +106,7 @@ pub enum SourceSpanKind {
 
 /// App-generated source map; its index is valid only for this exact document revision.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SourceSpan {
     pub start_utf8: u64,
     pub end_utf8: u64,
@@ -84,6 +116,8 @@ pub struct SourceSpan {
 
 /// Untrusted renderer endpoints; the core resolves them against a freshly verified source map.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RenderedSelection {
     pub start_span: u32,
     pub start_offset: u64,
@@ -93,6 +127,8 @@ pub struct RenderedSelection {
 
 /// Verified source coordinates ready for a separately revision-checked discussion creation.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DocumentSelection {
     pub start_utf16: u64,
     pub end_utf16: u64,
@@ -101,6 +137,7 @@ pub struct DocumentSelection {
 
 /// A heading points to UTF-8 source coordinates and a generated presentation anchor.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct OutlineEntry {
     pub title: String,
     pub level: u32,
@@ -111,6 +148,7 @@ pub struct OutlineEntry {
 
 /// A creation preview names every new directory before the explicit create command.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CreationPlan {
     pub plan_id: String,
     pub destination: String,
@@ -128,6 +166,7 @@ pub struct AssetData {
 /// The process recorded beside a data directory's lock. It is informational only: the lock, not
 /// this record, decides ownership, so a record may be stale or absent while another process holds it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DataDirectoryHolder {
     /// The interface that opened the directory, for example "Peer Spec" for the native app.
     pub interface: String,
@@ -139,6 +178,7 @@ pub struct DataDirectoryHolder {
 /// Why the core refused to open a data directory. Every refusal happens before recovery, scans,
 /// watchers or providers start, and leaves the directory's existing contents unmodified.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum StoreRefusal {
     /// Another process holds the directory's lock. `holder` is `None` when its record is unreadable.
     InUse {
@@ -149,8 +189,6 @@ pub enum StoreRefusal {
     NotWritable { path: String, reason: String },
     /// The directory is on a filesystem that is not local to this computer.
     NetworkFilesystem { path: String },
-    /// The directory is inside a known cloud-provider synchronization root.
-    CloudProviderRoot { path: String },
     /// The directory holds a store from before the baseline; Start fresh archives it beside itself.
     NeedsFreshStart { path: String },
     /// The directory holds other files and no Peer Spec data; its files are never archived or changed.
@@ -182,10 +220,6 @@ impl std::fmt::Display for StoreRefusal {
             Self::NetworkFilesystem { path } => write!(
                 f,
                 "The data directory {path} is on a network filesystem. Peer Spec keeps local data only on a local disk; choose a local directory."
-            ),
-            Self::CloudProviderRoot { path } => write!(
-                f,
-                "The data directory {path} is inside a cloud-synchronized folder, which can corrupt local data. Choose a directory outside iCloud Drive and ~/Library/CloudStorage."
             ),
             Self::NeedsFreshStart { path } => write!(
                 f,
@@ -248,6 +282,13 @@ pub enum WorkbenchError {
     SteeringTargetEnded(String),
     /// The workbench was closed by `Workbench::close`; it accepts no further commands.
     Closed(String),
+    /// The specification's project is not trusted, so agents and network Git are refused for it
+    /// (D39). Nothing started; trusting the project allows the request.
+    ProjectNotTrusted(String),
+    /// The installed provider's own sandbox is not set up the way the containment policy needs
+    /// (Codex on Windows: its elevated sandbox, D14). Nothing started; the message names the
+    /// setup, which whoever installs the provider performs, never Peer Spec.
+    ProviderSetupRequired(String),
 }
 
 /// How a Git command failed. `Other` is the explicit unclassified case, used when Git's
@@ -303,6 +344,8 @@ impl WorkbenchError {
     /// | `agent_capacity` | [`Self::AgentCapacity`] |
     /// | `steering_target_ended` | [`Self::SteeringTargetEnded`] |
     /// | `closed` | [`Self::Closed`] |
+    /// | `project_not_trusted` | [`Self::ProjectNotTrusted`] |
+    /// | `provider_setup_required` | [`Self::ProviderSetupRequired`] |
     pub fn code(&self) -> &'static str {
         match self {
             Self::InvalidInput(_) => "invalid_input",
@@ -323,6 +366,8 @@ impl WorkbenchError {
             Self::AgentCapacity(_) => "agent_capacity",
             Self::SteeringTargetEnded(_) => "steering_target_ended",
             Self::Closed(_) => "closed",
+            Self::ProjectNotTrusted(_) => "project_not_trusted",
+            Self::ProviderSetupRequired(_) => "provider_setup_required",
         }
     }
 }
@@ -356,6 +401,8 @@ impl WorkbenchError {
             Self::AgentCapacity(s) => Self::AgentCapacity(append(s)),
             Self::SteeringTargetEnded(s) => Self::SteeringTargetEnded(append(s)),
             Self::Closed(s) => Self::Closed(append(s)),
+            Self::ProjectNotTrusted(s) => Self::ProjectNotTrusted(append(s)),
+            Self::ProviderSetupRequired(s) => Self::ProviderSetupRequired(append(s)),
         }
     }
 }
@@ -392,14 +439,26 @@ impl std::fmt::Display for WorkbenchError {
             Self::AgentCapacity(s) => ("Limit reached", s),
             Self::SteeringTargetEnded(s) => ("Agent turn ended", s),
             Self::Closed(s) => ("Workbench closed", s),
+            Self::ProjectNotTrusted(s) => ("Project not trusted", s),
+            Self::ProviderSetupRequired(s) => ("Provider setup required", s),
         };
         write!(f, "{kind}: {detail}")
     }
 }
 impl std::error::Error for WorkbenchError {}
+
 impl From<std::io::Error> for WorkbenchError {
+    /// A primitive the platform cannot provide on this OS is `Unavailable` with its reason; a
+    /// name the platform refuses (`ErrorKind::InvalidInput`: a NUL byte, a separator, a reserved
+    /// Windows name) is `InvalidInput`; every other I/O failure stays `Io`.
     fn from(e: std::io::Error) -> Self {
-        Self::Io(e.to_string())
+        match crate::platform::unavailable_reason(&e) {
+            Some(reason) => Self::Unavailable(reason.into()),
+            None if e.kind() == std::io::ErrorKind::InvalidInput => {
+                Self::InvalidInput(e.to_string())
+            }
+            None => Self::Io(e.to_string()),
+        }
     }
 }
 impl From<rusqlite::Error> for WorkbenchError {
@@ -413,8 +472,41 @@ impl From<serde_json::Error> for WorkbenchError {
     }
 }
 
+/// A [`WorkbenchError`] as the desktop interface receives it: the same code, message and typed
+/// store refusal the native interface gets through the FFI. Interfaces select presentation by
+/// `code`; `message` is for people.
+///
+/// The whole value may hold local paths, the lock holder's process, and raw Git or SQLite output
+/// (Git output can include a remote URL with embedded credentials). Show it only in the
+/// application's own windows, never in rendered content, and never log it: the core has no
+/// redactor for it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct WorkbenchFailure {
+    /// [`WorkbenchError::code`].
+    pub code: String,
+    pub message: String,
+    /// Present exactly when `code` is `store_refused`.
+    pub store_refusal: Option<StoreRefusal>,
+}
+
+impl From<&WorkbenchError> for WorkbenchFailure {
+    fn from(error: &WorkbenchError) -> Self {
+        Self {
+            code: error.code().to_owned(),
+            message: error.to_string(),
+            store_refusal: match error {
+                WorkbenchError::StoreRefused(refusal) => Some(refusal.clone()),
+                _ => None,
+            },
+        }
+    }
+}
+
 /// Registration returns the canonical focus identity, including when an alias reopens an existing project.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AddProjectResult {
     pub project_id: String,
     pub catalog: CatalogSnapshot,

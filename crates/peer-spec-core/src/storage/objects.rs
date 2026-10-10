@@ -265,8 +265,8 @@ pub(super) fn install_object(
         Err(e) => return Err(e.into()),
     }
     std::fs::remove_file(stage)?;
-    std::fs::File::open(shard)?.sync_all()?;
-    std::fs::File::open(objects)?.sync_all()?;
+    crate::platform::sync_directory_path(shard)?;
+    crate::platform::sync_directory_path(&objects)?;
     Ok(())
 }
 
@@ -277,7 +277,6 @@ fn refresh_existing(target: &Path, bytes: &[u8]) -> Result<(), WorkbenchError> {
             "A retained content object failed verification.".into(),
         ));
     }
-    // Setting explicit times needs ownership, not write access, so a read-only object works too.
-    std::fs::File::open(target)?.set_modified(SystemTime::now())?;
+    crate::platform::set_modified_time(target, SystemTime::now())?;
     Ok(())
 }

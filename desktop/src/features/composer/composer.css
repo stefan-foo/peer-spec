@@ -1,0 +1,261 @@
+/*
+ * The composer (T3.2, conversations-review.md section 6 and 7): notices, the text input (a field of
+ * radius 8 with 8 px of inset, two to fifteen lines), the control row and the skill suggestions.
+ */
+.composer {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5) var(--space-4);
+  border-top: 1px solid var(--color-separator);
+}
+
+/* The inline card pads its own contents by 10 and keeps its rows tighter. */
+.composer[data-presentation="inline"] {
+  gap: var(--space-2-5);
+  padding: var(--space-3-5);
+}
+
+.composer-notice-action {
+  display: block;
+  margin-top: var(--space-2);
+}
+
+/* The field: one native text area over a layer that tints the skill names. */
+.composer-field {
+  position: relative;
+  background: var(--color-field);
+  border: 1px solid color-mix(in srgb, var(--color-separator) 75%, transparent);
+  border-radius: var(--radius-field);
+}
+
+.composer-field:focus-within {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.composer-input,
+.composer-highlight-text {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+}
+
+.composer-input {
+  display: block;
+  min-height: 0;
+  color: var(--color-text);
+  resize: none;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  outline: none;
+}
+
+.composer-input:disabled {
+  color: var(--color-text-secondary);
+}
+
+/* The layer behind the text: same box and wrapping, invisible text, a tint behind each skill name. */
+.composer-highlight {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.composer-highlight-text {
+  padding-right: calc(var(--space-3) + var(--composer-scrollbar, 0px));
+  color: transparent;
+  transform: translateY(var(--composer-scroll, 0px));
+}
+
+.composer-highlight-text mark {
+  color: transparent;
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent);
+}
+
+/* The keyboard hints while the discussion's own turn runs, quiet like Claude Code's footer. */
+.composer-hints {
+  margin: calc(-1 * var(--space-1)) 0 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* The control row: Refine at the start, the agent controls, the mode and Send at the end. */
+.composer-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2-5) var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.composer-controls-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.composer-refine,
+.composer-agent-controls {
+  display: inline-flex;
+  gap: var(--space-2-5);
+  align-items: center;
+  min-width: 0;
+}
+
+.composer-agent-controls .ps-popup {
+  max-width: 180px;
+}
+
+.composer-progress {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--color-text-tertiary);
+  border-top-color: var(--color-text-secondary);
+  border-radius: 50%;
+  animation: composer-spin 0.8s linear infinite;
+}
+
+@keyframes composer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .composer-progress {
+    animation: none;
+  }
+}
+
+/*
+ * The skill suggestions: a layer over the window, so no card or pane clips it or moves. Two lines
+ * per skill, 46 tall with a 2 px gap; the placement is computed in skillPopupLayout.ts.
+ */
+.skill-popup {
+  position: fixed;
+  z-index: 50;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  background: var(--color-popover);
+  border: 1px solid color-mix(in srgb, var(--color-separator) 60%, transparent);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-menu);
+}
+
+.skill-popup-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.skill-popup-row {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  justify-content: center;
+  height: 46px;
+  padding: 0 var(--space-3-5);
+  cursor: default;
+  border-radius: 5px;
+}
+
+.skill-popup-row + .skill-popup-row {
+  margin-top: 2px;
+}
+
+.skill-popup-row[aria-selected="true"] {
+  background: color-mix(in srgb, var(--color-accent) 18%, transparent);
+}
+
+.skill-popup-heading {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.skill-popup-name,
+.skill-popup-origin,
+.skill-popup-description {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* A clipped line box is shorter than the font's ascent plus descent, which cuts descenders in Segoe UI. */
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.skill-popup-name {
+  flex: 1 1 auto;
+  font-weight: var(--font-weight-medium);
+}
+
+.skill-popup-origin {
+  flex: 0 1 auto;
+  max-width: 45%;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.skill-popup-description {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.skill-popup-empty {
+  margin: 0;
+  padding: var(--space-4) var(--space-3-5);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.skill-popup-diagnostic {
+  display: -webkit-box;
+  flex: 0 0 auto;
+  max-height: 44px;
+  margin: 0;
+  padding: var(--space-2) var(--space-3-5);
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  border-top: 1px solid var(--color-separator);
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+
+@media (forced-colors: active) {
+  .skill-popup-row[aria-selected="true"] {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  .composer-highlight-text mark {
+    background: transparent;
+    outline: 1px solid CanvasText;
+  }
+}

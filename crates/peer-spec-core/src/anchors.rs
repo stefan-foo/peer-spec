@@ -4,10 +4,10 @@
 //! never reads the filesystem and never treats a UI/provider buffer as saved
 //! source authority. An anchor keeps its original evidence; a later attachment
 //! is a separate value and can be absent when correspondence is uncertain.
+use crate::spec_path::SpecPath;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt;
-use std::path::{Component, Path};
 use std::str;
 mod edited;
 mod relocation;
@@ -21,6 +21,7 @@ pub const SOURCE_ANCHOR_SELECTION_BYTES: usize = 256 * 1024;
 
 /// A UTF-8 half-open byte range in the exact saved source bytes.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Utf8Range {
     start: u64,
     end: u64,
@@ -181,13 +182,26 @@ pub(crate) fn revision_digest(source: &[u8]) -> String {
 
 /// The source selected by a discussion: a passage or one complete diagram block.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AnchorKind {
     Passage,
     WholeDiagram,
 }
 
+impl From<crate::domain::SourceSpanKind> for AnchorKind {
+    /// The anchor a resolved rendered selection makes: a diagram span anchors the whole diagram,
+    /// a text span a passage.
+    fn from(kind: crate::domain::SourceSpanKind) -> Self {
+        match kind {
+            crate::domain::SourceSpanKind::Text => Self::Passage,
+            crate::domain::SourceSpanKind::Diagram => Self::WholeDiagram,
+        }
+    }
+}
+
 /// Bounded source immediately before and after the original selection.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SourceContext {
     before: String,
     after: String,
@@ -209,6 +223,7 @@ impl SourceContext {
 /// the same evidence, callers retain this anchor and its original selection/context
 /// while handling an explicit unattached result.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SourceAnchor {
     relative_path: String,
     original_revision: String,
@@ -389,6 +404,7 @@ impl SourceAnchor {
                         relative_path: current.relative_path.clone(),
                         revision: current.revision.clone(),
                         range: self.range,
+                        lines: SourceLines::of(text, start, end),
                         basis: AttachmentBasis::SameRevision,
                     })
                 }
@@ -402,6 +418,7 @@ impl SourceAnchor {
                 relative_path: current.relative_path.clone(),
                 revision: current.revision.clone(),
                 range,
+                lines: SourceLines::of(text, range.start as usize, range.end as usize),
                 basis: AttachmentBasis::UniqueChangedRevision,
             }),
         }
@@ -410,6 +427,7 @@ impl SourceAnchor {
 
 /// A conservative current attachment result that preserves the original anchor either way.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AnchorResolution {
     Attached(AnchorAttachment),
     Unattached(UnattachedReason),
@@ -417,10 +435,13 @@ pub enum AnchorResolution {
 
 /// A separately returned current attachment; it never replaces original anchor evidence.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AnchorAttachment {
     relative_path: String,
     revision: String,
     range: Utf8Range,
+    /// The lines `range` covers in this revision, for showing where the passage is.
+    lines: SourceLines,
     basis: AttachmentBasis,
 }
 impl AnchorAttachment {
@@ -441,10 +462,36 @@ impl AnchorAttachment {
     pub const fn basis(&self) -> AttachmentBasis {
         self.basis
     }
+    /// Returns the lines the verified range covers.
+    pub const fn lines(&self) -> SourceLines {
+        self.lines
+    }
+}
+
+/// The 1-based, inclusive lines a source range covers. A range that ends right after a line break
+/// does not cover the following line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SourceLines {
+    pub first: u64,
+    pub last: u64,
+}
+impl SourceLines {
+    /// The lines of the non-empty byte range `start..end` of `text`, which the caller verified.
+    pub(crate) fn of(text: &str, start: usize, end: usize) -> Self {
+        let breaks = |slice: &[u8]| slice.iter().filter(|byte| **byte == b'\n').count() as u64;
+        let bytes = text.as_bytes();
+        let first = breaks(&bytes[..start]) + 1;
+        // The last byte selected decides the last line, so a selection ending in its line break
+        // stays on that line.
+        let last = first + breaks(&bytes[start..end.saturating_sub(1).max(start)]);
+        Self { first, last }
+    }
 }
 
 /// Why a returned attachment refers to the current snapshot.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum AttachmentBasis {
     SameRevision,
     UniqueChangedRevision,
@@ -452,6 +499,7 @@ pub enum AttachmentBasis {
 
 /// Explicit absence of a safe current attachment.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum UnattachedReason {
     UnverifiedFileIdentity,
     DifferentFileIdentity,
@@ -536,19 +584,11 @@ fn complete_mermaid_range(text: &str, start: usize, end: usize) -> bool {
     })
 }
 
+/// The canonical specification path of an anchor's locator (SPEC-008 REQ-048.3).
 fn validate_relative_locator(value: &str) -> Result<String, AnchorError> {
-    if value.is_empty() || value.contains('\0') || value.contains('\\') {
-        return Err(AnchorError::InvalidRelativeLocator);
-    }
-    let path = Path::new(value);
-    if path.is_absolute()
-        || path
-            .components()
-            .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return Err(AnchorError::InvalidRelativeLocator);
-    }
-    Ok(value.to_owned())
+    SpecPath::parse(value)
+        .map(SpecPath::into_string)
+        .map_err(|_| AnchorError::InvalidRelativeLocator)
 }
 
 fn checked_nonempty_range(text: &str, range: Utf8Range) -> Result<(usize, usize), AnchorError> {

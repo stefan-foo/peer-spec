@@ -412,7 +412,11 @@ fn durable_project_reservation_blocks_closure_until_owner_stops() {
     )
     .unwrap();
     let added = app
-        .add_project(project_path.to_str().unwrap(), "Preparing project")
+        .add_project(
+            project_path.to_str().unwrap(),
+            "Preparing project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project = added
         .catalog
@@ -422,7 +426,7 @@ fn durable_project_reservation_blocks_closure_until_owner_stops() {
         .unwrap();
     let draft = app
         .start_chat_draft(
-            &project.specifications[0].id,
+            &crate::conversations::DiscussionOwner::specification(&project.specifications[0].id),
             &uuid::Uuid::new_v4().to_string(),
         )
         .unwrap();
