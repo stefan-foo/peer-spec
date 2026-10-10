@@ -26,7 +26,6 @@ fn run(id: &str) -> AgentRun {
 
 fn job(id: &str, mode: EditingMode, state: EditingJobState, requires: Option<&str>) -> EditingJob {
     EditingJob {
-        resume_available: false,
         job_id: id.into(),
         conversation_id: format!("chat-{id}"),
         instruction: format!("Do {id}"),
@@ -46,6 +45,7 @@ fn job(id: &str, mode: EditingMode, state: EditingJobState, requires: Option<&st
         can_move_later: false,
         can_revise: false,
         can_retry: false,
+        can_resume: false,
         prerequisite_choices: Vec::new(),
     }
 }
@@ -66,7 +66,7 @@ fn annotated(
     mut jobs: Vec<EditingJob>,
 ) -> (Vec<EditingJob>, Option<QueueBlocker>) {
     let run_now = run_now.iter().map(|id| (*id).to_owned()).collect();
-    let blocker = annotate_jobs(mode, false, paused, &run_now, &mut jobs);
+    let blocker = annotate_jobs(mode, false, paused, &run_now, &HashSet::new(), &mut jobs);
     (jobs, blocker)
 }
 
@@ -248,9 +248,51 @@ fn a_pending_mode_change_withholds_retry() {
         true,
         true,
         &HashSet::new(),
+        &HashSet::new(),
         &mut jobs,
     );
     assert!(!jobs[0].can_retry);
+}
+
+#[test]
+fn only_a_confirmed_stop_inside_its_window_can_resume() {
+    let stopped = |id: &str, state: EditingJobState, status: AgentRunStatus| {
+        let mut job = job(id, EditingMode::SequentialSessions, state, None);
+        job.run.status = status;
+        job
+    };
+    let mut jobs = vec![
+        stopped(
+            "confirmed",
+            EditingJobState::Cancelled,
+            AgentRunStatus::Stopped,
+        ),
+        stopped(
+            "elapsed",
+            EditingJobState::Cancelled,
+            AgentRunStatus::Stopped,
+        ),
+        // Settlement has not confirmed the stop yet.
+        stopped(
+            "stopping",
+            EditingJobState::Running,
+            AgentRunStatus::Stopped,
+        ),
+    ];
+    let windows = ["confirmed", "stopping"]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    annotate_jobs(
+        EditingMode::SequentialSessions,
+        false,
+        false,
+        &HashSet::new(),
+        &windows,
+        &mut jobs,
+    );
+    let resumable: Vec<_> = jobs.iter().map(|job| job.can_resume).collect();
+    assert_eq!(resumable, [true, false, false]);
 }
 
 #[test]

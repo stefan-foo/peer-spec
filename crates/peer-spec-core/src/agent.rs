@@ -653,7 +653,7 @@ impl Workbench {
         } = request;
         crate::conversations::deletion::require_live(transaction, conversation_id)?;
         if action_request.0 == AgentActionIntent::Answer {
-            scheduling::session_controls::require_ask_available(&state.store, conversation_id)?;
+            scheduling::require_ask_available(&state.store, conversation_id)?;
         }
         if let Some(version) = run_now_version {
             scheduling::claim_parallel_dispatch(state, run_id, version)?;

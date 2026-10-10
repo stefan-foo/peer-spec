@@ -751,9 +751,15 @@ revision 3 is superseded here, not edited. Swift was adapted only mechanically o
 never compiled. Changes the Mac app must adopt or verify:
 
 - **Kept from `main`:** session Stop/Continue (`stop_editing_session`, `resume_editing_session`,
-  `EditingJob.resume_available`, five-second `session_stop_until` window); Ask in a chat with
-  scheduled Sequential work refuses until `dequeue_editing_session` removes it; Remove
-  (`cancel_queued_edit`) wakes eligible later work; the pre-common schema-11 refusal.
+  five-second `session_stop_until` window); Ask in a chat with scheduled Sequential work refuses
+  until `dequeue_editing_session` removes it; Remove (`cancel_queued_edit`) wakes eligible later
+  work; the pre-common schema-11 refusal.
+- **Changed after the merge review:** `EditingJob.resume_available` is now `can_resume`
+  (`canResume` in Swift; the three Swift uses were renamed mechanically). Continue reuses the
+  branch's `resubmit` path. `dequeue_editing_session` withdraws only Sequential sessions jobs,
+  matching the Ask refusal, so a Single worker chat's job stays Queued; a withdrawn queued job's
+  run reads "Removed from queue to send in Ask." Stop no longer settles inline; the dispatcher
+  does, and `settle_stops` publishes only when something changed.
 - **Restored from this branch (supersedes SPEC-002 revision 3):** the Pause command
   (`pause_editing_queue`, FFI and the Activity Pause/Resume toggle are back in
   `EditingActivity.swift`); the restart pause ("Queue paused after restart") and the shutdown
@@ -774,7 +780,7 @@ never compiled. Changes the Mac app must adopt or verify:
   staying Queued; Activity lists stopped (Cancelled) requests with Retry instead of hiding them;
   `ConversationSessionDriver.swift` takes this branch's worker-override assertion.
 - **Verify on Mac:** `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` (regenerated
-  bindings must compile: `EditingJob.resumeAvailable`, `pauseEditingQueue` present,
+  bindings must compile: `EditingJob.canResume`, `pauseEditingQueue` present,
   `startEditingQueues` absent); `./scripts/test-core.sh -p peer-spec-core storage scheduling
   turn_tests submission_tests`; `./scripts/test-native-conversations.sh` and the Activity/Quit
   native checks that SPEC-002's session-controls and startup-activity reports list, updated for

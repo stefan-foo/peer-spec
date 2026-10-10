@@ -80,7 +80,7 @@ final class EditingActivityPresentation: ObservableObject {
         guard let conversationID else { return nil }
         return snapshot?.jobs.first {
             $0.conversationId == conversationID && $0.mode != .parallelSessions
-                && ($0.run.status.isActive || $0.resumeAvailable || [.queued, .running, .waitingForReview, .needsResubmission, .recoveryRequired, .needsClarification].contains($0.state))
+                && ($0.run.status.isActive || $0.canResume || [.queued, .running, .waitingForReview, .needsResubmission, .recoveryRequired, .needsClarification].contains($0.state))
         }
     }
 
