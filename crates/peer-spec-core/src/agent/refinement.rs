@@ -114,7 +114,7 @@ impl Workbench {
                 persistence::configuration_at(self.core.directory(), || self.core.reads())?
                     .ok_or_else(|| {
                         WorkbenchError::Unavailable(
-                            "Configure Codex in Settings before refining a prompt.".into(),
+                            "Choose a default model in Settings before refining a prompt.".into(),
                         )
                     })?;
             let repository = RepositoryContext::resolve_owner(&self.core, owner)?;
@@ -150,6 +150,10 @@ impl Workbench {
                 draft,
                 cancellation,
             ),
+            // SPEC-010 E13: prompt refinement with Claude Code is a later increment.
+            ProviderKind::ClaudeCode => Err(super::unavailable(
+                "Claude Code cannot refine prompts in Peer Spec yet. Choose a Codex model for the prompt refiner in Settings.",
+            )),
             #[cfg(test)]
             ProviderKind::Fake => Err(super::unavailable(
                 "The fake provider does not refine prompts.",

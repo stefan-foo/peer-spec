@@ -41,6 +41,15 @@ test = false
 doc = false
 bench = false
 
+# Scripted stand-in for Claude Code's headless stream-json CLI (SPEC-010 REQ-070.1), found the same
+# way by `test_support::fake_provider`; nothing ships it.
+[[bin]]
+name = "fake-claude"
+path = "../../tools/fake-claude/main.rs"
+test = false
+doc = false
+bench = false
+
 # OS bindings are used only inside `src/platform/` (ADR-006).
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

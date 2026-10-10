@@ -23,7 +23,10 @@
 //! same executable and configuration); otherwise the turn's own session opening validates them
 //! before any thread starts. A model is a [`ModelRef`], so the same rules choose between models
 //! of different providers (D22).
-use super::{AgentConfiguration, AgentModel, ModelRef, ProviderKind, persistence, unavailable};
+use super::{
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, ModelRef, ProviderKind, persistence,
+    providers::claude, unavailable,
+};
 use crate::{CoreState, WorkbenchError, preferences::InlineChatDefaults, wire::required_option};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -71,6 +74,8 @@ impl AgentChoice {
 /// (a file read) and the model lists known without starting a provider, per provider.
 pub(super) struct PreparedChoice {
     defaults: Option<AgentConfiguration>,
+    /// Claude Code's section; a turned-off Claude Code refuses its models at admission.
+    claude: ClaudeCodeSettings,
     explicit: Option<AgentChoice>,
     advertised: Vec<(ProviderKind, Vec<AgentModel>)>,
 }
@@ -85,7 +90,8 @@ impl PreparedChoice {
         if let Some(choice) = &explicit {
             choice.validate()?;
         }
-        let defaults = persistence::configuration_at(core.directory(), || core.reads())?;
+        let settings = persistence::settings_at(core.directory(), || core.reads())?;
+        let defaults = settings.configuration;
         let mut advertised = Vec::new();
         if let (Some(defaults), Some(cwd)) = (&defaults, working_directory) {
             let configuration = with_integrations(defaults.clone(), explicit.as_ref());
@@ -93,6 +99,9 @@ impl PreparedChoice {
                 let models = match provider {
                     ProviderKind::Codex => {
                         core.provider_cache().advertised_models(&configuration, cwd)
+                    }
+                    ProviderKind::ClaudeCode => {
+                        settings.claude.enabled.then(claude::models::models)
                     }
                     #[cfg(test)]
                     ProviderKind::Fake => Some(super::providers::fake::models()),
@@ -104,6 +113,7 @@ impl PreparedChoice {
         }
         Ok(Self {
             defaults,
+            claude: settings.claude,
             explicit,
             advertised,
         })
@@ -118,14 +128,17 @@ impl PreparedChoice {
         worker: Option<(&ModelRef, &str)>,
     ) -> Result<AgentConfiguration, WorkbenchError> {
         let defaults = self.defaults.clone().ok_or_else(|| {
-            unavailable(
-                "Configure Codex in Settings and select a model before starting an agent turn.",
-            )
+            unavailable("Choose a default model in Settings before starting an agent turn.")
         })?;
         let mut configuration = with_integrations(defaults, self.explicit.as_ref());
         let (model, effort) = select_model(self.explicit.as_ref(), saved, worker, &configuration);
         configuration.model = model;
         configuration.reasoning_effort = effort;
+        if configuration.model.provider == ProviderKind::ClaudeCode && !self.claude.enabled {
+            return Err(claude::executable::refusal(
+                &crate::agent::ClaudeCodeState::Disabled,
+            ));
+        }
         if let Some((_, models)) = self
             .advertised
             .iter()
