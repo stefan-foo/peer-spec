@@ -4,11 +4,24 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query, queryOf } from "../../components/mountForTest";
 import type { CollaborationState } from "../../generated/bindings";
-import { collaborationState, setCollaborationEnabled } from "../../ipc/collaboration";
+import {
+  collaborationProfile,
+  collaborationState,
+  saveCollaborationProfile,
+  setCollaborationEnabled,
+  suggestedDisplayName,
+} from "../../ipc/collaboration";
 import { CollaborationSettings } from "./CollaborationSettings";
 
 vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
-vi.mock("../../ipc/collaboration", () => ({ collaborationState: vi.fn(), setCollaborationEnabled: vi.fn() }));
+vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+vi.mock("../../ipc/collaboration", () => ({
+  collaborationProfile: vi.fn(),
+  collaborationState: vi.fn(),
+  saveCollaborationProfile: vi.fn(),
+  setCollaborationEnabled: vi.fn(),
+  suggestedDisplayName: vi.fn(),
+}));
 vi.mock("../../ipc/host", () => ({
   hasHost: () => true,
   describeFailure: (error: unknown) => String(error),
@@ -27,6 +40,9 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(collaborationState).mockResolvedValue(off);
   vi.mocked(setCollaborationEnabled).mockResolvedValue(on);
+  vi.mocked(collaborationProfile).mockResolvedValue({ display_name: null });
+  vi.mocked(suggestedDisplayName).mockResolvedValue("Alex");
+  vi.mocked(saveCollaborationProfile).mockResolvedValue(null);
 });
 
 describe("Collaboration settings without a provider", () => {

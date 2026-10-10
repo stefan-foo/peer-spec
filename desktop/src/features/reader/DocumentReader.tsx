@@ -378,7 +378,14 @@ export function DocumentReader({
           : { id: revealRequest.conversationId, path: revealRequest.path, serial: revealRequest.serial },
       onRevealed: discussions.revealed,
       onMarker: toggleCard,
-      onStart: shownRevision === null ? null : reattaching === null ? startNewDiscussion : startReattachment,
+      onStart:
+        shownRevision === null
+          ? null
+          : reattaching !== null
+            ? startReattachment
+            : discussions.canComment
+              ? startNewDiscussion
+              : null,
       card:
         cardDraft !== undefined ? (
           <InlineDiscussionCard
@@ -420,6 +427,7 @@ export function DocumentReader({
       path,
       revealRequest,
       discussions.revealed,
+      discussions.canComment,
       toggleCard,
       closeCard,
       railEntries,

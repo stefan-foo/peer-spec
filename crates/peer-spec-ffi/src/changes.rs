@@ -90,6 +90,7 @@ pub enum SettingsArea {
     AgentEdits,
     Prompts,
     PromptRefinement,
+    Collaboration,
 }
 
 /// How a long operation registered under an interface-chosen identifier settled.
@@ -198,6 +199,7 @@ impl From<core::ChangeKind> for ChangeKind {
                     core::SettingsArea::AgentEdits => SettingsArea::AgentEdits,
                     core::SettingsArea::Prompts => SettingsArea::Prompts,
                     core::SettingsArea::PromptRefinement => SettingsArea::PromptRefinement,
+                    core::SettingsArea::Collaboration => SettingsArea::Collaboration,
                 },
             },
             core::ChangeKind::DiscussionGroupChanged {

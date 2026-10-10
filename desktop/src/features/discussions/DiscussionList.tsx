@@ -123,7 +123,12 @@ export function DiscussionList({
         <button
           type="button"
           className="discussion-start-field"
-          disabled={specificationId === null}
+          disabled={specificationId === null || !discussions.canComment}
+          title={
+            discussions.canComment
+              ? undefined
+              : "Viewers read discussions. Ask the host for the Commenter role to start one."
+          }
           onClick={discussions.newDiscussion}
         >
           <Icon name="newDiscussion" size={12} />

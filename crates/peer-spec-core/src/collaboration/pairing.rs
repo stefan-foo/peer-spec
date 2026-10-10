@@ -67,7 +67,11 @@ impl std::error::Error for PairingError {}
 
 /// How a session admits first-time devices (protocol §2.4, D6c). Default Secured (OQ-8).
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the wire names below.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum JoinMode {
     /// A first-time pairing shows the comparison code on both screens before Admit.
     #[default]
@@ -92,19 +96,6 @@ impl JoinMode {
             "open" => Some(Self::Open),
             _ => None,
         }
-    }
-}
-
-impl serde::Serialize for JoinMode {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for JoinMode {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        Self::from_name(&name).ok_or_else(|| serde::de::Error::custom("unknown JoinMode"))
     }
 }
 
