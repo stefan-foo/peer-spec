@@ -64,14 +64,17 @@ pub trait KnownHostsStore {
     fn forget_host(&self, pin: &KeyPin) -> Result<bool, TrustStoreError>;
 }
 
-/// A guest's role in a session (REQ-019). The host is not a member role.
+/// A guest's role in one shared specification (revision 2026-10-10, D11). The host is the
+/// owner, not a member role. Ordered by capability: each role includes the ones before it.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the wire names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum MemberRole {
-    /// Reads, chats and uses a private read-only Ask.
+    /// Reads the specification and its discussions.
     Viewer,
-    /// Also publishes and reviews proposals.
-    Contributor,
+    /// Also posts in discussions and publishes their own agents' answers.
+    Commenter,
+    /// Also has their own agents change the documents (D12).
+    Editor,
 }
 
 impl MemberRole {
@@ -79,7 +82,8 @@ impl MemberRole {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Viewer => "viewer",
-            Self::Contributor => "contributor",
+            Self::Commenter => "commenter",
+            Self::Editor => "editor",
         }
     }
 
@@ -87,7 +91,8 @@ impl MemberRole {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "viewer" => Some(Self::Viewer),
-            "contributor" => Some(Self::Contributor),
+            "commenter" => Some(Self::Commenter),
+            "editor" => Some(Self::Editor),
             _ => None,
         }
     }

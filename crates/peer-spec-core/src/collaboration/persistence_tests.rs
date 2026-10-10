@@ -6,8 +6,37 @@ fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     let tx = db.unchecked_transaction().unwrap();
     upgrade_to_17(&tx).unwrap();
+    upgrade_to_19(&tx).unwrap();
     tx.commit().unwrap();
     db
+}
+
+#[test]
+fn schema_19_keeps_remembered_people_and_turns_contributors_into_editors() {
+    let db = Connection::open_in_memory().unwrap();
+    let tx = db.unchecked_transaction().unwrap();
+    upgrade_to_17(&tx).unwrap();
+    tx.execute(
+        "INSERT INTO known_people VALUES(?1,'Bob',5,7,'Contributor'),(?2,'Ann',1,1,'Viewer')",
+        [pin(1).to_string(), pin(2).to_string()],
+    )
+    .unwrap();
+    upgrade_to_19(&tx).unwrap();
+    let people = SqliteTrustStore::new(&tx).people().unwrap();
+    assert_eq!(people.get(&pin(1)).unwrap().last_role, MemberRole::Editor);
+    assert_eq!(people.get(&pin(1)).unwrap().first_admitted_ms, 5);
+    assert_eq!(people.get(&pin(2)).unwrap().last_role, MemberRole::Viewer);
+    SqliteTrustStore::new(&tx)
+        .remember_person(pin(3), "Cy", MemberRole::Commenter, 9)
+        .unwrap();
+    let bound: i64 = tx
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='known_people_bound'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(bound, 1);
 }
 
 fn pin(index: usize) -> KeyPin {
@@ -29,7 +58,7 @@ fn trust_writes_commit_with_admission_and_forget_and_roll_back_with_revocation()
         .unwrap();
     let trust = SqliteTrustStore::new(&tx);
     trust
-        .remember_person(guest, "Bob", MemberRole::Contributor, 10)
+        .remember_person(guest, "Bob", MemberRole::Editor, 10)
         .unwrap();
     trust.remember_host(host, "Host", session).unwrap();
     tx.rollback().unwrap();
@@ -57,7 +86,7 @@ fn trust_writes_commit_with_admission_and_forget_and_roll_back_with_revocation()
         .unwrap();
     let trust = SqliteTrustStore::new(&tx);
     trust
-        .remember_person(guest, "Bob", MemberRole::Contributor, 10)
+        .remember_person(guest, "Bob", MemberRole::Editor, 10)
         .unwrap();
     trust
         .remember_person(guest, "Robert", MemberRole::Viewer, 20)
@@ -160,7 +189,7 @@ fn both_trust_stores_are_bounded_without_evicting_authority_and_allow_existing_u
         .is_err()
     );
     trust
-        .remember_person(pin(0), "Updated", MemberRole::Contributor, 2)
+        .remember_person(pin(0), "Updated", MemberRole::Editor, 2)
         .unwrap();
     trust.remember_host(pin(0), "Updated", session).unwrap();
     trust.forget_person(&pin(1)).unwrap();
