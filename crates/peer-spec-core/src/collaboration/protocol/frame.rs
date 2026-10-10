@@ -40,6 +40,14 @@ pub const CHUNK_HEADER_BYTES: usize = 36;
 
 const CHUNK_MAX_PAYLOAD: u32 = (CHUNK_HEADER_BYTES + CHUNK_SIZE) as u32;
 
+/// Largest command payload on the control path. A `PublishProposal` carries the complete
+/// `after_source` text of every file its agent changed, so commands (guest to host) get a fixed
+/// bound above the negotiated control bound; every other control kind, including the host's event
+/// batches, stays within the negotiated `control_frame_bytes`. Both peers apply it, so the host's
+/// decoder buffers at most one such frame per control connection.
+// Provisional until P0 freezes the field tables (SPEC-009 D5).
+pub const COMMAND_MAX_PAYLOAD: u32 = 4 * 1024 * 1024;
+
 /// The kind byte of a frame. Retired values are never reused.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): every number below.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -63,8 +71,14 @@ pub enum FrameKind {
     GroupAttach = 0x08,
     /// `GroupAccepted` (`collaboration::group`): the host's answer to an attach.
     GroupAccepted = 0x09,
+    /// [`super::replication::Resume`]: the guest's first control message after attach.
+    Resume = 0x0a,
     /// [`ObjectChunk`]: binary header and raw bytes.
     ObjectChunk = 0x10,
+    /// [`super::replication::ObjectRequest`].
+    ObjectRequest = 0x11,
+    /// [`super::replication::ObjectReply`]: precedes an object's chunks, or reports it unavailable.
+    ObjectReply = 0x12,
     /// `PairRequest` (`collaboration::enrollment`).
     PairRequest = 0x20,
     /// `PairOffer` (`collaboration::enrollment`).
@@ -79,6 +93,10 @@ pub enum FrameKind {
     PairStatus = 0x25,
     /// `AdmissionResult` (`collaboration::enrollment`).
     AdmissionResult = 0x26,
+    /// [`super::presence::PresenceUpdate`].
+    PresenceUpdate = 0x30,
+    /// [`super::presence::PresenceState`].
+    PresenceState = 0x31,
 }
 
 impl FrameKind {
@@ -94,7 +112,10 @@ impl FrameKind {
             0x07 => Self::Heartbeat,
             0x08 => Self::GroupAttach,
             0x09 => Self::GroupAccepted,
+            0x0a => Self::Resume,
             0x10 => Self::ObjectChunk,
+            0x11 => Self::ObjectRequest,
+            0x12 => Self::ObjectReply,
             0x20 => Self::PairRequest,
             0x21 => Self::PairOffer,
             0x22 => Self::PairDenied,
@@ -102,6 +123,8 @@ impl FrameKind {
             0x24 => Self::PairCodeShown,
             0x25 => Self::PairStatus,
             0x26 => Self::AdmissionResult,
+            0x30 => Self::PresenceUpdate,
+            0x31 => Self::PresenceState,
             _ => return None,
         })
     }
@@ -112,8 +135,7 @@ impl FrameKind {
 }
 
 /// Which connection of a member's group a decoder or encoder serves, and its phase.
-// Provisional until P0 freezes the field tables (SPEC-009 D5): the presence path has no message
-// table yet, so it carries only errors and heartbeats.
+// Provisional until P0 freezes the field tables (SPEC-009 D5).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionPath {
     /// Before Hello negotiation on any connection: only Hello.
@@ -125,12 +147,13 @@ pub enum ConnectionPath {
     /// A data-listener connection after Hello and before it joins a connection group: the
     /// attach exchange and errors only (protocol §3).
     Binding,
-    /// The control connection after negotiation.
+    /// The control connection after negotiation: resume, commands, receipts, event batches,
+    /// checkpoints, errors and heartbeats. Commands may reach [`COMMAND_MAX_PAYLOAD`].
     Control,
-    /// The object connection after negotiation: chunks, errors and heartbeats.
+    /// The object connection after negotiation: requests, replies, chunks, errors and heartbeats.
     Objects,
-    /// The presence connection after negotiation: errors and heartbeats within the negotiated
-    /// presence bound.
+    /// The presence connection after negotiation: presence updates and states, errors and
+    /// heartbeats within the negotiated presence bound.
     Presence,
 }
 
@@ -190,12 +213,17 @@ impl FrameLimits {
                 | AdmissionResult | Error | Heartbeat,
             )
             | (ConnectionPath::Binding, GroupAttach | GroupAccepted | Error)
-            | (ConnectionPath::Presence, Error | Heartbeat) => Some(self.control_payload),
+            | (ConnectionPath::Presence, Error | Heartbeat | PresenceUpdate | PresenceState) => {
+                Some(self.control_payload)
+            }
+            (ConnectionPath::Control, Command) => Some(COMMAND_MAX_PAYLOAD),
             (
                 ConnectionPath::Control,
-                Command | Receipt | Error | EventBatch | Checkpoint | Heartbeat,
+                Resume | Receipt | Error | EventBatch | Checkpoint | Heartbeat,
             )
-            | (ConnectionPath::Objects, Error | Heartbeat) => Some(self.control_payload),
+            | (ConnectionPath::Objects, Error | Heartbeat | ObjectRequest | ObjectReply) => {
+                Some(self.control_payload)
+            }
             (ConnectionPath::Objects, ObjectChunk) => Some(CHUNK_MAX_PAYLOAD),
             _ => None,
         }
@@ -205,10 +233,10 @@ impl FrameLimits {
     fn largest_payload(&self) -> u32 {
         match self.path {
             ConnectionPath::Handshake => HELLO_MAX_PAYLOAD,
-            ConnectionPath::Enrollment
-            | ConnectionPath::Binding
-            | ConnectionPath::Control
-            | ConnectionPath::Presence => self.control_payload,
+            ConnectionPath::Enrollment | ConnectionPath::Binding | ConnectionPath::Presence => {
+                self.control_payload
+            }
+            ConnectionPath::Control => self.control_payload.max(COMMAND_MAX_PAYLOAD),
             ConnectionPath::Objects => self.control_payload.max(CHUNK_MAX_PAYLOAD),
         }
     }
