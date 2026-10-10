@@ -81,6 +81,9 @@ pub enum ChangeKind {
     /// The optional durable preference generation is context, not a deduplication version:
     /// several runtime phases can change without another preference commit.
     CollaborationChanged { generation: Option<u64> },
+    /// A shared specification's sharing state changed: its link, people, presence, role or
+    /// pending commands. Not versioned and not tied to one commit; re-read the share status.
+    ShareChanged { specification_id: String },
     /// Immutable creation evidence was published or its review decision changed.
     CreationProposalChanged {
         conversation_id: String,

@@ -12,13 +12,6 @@
 //! an identity already used is refused with `Conflict`. After its commit the caller publishes an
 //! applied change with [`Replication::publish`], inside the same writer section, exactly as local
 //! changes are published.
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called by the host share domain and the guest replica (SPEC-009 WP-B, WP-C)"
-    )
-)]
 use super::*;
 use crate::anchors::SourceAnchor;
 use crate::collaboration::share::SharedAnchor;
