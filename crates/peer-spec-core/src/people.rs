@@ -106,13 +106,6 @@ pub(crate) fn self_person(connection: &Connection) -> Result<PersonRef, Workbenc
 /// Records a remote person by device key pin, or updates the label of the one already recorded
 /// (a person admitted again may present a new name). Returns the person's stable identity. The
 /// label must be non-blank and at most 128 bytes.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "called on admission by the share domain and the replica (SPEC-009 WP-B, WP-C)"
-    )
-)]
 pub(crate) fn upsert_remote(
     connection: &Connection,
     pin: &KeyPin,
@@ -140,13 +133,6 @@ pub(crate) fn upsert_remote(
 }
 
 /// The remote person recorded for a device key pin, if any.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "mapped by the share domain and the replica (SPEC-009 WP-B, WP-C)"
-    )
-)]
 pub(crate) fn by_pin(
     connection: &Connection,
     pin: &KeyPin,

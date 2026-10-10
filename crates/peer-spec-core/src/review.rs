@@ -843,14 +843,20 @@ fn apply_agent_candidate(
         return Ok(AutomaticApplication::AlreadySatisfied);
     }
     prepared.select(core.objects(), None)?;
-    match source_changes::apply(core, &prepared, &row.path) {
-        Ok(source_changes::Application::Applied) => Ok(AutomaticApplication::Applied),
+    match write_source(core, &prepared, &row.path) {
+        Ok(SourceWrite::Applied(source_changes::Application::Applied)) => {
+            Ok(AutomaticApplication::Applied)
+        }
+        // A shared specification's host applies it; the proposal waits for its decision.
+        Ok(SourceWrite::SentToHost) => Ok(AutomaticApplication::LeftForReview(
+            "Sent to the host of this shared specification.".into(),
+        )),
         // Settled `Failed`: nothing changed and the reservation is released. A conflict is an
         // expected edit of an affected file; any other error is a fault the run must report.
-        Ok(source_changes::Application::Failed(error @ WorkbenchError::Conflict(_))) => {
-            Ok(AutomaticApplication::LeftForReview(error.to_string()))
-        }
-        Ok(source_changes::Application::Failed(error)) => {
+        Ok(SourceWrite::Applied(source_changes::Application::Failed(
+            error @ WorkbenchError::Conflict(_),
+        ))) => Ok(AutomaticApplication::LeftForReview(error.to_string())),
+        Ok(SourceWrite::Applied(source_changes::Application::Failed(error))) => {
             Ok(AutomaticApplication::StoppedOnError(error.to_string()))
         }
         Err(error) => {
@@ -932,10 +938,112 @@ fn accept_review(
         return Err(WorkbenchError::Conflict("An affected file changed after this preview. Refresh and review the updated suggestion.".into()));
     }
     prepared.select(core.objects(), block)?;
-    match source_changes::apply(core, &prepared, &row.path)? {
-        source_changes::Application::Applied => Ok(specification_id),
-        source_changes::Application::Failed(error) => Err(error),
+    match write_source(core, &prepared, &row.path)? {
+        SourceWrite::Applied(source_changes::Application::Applied) | SourceWrite::SentToHost => {
+            Ok(specification_id)
+        }
+        SourceWrite::Applied(source_changes::Application::Failed(error)) => Err(error),
     }
+}
+
+/// How the source-write boundary handled a reviewed or automatic application.
+enum SourceWrite {
+    /// This device owns the files: the local source operation ran.
+    Applied(source_changes::Application),
+    /// The specification is a shared replica (SPEC-009 WP-C): the edit went to its host as a
+    /// `PublishProposal`; no file was written and the proposal stays pending until the host's
+    /// published revision or refusal settles it.
+    SentToHost,
+}
+
+/// The one source-write boundary of agent edits and accepted proposals: both
+/// [`apply_agent_candidate`] and [`accept_review`] reach the files only through here, after every
+/// review check, so a replica's files are never written by a local decision. Only applying the
+/// host's published manifests writes a replica's folder.
+fn write_source(
+    core: &CoreState,
+    prepared: &preview::PreparedPreview,
+    root_path: &str,
+) -> Result<SourceWrite, WorkbenchError> {
+    let summary = &prepared.proposal.summary;
+    let authority =
+        crate::collaboration::replica::authority(&*core.reads()?, &summary.specification_id)?;
+    match authority {
+        crate::collaboration::replica::Authority::Local => {
+            source_changes::apply(core, prepared, root_path).map(SourceWrite::Applied)
+        }
+        crate::collaboration::replica::Authority::Replica { .. } => {
+            let directory = core.objects().directory();
+            let edits = prepared
+                .proposal
+                .replacements
+                .iter()
+                .map(|replacement| {
+                    let after = String::from_utf8(persistence::object(
+                        directory,
+                        &replacement.after_digest,
+                    )?)
+                    .map_err(|_| {
+                        WorkbenchError::RecoveryRequired("Invalid proposal UTF-8.".into())
+                    })?;
+                    Ok(crate::collaboration::share::RemoteEdit {
+                        relative_path: replacement.relative_path.clone(),
+                        // The captured bytes the agent read; the host refuses a stale base.
+                        base_digest: replacement.before_digest.clone(),
+                        after_source: after,
+                    })
+                })
+                .collect::<Result<Vec<_>, WorkbenchError>>()?;
+            crate::collaboration::replica::submit_edit(
+                core,
+                &crate::collaboration::replica::ReplicaEdit {
+                    specification_id: summary.specification_id.clone(),
+                    proposal_id: summary.proposal_id.clone(),
+                    conversation_id: summary.conversation_id.clone(),
+                    run_id: summary.run_id.clone(),
+                    rationale: summary.rationale.clone(),
+                    edits,
+                },
+            )?;
+            Ok(SourceWrite::SentToHost)
+        }
+    }
+}
+
+/// Records the host's decision on a proposal this replica sent it (SPEC-009 WP-C): applied
+/// (`accepted`) or refused. Only a pending or conflicted proposal changes; returns its
+/// specification when it did. Runs inside the caller's transaction; the caller publishes with
+/// [`publish_host_decision`] after its commit.
+pub(crate) fn settle_host_decision(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+    accepted: bool,
+) -> Result<Option<String>, WorkbenchError> {
+    let proposal = persistence::load(connection, proposal_id)?;
+    if !matches!(
+        proposal.summary.status,
+        ProposalStatus::Pending | ProposalStatus::Conflicted
+    ) {
+        return Ok(None);
+    }
+    let status = if accepted {
+        ProposalStatus::Accepted
+    } else {
+        ProposalStatus::Rejected
+    };
+    connection.execute(
+        "UPDATE proposals SET status=?2 WHERE id=?1",
+        params![proposal_id, serde_json::to_string(&status)?],
+    )?;
+    Ok(Some(proposal.summary.specification_id))
+}
+
+/// Publishes a host decision recorded by [`settle_host_decision`], after its commit.
+pub(crate) fn publish_host_decision(
+    state: &crate::WriterSection<'_>,
+    specification_id: &str,
+) -> Result<(), WorkbenchError> {
+    publish_decision(state, specification_id)
 }
 
 /// Records the proposal as conflicted with the affected files' current bytes and returns
