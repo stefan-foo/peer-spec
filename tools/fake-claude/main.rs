@@ -4,7 +4,9 @@
 //!
 //! # Invocation
 //!
-//! - `fake-claude --version`: prints `version` (default `2.1.293 (Claude Code)`).
+//! - `fake-claude --version`: prints `version` (default `2.1.293 (Claude Code)`). With
+//!   `hold_output_seconds`, it first starts a copy of itself (`--hold-output <seconds>`) that
+//!   inherits stdout and sleeps that long after this process exits.
 //! - `fake-claude auth status`: prints `auth` as JSON (default signed in with an account field
 //!   that Peer Spec must not read) and exits 0 when `loggedIn` is true, else 1.
 //! - Anything else is a turn (`-p --input-format stream-json ...`).
@@ -34,8 +36,22 @@ use std::path::PathBuf;
 
 fn main() {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, seconds] = arguments.as_slice()
+        && flag == "--hold-output"
+    {
+        std::thread::sleep(std::time::Duration::from_secs(seconds.parse().unwrap()));
+        return;
+    }
     let script = script();
     if arguments.first().map(String::as_str) == Some("--version") {
+        if let Some(seconds) = script["hold_output_seconds"].as_u64() {
+            // A descendant that inherits stdout and outlives this process, so it is never waited.
+            #[allow(clippy::zombie_processes)]
+            let _holder = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--hold-output", &seconds.to_string()])
+                .spawn()
+                .unwrap();
+        }
         println!(
             "{}",
             script["version"]

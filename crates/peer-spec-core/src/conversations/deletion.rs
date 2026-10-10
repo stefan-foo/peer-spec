@@ -331,6 +331,17 @@ fn discussion_preview(
     id: &str,
 ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
     let conversation = required_conversation(&store.connection, id)?;
+    // A joined specification's discussions are the host's; deleting the local copy would only
+    // hide it here while everyone else keeps it.
+    if crate::collaboration::replica::owns_discussion(
+        &store.connection,
+        conversation.specification_id.as_deref(),
+        conversation.project_id.as_deref(),
+    )? {
+        return Err(conflict(
+            "Only the host can delete a discussion of a shared specification.",
+        ));
+    }
     crate::review::creation::require_no_preparing(&store.connection, id)?;
     let active: bool = store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=?1 AND json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying'))", [id], |r| r.get(0))?;
     if active {

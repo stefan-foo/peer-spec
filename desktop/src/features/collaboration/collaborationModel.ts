@@ -152,6 +152,14 @@ export function canComment(replica: ReplicaStatus | null): boolean {
 }
 
 /**
+ * Whether the person may delete discussions of this specification: only of their own, never of
+ * a joined one (Viewer, Commenter and Editor alike), whose discussions are the host's.
+ */
+export function canDeleteDiscussions(replica: ReplicaStatus | null): boolean {
+  return replica === null;
+}
+
+/**
  * Admit is available once the host could compare the codes: a Secured request needs the code
  * shown first (the core reports it as `comparison_code`), an Open one does not.
  */

@@ -481,6 +481,120 @@ fn a_failed_receipt_rejects_the_post_with_its_reason() {
     assert_eq!(refusal, "Your role does not allow this change.");
 }
 
+fn failed(op: WireUuid, category: ErrorCategory) -> Receipt {
+    Receipt {
+        op,
+        state: ReceiptState::Failed,
+        through_seq: None,
+        result: None,
+        failure: Some(category),
+    }
+}
+
+#[test]
+fn a_transient_failure_keeps_the_post_pending_and_queued_under_its_operation() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    assert!(replica.follow());
+    let op = replica.outbox()[0].op;
+    for category in [
+        ErrorCategory::StorageUnavailable,
+        ErrorCategory::RecoveryRequired,
+        ErrorCategory::SourceReserved,
+    ] {
+        settle_receipt(&replica.app.core, replica.target(), &failed(op, category)).unwrap();
+        assert_eq!(
+            replica.message(&message),
+            ("self".into(), MessageSync::Pending)
+        );
+        let outbox = replica.outbox();
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].op, op);
+    }
+    // Nothing is queued twice.
+    assert!(!replica.follow());
+    assert_eq!(replica.outbox().len(), 1);
+}
+
+#[test]
+fn retry_sends_a_rejected_post_again_under_a_new_operation() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, host_message) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    // Only a rejected own message can be retried.
+    assert!(matches!(
+        replica.app.retry_message(&uuid().to_string()),
+        Err(crate::WorkbenchError::Unavailable(_))
+    ));
+    assert!(matches!(
+        replica.app.retry_message(&host_message.to_string()),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    assert!(replica.follow());
+    assert!(matches!(
+        replica.app.retry_message(&message),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    let first = replica.outbox()[0].op;
+    settle_receipt(
+        &replica.app.core,
+        replica.target(),
+        &failed(first, ErrorCategory::OperationConflict),
+    )
+    .unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Rejected)
+    );
+
+    replica.app.retry_message(&message).unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Pending)
+    );
+    let outbox = replica.outbox();
+    assert_eq!(outbox.len(), 1);
+    assert_ne!(outbox[0].op, first);
+    assert_eq!(outbox[0].kind, CommandKind::PostMessage);
+    assert_eq!(
+        outbox[0]
+            .input
+            .get("message")
+            .and_then(|value| value.as_str()),
+        Some(message.as_str())
+    );
+    let refusal: Option<String> = replica.query(
+        "SELECT refusal FROM replica_sent WHERE local_key=?1",
+        &format!("message:{message}"),
+    );
+    assert_eq!(refusal, None);
+    assert!(!replica.follow());
+}
+
+#[test]
+fn only_the_host_deletes_a_shared_discussion() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let conversation = conversation.to_string();
+    assert!(matches!(
+        replica.app.preview_discussion_deletion(&conversation),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    assert!(matches!(
+        replica.app.delete_discussion(&conversation, "any token"),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    let messages: i64 = replica.query(
+        "SELECT count(*) FROM messages WHERE conversation_id=?1",
+        &conversation,
+    );
+    assert_eq!(messages, 1);
+}
+
 #[test]
 fn a_viewer_post_is_rejected_locally_and_never_sent() {
     let mut replica = Replica::new("viewer");

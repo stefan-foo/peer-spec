@@ -158,7 +158,8 @@ fn refusal_reason(category: ErrorCategory) -> String {
     }
 }
 
-/// Settles the host's answer to one outgoing command.
+/// Settles the host's answer to one outgoing command. A committed or definitively failed command
+/// leaves the outbox; a transient failure ([`ErrorCategory::is_transient`]) keeps it queued.
 pub(super) fn settle_receipt(
     core: &CoreState,
     target: &LinkTarget,
@@ -198,6 +199,11 @@ pub(super) fn settle_receipt(
         match receipt.state {
             // Admitted source work that has not settled stays queued.
             ReceiptState::PendingSource => return Ok(()),
+            // The host stored no answer: the command stays queued (its message pending) and the
+            // link sends it again under the same operation.
+            ReceiptState::Failed if receipt.failure.is_some_and(ErrorCategory::is_transient) => {
+                return Ok(());
+            }
             ReceiptState::Committed => {
                 if let Some(message) = &message
                     && pending(&transaction, message)?
@@ -324,6 +330,74 @@ pub(crate) fn submit_edit(core: &CoreState, edit: &ReplicaEdit) -> Result<(), Wo
     core.changes().publish(ChangeKind::ShareChanged {
         specification_id: edit.specification_id.clone(),
     });
+    Ok(())
+}
+
+/// Retry of the person's own message that the host refused ("Not sent"): in one transaction the
+/// message becomes pending again and is queued under a new operation (the host may have stored
+/// the old operation's failure, which a resend would only repeat); then the link is woken.
+/// Refused with `Unavailable` for a message never sent to a host and with `Conflict` for anything
+/// but the person's own rejected message of a replica that still takes their changes as a
+/// Commenter or Editor.
+pub(super) fn retry_message(core: &CoreState, message_id: &str) -> Result<(), WorkbenchError> {
+    let session = {
+        let state = core.writer()?;
+        let (pass, specification_id, session) = {
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let sent: Option<(String, MessageSync, String)> = transaction
+                .query_row(
+                    "SELECT m.person_id,m.sync,s.session FROM messages m
+                     JOIN replica_sent s ON s.local_key='message:'||m.id
+                     WHERE m.id=?1 ORDER BY s.rowid LIMIT 1",
+                    [message_id],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                )
+                .optional()?;
+            let Some((person, sync, session)) = sent else {
+                return Err(WorkbenchError::Unavailable(
+                    "This message was never sent to a shared specification's host.".into(),
+                ));
+            };
+            if person != "self" || sync != MessageSync::Rejected {
+                return Err(WorkbenchError::Conflict(
+                    "Only your own message that was not sent can be sent again.".into(),
+                ));
+            }
+            let binding = binding::by_session(&transaction, uuid(&session)?)?.ok_or_else(|| {
+                WorkbenchError::Unavailable("The specification is not a shared replica.".into())
+            })?;
+            if !binding.state.submits() {
+                return Err(WorkbenchError::Conflict(
+                    "This specification is no longer shared, so the message cannot be sent.".into(),
+                ));
+            }
+            if binding.role == MemberRole::Viewer {
+                return Err(WorkbenchError::Conflict(
+                    OutboxRefusal::ViewerRole.reason().into(),
+                ));
+            }
+            let mut follow = Follow {
+                connection: &transaction,
+                binding: &binding,
+                pass: Pass::default(),
+            };
+            let pending = set_message_sync(&transaction, message_id, MessageSync::Pending)?;
+            follow.pass.changed.push(pending);
+            follow.retries()?;
+            let pass = follow.pass;
+            transaction.commit()?;
+            (pass, binding.specification_id.clone(), binding.session())
+        };
+        for changed in &pass.changed {
+            changed.publish(&state)?;
+        }
+        state.publish(ChangeKind::ShareChanged { specification_id })?;
+        session
+    };
+    core.replicas().wake(session);
     Ok(())
 }
 

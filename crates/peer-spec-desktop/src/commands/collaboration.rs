@@ -312,6 +312,19 @@ pub async fn reconnect_share(
     .await
 }
 
+/// Sends the person's own message that a joined specification's host refused ("Not sent") again.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn retry_message(
+    launched: State<'_, LaunchedWorkbench>,
+    message_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.retry_message(&message_id)
+    })
+    .await
+}
+
 /// The sharing state of a joined specification; `None` for a specification that is not one.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn replica_status(
