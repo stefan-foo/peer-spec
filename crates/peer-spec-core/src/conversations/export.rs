@@ -49,25 +49,31 @@ impl Workbench {
             output.push('\n');
         }
         let mut query = transaction.prepare(
-            "SELECT v.actor,v.body FROM messages m
+            "SELECT v.actor,v.body,p.label,p.is_self FROM messages m
             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+            JOIN people p ON p.id=v.person_id
             WHERE m.conversation_id=?1 ORDER BY m.ordinal LIMIT 2001",
         )?;
         let mut rows = query.query([conversation_id])?;
         let mut count = 0;
         while let Some(row) = rows.next()? {
             count += 1;
-            let actor: String = row.get(0)?;
+            let author: Actor = row.get(0)?;
             let body: String = row.get(1)?;
+            let person: String = row.get(2)?;
+            let by_self: bool = row.get(3)?;
             if count > 2000 || output.len() + body.len() + 32 > 8 * 1024 * 1024 {
                 return Err(WorkbenchError::Limit(
                     "Discussion export exceeds 2,000 messages or 8 MiB. Nothing was copied.".into(),
                 ));
             }
-            let label = if actor == "local-human" {
-                "Comment"
-            } else {
-                "Agent"
+            // The own person's messages keep the unattributed headings; a remote person is named.
+            let person = person.replace(['\r', '\n'], " ");
+            let label = match (author.is_local_human(), by_self) {
+                (true, true) => "Comment".to_owned(),
+                (false, true) => "Agent".to_owned(),
+                (true, false) => format!("Comment · {person}"),
+                (false, false) => format!("Agent · {person}'s agent"),
             };
             writeln!(output, "## {label}\n\n{}\n", body.trim_end_matches('\n')).unwrap();
         }

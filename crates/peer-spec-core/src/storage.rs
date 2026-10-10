@@ -75,6 +75,11 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::collaboration::persistence::upgrade_to_19,
         rebuilds_tables: true,
     },
+    // Adds referencing columns with a non-NULL default, which needs foreign keys off.
+    Upgrade {
+        apply: crate::people::upgrade_to_20,
+        rebuilds_tables: true,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
