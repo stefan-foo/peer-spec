@@ -9,8 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-mod process;
-use process::ProviderProcess;
+use crate::agent::providers::process::ProviderProcess;
 // Thread hydration has a separate cold-start budget from initialization and metadata.
 // A late response belongs to this request, never to an automatically retried launch.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,7 +39,7 @@ pub(in crate::agent) struct Frame {
 /// Every synchronous request observes the run's [`StopCheckpoint`] between receive waits, so a
 /// stop (in-memory or durable) interrupts each setup phase that waits on this transport.
 pub(in crate::agent) struct Transport {
-    process: ProviderProcess,
+    process: ProviderProcess<Frame>,
     next_id: u64,
     stop: StopCheckpoint,
     trace: super::diagnostics::StartupTrace,
@@ -63,7 +62,12 @@ impl Transport {
             "spawn_requested",
             json!({"executable":executable,"cwd":cwd,"scratch":scratch}),
         )?;
-        let process = ProviderProcess::spawn(executable, cwd, scratch, overrides)?;
+        let mut command = std::process::Command::new(executable);
+        command.args(["app-server", "--stdio"]);
+        for (key, value) in overrides {
+            command.arg("-c").arg(format!("{key}={value}"));
+        }
+        let process = ProviderProcess::spawn(command, cwd, scratch, "Codex")?;
         let mut transport = Self {
             process,
             next_id: 1,

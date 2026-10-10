@@ -25,6 +25,8 @@ pub struct AgentAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentConfiguration {
+    /// The Codex executable, whichever provider the model belongs to; Claude Code's executable is
+    /// in [`ClaudeCodeSettings`] (SPEC-010 E12).
     pub executable_path: String,
     /// The default model; its provider runs turns that do not choose another (D22).
     pub model: ModelRef,
@@ -95,6 +97,52 @@ impl Default for AgentSwitches {
             debug_diagnostics: false,
         }
     }
+}
+
+/// The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). Codex keeps
+/// its own fields in `[provider]`; a file without this section reads as [`Default`]: Claude Code
+/// off, its executable found by detection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ClaudeCodeSettings {
+    /// Whether Claude Code's models are offered and its turns may start. A turned-off provider
+    /// starts no process, detection or turn (REQ-063.1).
+    pub enabled: bool,
+    /// An absolute path to the native `claude` executable chosen by the user; `None` uses
+    /// detection.
+    pub executable_path: Option<String>,
+}
+
+/// What Peer Spec found of the user's Claude Code installation (REQ-063.2). Reading it starts
+/// `claude --version` and `claude auth status` only while Claude Code is turned on; only the
+/// sign-in state and method are read from the latter, never the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ClaudeCodeStatus {
+    /// The executable that was checked; `None` when it is turned off or none was found.
+    pub executable_path: Option<String>,
+    /// The version `claude --version` reported.
+    pub version: Option<String>,
+    pub state: ClaudeCodeState,
+}
+
+/// The availability of Claude Code for turns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ClaudeCodeState {
+    /// Turned off in Settings; nothing was started.
+    Disabled,
+    /// Installed, at least the minimum version and signed in.
+    Ready,
+    /// No native `claude` executable was found, or the saved path is not one.
+    NotInstalled,
+    /// `claude auth status` reports no sign-in; sign in through Claude Code itself.
+    NotSignedIn,
+    /// Older than the oldest version this Peer Spec supports.
+    TooOld { minimum: String },
+    /// Installed but could not be checked (the program failed or its report was not understood).
+    Unavailable { reason: String },
 }
 
 /// Existing saved provider selections predate capability switches and must retain their behavior.
