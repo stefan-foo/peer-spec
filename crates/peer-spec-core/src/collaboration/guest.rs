@@ -41,7 +41,7 @@ use super::pairing::{
     PairingTranscript,
 };
 use super::protocol::DecodeError;
-use super::protocol::command::Receipt;
+use super::protocol::command::{CommandEnvelope, Receipt};
 use super::protocol::control::{ErrorCategory, ErrorMessage, Heartbeat};
 use super::protocol::events::{EventBatch, EventRecord};
 use super::protocol::frame::{
@@ -59,7 +59,7 @@ use super::transport::{self, FramedConnection, OwnedFrame, PREFACE_DEADLINE, Tra
 use super::trust::{KnownHosts, TrustStoreError};
 use crate::Workbench;
 use rustls::{ClientConfig, ClientConnection};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
@@ -716,6 +716,15 @@ const RECONNECT_BACKOFF: [Duration; 4] = [
 /// A group that stayed connected this long resets the backoff to its first step.
 const STABLE_GROUP: Duration = Duration::from_secs(10);
 
+/// Delay before a command the host answered with a transient failure is sent again, for the
+/// first, second, third and every later such answer while the group stays connected.
+const TRANSIENT_RESEND_BACKOFF: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(5),
+    Duration::from_secs(15),
+];
+
 /// Shortest interval between two presence updates the link sends; the host drops updates
 /// closer than 200 ms, so every sent update counts and the latest value always follows.
 const PRESENCE_SEND_INTERVAL: Duration = Duration::from_millis(250);
@@ -773,7 +782,9 @@ impl From<CollaborationGateError> for LinkError {
 /// - control: event batches go to [`ReplicaSink::apply`] in order (a `Diverged` chain ends the
 ///   link with `HistoryMismatch`), receipts to [`ReplicaSink::receipt`]; commands from
 ///   [`ReplicaSink::outgoing`] are sent once per group, so every unanswered command is sent
-///   again after a reconnect (the host deduplicates by operation);
+///   again after a reconnect (the host deduplicates by operation); a command the host answered
+///   with a transient failure ([`ErrorCategory::is_transient`]) stays in the outbox and is sent
+///   again under the same operation after 1, 2, 5 and then 15 seconds;
 /// - objects: [`ReplicaSink::missing_objects`] are fetched, at most
 ///   [`MAX_OBJECT_REQUEST_DIGESTS`] per request, into [`ReplicaSink::store_object`];
 /// - presence: [`Self::set_presence`] is sent at most every 250 ms and the host's states go to
@@ -1003,6 +1014,46 @@ fn ends_link(category: ErrorCategory) -> bool {
     )
 }
 
+/// The commands of one connection group that the host answered with a transient failure: each
+/// is sent again under its operation once its delay ([`TRANSIENT_RESEND_BACKOFF`], growing with
+/// every such answer) has passed. Owned by the control loop; a new group starts empty and sends
+/// every queued command anyway.
+#[derive(Debug, Default)]
+struct TransientResends {
+    /// Transient answers so far and, while waiting, when the command is sent again.
+    commands: HashMap<WireUuid, (u32, Option<Instant>)>,
+}
+
+impl TransientResends {
+    /// Records a transient answer to `op` received at `now`.
+    fn failed(&mut self, op: WireUuid, now: Instant) {
+        let (answers, due) = self.commands.entry(op).or_insert((0, None));
+        *answers = answers.saturating_add(1);
+        let step = usize::try_from(*answers - 1)
+            .unwrap_or(usize::MAX)
+            .min(TRANSIENT_RESEND_BACKOFF.len() - 1);
+        *due = Some(now + TRANSIENT_RESEND_BACKOFF[step]);
+    }
+
+    /// The operations whose delay has passed at `now`; each is returned once per answer.
+    fn take_due(&mut self, now: Instant) -> Vec<WireUuid> {
+        let mut ready = Vec::new();
+        for (op, (_, due)) in &mut self.commands {
+            if due.is_some_and(|due| due <= now) {
+                *due = None;
+                ready.push(*op);
+            }
+        }
+        ready
+    }
+
+    /// Forgets commands that left the outbox (answered definitively or committed).
+    fn retain_queued(&mut self, outgoing: &[CommandEnvelope]) {
+        self.commands
+            .retain(|op, _| outgoing.iter().any(|command| command.op == *op));
+    }
+}
+
 /// The link thread and, by shared reference, its scoped path threads.
 struct LinkWorker {
     sockets: LinkSockets,
@@ -1175,15 +1226,21 @@ impl LinkWorker {
     ) -> Result<(), GroupEnd> {
         let negotiated = connection.negotiated().limits;
         let mut sent: HashSet<WireUuid> = HashSet::new();
+        let mut resends = TransientResends::default();
         let mut flush_outbox = true;
         let mut last_sent = Instant::now();
         let mut last_received = Instant::now();
         loop {
             self.check(group_end)?;
+            for op in resends.take_due(Instant::now()) {
+                sent.remove(&op);
+                flush_outbox = true;
+            }
             if self.shared().outbox_wake.swap(false, Ordering::SeqCst) || flush_outbox {
                 flush_outbox = false;
                 let outgoing = self.sink.outgoing();
                 sent.retain(|op| outgoing.iter().any(|command| command.op == *op));
+                resends.retain_queued(&outgoing);
                 for command in &outgoing {
                     if !sent.insert(command.op) {
                         continue;
@@ -1215,7 +1272,7 @@ impl LinkWorker {
                 Err(_) => return Err(GroupEnd::Retry),
             };
             last_received = Instant::now();
-            self.control_frame(&frame, &negotiated)?;
+            self.control_frame(&frame, &negotiated, &mut resends)?;
         }
     }
 
@@ -1224,6 +1281,7 @@ impl LinkWorker {
         &self,
         frame: &OwnedFrame,
         negotiated: &super::protocol::hello::ReceiveLimits,
+        resends: &mut TransientResends,
     ) -> Result<(), GroupEnd> {
         match frame.kind {
             FrameKind::EventBatch => {
@@ -1254,6 +1312,11 @@ impl LinkWorker {
             }
             FrameKind::Receipt => {
                 let receipt: Receipt = frame.decode().map_err(|_| GroupEnd::Retry)?;
+                if receipt.state == super::protocol::command::ReceiptState::Failed
+                    && receipt.failure.is_some_and(ErrorCategory::is_transient)
+                {
+                    resends.failed(receipt.op, Instant::now());
+                }
                 self.sink.receipt(&receipt);
                 Ok(())
             }

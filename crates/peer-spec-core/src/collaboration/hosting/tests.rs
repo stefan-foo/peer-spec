@@ -425,6 +425,87 @@ fn sharing_needs_the_collaboration_capability() {
     ));
 }
 
+#[test]
+fn an_admission_whose_access_cannot_be_stored_is_undone() {
+    use crate::collaboration::guest::{self, JoinRequest, JoinTarget, JoinTimings};
+    use crate::collaboration::test_fixture::Installation;
+    use crate::collaboration::trust::KnownHosts;
+    use std::sync::atomic::AtomicBool;
+
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let invitation = share.host.invite(wall_clock_ms()).unwrap();
+    let guest = Arc::new(Installation::new());
+    let identity = Arc::new(DeviceIdentity::ephemeral());
+    let pin = identity.pin();
+    let joining = {
+        let (guest, identity) = (Arc::clone(&guest), Arc::clone(&identity));
+        std::thread::spawn(move || {
+            let known_hosts = Mutex::new(KnownHosts::new());
+            let name = DisplayName::new("Ana").unwrap();
+            // Admitted, then removed again: whatever the guest saw, it is not a member.
+            let _outcome = guest::join(
+                &guest,
+                JoinRequest {
+                    identity: &identity,
+                    name: &name,
+                    target: &JoinTarget::Invitation(invitation),
+                    timings: JoinTimings::default(),
+                },
+                &known_hosts,
+                &mut |_code| {},
+                &AtomicBool::new(false),
+            );
+        })
+    };
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let request = loop {
+        if let Some(pending) = share
+            .host
+            .pending()
+            .into_iter()
+            .find(|pending| pending.pin == pin && pending.guest_code_shown)
+        {
+            break pending.id;
+        }
+        assert!(std::time::Instant::now() < deadline, "no pending request");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    fixture
+        .app()
+        .show_share_code(&fixture.specification_id, request.number())
+        .unwrap();
+    {
+        let state = fixture.app().writer().unwrap();
+        state
+            .store
+            .connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER refuse_access BEFORE INSERT ON share_access
+                 BEGIN SELECT RAISE(ABORT, 'refused for the test'); END;",
+            )
+            .unwrap();
+    }
+
+    assert!(
+        fixture
+            .app()
+            .admit_share_request(
+                &fixture.specification_id,
+                request.number(),
+                MemberRole::Editor
+            )
+            .is_err()
+    );
+    assert_eq!(share.authority.role(&pin), None);
+    assert!(share.host.members().iter().all(|member| member.pin != pin));
+    let device = fixture.app().core.shares.device(fixture.app()).unwrap();
+    assert!(lock(&device.known_people).get(&pin).is_none());
+    assert_eq!(fixture.count("SELECT count(*) FROM share_access"), 0);
+    joining.join().unwrap();
+}
+
 // ---- Editor agent edits (D12) ----
 
 impl Fixture {

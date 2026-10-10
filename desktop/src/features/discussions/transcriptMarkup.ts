@@ -58,6 +58,14 @@ export function syncText(sync: MessageSync): { text: string; title: string } | n
   }
 }
 
+/**
+ * The messages the person can send again: their own (or their own agent's) messages the host
+ * refused ("Not sent"). Retry is offered for each under the transcript.
+ */
+export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
+  return messages.filter((message) => message.sync === "Rejected" && message.person.is_self);
+}
+
 function messageMarkup(message: Message, now: Date): string {
   const author = authorLabel(message.author, message.person);
   const model = message.author === "LocalHuman" ? "" : ` (${message.author.Provider.model})`;
