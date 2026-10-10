@@ -46,7 +46,12 @@ fn id() -> String {
 /// Posts a new global discussion and returns its conversation identity.
 fn post_global(app: &Workbench, fixture: &Fixture, title: &str, body: &str) -> String {
     let draft = app
-        .start_chat_draft(&fixture.specification_id, &id())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(
+                &fixture.specification_id,
+            ),
+            &id(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, title, body)
@@ -123,7 +128,13 @@ fn pages(
     let mut cursor: Option<DiscussionCursor> = None;
     loop {
         let page = app
-            .discussion_summaries(specification_id, scope, filter, sort, cursor.as_ref())
+            .discussion_summaries(
+                specification_id,
+                scope.into(),
+                filter,
+                sort,
+                cursor.as_ref(),
+            )
             .unwrap();
         assert_eq!(page.has_more, page.next_cursor.is_some());
         cursor = page.next_cursor.clone();
@@ -161,6 +172,34 @@ fn all_conversations(
 }
 
 #[test]
+fn the_authors_own_posts_and_corrections_are_read_but_never_hide_agent_replies() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let unread = |id: &str| {
+        let conversation = app.read_conversation(id).unwrap();
+        conversation.message_version > conversation.read_message_version
+    };
+
+    let conversation = post_global(&app, &fixture, "Own posts", "First");
+    assert!(!unread(&conversation), "a first post is read by its author");
+    let second = reply(&app, &conversation, "Second");
+    assert!(!unread(&conversation), "a reply is read by its author");
+    app.correct_message(&second, 1, "Second, corrected")
+        .unwrap();
+    assert!(!unread(&conversation), "a correction is read by its author");
+
+    // An agent reply the author has not seen stays unread through their next post.
+    insert_agent_message(&fixture, &conversation, "gpt-test");
+    assert!(unread(&conversation));
+    reply(&app, &conversation, "Third");
+    assert!(unread(&conversation));
+    let summary = app.read_conversation(&conversation).unwrap();
+    app.mark_conversation_read(&conversation, summary.message_version)
+        .unwrap();
+    assert!(!unread(&conversation));
+}
+
+#[test]
 fn summaries_sort_filter_and_report_unread_across_pages() {
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -176,9 +215,16 @@ fn summaries_sort_filter_and_report_unread_across_pages() {
             )
         })
         .collect();
+    // The author's own post is already read; the others have an agent reply nobody has seen.
     for id in &conversations[..3] {
-        let version = app.read_conversation(id).unwrap().message_version;
-        app.mark_conversation_read(id, version).unwrap();
+        let conversation = app.read_conversation(id).unwrap();
+        assert_eq!(
+            conversation.read_message_version,
+            conversation.message_version
+        );
+    }
+    for id in &conversations[3..] {
+        insert_agent_message(&fixture, id, "gpt-test");
     }
     for id in &conversations[3..7] {
         let conversation = app.read_conversation(id).unwrap();
@@ -190,8 +236,8 @@ fn summaries_sort_filter_and_report_unread_across_pages() {
         )
         .unwrap();
     }
-    // A reply to the oldest discussion makes it the most recently active one, and unread again.
-    reply(&app, &conversations[0], "Late reply");
+    // An agent reply to the oldest discussion makes it the most recently active one, and unread.
+    insert_agent_message(&fixture, &conversations[0], "gpt-test");
 
     let model = all_conversations(&app, &fixture, DiscussionScope::Global);
     assert_eq!(model.len(), count);
@@ -308,7 +354,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     let first = app
         .discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::LatestActivity,
             None,
@@ -323,7 +369,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     let second = app
         .discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::LatestActivity,
             Some(&cursor),
@@ -344,7 +390,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     assert!(matches!(
         app.discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::NewestCreated,
             Some(&cursor)
@@ -354,7 +400,7 @@ fn cursors_stay_valid_while_discussions_change_and_reject_other_orders() {
     assert!(matches!(
         app.discussion_summaries(
             &fixture.specification_id,
-            DiscussionScope::Global,
+            DiscussionScope::Global.into(),
             DiscussionFilter::All,
             DiscussionSort::LatestActivity,
             Some(&DiscussionCursor::new("not a cursor".into()))

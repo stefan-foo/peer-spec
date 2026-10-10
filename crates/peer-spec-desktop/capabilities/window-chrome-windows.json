@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "window-chrome-windows",
+  "description": "The caption buttons and drag regions the interface draws on Windows, where the main window has no system title bar (app_windows.rs, D36). Window commands only; no application command.",
+  "platforms": ["windows"],
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-close"
+  ]
+}

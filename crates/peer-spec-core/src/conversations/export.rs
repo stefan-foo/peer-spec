@@ -11,14 +11,28 @@ impl Workbench {
         let transaction = reads.unchecked_transaction()?;
         let conversation = required_conversation(&transaction, conversation_id)?;
         deletion::require_live(&transaction, conversation_id)?;
-        let location: String = transaction.query_row(
-            "SELECT CASE WHEN relative_path='' THEN title ELSE relative_path END
-             FROM specifications WHERE id=?1",
-            [&conversation.specification_id],
-            |row| row.get(0),
-        )?;
+        // A specification discussion names its specification; a project discussion its project.
+        let (kind, location): (&str, String) = match conversation.owner()? {
+            DiscussionOwner::Specification { specification_id } => (
+                "Specification",
+                transaction.query_row(
+                    "SELECT CASE WHEN relative_path='' THEN title ELSE relative_path END
+                     FROM specifications WHERE id=?1",
+                    [&specification_id],
+                    |row| row.get(0),
+                )?,
+            ),
+            DiscussionOwner::Project { project_id } => (
+                "Project",
+                transaction.query_row(
+                    "SELECT label FROM projects WHERE id=?1",
+                    [&project_id],
+                    |row| row.get(0),
+                )?,
+            ),
+        };
         let mut output = format!(
-            "# {}\n\nSpecification: {}\n\n",
+            "# {}\n\n{kind}: {}\n\n",
             conversation.title.replace(['\r', '\n'], " "),
             location.replace(['\r', '\n'], " ")
         );

@@ -1,11 +1,26 @@
 //! Clicked message citations resolve against real repository files without source mutation.
+use peer_spec_core::conversations::DiscussionOwner;
 use peer_spec_core::{Cancellation, Workbench, WorkbenchError, references::ReferenceTarget};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 struct Fixture {
     root: PathBuf,
     app: Workbench,
     spec: String,
+    /// Declared last: fields drop in order, so the workbench closes its files before the folder
+    /// is removed (Windows cannot remove files that are still open).
+    _cleanup: RemoveOnDrop,
+}
+
+/// Removes the fixture folder. A failure is reported, never raised: a panic while a failing
+/// test unwinds would abort the whole test binary.
+struct RemoveOnDrop(PathBuf);
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        if let Err(error) = std::fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove {}: {error}", self.0.display());
+        }
+    }
 }
 impl Fixture {
     fn new() -> Self {
@@ -29,17 +44,83 @@ impl Fixture {
             .open_specification(root.join("repo/specs/change").to_str().unwrap())
             .unwrap()
             .id;
-        Self { root, app, spec }
+        Self {
+            _cleanup: RemoveOnDrop(root.clone()),
+            root,
+            app,
+            spec,
+        }
     }
     fn resolve(&self, reference: &str) -> Result<ReferenceTarget, WorkbenchError> {
-        self.app
-            .resolve_reference(&self.spec, reference, &Cancellation::new())
+        self.app.resolve_reference(
+            &DiscussionOwner::specification(&self.spec),
+            reference,
+            &Cancellation::new(),
+        )
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.root).unwrap();
+
+#[test]
+fn inventory_documents_resolve_for_external_opening_without_a_citation() {
+    let f = Fixture::new();
+    let folder = f.root.join("repo/specs/change");
+    for name in [
+        "empty.md",
+        "image.png",
+        "build.PY",
+        "Run.COMMAND",
+        "task.sct",
+        "unknown.bin",
+    ] {
+        std::fs::write(folder.join(name), b"").unwrap();
+        let target = f
+            .app
+            .resolve_document_reference(&f.spec, name, &Cancellation::new())
+            .unwrap();
+        if ["empty.md", "image.png", "unknown.bin"].contains(&name) {
+            assert!(
+                matches!(target, ReferenceTarget::OpenInEditor { path, line: 1 } if Path::new(&path) == folder.join(name))
+            );
+        } else {
+            assert!(
+                matches!(target, ReferenceTarget::RevealOnly { path } if Path::new(&path) == folder.join(name))
+            );
+        }
     }
+    std::fs::write(folder.join("binary.md"), b"text\0binary").unwrap();
+    assert!(matches!(
+        f.app
+            .resolve_document_reference(&f.spec, "binary.md", &Cancellation::new()),
+        Err(WorkbenchError::InvalidEncoding(_))
+    ));
+    std::fs::create_dir_all(folder.join("node_modules")).unwrap();
+    std::fs::write(folder.join("node_modules/hidden.md"), b"text").unwrap();
+    for path in [
+        "../tasks.md",
+        "node_modules/hidden.md",
+        "missing.md",
+        "details",
+    ] {
+        assert!(
+            f.app
+                .resolve_document_reference(&f.spec, path, &Cancellation::new())
+                .is_err(),
+            "{path}"
+        );
+    }
+    symlink(folder.join("tasks.md"), folder.join("linked.md"));
+    assert!(
+        f.app
+            .resolve_document_reference(&f.spec, "linked.md", &Cancellation::new())
+            .is_err()
+    );
+    let cancellation = Cancellation::new();
+    cancellation.cancel();
+    assert!(matches!(
+        f.app
+            .resolve_document_reference(&f.spec, "tasks.md", &cancellation),
+        Err(WorkbenchError::Cancelled(_))
+    ));
 }
 
 #[test]
@@ -74,20 +155,9 @@ fn citations_reveal_spec_source_and_open_repository_code() {
     assert!(
         matches!(f.resolve("payload-contract.md:2").unwrap(), ReferenceTarget::Specification { relative_path, .. } if relative_path == "details/payload-contract.md")
     );
-    for citation in [
-        "src/app.rs:2".to_owned(),
-        "../../src/app.rs:2".to_owned(),
-        format!(
-            "{}:2",
-            f.root
-                .join("repo/src/app.rs")
-                .canonicalize()
-                .unwrap()
-                .display()
-        ),
-    ] {
+    for citation in ["src/app.rs:2", "../../src/app.rs:2"] {
         assert!(
-            matches!(f.resolve(&citation).unwrap(), ReferenceTarget::External { path, line: 2 } if path.ends_with("/repo/src/app.rs"))
+            matches!(f.resolve(citation).unwrap(), ReferenceTarget::OpenInEditor { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
         );
     }
     let explicit_spec = f.root.join("repo/.build/review");
@@ -99,8 +169,47 @@ fn citations_reveal_spec_source_and_open_repository_code() {
         .unwrap()
         .id;
     assert!(
-        matches!(f.app.resolve_reference(&explicit_id, "README.md:1", &Cancellation::new()).unwrap(),
+        matches!(f.app.resolve_reference(&DiscussionOwner::specification(&explicit_id), "README.md:1", &Cancellation::new()).unwrap(),
         ReferenceTarget::Specification { specification_id, .. } if specification_id == explicit_id)
+    );
+}
+
+/// SCN-173: launcher citations are only revealed, whatever their content or cited line.
+#[test]
+fn launcher_citations_resolve_reveal_only() {
+    let f = Fixture::new();
+    std::fs::create_dir(f.root.join("repo/scripts")).unwrap();
+    std::fs::write(f.root.join("repo/scripts/deploy.bat"), "@echo off\r\n").unwrap();
+    std::fs::write(f.root.join("repo/scripts/Run.COMMAND"), "#!/bin/sh\n").unwrap();
+    std::fs::write(f.root.join("repo/scripts/build.py"), "print('built')\n").unwrap();
+    std::fs::write(f.root.join("repo/scripts/task.sct"), "<scriptlet/>\n").unwrap();
+    for (citation, file) in [
+        // A Windows scriptlet: a text file that Windows Script Host runs when opened.
+        ("scripts/task.sct:1", "repo/scripts/task.sct"),
+        ("scripts/deploy.bat:3", "repo/scripts/deploy.bat"),
+        ("scripts/Run.COMMAND:1", "repo/scripts/Run.COMMAND"),
+        // A text script whose cited line exists: Windows runs it when opened with its default app.
+        ("scripts/build.py:1", "repo/scripts/build.py"),
+    ] {
+        assert!(
+            matches!(f.resolve(citation).unwrap(), ReferenceTarget::RevealOnly { path } if Path::new(&path).ends_with(file)),
+            "{citation}"
+        );
+    }
+}
+
+#[cfg_attr(not(unix), ignore = "drive paths contain ':' (citation grammar)")]
+#[test]
+fn absolute_citations_open_repository_code() {
+    let f = Fixture::new();
+    let citation = format!(
+        "{}:2",
+        std::fs::canonicalize(f.root.join("repo/src/app.rs"))
+            .unwrap()
+            .display()
+    );
+    assert!(
+        matches!(f.resolve(&citation).unwrap(), ReferenceTarget::OpenInEditor { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
     );
 }
 
@@ -130,8 +239,7 @@ fn citations_reject_ambiguity_missing_lines_escapes_and_symlinks() {
         assert!(f.resolve(citation).is_err(), "{citation}");
     }
     std::fs::write(f.root.join("outside.md"), "outside\n").unwrap();
-    std::os::unix::fs::symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"))
-        .unwrap();
+    symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"));
     assert!(f.resolve("src/linked.md:1").is_err());
     std::fs::write(f.root.join("repo/src/binary.rs"), b"text\0binary").unwrap();
     assert!(matches!(
@@ -142,9 +250,88 @@ fn citations_reject_ambiguity_missing_lines_escapes_and_symlinks() {
     cancellation.cancel();
     assert!(
         f.app
-            .resolve_reference(&f.spec, "tasks.md:1", &cancellation)
+            .resolve_reference(
+                &DiscussionOwner::specification(&f.spec),
+                "tasks.md:1",
+                &cancellation
+            )
             .is_err()
     );
+}
+
+/// SPEC-014 §4.6 (DD-17): in a project discussion a citation is repository-relative only; a file
+/// inside a registered specification of the project opens that specification; escapes, excluded
+/// directories, symlinks and bare specification filenames are refused.
+#[test]
+fn project_citations_resolve_against_the_repository_root() {
+    struct ProjectFixture {
+        root: PathBuf,
+        app: Workbench,
+        /// Declared last, as in [`Fixture`].
+        _cleanup: RemoveOnDrop,
+    }
+    let root =
+        std::env::temp_dir().join(format!("peer-project-references-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(root.join("repo/specs/change")).unwrap();
+    std::fs::create_dir_all(root.join("repo/src")).unwrap();
+    std::fs::create_dir(root.join("repo/.git")).unwrap();
+    std::fs::write(root.join("repo/specs/change/README.md"), "# Change\n").unwrap();
+    std::fs::write(root.join("repo/specs/change/tasks.md"), "# Tasks\nSecond\n").unwrap();
+    std::fs::write(root.join("repo/src/app.rs"), "fn main() {\n}\n").unwrap();
+    let f = ProjectFixture {
+        app: Workbench::new(root.join("state").to_str().unwrap()).unwrap(),
+        _cleanup: RemoveOnDrop(root.clone()),
+        root,
+    };
+    let added = f
+        .app
+        .add_project(
+            f.root.join("repo").to_str().unwrap(),
+            "Repository",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
+        .unwrap();
+    let specification_id = added.catalog.projects[0]
+        .specifications
+        .iter()
+        .find(|specification| Path::new(&specification.path).ends_with("specs/change"))
+        .unwrap()
+        .id
+        .clone();
+    let owner = DiscussionOwner::project(&added.project_id);
+    let resolve = |reference: &str| {
+        f.app
+            .resolve_reference(&owner, reference, &Cancellation::new())
+    };
+    assert!(
+        matches!(resolve("src/app.rs:2").unwrap(), ReferenceTarget::OpenInEditor { path, line: 2 } if Path::new(&path).ends_with("repo/src/app.rs"))
+    );
+    let ReferenceTarget::Specification {
+        specification_id: resolved,
+        relative_path,
+        ..
+    } = resolve("specs/change/tasks.md#L2").unwrap()
+    else {
+        panic!("expected the specification")
+    };
+    assert_eq!(
+        (resolved.as_str(), relative_path.as_str()),
+        (specification_id.as_str(), "tasks.md")
+    );
+    // No specification base and no search by bare filename.
+    assert!(matches!(
+        resolve("tasks.md:1"),
+        Err(WorkbenchError::NotFound(_))
+    ));
+    std::fs::write(f.root.join("outside.md"), "outside\n").unwrap();
+    for citation in ["../outside.md:1", "src/../../outside.md:1", ".git/config:1"] {
+        assert!(
+            matches!(resolve(citation), Err(WorkbenchError::InvalidInput(_))),
+            "{citation}"
+        );
+    }
+    symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"));
+    assert!(resolve("src/linked.md:1").is_err());
 }
 
 #[test]
@@ -152,7 +339,10 @@ fn stored_messages_render_clickable_citations_without_loading_targets() {
     let f = Fixture::new();
     let draft = f
         .app
-        .start_chat_draft(&f.spec, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&f.spec),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let body = "payload-contract.md:723,\u{a0}tasks.md:87. `tasks.md:93` [code](src/app.rs#L2) [web](https://example.com) [space](/tmp/space%20name.md#L2) ../other.md:3\n\n```\ntasks.md:5\n```\n\n<img src=x onerror=evil()>";
     let draft = f
@@ -182,4 +372,17 @@ fn stored_messages_render_clickable_citations_without_loading_targets() {
     assert!(!html.contains("<img"));
     assert!(!html.contains("#L5"));
     assert_eq!(page[0].body, body);
+}
+
+/// Creates a symbolic link at `link` to `target` (a directory link on Windows when the target
+/// is a directory; Windows needs Developer Mode or the symbolic-link privilege).
+fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
 }

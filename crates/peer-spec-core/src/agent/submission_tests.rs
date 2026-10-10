@@ -10,7 +10,10 @@ use std::time::Duration;
 
 fn chat_draft(app: &Workbench, specification_id: &str, text: &str) -> crate::conversations::Draft {
     let draft = app
-        .start_chat_draft(specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     app.save_draft(&draft.id, draft.revision, "Discussion", text)
         .unwrap()
@@ -46,10 +49,8 @@ fn select_mode(app: &Workbench, specification_id: &str, mode: EditingMode) {
     let activity = app
         .select_editing_mode(specification_id, mode, activity.revision)
         .unwrap();
-    assert_eq!(app.writer().unwrap().store.connection.execute(
-        "UPDATE editing_specs SET paused=1,reason='Test requires manual intervention',revision=revision+1 WHERE specification_id=?1 AND revision=?2",
-        rusqlite::params![specification_id, activity.revision],
-    ).unwrap(), 1);
+    app.pause_editing_queue(specification_id, activity.revision)
+        .unwrap();
 }
 
 #[test]

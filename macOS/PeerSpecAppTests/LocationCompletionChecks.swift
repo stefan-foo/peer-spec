@@ -17,7 +17,7 @@ import SwiftUI
         // One workbench may hold a data directory, so seed it in a scope that ends before the model opens it.
         let added = try await { () async throws -> AddProjectResult in
             let setup = try await Workbench(dataDirectory: storage, interface: "LocationCompletionChecks setup")
-            return try await setup.addProject(operationId: UUID().uuidString, path: projectURL.path, label: "Location completion")
+            return try await setup.addProject(operationId: UUID().uuidString, path: projectURL.path, label: "Location completion", trust: .trusted)
         }()
         let model = WorkbenchViewModel(arguments: ["LocationCompletionChecks", "--data-directory", storage])
         await model.start()

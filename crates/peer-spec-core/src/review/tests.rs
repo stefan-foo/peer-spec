@@ -322,7 +322,7 @@ fn external_edit_between_file_exchanges_keeps_partial_result_reserved_across_res
     // After the first file (README.md) was exchanged, an editor changes the second target.
     let edited = crate::journal::faults::arm_action(
         app.data_directory(),
-        crate::journal::StepKind::Swapped,
+        super::test_support::installed_completion(),
         crate::journal::Phase::BeforeRecord,
         1,
         move || std::fs::write(path, "external: retained\n").unwrap(),
@@ -370,10 +370,10 @@ fn edit_racing_the_atomic_exchange_is_preserved_in_displaced_file_and_never_acce
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     let path = fixture.root.join("spec/README.md");
-    // After the exchange of README.md is journaled and before it happens, an editor saves it.
+    // After the replacement of README.md is journaled and before it happens, an editor saves it.
     let raced = crate::journal::faults::arm_action(
         app.data_directory(),
-        crate::journal::StepKind::SwapIntent,
+        super::test_support::replacement_intent(),
         crate::journal::Phase::AfterRecord,
         1,
         move || std::fs::write(path, "Racing editor bytes\n").unwrap(),
@@ -446,7 +446,7 @@ fn seed_native_proposal_fixture() {
     assert_eq!(proposal.summary.status, ProposalStatus::Pending);
     assert_eq!(
         app.agent_run(&fixture.run_id).unwrap().requested_model,
-        "fixture"
+        crate::agent::ModelRef::codex("fixture")
     );
     drop(app);
     let root = fixture.root.clone();
@@ -500,7 +500,7 @@ fn seed_native_inline_proposal_fixture() {
     assert_eq!(proposal.summary.conversation_id, fixture.conversation_id);
     assert_eq!(
         app.agent_run(&fixture.run_id).unwrap().requested_model,
-        "fixture"
+        crate::agent::ModelRef::codex("fixture")
     );
     drop(app);
     let root = fixture.root.clone();

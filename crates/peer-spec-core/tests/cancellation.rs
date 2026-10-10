@@ -32,7 +32,11 @@ fn active_scan_cancellation_preserves_the_last_published_catalog() {
     .unwrap();
     let workbench = Workbench::new(fixture.path("data").to_str().unwrap()).unwrap();
     let added = workbench
-        .add_project(fixture.path("project").to_str().unwrap(), "Project")
+        .add_project(
+            fixture.path("project").to_str().unwrap(),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let retained = added.catalog.projects[0].specifications[0].clone();
 

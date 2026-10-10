@@ -19,7 +19,7 @@ impl Projects {
             std::env::temp_dir().join(format!("peer-spec-core-state-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         Self {
-            root: root.canonicalize().unwrap(),
+            root: crate::platform::canonicalize(&root).unwrap(),
         }
     }
     fn write(&self, relative: &str, bytes: &[u8]) {
@@ -71,11 +71,11 @@ fn concurrent_scans_publish_both_changes_with_increasing_generations() {
     projects.write("two/specs/Second/README.md", b"# Second\n");
     let app = projects.app();
     let one = app
-        .add_project(&projects.path("one"), "One")
+        .add_project(&projects.path("one"), "One", crate::ProjectTrust::Trusted)
         .unwrap()
         .project_id;
     let two = app
-        .add_project(&projects.path("two"), "Two")
+        .add_project(&projects.path("two"), "Two", crate::ProjectTrust::Trusted)
         .unwrap()
         .project_id;
     projects.write("one/specs/Added one/README.md", b"# Added one\n");
@@ -125,7 +125,11 @@ fn project_walk_does_not_block_reads_or_the_writer() {
     projects.write("project/specs/Walked/README.md", b"# Walked\n");
     let app = projects.app();
     let added = app
-        .add_project(&projects.path("project"), "Project")
+        .add_project(
+            &projects.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     let specification = added.catalog.projects[0].specifications[0].clone();
     let (started, observing) = mpsc::channel();
@@ -262,7 +266,7 @@ fn checkout_reservation_refuses_admission_and_is_released_on_panic() {
         )
     };
     // Registered paths are canonical (the temporary directory may be behind a symbolic link).
-    let root = fixture.root.canonicalize().unwrap();
+    let root = crate::platform::canonicalize(&fixture.root).unwrap();
     let reservation = app.writer().unwrap().reserve_checkout(&root).unwrap();
     assert!(matches!(
         admit(),
@@ -326,8 +330,12 @@ fn a_writer_poisoned_with_an_open_transaction_rolls_back_and_continues() {
     assert_eq!(probes, 0, "the interrupted transaction did not commit");
     drop(state);
     projects.write("project/specs/First/README.md", b"# First\n");
-    app.add_project(&projects.path("project"), "Project")
-        .unwrap();
+    app.add_project(
+        &projects.path("project"),
+        "Project",
+        crate::ProjectTrust::Trusted,
+    )
+    .unwrap();
 }
 
 /// Every writer section is recorded in the hold-time histogram (REQ-072.4).
@@ -339,8 +347,12 @@ fn writer_sections_are_recorded_in_the_hold_time_histogram() {
     drop(app.writer().unwrap());
     assert_eq!(app.writer_hold_times().count, 1);
     projects.write("project/specs/First/README.md", b"# First\n");
-    app.add_project(&projects.path("project"), "Project")
-        .unwrap();
+    app.add_project(
+        &projects.path("project"),
+        "Project",
+        crate::ProjectTrust::Trusted,
+    )
+    .unwrap();
     let holds = app.writer_hold_times();
     assert!(holds.count > 1);
     assert_eq!(holds.bucket_counts.iter().sum::<u64>(), holds.count);

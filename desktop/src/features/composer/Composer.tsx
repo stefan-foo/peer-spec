@@ -1,0 +1,519 @@
+import { type ReactNode, useEffect, useRef, useState } from "react";
+
+import { entityKeys } from "../../app/entityCache";
+import { useWorkbenchData } from "../../app/workbenchData";
+import {
+  Button,
+  Icon,
+  IconButton,
+  InfoButton,
+  InlineNotice,
+  PopUpButton,
+  type PopUpOption,
+  useFocusAfterBusy,
+} from "../../components";
+import type {
+  AgentModel,
+  DiscussionComposerMode,
+  Draft,
+  FollowUp,
+  SubmitReceipt,
+} from "../../generated/bindings";
+import { discoverSkills } from "../../ipc/composer";
+import { AgentRunArea } from "../agent/AgentRunArea";
+import { useActivityPresenter } from "../editing/ActivityPresenter";
+import { EditingReceipt } from "../editing/EditingReceipt";
+import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
+import { useAgentRun } from "../agent/useRunData";
+import { useAgentModels } from "./AgentModels";
+import { runAppCommand } from "../../app/appCommands";
+import { currentPlatform, shortcutLabel } from "../../theme/platform";
+import {
+  canSteerNow,
+  hasComposerActiveRun,
+  isModeChangePending,
+  modeLabel,
+  needsAgentSettings,
+  offeredModes,
+  placeholderFor,
+  queuesForNextTurn,
+  sendAdvice,
+  turnHints,
+} from "./composerAdvice";
+import { type ComposerSession, draftOwner } from "./composerSession";
+import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
+import { FollowUpList, useFollowUps } from "./FollowUps";
+import { SkillInput } from "./SkillInput";
+
+/** The steering shortcut as this platform spells it. */
+const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
+
+import "./composer.css";
+
+/**
+ * Where a composer is shown; the compact one (the inline card) has tighter spacing, and Home's
+ * start composer is a card of its own.
+ */
+export type ComposerPresentation = "pane" | "inline" | "page" | "start";
+
+const capitalized = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
+
+/**
+ * The composer of one discussion or of a new one (`conversations-review.md` §6): the notices, the
+ * text input and the control row (Refine, the model, its reasoning effort, the mode and Send). The
+ * session behind it (`ComposerSession`) owns the text, the choices, the saving and the sending;
+ * the core's `composer_state` decides whether Send is available. `onPosted` is called once the core
+ * recorded a message, with its receipt, so the discussion shown can refresh; an unposted composer
+ * becomes its discussion through the window's discussions state, not through this callback.
+ */
+export function Composer({
+  draft,
+  presentation,
+  onPosted,
+  focusRequest = 0,
+  placeholder,
+  leading,
+}: {
+  draft: Draft;
+  presentation: ComposerPresentation;
+  onPosted?: (receipt: SubmitReceipt) => void;
+  /** Increases to ask for the focus (a new composer takes it). */
+  focusRequest?: number;
+  /** Replaces the mode's prompt in the empty input (Home: "Start a discussion…"). */
+  placeholder?: string;
+  /** A control at the start of the control row (Home: the project the discussion starts in). */
+  leading?: ReactNode;
+}) {
+  const owner = draftOwner(draft);
+  // A project discussion has no specification and so no editing state (SPEC-014 project discussions).
+  const specificationId = "Specification" in owner ? owner.Specification.specification_id : null;
+  const session = useComposerSession(draft);
+  const snapshot = useComposerSnapshot(session);
+  const models = useAgentModels();
+  const activityPresenter = useActivityPresenter();
+  const { cache } = useWorkbenchData();
+  const [pasteFailure, setPasteFailure] = useState<string | null>(null);
+  const conversationId = snapshot.draft.conversation_id;
+  const activeRunId = snapshot.activeRunId;
+
+  useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
+
+  // The core's answer follows what it depends on: the discussion, the specification’s editing
+  // state, the turn in progress, and the models the provider advertises.
+  useEffect(() => {
+    session.requestState();
+    const refresh = () => {
+      session.requestState();
+    };
+    const unsubscribe = [
+      ...(specificationId === null ? [] : [cache.subscribe(entityKeys.editing(specificationId), refresh)]),
+      ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
+      ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
+    ];
+    return () => {
+      for (const stop of unsubscribe) stop();
+    };
+  }, [session, cache, specificationId, conversationId, activeRunId, models.revision]);
+
+  // The delivery of a steering comment follows the run's steering notices, and is read again when
+  // the composer is shown while the delivery is still open.
+  const steeringRunId = snapshot.steering?.runId ?? null;
+  useEffect(() => {
+    if (steeringRunId === null) return;
+    if (session.getSnapshot().steering?.following === true) session.requestSteering();
+    return cache.subscribe(entityKeys.steering(steeringRunId), () => {
+      session.requestSteering();
+    });
+  }, [session, cache, steeringRunId]);
+
+  // Leaving the composer saves what the pause had not.
+  useEffect(
+    () => () => {
+      void session.save();
+    },
+    [session],
+  );
+
+  // The discussion’s own newest run, for the run area and for what a steering message needs.
+  const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
+  const runStatus = activeRunId !== null && run?.run_id === activeRunId ? run.status : null;
+  const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
+  const hasText = snapshot.projection.text.trim() !== "";
+  const admitting = snapshot.pendingAction?.admitting === true;
+  const busy = snapshot.posting || admitting;
+  const running = hasComposerActiveRun(snapshot);
+  // Sending disables the Send button that had focus, so when the message is recorded (or refused)
+  // the input takes focus again, ready for the next message. The same when Stop ends the turn and
+  // takes its own button away.
+  const [returnedFocus, setReturnedFocus] = useState(0);
+  const wasBusy = useRef(false);
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasBusy.current && !busy) setReturnedFocus((count) => count + 1);
+    wasBusy.current = busy;
+  }, [busy]);
+  useEffect(() => {
+    const lost = document.activeElement === null || document.activeElement === document.body;
+    if (wasRunning.current && !running && lost) setReturnedFocus((count) => count + 1);
+    wasRunning.current = running;
+  }, [running]);
+  useFocusAfterBusy(snapshot.stopping);
+  const refining = snapshot.refinement.kind === "running";
+  const showsAgentControls = snapshot.mode !== "comment" || activeRunId !== null;
+  const label = modeLabel(snapshot.mode, snapshot.state);
+
+  const followUps = useFollowUps(conversationId);
+  const steerable = canSteerNow(advice, snapshot, runStatus);
+  const queues = queuesForNextTurn(snapshot);
+  const hints = turnHints({ snapshot, steerable, followUps: followUps.followUps.length > 0, steerShortcut });
+
+  const send = () => {
+    if (!advice.canSend) return;
+    if (advice.resume) session.continueConversation();
+    else void session.submit();
+  };
+  const steer = () => {
+    if (steerable) void session.submit("steer");
+  };
+  const editFollowUp = (followUp: FollowUp) => {
+    void session.editFollowUp(followUp).then((taken) => {
+      if (taken) setReturnedFocus((count) => count + 1);
+    });
+  };
+
+  return (
+    <div className="composer" data-presentation={presentation}>
+      {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
+      <RecoveryBlockerList
+        placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
+      />
+      {specificationId !== null && (
+        <EditingReceipt
+          specificationId={specificationId}
+          conversationId={conversationId}
+          onEditQueued={(instruction) => {
+            void session.restoreQueued(instruction).then(() => {
+              setReturnedFocus((count) => count + 1);
+            });
+          }}
+        />
+      )}
+      <AgentRunArea session={session} snapshot={snapshot} run={run} readFailure={runReadFailure} />
+      {snapshot.refinementFailure !== null && (
+        <InlineNotice
+          title="Couldn’t refine the draft"
+          onDismiss={() => {
+            session.dismissRefinementFailure();
+          }}
+        >
+          {snapshot.refinementFailure}
+        </InlineNotice>
+      )}
+      {advice.notice !== null && (
+        <InlineNotice severity="information">
+          {advice.notice}
+          {activityPresenter !== null && isModeChangePending(snapshot.state?.send_unavailable ?? null) && (
+            <span className="composer-notice-action">
+              <Button
+                size="small"
+                variant="borderless"
+                onClick={() => {
+                  activityPresenter.show();
+                }}
+              >
+                Show activity
+              </Button>
+            </span>
+          )}
+          {needsAgentSettings(snapshot.state?.send_unavailable ?? null) && (
+            <span className="composer-notice-action">
+              <Button
+                size="small"
+                variant="borderless"
+                title="Open Settings to set up Codex and its default model on the Agent page"
+                onClick={() => {
+                  runAppCommand("open_settings");
+                }}
+              >
+                Open settings
+              </Button>
+            </span>
+          )}
+        </InlineNotice>
+      )}
+      {snapshot.saveFailure !== null && (
+        <InlineNotice title="Not saved">
+          {snapshot.saveFailure}
+          <span className="composer-notice-action">
+            <Button
+              size="small"
+              onClick={() => {
+                session.retrySave();
+              }}
+            >
+              <Icon name="refresh" size={12} />
+              Retry save
+            </Button>
+          </span>
+        </InlineNotice>
+      )}
+      {(snapshot.failure !== null || pasteFailure !== null) && (
+        <InlineNotice
+          onDismiss={() => {
+            session.dismissFailure();
+            setPasteFailure(null);
+          }}
+        >
+          {snapshot.failure ?? pasteFailure}
+        </InlineNotice>
+      )}
+      {followUps.failure !== null && (
+        <InlineNotice onDismiss={followUps.dismissFailure}>{followUps.failure}</InlineNotice>
+      )}
+      <FollowUpList
+        followUps={followUps.followUps}
+        running={running}
+        busy={followUps.busy || busy}
+        onEdit={editFollowUp}
+        onSendNow={followUps.sendNow}
+        onRemove={followUps.remove}
+      />
+      <SkillInput
+        editor={session}
+        projection={snapshot.projection}
+        disabled={!snapshot.loaded}
+        readOnly={busy}
+        label="Comment"
+        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null)}
+        catalog={(operationId) => discoverSkills(operationId, owner)}
+        focusRequest={focusRequest + returnedFocus}
+        onSend={send}
+        onSendAlternate={steer}
+        onRecall={() => {
+          // Up in the empty composer takes the newest follow-up back, as Claude Code does.
+          const newest = followUps.followUps.at(-1);
+          if (newest === undefined || busy || followUps.busy) return false;
+          editFollowUp(newest);
+          return true;
+        }}
+        onEscape={() => {
+          // Esc in the empty composer stops the discussion's own turn.
+          if (!running || hasText || snapshot.stopping) return false;
+          void session.stopRun();
+          return true;
+        }}
+        onFailure={setPasteFailure}
+      />
+      {hints.length > 0 && <p className="composer-hints">{hints.join(" · ")}</p>}
+      <div className="composer-controls">
+        {leading}
+        <div className="composer-refine">
+          {refining ? (
+            <>
+              <span className="composer-progress" role="status" aria-label="Refining prompt" />
+              <IconButton
+                size="small"
+                label="Cancel prompt refinement"
+                title="Cancel prompt refinement and keep the draft"
+                icon={<Icon name="close" size={12} />}
+                onClick={() => {
+                  session.cancelRefinement();
+                }}
+              />
+            </>
+          ) : (
+            <Button
+              size="small"
+              disabled={!hasText || busy}
+              title="Refine this draft using your global instructions and model"
+              onClick={() => {
+                session.refine();
+              }}
+            >
+              Refine
+            </Button>
+          )}
+          {snapshot.refinement.kind === "done" && (
+            <IconButton
+              size="small"
+              label="Undo refinement"
+              disabled={busy}
+              icon={<Icon name="reopen" size={12} />}
+              onClick={() => {
+                session.undoRefinement();
+              }}
+            />
+          )}
+        </div>
+        <span className="composer-controls-spacer" />
+        {showsAgentControls && <AgentControls session={session} />}
+        <PopUpButton<DiscussionComposerMode>
+          label="Message mode"
+          size="small"
+          options={offeredModes(snapshot.mode, snapshot.state).map((mode) => ({
+            value: mode.value,
+            label: mode.value === snapshot.mode ? label : mode.label,
+          }))}
+          value={snapshot.mode}
+          disabled={busy || snapshot.submissionPending}
+          onChange={(mode) => {
+            session.setMode(mode);
+          }}
+        />
+        {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
+        {queues && (
+          <Button
+            size="small"
+            variant="borderless"
+            title={`Send into the running Codex turn now (${steerShortcut})`}
+            disabled={!steerable}
+            onClick={steer}
+          >
+            Steer now
+          </Button>
+        )}
+        {/* While the turn is running Stop replaces Send; Send stays beside it for a follow-up. */}
+        {(!running || hasText) && (
+          <IconButton
+            variant="prominent"
+            size="small"
+            label={
+              advice.resume ? "Continue conversation" : queues ? "Queue for next turn" : `Send (${label})`
+            }
+            title={`${advice.help} (Enter); Shift+Enter adds a line`}
+            icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={12} />}
+            disabled={!advice.canSend}
+            onClick={send}
+          />
+        )}
+        {running && (
+          <IconButton
+            variant="prominent"
+            size="small"
+            label="Stop Codex"
+            title="Stop the active Codex turn"
+            icon={<span className="agent-stop-glyph" />}
+            disabled={snapshot.stopping}
+            onClick={() => {
+              void session.stopRun();
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The model and its reasoning effort for this message (`conversations-review.md` §6.2), beside the
+ * integrations the message uses. Choosing saves the discussion’s own selection and leaves the
+ * Settings defaults alone. The launch discovers the models (SPEC-014 D12); until a discovery
+ * settled with models the model is a button that asks the provider for them. Discovery never
+ * happens because a composer rendered.
+ */
+function AgentControls({ session }: { session: ComposerSession }) {
+  const snapshot = useComposerSnapshot(session);
+  const models = useAgentModels();
+  const busy =
+    models.discovering ||
+    snapshot.posting ||
+    snapshot.activeRunId !== null ||
+    snapshot.pendingAction?.admitting === true;
+  const explicit = snapshot.model;
+  const selection = snapshot.state?.selection ?? null;
+  const modelId =
+    explicit?.model.model_id ?? selection?.model.model_id ?? models.configuration?.model.model_id ?? "";
+  const effort =
+    explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
+  const available = models.setup?.models ?? null;
+  const selected: AgentModel | undefined = available?.find((model) => model.id === modelId);
+  const name = selected?.display_name ?? (modelId === "" ? "Choose model" : modelId);
+
+  const choose = (model: AgentModel, reasoning: string) => {
+    session.setModel({
+      model: { provider: model.provider, model_id: model.id },
+      reasoning_effort: reasoning,
+    });
+  };
+
+  const modelOptions: PopUpOption<string>[] = [
+    ...(selected === undefined ? [{ value: modelId, label: name, disabled: modelId === "" }] : []),
+    ...(available ?? []).map((model) => ({ value: model.id, label: model.display_name })),
+  ];
+  const integrations = models.configuration;
+
+  // The icon buttons lead, so the pickers keep their place whatever the selected names' widths.
+  return (
+    <div className="composer-agent-controls">
+      {available !== null && (
+        <IconButton
+          size="small"
+          variant="borderless"
+          label="Refresh models"
+          disabled={busy}
+          icon={<Icon name="refresh" size={12} />}
+          onClick={() => {
+            models.discover();
+          }}
+        />
+      )}
+      {integrations !== undefined && integrations !== null && (
+        <InfoButton title="About the integrations of this message" details={integrationsText(integrations)} />
+      )}
+      {available === null ? (
+        <Button
+          size="small"
+          disabled={busy}
+          title="Load available Codex models"
+          onClick={() => {
+            models.discover();
+          }}
+        >
+          <Icon name="model" size={12} />
+          {models.discovering ? "Loading models…" : name}
+        </Button>
+      ) : (
+        <>
+          <PopUpButton<string>
+            label="Codex model"
+            size="small"
+            options={modelOptions}
+            value={modelId}
+            disabled={busy}
+            onChange={(id) => {
+              const model = available.find((entry) => entry.id === id);
+              if (model !== undefined) {
+                choose(
+                  model,
+                  model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort,
+                );
+              }
+            }}
+          />
+          {selected !== undefined && (
+            <PopUpButton<string>
+              label="Reasoning effort"
+              size="small"
+              options={selected.reasoning_efforts.map((value) => ({ value, label: capitalized(value) }))}
+              value={effort}
+              disabled={busy}
+              onChange={(value) => {
+                choose(selected, value);
+              }}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What the message's provider session may use: the Settings switches, which a message does not override. */
+function integrationsText(configuration: {
+  mcp_servers_enabled?: boolean;
+  plugins_enabled?: boolean;
+  skills_enabled?: boolean;
+}): string {
+  const state = (enabled: boolean | undefined): string => (enabled === false ? "off" : "on");
+  return `This message uses the integrations chosen in Settings: MCP servers ${state(configuration.mcp_servers_enabled)}, plugins ${state(configuration.plugins_enabled)}, skills ${state(configuration.skills_enabled)}. The model and effort you choose here apply to this discussion only.`;
+}

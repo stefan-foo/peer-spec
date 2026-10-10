@@ -1,0 +1,1011 @@
+//! A discussion's follow-ups: messages a person writes while the discussion's own agent turn runs,
+//! kept in order until that turn ends (SPEC-008 D42). The list is durable and owned here, never by
+//! an interface, so every interface (and later every peer of a shared discussion) sees the same
+//! messages waiting.
+//!
+//! - **Queue** ([`Workbench::queue_follow_up`]) takes a saved reply-draft revision in one
+//!   transaction, idempotently by its submission identity like `submit_and_act`: the text moves
+//!   into the list and the draft is cleared as a submission clears it. Text with the same mode and
+//!   choice as the last waiting follow-up is appended to it after a blank line, so what is shown
+//!   is exactly what will be posted. When the discussion has neither a turn nor waiting
+//!   follow-ups, the call is a plain `submit_and_act` and its receipt says so.
+//! - **Delivery**: when a run of the discussion ends and its worker has finished, the worker
+//!   settles the list ([`Workbench::settle_follow_ups`]), decided by the run's committed status,
+//!   never by timing. A completed run posts the first waiting follow-up and acts on it as
+//!   `submit_and_act` would; the rest wait for that turn. A stopped or failed run, a completed run
+//!   that left an agent question unanswered, and a restart hold every waiting follow-up with the
+//!   reason; a refused delivery holds them with the refusal. Held follow-ups are only ever sent by
+//!   the person.
+//! - **Edit**, **remove** and **send now** act on one follow-up at its displayed version; send now
+//!   steers the discussion's running turn, else posts and acts at once.
+//!
+//! Every committed change advances the discussion's follow-up version and publishes
+//! [`crate::ChangeKind::FollowUpsChanged`]. Follow-up text never enters diagnostics.
+use super::{
+    AgentActionIntent, AgentChoice, AgentRunStatus, TurnPreparation, WorkerPhase, capture,
+    persistence,
+    steering::{self, PreparedSteering, SteeringAdmission},
+    submission::{
+        Effect, SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason,
+        started_or_queued, stored_receipt,
+    },
+};
+use crate::conversations::{Draft, valid_id};
+use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection, wire::required_option};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+/// Schema 12 → 13. Follow-ups are ordered by `ordinal`; a `hold_reason` of `NULL` is waiting.
+/// `discussion_follow_up_versions` counts each discussion's committed changes for its notices. A
+/// deleted discussion's follow-ups and receipts are removed with its other live data.
+const SCHEMA: &str = "
+CREATE TABLE discussion_follow_ups (
+    ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    body TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK(mode IN ('Ask','Agent')),
+    choice TEXT,
+    hold_reason TEXT CHECK(hold_reason IN ('TurnStopped','TurnFailed','QuestionPending','Restarted','DeliveryRefused')),
+    hold_detail TEXT CHECK(hold_detail IS NULL OR hold_reason IS NOT NULL),
+    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+    version INTEGER NOT NULL DEFAULT 1 CHECK(version>0)
+);
+CREATE INDEX discussion_follow_ups_conversation ON discussion_follow_ups(conversation_id,ordinal);
+CREATE TABLE discussion_follow_up_versions (
+    conversation_id TEXT PRIMARY KEY REFERENCES conversations(id),
+    version INTEGER NOT NULL CHECK(version>=0)
+);
+CREATE TRIGGER discussion_follow_up_added AFTER INSERT ON discussion_follow_ups BEGIN
+    INSERT OR IGNORE INTO discussion_follow_up_versions(conversation_id,version) VALUES(NEW.conversation_id,0);
+    UPDATE discussion_follow_up_versions SET version=version+1 WHERE conversation_id=NEW.conversation_id;
+END;
+CREATE TRIGGER discussion_follow_up_changed AFTER UPDATE ON discussion_follow_ups BEGIN
+    UPDATE discussion_follow_up_versions SET version=version+1 WHERE conversation_id=NEW.conversation_id;
+END;
+CREATE TRIGGER discussion_follow_up_removed AFTER DELETE ON discussion_follow_ups BEGIN
+    UPDATE discussion_follow_up_versions SET version=version+1 WHERE conversation_id=OLD.conversation_id;
+END;
+CREATE TABLE discussion_follow_up_receipts (
+    submission_id TEXT PRIMARY KEY,
+    content_digest TEXT NOT NULL,
+    conversation_id TEXT NOT NULL REFERENCES conversations(id),
+    receipt TEXT NOT NULL
+);
+CREATE TRIGGER discussion_follow_ups_deleted AFTER INSERT ON discussion_deletions BEGIN
+    DELETE FROM discussion_follow_ups WHERE conversation_id=NEW.conversation_id;
+    DELETE FROM discussion_follow_up_receipts WHERE conversation_id=NEW.conversation_id;
+END;";
+
+/// The most follow-ups one discussion keeps.
+const MAX_FOLLOW_UPS: usize = 20;
+/// SQL condition for a follow-up `f` eligible for automatic delivery. Held messages are not queued.
+pub(crate) const WAITING_FOLLOW_UP: &str = "f.hold_reason IS NULL";
+/// The most text one follow-up holds: what a person's message may hold, since it is posted as one.
+const MAX_FOLLOW_UP_BYTES: usize = 64 * 1024;
+/// Delivery attempts after the first waiting follow-up changed while its turn was prepared.
+const DELIVERY_ATTEMPTS: usize = 4;
+
+/// Schema 12 → 13: the follow-up tables, inside the caller's upgrade transaction.
+pub(crate) fn upgrade_to_13(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(SCHEMA)?;
+    Ok(())
+}
+
+/// What a follow-up asks the agent when it is posted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum FollowUpMode {
+    /// Ask the agent (answer only).
+    Ask,
+    /// Request edits under the specification's effective editing mode.
+    Agent,
+}
+
+impl FollowUpMode {
+    fn submit_mode(self) -> SubmitMode {
+        match self {
+            Self::Ask => SubmitMode::Ask,
+            Self::Agent => SubmitMode::Agent,
+        }
+    }
+
+    fn intent(self) -> AgentActionIntent {
+        match self {
+            Self::Ask => AgentActionIntent::Answer,
+            Self::Agent => AgentActionIntent::RequestEdit,
+        }
+    }
+
+    fn stored(self) -> &'static str {
+        match self {
+            Self::Ask => "Ask",
+            Self::Agent => "Agent",
+        }
+    }
+}
+
+/// Why a follow-up is no longer sent automatically. Only the person sends a held follow-up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum FollowUpHoldReason {
+    /// The turn it waited for was stopped (also by closing the app).
+    TurnStopped,
+    /// The turn it waited for failed, or could not record its outcome.
+    TurnFailed,
+    /// The turn completed but left an agent question unanswered.
+    QuestionPending,
+    /// The app restarted while it was waiting.
+    Restarted,
+    /// Delivery was refused (capacity, an untrusted project, a pending mode change, …); the
+    /// state's `detail` says why.
+    DeliveryRefused,
+}
+
+/// Whether a follow-up is sent automatically when the discussion's turn ends.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum FollowUpState {
+    Waiting,
+    Held {
+        reason: FollowUpHoldReason,
+        /// The refusal, for [`FollowUpHoldReason::DeliveryRefused`].
+        detail: Option<String>,
+    },
+}
+
+/// One message waiting for the discussion's turn to end.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FollowUp {
+    pub id: String,
+    pub conversation_id: String,
+    /// One-based place among the discussion's follow-ups; the first is delivered first.
+    pub position: i64,
+    pub body: String,
+    pub mode: FollowUpMode,
+    /// The provider choice of its turn; `None` uses the discussion's model, else Settings.
+    pub choice: Option<AgentChoice>,
+    pub created_at: String,
+    /// Advances with every change of this follow-up; commands refuse an older one.
+    pub version: i64,
+    pub state: FollowUpState,
+}
+
+/// A discussion's follow-ups in delivery order, at the version a `FollowUpsChanged` notice names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FollowUpList {
+    pub conversation_id: String,
+    pub version: i64,
+    pub follow_ups: Vec<FollowUp>,
+}
+
+/// Keeps a saved reply-draft revision as a follow-up; identities and digests as in
+/// [`SubmitRequest`]. On the interface wire every field is required and unknown fields are refused.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FollowUpRequest {
+    pub draft_id: String,
+    pub draft_revision: i64,
+    pub submission_id: String,
+    pub content_digest: String,
+    pub mode: FollowUpMode,
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
+    pub choice: Option<AgentChoice>,
+}
+
+impl FollowUpRequest {
+    /// The same text as a submission, for validation, replay and the no-turn case.
+    fn submission(&self) -> SubmitRequest {
+        SubmitRequest {
+            draft_id: self.draft_id.clone(),
+            draft_revision: self.draft_revision,
+            submission_id: self.submission_id.clone(),
+            content_digest: self.content_digest.clone(),
+            mode: self.mode.submit_mode(),
+            target_run: None,
+            choice: self.choice.clone(),
+            refinement_id: None,
+        }
+    }
+}
+
+/// The durable outcome of [`Workbench::queue_follow_up`], returned again for an identical retry.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum FollowUpReceipt {
+    /// The text waits as `follow_up_id`; `appended` when it joined the last waiting follow-up.
+    Queued {
+        submission_id: String,
+        draft_id: String,
+        draft_revision: i64,
+        conversation_id: String,
+        follow_up_id: String,
+        appended: bool,
+    },
+    /// Nothing was running or waiting: the text was posted and acted on now (`submit_and_act`).
+    Submitted { receipt: SubmitReceipt },
+}
+
+/// What sending a follow-up did: the posted message and the run, job or steering request, all
+/// identified by `submission_id` except a steered run (as in [`SubmitReceipt`]).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct FollowUpDelivery {
+    pub follow_up_id: String,
+    pub conversation_id: String,
+    pub message_id: String,
+    pub submission_id: String,
+    pub action: SubmitAction,
+}
+
+impl Workbench {
+    /// Keeps a saved reply-draft revision as a follow-up of its discussion's running turn, or
+    /// submits it now when nothing is running or waiting; see the module documentation. Refuses
+    /// as `submit_and_act` does: a reused identity with other content, a stale revision
+    /// (`Conflict`), an empty or oversized text; more than [`MAX_FOLLOW_UPS`] follow-ups is a
+    /// `Limit`.
+    pub fn queue_follow_up(
+        &self,
+        request: FollowUpRequest,
+    ) -> Result<FollowUpReceipt, WorkbenchError> {
+        let submission = request.submission();
+        submission.validate()?;
+        {
+            let reads = self.core.reads()?;
+            if let Some(receipt) = replayed(&reads, &request, &submission)? {
+                return Ok(receipt);
+            }
+        }
+        let queued = {
+            let _in_flight = self.agents.begin_submission(&request.submission_id);
+            self.commit_follow_up(&request, &submission)?
+        };
+        match queued {
+            Some(receipt) => Ok(receipt),
+            None => Ok(FollowUpReceipt::Submitted {
+                receipt: self.submit_and_act(submission)?,
+            }),
+        }
+    }
+
+    /// The queue transaction; `None` when the draft must be submitted now instead.
+    fn commit_follow_up(
+        &self,
+        request: &FollowUpRequest,
+        submission: &SubmitRequest,
+    ) -> Result<Option<FollowUpReceipt>, WorkbenchError> {
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(receipt) = replayed(&transaction, request, submission)? {
+            return Ok(Some(receipt));
+        }
+        let reused: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)",
+            [&request.submission_id],
+            |row| row.get(0),
+        )?;
+        if reused {
+            return Err(WorkbenchError::InvalidInput(
+                "This submission identity was already used by another command.".into(),
+            ));
+        }
+        let head = match state.transient_drafts.get(&request.draft_id) {
+            Some(transient) => transient.draft.revision,
+            None => crate::conversations::required_draft(&transaction, &request.draft_id)?.revision,
+        };
+        if head != request.draft_revision {
+            return Err(WorkbenchError::Conflict(
+                "The draft changed after this text was prepared. Submit its current text.".into(),
+            ));
+        }
+        let draft = crate::conversations::required_draft(&transaction, &request.draft_id)?;
+        let Some(conversation_id) = draft.conversation_id else {
+            // A first message has no discussion, so no turn to wait for.
+            return Ok(None);
+        };
+        crate::conversations::deletion::require_live(&transaction, &conversation_id)?;
+        let follow_ups = load_all(&transaction, &conversation_id)?;
+        let waiting = follow_ups
+            .iter()
+            .any(|follow_up| follow_up.state == FollowUpState::Waiting);
+        if !waiting && !self.has_turn(&transaction, &conversation_id, None)? {
+            return Ok(None);
+        }
+        let (_, title, body) = crate::conversations::reply_text(
+            &transaction,
+            &request.draft_id,
+            request.draft_revision,
+        )?;
+        let (follow_up_id, appended) = match follow_ups.last() {
+            Some(last)
+                if last.state == FollowUpState::Waiting
+                    && last.mode == request.mode
+                    && last.choice == request.choice =>
+            {
+                let joined = format!("{}\n\n{body}", last.body);
+                require_size(&joined)?;
+                transaction.execute(
+                    "UPDATE discussion_follow_ups SET body=?2,version=version+1 WHERE id=?1",
+                    params![last.id, joined],
+                )?;
+                (last.id.clone(), true)
+            }
+            _ => {
+                if follow_ups.len() >= MAX_FOLLOW_UPS {
+                    return Err(WorkbenchError::Limit(format!(
+                        "A discussion keeps at most {MAX_FOLLOW_UPS} follow-ups. Send or remove one first."
+                    )));
+                }
+                require_size(&body)?;
+                let id = uuid::Uuid::new_v4().to_string();
+                let choice = request
+                    .choice
+                    .as_ref()
+                    .map(serde_json::to_string)
+                    .transpose()?;
+                transaction.execute(
+                    "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,choice) VALUES(?1,?2,?3,?4,?5)",
+                    params![id, conversation_id, body, request.mode.stored(), choice],
+                )?;
+                (id, false)
+            }
+        };
+        crate::conversations::clear_taken_draft(
+            &transaction,
+            &request.draft_id,
+            request.draft_revision,
+            &title,
+        )?;
+        let receipt = FollowUpReceipt::Queued {
+            submission_id: request.submission_id.clone(),
+            draft_id: request.draft_id.clone(),
+            draft_revision: request.draft_revision,
+            conversation_id: conversation_id.clone(),
+            follow_up_id,
+            appended,
+        };
+        transaction.execute(
+            "INSERT INTO discussion_follow_up_receipts(submission_id,content_digest,conversation_id,receipt) VALUES(?1,?2,?3,?4)",
+            params![
+                request.submission_id,
+                request.content_digest,
+                conversation_id,
+                serde_json::to_string(&receipt)?
+            ],
+        )?;
+        transaction.commit()?;
+        publish_follow_ups(&state, &conversation_id)?;
+        Ok(Some(receipt))
+    }
+
+    /// The discussion's follow-ups in delivery order, from the read pool.
+    pub fn list_follow_ups(&self, conversation_id: &str) -> Result<FollowUpList, WorkbenchError> {
+        valid_id(conversation_id)?;
+        let reads = self.core.reads()?;
+        crate::conversations::required_conversation(&reads, conversation_id)?;
+        Ok(FollowUpList {
+            conversation_id: conversation_id.to_owned(),
+            version: version(&reads, conversation_id)?,
+            follow_ups: load_all(&reads, conversation_id)?,
+        })
+    }
+
+    /// Takes a follow-up back into its discussion's reply draft `draft_id` (after the draft's text
+    /// and a blank line, or as its text) in one transaction, and returns the saved draft. Refuses
+    /// a changed follow-up or draft revision (`Conflict`), a draft of another discussion
+    /// (`InvalidInput`) and a follow-up that was sent or removed (`NotFound`).
+    pub fn edit_follow_up(
+        &self,
+        follow_up_id: &str,
+        expected_version: i64,
+        draft_id: &str,
+        expected_draft_revision: i64,
+    ) -> Result<Draft, WorkbenchError> {
+        valid_id(follow_up_id)?;
+        valid_id(draft_id)?;
+        let mut state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let follow_up = load_one(&transaction, follow_up_id)?;
+        require_version(&follow_up, expected_version)?;
+        let draft = crate::conversations::append_to_reply(
+            &transaction,
+            state.transient_drafts.get(draft_id),
+            draft_id,
+            &follow_up.conversation_id,
+            expected_draft_revision,
+            &follow_up.body,
+        )?;
+        transaction.execute(
+            "DELETE FROM discussion_follow_ups WHERE id=?1",
+            [follow_up_id],
+        )?;
+        transaction.commit()?;
+        state.transient_drafts.remove(draft_id);
+        publish_follow_ups(&state, &follow_up.conversation_id)?;
+        Ok(draft)
+    }
+
+    /// Removes a follow-up at its displayed version; nothing is posted.
+    pub fn remove_follow_up(
+        &self,
+        follow_up_id: &str,
+        expected_version: i64,
+    ) -> Result<(), WorkbenchError> {
+        valid_id(follow_up_id)?;
+        let state = self.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let follow_up = load_one(&transaction, follow_up_id)?;
+        require_version(&follow_up, expected_version)?;
+        transaction.execute(
+            "DELETE FROM discussion_follow_ups WHERE id=?1",
+            [follow_up_id],
+        )?;
+        transaction.commit()?;
+        publish_follow_ups(&state, &follow_up.conversation_id)
+    }
+
+    /// Sends a waiting or held follow-up at its displayed version now: it steers the discussion's
+    /// running turn (a turn that ended meanwhile starts a new one with the follow-up's mode), or,
+    /// with no turn running, is posted and acted on as its mode says. Everything is one
+    /// transaction; a refusal (a turn that cannot be steered yet, capacity, …) keeps the
+    /// follow-up.
+    pub fn send_follow_up_now(
+        &self,
+        follow_up_id: &str,
+        expected_version: i64,
+    ) -> Result<FollowUpDelivery, WorkbenchError> {
+        valid_id(follow_up_id)?;
+        let (follow_up, owner, target) = {
+            let reads = self.core.reads()?;
+            let follow_up = load_one(&reads, follow_up_id)?;
+            require_version(&follow_up, expected_version)?;
+            let owner =
+                crate::conversations::required_conversation(&reads, &follow_up.conversation_id)?
+                    .owner()?;
+            let target = super::personal_run_ids(&reads, &follow_up.conversation_id)?.0;
+            (follow_up, owner, target)
+        };
+        let submission_id = uuid::Uuid::new_v4().to_string();
+        let _in_flight = self.agents.begin_submission(&submission_id);
+        let steering = target
+            .as_deref()
+            .map(|target| PreparedSteering::prepare(&self.core, target))
+            .transpose()?;
+        let turn = self.prepare_follow_up_turn(&owner, &follow_up);
+        let state = self.writer()?;
+        persistence::recover_published(&state)?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let current = load_one(&transaction, follow_up_id)?;
+        require_version(&current, expected_version)?;
+        if super::personal_run_ids(&transaction, &current.conversation_id)?.0 != target {
+            return Err(WorkbenchError::Conflict(
+                "The discussion's turn changed while this follow-up was prepared. Send it again."
+                    .into(),
+            ));
+        }
+        let steer = target.as_deref().zip(steering.as_ref());
+        let (delivery, effect) =
+            self.post_and_act(&state, &transaction, &current, &submission_id, turn, steer)?;
+        transaction.commit()?;
+        crate::conversations::publish_changed(&state, &current.conversation_id)?;
+        publish_follow_ups(&state, &current.conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(delivery)
+    }
+
+    /// Settles the discussion's follow-ups after the worker of `run_id` finished (its outcome is
+    /// committed); called by that worker, which is still counted as the discussion's turn until
+    /// `phase` is settled. Nothing happens while another turn of the discussion is in progress
+    /// (its own end settles them). Otherwise a completed run delivers the first waiting
+    /// follow-up, and any other outcome holds every waiting one; `stopped` says the worker was
+    /// told to stop, so a run that completed anyway counts as stopped. A failure is logged with
+    /// its code only; the follow-ups then stay as stored and are held at the next start.
+    pub(super) fn settle_follow_ups(&self, run_id: &str, stopped: bool, phase: &WorkerPhase) {
+        if let Err(error) = self.deliver_or_hold(run_id, stopped, phase) {
+            crate::diagnostics_log::warning(
+                "agent.follow_ups",
+                format_args!(
+                    "follow-ups after run {run_id} were not settled ({})",
+                    error.code()
+                ),
+            );
+        }
+        phase.settled();
+    }
+
+    fn deliver_or_hold(
+        &self,
+        run_id: &str,
+        stopped: bool,
+        phase: &WorkerPhase,
+    ) -> Result<(), WorkbenchError> {
+        for _ in 0..DELIVERY_ATTEMPTS {
+            // Decided under the writer, so a follow-up queued meanwhile is either seen here or
+            // finds this worker settled and no turn.
+            let (first, owner) = {
+                let state = self.writer()?;
+                // A closing workbench delivers and holds nothing; the next open holds what waits.
+                if self.agents.is_closing() {
+                    phase.settled();
+                    return Ok(());
+                }
+                let connection = &state.store.connection;
+                let Some(run) = persistence::load(connection, run_id)? else {
+                    phase.settled();
+                    return Ok(());
+                };
+                if self.has_turn(connection, &run.conversation_id, Some(run_id))? {
+                    phase.settled();
+                    return Ok(());
+                }
+                let Some(first) = first_waiting(connection, &run.conversation_id)? else {
+                    phase.settled();
+                    return Ok(());
+                };
+                if let Some(reason) = hold_reason(connection, &run, stopped)? {
+                    hold_waiting(&state, &run.conversation_id, reason, None)?;
+                    phase.settled();
+                    return Ok(());
+                }
+                (first, run.owner()?)
+            };
+            let turn = self.prepare_follow_up_turn(&owner, &first);
+            let state = self.writer()?;
+            if self.agents.is_closing() {
+                phase.settled();
+                return Ok(());
+            }
+            persistence::recover_published(&state)?;
+            let conversation_id = first.conversation_id.as_str();
+            if self.has_turn(&state.store.connection, conversation_id, Some(run_id))? {
+                phase.settled();
+                return Ok(());
+            }
+            match first_waiting(&state.store.connection, conversation_id)? {
+                None => {
+                    phase.settled();
+                    return Ok(());
+                }
+                // Changed while its turn was prepared: prepare the current one.
+                Some(current) if current.version != first.version || current.id != first.id => {
+                    continue;
+                }
+                Some(_) => {}
+            }
+            let transaction = rusqlite::Transaction::new_unchecked(
+                &state.store.connection,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            let submission_id = uuid::Uuid::new_v4().to_string();
+            match self.post_and_act(&state, &transaction, &first, &submission_id, turn, None) {
+                Ok((_, effect)) => {
+                    transaction.commit()?;
+                    crate::conversations::publish_changed(&state, conversation_id)?;
+                    publish_follow_ups(&state, conversation_id)?;
+                    // A started turn now holds the discussion; a queued job settles the rest
+                    // when its own run ends.
+                    phase.settled();
+                    return self.apply_effect(state, effect);
+                }
+                Err(refusal) => {
+                    drop(transaction);
+                    hold_waiting(
+                        &state,
+                        conversation_id,
+                        FollowUpHoldReason::DeliveryRefused,
+                        Some(&refusal.to_string()),
+                    )?;
+                    phase.settled();
+                    return Ok(());
+                }
+            }
+        }
+        Err(WorkbenchError::Conflict(
+            "The first follow-up changed repeatedly while its delivery was prepared.".into(),
+        ))
+    }
+
+    /// The turn of a follow-up, prepared without the writer as `submit_and_act` prepares one.
+    fn prepare_follow_up_turn(
+        &self,
+        owner: &crate::conversations::DiscussionOwner,
+        follow_up: &FollowUp,
+    ) -> TurnPreparation {
+        TurnPreparation::prepare(
+            &self.core,
+            capture::AdmissionContext::prepare_for_owner(&self.core, owner),
+            follow_up.choice.clone(),
+        )
+    }
+
+    /// Posts `follow_up` as the person's message and acts on it inside the caller's open
+    /// transaction, then removes it: steers `steer`'s run when given (a run that ended starts a
+    /// new turn), otherwise starts or queues a turn as its mode says. The run, job or steering
+    /// identity is `submission_id`. Commits nothing; the caller commits, publishes and applies
+    /// the effect.
+    fn post_and_act(
+        &self,
+        state: &WriterSection<'_>,
+        transaction: &Connection,
+        follow_up: &FollowUp,
+        submission_id: &str,
+        turn: TurnPreparation,
+        steer: Option<(&str, &PreparedSteering)>,
+    ) -> Result<(FollowUpDelivery, Effect), WorkbenchError> {
+        let conversation_id = follow_up.conversation_id.as_str();
+        let message_id = uuid::Uuid::new_v4().to_string();
+        crate::conversations::post_question_answer(
+            transaction,
+            conversation_id,
+            &message_id,
+            &follow_up.body,
+        )?;
+        let message_version =
+            crate::conversations::required_conversation(transaction, conversation_id)?
+                .message_version;
+        let act = |reason: Option<TurnStartReason>| {
+            let acted = self.act(
+                state,
+                transaction,
+                submission_id,
+                (conversation_id, &message_id, message_version),
+                follow_up.mode.intent(),
+                None,
+                Some(turn),
+            )?;
+            Ok::<_, WorkbenchError>(started_or_queued(acted, reason))
+        };
+        let (action, effect) = match steer {
+            Some((target, prepared)) => {
+                match steering::admit(transaction, prepared, target, submission_id, &message_id, 1)?
+                {
+                    SteeringAdmission::Admitted(_) => (
+                        SubmitAction::Steered {
+                            run_id: target.to_owned(),
+                        },
+                        Effect::Steered(target.to_owned()),
+                    ),
+                    SteeringAdmission::Ended => act(Some(TurnStartReason::SteeringTargetEnded))?,
+                }
+            }
+            None => act(None)?,
+        };
+        transaction.execute(
+            "DELETE FROM discussion_follow_ups WHERE id=?1",
+            [&follow_up.id],
+        )?;
+        Ok((
+            FollowUpDelivery {
+                follow_up_id: follow_up.id.clone(),
+                conversation_id: conversation_id.to_owned(),
+                message_id,
+                submission_id: submission_id.to_owned(),
+                action,
+            },
+            effect,
+        ))
+    }
+
+    /// Whether the discussion has its own turn that follow-ups wait for, other than `except`: a
+    /// personal run in progress, or the worker of a personal run that has not settled the
+    /// follow-ups yet. Lock order: the caller holds the writer; the lifecycle map is taken last.
+    fn has_turn(
+        &self,
+        connection: &Connection,
+        conversation_id: &str,
+        except: Option<&str>,
+    ) -> Result<bool, WorkbenchError> {
+        let running: bool = connection.query_row(
+            &format!(
+                "SELECT EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=?1 AND r.id IS NOT ?2
+                 AND {} AND NOT {})",
+                super::ACTIVE_RUN,
+                super::WORKER_RUN
+            ),
+            params![conversation_id, except],
+            |row| row.get(0),
+        )?;
+        if running {
+            return Ok(true);
+        }
+        let active = crate::execution::recover_lock(&self.agents.active);
+        Ok(active.iter().any(|(id, run)| {
+            run.conversation_id == conversation_id
+                && !run.editing_worker
+                && Some(id.as_str()) != except
+                && !run.worker.is_finished()
+                && run.phase.awaits_settlement()
+        }))
+    }
+}
+
+/// Holds every waiting follow-up after a restart, before any interface or worker runs: nothing
+/// is sent automatically after the app was closed (the caller publishes nothing; no one listens
+/// yet).
+pub(crate) fn hold_after_restart(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE discussion_follow_ups SET hold_reason='Restarted',version=version+1 WHERE hold_reason IS NULL",
+        [],
+    )?;
+    Ok(())
+}
+
+/// Publishes `FollowUpsChanged` for the discussion's committed follow-up version, if it ever had
+/// follow-ups.
+pub(crate) fn publish_follow_ups(
+    state: &WriterSection<'_>,
+    conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    let version = state
+        .store
+        .connection
+        .query_row(
+            "SELECT version FROM discussion_follow_up_versions WHERE conversation_id=?1",
+            [conversation_id],
+            |row| row.get::<_, i64>(0),
+        )
+        .optional();
+    if let Ok(None) = version {
+        return Ok(());
+    }
+    state.publish(ChangeKind::committed(
+        version.map(Option::unwrap_or_default),
+        |version| ChangeKind::FollowUpsChanged {
+            conversation_id: conversation_id.to_owned(),
+            version,
+        },
+    ))?;
+    let (specification_id, project_id): (Option<String>, Option<String>) =
+        state.store.connection.query_row(
+            "SELECT specification_id,project_id FROM conversations WHERE id=?1",
+            [conversation_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+    let owner = crate::conversations::DiscussionOwner::from_columns(
+        specification_id.as_deref(),
+        project_id.as_deref(),
+    )?;
+    crate::conversations::publish_groups(state, &owner, Some(conversation_id))
+}
+
+/// The stored outcome of `request`'s identity: a follow-up receipt, or the submission receipt of
+/// a call that submitted now. A reuse with other content is refused.
+fn replayed(
+    connection: &Connection,
+    request: &FollowUpRequest,
+    submission: &SubmitRequest,
+) -> Result<Option<FollowUpReceipt>, WorkbenchError> {
+    let stored = connection
+        .query_row(
+            "SELECT content_digest,receipt FROM discussion_follow_up_receipts WHERE submission_id=?1",
+            [&request.submission_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()?;
+    if let Some((digest, receipt)) = stored {
+        let receipt: FollowUpReceipt = serde_json::from_str(&receipt)?;
+        let same_draft = matches!(&receipt, FollowUpReceipt::Queued { draft_id, .. } if *draft_id == request.draft_id);
+        if digest != request.content_digest || !same_draft {
+            return Err(WorkbenchError::InvalidInput(
+                "Submission reused with different content. Use a new submission identity for new text.".into(),
+            ));
+        }
+        return Ok(Some(receipt));
+    }
+    Ok(stored_receipt(connection, submission)?
+        .map(|receipt| FollowUpReceipt::Submitted { receipt }))
+}
+
+fn require_size(body: &str) -> Result<(), WorkbenchError> {
+    if body.len() > MAX_FOLLOW_UP_BYTES {
+        return Err(WorkbenchError::Limit(
+            "A follow-up holds at most 64 KiB, as a message does. Send the waiting one first."
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+fn require_version(follow_up: &FollowUp, expected: i64) -> Result<(), WorkbenchError> {
+    if follow_up.version != expected {
+        return Err(WorkbenchError::Conflict(
+            "This follow-up changed. Review it again.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Why the end of `run` holds the waiting follow-ups, or `None` to deliver the first one.
+fn hold_reason(
+    connection: &Connection,
+    run: &super::AgentRun,
+    stopped: bool,
+) -> Result<Option<FollowUpHoldReason>, WorkbenchError> {
+    Ok(match run.status {
+        AgentRunStatus::Completed if stopped => Some(FollowUpHoldReason::TurnStopped),
+        AgentRunStatus::Completed => {
+            let unanswered: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_question_drafts d WHERE d.run_id=?1
+                     AND json_extract(d.request,'$.is_async_message')
+                     AND NOT EXISTS(SELECT 1 FROM agent_answers a WHERE a.run_id=d.run_id AND a.request_id=d.request_id))",
+                [&run.run_id],
+                |row| row.get(0),
+            )?;
+            unanswered.then_some(FollowUpHoldReason::QuestionPending)
+        }
+        AgentRunStatus::Stopped => Some(FollowUpHoldReason::TurnStopped),
+        // A run still recorded as in progress could not record its outcome.
+        AgentRunStatus::Failed
+        | AgentRunStatus::Interrupted
+        | AgentRunStatus::Preparing
+        | AgentRunStatus::Running
+        | AgentRunStatus::WaitingForAnswers
+        | AgentRunStatus::Applying
+        | AgentRunStatus::Queued => Some(FollowUpHoldReason::TurnFailed),
+    })
+}
+
+/// Holds every waiting follow-up of the discussion with `reason` in its own transaction on the
+/// section's writer, then publishes.
+fn hold_waiting(
+    state: &WriterSection<'_>,
+    conversation_id: &str,
+    reason: FollowUpHoldReason,
+    detail: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    state.store.connection.execute(
+        "UPDATE discussion_follow_ups SET hold_reason=?2,hold_detail=?3,version=version+1
+         WHERE conversation_id=?1 AND hold_reason IS NULL",
+        params![conversation_id, stored_reason(reason), detail],
+    )?;
+    publish_follow_ups(state, conversation_id)
+}
+
+fn stored_reason(reason: FollowUpHoldReason) -> &'static str {
+    match reason {
+        FollowUpHoldReason::TurnStopped => "TurnStopped",
+        FollowUpHoldReason::TurnFailed => "TurnFailed",
+        FollowUpHoldReason::QuestionPending => "QuestionPending",
+        FollowUpHoldReason::Restarted => "Restarted",
+        FollowUpHoldReason::DeliveryRefused => "DeliveryRefused",
+    }
+}
+
+/// The discussion's committed follow-up version; 0 before its first follow-up.
+fn version(connection: &Connection, conversation_id: &str) -> Result<i64, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT version FROM discussion_follow_up_versions WHERE conversation_id=?1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .unwrap_or(0))
+}
+
+const COLUMNS: &str =
+    "id,conversation_id,body,mode,choice,hold_reason,hold_detail,created_at,version";
+
+/// A follow-up row before its position is known.
+type Row = (
+    String,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    String,
+    i64,
+);
+
+fn read_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+    Ok((
+        row.get(0)?,
+        row.get(1)?,
+        row.get(2)?,
+        row.get(3)?,
+        row.get(4)?,
+        row.get(5)?,
+        row.get(6)?,
+        row.get(7)?,
+        row.get(8)?,
+    ))
+}
+
+/// Decodes a stored row; a value outside the schema is an error, never a default.
+fn decode(row: Row, position: i64) -> Result<FollowUp, WorkbenchError> {
+    let (id, conversation_id, body, mode, choice, reason, detail, created_at, version) = row;
+    let mode = match mode.as_str() {
+        "Ask" => FollowUpMode::Ask,
+        "Agent" => FollowUpMode::Agent,
+        other => {
+            return Err(WorkbenchError::Storage(format!(
+                "A follow-up records an unknown mode {other:?}."
+            )));
+        }
+    };
+    let state = match reason {
+        None => FollowUpState::Waiting,
+        Some(reason) => FollowUpState::Held {
+            reason: serde_json::from_value(serde_json::Value::String(reason))?,
+            detail,
+        },
+    };
+    Ok(FollowUp {
+        id,
+        conversation_id,
+        position,
+        body,
+        mode,
+        choice: choice
+            .map(|choice| serde_json::from_str(&choice))
+            .transpose()?,
+        created_at,
+        version,
+        state,
+    })
+}
+
+fn load_all(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Vec<FollowUp>, WorkbenchError> {
+    let mut query = connection.prepare(&format!(
+        "SELECT {COLUMNS} FROM discussion_follow_ups WHERE conversation_id=?1 ORDER BY ordinal"
+    ))?;
+    let rows = query
+        .query_map([conversation_id], read_row)?
+        .collect::<Result<Vec<_>, _>>()?;
+    rows.into_iter()
+        .zip(1..)
+        .map(|(row, position)| decode(row, position))
+        .collect()
+}
+
+fn load_one(connection: &Connection, follow_up_id: &str) -> Result<FollowUp, WorkbenchError> {
+    let row = connection
+        .query_row(
+            &format!(
+                "SELECT {COLUMNS},(SELECT COUNT(*) FROM discussion_follow_ups e
+                     WHERE e.conversation_id=f.conversation_id AND e.ordinal<=f.ordinal)
+                 FROM discussion_follow_ups f WHERE id=?1"
+            ),
+            [follow_up_id],
+            |row| Ok((read_row(row)?, row.get::<_, i64>(9)?)),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            WorkbenchError::NotFound("This follow-up was already sent or removed.".into())
+        })?;
+    decode(row.0, row.1)
+}
+
+fn first_waiting(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<FollowUp>, WorkbenchError> {
+    Ok(load_all(connection, conversation_id)?
+        .into_iter()
+        .find(|follow_up| follow_up.state == FollowUpState::Waiting))
+}
+
+#[cfg(test)]
+#[path = "follow_ups_tests.rs"]
+mod tests;

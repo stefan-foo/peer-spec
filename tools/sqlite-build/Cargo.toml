@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "peer-spec-sqlite-build"
+version = "0.1.0"
+edition = "2024"
+license-file = "../../LICENSE"
+publish = false
+rust-version = "1.98.0"
+
+# Std-only on purpose: the tool verifies and compiles a reviewed input, so it adds no
+# dependency of its own to review (SPEC-008 T1.3, G4).
+[[bin]]
+name = "sqlite-build"
+path = "src/main.rs"
+
+[dependencies]

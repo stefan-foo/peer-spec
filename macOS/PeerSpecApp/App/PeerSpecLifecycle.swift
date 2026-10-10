@@ -4,9 +4,9 @@ import Foundation
 /// What the Quit or Restart warning tells the person, derived from the core's shutdown preparation only: the
 /// native layer keeps no flags of its own about work in flight.
 struct QuitWarning: Equatable {
-    /// Running turns or editing jobs exist, so confirming stops Codex sessions and retains queued work.
+    /// Running turns or editing jobs exist, so confirming stops Codex sessions and pauses their queues.
     let stopsAgents: Bool
-    /// One line per kind of work that quitting stops, retains or interrupts.
+    /// One line per kind of work that quitting stops, pauses or interrupts.
     let lines: [String]
 
     init(_ preparation: ShutdownPreparation) {
@@ -24,7 +24,7 @@ struct QuitWarning: Equatable {
         }
         let queuedJobs = preparation.editingQueues.reduce(0) { $0 + $1.queuedJobIds.count }
         if queuedJobs > 0 {
-            lines.append("\(count(queuedJobs, "queued editing request", "queued editing requests")) will be kept. Eligible work continues when you reopen the app.")
+            lines.append("\(count(queuedJobs, "queued editing request", "queued editing requests")) will be paused, not cancelled, until you resume them.")
         }
         if !preparation.gitCheckouts.isEmpty {
             lines.append("\(count(preparation.gitCheckouts.count, "Git operation", "Git operations")) will be interrupted.")

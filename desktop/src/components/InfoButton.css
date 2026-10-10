@@ -1,0 +1,92 @@
+/* Info button: a quiet icon with a native-style popover (280 px wide, 12 px padding, callout text). */
+.ps-info {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.ps-info-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-1);
+  margin: 0;
+  color: var(--color-text-secondary);
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+}
+
+.ps-info-button:hover,
+.ps-info-button[aria-expanded="true"] {
+  color: var(--color-text);
+}
+
+.ps-info-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ps-info-description {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. */
+.ps-info-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  width: var(--size-popover-width);
+  max-width: calc(100vw - 16px);
+  padding: var(--space-4);
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-regular);
+  line-height: var(--line-height-prose);
+  color: var(--color-text);
+  text-align: start;
+  white-space: normal;
+  user-select: text;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.18),
+    0 1px 3px rgba(0, 0, 0, 0.12);
+  animation: ps-info-appear var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+/* A hover bridge so the pointer can cross the gap between the button and the popover. */
+.ps-info-popover::before {
+  position: absolute;
+  inset: -8px 0 auto;
+  height: 8px;
+  content: "";
+}
+
+.ps-info-popover[data-placement="top"]::before {
+  inset: auto 0 -8px;
+}
+
+@keyframes ps-info-appear {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .ps-info-popover {
+    border: 1px solid CanvasText;
+  }
+}

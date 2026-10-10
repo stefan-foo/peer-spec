@@ -1,0 +1,118 @@
+/* Application shell: base reset and the window layout. Uses design tokens only (src/theme). */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/*
+ * The window never scrolls. `clip`, unlike `hidden`, also refuses programmatic scrolling: the
+ * content frame's scrollIntoView (revealing a heading) would otherwise scroll these ancestors too.
+ */
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: clip;
+}
+
+body {
+  font-family: var(--font-family-ui);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  background: var(--color-content);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ps-icon {
+  flex: 0 0 auto;
+}
+
+.shell {
+  height: 100%;
+}
+
+.shell-sidebar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-sidebar);
+}
+
+.shell-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  container: content / inline-size;
+  overflow: clip;
+  background: var(--color-content);
+}
+
+/*
+ * A specification's two views, Document and Discussions, share the content column (DESIGN.md,
+ * improvement 67). Both fill it; the one not shown stays laid out at the same size but invisible and
+ * inert, so the reader keeps its reading position without reflowing.
+ */
+.content-views {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.content-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.content-view[data-inactive] {
+  visibility: hidden;
+}
+
+.reader {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: var(--space-6);
+  overflow: auto;
+}
+
+.empty-state {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.host-status {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* Text for assistive technology only, for example the text of a live region that has no visual. */
+.ps-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  white-space: nowrap;
+  clip-path: inset(50%);
+}

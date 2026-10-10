@@ -61,8 +61,9 @@ pub(super) fn execute(
         }
         cancellation.check()?;
         crate::conversations::deletion::require_live(&tx, &origin.conversation_id)?;
-        super::scheduling::generation(&state, &origin.specification_id)?;
-        super::scheduling::require_available(&state, &origin.specification_id)?;
+        let specification_id = origin.require_specification()?;
+        super::scheduling::generation(&state, specification_id)?;
+        super::scheduling::require_available(&state, specification_id)?;
         let count: i64 =
             tx.query_row("SELECT COUNT(*) FROM agent_reservations", [], |r| r.get(0))?;
         if count >= 4 {

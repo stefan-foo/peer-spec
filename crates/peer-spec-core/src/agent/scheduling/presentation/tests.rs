@@ -8,11 +8,12 @@ fn run(id: &str) -> AgentRun {
     AgentRun {
         run_id: id.into(),
         conversation_id: format!("chat-{id}"),
-        specification_id: "spec".into(),
+        specification_id: Some("spec".into()),
+        project_id: None,
         captured_message_version: 1,
         context_id: "context".into(),
         status: AgentRunStatus::Queued,
-        requested_model: "model".into(),
+        requested_model: crate::agent::ModelRef::codex("model"),
         requested_reasoning_effort: "high".into(),
         effective_model: None,
         effective_reasoning_effort: None,
@@ -43,6 +44,9 @@ fn job(id: &str, mode: EditingMode, state: EditingJobState, requires: Option<&st
         can_run_now: false,
         can_move_earlier: false,
         can_move_later: false,
+        can_revise: false,
+        can_retry: false,
+        prerequisite_choices: Vec::new(),
     }
 }
 
@@ -62,7 +66,7 @@ fn annotated(
     mut jobs: Vec<EditingJob>,
 ) -> (Vec<EditingJob>, Option<QueueBlocker>) {
     let run_now = run_now.iter().map(|id| (*id).to_owned()).collect();
-    let blocker = annotate_jobs(mode, paused, &run_now, &mut jobs);
+    let blocker = annotate_jobs(mode, false, paused, &run_now, &mut jobs);
     (jobs, blocker)
 }
 
@@ -187,7 +191,8 @@ fn a_paused_queue_names_the_ended_jobs_that_must_be_skipped() {
         ordered("failed", Failed),
         ordered("applied", Applied),
         ordered("rejected", Rejected),
-        ordered("cancelled", Cancelled),
+        // A stopped request (Stop, Quit) never holds the queue.
+        ordered("stopped", Cancelled),
         ordered("clarify", NeedsClarification),
         // Not skippable and not part of this blocker.
         ordered("recover", RecoveryRequired),
@@ -195,10 +200,129 @@ fn a_paused_queue_names_the_ended_jobs_that_must_be_skipped() {
         job("bypassed", EditingMode::ParallelSessions, Failed, None),
         queued("next", None),
     ];
-    let (_, blocker) = annotated(EditingMode::SequentialSessions, true, &[], jobs);
+    let (jobs, blocker) = annotated(EditingMode::SequentialSessions, true, &[], jobs);
     let blocker = blocker.expect("a blocker");
     assert_eq!(blocker.kind, QueueBlockerKind::NeedsAttention);
     assert_eq!(blocker.job_ids, ["failed", "rejected", "clarify"]);
+    // Every request that ended without a result, the stopped one included, offers Retry; a
+    // bypassed request and one waiting for recovery do not.
+    let retry: Vec<_> = jobs
+        .iter()
+        .filter(|job| job.can_retry)
+        .map(|job| job.job_id.as_str())
+        .collect();
+    assert_eq!(retry, ["failed", "rejected", "stopped", "clarify"]);
+}
+
+#[test]
+fn revision_offers_the_earlier_requests_that_were_not_skipped() {
+    use EditingJobState::*;
+    let ordered = |id: &str, state| job(id, EditingMode::SequentialSessions, state, None);
+    let jobs = vec![
+        ordered("applied", Applied),
+        ordered("skipped", Skipped),
+        queued("a", None),
+        queued("b", None),
+        job("parallel", EditingMode::ParallelSessions, Failed, None),
+    ];
+    let (jobs, _) = annotated(EditingMode::SequentialSessions, false, &[], jobs);
+    assert!(!find(&jobs, "applied").can_revise);
+    assert!(find(&jobs, "a").can_revise);
+    assert_eq!(find(&jobs, "a").prerequisite_choices, ["applied"]);
+    assert_eq!(find(&jobs, "b").prerequisite_choices, ["applied", "a"]);
+    // A Parallel session has no queue place to revise.
+    assert!(!find(&jobs, "parallel").can_revise);
+    assert!(find(&jobs, "parallel").prerequisite_choices.is_empty());
+}
+
+#[test]
+fn a_pending_mode_change_withholds_retry() {
+    let mut jobs = vec![job(
+        "failed",
+        EditingMode::SequentialSessions,
+        EditingJobState::Failed,
+        None,
+    )];
+    annotate_jobs(
+        EditingMode::SequentialSessions,
+        true,
+        true,
+        &HashSet::new(),
+        &mut jobs,
+    );
+    assert!(!jobs[0].can_retry);
+}
+
+#[test]
+fn stored_pause_texts_read_back_as_their_reason() {
+    use QueuePauseReason::*;
+    for reason in [
+        User,
+        Restart,
+        RestoreFailed,
+        RequestFailed,
+        ResultRejected,
+        NeedsClarification,
+        RecoveryRequired,
+        NeedsResubmission,
+    ] {
+        let text = reason.stored_text().expect("a canonical text");
+        assert_eq!(QueuePauseReason::from_stored(text), reason, "{text}");
+    }
+    assert_eq!(DispatchFailed.stored_text(), None);
+    // Texts written before reasons were typed.
+    for (text, reason) in [
+        (PAUSED_DURING_SHUTDOWN, Restart),
+        ("Predecessor needs attention: Rejected", ResultRejected),
+        ("Predecessor needs attention: Failed", RequestFailed),
+        ("Predecessor needs attention", RequestFailed),
+        (
+            "A required predecessor result is not fulfilled",
+            RequestFailed,
+        ),
+        ("The specification is unavailable.", DispatchFailed),
+    ] {
+        assert_eq!(QueuePauseReason::from_stored(text), reason, "{text}");
+    }
+}
+
+#[test]
+fn the_unsettled_sql_list_matches_the_predicate() {
+    use EditingJobState::*;
+    for state in [
+        Queued,
+        Running,
+        WaitingForReview,
+        Applied,
+        AlreadySatisfied,
+        NoChanges,
+        Failed,
+        Cancelled,
+        Rejected,
+        RecoveryRequired,
+        NeedsResubmission,
+        Skipped,
+        NeedsClarification,
+    ] {
+        let quoted = format!("'{state:?}'");
+        assert_eq!(
+            UNSETTLED_STATES.contains(&quoted),
+            state.unsettled(),
+            "{state:?}"
+        );
+        assert_eq!(
+            HOLDS_QUEUE_UNTIL_SKIPPED.contains(&quoted),
+            state.holds_queue_until_skipped(),
+            "{state:?}"
+        );
+        assert_eq!(REVISABLE.contains(&quoted), state.revisable(), "{state:?}");
+        assert_eq!(
+            HOLDS_PAUSED_QUEUE.contains(&quoted),
+            state.holds_paused_queue(),
+            "{state:?}"
+        );
+        assert_eq!(RETRYABLE.contains(&quoted), state.retryable(), "{state:?}");
+    }
 }
 
 #[test]
@@ -343,14 +467,23 @@ fn the_activity_of_a_real_queue_agrees_with_reorder_and_run_now() {
         ]
     );
 
-    // Withdrawal closes later positions without imposing an error hold.
+    // Remove withdraws the request without blocking or pausing anything: it is skipped, offers
+    // no Retry, and later positions close up.
     let withdrawn = &moved.jobs[1];
     app.cancel_queued_edit(&withdrawn.job_id, withdrawn.version)
         .unwrap();
-    let blocked = app.editing_activity(&fixture.specification_id).unwrap();
-    assert_eq!(blocked.blocker, None);
-    assert_eq!(find(&blocked.jobs, &third.run_id).queue_position, Some(2));
-    assert_eq!(find(&blocked.jobs, &first.run_id).queue_position, None);
+    let after = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(after.blocker, None);
+    assert_eq!(after.pause_reason, Some(QueuePauseReason::User));
+    let removed = find(&after.jobs, &first.run_id);
+    assert_eq!(removed.state, EditingJobState::Skipped);
+    assert_eq!(
+        removed.diagnostic.as_deref(),
+        Some("Removed before it started")
+    );
+    assert!(!removed.can_retry);
+    assert_eq!(removed.queue_position, None);
+    assert_eq!(find(&after.jobs, &third.run_id).queue_position, Some(2));
 }
 
 #[test]

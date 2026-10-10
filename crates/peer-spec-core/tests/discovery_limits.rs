@@ -31,7 +31,11 @@ fn limited_root_preserves_prior_rows_and_other_root_progress_until_a_complete_re
     fixture.write("project/.specs/First/README.md", "# First\n");
     let app = Workbench::new(fixture.path("data").to_str().unwrap()).unwrap();
     let added = app
-        .add_project(fixture.path("project").to_str().unwrap(), "Project")
+        .add_project(
+            fixture.path("project").to_str().unwrap(),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let retained_id = added.catalog.projects[0]
         .specifications

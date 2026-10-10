@@ -1,0 +1,84 @@
+// @vitest-environment happy-dom
+import { createElement as h } from "react";
+import { assert, describe, expect, it, vi } from "vitest";
+
+import { click, mount, query } from "../../components/mountForTest";
+import { ReviewBar } from "./ReviewBar";
+import { InlineSuggestionActions } from "./InlineSuggestionActions";
+import { orderedPassages } from "./inlineReviewModel";
+import { reviewDocuments, reviewPresentation } from "./reviewFixtures";
+import { ReviewStore } from "./reviewStore";
+import { EntityCache } from "../../app/entityCache";
+
+describe("reader review controls", () => {
+  it("names the specification-wide bulk scope and unplaced review, and announces a decision politely", () => {
+    const onDecide = vi.fn();
+    const onExactSource = vi.fn();
+    const suggestion = {
+      presentation: reviewPresentation(),
+      review: new ReviewStore(new EntityCache()).of("c1"),
+    };
+    const props = {
+      counts: [
+        { path: "requirements.md", count: 4 },
+        { path: "design.md", count: 2 },
+      ],
+      outstanding: 2,
+      unplaced: [suggestion],
+      busy: false,
+      source: false,
+      canShowRead: true,
+      canPrevious: false,
+      canNext: true,
+      onPrevious: vi.fn(),
+      onNext: vi.fn(),
+      onShowRead: vi.fn(),
+      onDecide,
+      onExactSource,
+      canAccept: true,
+      canReject: true,
+      announcement: "Change accepted.",
+    };
+    const view = mount(h(ReviewBar, props));
+    expect(query(view.container, '[role="toolbar"]').getAttribute("aria-label")).toBe("Review suggestions");
+    expect(view.container.textContent).toContain("4 changes in requirements.md · 2 changes in design.md");
+    expect(view.container.textContent).toContain("1 suggestion cannot be shown in place");
+    click(query(view.container, '[aria-label="Accept all 6 changes in 2 files in this specification"]'));
+    expect(onDecide).toHaveBeenCalledWith("acceptAll");
+    click(query(view.container, '[aria-label="Review exact source for suggestion 1"]'));
+    expect(onExactSource).toHaveBeenCalledWith(suggestion);
+    expect(query(view.container, '[aria-live="polite"]').textContent).toBe("Change accepted.");
+    view.rerender(h(ReviewBar, { ...props, source: true }));
+    expect(view.container.textContent).toContain("Show in Read");
+    expect(view.container.textContent).not.toContain("Previous");
+    view.unmount();
+  });
+
+  it("offers a block acceptance and labels whole-suggestion rejection honestly", () => {
+    const presentation = reviewPresentation();
+    const review = new ReviewStore(new EntityCache()).of("c1");
+    const entry = orderedPassages([{ presentation, review }], reviewDocuments)[0];
+    assert(entry !== undefined);
+    const onDecide = vi.fn();
+    const view = mount(
+      h(InlineSuggestionActions, {
+        entry,
+        title: "Requirements",
+        busy: false,
+        onDecide,
+        onDiscussion: vi.fn(),
+      }),
+    );
+    click(query(view.container, '[aria-label="Accept change in Requirements, block 3"]'));
+    expect(onDecide).toHaveBeenCalledWith(entry, {
+      kind: "acceptBlock",
+      relativePath: "requirements.md",
+      blockId: "block-2",
+    });
+    expect(
+      query(view.container, '[aria-label="Reject suggestion containing change in Requirements, block 3"]')
+        .title,
+    ).toContain("entire suggestion");
+    view.unmount();
+  });
+});

@@ -1,0 +1,266 @@
+// @vitest-environment happy-dom
+/**
+ * Behaviour of the shared renderer (`renderer/`, also used by the native macOS app) that depends
+ * neither on an engine's layout, sanitizer nor CSSOM: when Mermaid loads and which diagram
+ * configuration is rejected before Mermaid sees it (SPEC-008 T2.5, SCN-174). Mermaid is replaced
+ * by a stub, so these tests say nothing about its output. Under happy-dom DOMPurify does not
+ * sanitize (it unwraps the first node and keeps every attribute, even `onclick`) and constructed
+ * style sheets yield no rules, so the attribute allowlist (S-06) and diagram style scoping (S-05)
+ * are checked in browser engines instead.
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+
+import purifySource from "../../../../vendor/renderer/vendor/dompurify.js?raw";
+import viewportSource from "../../../../renderer/diagram-viewport.js?raw";
+import bridgeSource from "../../../../renderer/host-bridge.js?raw";
+import rendererSource from "../../../../renderer/renderer.js?raw";
+import rendererProtocol from "../../../../renderer/protocol.json";
+
+type RenderResult = { generation: number; diagrams?: number; superseded?: boolean };
+type MermaidStub = {
+  initialize: (configuration: unknown) => void;
+  render: (id: string, definition: string) => Promise<{ svg: string }>;
+};
+type RendererWindow = Window & {
+  peerSpecProtocol?: unknown;
+  peerSpecHost?: unknown;
+  mermaid?: MermaidStub;
+  peerSpecRender: (markup: string, generation: string, markers: object) => Promise<RenderResult>;
+  peerSpecSetDiscussionMarkers: (markers: Record<string, number>, generation: string) => boolean;
+  peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
+  peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
+};
+
+const rendererWindow = window as unknown as RendererWindow;
+const mermaidPath = "vendor/mermaid.js";
+let requestedScripts: HTMLScriptElement[] = [];
+
+function runScript(source: string) {
+  // The renderer scripts are classic scripts that publish globals, as in both hosts' documents.
+  (0, eval)(source);
+}
+
+function documentRoot(): HTMLElement {
+  const root = document.getElementById("document");
+  if (!root) throw new Error("The renderer document has no root.");
+  return root;
+}
+
+function render(markup: string): Promise<RenderResult> {
+  // Under happy-dom DOMPurify unwraps the first node of the markup, so a line break takes that place.
+  return rendererWindow.peerSpecRender(`\n${markup}`, "generation", {});
+}
+
+function diagram(definition: string): string {
+  const escaped = definition.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+  return `<pre data-ps-source="0"><code class="language-mermaid">${escaped}</code></pre>`;
+}
+
+function mermaidStub(svg: (id: string) => string = (id) => `<svg id="${id}"><g></g></svg>`) {
+  return {
+    initialize: vi.fn(),
+    // The leading line break is for happy-dom's DOMPurify, as in `render`.
+    render: vi.fn((id: string) => Promise.resolve({ svg: `\n${svg(id)}` })),
+  };
+}
+
+/**
+ * Renders with `stub` as Mermaid. Before the first load the renderer requests the script and the
+ * stub answers it; afterwards Mermaid stays defined, as in a host, and the stub replaces it.
+ */
+async function renderWithMermaid(markup: string, stub: MermaidStub): Promise<RenderResult> {
+  if (rendererWindow.mermaid !== undefined) {
+    rendererWindow.mermaid = stub;
+    return render(markup);
+  }
+  const rendering = render(markup);
+  await vi.waitFor(() => {
+    if (requestedScripts.length === 0) throw new Error("Mermaid was not requested yet.");
+  });
+  rendererWindow.mermaid = stub;
+  requestedScripts.forEach((script) => script.dispatchEvent(new Event("load")));
+  return rendering;
+}
+
+beforeAll(() => {
+  document.body.innerHTML = '<main id="document"></main>';
+  rendererWindow.peerSpecProtocol = rendererProtocol;
+  rendererWindow.peerSpecHost = {
+    post: () => undefined,
+    assetURL: () => "asset:",
+    documentURL: () => "document:",
+    citationURL: () => "citation:",
+  };
+  // The scripts the renderer adds are recorded, not loaded: happy-dom has no packaged directory.
+  const append = document.head.appendChild.bind(document.head);
+  vi.spyOn(document.head, "appendChild").mockImplementation(<T extends Node>(node: T): T => {
+    if (node instanceof HTMLScriptElement) {
+      requestedScripts.push(node);
+      return node;
+    }
+    return append(node);
+  });
+  runScript(purifySource);
+  runScript(bridgeSource);
+  runScript(viewportSource);
+  runScript(rendererSource);
+});
+
+afterEach(() => {
+  requestedScripts = [];
+});
+
+// The order matters: Mermaid is loaded once per renderer document, by the second test.
+describe("Mermaid loading", () => {
+  it("does not load Mermaid for a document without a diagram", async () => {
+    await render(
+      '<p data-ps-source="0">Plain text</p><pre><code class="language-rust">fn main() {}</code></pre>',
+    );
+
+    expect(requestedScripts).toEqual([]);
+    expect(documentRoot().querySelector("p")?.textContent).toBe("Plain text");
+  });
+
+  it("loads the packaged Mermaid script once a document contains a diagram", async () => {
+    const stub = mermaidStub();
+
+    const result = await renderWithMermaid(diagram("flowchart TD\nA-->B"), stub);
+
+    expect(requestedScripts.map((script) => script.getAttribute("src"))).toEqual([mermaidPath]);
+    expect(stub.render).toHaveBeenCalledOnce();
+    expect(result.diagrams).toBe(1);
+  });
+});
+
+describe("Mermaid configuration (SCN-174)", () => {
+  it.each([
+    ["an init directive", "%%{init: {'theme': 'dark'}}%%\nflowchart TD\nA-->B"],
+    [
+      "an initialize directive later in the text",
+      "flowchart TD\n%%{ initialize: {'securityLevel': 'loose'} }%%\nA-->B",
+    ],
+    [
+      "front-matter config that sets themeCSS",
+      "---\nconfig:\n  themeCSS: 'body { display: none }'\n---\nflowchart TD\nA-->B",
+    ],
+    [
+      "front-matter config beside a title",
+      "---\ntitle: Flow\nconfig: {securityLevel: loose}\n---\nflowchart TD\nA-->B",
+    ],
+  ])("rejects %s before Mermaid sees it", async (_, definition) => {
+    const stub = mermaidStub();
+
+    await renderWithMermaid(diagram(definition), stub);
+
+    expect(documentRoot().querySelector(".diagram-error")?.textContent).toContain(
+      "configuration directives are not supported",
+    );
+    expect(documentRoot().querySelector(".mermaid-diagram")).toBeNull();
+    expect(stub.render).not.toHaveBeenCalled();
+  });
+
+  it("renders a diagram whose front matter only names a title", async () => {
+    const stub = mermaidStub();
+
+    await renderWithMermaid(diagram("---\ntitle: Order flow\n---\nflowchart TD\nA-->B"), stub);
+
+    expect(stub.render).toHaveBeenCalledOnce();
+    expect(documentRoot().querySelector(".mermaid-diagram svg")).not.toBeNull();
+  });
+});
+
+describe("Rendering a document again", () => {
+  it("copies a diagram rendered before instead of running Mermaid again", async () => {
+    const markup = diagram("flowchart TD\nCached-->Again");
+    const stub = mermaidStub();
+    await renderWithMermaid(markup, stub);
+
+    const result = await renderWithMermaid(markup, stub);
+
+    expect(stub.render).toHaveBeenCalledOnce();
+    expect(result.diagrams).toBe(1);
+    expect(documentRoot().querySelector(".mermaid-diagram svg")).not.toBeNull();
+  });
+
+  it("renders an equal second diagram of one document anew, so no two SVGs share an id", async () => {
+    const definition = "flowchart TD\nTwice-->Shown";
+    const stub = mermaidStub();
+    await renderWithMermaid(diagram(definition), stub);
+
+    await renderWithMermaid(diagram(definition) + diagram(definition), stub);
+
+    const ids = Array.from(documentRoot().querySelectorAll(".mermaid-diagram svg"), (svg) => svg.id);
+    expect(stub.render).toHaveBeenCalledTimes(2);
+    expect(ids).toHaveLength(2);
+    expect(new Set(ids).size).toBe(2);
+  });
+});
+
+describe("Appearance changes", () => {
+  it("replaces themed SVGs for the host's explicit appearance while preserving diagram viewports", async () => {
+    const stub = mermaidStub();
+    document.documentElement.dataset["appearance"] = "light";
+    await renderWithMermaid(diagram("flowchart TD\nTheme-->Changes"), stub);
+    const container = documentRoot().querySelector(".mermaid-diagram");
+    const viewport = container?.querySelector(".diagram-viewport");
+    const svg = container?.querySelector("svg");
+    expect(container?.getAttribute("data-peer-spec-appearance")).toBe("light");
+    document.documentElement.dataset["appearance"] = "dark";
+    await vi.waitFor(() => {
+      expect(container?.getAttribute("data-peer-spec-appearance")).toBe("dark");
+    });
+    expect(stub.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "dark" }));
+    expect(container?.querySelector("svg")).not.toBe(svg);
+    expect(documentRoot().querySelector(".mermaid-diagram")).toBe(container);
+    expect(container?.querySelector(".diagram-viewport")).toBe(viewport);
+    document.documentElement.dataset["appearance"] = "light";
+    await vi.waitFor(() => {
+      expect(container?.getAttribute("data-peer-spec-appearance")).toBe("light");
+    });
+    expect(stub.initialize).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "base" }));
+  });
+});
+
+describe("Source blocks after a new render", () => {
+  const paragraphs = (spans: number[]) =>
+    "\n" +
+    spans
+      .map((span) => `<p id="block-${String(span)}"><span data-ps-source="${String(span)}">Text</span></p>`)
+      .join("");
+
+  it("focuses the block that now holds a discussion's span, not the one that held it before", async () => {
+    await rendererWindow.peerSpecRender(paragraphs([0, 1, 2]), "blocks-1", {});
+    rendererWindow.peerSpecSetDiscussionMarkers({ marker: 2 }, "blocks-1");
+    rendererWindow.peerSpecSetFocusedDiscussion("marker");
+    expect(documentRoot().querySelector(".discussion-source-focused")?.id).toBe("block-2");
+
+    await rendererWindow.peerSpecRender(
+      '\n<h2 id="moved"><span data-ps-source="2">Moved</span></h2>' + paragraphs([0, 1]),
+      "blocks-2",
+      { marker: 2 },
+    );
+    rendererWindow.peerSpecSetFocusedDiscussion("marker");
+
+    expect(documentRoot().querySelectorAll(".discussion-source-focused")).toHaveLength(1);
+    expect(documentRoot().querySelector(".discussion-source-focused")?.id).toBe("moved");
+    expect(documentRoot().querySelectorAll(".discussion-marker")).toHaveLength(1);
+  });
+
+  it("offers one start control per source block", async () => {
+    await rendererWindow.peerSpecRender(paragraphs([0, 1, 2, 3]), "controls", {});
+
+    rendererWindow.peerSpecSetDiscussionCreationEnabled(true, "controls");
+
+    const controls = Array.from(
+      documentRoot().querySelectorAll<HTMLButtonElement>("button.discussion-start-control"),
+    );
+    expect(controls.map((control) => control.dataset.peerSpecDiscussionCreationFirstSpan)).toEqual([
+      "0",
+      "1",
+      "2",
+      "3",
+    ]);
+    expect(controls.every((control) => !control.hidden)).toBe(true);
+    expect(documentRoot().querySelectorAll(".discussion-start-description")).toHaveLength(4);
+  });
+});

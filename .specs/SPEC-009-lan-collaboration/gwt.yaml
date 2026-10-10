@@ -1,0 +1,1003 @@
+# Proposed behavior context; human review pending.
+---
+schema: openspec-gwt/v1
+capability: collaboration/durable-session-copies
+purpose: Preserve shared authority, verified replicas, retry, optional-capability
+  lifecycle, cross-app and offline-contribution boundaries for SPEC-009 (merged from
+  the former SPEC-002 and SPEC-003 manifests on 2026-10-05). Human meaning review is
+  pending; requirements.md is authoritative.
+owners:
+- Peer Spec contributors
+scope:
+  paths:
+  - ".specs/SPEC-009-lan-collaboration/requirements.md"
+  - ".specs/SPEC-009-lan-collaboration/design.md"
+  - ".specs/SPEC-009-lan-collaboration/protocol.md"
+  keywords:
+  - lan collaboration
+  - shared cursor
+  - follow participant
+  - durable guest copies
+  - optional collaboration capability
+  - protocol retry
+  - private conversation publication
+  - authority restore fence
+  - historical receipt recovery
+  - offline reconciliation
+  - external review capture
+  - native and tauri interoperability
+  - device key pairing
+  - known people
+  - shared project discussions
+assumptions:
+- id: ASM-001
+  statement: One host owns shared source; leaving it does not elect a new authority.
+- id: ASM-002
+  statement: A verified shared base exists before private work can be reconciled.
+requirements:
+- id: REQ-013
+  title: Preserve each role's complete local copy
+  statement: Both roles SHALL retain the last complete verified local revision and
+    received history when hosting stops; project-copy failure SHALL NOT roll back
+    shared state.
+  invariants:
+  - id: INV-001
+    statement: A partial source download never replaces the active complete revision.
+  - id: INV-002
+    statement: A divergent project file is not silently overwritten by replication.
+  scenarios:
+  - id: SCN-038
+    title: Host departure preserves Viewer and Contributor copies
+    kind: example
+    given:
+    - A Viewer and a Contributor each have a fully downloaded revision A
+    when:
+    - The host stops sharing
+    then:
+    - Both retain A and received history for offline use; neither starts another authority
+      automatically
+    native_tests: []
+  - id: SCN-040
+    title: Local project divergence does not stop the app replica
+    kind: counterexample
+    given:
+    - Keep in project is enabled at revision A and a local file differs from its recorded
+      base
+    when:
+    - Revision B arrives
+    then:
+    - B becomes available in verified app storage, the project copy pauses for comparison,
+      and the local edit remains intact
+    native_tests: []
+  - id: SCN-042
+    title: Stopping a partial transfer leaves the previous revision active
+    kind: counterexample
+    given:
+    - A guest has complete revision A and a partial download of B
+    when:
+    - The host stops sharing
+    then:
+    - A remains the active offline revision, B is marked incomplete, and shutdown
+      needs no guest agreement
+    native_tests: []
+- id: REQ-019
+  title: Check current role at the host boundary
+  statement: The host SHALL deny guest acceptance and restore, and deny Contributor-only
+    publication commands from Viewers, including commands queued before downgrade.
+  invariants:
+  - id: INV-003
+    statement: Downloaded content and prior authorship do not grant current source-edit
+      permission.
+  scenarios:
+  - id: SCN-039
+    title: A Viewer cannot accept a visible proposal
+    kind: counterexample
+    given:
+    - A Viewer has a reviewed proposal visible
+    when:
+    - Their client sends AcceptGroup
+    then:
+    - The host denies the operation and source/history outcomes remain unchanged
+    native_tests: []
+  - id: SCN-152
+    title: Contributor proposal permission does not grant source application
+    kind: counterexample
+    given:
+    - A Contributor has published a valid proposal and can preview a historical revision
+    when:
+    - Their client submits proposal acceptance or Restore
+    then:
+    - Both source-changing commands are denied without changing proposal, history or source
+    - The host can separately review and apply the change
+    native_tests: []
+  - id: SCN-044
+    title: A queued proposal loses permission after downgrade
+    kind: counterexample
+    given:
+    - A Contributor's proposal publication is queued locally and the owner has downgraded
+      that member to Viewer
+    when:
+    - The queued command reaches the host
+    then:
+    - The host denies Contributor-only publication while preserving the member's local
+      input and prior history
+    native_tests: []
+  - id: SCN-050
+    title: Another device key cannot redeem a bound invitation
+    kind: counterexample
+    given:
+    - An invitation is already bound to a guest device key
+    when:
+    - A device with a different key attempts to redeem it
+    then:
+    - Pairing is denied and no source/history is released
+    native_tests: []
+- id: REQ-020
+  title: Distinguish host commitment from replica receipt
+  statement: A host SHALL acknowledge its durable result independently of guest receipt,
+    reconcile retries once and reject history rollback.
+  invariants:
+  - id: INV-004
+    statement: A slow member never becomes a quorum requirement for host commitment
+      or stop.
+  - id: INV-005
+    statement: Recovery and retry cannot finalize the same source operation twice.
+  scenarios:
+  - id: SCN-041
+    title: One slow guest does not delay the other members
+    kind: example
+    given:
+    - Four guests are connected and one stops receiving
+    when:
+    - The host commits a human message
+    then:
+    - The host acknowledges its durable record without that guest; other guests receive
+      it and the slow guest uses bounded catch-up
+    native_tests: []
+  - id: SCN-045
+    title: An old backup cannot silently become current authority
+    kind: counterexample
+    given:
+    - A normal host backup is older than a guest's acknowledged history
+    when:
+    - That restored host attempts reconnection
+    then:
+    - The guest detects history mismatch and preserves newer local data; restoring
+      authority requires a new session and admission
+    native_tests: []
+  - id: SCN-049
+    title: Lost pairing result does not create a second admission
+    kind: example
+    given:
+    - An invitation was bound to one device key and its approval result was lost
+    when:
+    - The same device retries the same pairing operation with the same key
+    then:
+    - The host returns the same membership result without admitting another device
+    native_tests: []
+- id: REQ-026
+  title: Restore source while retaining attributed history
+  statement: A checked restoration SHALL append a new source revision and preserve
+    intervening review history; attribution SHALL distinguish acceptance from proposal
+    authorship.
+  invariants:
+  - id: INV-006
+    statement: Selecting or restoring a historical source revision never rewinds the
+      shared event sequence or removes later conversations.
+  - id: INV-007
+    statement: An externally detected file change does not establish the host or an
+      agent as its author.
+  scenarios:
+  - id: SCN-051
+    title: The acceptor differs from the agent proposal's submitter
+    kind: example
+    given:
+    - Alex published a Codex proposal changing three linked files
+    when:
+    - Host Bozidar Tosic accepts its exact group
+    then:
+    - One History step names Bozidar as acceptor and Alex/Codex as proposal provenance,
+      with all three file differences; it does not claim Bozidar manually authored
+      them
+    native_tests: []
+  - id: SCN-052
+    title: Restoring text and assets keeps later conversations
+    kind: example
+    given:
+    - Current revision C has later chats and a changed text file, added file and changed
+      diagram asset compared with retained revision A
+    when:
+    - The host previews and accepts Restore A against C
+    then:
+    - New revision D contains A's specification file set/bytes, records the restoring
+      member and A, retains C and the later chats/permissions, and synchronizes normally
+      without an agent run
+    native_tests: []
+  - id: SCN-053
+    title: Intervening source acceptance invalidates restore consent
+    kind: counterexample
+    given:
+    - A restore preview targets A against current revision C
+    when:
+    - Another editor commits D before that restore is accepted
+    then:
+    - The old acceptance is rejected as stale with source D preserved; refreshing
+      the preview requires fresh consent
+    native_tests: []
+- id: REQ-016
+  title: Show recorded times without using clocks as authority
+  statement: Messages and revisions SHALL expose their recorded times while shared
+    ordering remains independent of clock values.
+  invariants:
+  - id: INV-008
+    statement: Device or host clock movement never resolves a source conflict or reorders
+      acknowledged events.
+  scenarios:
+  - id: SCN-057
+    title: Delayed delivery retains written and shared times
+    kind: example
+    given:
+    - A message was submitted locally at 09:42 while disconnected
+    when:
+    - It commits on the host at 10:16 after reconnect
+    then:
+    - Its shared row shows 10:16 and retains Written offline 09:42 in details; full
+      date/timezone and original identity remain available without a duplicate message
+    native_tests: []
+  - id: SCN-058
+    title: Host clock rollback does not reorder source history
+    kind: counterexample
+    given:
+    - Two revisions have increasing host sequences but the host clock moves backward
+      between them
+    when:
+    - Members view History in different timezones
+    then:
+    - Both see the same sequence order with locally formatted recorded times; clock
+      values do not overwrite source or reorder history
+    native_tests: []
+- id: REQ-029
+  title: A local captured skill selection owns execution intent
+  statement: Only explicit submission of a valid local skill selection SHALL invoke
+    the participant's provider; stored command text SHALL remain inert.
+  invariants:
+  - id: INV-012
+    statement: A received skill name or path never becomes a local invocation selection.
+  scenarios:
+  - id: SCN-069
+    title: Pasted and received commands remain text
+    kind: counterexample
+    given:
+    - A shared human message contains slash-command text originally pasted into Message
+      mode
+    when:
+    - The message is replayed during catch-up
+    then:
+    - The command remains text on every participant's device and no skill or model
+      turn starts
+    native_tests: []
+- id: REQ-030
+  title: Captured review outcomes preserve current discussion authority
+  statement: Review results SHALL remain tied to captured source/messages and SHALL
+    NOT bypass current publication, source acceptance or resolution checks.
+  invariants:
+  - id: INV-013
+    statement: Staging an external review result neither publishes a reply nor changes
+      shared source or resolution.
+  scenarios:
+  - id: SCN-073
+    title: A later human reply requires renewed publication review
+    kind: counterexample
+    given:
+    - A review result answers the captured version of D2 and another human has since
+      replied
+    when:
+    - The Contributor publishes that result
+    then:
+    - The result remains tied to its original capture and requires refreshed local
+      publication review; the newer reply stays visible/open and no stale resolution
+      or acceptance occurs
+    native_tests: []
+  - id: SCN-074
+    title: A lost staging response does not duplicate or publish a result
+    kind: counterexample
+    given:
+    - A scoped external Codex capture for spec A already has a staged result
+    when:
+    - The external skill retries the identical submission after losing its response
+    then:
+    - The same private result is returned without duplicate storage, a shared reply,
+      a source write or resolution
+    native_tests: []
+  - id: SCN-076
+    title: A capture token cannot read another specification
+    kind: counterexample
+    given:
+    - A valid external capture token belongs only to spec A
+    when:
+    - Its holder requests a file from spec B
+    then:
+    - The request returns no B content or metadata and does not broaden the capture
+    native_tests: []
+- id: REQ-033
+  title: Run and review host global iterations
+  statement: An explicit host global iteration SHALL apply only verified specification-folder
+    changes through the recorded run/review lifecycle, while ordinary inline proposals
+    remain separately accepted.
+  invariants:
+  - id: INV-015
+    statement: A global iteration cannot write before its host, baseline, effective
+      review mode and specification-folder scope are recorded.
+  - id: INV-016
+    statement: A verified global-iteration source revision is visible before Keep,
+      while an unverified or partial transfer never becomes a complete shared revision.
+  - id: INV-017
+    statement: A checked Undo never overwrites unrelated or externally changed source,
+      and a source-mutation reservation never replays a stale blocked action.
+  scenarios:
+  - id: SCN-085
+    title: A running host iteration publishes verified live revisions
+    kind: example
+    given:
+    - A host global iteration is running in manual mode with admitted teammates
+    when:
+    - The agent saves a permitted specification file
+    then:
+    - The actual saved change becomes a verified live revision labelled as running,
+      visible before Keep, with unchanged chat availability
+    native_tests: []
+  - id: SCN-089
+    title: Pending manual review reserves source mutation
+    kind: counterexample
+    given:
+    - The host's global iteration awaits its manual Keep/Undo decision and a guest
+      has an inline proposal
+    when:
+    - The host requests acceptance of the guest proposal
+    then:
+    - Source application is blocked with the proposal preserved; reading, discussion
+      and new proposal preparation remain available
+    native_tests: []
+- id: REQ-034
+  title: Show participant cursors and follow shared reading
+  statement: Presence and Follow SHALL remain transient, admitted-specification reader
+    behavior mapped to verified shared source content.
+  invariants:
+  - id: INV-018
+    statement: Presence never persists or discloses private drafts, local-only source,
+      other specifications, agent state or outside-application activity.
+  - id: INV-019
+    statement: Follow changes only the follower's same-spec reader location from a
+      verified source anchor and never controls their input, source or agent.
+  scenarios:
+  - id: SCN-096
+    title: Shared-reader cursors identify participants without a durable event
+    kind: example
+    given:
+    - A Viewer and a Contributor are reading the same admitted specification revision
+    when:
+    - One moves their pointer over shared content
+    then:
+    - The other sees that participant's identified cursor at the corresponding content
+      location, with no source edit, model turn or saved chat-history event
+    native_tests: []
+  - id: SCN-097
+    title: Follow preserves a draft and personal layout
+    kind: example
+    given:
+    - Alice follows Bob in specification A with an unsent reply retained locally
+    when:
+    - Bob navigates to another shared file within A and scrolls
+    then:
+    - Alice's reader follows the verified content position, retains her reply and
+      shows Following Bob without changing her text-size preference
+    native_tests: []
+  - id: SCN-098
+    title: Deliberate reader navigation ends Follow
+    kind: example
+    given:
+    - Alice is following Bob and has moved her pointer and typed into her reply without
+      leaving Follow
+    when:
+    - Alice scrolls the document herself
+    then:
+    - Following ends at Alice's chosen position and Follow again is available; her
+      draft remains intact
+    native_tests: []
+  - id: SCN-099
+    title: Unverified newer content has no invented cursor location
+    kind: counterexample
+    given:
+    - Bob's presence references a newer source revision that Alice has not fully downloaded
+    when:
+    - Alice's client receives his cursor/follow position
+    then:
+    - It reports the synchronizing location without drawing a cursor on old unrelated
+      text; only verified authorized content can restore that position
+    native_tests: []
+  - id: SCN-100
+    title: Follow cannot leave the shared specification boundary
+    kind: counterexample
+    given:
+    - Alice follows Bob in specification A
+    when:
+    - Bob opens another specification or a private local source view
+    then:
+    - Alice remains within A, receives no private document location or draft content,
+      and Follow does not resume across that boundary automatically
+    native_tests: []
+  - id: SCN-101
+    title: Disconnection expires presence without replay
+    kind: counterexample
+    given:
+    - Bob's live cursor is visible to an admitted participant
+    when:
+    - Bob disconnects or loses session access
+    then:
+    - His cursor is removed or expires and Follow becomes visibly unavailable; reconnect
+      does not replay old pointer movements or auto-follow him
+    native_tests: []
+- id: REQ-041
+  title: Keep interactive review responsive during transfer
+  statement: Under the declared healthy-LAN fixture, the app SHALL meet the measured
+    interaction budgets while bulk transfer proceeds independently.
+  invariants:
+  - id: INV-020
+    statement: Local pending presentation is never proof of host durable commitment.
+  scenarios:
+  - id: SCN-126
+    title: A bulk asset does not block a human comment
+    kind: example
+    given:
+    - Two admitted Macs meet the healthy-LAN fixture and an asset transfer is active
+    when:
+    - A 1 KiB human comment is submitted
+    then:
+    - Pending feedback, host commitment and remote rendering meet REQ-041 budgets
+    - No duplicate or false committed message appears
+    native_tests: []
+- id: REQ-042
+  title: Reject ambiguous replay and unverified state
+  statement: The protocol SHALL preserve authenticated one-effect operations and
+    complete verified replicas through retry, compatibility and transfer failures.
+  invariants:
+  - id: INV-021
+    statement: An operation identity cannot authorize two different immutable inputs.
+  - id: INV-022
+    statement: A known object digest never grants access outside its admitted session.
+  scenarios:
+  - id: SCN-127
+    title: Changed input cannot reuse a lost receipt identity
+    kind: counterexample
+    given:
+    - Operation K committed a human message and its reply was lost
+    when:
+    - The guest retries K with changed message bytes
+    then:
+    - The host reports OperationConflict and retains the original message
+    native_tests: []
+  - id: SCN-128
+    title: Live activity cannot fall between snapshot and catch-up
+    kind: example
+    given:
+    - A guest is downloading snapshot S and another member has posted after S
+    when:
+    - The guest completes snapshot verification and catches up
+    then:
+    - The posted event is applied exactly once after S with no missing interval
+    native_tests: []
+  - id: SCN-129
+    title: Corruption cannot activate an incomplete revision
+    kind: counterexample
+    given:
+    - The guest has complete revision A and a corrupted chunk for B
+    when:
+    - Verification fails or the link closes
+    then:
+    - A remains active and only verified chunks can resume
+    - Partial B is never rendered as complete
+    native_tests: []
+  - id: SCN-130
+    title: Incompatible protocol cannot partially synchronize
+    kind: counterexample
+    given:
+    - A peer has an incompatible major version or lacks a required event capability
+    when:
+    - It attempts to join or resume
+    then:
+    - Content transfer is refused visibly without changing retained local state
+    native_tests: []
+  - id: SCN-131
+    title: Cross-session digest knowledge is not object authority
+    kind: counterexample
+    given:
+    - A member knows a digest from another private specification
+    when:
+    - It requests that object through this session
+    then:
+    - No bytes or existence information from the other specification are disclosed
+    native_tests: []
+  - id: SCN-133
+    title: Reconnect preserves uncertain source outcome and newer input
+    kind: example
+    given:
+    - A guest has not received the revision from a host-accepted proposal and has a newer unsent draft
+    when:
+    - Its connection returns
+    then:
+    - The original host outcome and verified revision are synchronized without another acceptance or source write
+    - The newer draft remains private and intact
+    native_tests: []
+  - id: SCN-145
+    title: "Restored membership cannot revive revoked access"
+    kind: counterexample
+    given:
+    - "Bob was revoked; the host app database is restored from before revocation while the current platform fence remains"
+    when:
+    - "Bob reconnects first with his retained device key and matching old checkpoint"
+    then:
+    - "The host rejects old-authority access before content transfer and requires new authority and explicit admissions; Bob cannot restore access by presenting an old checkpoint"
+    native_tests: []
+  - id: SCN-146
+    title: "Ambiguous security transition fails closed"
+    kind: counterexample
+    given:
+    - "A Keychain security intent names the next generation but SQLite remains at the prior generation after an interruption"
+    when:
+    - "The host tries to resume the authority"
+    then:
+    - "The old authority cannot admit peers or deliver content; local evidence is retained and a new authority requires explicit admissions"
+    native_tests: []
+  - id: SCN-147
+    title: "Ended session permits narrowly authorized outcome recovery"
+    kind: example
+    given:
+    - "Guest proposal-publication operation K has a retained committed receipt whose reply was lost and its session has ended"
+    when:
+    - "The original device explicitly queries K through a newly host-approved receipt-only connection"
+    then:
+    - "The original outcome and result identifiers are returned without replaying K, reopening the old session, transferring source/history or changing the active guest revision"
+    native_tests: []
+  - id: SCN-148
+    title: "Old membership is insufficient for receipt recovery"
+    kind: counterexample
+    given:
+    - "A guest has an ended-session membership and an uncertain operation but no fresh receipt grant"
+    when:
+    - "It requests the historical outcome"
+    then:
+    - "Access is refused without receipt content or existence disclosure; the guest retains Unknown and cannot infer failure or retry permission"
+    native_tests: []
+- id: REQ-043
+  title: Activate and deactivate an optional collaboration capability
+  statement: The app SHALL keep collaboration disabled by default, enforce its
+    lifecycle in the core and preserve retained local work when deactivated.
+  invariants:
+  - id: INV-023
+    statement: Enabling the capability or reopening the app never starts a session.
+  - id: INV-024
+    statement: A disabled capability cannot be revived by queued callbacks or timers.
+  - id: INV-025
+    statement: Disconnection never implies rollback or success of admitted source work.
+  scenarios:
+  - id: SCN-135
+    title: A provider-free installation starts without peer networking
+    kind: example
+    given:
+    - Collaboration is disabled on a new installation without an agent
+    when:
+    - The user opens the app and Settings
+    then:
+    - Local work and the Collaboration switch are available without peer networking
+    native_tests: []
+  - id: SCN-136
+    title: Re-enabling does not resume old sessions or pending work
+    kind: example
+    given:
+    - Collaboration is disabled with retained sessions and pending comments
+    when:
+    - The user enables it or restarts after enabling
+    then:
+    - Share and Join become available while ended hosted sessions remain ended and other retained sessions stay paused
+    - No connection, outbox delivery or agent starts automatically
+    native_tests: []
+  - id: SCN-137
+    title: Deactivation fences all active session callbacks
+    kind: example
+    given:
+    - The app hosts A and has joined B with Follow and queued reconnect work
+    when:
+    - The user disables Collaboration
+    then:
+    - Both sessions disconnect, A ends, Follow stops and late callbacks are fenced
+    - Copies, drafts and received history remain readable
+    native_tests: []
+  - id: SCN-138
+    title: Deactivation and preference failure preserve source recovery
+    kind: counterexample
+    given:
+    - Source operation K is already admitted and preference persistence can fail
+    when:
+    - The user disables Collaboration
+    then:
+    - New collaboration and networking stop even on preference failure
+    - K settles through local recovery once without invented rollback or success
+    native_tests: []
+- id: REQ-018
+  title: Wait for private source work before sharing
+  statement: Share and Resume SHALL wait for private canonical writers and unresolved source review/recovery to settle before a fresh disclosure baseline.
+  invariants:
+  - id: INV-026
+    statement: A sharing transition never grants live disclosure to an already-running private writer.
+  scenarios:
+  - id: SCN-144
+    title: "Sharing waits for private source settlement"
+    kind: counterexample
+    given:
+    - "A private canonical iteration is running or its manual decision or source recovery remains unresolved"
+    when:
+    - "The host requests Share or Resume"
+    then:
+    - "Sharing is blocked without stopping the writer or broadcasting its saves; after settlement a fresh reviewed baseline is required before sharing newly private work"
+    native_tests: []
+- id: REQ-021
+  title: Capture all eligible shared human replies
+  statement: An explicit local agent continuation SHALL include eligible human replies from every shared participant without duplicate message versions or private-thread disclosure.
+  invariants:
+  - id: INV-027
+    statement: A human actor is not excluded from captured shared context because it is a peer actor rather than local-human.
+  scenarios:
+  - id: SCN-149
+    title: "Agent continuation includes peer human replies once"
+    kind: example
+    given:
+    - "Alice has an existing local provider context; Bob and Carol have posted new shared replies, including duplicate delivery of Bob's message"
+    when:
+    - "Alice explicitly asks the next question in that shared conversation"
+    then:
+    - "The captured human input includes both eligible replies once by message identity/version with attribution; private threads are excluded and neither peer provider starts"
+    native_tests: []
+- id: REQ-044
+  title: Publish owner-only conversations deliberately
+  statement: Owner-only conversations SHALL remain local until full reviewed publication commits one ordinary public conversation for the whole session audience.
+  invariants:
+  - id: INV-028
+    statement: Private conversation ownership and visibility are enforced before shared capture, projection and object export, independently of Global/Inline placement.
+  scenarios:
+  - id: SCN-139
+    title: "Private conversations stay outside shared capture"
+    kind: counterexample
+    given:
+    - "Alice has an owner-only conversation with a unique title, anchor, human reply and agent proposal in a shared specification"
+    when:
+    - "Bob joins and starts an explicitly shared-only global Ask"
+    then:
+    - "Bob receives none of that private conversation or its metadata; the shared-only capture excludes it, including on the host"
+    native_tests: []
+  - id: SCN-140
+    title: "Full reviewed publication becomes an ordinary public discussion"
+    kind: example
+    given:
+    - "Alice has reviewed the full posted private conversation and required evidence for the entire session audience"
+    when:
+    - "Alice chooses Make public with the unchanged preview"
+    then:
+    - "One public conversation contains the reviewed posted history and visible answers; drafts and provider internals remain private, later admitted members receive the shared history, and ordinary public rules apply without a reverse privacy toggle"
+    native_tests: []
+  - id: SCN-141
+    title: "Changed publication input invalidates consent"
+    kind: counterexample
+    given:
+    - "Alice reviewed private conversation version 4 and a later posted reply has made it version 5"
+    when:
+    - "Alice submits the version 4 Make public preview"
+    then:
+    - "Publication is refused as stale; version 5 and drafts remain local for a new review"
+    native_tests: []
+  - id: SCN-142
+    title: "Lost publication reply preserves one public identity"
+    kind: counterexample
+    given:
+    - "Make public operation K committed but Alice has not received its result"
+    when:
+    - "Alice reconnects and reconciles K by its original identity"
+    then:
+    - "The local conversation binds to the one committed public identity; no second history import or agent run occurs, and the UI never labels the uncertain interval definitely private"
+    native_tests: []
+  - id: SCN-143
+    title: "Private proposal preparation does not write shared source"
+    kind: example
+    given:
+    - "Alice has a private conversation based on shared revision A"
+    when:
+    - "Her explicitly invoked local agent returns a proposed source change"
+    then:
+    - "The proposal remains private and A is unchanged; shared source application requires reviewed publication, current permission and checked acceptance"
+    native_tests: []
+  - id: SCN-150
+    title: "Migration keeps old conversations undisclosed"
+    kind: counterexample
+    given:
+    - "A v1 installation contains local conversations and private provider history"
+    when:
+    - "It upgrades to the collaboration-capable schema"
+    then:
+    - "Existing conversations remain local and undisclosed; opening a shared spec exposes distinct New discussion and New private conversation actions without publishing old history"
+    native_tests: []
+  - id: SCN-151
+    title: "A publication cannot silently omit required history"
+    kind: counterexample
+    given:
+    - "A frozen full-history publication exceeds negotiated bounds or lacks a required evidence object"
+    when:
+    - "Its owner submits Make public"
+    then:
+    - "The entire publication is refused with its local history and drafts preserved; no shortened or partially public conversation is substituted"
+    native_tests: []
+- id: REQ-027
+  title: Reconcile private local revisions with one shared authority
+  statement: Private work SHALL survive host absence and reconcile against a retained
+    base and current host revision; shared acceptance SHALL remain explicit and acknowledge
+    only the submitted snapshot.
+  invariants:
+  - id: INV-009
+    statement: Receiving shared source never overwrites a private local head or uncaptured
+      project edits.
+  - id: INV-010
+    statement: Applying locally and reconnecting never authorize shared source acceptance.
+  scenarios:
+  - id: SCN-059
+    title: Private revisions survive restart while the host is absent
+    kind: example
+    given:
+    - The last shared revision is R and the host is offline
+    when:
+    - Bozidar applies two reviewed changes in Work locally and restarts
+    then:
+    - His local revisions and times remain available, shared R is unchanged and no
+      successor host exists
+    native_tests: []
+  - id: SCN-060
+    title: Compatible changes still require reviewed shared acceptance
+    kind: example
+    given:
+    - Local work L and returned host revision H descend from R with compatible edits
+    when:
+    - The Contributor reconciles L with H
+    then:
+    - The preview contains both sets of edits; publication produces a proposal against
+      H and source changes only after explicit shared acceptance
+    native_tests: []
+  - id: SCN-061
+    title: A later local clock cannot win an overlapping edit
+    kind: counterexample
+    given:
+    - Local L and host H make different edits to the same base passage
+    when:
+    - The Contributor reconnects with a later device timestamp than the host
+    then:
+    - Both changes and base R remain visible as a conflict; the later timestamp grants
+      no overwrite authority and acceptance remains blocked until resolution/review
+    native_tests: []
+  - id: SCN-062
+    title: Shared catch-up preserves uncaptured project edits
+    kind: counterexample
+    given:
+    - A project folder contains uncaptured edits while its app has local revisions
+    when:
+    - A newer shared revision downloads after reconnect
+    then:
+    - The shared app copy updates independently, project writes remain paused and
+      neither the uncaptured files nor private revisions are overwritten
+    native_tests: []
+  - id: SCN-064
+    title: An acknowledgement cannot consume newer local work
+    kind: counterexample
+    given:
+    - Local snapshot L was submitted and the Contributor has since created L2
+    when:
+    - The acknowledgement confirms acceptance of exactly L
+    then:
+    - Only L is marked integrated; L2 remains private work and project synchronization
+      is checked separately
+    native_tests: []
+  - id: SCN-065
+    title: A changed local head invalidates an unfrozen submission
+    kind: counterexample
+    given:
+    - A reviewed reconciliation targets host H and local L
+    when:
+    - The local head advances to L2 before Publish proposal freezes the reviewed submission
+    then:
+    - The stale local publication is rejected with L2 and the preview retained; a
+      refreshed comparison requires fresh consent
+    native_tests: []
+- id: REQ-074
+  title: Collaborate across both desktop apps
+  statement: The native macOS app and the Tauri app SHALL host and join the same
+    sessions through one core-owned protocol, preserving bytes and refusing paths a
+    participant cannot represent.
+  invariants:
+  - id: INV-029
+    statement: Which app a participant uses never changes authorization, ordering or
+      verified bytes.
+  scenarios:
+  - id: SCN-259
+    title: "A mixed session shares one ordered history"
+    kind: example
+    given:
+    - "Alice hosts specification A in the native macOS app; Bob joins from the Tauri app on Windows and Carol from the Tauri app on Linux"
+    when:
+    - "Bob posts a comment and Carol publishes a reviewed proposal"
+    then:
+    - "All three see the same ordered history and verified revision; the host accepts Carol's proposal through the same checked path as for any guest"
+    native_tests: []
+  - id: SCN-261
+    title: "A case-only path collision is reported, not overwritten"
+    kind: counterexample
+    given:
+    - "A shared revision on a Linux host contains two files whose names differ only by case"
+    when:
+    - "A guest on a case-insensitive file system syncs it or enables Keep in project"
+    then:
+    - "The app copy keeps both files by session file ID; the project copy reports the collision and writes neither file over the other"
+    native_tests: []
+  - id: SCN-262
+    title: "The other app on the same Mac does not adopt an identity silently"
+    kind: counterexample
+    given:
+    - "Alice enrolled as a guest from the native macOS app and later opens the same data directory in the macOS Tauri app"
+    when:
+    - "She resumes the retained session"
+    then:
+    - "The Tauri app uses the existing identity only if it can read it from the credential store; otherwise it requires re-enrollment without copying keys or silently creating a second member"
+    native_tests: []
+- id: REQ-084
+  title: Pair devices by pinned key and remember known people
+  statement: Each device SHALL use its own app-generated key pinned by the other side, a Secured session SHALL compare a code derived from both keys and the TLS session before Admit, an Open session SHALL rely on explicit Admit, and a known name with a different key SHALL never be trusted silently.
+  invariants:
+  - id: INV-030
+    statement: A name, an advertisement, an invitation link or a comparison code never admits a device by itself; only the host's explicit Admit does.
+  - id: INV-031
+    statement: The comparison code is never transmitted, accepted as input or stored, and a known entry alone grants no access.
+  scenarios:
+  - id: SCN-283
+    title: "Secured first-time pairing compares one code on both screens"
+    kind: example
+    given:
+    - "The host's session is Secured and Bob's device has never joined"
+    when:
+    - "Bob picks it in the nearby list and requests to join"
+    then:
+    - "Both screens show the same 6-digit code, the host sees Bob's name, device and key fingerprint, Admit is available only after the host has the code on screen and no content moves until Admit"
+    native_tests: []
+  - id: SCN-284
+    title: "A relayed connection produces different codes"
+    kind: counterexample
+    given:
+    - "A device relays between Bob and the host so each sees a different TLS session"
+    when:
+    - "Both screens show their codes"
+    then:
+    - "The codes differ, the people cancel, nothing is admitted or remembered, a retry shows a fresh code and a code typed anywhere is not accepted as a credential"
+    native_tests: []
+  - id: SCN-285
+    title: "Open pairing shows no code but still needs Admit"
+    kind: example
+    given:
+    - "The host's session is Open"
+    when:
+    - "Bob requests to join"
+    then:
+    - "No code is shown, the host sees Bob's name, device and key fingerprint and must press Admit, and before that Bob receives only pairing status"
+    native_tests: []
+  - id: SCN-286
+    title: "A known person rejoins with one click and no code"
+    kind: example
+    given:
+    - "Bob was admitted to an earlier session and his key is remembered"
+    when:
+    - "He joins the host's next session"
+    then:
+    - "He needs one click and no code, the host gets one Admit request showing the known name and role, and no content moves before it is approved"
+    native_tests: []
+  - id: SCN-287
+    title: "A known name with a different key is a warning, not trust"
+    kind: counterexample
+    given:
+    - "The host remembers Bob's key"
+    when:
+    - "A device with a different key presents the name Bob"
+    then:
+    - "The host sees that this is not the device known as Bob, the code or an extra confirmation is required, Bob's old key stays known and the new key is never merged into it silently"
+    native_tests: []
+  - id: SCN-288
+    title: "A changed host key stops the guest before it sends anything"
+    kind: counterexample
+    given:
+    - "Bob remembers the host's key"
+    when:
+    - "Bob connects to the same session identifier and the host presents a different key"
+    then:
+    - "Bob's app refuses before sending an identity, secret or request, shows a host-key-changed warning and continues only after Bob forgets the old host and pairs again"
+    native_tests: []
+  - id: SCN-289
+    title: "Forgetting a revoked known person restores first-time pairing"
+    kind: example
+    given:
+    - "Bob is a known person and has been revoked from the running session"
+    when:
+    - "The host forgets Bob and Bob later asks to join again"
+    then:
+    - "Revocation closed the old connections, Bob's next join is a first-time pairing with the session's mode and downloaded copies are not claimed erased"
+    native_tests: []
+  - id: SCN-290
+    title: "The invitation fallback verifies the host pin before the secret"
+    kind: example
+    given:
+    - "Multicast is blocked or the guest is on another subnet"
+    when:
+    - "The host copies an invitation and the guest pastes it"
+    then:
+    - "The guest verifies the host key pin before sending the secret and then follows the session's Secured or Open rules, and an expired, replayed or wrong-pin invitation yields no content"
+    native_tests: []
+  - id: SCN-291
+    title: "The advertisement carries only the minimal keys"
+    kind: counterexample
+    given:
+    - "The host turns on Visible nearby"
+    when:
+    - "A neighbor inspects the advertisement"
+    then:
+    - "It contains only the label, host display identity, session identifier, protocol major, mode hint and endpoint hint, with no path, invitation secret, code, source hash or membership"
+    native_tests: []
+- id: REQ-085
+  title: Share project discussions and creation proposals
+  statement: A session's disclosure SHALL be able to include the project's discussions and creation proposals, with private agent discussions kept local and creation of a specification host-only.
+  invariants:
+  - id: INV-032
+    statement: A private project discussion and its creation proposals have no wire presence before their owner publishes them, and a published creation proposal never creates anything without the host.
+  scenarios:
+  - id: SCN-292
+    title: "Selected project discussions and creation proposals are shared"
+    kind: example
+    given:
+    - "Alice shares specification A of project P and selects P's project discussions and a pending creation proposal in the Share preview"
+    when:
+    - "Bob joins"
+    then:
+    - "Bob sees those project discussions and the creation proposal, and does not see Alice's private project discussions, other specifications of P or any host path"
+    native_tests: []
+  - id: SCN-293
+    title: "Only the host creates a specification from a shared proposal"
+    kind: counterexample
+    given:
+    - "A Contributor has published a creation proposal into the session"
+    when:
+    - "The Contributor and then a Viewer submit Create specification"
+    then:
+    - "Both are denied, the host reviews and creates it once through the journalled creation and the new specification is not in the session until the host shares it"
+    native_tests: []
+  - id: SCN-294
+    title: "A private project discussion and its proposal stay private"
+    kind: counterexample
+    given:
+    - "Alice has a private project discussion in which her agent produced a creation proposal"
+    when:
+    - "The session runs and Bob joins"
+    then:
+    - "Bob receives neither, and after Alice makes the discussion public a shared proposal with fresh shared evidence appears and is not acceptable until separately reviewed"
+    native_tests: []
+  - id: SCN-295
+    title: "Existing project discussions and creation proposals stay undisclosed on upgrade"
+    kind: example
+    given:
+    - "A schema upgrade finds local project discussions and creation proposals"
+    when:
+    - "It runs and a session starts"
+    then:
+    - "They remain local and undisclosed and enter a session only through the Share preview or Make public"
+    native_tests: []
+references:
+  code: []
+  native_tests: []

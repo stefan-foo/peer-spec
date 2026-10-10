@@ -1,0 +1,86 @@
+// Steps on the fixture project (`scripts/e2e/fixtures/reading-project`) that several scenarios share.
+
+import { StepFailure } from "../window.mjs";
+
+/** The name the scenarios give the fixture project in the sidebar. */
+export const FIXTURE_PROJECT_NAME = "Reading fixture";
+/** The fixture specification's title, from the first heading of its requirements. */
+export const FIXTURE_SPECIFICATION = "E2E-001-reading-fixture";
+
+/**
+ * Adds the launched app's fixture project through the Add project dialog: the name, the folder
+ * typed as an absolute path (the native folder dialog cannot be driven), Trust, then Add.
+ */
+export async function addFixtureProject(app) {
+  const { window } = app;
+  // The empty state appears once the catalog is read; a click before that can be lost.
+  await window.waitForText("No projects", { timeout: 20_000 });
+  await window.clickByName("Add project…", { role: "button" });
+  await window.waitForName("Add project", { role: "dialog" });
+  await window.click(".add-project-dialog input[type=text]:not([placeholder])");
+  await window.type(FIXTURE_PROJECT_NAME);
+  await window.click('.add-project-dialog input[placeholder="Choose a folder"]');
+  await window.type(app.projectDirectory);
+  await window.clickByName("Trust", { role: "radio" });
+  await window.clickByName("Add", { role: "button" });
+  await window.waitForName(FIXTURE_PROJECT_NAME, { role: "treeitem", timeout: 30_000 });
+  // The footer reads `Git…` until the first repository read lands (about 1–2 s), then the branch.
+  await window.waitForName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button", timeout: 20_000 });
+}
+
+/** The title bar's document tabs: the conventional documents' quick tabs, then the switcher (an icon, so no text, while a quick tab is shown). */
+export const FIXTURE_FILE_TABS = ["Requirements", "Design", "Tasks", ""];
+
+/** The label of the document tabs' selected tab, or null while none is selected. */
+export function selectedFileTab(window) {
+  return window.evaluate(`document.querySelector('.file-strip [role="tab"][aria-selected="true"]')?.textContent ?? null`);
+}
+
+/**
+ * What the title bar holds, read in the page: the app name, whether the specification title, the
+ * file strip, the presentation control and the View menu are drawn, and the labels of its buttons.
+ */
+export function titleBarContents(window) {
+  return window.evaluate(`(() => {
+    const bar = document.querySelector(".titlebar-content");
+    return {
+      appName: bar.querySelector(".toolbar-app-name")?.textContent ?? null,
+      title: bar.querySelector(".toolbar-title") !== null,
+      strip: bar.querySelector(".file-strip") !== null,
+      presentation: bar.querySelector('[role="radiogroup"][aria-label="Presentation"]') !== null,
+      view: bar.querySelector('button[aria-label="View"]') !== null,
+      buttons: [...bar.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
+    };
+  })()`);
+}
+
+/** Fails unless the title bar holds only the app name and the panel tools, as on Home: no document tools. */
+export function assertHomeTitleBar(contents) {
+  if (contents.appName !== "Peer Spec") {
+    throw new StepFailure(`The title bar names the app ${JSON.stringify(contents.appName)}; expected "Peer Spec".`);
+  }
+  const tools = ["title", "strip", "presentation", "view"].filter((tool) => contents[tool]);
+  if (tools.length > 0) {
+    throw new StepFailure(`Home's title bar draws document tools: ${tools.join(", ")} (buttons: ${contents.buttons.join(", ")}).`);
+  }
+}
+
+/** The reader's content surface: the sandboxed frame of the shared renderer. */
+export const READER_FRAME = "iframe.content-surface-frame";
+
+/**
+ * Opens `document` (its file name in the project tree) of the fixture specification and waits
+ * until the reader's content surface shows `heading`, its first heading.
+ */
+export async function openFixtureDocument(window, document, heading) {
+  const specification = `[role=treeitem][aria-label=${JSON.stringify(FIXTURE_SPECIFICATION)}]`;
+  // Selecting the specification expands it; a second click would collapse it again.
+  const expanded = await window.evaluate(`document.querySelector(${JSON.stringify(specification)})?.getAttribute("aria-expanded") === "true"`);
+  if (!expanded) await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
+  await window.clickByName(document, { role: "treeitem" });
+  await window.waitUntil(
+    `the reader to show ${JSON.stringify(heading)}`,
+    () => window.evaluateInFrame(READER_FRAME, `document.querySelector("h1")?.textContent.includes(${JSON.stringify(heading)}) ?? false`),
+    { timeout: 20_000 },
+  );
+}

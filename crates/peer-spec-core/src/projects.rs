@@ -4,11 +4,12 @@
 //! Every scan registers its supersession key (`operations::ScanKind`) for as long as it runs.
 mod root_completion;
 use crate::operations::ScanKind;
+use crate::spec_path::SpecPath;
 use crate::{
-    AddProjectResult, Cancellation, CatalogSnapshot, CoreState, Workbench, WorkbenchError, catalog,
-    creation, files, project, storage, storage::Store,
+    AddProjectResult, Cancellation, CatalogSnapshot, CoreState, ProjectTrust, Workbench,
+    WorkbenchError, catalog, creation, files, project, storage, storage::Store,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -96,16 +97,23 @@ impl CoreState {
 }
 
 impl Workbench {
-    pub fn add_project(&self, path: &str, label: &str) -> Result<AddProjectResult, WorkbenchError> {
-        self.add_project_with_cancellation(path, label, &Cancellation::new())
+    pub fn add_project(
+        &self,
+        path: &str,
+        label: &str,
+        trust: ProjectTrust,
+    ) -> Result<AddProjectResult, WorkbenchError> {
+        self.add_project_with_cancellation(path, label, trust, &Cancellation::new())
     }
     /// Registers a project before observing it; cancellation never claims to undo that durable registration.
-    /// A known verified identity reopens with its retained label, roots and history. The scan is
-    /// a user mutation: it supersedes the project's background scans.
+    /// A known verified identity reopens with its retained label, roots and history. `trust` is
+    /// the user's answer in the add-project flow (D39) and also replaces a reopened project's
+    /// trust. The scan is a user mutation: it supersedes the project's background scans.
     pub fn add_project_with_cancellation(
         &self,
         path: &str,
         label: &str,
+        trust: ProjectTrust,
         cancellation: &Cancellation,
     ) -> Result<AddProjectResult, WorkbenchError> {
         cancellation.check()?;
@@ -113,7 +121,7 @@ impl Workbench {
         let id = {
             let mut state = self.writer()?;
             let transaction = state.store.connection.unchecked_transaction()?;
-            let id = register_project(&state.store, &path, &identity, label)?;
+            let id = register_project(&state.store, &path, &identity, label, trust)?;
             transaction.commit()?;
             state.publish_catalog()?;
             id
@@ -228,19 +236,17 @@ impl Workbench {
         let mut existing_identities = Vec::new();
         for relative in &roots {
             cancellation.check()?;
+            let relative = SpecPath::parse(relative)?;
             // Existing roots must be reachable without following a link. Missing roots stay uncreated.
             let mut current = root.try_clone()?;
-            for component in Path::new(relative).components() {
-                let name = component.as_os_str().to_str().ok_or_else(|| {
-                    WorkbenchError::InvalidEncoding("Invalid folder name.".into())
-                })?;
+            for name in relative.names() {
                 match files::open_child(&current, name, true) {
                     Ok(child) => current = child,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
                     Err(error) => return Err(error.into()),
                 }
             }
-            if let Ok(directory) = files::open_relative(&root, Path::new(relative), true) {
+            if let Ok(directory) = files::open_relative(&root, &relative, true) {
                 let identity = files::identity(&directory)?;
                 if existing_identities.contains(&identity) {
                     return Err(WorkbenchError::InvalidInput(
@@ -263,10 +269,14 @@ impl Workbench {
                     project_id
                 ],
             )?;
+            let root_paths = roots
+                .iter()
+                .map(|root| SpecPath::parse(root))
+                .collect::<Result<Vec<_>, _>>()?;
             for specification in &project.specifications {
-                if !roots
+                if !root_paths
                     .iter()
-                    .any(|r| Path::new(&specification.relative_path).parent() == Some(Path::new(r)))
+                    .any(|root| catalog::directly_under(&specification.relative_path, root))
                 {
                     state.store.connection.execute(
                         "UPDATE specifications SET project_id=NULL WHERE id=?",
@@ -305,6 +315,29 @@ impl Workbench {
         Ok((*state.catalog()).clone())
     }
 
+    /// Records whether the user trusts the project's files (D39). Trusting allows agents and
+    /// network Git for its specifications from the next request on; withdrawing trust refuses new
+    /// ones and does not stop work that already started. The lifecycle generation is unchanged,
+    /// so running scans and displayed generations stay valid.
+    pub fn set_project_trust(
+        &self,
+        project_id: &str,
+        trust: ProjectTrust,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let mut state = self.writer()?;
+        let changed = state.store.connection.execute(
+            "UPDATE projects SET trust=?1 WHERE id=?2 AND opened=1",
+            params![storage::stored_trust(trust), project_id],
+        )?;
+        if changed != 1 {
+            return Err(WorkbenchError::Unavailable(
+                "The project is no longer opened.".into(),
+            ));
+        }
+        state.publish_catalog()?;
+        Ok((*state.catalog()).clone())
+    }
+
     /// Hides the project and its children while preserving all records and files.
     /// A stale command, unfinished creation or running Git checkout refuses removal; native callers
     /// first settle their drafts. Running scans of the project are cancelled first.
@@ -329,6 +362,19 @@ impl Workbench {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         self.require_no_agent_for_specifications(&specification_ids, &state.store)?;
+        // A run of one of the project's own discussions holds a reservation naming the project.
+        // The discussions themselves are kept and hidden with the project; adding the same
+        // folder again shows them (SPEC-014 REQ-079.6).
+        let project_run_reserved: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE project_id=?1)",
+            [project_id],
+            |row| row.get(0),
+        )?;
+        if project_run_reserved {
+            return Err(WorkbenchError::Conflict(
+                "Stop this project's active agent turns before closing it.".into(),
+            ));
+        }
         for specification_id in &specification_ids {
             crate::review::require_no_reservation(&state.store.connection, specification_id)?;
         }
@@ -360,6 +406,7 @@ pub(crate) fn register_project(
     path: &Path,
     identity: &str,
     label: &str,
+    trust: ProjectTrust,
 ) -> Result<String, WorkbenchError> {
     let path_text = files::path_string(path)?;
     if let Some((id, generation)) = store
@@ -377,8 +424,13 @@ pub(crate) fn register_project(
         .optional()?
     {
         store.connection.execute(
-            "UPDATE projects SET path=?1,opened=1,catalog_generation=?2 WHERE id=?3",
-            params![path_text, next_generation(generation)?, id],
+            "UPDATE projects SET path=?1,opened=1,catalog_generation=?2,trust=?3 WHERE id=?4",
+            params![
+                path_text,
+                next_generation(generation)?,
+                storage::stored_trust(trust),
+                id
+            ],
         )?;
         return Ok(id);
     }
@@ -392,8 +444,55 @@ pub(crate) fn register_project(
     }
     let label = project_label(label)?;
     let id = uuid::Uuid::new_v4().to_string();
-    store.connection.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES(?1,?2,?3,?4,?5,COALESCE((SELECT MAX(ordinal)+1 FROM projects),0))",params![id,identity,path_text,label,"[\".specs\",\"specs\"]"])?;
+    store.connection.execute("INSERT INTO projects(id,identity,path,label,roots,ordinal,trust) VALUES(?1,?2,?3,?4,?5,COALESCE((SELECT MAX(ordinal)+1 FROM projects),0),?6)",params![id,identity,path_text,label,"[\".specs\",\"specs\"]",storage::stored_trust(trust)])?;
     Ok(id)
+}
+
+/// Refuses agent and network Git work for a specification of an untrusted project (D39), read
+/// through any connection; callers check before any provider or Git process starts. A standalone
+/// specification belongs to no project and has no trust state, so it is not refused.
+pub(crate) fn require_trusted_specification(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<(), WorkbenchError> {
+    let project: Option<String> = connection
+        .query_row(
+            "SELECT project_id FROM specifications WHERE id=?1",
+            [specification_id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            WorkbenchError::Unavailable("The specification is no longer registered.".into())
+        })?;
+    match project {
+        Some(project_id) => require_trusted_project(connection, &project_id),
+        None => Ok(()),
+    }
+}
+
+/// Refuses agent and network Git work for an untrusted project (D39); see
+/// [`require_trusted_specification`].
+pub(crate) fn require_trusted_project(
+    connection: &Connection,
+    project_id: &str,
+) -> Result<(), WorkbenchError> {
+    let (label, trust) = connection
+        .query_row(
+            "SELECT label,trust FROM projects WHERE id=?1",
+            [project_id],
+            |r| Ok((r.get::<_, String>(0)?, storage::project_trust(r, 1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| {
+            WorkbenchError::Unavailable("The project is no longer registered.".into())
+        })?;
+    match trust {
+        ProjectTrust::Trusted => Ok(()),
+        ProjectTrust::Untrusted => Err(WorkbenchError::ProjectNotTrusted(format!(
+            "The project {label} is not trusted, so agents and network Git are turned off for it. Choose Trust project in its menu to allow them."
+        ))),
+    }
 }
 
 fn project_label(label: &str) -> Result<&str, WorkbenchError> {
@@ -455,7 +554,9 @@ mod tests {
         std::fs::create_dir_all(path.join("specs/Retained")).unwrap();
         std::fs::write(path.join("specs/Retained/README.md"), "# Retained\n").unwrap();
         let app = Workbench::new(directory.join("state").to_str().unwrap()).unwrap();
-        let added = app.add_project(path.to_str().unwrap(), "Project").unwrap();
+        let added = app
+            .add_project(path.to_str().unwrap(), "Project", ProjectTrust::Trusted)
+            .unwrap();
         let observed = &added.catalog.projects[0];
         let cancellation = Cancellation::new();
         let mut scan = {
@@ -477,7 +578,9 @@ mod tests {
                 Err(WorkbenchError::Unavailable(_))
             ));
         }
-        let reopened = app.add_project(path.to_str().unwrap(), "Ignored").unwrap();
+        let reopened = app
+            .add_project(path.to_str().unwrap(), "Ignored", ProjectTrust::Trusted)
+            .unwrap();
         assert_eq!(reopened.catalog.projects[0].roots, observed.roots);
         assert_eq!(reopened.catalog.projects[0].path, observed.path);
         assert_eq!(reopened.catalog.projects[0].id, observed.id);

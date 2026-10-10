@@ -9,15 +9,15 @@ mod capture;
 mod choice;
 mod composer;
 mod continuity;
-mod diagnostics;
-mod opening;
-mod output;
+mod follow_ups;
+mod launch_discovery;
+pub(crate) mod output;
 mod ownership;
 mod persistence;
 mod policy;
-mod prompt_protocol;
+mod probe;
 pub mod prompts;
-mod provider_cache;
+mod providers;
 mod questions;
 mod reconciliation;
 pub mod refinement;
@@ -25,25 +25,48 @@ pub(crate) mod repository;
 mod review_comments;
 mod run_summaries;
 mod runner;
+#[cfg(test)]
+mod runtime_tests;
 pub mod scheduling;
 mod shutdown;
-mod skill_steering;
 pub mod skills;
 pub(crate) mod steering;
 mod stop;
 mod submission;
 mod text_edits;
-mod transport;
 mod types;
+use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
-use crate::{Cancellation, Workbench, WorkbenchError, WriterSection};
+use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
 pub use choice::{AgentChoice, AgentIntegrations};
 pub use composer::{ComposerSelection, ComposerState, EditingAction, SendUnavailableReason};
+pub(crate) use continuity::discussion_notice as containment_notice;
+pub use follow_ups::{
+    FollowUp, FollowUpDelivery, FollowUpHoldReason, FollowUpList, FollowUpMode, FollowUpReceipt,
+    FollowUpRequest, FollowUpState,
+};
+pub(crate) use follow_ups::{
+    WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
+    upgrade_to_13,
+};
 pub(crate) use ownership::RunLease;
+#[cfg(test)]
+pub(crate) use persistence::publish_run;
 pub(crate) use persistence::{load as load_run, recover};
-pub(crate) use provider_cache::ProviderCache;
+pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
+pub use policy::{
+    ContainmentPolicyNotice, ContainmentProperty, ContainmentStatus, Enforcement, Integration,
+    IntegrationRecord, IntegrationState, OperatingSystem, PropertyRecord, ProviderState,
+    ResidualRisk, RunContainment, SandboxState, ToolClass,
+};
+pub(crate) use providers::codex::provider_cache::ProviderCache;
+pub(crate) use providers::legacy_model;
+pub use providers::{Capability, ModelRef, ProviderKind};
+pub(crate) use questions::AWAITING_ANSWER;
 pub use run_summaries::AgentRunSummary;
-pub(crate) use run_summaries::{ACTIVE_RUN, WORKER_RUN, personal_run_ids};
+pub(crate) use run_summaries::{
+    ACTIVE_RUN, ENDED_WITHOUT_RESULT, WORKER_RUN, latest_personal_run_status, personal_run_ids,
+};
 use rusqlite::{Connection, OptionalExtension, params};
 pub use shutdown::{
     ShutdownDraft, ShutdownOperation, ShutdownPreparation, ShutdownQueue, ShutdownRun,
@@ -51,17 +74,23 @@ pub use shutdown::{
 };
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
-use std::sync::{Mutex, mpsc};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
 
+/// A provider, process or storage resource the agent needs is unavailable.
+pub(crate) fn unavailable(message: &str) -> WorkbenchError {
+    WorkbenchError::Unavailable(message.into())
+}
+
 /// Provider turns that may run at once, across personal and specification-worker sessions.
 const AGENT_CAPACITY: i64 = 4;
-/// How long [`AgentRuntime`]'s drop waits for cancelled workers before it reports that it is
-/// still waiting; see its `Drop`.
-const SHUTDOWN_REPORT_AFTER: Duration = Duration::from_secs(5);
+/// How long [`AgentRuntime`]'s drop waits for cancelled workers before it detaches the rest;
+/// see its `Drop`.
+const SHUTDOWN_JOIN_BOUND: Duration = Duration::from_secs(10);
 /// How long [`Workbench::close`] waits for stopped workers and dispatchers before it refuses to
 /// release storage that a worker could still write.
 const CLOSE_WAIT: Duration = Duration::from_secs(10);
@@ -75,6 +104,21 @@ pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), Wo
     Ok(())
 }
 
+/// The agent tables' part of the schema 11 → 12 upgrade, inside the caller's transaction: context
+/// policy versions and providers (`continuity`), run containment records (`persistence`) and
+/// stored models as [`ModelRef`] (`providers`).
+pub(crate) fn upgrade_to_12(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    continuity::upgrade_to_12(connection)?;
+    persistence::upgrade_to_12(connection)?;
+    providers::upgrade_to_12(connection)
+}
+
+/// The agent tables' part of the schema 14 → 15 upgrade, inside the caller's transaction: run
+/// reservations owned by a specification or a project (`persistence`).
+pub(crate) fn upgrade_to_15(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    persistence::upgrade_to_15(connection)
+}
+
 /// Owns bounded live processes independently of presentation. Drop cancels and joins every worker.
 ///
 /// The `active` map is recovered after a panic poisoned it: its entries are revalidated on use
@@ -83,19 +127,55 @@ pub(crate) fn install_schema(connection: &rusqlite::Connection) -> Result<(), Wo
 ///
 /// `in_flight` counts submissions and prompt refinements that are running now, for shutdown
 /// preparation (they replace the interface's own "posting" and "admitting" flags).
+///
+/// `closing` is set once by the owning workbench when it is closed or dropped, under the writer:
+/// a worker settling its discussion's follow-ups checks it under the writer and then delivers
+/// nothing, and no editing queue dispatcher starts.
 #[derive(Default)]
 pub(crate) struct AgentRuntime {
     active: Mutex<HashMap<String, ActiveRun>>,
     in_flight: Mutex<InFlight>,
+    closing: AtomicBool,
+    /// The launch's provider discovery and the latest discovery result (SPEC-014 D12).
+    latest_discovery: launch_discovery::LatestDiscovery,
 }
 /// One worker exclusively owns its provider transport; commands are bounded and run-bound.
 struct ActiveRun {
     conversation_id: String,
-    specification_id: String,
+    /// `None` for a project discussion's run, which no specification's close waits for.
+    specification_id: Option<String>,
     editing_worker: bool,
     cancellation: Cancellation,
     commands: mpsc::SyncSender<runner::Command>,
     worker: JoinHandle<Result<(), WorkbenchError>>,
+    phase: Arc<WorkerPhase>,
+}
+/// How far a run's worker is, shared by the worker and its [`ActiveRun`] entry. While its run is
+/// in progress the worker holds a turn of its discussion (admission refuses another and counts it
+/// against capacity). After the run's outcome is committed the worker settles the discussion's
+/// follow-ups (`follow_ups`); until that is done a follow-up queued for the discussion still
+/// waits for this worker, which then delivers it.
+#[derive(Default)]
+pub(crate) struct WorkerPhase(AtomicU8);
+impl WorkerPhase {
+    const RUNNING: u8 = 0;
+    const SETTLING: u8 = 1;
+    const SETTLED: u8 = 2;
+
+    /// The run is in progress: the worker holds its turn and a provider slot.
+    fn is_running(&self) -> bool {
+        self.0.load(Ordering::Acquire) == Self::RUNNING
+    }
+    /// The worker has not settled its discussion's follow-ups yet.
+    fn awaits_settlement(&self) -> bool {
+        self.0.load(Ordering::Acquire) != Self::SETTLED
+    }
+    fn settling(&self) {
+        self.0.store(Self::SETTLING, Ordering::Release);
+    }
+    fn settled(&self) {
+        self.0.store(Self::SETTLED, Ordering::Release);
+    }
 }
 /// Commands that are running now and would be interrupted by closing.
 #[derive(Default)]
@@ -147,38 +227,74 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 impl Drop for AgentRuntime {
-    /// Cancels every live worker and joins it, also after a panic poisoned the map.
+    /// Cancels every live worker and joins those that stop within [`SHUTDOWN_JOIN_BOUND`], also
+    /// after a panic poisoned the map (SPEC-008 T1.17, a deviation from SPEC-007 F-04's
+    /// unbounded join).
     ///
-    /// Every run worker can still write to the store until it exits, so none is ever detached.
-    /// The join is bounded only in what it reports: workers are given [`SHUTDOWN_REPORT_AFTER`]
-    /// to observe cancellation, after which the drop reports how many are still stopping and
-    /// keeps waiting for them. A worker that ignored cancellation forever would therefore keep
-    /// the core alive rather than leave a writer running against a closed store.
+    /// A worker still running after the bound is detached with a diagnostic instead of blocking
+    /// the caller's drop forever. It never writes against a released store: each worker holds its
+    /// own reference to the core state, so the store and the data-directory lock stay held until
+    /// it exits, and [`Workbench::close`] refuses to release them while a worker is stopping.
     fn drop(&mut self) {
-        let active = self
-            .active
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for run in active.values() {
-            run.cancellation.cancel();
-        }
+        self.stop_and_join_workers();
+    }
+}
+impl AgentRuntime {
+    /// Whether the owning workbench is closing; see the type's documentation.
+    pub(crate) fn is_closing(&self) -> bool {
+        self.closing.load(Ordering::Acquire)
+    }
+
+    /// Marks the runtime closing inside the writer section (when the store still has one), so
+    /// every follow-up settlement after it sees the flag before it admits anything.
+    pub(crate) fn begin_closing(&self, core: &crate::CoreState) {
+        let _writer = core.writer().ok();
+        self.closing.store(true, Ordering::Release);
+    }
+
+    /// Cancels every live worker, including one that only settles follow-ups and one a settlement
+    /// launched meanwhile, and joins those that stop within [`SHUTDOWN_JOIN_BOUND`]. The map is
+    /// never held during a join (a settling worker takes it). Must not run on a worker thread;
+    /// the owning workbench's drop and the runtime's own drop call it.
+    pub(crate) fn stop_and_join_workers(&self) {
         let started = Instant::now();
-        while active.values().any(|run| !run.worker.is_finished())
-            && started.elapsed() < SHUTDOWN_REPORT_AFTER
-        {
+        loop {
+            let finished: Vec<ActiveRun> = {
+                let mut active = recover_lock(&self.active);
+                for run in active.values() {
+                    run.cancellation.cancel();
+                }
+                let ids: Vec<String> = active
+                    .iter()
+                    .filter(|(_, run)| run.worker.is_finished())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                ids.iter().filter_map(|id| active.remove(id)).collect()
+            };
+            for run in finished {
+                // A worker panic was already contained and recorded by its run; nothing to add.
+                let _ = run.worker.join();
+            }
+            if recover_lock(&self.active).is_empty() || started.elapsed() >= SHUTDOWN_JOIN_BOUND {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(10));
         }
-        let stopping = active
-            .values()
-            .filter(|run| !run.worker.is_finished())
-            .count();
-        if stopping > 0 {
-            eprintln!(
-                "Peer Spec: waiting for {stopping} provider worker(s) to stop before closing local data."
+        // A worker still running after the bound is detached with a diagnostic.
+        let detached = {
+            let mut active = recover_lock(&self.active);
+            let count = active.len();
+            active.clear();
+            count
+        };
+        if detached > 0 {
+            crate::diagnostics_log::warning(
+                "agent.shutdown",
+                format_args!(
+                    "{detached} provider worker(s) did not stop within {} s and were detached; local data stays locked until they exit.",
+                    SHUTDOWN_JOIN_BOUND.as_secs()
+                ),
             );
-        }
-        for (_, run) in active.drain() {
-            let _ = run.worker.join();
         }
     }
 }
@@ -244,6 +360,23 @@ impl Workbench {
         persistence::configuration(&self.writer()?.store)
     }
 
+    /// Reads the saved provider switches (MCP servers, plugins, skills, debug diagnostics), which
+    /// exist whether or not a default model was saved. A store that never saved them reports
+    /// [`AgentSwitches::default`].
+    pub fn agent_switches(&self) -> Result<AgentSwitches, WorkbenchError> {
+        Ok(persistence::settings(&self.writer()?.store)?.switches)
+    }
+
+    /// Saves the provider switches without a model: they need no default model and no discovery.
+    /// The saved model selection, when there is one, keeps its model and executable. New agent
+    /// contexts and provider spawns use the switches; running contexts keep theirs. Publishes
+    /// [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_agent_switches(&self, switches: AgentSwitches) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_switches(&state.store, switches)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
     /// Explicit setup discovers supported models without starting a model turn.
     pub fn discover_agent(&self) -> Result<AgentSetup, WorkbenchError> {
         self.discover_agent_with_cancellation(&Cancellation::new())
@@ -251,33 +384,36 @@ impl Workbench {
 
     /// [`Self::discover_agent`] with caller-owned cancellation. A cancelled discovery returns
     /// [`WorkbenchError::Cancelled`] instead of an unavailable setup. Discovery uses the saved
-    /// integration switches (F-03) and its result is cached for later turns.
+    /// integration switches (F-03) and its result is cached for later turns and is the latest
+    /// setup windows adopt ([`Self::latest_agent_setup`]).
+    ///
+    /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
+    /// the models of every registered provider in one selector (D22, SCN-235).
     pub fn discover_agent_with_cancellation(
         &self,
         cancellation: &Cancellation,
     ) -> Result<AgentSetup, WorkbenchError> {
         cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
-        let mut configuration =
-            persistence::configuration_at(self.core.directory(), || self.core.reads())?;
+        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
+        let mut configuration = settings.configuration;
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
-        let directory = directory.canonicalize()?;
-        let executable = policy::configured_executable(
+        let directory = crate::platform::canonicalize(&directory)?;
+        let executable = providers::codex::executable::configured_executable(
             configuration
                 .as_ref()
                 .map(|c| Path::new(&c.executable_path)),
-        );
+        )?;
         if let Some(configuration) = &mut configuration {
             configuration.executable_path = executable.to_string_lossy().into_owned();
         }
-        let discovery = policy::discover(
+        let discovery = providers::codex::policy::discover(
             &executable,
             &directory,
             &directory,
-            configuration.as_ref(),
+            &settings.switches,
             &cancellation.into(),
-            configuration.as_ref().is_some_and(|c| c.debug_diagnostics),
         );
         if cancellation.is_cancelled() {
             return Err(Cancellation::cancelled());
@@ -295,38 +431,59 @@ impl Workbench {
             }
             Err(error) => (false, Some(error.to_string()), Vec::new()),
         };
-        Ok(AgentSetup {
+        let mut models = models;
+        models.extend(providers::listed_models());
+        let setup = AgentSetup {
             executable_path: executable.to_string_lossy().into_owned(),
             available,
             diagnostic,
             models,
             configuration,
-        })
+        };
+        self.agents.latest_discovery.record(&setup);
+        Ok(setup)
     }
-    /// Validates explicit selection against actual discovery before storing it. Active runs keep
-    /// their capture. This Settings command is the only writer of `settings.toml`; turns never
-    /// write it (A-03).
+    /// Validates explicit selection against its provider's models before storing it (for Codex,
+    /// an actual discovery). Active runs keep their capture. This Settings command is the only
+    /// writer of `settings.toml`; turns never write it (A-03). The saved switches are kept as they
+    /// are when settings exist (they change only through [`Self::save_agent_switches`]); the
+    /// configuration's own switches apply to discovery and to the first save.
     pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
-        let _temporary_files = self.temporary_files_lease()?;
-        let directory = self.core.directory().join("agent-setup");
-        std::fs::create_dir_all(&directory)?;
-        let directory = directory.canonicalize()?;
-        let discovery = policy::discover(
-            Path::new(&configuration.executable_path),
-            &directory,
-            &directory,
-            Some(&configuration),
-            &(&Cancellation::new()).into(),
-            configuration.debug_diagnostics,
-        )?;
-        policy::validate_selection(&configuration, &discovery.models)?;
-        persistence::save_configuration(&self.writer()?.store, &configuration)?;
-        self.core.provider_cache().record_discovery(
-            &configuration,
-            &directory,
-            &discovery.models,
-        )?;
+        match configuration.model.provider {
+            ProviderKind::Codex => {
+                let _temporary_files = self.temporary_files_lease()?;
+                let directory = self.core.directory().join("agent-setup");
+                std::fs::create_dir_all(&directory)?;
+                let directory = crate::platform::canonicalize(&directory)?;
+                let discovery = providers::codex::policy::discover(
+                    Path::new(&configuration.executable_path),
+                    &directory,
+                    &directory,
+                    &configuration.switches(),
+                    &(&Cancellation::new()).into(),
+                )?;
+                choice::validate_selection(&configuration, &discovery.models)?;
+                self.save_selection(&configuration)?;
+                self.core.provider_cache().record_discovery(
+                    &configuration,
+                    &directory,
+                    &discovery.models,
+                )?;
+            }
+            #[cfg(test)]
+            ProviderKind::Fake => {
+                choice::validate_selection(&configuration, &providers::fake::models())?;
+                self.save_selection(&configuration)?;
+            }
+        }
         Ok(())
+    }
+
+    /// Writes the validated selection and announces it.
+    fn save_selection(&self, configuration: &AgentConfiguration) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_configuration(&state.store, configuration)?;
+        state.publish_settings_changed(SettingsArea::Agent)
     }
     /// Admits an explicit action from a posted human comment and the displayed conversation revision.
     /// Returns Preparing/Pending after freezing its input; owned source capture continues off-lock.
@@ -395,7 +552,16 @@ impl Workbench {
                 return Ok(run);
             }
         }
+        // A project discussion never enters an editing queue (SPEC-014 §2); its admission
+        // refuses Agent mode with the typed error.
+        let in_project = {
+            let reads = self.core.reads()?;
+            crate::conversations::required_conversation(&reads, conversation_id)?
+                .project_id
+                .is_some()
+        };
         if intent == AgentActionIntent::RequestEdit
+            && !in_project
             && self
                 .editing_activity_for_conversation(conversation_id)?
                 .effective_mode
@@ -429,7 +595,7 @@ impl Workbench {
     pub fn agent_action(&self, run_id: &str) -> Result<AgentAction, WorkbenchError> {
         let state = self.writer()?;
         let run = persistence::load(&state.store.connection, run_id)?
-            .ok_or_else(|| transport::unavailable("Agent run is unavailable."))?;
+            .ok_or_else(|| unavailable("Agent run is unavailable."))?;
         Ok(capture::identity(&state, &run)?.action)
     }
 
@@ -515,35 +681,44 @@ impl Workbench {
             [run_id],
             |r| r.get(0),
         )?;
-        let admitted_conversation =
-            crate::conversations::required_conversation(transaction, conversation_id)?;
-        // A Git checkout that is changing this specification's folder refuses new turns.
-        let admitted_path: String = transaction.query_row(
-            "SELECT path FROM specifications WHERE id=?1",
-            [&admitted_conversation.specification_id],
-            |row| row.get(0),
-        )?;
-        state
-            .checkouts
-            .require_unreserved(std::path::Path::new(&admitted_path))?;
-        if action_request.0 == AgentActionIntent::RequestEdit {
-            let conversation = &admitted_conversation;
-            scheduling::generation(state, &conversation.specification_id)?;
-            if queued.is_none() {
-                scheduling::require_editing_admission(
-                    &state.store,
-                    &conversation.specification_id,
+        let admitted_owner =
+            crate::conversations::required_conversation(transaction, conversation_id)?.owner()?;
+        match &admitted_owner {
+            DiscussionOwner::Specification { specification_id } => {
+                // A Git checkout that is changing this specification's folder refuses new turns.
+                let admitted_path: String = transaction.query_row(
+                    "SELECT path FROM specifications WHERE id=?1",
+                    [specification_id],
+                    |row| row.get(0),
                 )?;
-                let parallel: bool = transaction.query_row(
-                    "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
-                    [&conversation.specification_id], |row| row.get(0),
-                )?;
-                if !parallel {
-                    return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
+                state
+                    .checkouts
+                    .require_unreserved(std::path::Path::new(&admitted_path))?;
+                // An untrusted project refuses new turns and queued dispatches before any
+                // process (D39).
+                crate::projects::require_trusted_specification(transaction, specification_id)?;
+                if action_request.0 == AgentActionIntent::RequestEdit {
+                    scheduling::generation(state, specification_id)?;
+                    if queued.is_none() {
+                        scheduling::require_editing_admission(&state.store, specification_id)?;
+                        let parallel: bool = transaction.query_row(
+                            "SELECT effective_mode='ParallelSessions' FROM editing_specs WHERE specification_id=?1",
+                            [specification_id], |row| row.get(0),
+                        )?;
+                        if !parallel {
+                            return Err(WorkbenchError::Conflict("The session run mode changed before this request was admitted. Retry the retained request to use the selected mode.".into()));
+                        }
+                    }
                 }
             }
+            // A project discussion's run starts in the project's repository (SPEC-014 §4.2): an
+            // untrusted project refuses it before any process, as for a specification (SCN-273).
+            DiscussionOwner::Project { project_id } => {
+                crate::projects::require_trusted_project(transaction, project_id)?;
+            }
         }
-        let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| transport::unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
+        let (admitted_specification, admitted_project) = admitted_owner.columns();
+        let lease=ownership::RunLease::acquire(&state.store.directory,run_id)?.ok_or_else(|| unavailable("This run identity is currently being admitted by another owner. Retry the same request."))?;
         let count: i64 =
             transaction.query_row("SELECT COUNT(*) FROM agent_reservations", [], |row| {
                 row.get(0)
@@ -566,12 +741,17 @@ impl Workbench {
             // the reservation written below fences capacity once committed.
             let mut active = recover_lock(&self.agents.active);
             active.retain(|_, run| !run.worker.is_finished());
+            // A worker whose run ended and that only settles its discussion's follow-ups holds
+            // neither a turn nor a provider slot; its settlement may start the next turn.
             if active.values().any(|run| {
-                run.conversation_id == conversation_id && run.editing_worker == editing_worker
+                run.phase.is_running()
+                    && run.conversation_id == conversation_id
+                    && run.editing_worker == editing_worker
             }) {
                 return Err(WorkbenchError::Conflict("This discussion already has an active agent turn. Stop or finish it before another Ask.".into()));
             }
-            if active.len() as i64 >= AGENT_CAPACITY {
+            if active.values().filter(|run| run.phase.is_running()).count() as i64 >= AGENT_CAPACITY
+            {
                 return Err(capacity_reached());
             }
         }
@@ -628,7 +808,8 @@ impl Workbench {
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
-            specification_id: admitted_conversation.specification_id.clone(),
+            specification_id: admitted_specification.map(str::to_owned),
+            project_id: admitted_project.map(str::to_owned),
             captured_message_version: expected_message_version,
             context_id,
             status: AgentRunStatus::Preparing,
@@ -660,7 +841,7 @@ impl Workbench {
                 params![run_id, input, digest],
             )?;
         }
-        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5)",params![run_id,conversation_id,admitted_conversation.specification_id,lease.token,editing_worker])?;
+        transaction.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,project_id,owner_id,editing_worker) VALUES(?1,?2,?3,?4,?5,?6)",params![run_id,conversation_id,admitted_specification,admitted_project,lease.token,editing_worker])?;
         Ok(Admitted::Pending(Box::new(PendingStart {
             run,
             frozen,
@@ -689,6 +870,18 @@ impl Workbench {
         let worker_state = self.core.clone();
         let worker_run = run.clone();
         let worker_cancel = cancellation.clone();
+        let phase = Arc::new(WorkerPhase::default());
+        let settlement = FollowUpSettlement {
+            core: self.core.clone(),
+            // Weak, so that a running worker never keeps the runtime (and with it the other
+            // workers) alive after the workbench was dropped.
+            agents: Arc::downgrade(&self.agents),
+            scheduling: self.scheduling.shared(),
+            data_directory: self.data_directory.clone(),
+            run_id: run.run_id.clone(),
+            cancellation: cancellation.clone(),
+            phase: phase.clone(),
+        };
         #[cfg(test)]
         let capture_hook = capture::AFTER_SOURCE_COPY.with(|hook| hook.borrow_mut().take());
         let worker = std::thread::Builder::new()
@@ -696,7 +889,7 @@ impl Workbench {
             .spawn(move || {
                 #[cfg(test)]
                 capture::AFTER_SOURCE_COPY.with(|hook| *hook.borrow_mut() = capture_hook);
-                prepare_run(
+                let outcome = prepare_run(
                     worker_state,
                     worker_run,
                     frozen,
@@ -704,21 +897,34 @@ impl Workbench {
                     lease,
                     worker_cancel,
                     receiver,
-                )
+                );
+                settlement.run();
+                outcome
             });
         let worker = match worker {
             Ok(worker) => worker,
             Err(error) => {
                 run.status = AgentRunStatus::Failed;
                 run.error = Some(format!("The Codex worker could not start: {error}"));
-                let state = self.writer()?;
-                persistence::save(&state.store.connection, &run)?;
-                scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
-                persistence::publish_run(&state, &run.run_id)?;
+                {
+                    let state = self.writer()?;
+                    persistence::save(&state.store.connection, &run)?;
+                    if let Some(specification_id) = &run.specification_id {
+                        scheduling::settle_mode_transition(&state.store, specification_id)?;
+                    }
+                    persistence::publish_run(&state, &run.run_id)?;
+                }
+                self.settle_follow_ups(&run.run_id, false, &WorkerPhase::default());
                 return Ok(run);
             }
         };
-        recover_lock(&self.agents.active).insert(
+        let mut active = recover_lock(&self.agents.active);
+        // A turn admitted just before closing began is stopped at once; the closing workbench
+        // joins it with the others.
+        if self.agents.is_closing() {
+            cancellation.cancel();
+        }
+        active.insert(
             run.run_id.clone(),
             ActiveRun {
                 conversation_id: run.conversation_id.clone(),
@@ -727,8 +933,10 @@ impl Workbench {
                 cancellation,
                 commands,
                 worker,
+                phase,
             },
         );
+        drop(active);
         Ok(run)
     }
 
@@ -756,9 +964,73 @@ impl Workbench {
         persistence::load(&transaction, run_id)
     }
 
+    /// What contained the run's provider session: its containment policy and probe versions, the
+    /// enforcement matrix that passed the probe and the integrations the provider reported (D19,
+    /// REQ-053.3, REQ-053.8). `None` until the session opened, and for runs from before schema
+    /// 12.
+    pub fn agent_run_containment(
+        &self,
+        run_id: &str,
+    ) -> Result<Option<RunContainment>, WorkbenchError> {
+        let reads = self.core.reads()?;
+        persistence::containment(&reads, run_id)
+    }
+    /// The protection new agent contexts get on this computer, for Settings (REQ-053.8): the
+    /// current policy version and this OS's expected enforcement matrix, shaped as a run's
+    /// [`RunContainment`], plus what Codex reports about its sandbox and integrations
+    /// (`config/read` through a metadata-only spawn with the saved switches). No agent turn and no
+    /// enforcement probe runs, so the matrix is what a turn will check, not a result. An
+    /// unavailable Codex is [`ProviderState::Unavailable`], not an error; a policy that cannot be
+    /// resolved (a malformed `containment.json`) is the error that would refuse a turn.
+    pub fn containment_status(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<ContainmentStatus, WorkbenchError> {
+        cancellation.check()?;
+        let _temporary_files = self.temporary_files_lease()?;
+        let policy = policy::ContainmentPolicy::current(self.core.directory())?;
+        let mut expected = RunContainment::new(
+            ProviderKind::Codex,
+            &policy,
+            providers::codex::policy::matrix(&policy, crate::platform::HOST_OS),
+            Vec::new(),
+        );
+        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
+        let directory = self.core.directory().join("agent-setup");
+        std::fs::create_dir_all(&directory)?;
+        let directory = crate::platform::canonicalize(&directory)?;
+        let read = providers::codex::executable::configured_executable(
+            settings
+                .configuration
+                .as_ref()
+                .map(|c| Path::new(&c.executable_path)),
+        )
+        .and_then(|executable| {
+            providers::codex::policy::read_provider_state(
+                &executable,
+                &directory,
+                &directory,
+                &settings.switches,
+                &cancellation.into(),
+            )
+        });
+        if cancellation.is_cancelled() {
+            return Err(Cancellation::cancelled());
+        }
+        let provider = match read {
+            Ok((sandbox, integrations)) => {
+                expected.integrations = integrations;
+                ProviderState::Read { sandbox }
+            }
+            Err(error) => ProviderState::Unavailable {
+                reason: error.to_string(),
+            },
+        };
+        Ok(ContainmentStatus { expected, provider })
+    }
     pub fn agent_run(&self, run_id: &str) -> Result<AgentRun, WorkbenchError> {
         persistence::load(&self.writer()?.store.connection, run_id)?
-            .ok_or_else(|| transport::unavailable("Agent run is unavailable."))
+            .ok_or_else(|| unavailable("Agent run is unavailable."))
     }
     pub fn list_agent_runs(&self, conversation_id: &str) -> Result<Vec<AgentRun>, WorkbenchError> {
         let state = self.writer()?;
@@ -787,9 +1059,9 @@ impl Workbench {
         self.agent_run(run_id)
     }
     /// Stops every agent for shutdown, without waiting (control lane, T4.6): signals the queue
-    /// dispatchers to stop, commits the durable stop flag on every reservation and cancels every
-    /// local worker's token. Retained queue work starts only on explicit application activation;
-    /// existing error holds remain in force.
+    /// dispatchers to stop, commits the durable stop flag on every reservation, pauses every queue
+    /// that holds unsettled jobs with "Queue paused during shutdown" (paused, not cancelled; it
+    /// stays paused after restart until Resume, SCN-248) and cancels every local worker's token.
     /// [`Self::wait_for_agents_to_stop`] or [`Self::close`] then joins them with a bound.
     pub fn stop_all_agents(&self) -> Result<(), WorkbenchError> {
         self.scheduling.stop();
@@ -800,6 +1072,15 @@ impl Workbench {
                 .store
                 .connection
                 .execute("UPDATE agent_reservations SET cancel_requested=1", [])?;
+            let paused = state
+                .store
+                .connection
+                .prepare(&format!("UPDATE editing_specs SET paused=1,reason=?1,revision=revision+1 WHERE paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=editing_specs.specification_id AND j.state IN{}) RETURNING specification_id", scheduling::UNSETTLED_STATES))?
+                .query_map([scheduling::PAUSED_DURING_SHUTDOWN], |row| row.get::<_, String>(0))?
+                .collect::<Result<Vec<_>, _>>()?;
+            for specification_id in paused {
+                scheduling::publish_editing(&state, &specification_id)?;
+            }
         }
         for run in recover_lock(&self.agents.active).values() {
             run.cancellation.cancel();
@@ -827,7 +1108,10 @@ impl Workbench {
             for run in finished {
                 // A finished worker recorded its outcome or left its reservation for recovery.
                 if run.worker.join().is_err() {
-                    eprintln!("Peer Spec: a provider worker stopped unexpectedly.");
+                    crate::diagnostics_log::warning(
+                        "agent.worker",
+                        "a provider worker stopped unexpectedly.",
+                    );
                 }
             }
             let workers_stopped = recover_lock(&self.agents.active).is_empty();
@@ -858,10 +1142,15 @@ impl Workbench {
     /// stopping after the bound, because releasing the lock then could let a still-running writer
     /// race a new owner; the caller may close again.
     pub fn close(&self) -> Result<(), WorkbenchError> {
+        self.core.collaboration.close();
         if self.core.is_closed() {
             return Ok(());
         }
         let deadline = Instant::now() + CLOSE_WAIT;
+        self.agents.latest_discovery.cancel();
+        // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
+        // are held when the store opens again.
+        self.agents.begin_closing(&self.core);
         self.stop_all_agents()?;
         // A dispatcher that was admitting its head when it was signalled can still start that
         // turn after the first stop; stop again once every dispatcher has exited.
@@ -874,6 +1163,10 @@ impl Workbench {
                 "Agent turns are still stopping. Local data stays open; try closing again.".into(),
             ));
         }
+        // The cancelled launch discovery ends its provider child (its transport kills the tree
+        // within its teardown bound). A discovery still ending at the bound does not hold the
+        // close: it writes nothing durable (only the in-memory provider cache).
+        self.agents.latest_discovery.wait_until_settled(deadline);
         self.core.close();
         Ok(())
     }
@@ -920,10 +1213,12 @@ impl Workbench {
             }
         }
         let active = recover_lock(&self.agents.active);
-        if active
-            .values()
-            .any(|r| specification_ids.contains(&r.specification_id) && !r.worker.is_finished())
-        {
+        if active.values().any(|r| {
+            r.specification_id
+                .as_ref()
+                .is_some_and(|id| specification_ids.contains(id))
+                && !r.worker.is_finished()
+        }) {
             return Err(WorkbenchError::Conflict(
                 "Stop this project's active agent turns before closing it.".into(),
             ));
@@ -937,6 +1232,44 @@ fn capacity_reached() -> WorkbenchError {
     WorkbenchError::AgentCapacity(
         "Four agent conversations are already active. Finish or stop a turn first.".into(),
     )
+}
+
+/// What a run's worker needs to settle its discussion's follow-ups after its run ended: a handle
+/// on the workbench that launched it (the same core, runtime and editing queues).
+struct FollowUpSettlement {
+    core: Arc<crate::CoreState>,
+    agents: std::sync::Weak<AgentRuntime>,
+    scheduling: scheduling::SchedulingRuntime,
+    data_directory: std::path::PathBuf,
+    run_id: String,
+    cancellation: Cancellation,
+    phase: Arc<WorkerPhase>,
+}
+impl FollowUpSettlement {
+    /// Runs on the worker thread once `prepare_run` returned.
+    fn run(self) {
+        let Self {
+            core,
+            agents,
+            scheduling,
+            data_directory,
+            run_id,
+            cancellation,
+            phase,
+        } = self;
+        phase.settling();
+        match agents.upgrade() {
+            Some(agents) => Workbench {
+                core,
+                agents,
+                scheduling,
+                data_directory,
+            }
+            .settle_follow_ups(&run_id, cancellation.is_cancelled(), &phase),
+            // The workbench is gone; waiting follow-ups are held when the store opens again.
+            None => phase.settled(),
+        }
+    }
 }
 
 /// Owns the OS lease from durable admission through preparation and the provider's terminal result.
@@ -960,14 +1293,14 @@ fn prepare_run(
         stop.check_now()?;
         let state = state
             .writer()
-            .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
         persistence::require_reservation(&transaction, &run.run_id, &lease.token)?;
         let saved = persistence::load(&transaction, &run.run_id)?
-            .ok_or_else(|| transport::unavailable("Admitted run is unavailable."))?;
+            .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
         if saved.status != AgentRunStatus::Preparing || saved.capture != AgentCaptureState::Pending
         {
             return Err(WorkbenchError::Conflict(
@@ -1002,9 +1335,9 @@ fn prepare_run(
             let cleanup = {
                 let state = state
                     .writer()
-                    .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
                 run = persistence::load(&state.store.connection, &run.run_id)?
-                    .ok_or_else(|| transport::unavailable("Admitted run is unavailable."))?;
+                    .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
                 drop(state);
                 if run.capture == AgentCaptureState::Pending {
                     capture::discard_pending(&directory, &run.run_id).err()
@@ -1014,13 +1347,13 @@ fn prepare_run(
             };
             let state = state
                 .writer()
-                .map_err(|_| transport::unavailable("Workbench storage is unavailable."))?;
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             let transaction = rusqlite::Transaction::new_unchecked(
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             run = persistence::load(&transaction, &run.run_id)?
-                .ok_or_else(|| transport::unavailable("Admitted run is unavailable."))?;
+                .ok_or_else(|| unavailable("Admitted run is unavailable."))?;
             run.status = if cancellation.check().is_err()
                 || persistence::cancellation_requested(&transaction, &run.run_id)?
             {
@@ -1036,7 +1369,9 @@ fn prepare_run(
             }
             persistence::save(&transaction, &run)?;
             transaction.commit()?;
-            scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+            if let Some(specification_id) = &run.specification_id {
+                scheduling::settle_mode_transition(&state.store, specification_id)?;
+            }
             persistence::publish_run(&state, &run.run_id)?;
         }
     }
@@ -1047,3 +1382,7 @@ fn prepare_run(
 #[cfg(test)]
 #[path = "agent/turn_tests.rs"]
 mod turn_tests;
+
+#[cfg(test)]
+#[path = "agent/project_run_tests.rs"]
+mod project_run_tests;

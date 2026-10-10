@@ -1,0 +1,8 @@
+/*
+ * The one place focus rings follow the input modality (inputModality.ts). A click that lands on an
+ * element which already showed a keyboard ring keeps `:focus-visible`; this hides that ring for
+ * the pointer. Text entry keeps its ring whatever the person used, as browsers draw it.
+ */
+:root[data-input-modality="pointer"] :focus-visible:not(:is(input, textarea, [contenteditable])) {
+  outline: none;
+}

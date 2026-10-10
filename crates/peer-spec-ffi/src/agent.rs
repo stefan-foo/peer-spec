@@ -44,11 +44,67 @@ impl From<core::AgentAction> for AgentAction {
     }
 }
 
+/// A registered agent provider (SPEC-008 D22). Release builds register Codex only.
+#[derive(uniffi::Enum, Clone, Copy)]
+pub enum ProviderKind {
+    Codex,
+}
+impl From<ProviderKind> for core::ProviderKind {
+    fn from(value: ProviderKind) -> Self {
+        match value {
+            ProviderKind::Codex => Self::Codex,
+        }
+    }
+}
+impl From<core::ProviderKind> for ProviderKind {
+    fn from(value: core::ProviderKind) -> Self {
+        match value {
+            core::ProviderKind::Codex => Self::Codex,
+        }
+    }
+}
+/// One model of one provider.
+#[derive(uniffi::Record)]
+pub struct ModelRef {
+    pub provider: ProviderKind,
+    pub model_id: String,
+}
+impl From<ModelRef> for core::ModelRef {
+    fn from(v: ModelRef) -> Self {
+        Self {
+            provider: v.provider.into(),
+            model_id: v.model_id,
+        }
+    }
+}
+impl From<core::ModelRef> for ModelRef {
+    fn from(v: core::ModelRef) -> Self {
+        Self {
+            provider: v.provider.into(),
+            model_id: v.model_id,
+        }
+    }
+}
+/// Whether a provider can perform a worker-context maintenance action.
+#[derive(uniffi::Enum)]
+pub enum Capability {
+    Available,
+    Unavailable,
+}
+impl From<core::Capability> for Capability {
+    fn from(value: core::Capability) -> Self {
+        match value {
+            core::Capability::Available => Self::Available,
+            core::Capability::Unavailable => Self::Unavailable,
+        }
+    }
+}
+
 /// Persisted personal choices captured independently for each submitted turn.
 #[derive(uniffi::Record)]
 pub struct AgentConfiguration {
     pub executable_path: String,
-    pub model: String,
+    pub model: ModelRef,
     pub reasoning_effort: String,
     pub mcp_servers_enabled: bool,
     pub plugins_enabled: bool,
@@ -59,7 +115,7 @@ impl From<AgentConfiguration> for core::AgentConfiguration {
     fn from(v: AgentConfiguration) -> Self {
         Self {
             executable_path: v.executable_path,
-            model: v.model,
+            model: v.model.into(),
             reasoning_effort: v.reasoning_effort,
             mcp_servers_enabled: v.mcp_servers_enabled,
             plugins_enabled: v.plugins_enabled,
@@ -72,7 +128,7 @@ impl From<core::AgentConfiguration> for AgentConfiguration {
     fn from(v: core::AgentConfiguration) -> Self {
         Self {
             executable_path: v.executable_path,
-            model: v.model,
+            model: v.model.into(),
             reasoning_effort: v.reasoning_effort,
             mcp_servers_enabled: v.mcp_servers_enabled,
             plugins_enabled: v.plugins_enabled,
@@ -84,6 +140,7 @@ impl From<core::AgentConfiguration> for AgentConfiguration {
 /// Actual advertised model choices, never a guessed hard-coded shortlist.
 #[derive(uniffi::Record)]
 pub struct AgentModel {
+    pub provider: ProviderKind,
     pub id: String,
     pub display_name: String,
     pub description: String,
@@ -93,6 +150,7 @@ pub struct AgentModel {
 impl From<core::AgentModel> for AgentModel {
     fn from(v: core::AgentModel) -> Self {
         Self {
+            provider: v.provider.into(),
             id: v.id,
             display_name: v.display_name,
             description: v.description,
@@ -289,13 +347,14 @@ impl From<core::AgentQuestionDraft> for AgentQuestionDraft {
 pub struct AgentRun {
     pub run_id: String,
     pub conversation_id: String,
-    pub specification_id: String,
+    /// `None` for a run of a project discussion (SPEC-014 DD-16); the native app has none.
+    pub specification_id: Option<String>,
     pub captured_message_version: i64,
     pub context_id: String,
     pub status: AgentRunStatus,
-    pub requested_model: String,
+    pub requested_model: ModelRef,
     pub requested_reasoning_effort: String,
-    pub effective_model: Option<String>,
+    pub effective_model: Option<ModelRef>,
     pub effective_reasoning_effort: Option<String>,
     pub provisional_text: String,
     pub error: Option<String>,
@@ -326,9 +385,9 @@ impl From<core::AgentRun> for AgentRun {
             captured_message_version: v.captured_message_version,
             context_id: v.context_id,
             status: v.status.into(),
-            requested_model: v.requested_model,
+            requested_model: v.requested_model.into(),
             requested_reasoning_effort: v.requested_reasoning_effort,
-            effective_model: v.effective_model,
+            effective_model: v.effective_model.map(Into::into),
             effective_reasoning_effort: v.effective_reasoning_effort,
             provisional_text: v.provisional_text,
             error: v.error,
@@ -346,6 +405,38 @@ impl Workbench {
         Ok(run(Lane::Interactive, move |_| inner.agent_configuration())
             .await?
             .map(Into::into))
+    }
+
+    /// The saved provider switches; they exist without a default model.
+    pub async fn agent_switches(&self) -> Result<AgentSwitches, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| inner.agent_switches())
+            .await?
+            .into())
+    }
+
+    /// Saves the provider switches without a model or a discovery; publishes `SettingsChanged`.
+    pub async fn save_agent_switches(&self, switches: AgentSwitches) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        run(Lane::External, move |_| {
+            inner.save_agent_switches(switches.into())
+        })
+        .await
+    }
+
+    /// The protection new agent contexts get, with what the provider reports. Starts only
+    /// Codex's metadata read, never a turn or the enforcement probe; cancellable.
+    pub async fn containment_status(
+        &self,
+        operation_id: String,
+    ) -> Result<ContainmentStatus, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(self
+            .run_operation(Lane::External, operation_id, move |cancellation| {
+                inner.containment_status(&cancellation)
+            })
+            .await?
+            .into())
     }
 
     pub async fn discover_agent(&self, operation_id: String) -> Result<AgentSetup, WorkbenchError> {
@@ -406,6 +497,18 @@ impl Workbench {
                 .await?
                 .map(Into::into),
         )
+    }
+    /// What contained the run's provider session; `None` before it opened (see the core).
+    pub async fn agent_run_containment(
+        &self,
+        run_id: String,
+    ) -> Result<Option<RunContainment>, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| {
+            inner.agent_run_containment(&run_id)
+        })
+        .await?
+        .map(Into::into))
     }
     pub async fn agent_run(&self, run_id: String) -> Result<AgentRun, WorkbenchError> {
         let inner = self.inner.clone();
@@ -577,5 +680,325 @@ impl Workbench {
         .into_iter()
         .map(Into::into)
         .collect())
+    }
+}
+
+/// The containment policy version of an existing agent context and the newer version a new
+/// context would get (D20).
+#[derive(uniffi::Record)]
+pub struct ContainmentPolicyNotice {
+    pub context_version: i64,
+    pub current_version: i64,
+}
+impl From<core::ContainmentPolicyNotice> for ContainmentPolicyNotice {
+    fn from(value: core::ContainmentPolicyNotice) -> Self {
+        Self {
+            context_version: value.context_version,
+            current_version: value.current_version,
+        }
+    }
+}
+
+/// A property of the containment policy.
+#[derive(uniffi::Enum)]
+pub enum ContainmentProperty {
+    DeniedReads,
+    ScratchOnlyWrites,
+    NoNetwork,
+    DisabledIntegrations,
+}
+impl From<core::ContainmentProperty> for ContainmentProperty {
+    fn from(value: core::ContainmentProperty) -> Self {
+        match value {
+            core::ContainmentProperty::DeniedReads => Self::DeniedReads,
+            core::ContainmentProperty::ScratchOnlyWrites => Self::ScratchOnlyWrites,
+            core::ContainmentProperty::NoNetwork => Self::NoNetwork,
+            core::ContainmentProperty::DisabledIntegrations => Self::DisabledIntegrations,
+        }
+    }
+}
+
+/// A class of provider tools with its own row in the enforcement matrix.
+#[derive(uniffi::Enum)]
+pub enum ToolClass {
+    ShellCommands,
+    FileTools,
+    Integrations,
+}
+impl From<core::ToolClass> for ToolClass {
+    fn from(value: core::ToolClass) -> Self {
+        match value {
+            core::ToolClass::ShellCommands => Self::ShellCommands,
+            core::ToolClass::FileTools => Self::FileTools,
+            core::ToolClass::Integrations => Self::Integrations,
+        }
+    }
+}
+
+/// The operating system a run's matrix applies to.
+#[derive(uniffi::Enum)]
+pub enum OperatingSystem {
+    Macos,
+    Linux,
+    Windows,
+}
+impl From<core::OperatingSystem> for OperatingSystem {
+    fn from(value: core::OperatingSystem) -> Self {
+        match value {
+            core::OperatingSystem::Macos => Self::Macos,
+            core::OperatingSystem::Linux => Self::Linux,
+            core::OperatingSystem::Windows => Self::Windows,
+        }
+    }
+}
+
+/// What enforces a property or an integration.
+#[derive(uniffi::Enum)]
+pub enum Enforcement {
+    OsEnforced,
+    ProviderEnforced,
+    Partial,
+    Unverified,
+    NotSandboxed,
+}
+impl From<core::Enforcement> for Enforcement {
+    fn from(value: core::Enforcement) -> Self {
+        match value {
+            core::Enforcement::OsEnforced => Self::OsEnforced,
+            core::Enforcement::ProviderEnforced => Self::ProviderEnforced,
+            core::Enforcement::Partial => Self::Partial,
+            core::Enforcement::Unverified => Self::Unverified,
+            core::Enforcement::NotSandboxed => Self::NotSandboxed,
+        }
+    }
+}
+
+/// The documented gap of a partial property.
+#[derive(uniffi::Enum)]
+pub enum ResidualRisk {
+    LoopbackReachable,
+}
+impl From<core::ResidualRisk> for ResidualRisk {
+    fn from(value: core::ResidualRisk) -> Self {
+        match value {
+            core::ResidualRisk::LoopbackReachable => Self::LoopbackReachable,
+        }
+    }
+}
+
+/// One row of a run's enforcement matrix: a property of one tool class and its label.
+#[derive(uniffi::Record)]
+pub struct PropertyRecord {
+    pub tool_class: ToolClass,
+    pub property: ContainmentProperty,
+    pub enforcement: Enforcement,
+    pub residual_risk: Option<ResidualRisk>,
+    /// Whether the enforcement probe checked this row.
+    pub probed: bool,
+}
+impl From<core::PropertyRecord> for PropertyRecord {
+    fn from(value: core::PropertyRecord) -> Self {
+        Self {
+            tool_class: value.tool_class.into(),
+            property: value.property.into(),
+            enforcement: value.enforcement.into(),
+            residual_risk: value.residual_risk.map(Into::into),
+            probed: value.probed,
+        }
+    }
+}
+
+/// An integration that runs outside the command sandbox.
+#[derive(uniffi::Enum)]
+pub enum Integration {
+    McpServers,
+    Plugins,
+    Apps,
+    WebSearch,
+    ImageGeneration,
+}
+impl From<core::Integration> for Integration {
+    fn from(value: core::Integration) -> Self {
+        match value {
+            core::Integration::McpServers => Self::McpServers,
+            core::Integration::Plugins => Self::Plugins,
+            core::Integration::Apps => Self::Apps,
+            core::Integration::WebSearch => Self::WebSearch,
+            core::Integration::ImageGeneration => Self::ImageGeneration,
+        }
+    }
+}
+
+/// An integration's effective state as the provider reported it.
+#[derive(uniffi::Enum)]
+pub enum IntegrationState {
+    Enabled,
+    Disabled,
+    NotReported,
+}
+impl From<core::IntegrationState> for IntegrationState {
+    fn from(value: core::IntegrationState) -> Self {
+        match value {
+            core::IntegrationState::Enabled => Self::Enabled,
+            core::IntegrationState::Disabled => Self::Disabled,
+            core::IntegrationState::NotReported => Self::NotReported,
+        }
+    }
+}
+
+/// One integration of a run and its label.
+#[derive(uniffi::Record)]
+pub struct IntegrationRecord {
+    pub integration: Integration,
+    pub state: IntegrationState,
+    pub enforcement: Enforcement,
+}
+impl From<core::IntegrationRecord> for IntegrationRecord {
+    fn from(value: core::IntegrationRecord) -> Self {
+        Self {
+            integration: value.integration.into(),
+            state: value.state.into(),
+            enforcement: value.enforcement.into(),
+        }
+    }
+}
+
+/// What contained one run's provider session (D19, REQ-053.3, REQ-053.8).
+#[derive(uniffi::Record)]
+pub struct RunContainment {
+    pub provider: ProviderKind,
+    pub operating_system: OperatingSystem,
+    pub policy_version: i64,
+    pub probe_version: u32,
+    /// The label the run header shows: the weakest of the matrix and the integrations.
+    pub weakest_label: Option<Enforcement>,
+    pub properties: Vec<PropertyRecord>,
+    pub integrations: Vec<IntegrationRecord>,
+}
+impl From<core::RunContainment> for RunContainment {
+    fn from(value: core::RunContainment) -> Self {
+        Self {
+            weakest_label: value.weakest_label().map(Into::into),
+            provider: value.provider.into(),
+            operating_system: value.operating_system.into(),
+            policy_version: value.policy_version,
+            probe_version: value.probe_version,
+            properties: value.properties.into_iter().map(Into::into).collect(),
+            integrations: value.integrations.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Whether the provider's own sandbox is set up for Peer Spec's policy.
+#[derive(uniffi::Enum)]
+pub enum SandboxState {
+    Elevated,
+    NotElevated,
+    NotApplicable,
+}
+
+/// What the provider reported when the containment status was read.
+#[derive(uniffi::Enum)]
+pub enum ProviderState {
+    /// The provider answered; its integrations are in `ContainmentStatus.expected`.
+    Read {
+        sandbox: SandboxState,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+/// The protection new agent contexts get on this computer (REQ-053.8): the expected matrix shaped
+/// as a run's record, and what the provider reports. No turn and no probe ran.
+#[derive(uniffi::Record)]
+pub struct ContainmentStatus {
+    pub expected: RunContainment,
+    pub provider: ProviderState,
+}
+impl From<core::ContainmentStatus> for ContainmentStatus {
+    fn from(value: core::ContainmentStatus) -> Self {
+        Self {
+            expected: value.expected.into(),
+            provider: match value.provider {
+                core::ProviderState::Read { sandbox } => ProviderState::Read {
+                    sandbox: match sandbox {
+                        core::SandboxState::Elevated => SandboxState::Elevated,
+                        core::SandboxState::NotElevated => SandboxState::NotElevated,
+                        core::SandboxState::NotApplicable => SandboxState::NotApplicable,
+                    },
+                },
+                core::ProviderState::Unavailable { reason } => {
+                    ProviderState::Unavailable { reason }
+                }
+            },
+        }
+    }
+}
+
+/// The provider switches that exist without a default model.
+#[derive(uniffi::Record)]
+pub struct AgentSwitches {
+    pub mcp_servers_enabled: bool,
+    pub plugins_enabled: bool,
+    pub skills_enabled: bool,
+    pub debug_diagnostics: bool,
+}
+impl From<AgentSwitches> for core::AgentSwitches {
+    fn from(v: AgentSwitches) -> Self {
+        Self {
+            mcp_servers_enabled: v.mcp_servers_enabled,
+            plugins_enabled: v.plugins_enabled,
+            skills_enabled: v.skills_enabled,
+            debug_diagnostics: v.debug_diagnostics,
+        }
+    }
+}
+impl From<core::AgentSwitches> for AgentSwitches {
+    fn from(v: core::AgentSwitches) -> Self {
+        Self {
+            mcp_servers_enabled: v.mcp_servers_enabled,
+            plugins_enabled: v.plugins_enabled,
+            skills_enabled: v.skills_enabled,
+            debug_diagnostics: v.debug_diagnostics,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn run(specification_id: Option<&str>, project_id: Option<&str>) -> core::AgentRun {
+        core::AgentRun {
+            run_id: "r".into(),
+            conversation_id: "c".into(),
+            specification_id: specification_id.map(str::to_owned),
+            project_id: project_id.map(str::to_owned),
+            captured_message_version: 1,
+            context_id: "x".into(),
+            status: core::AgentRunStatus::Running,
+            requested_model: core::ModelRef::codex("model"),
+            requested_reasoning_effort: "low".into(),
+            effective_model: None,
+            effective_reasoning_effort: None,
+            provisional_text: String::new(),
+            error: None,
+            question_request: None,
+            capture: core::AgentCaptureState::Pending,
+        }
+    }
+
+    /// SPEC-014 DD-16: a run of a project discussion maps with no specification instead of
+    /// failing; a specification's run keeps its specification.
+    #[test]
+    fn a_run_maps_its_optional_specification() {
+        assert_eq!(
+            AgentRun::from(run(Some("s"), None))
+                .specification_id
+                .as_deref(),
+            Some("s")
+        );
+        assert_eq!(AgentRun::from(run(None, Some("p"))).specification_id, None);
     }
 }

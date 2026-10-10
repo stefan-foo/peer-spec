@@ -1,0 +1,164 @@
+# Cross-platform gate and core jobs (SPEC-008 REQ-060.1, design §9.4, task T0.3).
+# The macOS job in macos.yml is unchanged. Jobs marked non-blocking become required when the task
+# named beside them lands: the core does not build on Windows or Linux until increment 1.
+name: Cross-platform
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: never
+  CARGO_DENY_VERSION: "0.20.2"
+
+jobs:
+  gate:
+    name: Dependency gate and formatting
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Rust toolchain
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          cargo --version
+
+      - name: Cache cargo-deny
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-${{ env.CARGO_DENY_VERSION }}-${{ hashFiles('rust-toolchain.toml') }}
+
+      - name: Cache the Cargo registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/registry
+          key: gate-registry-${{ hashFiles('Cargo.lock', 'tools/uniffi-cli/Cargo.lock', 'tools/sqlite-build/Cargo.lock') }}
+          restore-keys: gate-registry-
+
+      - name: Install cargo-deny
+        run: |
+          if ! cargo deny --version 2>/dev/null | grep -qx "cargo-deny ${CARGO_DENY_VERSION}"; then
+            cargo install cargo-deny --version "=${CARGO_DENY_VERSION}" --locked
+          fi
+
+      - name: Fetch locked crates
+        run: |
+          cargo fetch --locked --manifest-path Cargo.toml
+          cargo fetch --locked --manifest-path tools/uniffi-cli/Cargo.toml
+          cargo fetch --locked --manifest-path tools/sqlite-build/Cargo.toml
+
+      - name: Gate self-tests
+        run: |
+          python scripts/test-dependency-gate.py
+          python scripts/test-release-inventory.py
+
+      # ADR-006: OS calls stay inside crates/peer-spec-core/src/platform/.
+      - name: Platform boundary
+        run: python scripts/check-platform-boundary.py
+
+      - name: Rust dependency gate
+        run: |
+          python scripts/dependency-gate.py cargo
+          python scripts/dependency-gate.py cargo --manifest-path tools/uniffi-cli/Cargo.toml
+          python scripts/dependency-gate.py cargo --manifest-path tools/sqlite-build/Cargo.toml
+
+      # T1.3: hashes, option-list consistency with scripts/compile-sqlite.sh, digest vectors.
+      - name: Reviewed SQLite tool self-tests
+        run: |
+          cargo clippy --locked --all-targets --manifest-path tools/sqlite-build/Cargo.toml -- -D warnings
+          cargo test --locked --manifest-path tools/sqlite-build/Cargo.toml
+
+      # Blocking: the real gcc build path, not only verification. Windows MSVC builds in the core
+      # job, which stays non-blocking until T1.28.
+      - name: Reviewed SQLite build (Linux)
+        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --out "$RUNNER_TEMP/sqlite"
+
+      # REQ-059.3: lockfile-only install with install scripts disabled, then registry signatures.
+      - name: npm dependency gate
+        if: hashFiles('desktop/package-lock.json') != ''
+        run: |
+          python scripts/dependency-gate.py npm desktop/package-lock.json
+          npm ci --ignore-scripts --prefix desktop
+          npm audit signatures --prefix desktop
+
+      # T5.1: licence inventory from the locked .crate archives, notices and a CycloneDX SBOM per
+      # target, from the shipped package set only. CEF's own notice files come from the prepared
+      # CEF tree in the release build, so this job passes --skip-cef-texts (the output says so).
+      - name: Notices and SBOM per target
+        run: |
+          python scripts/release-inventory.py verify-renderer
+          python scripts/release-inventory.py all --target x86_64-pc-windows-msvc --skip-cef-texts
+          python scripts/release-inventory.py all --target x86_64-unknown-linux-gnu --skip-cef-texts
+          python scripts/release-inventory.py all --target aarch64-apple-darwin
+
+      - name: Formatting
+        run: |
+          cargo fmt --all --check
+          cargo fmt --check --manifest-path tools/sqlite-build/Cargo.toml
+
+  clippy:
+    name: Clippy (${{ matrix.target }})
+    # Non-blocking until T1.1 fixes the lints present at 078dc87; then required.
+    continue-on-error: true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The macOS target is type-checked on Linux; a type-check never links SQLite.
+          # The desktop crate's Apple dependencies compile C, which needs an Apple toolchain, so
+          # the cross type-check covers the core and FFI only; the macOS job builds everything.
+          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true, packages: "-p peer-spec-core -p peer-spec-ffi" }
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, stub_sqlite: false, packages: "--workspace" }
+          - { os: windows-2025, target: x86_64-pc-windows-msvc, stub_sqlite: false, packages: "--workspace" }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      - name: Point SQLite at an empty prefix for the type-check
+        if: matrix.stub_sqlite
+        run: |
+          mkdir -p "$RUNNER_TEMP/sqlite-stub/lib" "$RUNNER_TEMP/sqlite-stub/include"
+          {
+            echo "LIBSQLITE3_SYS_USE_PKG_CONFIG=1"
+            echo "SQLITE3_LIB_DIR=$RUNNER_TEMP/sqlite-stub/lib"
+            echo "SQLITE3_INCLUDE_DIR=$RUNNER_TEMP/sqlite-stub/include"
+            echo "SQLITE3_STATIC=1"
+            echo "PEERSPEC_SQLITE_SOURCE_ID=typecheck-only"
+          } >> "$GITHUB_ENV"
+      - name: Clippy
+        run: cargo clippy ${{ matrix.packages }} --locked --target ${{ matrix.target }} --all-targets -- -D warnings
+
+  core:
+    name: Core tests (${{ matrix.os }})
+    # Non-blocking until T1.28 makes the core build and pass on Windows and Linux.
+    continue-on-error: true
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup show active-toolchain || rustup toolchain install
+      # T1.3: compile the vendored, hash-verified SQLite; later steps inherit its environment.
+      - name: Build the reviewed SQLite
+        shell: bash
+        run: cargo run --release --locked --manifest-path tools/sqlite-build/Cargo.toml -- build --format github-env >> "$GITHUB_ENV"
+      - name: Core tests
+        run: cargo test --locked -p peer-spec-core
+      # Release mode runs the startup assertion against the linked library (REQ-060.3).
+      - name: Core tests (release)
+        run: cargo test --locked --release -p peer-spec-core
