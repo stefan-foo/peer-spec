@@ -516,25 +516,6 @@ export type ClaudeCodeSettings = {
 	executable_path: string | null,
 };
 
-/**
- *  The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14). Every provider is
- *  optional. A file without this section reads as [`Default`] (Codex on, executable found by
- *  detection) except that a legacy `[provider]` `executable_path` stays the saved path.
- */
-export type CodexSettings = {
-	/**
-	 *  Whether Codex's models are offered and its processes may start. A turned-off provider
-	 *  starts no process, discovery or proof (REQ-063.1).
-	 */
-	enabled: boolean,
-	/**
-	 *  An absolute path to the native `codex` executable chosen by the user; `None` uses
-	 *  detection. The `executable_path` of [`AgentConfiguration`] mirrors the resolved executable
-	 *  for older builds; resolution reads this field.
-	 */
-	executable_path: string | null,
-};
-
 /**  How one person's code compares with the host's. */
 export type CodeContextState = 
 /**  Same HEAD commit as the host and no uncommitted changes outside the specification roots. */
@@ -558,6 +539,25 @@ export type CodeContextStatus = {
 	 *  true while only one person is present. Interfaces warn, never block, when false.
 	 */
 	aligned: boolean,
+};
+
+/**
+ *  The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14). Every provider is
+ *  optional. A file without this section reads as [`Default`] (Codex on, executable found by
+ *  detection) except that a legacy `[provider]` `executable_path` stays the saved path.
+ */
+export type CodexSettings = {
+	/**
+	 *  Whether Codex's models are offered and its processes may start. A turned-off provider
+	 *  starts no process, discovery or proof (REQ-063.1).
+	 */
+	enabled: boolean,
+	/**
+	 *  An absolute path to the native `codex` executable chosen by the user; `None` uses
+	 *  detection. The `executable_path` of [`AgentConfiguration`] mirrors the resolved executable
+	 *  for older builds; resolution reads this field.
+	 */
+	executable_path: string | null,
 };
 
 /**  Visible fail-closed reasons. Error messages never include identity or received content. */
