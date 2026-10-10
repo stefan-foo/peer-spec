@@ -1,6 +1,8 @@
 import type {
   AgentConfiguration,
   AgentSwitches,
+  ClaudeCodeSettings,
+  ClaudeCodeStatus,
   ContainmentStatusView,
   InlineChatDefaults,
 } from "../generated/bindings";
@@ -36,6 +38,25 @@ export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
  */
 export function containmentStatus(operationId: string): Promise<ContainmentStatusView> {
   return call("containment_status", { operation_id: operationId });
+}
+
+/** `claude_code_settings`: Claude Code's saved section (turned on, optional path). Reads a file only. */
+export function claudeCodeSettings(): Promise<ClaudeCodeSettings> {
+  return call("claude_code_settings");
+}
+
+/** `save_claude_code_settings`: saves Claude Code's section; the Codex selection and switches are kept. */
+export function saveClaudeCodeSettings(settings: ClaudeCodeSettings): Promise<null> {
+  return call("save_claude_code_settings", { settings });
+}
+
+/**
+ * `claude_code_status`: Claude Code's executable, version and sign-in state. While it is turned on
+ * this starts its version and sign-in checks (never a turn), so the caller asks for it on a
+ * person's action or after a save. Cancellable under `operationId`.
+ */
+export function claudeCodeStatus(operationId: string): Promise<ClaudeCodeStatus> {
+  return call("claude_code_status", { operation_id: operationId });
 }
 
 /** The tail of the queued {@link updateAgentConfiguration} and {@link updateAgentSwitches} calls. */

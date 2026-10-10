@@ -25,6 +25,7 @@ import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { useAgentRun } from "../agent/useRunData";
+import { agentModelKey, modelKey } from "../settings/agentChoice";
 import { useAgentModels } from "./AgentModels";
 import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
@@ -421,13 +422,16 @@ function AgentControls({ session }: { session: ComposerSession }) {
     snapshot.pendingAction?.admitting === true;
   const explicit = snapshot.model;
   const selection = snapshot.state?.selection ?? null;
-  const modelId =
-    explicit?.model.model_id ?? selection?.model.model_id ?? models.configuration?.model.model_id ?? "";
+  // Models of every provider share the picker, so a model is its provider and identifier.
+  const current = explicit?.model ?? selection?.model ?? models.configuration?.model ?? null;
+  const modelValue = current === null ? "" : modelKey(current);
   const effort =
     explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.setup?.models ?? null;
-  const selected: AgentModel | undefined = available?.find((model) => model.id === modelId);
-  const name = selected?.display_name ?? (modelId === "" ? "Choose model" : modelId);
+  const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
+  const name =
+    selected?.display_name ??
+    (current === null || current.model_id === "" ? "Choose model" : current.model_id);
 
   const choose = (model: AgentModel, reasoning: string) => {
     session.setModel({
@@ -437,8 +441,8 @@ function AgentControls({ session }: { session: ComposerSession }) {
   };
 
   const modelOptions: PopUpOption<string>[] = [
-    ...(selected === undefined ? [{ value: modelId, label: name, disabled: modelId === "" }] : []),
-    ...(available ?? []).map((model) => ({ value: model.id, label: model.display_name })),
+    ...(selected === undefined ? [{ value: modelValue, label: name, disabled: modelValue === "" }] : []),
+    ...(available ?? []).map((model) => ({ value: agentModelKey(model), label: model.display_name })),
   ];
   const integrations = models.configuration;
 
@@ -464,7 +468,7 @@ function AgentControls({ session }: { session: ComposerSession }) {
         <Button
           size="small"
           disabled={busy}
-          title="Load available Codex models"
+          title="Load the available models"
           onClick={() => {
             models.discover();
           }}
@@ -475,13 +479,13 @@ function AgentControls({ session }: { session: ComposerSession }) {
       ) : (
         <>
           <PopUpButton<string>
-            label="Codex model"
+            label="Model"
             size="small"
             options={modelOptions}
-            value={modelId}
+            value={modelValue}
             disabled={busy}
-            onChange={(id) => {
-              const model = available.find((entry) => entry.id === id);
+            onChange={(key) => {
+              const model = available.find((entry) => agentModelKey(entry) === key);
               if (model !== undefined) {
                 choose(
                   model,

@@ -13,6 +13,7 @@ import { describeFailure, hasHost } from "../../ipc/host";
 import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
+import { ClaudeCodeProviderRow } from "./ClaudeCodeProviderRow";
 import { ModelDefaultRow } from "./ModelDefaultRow";
 import { SettingsPage } from "./SettingsPage";
 
@@ -34,7 +35,7 @@ const refinerInfo = {
 const diagramInfo = {
   title: "About diagram repair",
   details:
-    "The Fix diagram button creates a diagram discussion and asks Codex to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.",
+    "The Fix diagram button creates a diagram discussion and asks the agent to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.",
 };
 
 /** What the person reads in the provider row: the state of Codex as the last discovery found it. */
@@ -120,7 +121,7 @@ export function AgentSettings(): ReactElement {
   return (
     <SettingsPage title="Agent">
       <div className="settings-heading">
-        <h3>Provider</h3>
+        <h3>Providers</h3>
         <InfoButton title="About the Codex executable" details={executableInfo} />
       </div>
       <div className="agent-provider">
@@ -157,6 +158,7 @@ export function AgentSettings(): ReactElement {
       {models.failure !== null && models.failure !== setup?.diagnostic && (
         <InlineNotice>{models.failure}</InlineNotice>
       )}
+      <ClaudeCodeProviderRow />
       <hr className="settings-rule" />
       <div className="settings-heading">
         <h3>Models</h3>
