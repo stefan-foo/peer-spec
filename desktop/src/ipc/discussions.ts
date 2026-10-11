@@ -13,6 +13,7 @@ import type {
   DiscussionSort,
   DocumentSelection,
   Message,
+  SpecificationDiscussionAnchor,
   MessagePage,
   RenderedSelection,
   ResolutionTarget,
@@ -66,6 +67,14 @@ export function messagePage(conversationId: string, after: number): Promise<Mess
 /** `read_conversation_anchor`: an inline discussion's original evidence and current location; `null` when global. */
 export function readConversationAnchor(conversationId: string): Promise<DiscussionAnchor | null> {
   return call("read_conversation_anchor", { conversation_id: conversationId });
+}
+
+/**
+ * `discussion_anchors`: every posted inline discussion of a specification, oldest first, with its
+ * anchor or why that anchor could not be read, in one core read.
+ */
+export function discussionAnchors(specificationId: string): Promise<SpecificationDiscussionAnchor[]> {
+  return call("discussion_anchors", { specification_id: specificationId });
 }
 
 /** `resolve_rendered_selection`: the renderer's selection endpoints as exact source coordinates. */

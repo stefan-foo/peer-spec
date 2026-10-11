@@ -3,11 +3,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
 import type { DiscussionAnchor, DiscussionSummary } from "../../generated/bindings";
-import { discussionSummaries, readConversationAnchor } from "../../ipc/discussions";
+import { discussionAnchors } from "../../ipc/discussions";
 import { describeFailure } from "../../ipc/host";
-
-/** Anchor reads in flight at once; each reads the discussion's current source file. */
-const anchorReadsInFlight = 6;
 
 const none: ReadonlyMap<string, DiscussionAnchor> = new Map();
 const noSummaries: ReadonlyMap<string, DiscussionSummary> = new Map();
@@ -26,22 +23,11 @@ export interface SpecificationAnchors {
   reload: () => void;
 }
 
-async function allInlineDiscussions(specificationId: string): Promise<DiscussionSummary[]> {
-  const found: DiscussionSummary[] = [];
-  let cursor: string | null = null;
-  for (;;) {
-    const page = await discussionSummaries(specificationId, "Inline", "All", "OldestCreated", cursor);
-    found.push(...page.items);
-    if (!page.has_more || page.next_cursor === null) return found;
-    cursor = page.next_cursor;
-  }
-}
-
 /**
- * The posted inline discussions of `specificationId` with their anchors (`read_conversation_anchor`),
- * which the reader needs for its markers and the list for each row's attachment. The core finds
- * every location; this reads them all, whatever the list's filter, and again when a discussion,
- * the catalog or a document an anchor names changes.
+ * The posted inline discussions of `specificationId` with their anchors, read in one core call
+ * (`discussion_anchors`), which the reader needs for its markers and the list for each row's
+ * attachment. The core finds every location; this reads them all, whatever the list's filter, and
+ * again when a discussion, the catalog or a document an anchor names changes.
  */
 export function useSpecificationAnchors(specificationId: string | null): SpecificationAnchors {
   const { cache, ready } = useWorkbenchData();
@@ -75,23 +61,14 @@ export function useSpecificationAnchors(specificationId: string | null): Specifi
     if (!ready || specificationId === null) return;
     let current = true;
     const read = async () => {
-      const discussions = await allInlineDiscussions(specificationId);
+      const discussions = await discussionAnchors(specificationId);
       const anchors = new Map<string, DiscussionAnchor>();
       let failure: string | null = null;
-      for (let start = 0; start < discussions.length; start += anchorReadsInFlight) {
-        const batch = discussions.slice(start, start + anchorReadsInFlight);
-        const results = await Promise.allSettled(batch.map((item) => readConversationAnchor(item.id)));
-        results.forEach((result, index) => {
-          const id = batch[index]?.id;
-          if (id === undefined) return;
-          if (result.status === "fulfilled") {
-            if (result.value !== null) anchors.set(id, result.value);
-          } else {
-            failure ??= describeFailure(result.reason);
-          }
-        });
+      for (const { summary, anchor } of discussions) {
+        if ("Read" in anchor) anchors.set(summary.id, anchor.Read);
+        else failure ??= anchor.Failed.message;
       }
-      const summaries = new Map(discussions.map((item) => [item.id, item]));
+      const summaries = new Map(discussions.map(({ summary }) => [summary.id, summary]));
       return { anchors, summaries, failure };
     };
     read().then(
