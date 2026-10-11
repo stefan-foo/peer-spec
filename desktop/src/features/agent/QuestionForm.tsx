@@ -63,6 +63,14 @@ export function QuestionForm({
 
   const answers = question === undefined ? [] : (values[question.id] ?? []);
   const fieldCount = Math.max(1, answers.length);
+  // "Something else…" is the row after the provider's options when the question takes free text.
+  const offersOther = question !== undefined && allowsOtherAnswer(question) && question.options.length > 0;
+  const chooseOther = (questionId: string) => {
+    setOtherQuestion(questionId);
+    session.setAnswer(questionId, 0, "");
+    // The answer field appears with this render; it takes the focus once drawn.
+    requestAnimationFrame(() => content.current?.querySelector<HTMLInputElement>("input")?.focus());
+  };
 
   return (
     <section className="agent-question" aria-labelledby={titleId}>
@@ -91,11 +99,17 @@ export function QuestionForm({
                 event.target instanceof HTMLInputElement
               )
                 return;
+              if (!/^[1-9]$/.test(event.key)) return;
               const index = Number(event.key) - 1;
               const option = question.options[index];
-              if (option === undefined || !/^[1-9]$/.test(event.key)) return;
-              event.preventDefault();
-              session.selectOption(question.id, option.label);
+              if (option !== undefined) {
+                event.preventDefault();
+                session.selectOption(question.id, option.label);
+                setOtherQuestion(null);
+              } else if (offersOther && index === question.options.length) {
+                event.preventDefault();
+                chooseOther(question.id);
+              }
             }}
           >
             {question.header !== "" && <p className="agent-question-header">{question.header}</p>}
@@ -127,7 +141,7 @@ export function QuestionForm({
                 </button>
               );
             })}
-            {allowsOtherAnswer(question) && question.options.length > 0 && (
+            {offersOther && (
               <button
                 type="button"
                 className="agent-question-option"
@@ -136,12 +150,11 @@ export function QuestionForm({
                   answers.some((answer) => !question.options.some((option) => option.label === answer))
                 }
                 disabled={!state.canEdit}
+                aria-keyshortcuts={
+                  question.options.length < 9 ? String(question.options.length + 1) : undefined
+                }
                 onClick={() => {
-                  setOtherQuestion(question.id);
-                  session.setAnswer(question.id, 0, "");
-                  requestAnimationFrame(() =>
-                    content.current?.querySelector<HTMLInputElement>("input")?.focus(),
-                  );
+                  chooseOther(question.id);
                 }}
               >
                 <span className="agent-question-option-mark">
