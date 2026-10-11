@@ -97,14 +97,14 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         TOGGLE_SIDEBAR,
         "Show or hide sidebar",
         true,
-        Some("CmdOrCtrl+Alt+S"),
+        Some("CmdOrCtrl+B"),
     )?;
     let search = MenuItem::with_id(
         app,
         SEARCH_PROJECTS,
         "Search projects and specifications",
         true,
-        Some("CmdOrCtrl+Alt+F"),
+        Some("CmdOrCtrl+Shift+F"),
     )?;
 
     let find = MenuItem::with_id(
