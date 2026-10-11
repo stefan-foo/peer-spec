@@ -23,7 +23,7 @@ export function oneSessionStatus(activity: EditingActivity | null): OneSessionSt
     .filter((job) => job.state === "Queued")
     .sort(
       (a, b) =>
-        (a.queue_position ?? Number.MAX_SAFE_INTEGER) - (b.queue_position ?? Number.MAX_SAFE_INTEGER) ||
+        (a.session_position ?? Number.MAX_SAFE_INTEGER) - (b.session_position ?? Number.MAX_SAFE_INTEGER) ||
         a.submission_order - b.submission_order,
     );
   return {
