@@ -58,6 +58,7 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 | Q4 | Replace Alt shortcuts (Ctrl+Alt+S, Ctrl+Alt+F) with Ctrl+B and Ctrl+Shift+F? | Yes. |
 | Q5 | Add a read-only code peek for repository citations? | Yes, bounded core read with agent-read containment. |
 | Q6 | Evaluate the Agent Client Protocol as the provider layer before SPEC-010 builds a Claude Code adapter? | Yes, as a short core investigation outside this specification. |
+| Q7 | Add named agents (for example `@spec-refiner`, `@reviewer`): project or personal files with instructions, model, allowed actions and skills, each keeping its own session per discussion (or per specification in One session mode)? | Yes, as a later increment after REQ-091 and REQ-099: two built-ins (`@agent`, read-only `@reviewer`), files in `.peerspec/agents/` in a Claude Code subagent-compatible format, a short @ list with descriptions. |
 
 ## Terms
 
