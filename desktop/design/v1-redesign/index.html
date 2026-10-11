@@ -1110,7 +1110,7 @@ const I = {
   branch: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4"/>',
   gear: '<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M1.8 8h1.6M12.6 8h1.6M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>',
   send: '<path d="M8 13V3.5M4 7.5 8 3.5l4 4"/>', chat: '<path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z"/>', home: '<path d="M2.5 7.5 8 3l5.5 4.5V13H9.8V9.6H6.2V13H2.5z"/>',
-  min: '<path d="M3 8h10"/>', max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>', check: '<path d="m3.5 8.5 3 3 6-7"/>'
+  min: '<path d="M3 8h10"/>', collapseAll: '<path d="M5 2.5 8 5.5l3-3M5 13.5l3-3 3 3"/>', expandAll: '<path d="M5 5.5 8 2.5l3 3M5 10.5l3 3 3-3"/>', max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>', check: '<path d="m3.5 8.5 3 3 6-7"/>'
 };
 const ic = (n) => `<svg viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`;
 const mock = $("#mock");
@@ -1176,14 +1176,13 @@ function navigator(overlay) {
   const rowsB = [["example specification-catalog-suggestions", "work"], ["example specification-index-decision"], ["example specification-inventory-reconciliation", "chg1"]];
   const r = ([n, s, sel]) => `<div class="row indent${sel && ["read","thread","review"].includes(S.scene) ? " sel" : ""}" data-act="open-spec" title="${n}\n.specs/${n}"><span class="lbl">${n}</span>${s === "att" ? '<span class="att-dot" title="Needs you"></span>' : s === "work" ? '<span class="spin" style="color:var(--t3)" title="Working"></span>' : s === "chg2" ? '<span class="rev-dot" title="2 changes to review"></span>' : s === "chg1" ? '<span class="rev-dot" title="1 change to review"></span>' : ""}</div>`;
   return `<aside class="nav${overlay ? " overlay" + (S.navPeek ? "" : " away") : ""}" id="nav" aria-label="Navigator">
-    <div class="nav-head"><span class="lbl">Projects</span><button class="ib" title="Search projects · Ctrl+Shift+F">${ic("search")}</button><button class="ib" title="Add project">${ic("plus")}</button>${overlay ? `<button class="ib" data-act="pin-nav" title="Pin navigator">${ic("pin")}</button>` : `<button class="ib" data-act="unpin-nav" title="Unpin navigator" aria-pressed="true">${ic("pin")}</button>`}</div>
+    <div class="nav-head"><span class="lbl">Projects</span><button class="ib" data-act="collapse-all" title="${S.allCollapsed ? "Expand all projects" : "Collapse all projects"}" aria-label="${S.allCollapsed ? "Expand all projects" : "Collapse all projects"}">${ic(S.allCollapsed ? "expandAll" : "collapseAll")}</button><button class="ib" title="Search projects · Ctrl+Shift+F">${ic("search")}</button><button class="ib" title="Add project">${ic("plus")}</button>${overlay ? `<button class="ib" data-act="pin-nav" title="Pin navigator">${ic("pin")}</button>` : `<button class="ib" data-act="unpin-nav" title="Unpin navigator" aria-pressed="true">${ic("pin")}</button>`}</div>
     <div class="nav-scroll">
       <div class="row${S.scene === "home" ? " sel" : ""}" data-act="home">${ic("home")}<span class="lbl">Home</span><span class="meta" style="color:var(--att);font-weight:600">2</span></div>
-      <div class="group" data-act="project" title="Open project page · click the caret to collapse"><span class="lbl">peer-spec</span><button class="ib gm" data-act="projmenu" data-p="peer-spec" title="Project actions" aria-label="Actions for peer-spec">${ic("more")}</button><span class="cr">${ic("down")}</span></div>
-      ${rowsA.map(r).join("")}
-      <div class="row indent more">Show 4 more</div>
-      <div class="group"><span class="lbl">catalog-service</span><button class="ib gm" data-act="projmenu" data-p="catalog-service" title="Project actions" aria-label="Actions for catalog-service">${ic("more")}</button><span class="cr">${ic("down")}</span></div>
-      ${rowsB.map(r).join("")}
+      <div class="group${S.allCollapsed ? " collapsed" : ""}" data-act="project" title="Open project page · click the caret to collapse"><span class="lbl">peer-spec</span>${S.allCollapsed ? '<span class="n">10</span>' : ""}<button class="ib gm" data-act="projmenu" data-p="peer-spec" title="Project actions" aria-label="Actions for peer-spec">${ic("more")}</button><span class="cr">${ic("down")}</span></div>
+      ${S.allCollapsed ? "" : rowsA.map(r).join("") + '<div class="row indent more">Show 4 more</div>'}
+      <div class="group${S.allCollapsed ? " collapsed" : ""}"><span class="lbl">catalog-service</span>${S.allCollapsed ? '<span class="n">3</span>' : ""}<button class="ib gm" data-act="projmenu" data-p="catalog-service" title="Project actions" aria-label="Actions for catalog-service">${ic("more")}</button><span class="cr">${ic("down")}</span></div>
+      ${S.allCollapsed ? "" : rowsB.map(r).join("")}
       <div class="group collapsed"><span class="lbl">example-storefront</span><span class="n">8</span><span class="cr">${ic("down")}</span></div>
     </div>
     <div class="nav-foot"><span class="br">${ic("branch")} main <span class="chg-dot" title="Uncommitted changes"></span></span><button class="ib" data-act="settings" title="Settings · Ctrl+,">${ic("gear")}</button></div>
@@ -1795,6 +1794,7 @@ mock.addEventListener("click", (e) => {
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
   else if (a === "qpick") { S.qpick = +t.dataset.i; render(); return; }
+  else if (a === "collapse-all") { S.allCollapsed = !S.allCollapsed; render(); return; }
   else if (a === "auto-guest") { S.autoGuest = !S.autoGuest; render(); return; }
   else if (a === "wk") { S.wkOpen = { ...(S.wkOpen || {}), [t.dataset.k]: !(S.wkOpen || {})[t.dataset.k] }; render(); return; }
   else if (a === "ctx") { S.ctxOpen = S.ctxOpen === t.dataset.k ? null : t.dataset.k; render(); return; }
