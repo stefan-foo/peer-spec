@@ -15,13 +15,12 @@ import type {
   AgentConfiguration,
   AgentSetup,
   AgentSwitches,
-  ModelVisibility,
+  ModelPickerState,
 } from "../../generated/bindings";
-import { agentSwitches, modelVisibility } from "../../ipc/agentSettings";
+import { agentSwitches, modelPickerState } from "../../ipc/agentSettings";
 import { agentConfiguration, discoverAgent, latestAgentSetup } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
-import { type PickableModels, applyVisibility } from "../settings/modelVisibility";
 
 /** The core's refusal to start agent turns, as an interface shows it. */
 export interface ProviderRefusal {
@@ -45,15 +44,11 @@ export interface AgentModelsState {
   /** The result of the last discovery; `null` until the launch's discovery (or one the person asked for) settled. */
   setup: AgentSetup | null;
   /**
-   * The saved choice of which models and reasoning levels the pickers offer (REQ-094.4); `undefined`
-   * until read.
+   * Core-filtered picker choices and Advanced rows; `null` until the first snapshot is read.
    */
-  visibility: ModelVisibility | undefined;
-  /**
-   * What the pickers offer: the last discovery's models narrowed by {@link visibility}; `null`
-   * until a discovery settled or while the visibility is unread. Settings lists `setup.models`.
-   */
-  pickable: PickableModels | null;
+  pickable: ModelPickerState | null;
+  /** Reloads core picker state after an immediate visibility save. */
+  refreshPickable: () => Promise<void>;
   discovering: boolean;
   failure: string | null;
   /** Counts finished discoveries and saved selections, so a composer reads the core's answer again after each. */
@@ -93,7 +88,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
   const [configuration, setConfiguration] = useState<AgentConfiguration | null | undefined>(undefined);
   const [switches, setSwitches] = useState<AgentSwitches | undefined>(undefined);
-  const [visibility, setVisibility] = useState<ModelVisibility | undefined>(undefined);
+  const [pickable, setPickable] = useState<ModelPickerState | null>(null);
   // Another window saved the provider selection or the switches.
   const settingsRevision = useSettingsRevision("Agent");
   const [setup, setSetup] = useState<AgentSetup | null>(null);
@@ -111,12 +106,11 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!ready) return;
     let current = true;
-    Promise.all([agentConfiguration(), agentSwitches(), modelVisibility()]).then(
-      ([saved, savedSwitches, savedVisibility]) => {
+    Promise.all([agentConfiguration(), agentSwitches()]).then(
+      ([saved, savedSwitches]) => {
         if (!current) return;
         setConfiguration(saved);
         setSwitches(savedSwitches);
-        setVisibility(savedVisibility);
         // Composers judge the selection again; the first read happens before any of them asks.
         if (settingsRevision > 0) setRevision((count) => count + 1);
       },
@@ -222,18 +216,33 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     );
   }, [noteFailure, settled]);
 
-  const pickable = useMemo(
-    () => (setup === null || visibility === undefined ? null : applyVisibility(setup.models, visibility)),
-    [setup, visibility],
-  );
+  const refreshPickable = useCallback(async (): Promise<void> => {
+    setPickable(await modelPickerState());
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    modelPickerState().then(
+      (state) => {
+        if (current) setPickable(state);
+      },
+      (error: unknown) => {
+        if (current) setFailure(`Picker choices could not be read: ${describeFailure(error)}`);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ready, revision, settingsRevision]);
 
   const value = useMemo<AgentModelsState>(
     () => ({
       configuration,
       switches,
       setup,
-      visibility,
       pickable,
+      refreshPickable,
       discovering: discovering || (ready && adopting),
       failure,
       revision,
@@ -249,8 +258,8 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       configuration,
       switches,
       setup,
-      visibility,
       pickable,
+      refreshPickable,
       discovering,
       adopting,
       ready,

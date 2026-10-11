@@ -1,14 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentConfiguration, AgentModel, AgentSetup, AgentSwitches } from "../../generated/bindings";
-import {
-  describeChoice,
-  discussionChoice,
-  pairForModel,
-  selectionWithDefault,
-  updatedText,
-  withSwitch,
-} from "./agentChoice";
+import { describeChoice, pairForModel, selectionWithDefault, updatedText, withSwitch } from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
@@ -34,13 +27,13 @@ describe("the pop-ups of a model choice", () => {
     expect(view.unavailable).toBe(false);
   });
 
-  it("keeps a saved model that is no longer advertised, marked, instead of replacing it", () => {
+  it("marks an unlisted saved model without offering it in a picker", () => {
     const gone = { model: { provider: "Codex" as const, model_id: "old" }, reasoning_effort: "high" };
     const view = describeChoice(gone, advertised);
     expect(view.unavailable).toBe(true);
-    expect(view.modelValue).toBe("Codex:old");
-    expect(view.modelOptions[0]?.label).toBe("old (saved, unavailable)");
-    expect(view.effortValue).toBe("high");
+    expect(view.modelValue).toBe("");
+    expect(view.modelOptions.some((option) => option.value === "Codex:old")).toBe(false);
+    expect(view.effortValue).toBe("");
   });
 
   it("does not call a saved model unavailable before any discovery", () => {
@@ -62,25 +55,6 @@ describe("the pop-ups of a model choice", () => {
       reasoning_effort: "medium",
     });
     expect(pairForModel(advertised, "Codex:missing")).toBeUndefined();
-  });
-});
-
-describe("the default model of discussions", () => {
-  const configuration: AgentConfiguration = {
-    executable_path: "codex",
-    model: { provider: "Codex", model_id: "c" },
-    reasoning_effort: "low",
-  };
-
-  it("prefers the saved discussion defaults, then the provider selection", () => {
-    expect(discussionChoice(saved, undefined)).toBe(saved);
-    expect(discussionChoice(null, configuration)).toEqual({
-      model: configuration.model,
-      reasoning_effort: "low",
-    });
-    expect(discussionChoice(null, null)).toBeNull();
-    expect(discussionChoice(undefined, configuration)).toBeUndefined();
-    expect(discussionChoice(null, undefined)).toBeUndefined();
   });
 });
 

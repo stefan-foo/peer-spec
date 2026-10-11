@@ -2,7 +2,7 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice, SegmentedControl } from "../../components";
-import type { AgentPromptSettings, PromptRefinementSettings } from "../../generated/bindings";
+import type { AgentPromptSettings } from "../../generated/bindings";
 import { locateSkillMentions } from "../../ipc/composer";
 import { describeFailure, hasHost } from "../../ipc/host";
 import {
@@ -47,13 +47,11 @@ const sameInstructions = (a: Projection, b: Projection): boolean => sourceOf(a) 
  * mounted while they are unsaved and asks before closing). Everything is read and saved locally,
  * so the page works without Codex; only the `$` skill suggestions start the provider's metadata
  * discovery, and only when a `$` is typed. The refiner's model is chosen on the Agent page; its
- * instructions cannot be saved until one is set.
+ * instructions can be saved independently of the model preference.
  */
 export function PromptsSettings(): ReactElement {
   const [action, setAction] = useState<PromptAction>("ask");
   const [defaults, setDefaults] = useState<AgentPromptSettings | null>(null);
-  // The model saved with the instructions (`null` until one is chosen); `undefined` until read.
-  const [refinerModel, setRefinerModel] = useState<PromptRefinementSettings["model"] | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [retries, setRetries] = useState(0);
   // Another window saved the templates or the refiner: only the stored values change; a draft stays.
@@ -69,7 +67,6 @@ export function PromptsSettings(): ReactElement {
   const refiner = useDraftState<Projection>(async (instructions) => {
     // The core saves instructions and model as one value; the model is read just before saving.
     const current = await promptRefinementSettings();
-    setRefinerModel(current.model);
     await savePromptRefinementSettings(refinementToSave(current, sourceOf(instructions)));
   }, sameInstructions);
   const loadComment = comment.load;
@@ -100,7 +97,6 @@ export function PromptsSettings(): ReactElement {
         setDefaults(prompts);
         loadComment(prompts.templates);
         loadRefiner(projectBody(refinement.instructions, located));
-        setRefinerModel(refinement.model);
         setSkillFailure(failure);
       })
       .catch((error: unknown) => {
@@ -172,19 +168,6 @@ export function PromptsSettings(): ReactElement {
       },
     );
   };
-
-  const modelNote =
-    refinerModel === undefined ? null : refinerModel === null ? (
-      <InlineNotice severity="warning">
-        Choose a model for the prompt refiner under Models on the Agent page. Instructions cannot be saved
-        until one is set.
-      </InlineNotice>
-    ) : (
-      <p className="settings-caption">
-        Uses {refinerModel.model.model_id} with {refinerModel.reasoning_effort} reasoning. Change it on the
-        Agent page.
-      </p>
-    );
 
   return (
     <SettingsPage
@@ -292,7 +275,6 @@ export function PromptsSettings(): ReactElement {
             onFailure={setSkillFailure}
           />
           {skillFailure !== null && <InlineNotice>{skillFailure}</InlineNotice>}
-          {modelNote}
         </>
       )}
     </SettingsPage>

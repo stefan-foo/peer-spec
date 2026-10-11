@@ -42,9 +42,8 @@ export interface ChoiceView {
 }
 
 /**
- * What the pop-ups of a choice show. The saved choice is never silently replaced: a model the
- * advertised list lacks stays selected as "{id} (saved, unavailable)", and before any discovery
- * (`models` is `null`) the saved model is shown as it is, because nothing says yet that it is gone.
+ * What the pop-ups show. Unlisted saved choices get a placeholder and warning, keeping hidden
+ * models and levels out of the options. Before discovery the saved choice can still be displayed.
  */
 export function describeChoice(saved: ModelPair | null, models: readonly AgentModel[] | null): ChoiceView {
   const listed: PopUpOption<string>[] = (models ?? []).map((model) => ({
@@ -66,10 +65,16 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
     const unavailable = models !== null;
     const label = unavailable ? `${saved.model.model_id} (saved, unavailable)` : saved.model.model_id;
     return {
-      modelOptions: [{ value: key, label }, ...listed],
-      modelValue: key,
-      effortOptions: [{ value: saved.reasoning_effort, label: capitalized(saved.reasoning_effort) }],
-      effortValue: saved.reasoning_effort,
+      modelOptions:
+        models === null
+          ? [{ value: key, label }]
+          : [{ value: unsetValue, label: "Choose a model", disabled: true }, ...listed],
+      modelValue: models === null ? key : unsetValue,
+      effortOptions:
+        models === null
+          ? [{ value: saved.reasoning_effort, label: capitalized(saved.reasoning_effort) }]
+          : [{ value: unsetValue, label: "—", disabled: true }],
+      effortValue: models === null ? saved.reasoning_effort : unsetValue,
       unavailable,
     };
   }
@@ -78,16 +83,15 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
     label: capitalized(effort),
   }));
   if (!found.reasoning_efforts.includes(saved.reasoning_effort)) {
-    efforts.unshift({
-      value: saved.reasoning_effort,
-      label: `${capitalized(saved.reasoning_effort)} (saved, unavailable)`,
-    });
+    efforts.unshift({ value: unsetValue, label: "Choose…", disabled: true });
   }
   return {
     modelOptions: listed,
     modelValue: key,
     effortOptions: efforts,
-    effortValue: saved.reasoning_effort,
+    effortValue: found.reasoning_efforts.includes(saved.reasoning_effort)
+      ? saved.reasoning_effort
+      : unsetValue,
     unavailable: false,
   };
 }
@@ -100,21 +104,6 @@ export function pairForModel(models: readonly AgentModel[], key: string): ModelP
     model: { provider: model.provider, model_id: model.id },
     reasoning_effort: model.default_reasoning_effort,
   };
-}
-
-/**
- * The default model of new discussions as Settings shows it: the saved discussion defaults, else
- * the provider selection's model (which the native app wrote beside them). `undefined` while
- * either is unknown, `null` when nothing is saved.
- */
-export function discussionChoice(
-  file: ModelPair | null | undefined,
-  configuration: AgentConfiguration | null | undefined,
-): ModelPair | null | undefined {
-  if (file !== undefined && file !== null) return file;
-  if (file === undefined || configuration === undefined) return undefined;
-  if (configuration === null) return null;
-  return { model: configuration.model, reasoning_effort: configuration.reasoning_effort };
 }
 
 /** The provider switches: the integrations a session may use and the diagnostics output. */

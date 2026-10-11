@@ -53,13 +53,14 @@ impl Workbench {
         .await
     }
 
+    /// Effective repair choice resolved by the core immediately before the native repair action.
     pub async fn diagram_repair_defaults(
         &self,
     ) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
         let inner = self.inner.clone();
         run(Lane::Interactive, move |_| {
             Ok(inner
-                .diagram_repair_defaults()?
+                .effective_diagram_repair_defaults()?
                 .map(|value| InlineChatDefaults {
                     model: value.model.into(),
                     reasoning_effort: value.reasoning_effort,
@@ -74,9 +75,11 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
         run(Lane::Mutation, move |_| {
-            inner.save_diagram_repair_defaults(core::InlineChatDefaults {
-                model: defaults.model.into(),
-                reasoning_effort: defaults.reasoning_effort,
+            inner.save_diagram_repair_defaults(core::ModelDefault::Explicit {
+                selection: core::InlineChatDefaults {
+                    model: defaults.model.into(),
+                    reasoning_effort: defaults.reasoning_effort,
+                },
             })
         })
         .await

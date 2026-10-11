@@ -1,65 +1,41 @@
 import { type ReactElement, useEffect, useState } from "react";
 
-import { Icon, InlineNotice } from "../../components";
-import type { AgentModel, ModelVisibility } from "../../generated/bindings";
-import { saveModelVisibility } from "../../ipc/agentSettings";
-import { describeFailure } from "../../ipc/host";
+import { Button, Icon, InlineNotice } from "../../components";
+import type { ModelPickerState, ModelRef } from "../../generated/bindings";
+import { toggleModelVisibility } from "../../ipc/agentSettings";
 import { agentModelKey, capitalized } from "./agentChoice";
-import {
-  type VisibilityView,
-  canToggleVisibility,
-  toggledVisibility,
-  visibilityView,
-} from "./modelVisibility";
 import { useSavedChoice } from "./savedChoice";
-import { SettingsRow } from "./SettingsRow";
+import { RowStatusView } from "./SettingsRow";
 
-/** Props of {@link ModelVisibilitySettings}. */
-export interface ModelVisibilitySettingsProps {
-  /** The models of the last discovery; `null` before any. */
-  models: readonly AgentModel[] | null;
-  /** The saved visibility; `undefined` while it is read. */
-  visibility: ModelVisibility | undefined;
-  /**
-   * Runs after a visibility was saved, with it, so the defaults that became hidden can move to the
-   * first shown choice. A rejection is shown under the table.
-   */
-  onSaved: (visibility: ModelVisibility) => Promise<void>;
+interface VisibilityEdit {
+  model: ModelRef;
+  effort: string | null;
+  shown: boolean;
 }
 
-/**
- * Agent > Advanced, collapsed until opened (REQ-094.4, D12): which models and reasoning levels the
- * pickers offer. Every checkbox saves at once. The last shown model and the last shown level are
- * disabled, because the core keeps at least one of each; showing everything is saved as "all" so
- * models discovered later appear. A saved choice that matches nothing discovered is shown as every
- * choice shown, with a notice.
- */
-export function ModelVisibilitySettings({
-  models,
-  visibility,
-  onSaved,
-}: ModelVisibilitySettingsProps): ReactElement {
+/** Core-owned Advanced rows; saving refreshes the shared picker snapshot. */
+export interface ModelVisibilitySettingsProps {
+  picker: ModelPickerState | null;
+  onSaved: () => Promise<void>;
+}
+
+/** Presents the provider's model table. Eligibility and resulting choices come from the core. */
+export function ModelVisibilitySettings({ picker, onSaved }: ModelVisibilitySettingsProps): ReactElement {
   const [open, setOpen] = useState(false);
-  const [movedFailure, setMovedFailure] = useState<string | null>(null);
-  const choice = useSavedChoice<ModelVisibility>(async (next) => {
-    setMovedFailure(null);
-    await saveModelVisibility(next);
-    try {
-      await onSaved(next);
-    } catch (error: unknown) {
-      setMovedFailure(`A default model could not move to a shown choice: ${describeFailure(error)}`);
-    }
+  const choice = useSavedChoice<VisibilityEdit>(async (edit) => {
+    await toggleModelVisibility(edit.model, edit.effort, edit.shown);
+    await onSaved();
   });
   const { load } = choice;
   useEffect(() => {
-    if (visibility !== undefined) load(visibility);
-  }, [visibility, load]);
-
-  const discovered = models ?? [];
-  const view: VisibilityView | null = choice.value === null ? null : visibilityView(discovered, choice.value);
-  const change = (edit: Parameters<typeof toggledVisibility>[2]): void => {
-    if (view !== null) choice.choose(toggledVisibility(discovered, view, edit));
-  };
+    const first = picker?.rows[0];
+    if (first !== undefined)
+      load({
+        model: { provider: first.model.provider, model_id: first.model.id },
+        effort: null,
+        shown: first.shown,
+      });
+  }, [picker, load]);
 
   return (
     <div className="settings-advanced">
@@ -76,71 +52,72 @@ export function ModelVisibilitySettings({
       </button>
       {open && (
         <div className="settings-advanced-body">
-          {view === null || discovered.length === 0 ? (
+          {picker === null || picker.rows.length === 0 ? (
             <p className="settings-caption">Refresh models to choose which are shown.</p>
           ) : (
             <>
-              {view.fallback && (
+              {picker.unavailable && (
                 <InlineNotice severity="warning">
-                  None of the models you chose is available, so pickers show every model.
+                  None of the shown models is available. Show an available model or refresh models.
                 </InlineNotice>
               )}
-              <SettingsRow label="Models" status={choice.status} onRetry={choice.retry}>
-                <div className="settings-checks" role="group" aria-label="Models shown in pickers">
-                  {discovered.map((model) => {
-                    const key = agentModelKey(model);
-                    const shown = view.shownModels.has(key);
-                    const canChange = canToggleVisibility(discovered, view, { model: key, shown: !shown });
+              <RowStatusView status={choice.status} />
+              <table className="settings-model-visibility" aria-label="Models shown in pickers">
+                <tbody>
+                  {picker.rows.map((row) => {
+                    const ref = { provider: row.model.provider, model_id: row.model.id };
                     return (
-                      <label key={key} className="settings-check">
-                        <input
-                          type="checkbox"
-                          checked={shown}
-                          disabled={choice.busy || !canChange}
-                          title={
-                            !canChange
-                              ? "At least one model and a supported reasoning level must stay shown"
-                              : undefined
-                          }
-                          onChange={(event) => {
-                            change({ model: key, shown: event.target.checked });
-                          }}
-                        />
-                        {model.display_name}
-                      </label>
+                      <tr
+                        key={agentModelKey(row.model)}
+                        className={row.shown ? undefined : "settings-model-hidden"}
+                      >
+                        <th scope="row">
+                          <label className="settings-check">
+                            <input
+                              type="checkbox"
+                              checked={row.shown}
+                              disabled={choice.busy || !row.can_toggle}
+                              onChange={(event) => {
+                                choice.choose({ model: ref, effort: null, shown: event.target.checked });
+                              }}
+                            />
+                            {row.model.display_name}
+                          </label>
+                        </th>
+                        <td>
+                          <div
+                            className="settings-reasoning-toggles"
+                            role="group"
+                            aria-label={`${row.model.display_name} reasoning levels`}
+                          >
+                            {row.reasoning.map((level) => (
+                              <button
+                                key={level.effort}
+                                type="button"
+                                aria-pressed={level.shown}
+                                disabled={choice.busy || !level.can_toggle}
+                                onClick={() => {
+                                  choice.choose({ model: ref, effort: level.effort, shown: !level.shown });
+                                }}
+                              >
+                                {capitalized(level.effort)}
+                              </button>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
                     );
                   })}
+                </tbody>
+              </table>
+              {choice.status.kind === "failed" && (
+                <div className="settings-row-notice">
+                  <InlineNotice>{choice.status.message}</InlineNotice>
+                  <Button onClick={choice.retry}>Retry</Button>
                 </div>
-              </SettingsRow>
-              <SettingsRow label="Reasoning levels">
-                <div className="settings-checks" role="group" aria-label="Reasoning levels shown in pickers">
-                  {view.efforts.map((effort) => {
-                    const shown = view.shownEfforts.has(effort);
-                    const canChange = canToggleVisibility(discovered, view, { effort, shown: !shown });
-                    return (
-                      <label key={effort} className="settings-check">
-                        <input
-                          type="checkbox"
-                          checked={shown}
-                          disabled={choice.busy || !canChange}
-                          title={
-                            !canChange
-                              ? "At least one reasoning level must stay shown for every shown model"
-                              : undefined
-                          }
-                          onChange={(event) => {
-                            change({ effort, shown: event.target.checked });
-                          }}
-                        />
-                        {capitalized(effort)}
-                      </label>
-                    );
-                  })}
-                </div>
-              </SettingsRow>
+              )}
             </>
           )}
-          {movedFailure !== null && <InlineNotice>{movedFailure}</InlineNotice>}
         </div>
       )}
     </div>

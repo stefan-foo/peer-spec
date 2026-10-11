@@ -4,6 +4,89 @@ use crate::agent::ModelRef;
 use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
+mod model_visibility;
+pub use model_visibility::{ModelPickerState, ModelReasoningVisibility, ModelVisibility};
+
+/// An auxiliary action either follows Discussions at admission or keeps its explicit selection.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ModelDefault {
+    #[default]
+    Inherit,
+    Explicit {
+        selection: InlineChatDefaults,
+    },
+}
+
+impl ModelDefault {
+    pub(crate) fn validate(&self) -> Result<(), WorkbenchError> {
+        if let Self::Explicit { selection } = self {
+            selection.validate()?;
+        }
+        Ok(())
+    }
+
+    /// Resolves inheritance from the current app default, never from a discussion's own choice.
+    pub fn resolve(
+        &self,
+        discussions: Option<InlineChatDefaults>,
+    ) -> Result<InlineChatDefaults, WorkbenchError> {
+        match self {
+            Self::Explicit { selection } => Ok(selection.clone()),
+            Self::Inherit => discussions.ok_or_else(|| {
+                WorkbenchError::Unavailable(
+                    "Choose a Discussions model in Settings before starting this action.".into(),
+                )
+            }),
+        }
+    }
+}
+
+/// Strict optional fields still have to be present in a stored snapshot.
+pub(crate) fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer)
+}
+
+fn diagram_defaults_at(
+    directory: &std::path::Path,
+) -> Result<(ModelDefault, bool), WorkbenchError> {
+    let path = directory.join("diagram-repair-defaults.json");
+    if !path.try_exists()? {
+        return Ok((ModelDefault::Inherit, false));
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Current(ModelDefault),
+        Legacy(InlineChatDefaults),
+    }
+    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    crate::agent::legacy_model(&mut value, "/model");
+    let result = match serde_json::from_value::<Stored>(value)? {
+        Stored::Current(defaults) => (defaults, false),
+        Stored::Legacy(selection) => (ModelDefault::Explicit { selection }, true),
+    };
+    result.0.validate()?;
+    Ok(result)
+}
+
+fn discussion_defaults_at(
+    store: &crate::storage::Store,
+) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+    let path = store.directory.join("inline-chat-defaults.json");
+    if path.try_exists()? {
+        let defaults = InlineChatDefaults::read_stored(&path)?;
+        defaults.validate()?;
+        return Ok(Some(defaults));
+    }
+    crate::agent::saved_default_model(store)
+}
+
 /// Personal edit approval, captured at run admission; missing settings retain explicit review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -78,50 +161,8 @@ impl InlineChatDefaults {
     }
 }
 
-/// Which models and reasoning levels the model pickers offer (REQ-094.4, D12), saved in
-/// `model-visibility.json` beside the other agent choices. `None` offers every discovered choice,
-/// so newly discovered models appear; `Some` offers only the listed ones, at least one each.
-/// Pickers intersect the list with what discovery reports.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-#[cfg_attr(feature = "specta", derive(specta::Type))]
-pub struct ModelVisibility {
-    pub shown_models: Option<Vec<ModelRef>>,
-    pub shown_reasoning_efforts: Option<Vec<String>>,
-}
-
 /// The most entries either list of [`ModelVisibility`] keeps.
 pub const MAX_SHOWN_CHOICES: usize = 64;
-
-impl ModelVisibility {
-    fn validate(&self) -> Result<(), WorkbenchError> {
-        fn valid<T: Eq + std::hash::Hash>(
-            choices: &Option<Vec<T>>,
-            blank: impl Fn(&T) -> bool,
-        ) -> bool {
-            choices.as_ref().is_none_or(|choices| {
-                !choices.is_empty()
-                    && choices.len() <= MAX_SHOWN_CHOICES
-                    && !choices.iter().any(blank)
-                    && choices
-                        .iter()
-                        .collect::<std::collections::HashSet<_>>()
-                        .len()
-                        == choices.len()
-            })
-        }
-        if !valid(&self.shown_models, |model| model.model_id.trim().is_empty())
-            || !valid(&self.shown_reasoning_efforts, |effort| {
-                effort.trim().is_empty()
-            })
-        {
-            return Err(WorkbenchError::InvalidInput(
-                "Show at least one model and one reasoning level, each listed once.".into(),
-            ));
-        }
-        Ok(())
-    }
-}
 
 /// The reading font of documents and discussion messages (REQ-094.3). Interfaces map each to
 /// their platform's family.
@@ -439,22 +480,25 @@ impl Workbench {
         )
     }
 
-    /// Reads the explicit model for one-click Mermaid repair; absence leaves the action unconfigured.
-    pub fn diagram_repair_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+    /// Reads the repair preference; a missing file follows Discussions. Legacy explicit files
+    /// upgrade atomically, retaining their selection.
+    pub fn diagram_repair_defaults(&self) -> Result<ModelDefault, WorkbenchError> {
         let state = self.writer()?;
-        let path = state.store.directory.join("diagram-repair-defaults.json");
-        if !path.try_exists()? {
-            return Ok(None);
+        let (defaults, upgrade) = diagram_defaults_at(&state.store.directory)?;
+        if upgrade {
+            state.save_personal_settings(
+                "diagram-repair-defaults.json",
+                &serde_json::to_vec_pretty(&defaults)?,
+                SettingsArea::DiagramRepairDefaults,
+            )?;
         }
-        let defaults = InlineChatDefaults::read_stored(&path)?;
-        defaults.validate()?;
-        Ok(Some(defaults))
+        Ok(defaults)
     }
 
     /// Saves the repair choice independently of discussion and prompt-refinement defaults.
     pub fn save_diagram_repair_defaults(
         &self,
-        defaults: InlineChatDefaults,
+        defaults: ModelDefault,
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
         let state = self.writer()?;
@@ -463,6 +507,36 @@ impl Workbench {
             &serde_json::to_vec_pretty(&defaults)?,
             SettingsArea::DiagramRepairDefaults,
         )
+    }
+
+    /// Resolves the repair model immediately before the caller starts its diagram request.
+    /// `None` keeps the native setup-required flow when Discussions itself is unconfigured.
+    pub fn effective_diagram_repair_defaults(
+        &self,
+    ) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+        match self.diagram_repair_defaults()? {
+            ModelDefault::Inherit => self.discussion_model_defaults(),
+            ModelDefault::Explicit { selection } => Ok(Some(selection)),
+        }
+    }
+
+    /// Only inherited selections depend on Discussions; corrupt unrelated defaults do not
+    /// invalidate an explicit auxiliary choice.
+    pub(crate) fn resolve_model_default(
+        &self,
+        preference: ModelDefault,
+    ) -> Result<InlineChatDefaults, WorkbenchError> {
+        let discussions = match preference {
+            ModelDefault::Inherit => self.discussion_model_defaults()?,
+            ModelDefault::Explicit { .. } => None,
+        };
+        preference.resolve(discussions)
+    }
+
+    /// The app's Discussions choice: its dedicated defaults, then the saved provider selection.
+    /// No provider starts and a genuinely unconfigured app remains unset.
+    pub fn discussion_model_defaults(&self) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
+        discussion_defaults_at(&self.writer()?.store)
     }
 
     /// Reads explicit chat defaults; a missing file means the provider supplies the initial choice.
@@ -516,31 +590,6 @@ impl Workbench {
             "collaboration-profile.json",
             &serde_json::to_vec_pretty(&profile)?,
             SettingsArea::Collaboration,
-        )
-    }
-
-    /// Reads which models and reasoning levels pickers offer; a missing file offers all.
-    /// Invalid saved data is reported rather than replaced.
-    pub fn model_visibility(&self) -> Result<ModelVisibility, WorkbenchError> {
-        let state = self.writer()?;
-        let path = state.store.directory.join("model-visibility.json");
-        if !path.try_exists()? {
-            return Ok(ModelVisibility::default());
-        }
-        let visibility: ModelVisibility = serde_json::from_slice(&std::fs::read(path)?)?;
-        visibility.validate()?;
-        Ok(visibility)
-    }
-
-    /// Atomically replaces the picker choices after validating that at least one model and one
-    /// reasoning level stay shown. Publishes the Agent settings notice.
-    pub fn save_model_visibility(&self, visibility: ModelVisibility) -> Result<(), WorkbenchError> {
-        visibility.validate()?;
-        let state = self.writer()?;
-        state.save_personal_settings(
-            "model-visibility.json",
-            &serde_json::to_vec_pretty(&visibility)?,
-            SettingsArea::Agent,
         )
     }
 
@@ -732,8 +781,14 @@ mod tests {
         };
         {
             let app = Workbench::new(root.to_str().unwrap()).unwrap();
-            assert_eq!(app.diagram_repair_defaults().unwrap(), None);
-            app.save_diagram_repair_defaults(selection.clone()).unwrap();
+            assert_eq!(
+                app.diagram_repair_defaults().unwrap(),
+                ModelDefault::Inherit
+            );
+            app.save_diagram_repair_defaults(ModelDefault::Explicit {
+                selection: selection.clone(),
+            })
+            .unwrap();
             app.save_inline_chat_defaults(InlineChatDefaults {
                 model: crate::agent::ModelRef::codex("chat-model"),
                 reasoning_effort: "low".into(),
@@ -741,11 +796,16 @@ mod tests {
             .unwrap();
             assert_eq!(
                 app.diagram_repair_defaults().unwrap(),
-                Some(selection.clone())
+                ModelDefault::Explicit {
+                    selection: selection.clone()
+                }
             );
         }
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
-        assert_eq!(app.diagram_repair_defaults().unwrap(), Some(selection));
+        assert_eq!(
+            app.diagram_repair_defaults().unwrap(),
+            ModelDefault::Explicit { selection }
+        );
         std::fs::write(
             root.join("diagram-repair-defaults.json"),
             b"{\"model\":\"repair-model\"}",
@@ -947,49 +1007,6 @@ mod tests {
         )
         .unwrap();
         assert!(app.presentation_preferences().is_err());
-        drop(app);
-        std::fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn model_visibility_keeps_one_choice_of_each_and_survives_restart() {
-        let root = std::env::temp_dir().join(format!("peer-visibility-{}", uuid::Uuid::new_v4()));
-        let app = Workbench::new(root.to_str().unwrap()).unwrap();
-        assert_eq!(app.model_visibility().unwrap(), ModelVisibility::default());
-        let visibility = ModelVisibility {
-            shown_models: Some(vec![crate::agent::ModelRef::codex("astra")]),
-            shown_reasoning_efforts: Some(vec!["low".into()]),
-        };
-        app.save_model_visibility(visibility.clone()).unwrap();
-        for invalid in [
-            ModelVisibility {
-                shown_models: Some(Vec::new()),
-                ..visibility.clone()
-            },
-            ModelVisibility {
-                shown_reasoning_efforts: Some(Vec::new()),
-                ..visibility.clone()
-            },
-            ModelVisibility {
-                shown_reasoning_efforts: Some(vec!["low".into(), "low".into()]),
-                ..visibility.clone()
-            },
-            ModelVisibility {
-                shown_models: Some(vec![crate::agent::ModelRef::codex(" ")]),
-                ..visibility.clone()
-            },
-        ] {
-            assert!(app.save_model_visibility(invalid).is_err());
-        }
-        drop(app);
-        let app = Workbench::new(root.to_str().unwrap()).unwrap();
-        assert_eq!(app.model_visibility().unwrap(), visibility);
-        std::fs::write(
-            root.join("model-visibility.json"),
-            br#"{"shown_models":[],"shown_reasoning_efforts":null}"#,
-        )
-        .unwrap();
-        assert!(app.model_visibility().is_err());
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }

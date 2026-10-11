@@ -1624,6 +1624,26 @@ export type MessagePage = {
  */
 export type MessageSync = "Committed" | "Pending" | "Rejected";
 
+/**  An auxiliary action either follows Discussions at admission or keeps its explicit selection. */
+export type ModelDefault = { kind: "inherit" } | { kind: "explicit"; selection: InlineChatDefaults };
+
+/**  A consistent presentation snapshot: filtered picker models and Advanced's toggle rows. */
+export type ModelPickerState = {
+	models: AgentModel[],
+	rows: ModelVisibilityRow[],
+	/**  No shown model is reported. Hidden choices stay hidden until the person shows one. */
+	unavailable: boolean,
+};
+
+/**
+ *  Explicit reasoning visibility for one provider-qualified model. Unlisted models offer all
+ *  their supported levels; listed models always retain at least one level.
+ */
+export type ModelReasoningVisibility = {
+	model: ModelRef,
+	shown_reasoning_efforts: string[],
+};
+
 /**  One model of one provider: what a choice, a configuration, a run and a worker override name. */
 export type ModelRef = {
 	provider: ProviderKind,
@@ -1631,14 +1651,20 @@ export type ModelRef = {
 };
 
 /**
- *  Which models and reasoning levels the model pickers offer (REQ-094.4, D12), saved in
- *  `model-visibility.json` beside the other agent choices. `None` offers every discovered choice,
- *  so newly discovered models appear; `Some` offers only the listed ones, at least one each.
- *  Pickers intersect the list with what discovery reports.
+ *  Personal picker choices in `model-visibility.json`. An absent model list offers newly
+ *  discovered models too. Reasoning restrictions belong to individual models, never providers.
  */
 export type ModelVisibility = {
 	shown_models: ModelRef[] | null,
-	shown_reasoning_efforts: string[] | null,
+	model_reasoning: ModelReasoningVisibility[],
+};
+
+/**  A model row in Advanced, including hidden models and their supported levels. */
+export type ModelVisibilityRow = {
+	model: AgentModel,
+	shown: boolean,
+	can_toggle: boolean,
+	reasoning: ReasoningVisibilityToggle[],
 };
 
 export type NearbyJoinMode = 
@@ -1852,11 +1878,11 @@ export type ProjectTrust = "Trusted" | "Untrusted";
 
 /**
  *  Personal instructions can contain the same pinned skill mentions as the message composer.
- *  An absent model requires explicit global setup; discussion model choices never substitute for it.
+ *  Inherited models resolve from the current app Discussions defaults at run admission.
  */
 export type PromptRefinementSettings = {
 	instructions: string,
-	model: InlineChatDefaults | null,
+	model: ModelDefault,
 };
 
 /**  One row of the enforcement matrix: a property of one tool class and its label. */
@@ -2158,6 +2184,13 @@ export type ReaderMeasure = "narrow" | "medium" | "wide";
  */
 export type ReadingHistory = {
 	documents: DocumentReading[],
+};
+
+/**  One supported reasoning toggle, with eligibility decided by the core. */
+export type ReasoningVisibilityToggle = {
+	effort: string,
+	shown: boolean,
+	can_toggle: boolean,
 };
 
 /**

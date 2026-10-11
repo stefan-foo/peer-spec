@@ -32,13 +32,19 @@ enum RefinementChecks {
     static func run(workbench: Workbench) async throws {
         let settings = RefinementSettings(workbench: workbench, specificationID: nil)
         await settings.load()
-        require(settings.isLoaded && settings.modelID.isEmpty, "missing global model remains explicit")
+        require(settings.isLoaded && settings.modelID.isEmpty, "missing refiner model follows Discussions")
         settings.instructions = "Keep facts. Clarify scope."
+        require(await settings.save(), "instructions save while inheriting Discussions")
+        require(try await workbench.promptRefinementSettings().model == nil, "saving instructions preserves inheritance")
         settings.modelID = "test-refinement-model"
         settings.effort = "low"
         require(await settings.save(), "offline settings save")
         let restored = try await workbench.promptRefinementSettings()
         require(restored.instructions == settings.instructions && restored.model?.model.modelId == settings.modelID, "global settings restored")
+        settings.selectModel("", models: [])
+        require(settings.effort.isEmpty, "switching to inheritance clears independent reasoning")
+        require(await settings.save(), "explicit refiner can save inheritance")
+        require(try await workbench.promptRefinementSettings().model == nil, "explicit refiner can return to inheritance")
         require(try await workbench.inlineChatDefaults() == nil, "refinement never changes chat defaults")
         settings.instructions = "Rewrite {{comment}} concisely."
         require(await settings.save(), "optional draft placeholder saves")

@@ -195,7 +195,7 @@ impl Workbench {
             })),
             "model_visibility": section(self.model_visibility(), |v| json!({
                 "shown_models_length": v.shown_models.as_ref().map(Vec::len),
-                "shown_reasoning_efforts_length": v.shown_reasoning_efforts.as_ref().map(Vec::len),
+                "model_reasoning_length": v.model_reasoning.len(),
             })),
             "provider_switches": section(self.agent_switches(), |s| json!({
                 "mcp_servers_enabled": s.mcp_servers_enabled,
@@ -215,11 +215,14 @@ impl Workbench {
                 }
             }),
             "inline_chat_defaults": section(self.inline_chat_defaults(), |d| selection(&d)),
-            "diagram_repair_defaults": section(self.diagram_repair_defaults(), |d| selection(&d)),
+            "diagram_repair_defaults": section(self.diagram_repair_defaults(), |d| match d {
+                crate::preferences::ModelDefault::Inherit => json!({"kind": "inherit"}),
+                crate::preferences::ModelDefault::Explicit { selection: value } => json!({"kind": "explicit", "selection": selection(&Some(value))}),
+            }),
             "prompt_refinement": section(self.prompt_refinement_settings(), |s| json!({
                 "instructions_customised":
                     s.instructions != crate::agent::refinement::PromptRefinementSettings::default().instructions,
-                "model": selection(&s.model),
+                "model": s.model,
             })),
             "comment_prompts_customised": section(self.agent_prompt_settings(), |s| {
                 json!(s.templates != s.defaults)

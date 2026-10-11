@@ -54,6 +54,7 @@ pub(crate) use ownership::RunLease;
 #[cfg(test)]
 pub(crate) use persistence::publish_run;
 pub(crate) use persistence::{load as load_run, recover};
+pub(crate) use persistence::{save_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
     ContainmentPolicyNotice, ContainmentProperty, ContainmentStatus, Enforcement, Integration,
@@ -388,6 +389,23 @@ impl Workbench {
     /// Reads the saved personal selection without discovering or starting a provider process.
     pub fn agent_configuration(&self) -> Result<Option<AgentConfiguration>, WorkbenchError> {
         persistence::configuration(&self.writer()?.store)
+    }
+
+    /// Latest settled provider models; reads metadata only and starts nothing.
+    pub(crate) fn discovered_models(&self) -> Vec<AgentModel> {
+        self.agents.latest_discovery.models()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_test_models(&self, models: Vec<AgentModel>) {
+        self.agents.latest_discovery.record(&AgentSetup {
+            executable_path: String::new(),
+            available: true,
+            diagnostic: None,
+            models,
+            configuration: None,
+            providers: Vec::new(),
+        });
     }
 
     /// Reads the saved provider switches (MCP servers, plugins, skills, debug diagnostics), which

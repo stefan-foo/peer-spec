@@ -3,6 +3,9 @@ import type {
   AgentSwitches,
   ClaudeCodeSettings,
   ModelVisibility,
+  ModelDefault,
+  ModelPickerState,
+  ModelRef,
   CodexSettings,
   ContainmentStatusView,
   InlineChatDefaults,
@@ -38,6 +41,16 @@ export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
  */
 export function modelVisibility(): Promise<ModelVisibility> {
   return call("model_visibility");
+}
+
+/** `model_picker_state`: filtered choices and table toggle eligibility, owned by the core. */
+export function modelPickerState(): Promise<ModelPickerState> {
+  return call("model_picker_state");
+}
+
+/** `toggle_model_visibility`: edits one model or its reasoning level and repairs hidden defaults. */
+export function toggleModelVisibility(model: ModelRef, effort: string | null, shown: boolean): Promise<null> {
+  return call("toggle_model_visibility", { model, effort, shown });
 }
 
 /** `save_model_visibility`: saves the picker choices; the core refuses hiding every model or level. */
@@ -124,7 +137,7 @@ export function updateAgentSwitches(change: (saved: AgentSwitches) => AgentSwitc
   });
 }
 
-/** `inline_chat_defaults`: the saved default model of new discussions; `null` when none is saved. */
+/** `inline_chat_defaults`: the effective app Discussions default; `null` requires setup. */
 export function inlineChatDefaults(): Promise<InlineChatDefaults | null> {
   return call("inline_chat_defaults");
 }
@@ -134,12 +147,12 @@ export function saveInlineChatDefaults(defaults: InlineChatDefaults): Promise<nu
   return call("save_inline_chat_defaults", { defaults });
 }
 
-/** `diagram_repair_defaults`: the saved model of diagram repair; `null` leaves the action unconfigured. */
-export function diagramRepairDefaults(): Promise<InlineChatDefaults | null> {
+/** `diagram_repair_defaults`: the inherit/explicit preference of diagram repair. */
+export function diagramRepairDefaults(): Promise<ModelDefault> {
   return call("diagram_repair_defaults");
 }
 
 /** `save_diagram_repair_defaults`: saves the model and effort of diagram repair. */
-export function saveDiagramRepairDefaults(defaults: InlineChatDefaults): Promise<null> {
+export function saveDiagramRepairDefaults(defaults: ModelDefault): Promise<null> {
   return call("save_diagram_repair_defaults", { defaults });
 }

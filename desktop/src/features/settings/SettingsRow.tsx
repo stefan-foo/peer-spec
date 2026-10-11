@@ -23,7 +23,7 @@ export interface SettingsRowProps {
 }
 
 /** The row status: a spinner while writing, then "Saved". The region stays mounted so it is announced. */
-function RowStatusView({ status }: { status: RowStatus }): ReactElement {
+export function RowStatusView({ status }: { status: RowStatus }): ReactElement {
   return (
     <span className="settings-row-status" aria-live="polite">
       {status.kind === "writing" && <span className="settings-spinner" aria-hidden="true" />}
