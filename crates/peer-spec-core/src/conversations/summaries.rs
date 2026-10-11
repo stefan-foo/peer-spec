@@ -307,7 +307,7 @@ pub struct DiscussionPage {
 }
 
 /// Durable attention and unread agent replies across the open catalog. Items are bounded,
-/// while `attention_count` covers every NeedsInput ("needs you") and ReadyForReview discussion.
+/// while `attention_count` covers every NeedsInput ("needs you") discussion (REQ-091.1).
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(serde::Deserialize))]
@@ -419,9 +419,7 @@ impl Workbench {
             super::inbox::IN_CATALOG
         );
         let attention_count = transaction.query_row(
-            &format!(
-                "SELECT COUNT(*) AS attention_count FROM ({scoped}) WHERE inbox_group IN (0,1)"
-            ),
+            &format!("SELECT COUNT(*) AS attention_count FROM ({scoped}) WHERE inbox_group=0"),
             [&membership],
             |row| super::inbox::count(row, "attention_count"),
         )?;

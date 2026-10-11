@@ -56,6 +56,13 @@ fn marks_follow_needs_you_then_review_then_working_and_agree_with_the_bell() {
     let review = only(&app, &fixture).unwrap();
     assert_eq!(review.mark, SpecificationMark::ChangesToReview);
     assert_eq!((review.needs_you, review.changes_to_review), (0, 1));
+    assert_eq!(app.bell(10).unwrap().attention_count, 0);
+    assert_eq!(
+        app.discussion_inbox(None, DiscussionInboxFilter::Open, None)
+            .unwrap()
+            .waiting_for_you_count,
+        0
+    );
 
     let working = post(&app, &fixture.specification_id, "Working");
     run(&app, &fixture, &working, "Running");
@@ -76,10 +83,7 @@ fn marks_follow_needs_you_then_review_then_working_and_agree_with_the_bell() {
         (marks.needs_you, marks.changes_to_review, marks.working),
         (1, 0, 1)
     );
-    assert_eq!(
-        app.bell(10).unwrap().attention_count,
-        marks.needs_you + marks.changes_to_review
-    );
+    assert_eq!(app.bell(10).unwrap().attention_count, marks.needs_you);
 }
 
 #[test]
