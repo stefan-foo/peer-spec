@@ -210,16 +210,6 @@ export function continueLines(
   return lines;
 }
 
-/** What marks a specification on a project’s page, as the navigator marks its row. */
-export interface SpecificationStateMark {
-  /** Discussions of the specification that need the person. */
-  needsYou: number;
-  /** Suggested changes waiting for review. */
-  changes: number;
-  /** The agent is working on it. */
-  working: boolean;
-}
-
 /** One single-line row of a project page’s specification list. */
 export interface SpecificationLine {
   id: string;
@@ -227,20 +217,17 @@ export interface SpecificationLine {
   /** Relative time of the last activity; `null` when the core reported none. */
   activity: { text: string; full: string } | null;
   available: boolean;
-  mark: SpecificationStateMark | null;
 }
 
-/** Words a project’s specifications, in the catalog’s order, with the marks the navigator knows. */
+/** Words a project’s specifications, in the catalog’s order. */
 export function specificationLines(
   specifications: ReadonlyArray<SpecificationRow>,
   now: Date,
-  markOf: (specificationId: string) => SpecificationStateMark | null,
 ): SpecificationLine[] {
   return specifications.map((specification) => ({
     id: specification.id,
     title: specification.title,
     activity: activityTime(specification.last_activity_at, now),
     available: specification.available,
-    mark: markOf(specification.id),
   }));
 }

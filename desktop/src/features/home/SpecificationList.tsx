@@ -1,28 +1,34 @@
 import { useMinuteClock } from "../../components";
 import type { SpecificationRow } from "../../generated/bindings";
 import { HomeSection } from "./HomeSection";
-import { type SpecificationStateMark, specificationLines } from "./homeModel";
+import { SpecificationMarkView } from "../projects/SpecificationMarkView";
+import type { MarksBySpecification } from "../projects/specificationMarks";
+import { specificationLines } from "./homeModel";
 
 /**
  * A project page's specifications (REQ-096.2), one line each in the catalog's order: its name,
- * when it last had activity and, where the navigator knows one, what marks it (discussions that
- * need the person, changes to review, the agent working). `markOf` is the seam to that source;
- * without it a row carries no mark. Choosing a row shows the specification.
+ * when it last had activity and, when the navigator marks it, its one state mark (needs the
+ * person, changes to review, the agent working), drawn as the navigator draws it. Choosing a row shows the specification.
  */
 export function SpecificationList({
   specifications,
-  markOf = noMark,
+  marks,
   onOpen,
 }: {
   specifications: ReadonlyArray<SpecificationRow>;
-  markOf?: (specificationId: string) => SpecificationStateMark | null;
+  /** The navigator’s state marks by specification id. */
+  marks: MarksBySpecification;
   onOpen: (specificationId: string) => void;
 }) {
   const now = useMinuteClock();
   if (specifications.length === 0) return null;
+  const marksOf = (specificationId: string) => {
+    const mark = marks.get(specificationId);
+    return mark === undefined ? null : <SpecificationMarkView marks={mark} />;
+  };
   return (
     <HomeSection title="Specifications" count={specifications.length}>
-      {specificationLines(specifications, now, markOf).map((line) => (
+      {specificationLines(specifications, now).map((line) => (
         <li key={line.id} className="home-row">
           <button
             type="button"
@@ -35,7 +41,7 @@ export function SpecificationList({
             <span className="home-row-title" title={line.title}>
               {line.title}
             </span>
-            {line.mark !== null && <Marks mark={line.mark} />}
+            {marksOf(line.id)}
             <span className="home-row-caption home-row-time" title={line.activity?.full}>
               {line.available ? line.activity?.text : "Unavailable"}
             </span>
@@ -43,25 +49,5 @@ export function SpecificationList({
         </li>
       ))}
     </HomeSection>
-  );
-}
-
-const noMark = (): null => null;
-
-function Marks({ mark }: { mark: SpecificationStateMark }) {
-  return (
-    <span className="home-marks">
-      {mark.needsYou > 0 && (
-        <span className="home-mark" data-tone="attention" title={`${String(mark.needsYou)} need you`}>
-          {mark.needsYou}
-        </span>
-      )}
-      {mark.changes > 0 && (
-        <span className="home-mark" data-tone="review" title={`${String(mark.changes)} to review`}>
-          {mark.changes}
-        </span>
-      )}
-      {mark.working && <span className="composer-progress" role="img" aria-label="Agent working" />}
-    </span>
   );
 }
