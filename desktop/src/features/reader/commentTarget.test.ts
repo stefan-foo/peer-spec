@@ -51,7 +51,7 @@ describe("comment targets", () => {
 
   it("places the composer under its target and keeps it inside the frame", () => {
     const rect = { left: 600, top: 100, width: 30, height: 18, frameWidth: 800 };
-    expect(composerPlacement(rect)).toEqual({ left: 352, top: 126, width: 440 });
+    expect(composerPlacement(rect)).toEqual({ left: 372, top: 126, width: 420 });
     expect(composerPlacement({ ...rect, left: 20, frameWidth: 300 })).toEqual({
       left: 8,
       top: 126,
