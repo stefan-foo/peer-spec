@@ -66,7 +66,7 @@ export function AgentRunArea({
 
   return (
     <div className="agent-run-area">
-      {readFailure !== null && <InlineNotice title="Couldn’t read the Codex run">{readFailure}</InlineNotice>}
+      {readFailure !== null && <InlineNotice title="Couldn’t read the agent run">{readFailure}</InlineNotice>}
       {shown !== null && (
         <>
           <div className="agent-run-line" title={modelAndEffort(shown)}>
@@ -126,7 +126,7 @@ export function AgentRunArea({
       )}
       {stopFailure !== null && (
         <InlineNotice
-          title="Codex has not stopped"
+          title="The agent has not stopped"
           onDismiss={() => {
             session.dismissStopFailure();
           }}
@@ -190,7 +190,7 @@ export function ProvisionalText({ text }: { text: string }): ReactElement {
       ref={box}
       className="agent-run-provisional"
       role="region"
-      aria-label="Codex provisional response"
+      aria-label="Agent provisional response"
       tabIndex={0}
       style={{ maxHeight: provisionalMaximumHeight }}
       onScroll={(event) => {

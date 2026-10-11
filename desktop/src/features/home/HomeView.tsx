@@ -5,17 +5,12 @@ import type { DiscussionInboxRow, ProjectRow, SubmitReceipt } from "../../genera
 import { useDiscussions } from "../discussions/DiscussionsContext";
 import { DiscussionThread } from "../discussions/DiscussionThread";
 import { useCatalog } from "../projects/useCatalog";
+import { useSpecificationMarks } from "../projects/useSpecificationMarks";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { ContinueSection } from "./ContinueSection";
 import { HomeSection } from "./HomeSection";
 import { useHome } from "./HomeState";
-import {
-  type SpecificationStateMark,
-  discussionLine,
-  needsYouRows,
-  projectDiscussionRows,
-  workingRows,
-} from "./homeModel";
+import { discussionLine, needsYouRows, projectDiscussionRows, workingRows } from "./homeModel";
 import { ActionRow, NeedsYouSection } from "./NeedsYouSection";
 import { SharedWithYouSection } from "./SharedWithYouSection";
 import { SpecificationList } from "./SpecificationList";
@@ -99,18 +94,16 @@ export type ProjectActionsOf = (project: ProjectRow) => MenuAction[];
 export function ProjectPage({
   project,
   projectActions,
-  specificationMark,
   onOpen,
   onStarted,
   onOpenSpecification,
 }: {
   project: ProjectRow;
   projectActions: ProjectActionsOf;
-  /** What marks a specification, when the navigator knows; rows carry no mark without it. */
-  specificationMark?: (specificationId: string) => SpecificationStateMark | null;
 } & Omit<HomeActions, "onOpenDocument">) {
   const discussions = useDiscussions();
   const catalog = useCatalog("");
+  const marks = useSpecificationMarks();
   const listed = useProjectDiscussions(project.id);
   const now = useMinuteClock();
   const [menuOpen, setMenuOpen] = useState(false);
@@ -159,7 +152,7 @@ export function ProjectPage({
         />
         <SpecificationList
           specifications={project.specifications}
-          {...(specificationMark === undefined ? {} : { markOf: specificationMark })}
+          marks={marks.marks}
           onOpen={onOpenSpecification}
         />
         {listed.failure !== null && (

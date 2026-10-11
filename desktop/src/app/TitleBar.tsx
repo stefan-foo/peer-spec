@@ -1,5 +1,8 @@
+import type { ComponentProps } from "react";
+
 import { Icon, IconButton } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
+import { useSpecificationMarks } from "../features/projects/useSpecificationMarks";
 import { AgentStatus } from "../features/agent/AgentStatus";
 import { CollaborationControls } from "../features/collaboration/CollaborationControls";
 import type { DiscussionInboxRow } from "../generated/bindings";
@@ -9,7 +12,8 @@ import type { DiscussionList } from "../features/discussions/useDiscussionList";
 import { currentPlatform } from "../theme/platform";
 import { AppMenu } from "./AppMenu";
 import { commandShortcutLabel, runAppCommand, useAppCommand } from "./appCommands";
-import { type RecentSpecification, SpecificationSwitcher } from "./SpecificationSwitcher";
+import { useRecentSpecifications } from "./recentSpecifications";
+import { SpecificationSwitcher } from "./SpecificationSwitcher";
 import { WindowControls } from "./WindowControls";
 import type { WindowChrome } from "./windowChrome";
 
@@ -88,24 +92,43 @@ interface BreadcrumbProps {
   /** Nothing is selected: Home is shown. */
   home: boolean;
   selected: SelectedEntry | null;
-  recentSpecifications: readonly RecentSpecification[] | undefined;
   onSelectSpecification: (specificationId: string) => void;
   onShowProject: (projectId: string) => void;
 }
 
-function Breadcrumb({
-  home,
-  selected,
-  recentSpecifications,
+/** The switcher of the shown specification, with the navigator's state marks and the recent specifications. */
+function SpecificationCrumb({
+  specification,
+  project,
   onSelectSpecification,
   onShowProject,
-}: BreadcrumbProps) {
+}: Pick<
+  ComponentProps<typeof SpecificationSwitcher>,
+  "specification" | "project" | "onSelectSpecification" | "onShowProject"
+>) {
+  const { marks } = useSpecificationMarks();
+  const recent = useRecentSpecifications({
+    specificationId: specification.id,
+    projectId: project?.id ?? null,
+  });
+  return (
+    <SpecificationSwitcher
+      specification={specification}
+      project={project}
+      recent={recent}
+      marks={(candidate) => marks.get(candidate.id)}
+      onSelectSpecification={onSelectSpecification}
+      onShowProject={onShowProject}
+    />
+  );
+}
+
+function Breadcrumb({ home, selected, onSelectSpecification, onShowProject }: BreadcrumbProps) {
   if (selected?.kind === "specification") {
     return (
-      <SpecificationSwitcher
+      <SpecificationCrumb
         specification={selected.specification}
         project={selected.project}
-        {...(recentSpecifications === undefined ? {} : { recent: recentSpecifications })}
         onSelectSpecification={onSelectSpecification}
         onShowProject={onShowProject}
       />
@@ -130,8 +153,6 @@ interface TitleBarProps {
   selected: SelectedEntry | null;
   /** The shown specification's discussions that need the person, which the Discussions toggle counts. */
   needsYou: DiscussionList;
-  /** Recently shown specifications of other projects, for the switcher; omitted until they are kept. */
-  recentSpecifications?: readonly RecentSpecification[];
   /** Shows a specification, as a click on its navigator row does. */
   onSelectSpecification: (specificationId: string) => void;
   /** Shows a project's page. */
@@ -159,7 +180,6 @@ export function TitleBar({
   home,
   selected,
   needsYou,
-  recentSpecifications,
   onSelectSpecification,
   onShowProject,
   onOpenAgentDiscussion,
@@ -183,7 +203,6 @@ export function TitleBar({
         <Breadcrumb
           home={home}
           selected={selected}
-          recentSpecifications={recentSpecifications}
           onSelectSpecification={onSelectSpecification}
           onShowProject={onShowProject}
         />

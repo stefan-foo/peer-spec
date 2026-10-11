@@ -178,7 +178,7 @@ export function QuestionForm({
         )}
         <span className="agent-question-spacer" />
         {state.live && (
-          <Button size="small" disabled={stopDisabled} title="Stop the active Codex turn" onClick={onStop}>
+          <Button size="small" disabled={stopDisabled} title="Stop the active agent turn" onClick={onStop}>
             <span className="agent-stop-glyph" aria-hidden="true" />
             Stop
           </Button>

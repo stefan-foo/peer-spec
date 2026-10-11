@@ -32,7 +32,7 @@ export function quitWarning(report: ShutdownReport): QuitWarning | null {
   if (!report.requires_agent_stop && report.idle) return null;
   const lines: string[] = [];
   if (report.running_turns.length > 0) {
-    lines.push(`${count(report.running_turns.length, "Codex turn", "Codex turns")} will be stopped.`);
+    lines.push(`${count(report.running_turns.length, "agent turn", "agent turns")} will be stopped.`);
   }
   const runningJobs = report.editing_queues.reduce((sum, queue) => sum + queue.running_job_ids.length, 0);
   if (runningJobs > 0) {
@@ -118,7 +118,7 @@ export interface QuitDeps {
 }
 
 const notStopped = (error: unknown): QuitFailure => ({
-  title: "Codex has not confirmed it stopped.",
+  title: "The agent has not confirmed it stopped.",
   message: describeFailure(error),
   mayQuitAnyway: false,
 });

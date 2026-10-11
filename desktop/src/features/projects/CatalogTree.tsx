@@ -10,9 +10,10 @@ import {
   useState,
 } from "react";
 
-import { Icon, type MenuAction, MenuButton, Tooltip } from "../../components";
+import { Icon, type MenuAction, MenuButton } from "../../components";
 import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../../generated/bindings";
 import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
+import { SpecificationMarkView } from "./SpecificationMarkView";
 import { markDescription } from "./specificationMarks";
 import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
 
@@ -543,22 +544,5 @@ export function CatalogTree({
         <li role="presentation" className="tree-insertion-line" style={{ top: drag.lineTop }} />
       )}
     </ul>
-  );
-}
-
-/**
- * The one trailing state mark of a specification row: an amber dot when something needs the
- * person, a blue dot when changes await review, a spinner while the agent works. The core ranks
- * them; the counts and wording are the tooltip.
- */
-function SpecificationMarkView({ marks }: { marks: SpecificationMarks }) {
-  return (
-    <Tooltip<HTMLSpanElement> label={markDescription(marks)}>
-      {({ ref, describedBy }) => (
-        <span ref={ref} className="tree-mark" data-mark={marks.mark} aria-describedby={describedBy}>
-          <span className="tree-mark-glyph" aria-hidden="true" />
-        </span>
-      )}
-    </Tooltip>
   );
 }
