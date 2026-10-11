@@ -80,9 +80,9 @@ export async function run(app) {
   await expectChecked(window, "Use Codex", false);
   await closeSettings(window);
 
-  // The document bar's Read | Source control and Home's icon.
+  // The document bar's Read | Source control. The Home row has no icon (SPEC-015 VIS-4: no House glyph is vendored).
   const homeIcon = await window.evaluate(`document.querySelector("button.sidebar-home-row svg.ps-icon") !== null`);
-  if (!homeIcon) throw new StepFailure("The Home row draws no icon.");
+  if (homeIcon) throw new StepFailure("The Home row draws an icon.");
   await window.screenshot("03b-before-document");
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   const SOURCE = '.document-bar [role=radio]:nth-child(2)';
