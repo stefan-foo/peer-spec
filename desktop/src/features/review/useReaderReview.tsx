@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { InlineNotice } from "../../components";
+import { Button, InlineNotice } from "../../components";
+import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import type { ContentSuggestions } from "../reader/ContentSurface";
 import { useReaderControls } from "../reader/ReaderControls";
 import { FullReviewDialog } from "./FullReviewDialog";
@@ -10,6 +11,7 @@ import {
   changeCounts,
   decideSuggestions,
   documentPassages,
+  inlineDecision,
   orderedPassages,
   unplacedSuggestions,
   type ReviewPassage,
@@ -40,7 +42,32 @@ function ReaderExactReview({
   );
 }
 
-/** Reader presentation state only. Core presentations remain in the shared review sessions. */
+/** How long a keyboard decision stays undoable before it is sent to the core. */
+const undoWindowMs = 5000;
+
+/** A keyboard decision held back from the core so Undo can cancel it; nothing is written yet. */
+interface HeldDecision {
+  entry: ReviewPassage;
+  decision: Decision;
+  kind: "accept" | "reject";
+}
+
+const heldWording: Readonly<Record<HeldDecision["kind"], string>> = {
+  accept: "Accepting change",
+  reject: "Rejecting suggestion",
+};
+
+/**
+ * Reader presentation state only. Core presentations remain in the shared review sessions.
+ *
+ * Review keys act on the focused change: the passage last opened by navigation or a click. J and K
+ * (like [ and ]) step through the changes; A and R accept or reject the focused change. The core
+ * has no revert for a decision, so a key decision is held for {@link undoWindowMs} and only then sent
+ * (or earlier when the reader moves on, decides in bulk or leaves the document); Undo or Ctrl+Z
+ * within the window cancels it, and a result is announced only once the core confirms it. The
+ * pointer controls decide at once. A and R do nothing without a focused change, so a pointer mode
+ * (SPEC-015, where C, A and E choose a tool while nothing is pending) never competes with review.
+ */
 export function useReaderReview(
   specificationId: string,
   path: string,
@@ -56,6 +83,12 @@ export function useReaderReview(
   const [busy, setBusy] = useState(false);
   const [announcement, setAnnouncement] = useState("");
   const [exact, setExact] = useState<OutstandingSuggestion | null>(null);
+  const [held, setHeld] = useState<HeldDecision | null>(null);
+  const timer = useRef<number | null>(null);
+  const heldRef = useRef<HeldDecision | null>(null);
+  const sendDecision = useRef<(entry: ReviewPassage, decision: Decision) => Promise<void>>(() =>
+    Promise.resolve(),
+  );
   const passages = useMemo(
     () => orderedPassages(state.suggestions, state.documents),
     [state.suggestions, state.documents],
@@ -89,9 +122,45 @@ export function useReaderReview(
     },
     [navigation, specificationId, openDocument, path, controls],
   );
+  const releaseHeld = useCallback((): HeldDecision | null => {
+    const current = heldRef.current;
+    heldRef.current = null;
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+    setHeld(null);
+    return current;
+  }, []);
+  /** Sends the held key decision now, if any; later work waits for the core's answer. */
+  const commitHeld = useCallback(async () => {
+    const current = releaseHeld();
+    if (current !== null) await sendDecision.current(current.entry, current.decision);
+  }, [releaseHeld]);
+  const undo = () => {
+    if (releaseHeld() !== null) setAnnouncement("Decision undone. Nothing was changed.");
+  };
+  useEffect(
+    () => () => {
+      void commitHeld();
+    },
+    [commitHeld],
+  );
   const step = (direction: -1 | 1) => {
     const entry = adjacentPassage(traversable, selectedId, path, direction);
-    if (!busy && entry !== null) go(entry);
+    if (busy || entry === null) return;
+    void commitHeld();
+    go(entry);
+  };
+  const decideFocused = (kind: HeldDecision["kind"]) => {
+    if (busy || heldRef.current !== null || controls.mode === "source") return;
+    const entry = traversable.find((candidate) => candidate.id === selectedId);
+    const decision = entry === undefined ? null : inlineDecision(entry, kind);
+    if (entry === undefined || decision === null) return;
+    const next = { entry, decision, kind };
+    heldRef.current = next;
+    timer.current = window.setTimeout(() => {
+      void commitHeld();
+    }, undoWindowMs);
+    setHeld(next);
   };
   useEffect(() => {
     if (request !== null && controls.canSwitchMode && controls.mode !== "read") controls.setMode("read");
@@ -118,8 +187,12 @@ export function useReaderReview(
     setBusy(false);
     if (confirmed) void state.review.refresh();
   };
+  useEffect(() => {
+    sendDecision.current = decide;
+  });
   const bulk = async (kind: "acceptAll" | "reject") => {
     if (busy) return;
+    await commitHeld();
     setBusy(true);
     const confirmed = await decideSuggestions(state.suggestions, kind);
     setAnnouncement(
@@ -148,7 +221,7 @@ export function useReaderReview(
               <InlineSuggestionActions
                 entry={entry}
                 title={title}
-                busy={busy}
+                busy={busy || held !== null}
                 onDecide={(entry, decision) => {
                   void decide(entry, decision);
                 }}
@@ -169,6 +242,8 @@ export function useReaderReview(
       const view = review.getSnapshot();
       return view.deciding === null && view.loadFailure === null && view.readFailures.size === 0;
     });
+  const focusedIndex = traversable.findIndex((entry) => entry.id === selectedId);
+  const position = focusedIndex < 0 ? null : { index: focusedIndex + 1, total: traversable.length };
   const toolbar = (
     <>
       {state.suggestions.length > 0 && (
@@ -179,6 +254,7 @@ export function useReaderReview(
           busy={busy}
           source={controls.mode === "source"}
           canShowRead={controls.canSwitchMode || traversable.length > 0}
+          position={position}
           canPrevious={adjacentPassage(traversable, selectedId, path, -1) !== null}
           canNext={adjacentPassage(traversable, selectedId, path, 1) !== null}
           onPrevious={() => {
@@ -212,6 +288,18 @@ export function useReaderReview(
           announcement={announcement}
         />
       )}
+      {held !== null && (
+        <InlineNotice severity="information">
+          {heldWording[held.kind]} in {held.entry.path}
+          <Button
+            variant="borderless"
+            title={`Undo (${shortcutLabel({ key: "z" }, currentPlatform)})`}
+            onClick={undo}
+          >
+            Undo
+          </Button>
+        </InlineNotice>
+      )}
       <span className="reader-review-announcement" aria-live="polite">
         {state.suggestions.length === 0 ? announcement : ""}
       </span>
@@ -228,5 +316,5 @@ export function useReaderReview(
       )}
     </>
   );
-  return { toolbar, suggestions, step, busy };
+  return { toolbar, suggestions, step, decideFocused, undo, undoable: held !== null, busy };
 }
