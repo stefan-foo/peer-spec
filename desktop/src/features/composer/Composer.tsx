@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -58,6 +58,13 @@ import "./composer.css";
 export type ComposerPresentation = "pane" | "inline" | "page" | "start";
 
 const capitalized = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
+
+/** Alt+1, Alt+2 and Alt+3 choose Comment, Ask and Agent in any composer (SPEC-015 REQ-090.4). */
+const modeShortcuts: Readonly<Record<string, DiscussionComposerMode>> = {
+  Digit1: "comment",
+  Digit2: "ask",
+  Digit3: "agent",
+};
 
 /**
  * The composer of one discussion or of a new one (`conversations-review.md` §6): the notices, the
@@ -180,6 +187,17 @@ export function Composer({
   const steer = () => {
     if (steerable) void session.submit("steer");
   };
+  const modeLocked = busy || snapshot.submissionPending;
+  const switchModeByKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // The physical digit key: Alt changes the character some layouts produce.
+    const mode = modeShortcuts[event.code];
+    if (mode === undefined) return;
+    event.preventDefault();
+    if (modeLocked || !offeredModes(snapshot.mode, snapshot.state).some((offered) => offered.value === mode))
+      return;
+    session.setMode(mode);
+  };
   const editFollowUp = (followUp: FollowUp) => {
     void session.editFollowUp(followUp).then((taken) => {
       if (taken) setReturnedFocus((count) => count + 1);
@@ -187,7 +205,7 @@ export function Composer({
   };
 
   return (
-    <div className="composer" data-presentation={presentation}>
+    <div className="composer" data-presentation={presentation} onKeyDown={switchModeByKey}>
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
       <RecoveryBlockerList
         placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
@@ -289,7 +307,9 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Comment"
-        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null, providerName)}
+        placeholder={
+          placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null, providerName)
+        }
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
@@ -360,7 +380,7 @@ export function Composer({
             label: mode.value === snapshot.mode ? label : mode.label,
           }))}
           value={snapshot.mode}
-          disabled={busy || snapshot.submissionPending}
+          disabled={modeLocked}
           onChange={(mode) => {
             session.setMode(mode);
           }}

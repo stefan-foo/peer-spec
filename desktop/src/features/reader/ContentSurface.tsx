@@ -1,7 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
-import type { RenderedSelection } from "../../generated/bindings";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import {
@@ -11,6 +10,14 @@ import {
   cardFrame,
   parseBlockPlacement,
 } from "./blockPlacement";
+import {
+  type CommentTarget,
+  type PointerMode,
+  type SelectedPassage,
+  parseCommentTarget,
+  parsePointerMode,
+  parseSelectedPassage,
+} from "./commentTarget";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
 import { type DiscussionRailHost, DiscussionRailHostContext } from "./discussionRail";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
@@ -45,9 +52,10 @@ export interface AnchorReveal {
 
 /**
  * What a content surface shows of discussions: the markers on the blocks of the shown document,
- * which discussion is open, a passage to bring into view, and whether blocks offer to start a
- * discussion (or, while one is reattached, to pick its new block). The markers' placement is the
- * shared renderer's; the app only says which source span each discussion is on.
+ * which discussion is open, a passage to bring into view, and the pointer mode in which the person
+ * points at a word, an element or a selection to start a discussion there (or, while one is
+ * reattached, to pick its new passage). The markers' placement is the shared renderer's; the app
+ * only says which source span each discussion is on.
  */
 export interface ContentDiscussions {
   /** Marker id (a discussion id) to the index of the source span it is on. */
@@ -65,8 +73,14 @@ export interface ContentDiscussions {
   onRevealed: (serial: number) => void;
   /** The person chose a marker; every discussion id on its block, the chosen one first. */
   onMarker: (ids: readonly string[]) => void;
-  /** When set, blocks show the control that starts a discussion; the person's choice arrives here. */
-  onStart: ((selection: RenderedSelection) => void) | null;
+  /** The frame's pointer mode (REQ-090), or `null` outside it. */
+  pointerMode: PointerMode | null;
+  /** C, A, E or Escape pressed in the frame asked for this pointer mode (`null`: leave it). */
+  onPointerModeRequest: (mode: PointerMode | null) => void;
+  /** When set, the person's targets arrive here (a click, a drag or Enter in pointer mode, or C, A, E on a selection). */
+  onTarget: ((target: CommentTarget) => void) | null;
+  /** The reader's text selection changed (`null`: none), with its rectangle in the scroll content. */
+  onSelection?: (passage: SelectedPassage | null) => void;
   /**
    * The card of the focused discussion, which hangs under its block and is clipped by the frame;
    * `null` when no card is wanted. It reaches the frame through `useBlockCardHost`.
@@ -77,6 +91,11 @@ export interface ContentDiscussions {
    * the scroll content like the card and reaches its blocks' extents through `useDiscussionRailHost`.
    */
   rail?: ReactNode;
+  /**
+   * Content laid over the document at scroll-content coordinates, like the card: the floating
+   * composer at a target and the bar a selection offers. Only its own elements take pointer input.
+   */
+  overlay?: ReactNode;
 }
 
 /** Core inert markup in flow, with host controls in a separately reserved, unscaled slot. */
@@ -194,6 +213,11 @@ export function ContentSurface({
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const getScroller = useCallback(() => scrollerRef.current, []);
+  // The frame's size in the scroll content, which the frame's viewport fractions are of.
+  const frameSize = useCallback(
+    () => ({ width: frameRef.current?.clientWidth ?? 0, height: frameRef.current?.clientHeight ?? 0 }),
+    [],
+  );
   const trailingRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<ContentFrameChannel | null>(null);
   const [ready, setReady] = useState(false);
@@ -377,25 +401,15 @@ export function ContentSurface({
             if (Array.isArray(ids) && ids.every((id): id is string => typeof id === "string")) {
               latest.current.discussions?.onMarker(ids);
             }
-          } else if (name === "startDiscussion") {
-            const selection = payloadField(payload, "selection");
-            const start = payloadField(selection, "startSpan");
-            const startOffset = payloadField(selection, "startOffset");
-            const end = payloadField(selection, "endSpan");
-            const endOffset = payloadField(selection, "endOffset");
-            if (
-              typeof start === "number" &&
-              typeof startOffset === "number" &&
-              typeof end === "number" &&
-              typeof endOffset === "number"
-            ) {
-              latest.current.discussions?.onStart?.({
-                start_span: start,
-                start_offset: startOffset,
-                end_span: end,
-                end_offset: endOffset,
-              });
-            }
+          } else if (name === "commentTarget") {
+            const target = parseCommentTarget(payload, frameSize());
+            if (target !== null) latest.current.discussions?.onTarget?.(target);
+          } else if (name === "pointerModeRequest") {
+            const mode = parsePointerMode(payloadField(payload, "mode"));
+            if (mode !== undefined) latest.current.discussions?.onPointerModeRequest(mode);
+          } else if (name === "sourceSelection") {
+            const passage = parseSelectedPassage(payload, frameSize());
+            if (passage !== undefined) latest.current.discussions?.onSelection?.(passage);
           } else if (name === "focusedDiscussionPlacement") {
             const reported = parseBlockPlacement(payload);
             if (reported !== null && reported.markerId === latest.current.discussions?.focused) {
@@ -429,7 +443,7 @@ export function ContentSurface({
       channel.dispose();
       channelRef.current = null;
     };
-  }, [report, placement, applyDocumentHeight, heightOrder, syncViewport]);
+  }, [report, placement, applyDocumentHeight, heightOrder, syncViewport, frameSize]);
 
   // The frame starts with the visible part of the surface, and learns again whenever it reloads.
   useEffect(() => {
@@ -691,15 +705,17 @@ export function ContentSurface({
     [hidden, overviewReport, renderedGeneration, zoom],
   );
 
-  // The control that starts a discussion on a block, offered only while the app asks for one.
-  const creating = discussions?.onStart != null;
+  // The pointer mode (REQ-090). The frame keeps it across renders and learns it again when it
+  // reloads. Entering it gives the frame keyboard focus, so Escape, Enter and the arrow keys reach it.
+  const pointerMode = discussions?.pointerMode ?? null;
   useEffect(() => {
     const channel = channelRef.current;
-    if (!ready || channel === null || rendered === null) return;
+    if (!ready || channel === null) return;
     channel
-      .call("setDiscussionCreationEnabled", { enabled: creating, generationID: channel.generation })
-      .catch(failureOf(report, "The start control could not be updated"));
-  }, [ready, rendered, creating, report]);
+      .call("setPointerMode", { mode: pointerMode })
+      .catch(failureOf(report, "Pointer mode could not be changed"));
+    if (pointerMode !== null && !hidden) frameRef.current?.focus({ preventScroll: true });
+  }, [ready, pointerMode, hidden, report]);
 
   // The find bar's view of this surface.
   useEffect(() => {
@@ -745,21 +761,6 @@ export function ContentSurface({
         channel
           .call("focusDiscussionMarker", { markerID: focused, generationID: channel.generation })
           .catch(failureOf(report, "The discussion marker could not be focused"));
-      },
-      startOnFocusedBlock: () => {
-        const channel = channelRef.current;
-        if (channel === null || focused === null) return;
-        const unavailable = "This source block is not available for a new discussion.";
-        channel
-          .call("startDiscussionOnFocusedBlock", { markerID: focused, generationID: channel.generation })
-          .then(
-            (started) => {
-              if (started !== true) report({ kind: "failed", message: unavailable });
-            },
-            (error: unknown) => {
-              report({ kind: "failed", message: `A new discussion could not start: ${String(error)}` });
-            },
-          );
       },
     }),
     [placement, focused, report],
@@ -880,6 +881,9 @@ export function ContentSurface({
               <DiscussionRailHostContext.Provider value={railHost}>
                 {discussions.rail}
               </DiscussionRailHostContext.Provider>
+            )}
+            {discussions?.overlay != null && !hidden && (
+              <div className="comment-target-layer">{discussions.overlay}</div>
             )}
             {discussions?.card != null && focused !== null && (
               <div className="discussion-card-layer">

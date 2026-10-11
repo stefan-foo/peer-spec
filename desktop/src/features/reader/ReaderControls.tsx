@@ -2,6 +2,7 @@ import { type ReactNode, createContext, useCallback, useContext, useMemo, useRef
 
 import { useAppCommand } from "../../app/appCommands";
 import type { DocumentKind } from "../../generated/bindings";
+import type { PointerMode } from "./commentTarget";
 import { type DocumentKey, type ReaderMode, ReadingPositions, steppedZoom, zoomLimits } from "./readerState";
 
 /** A Find next or Find previous request for an open find bar. */
@@ -54,6 +55,15 @@ export interface ReaderControls {
   /** Whether the discussion rail is shown beside the text of documents that have discussions. */
   railShown: boolean;
   toggleRail: () => void;
+  /**
+   * The pointer mode of the shown document (REQ-090): C, A or E point at a word, an element or a
+   * selection to comment, ask or edit there; `null` outside it. Only a rendered Markdown document
+   * has one, and showing another document or its source leaves it.
+   */
+  pointerMode: PointerMode | null;
+  /** Whether the shown document can be pointed at: a Markdown document in Read. */
+  canPoint: boolean;
+  setPointerMode: (mode: PointerMode | null) => void;
 }
 
 const ReaderControlsContext = createContext<ReaderControls | null>(null);
@@ -80,7 +90,7 @@ function modeKey(document: DocumentKey): string {
 /**
  * Owns the reader's presentation state for the window (T2.9): the mode of each document (kept in
  * memory per document, as in the native app), the magnification, the find bar, the reading
- * positions and whether the discussion rail is shown (shown until the person hides it). It registers the zoom and find commands of the keymap, so the keyboard, the host menu
+ * positions, whether the discussion rail is shown (shown until the person hides it) and the pointer mode. It registers the zoom and find commands of the keymap, so the keyboard, the host menu
  * and the toolbar all reach it the same way.
  */
 export function ReaderControlsProvider({
@@ -95,6 +105,8 @@ export function ReaderControlsProvider({
   const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [positions] = useState(() => new ReadingPositions());
   const [railShown, setRailShown] = useState(true);
+  // The pointer mode with the document it was chosen in.
+  const [pointer, setPointer] = useState<{ document: string; mode: PointerMode } | null>(null);
   const toggleRail = useCallback(() => {
     setRailShown((shown) => !shown);
   }, []);
@@ -111,6 +123,22 @@ export function ReaderControlsProvider({
     },
     [document],
   );
+  const canPoint = document?.kind === "Markdown" && mode === "read";
+  const shownKey = document === null ? null : modeKey(document.key);
+  const pointerMode = canPoint && pointer !== null && pointer.document === shownKey ? pointer.mode : null;
+  const setPointerMode = useCallback(
+    (next: PointerMode | null) => {
+      setPointer(next === null || !canPoint || shownKey === null ? null : { document: shownKey, mode: next });
+    },
+    [canPoint, shownKey],
+  );
+  // Another document, or this one's source, leaves the mode for good: coming back does not restore it.
+  const pointerScope = canPoint ? shownKey : null;
+  const [shownScope, setShownScope] = useState(pointerScope);
+  if (shownScope !== pointerScope) {
+    setShownScope(pointerScope);
+    setPointer(null);
+  }
   const canZoom = presentation.canZoom;
   const zoomIn = useCallback(() => {
     if (canZoom) setZoom((current) => steppedZoom(current, 1));
@@ -195,6 +223,9 @@ export function ReaderControlsProvider({
       positions,
       railShown,
       toggleRail,
+      pointerMode,
+      canPoint,
+      setPointerMode,
     }),
     [
       document,
@@ -213,6 +244,9 @@ export function ReaderControlsProvider({
       positions,
       railShown,
       toggleRail,
+      pointerMode,
+      canPoint,
+      setPointerMode,
     ],
   );
   return <ReaderControlsContext.Provider value={value}>{children}</ReaderControlsContext.Provider>;
