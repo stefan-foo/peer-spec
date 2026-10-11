@@ -40,8 +40,9 @@ vi.mock("../discussions/DiscussionsContext", () => ({
     anchors: { anchors: new Map(), reload: vi.fn() },
     drafts: { anchors: new Map(), drafts: [] },
     reattach: null,
-    inline: null,
-    inlineDraft: null,
+    threadOpen: false,
+    selectedId: null,
+    selectedDraftId: null,
     reveal: null,
   }),
 }));
