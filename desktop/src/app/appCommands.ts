@@ -43,8 +43,8 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   rename_project: { key: "r", shift: true },
   close_project: { key: "delete", shift: true },
   refresh_project: { key: "r" },
-  search_projects: { key: "f", alt: true },
-  toggle_sidebar: { key: "s", alt: true },
+  search_projects: { key: "f", shift: true },
+  toggle_sidebar: { key: "b" },
   // The panel commands are keyboard-only until `menu.rs` lists them.
   toggle_discussions: { key: "d", shift: true },
   show_notifications: { key: "n", shift: true },

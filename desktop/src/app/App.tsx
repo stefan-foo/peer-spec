@@ -154,7 +154,7 @@ function Workbench({
     setSidebarVisible((visible) => !visible);
   }, []);
 
-  // The commands of the keymap (Ctrl+Alt+S shows or hides the sidebar, like View > Show or hide
+  // The commands of the keymap (Ctrl+B shows or hides the sidebar, like View > Show or hide
   // sidebar) reach the controls that registered them from the keyboard and the host menu.
   useAppCommandSources();
   useAppCommand("toggle_sidebar", toggleSidebar);
