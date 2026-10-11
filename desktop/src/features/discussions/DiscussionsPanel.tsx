@@ -14,7 +14,7 @@ import {
   useUnpostedDrafts,
 } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
-import type { PlaceFilter } from "./discussionsViewModel";
+import { draftIdOf, type PlaceFilter } from "./discussionsViewModel";
 import { DiscussionThread } from "./DiscussionThread";
 import { ResolveAllDialog } from "./ResolveAllDialog";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
@@ -120,17 +120,16 @@ export function DiscussionsPanel({
     discussions.showList();
   }, [discussions, onExpandedChange]);
 
-  const open = (via: "keyboard" | "pointer") => {
+  const open = (via: "keyboard" | "pointer", entry: string) => {
     if (via === "keyboard") after.current = "focusComposer";
-    if (selectedDraftId !== null) {
-      discussions.openDraft(selectedDraftId);
+    const draftId = draftIdOf(entry);
+    if (draftId !== null) {
+      discussions.openDraft(draftId);
       return;
     }
-    if (selectedId === null) return;
-    const anchor = anchors.anchors.get(selectedId);
-    if (anchor !== undefined && attachmentOf(anchor).kind === "attached")
-      discussions.selectAtPassage(selectedId);
-    else discussions.openDiscussion(selectedId);
+    const anchor = anchors.anchors.get(entry);
+    if (anchor !== undefined && attachmentOf(anchor).kind === "attached") discussions.selectAtPassage(entry);
+    else discussions.openDiscussion(entry);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {

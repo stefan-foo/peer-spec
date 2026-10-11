@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, type Ref, useMemo } from "react";
+import { type KeyboardEvent, type MouseEvent, type Ref, useMemo, useRef } from "react";
 
 import { Button, Icon, InlineNotice, PopUpButton, SelectableList, useMinuteClock } from "../../components";
 import type { Draft } from "../../generated/bindings";
@@ -71,8 +71,11 @@ export function DiscussionList({
   onPlaceChange: (place: PlaceFilter) => void;
   /** The list box, which takes focus when the panel returns to the list. */
   listRef: Ref<HTMLDivElement>;
-  /** A row was opened, by Enter or by a click. */
-  onOpen: (via: "keyboard" | "pointer") => void;
+  /**
+   * A row was opened, by Enter or by a click; `entry` is the list entry's id (a discussion's id, or
+   * a draft's entry id). A click selects and opens in one event, before the selection is drawn.
+   */
+  onOpen: (via: "keyboard" | "pointer", entry: string) => void;
 }) {
   const discussions = useDiscussionActions();
   const { specificationId, canComment } = useDiscussionScope();
@@ -116,7 +119,10 @@ export function DiscussionList({
     (failure): failure is string => failure !== null,
   );
 
+  // The row a click chose: the click reaches the list in the same event that selects it.
+  const chosen = useRef<string | null>(null);
   const choose = (id: string) => {
+    chosen.current = id;
     const draftId = draftIdOf(id);
     if (draftId === null) discussions.select(id);
     else discussions.selectDraft(draftId);
@@ -126,12 +132,14 @@ export function DiscussionList({
     const inList = event.target instanceof Element && event.target.closest('[role="listbox"]') !== null;
     if (inList && event.key === "Enter" && !event.altKey && !event.ctrlKey && !event.metaKey) {
       event.preventDefault();
-      if (selectedEntryId !== undefined) onOpen("keyboard");
+      if (selectedEntryId !== undefined) onOpen("keyboard", selectedEntryId);
     }
   };
   const handleClick = (event: MouseEvent<HTMLDivElement>) => {
-    if (event.target instanceof Element && event.target.closest('[role="option"]') !== null)
-      onOpen("pointer");
+    // The row's own click chose it just before this handler runs.
+    const entry = chosen.current;
+    if (entry !== null && event.target instanceof Element && event.target.closest('[role="option"]') !== null)
+      onOpen("pointer", entry);
   };
 
   const hasMore = open.hasMore || (showResolved && resolved.hasMore);
