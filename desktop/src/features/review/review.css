@@ -236,9 +236,16 @@
   gap: 6px;
   flex-wrap: wrap;
 }
-.reader-review-counts,
 .proposal-record-text {
   flex: 1 1 180px;
+}
+/* One line: a long path or several files end in an ellipsis (the whole text is its tooltip). */
+.reader-review-counts {
+  flex: 1 1 120px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .reader-review-unplaced {
   color: var(--color-text-secondary);
