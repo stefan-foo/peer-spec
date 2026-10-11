@@ -1,0 +1,41 @@
+/* Tooltip: a small raised label beside a control. It floats, so it casts the popover shadow. */
+.ps-tooltip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: var(--z-tooltip);
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  max-width: min(280px, calc(100vw - 16px));
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-regular);
+  line-height: 1rem;
+  color: var(--color-text);
+  text-align: start;
+  white-space: normal;
+  pointer-events: none;
+  user-select: none;
+  background: var(--surface-raised);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-small);
+  box-shadow: var(--elevation-popover);
+  animation: ps-tooltip-appear var(--dur-fade) var(--ease-enter);
+}
+
+.ps-tooltip-shortcut {
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+/* Under reduced motion only the opacity changes; --dur-fade stays. */
+@keyframes ps-tooltip-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}

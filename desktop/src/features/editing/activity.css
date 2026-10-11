@@ -18,9 +18,7 @@
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-large);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.18),
-    0 1px 3px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--elevation-popover);
 }
 
 .activity-panel:focus-visible {
@@ -337,7 +335,7 @@
   position: absolute;
   top: var(--space-6);
   right: var(--space-6);
-  z-index: 2;
+  z-index: var(--z-lifted);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -349,9 +347,7 @@
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-large);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.22),
-    0 1px 3px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--elevation-popover);
 }
 
 .activity-options-header,
@@ -486,7 +482,7 @@
   line-height: 16px;
   color: var(--color-text);
   background: color-mix(in srgb, var(--color-text-secondary) 14%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius-field);
 }
 
 .editing-receipt {
@@ -521,7 +517,7 @@
   line-height: 18px;
   color: var(--color-text-secondary);
   background: color-mix(in srgb, var(--color-text-secondary) 14%, transparent);
-  border-radius: 9px;
+  border-radius: var(--radius-pill);
 }
 
 @media (forced-colors: active) {

@@ -26,7 +26,7 @@
 .reader-views > .ps-loading-status {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: var(--z-raised);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -89,7 +89,7 @@
   max-height: calc(100% - 5px);
   padding: 0;
   border: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-hair);
   background: var(--color-accent);
   cursor: pointer;
   pointer-events: auto;
@@ -107,7 +107,7 @@
   left: -1px;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   background: var(--color-accent);
   box-shadow: 0 0 0 1px var(--color-content);
 }
@@ -117,7 +117,7 @@
   width: 8px;
   height: 8px;
   min-height: 8px;
-  border-radius: 0;
+  border-radius: var(--radius-none);
   background: var(--color-warning);
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
 }
@@ -207,7 +207,7 @@
   padding: 1px 2px;
   pointer-events: auto;
   background: color-mix(in srgb, var(--color-popover) 85%, transparent);
-  border-radius: 5px;
+  border-radius: var(--radius-medium);
   box-shadow: 0 0 0 0.5px var(--color-separator);
   backdrop-filter: blur(8px);
 }
@@ -246,7 +246,7 @@
   position: absolute;
   top: var(--space-3);
   right: calc(var(--space-5) + 14px);
-  z-index: 3;
+  z-index: var(--z-floating);
   width: min(360px, calc(100% - 2 * var(--space-5)));
   gap: var(--space-2);
   padding: 3px var(--space-3);

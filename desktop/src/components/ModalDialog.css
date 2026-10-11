@@ -9,7 +9,7 @@
 }
 
 .modal-sheet::backdrop {
-  background: rgb(0 0 0 / 25%);
+  background: var(--color-scrim);
 }
 
 /*
