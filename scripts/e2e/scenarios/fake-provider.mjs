@@ -6,7 +6,10 @@ import { join } from "node:path";
 
 /** Calls a host command in the window, as the interface does. */
 export const invoke = (window, command, args = {}) => window.evaluate(
-  `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`,
+  // A command's error is a plain value; rethrown as an Error so the failure names it.
+  `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).catch((error) => {
+    throw new Error(${JSON.stringify(command)} + ": " + (typeof error === "string" ? error : JSON.stringify(error)));
+  })`,
 );
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
