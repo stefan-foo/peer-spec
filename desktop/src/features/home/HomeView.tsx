@@ -38,7 +38,7 @@ export interface HomeActions {
 
 /**
  * Home, the content shown while nothing is selected (SPEC-015 REQ-096, D6): the start composer
- * with its project and model and no mode control, then two lanes (one below 1100 px): what needs
+ * with its project and model and no mode control, then one column of lists: what needs
  * the person and what runs, and what was shared with them and what to continue reading. Every
  * section is absent while it has nothing to list; with nothing needing the person Home says so
  * in one line. The composer starts a project discussion in the project chosen in its menu or last
