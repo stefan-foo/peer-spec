@@ -90,7 +90,7 @@ p { margin: 0; }
   --anchor: rgba(255,190,40,.22); --anchor-quiet: rgba(255,190,40,.09); --shadow: 0 12px 34px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.06);
   --cap-hover: rgba(255,255,255,.08);
 }
-.mock button { font: inherit; color: inherit; }
+.mock button, .mock table { font: inherit; color: inherit; }
 .mock .ib { width: 28px; height: 28px; border: 0; background: transparent; border-radius: 6px; display: inline-grid; place-items: center; color: var(--t2); cursor: pointer; flex: none; }
 .mock .ib:hover { background: var(--hover); color: var(--t1); }
 .mock .ib[aria-pressed="true"] { color: var(--acc); background: var(--acc-soft); }
@@ -150,7 +150,13 @@ p { margin: 0; }
 .row .chg { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 8px; background: var(--acc-soft); color: var(--acc); font-weight: 600; }
 .group { margin-top: 10px; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 8px; color: var(--t2); font-weight: 600; font-size: 12px; }
 .group .lbl { flex: 1; }
-.group .tw { transition: transform var(--dur-fast,120ms); }
+.group { cursor: pointer; border-radius: 6px; }
+.group:hover { background: var(--hover); color: var(--t1); }
+.group .n { color: var(--t3); font-weight: 400; font-variant-numeric: tabular-nums; margin-right: 2px; }
+.group .cr { width: 20px; height: 20px; display: grid; place-items: center; color: var(--t3); opacity: 0; transition: opacity 120ms, transform 120ms var(--ease-move); }
+.group .cr svg { width: 11px; height: 11px; stroke-width: 2; }
+.group:hover .cr, .group:focus-visible .cr, .group.collapsed .cr { opacity: 1; }
+.group.collapsed .cr { transform: rotate(-90deg); }
 .row.indent { padding-left: 22px; }
 .more { color: var(--t3); }
 .nav-foot { border-top: 1px solid var(--line); height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; color: var(--t2); }
@@ -181,7 +187,6 @@ p { margin: 0; }
 .doc ul { padding-left: 20px; margin: 4px 0 8px; }
 .doc code { font: 13px var(--f-mono); background: var(--hover); padding: 1px 4px; border-radius: 4px; color: var(--t1); }
 .blk { position: relative; }
-.blk:hover .addc { opacity: 1; }
 .addc { position: absolute; right: -44px; top: 2px; opacity: 0; transition: opacity 120ms; height: 22px; padding: 0 7px; border-radius: 11px; font-size: 11.5px; color: var(--t2); border: 1px solid var(--line); background: var(--paper); cursor: pointer; display: flex; align-items: center; gap: 4px; }
 .mk { position: absolute; right: -40px; top: 2px; display: flex; align-items: flex-start; gap: 0; cursor: pointer; }
 .mk .bar { position: absolute; right: 30px; top: 0; width: 2px; border-radius: 2px; background: var(--t3); opacity: .45; }
@@ -334,6 +339,43 @@ p { margin: 0; }
 .awv .q { font-size: 12.5px; color: var(--t1); background: var(--att-soft); border-radius: 6px; padding: 6px 8px; }
 .awv .fu { display: inline-flex; gap: 6px; align-items: center; font-size: 11.5px; border: 1px dashed var(--line); border-radius: 10px; padding: 0 4px 0 8px; color: var(--t2); }
 .awv .f { padding: 8px 14px; color: var(--t3); font-size: 12px; display: flex; gap: 8px; white-space: nowrap; }
+
+.mwrap { position: relative; display: inline-flex; min-width: 0; }
+.mmenu { position: absolute; right: 0; bottom: calc(100% + 6px); width: 260px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 6px 0; z-index: 30; display: grid; text-align: left; white-space: normal; }
+.startc .mmenu, .fc .mmenu { bottom: auto; top: calc(100% + 6px); }
+.mmenu .mh { font-size: 11.5px; font-weight: 600; color: var(--t3); padding: 6px 12px 4px; }
+.mmenu .mi { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; }
+.mmenu .mi:hover { background: var(--hover); }
+.mmenu .mi span { flex: 1; display: grid; }
+.mmenu .mi small { color: var(--t3); font-size: 11.5px; }
+.mmenu .mi svg { color: var(--acc); }
+.mmenu .mf { border-top: 1px solid var(--line); margin-top: 4px; padding: 8px 12px 4px; color: var(--t3); font-size: 11.5px; }
+/* comment anywhere */
+.pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
+.pin.p2 { background: #2f8f7a; }
+.pin:hover { transform: scale(1.12); }
+.pin.att { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--att); }
+.pin.rev { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--acc); }
+.pin.on { box-shadow: 0 0 0 2px var(--paper), 0 0 0 3.5px var(--t1); }
+.pin.draft { background: var(--acc); }
+.anc-el { background: var(--anchor-quiet); border-radius: 4px; box-shadow: 0 0 0 4px var(--anchor-quiet); }
+.anc-el.on { background: var(--anchor); box-shadow: 0 0 0 4px var(--anchor); }
+.cmt-btn { height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; border-radius: 7px; border: 1px solid var(--line); background: var(--paper); color: var(--t2); cursor: pointer; margin-right: 8px; }
+.cmt-btn kbd { margin-left: 2px; }
+.cmt-btn[aria-pressed="true"] { background: var(--acc); border-color: var(--acc); color: #fff; }
+.cmt-btn[aria-pressed="true"] kbd { color: #fff; border-color: rgba(255,255,255,.45); }
+.doc.cm { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Cpath d='M3 3h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 4v-4H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z' fill='%230b62d6' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E") 3 3, crosshair; }
+.doc.cm .hov { outline: 1.5px dashed var(--acc); outline-offset: 3px; border-radius: 3px; background: var(--acc-soft); }
+.doc.cm .hov.wordy { background: transparent; outline-color: color-mix(in srgb, var(--acc) 45%, transparent); }
+.wh { position: absolute; pointer-events: none; border-radius: 3px; background: color-mix(in srgb, var(--acc) 22%, transparent); box-shadow: 0 0 0 1.5px var(--acc); z-index: 3; }
+.pick { background: color-mix(in srgb, var(--acc) 20%, transparent); border-radius: 3px; box-shadow: 0 0 0 1.5px var(--acc); }
+.fc { position: absolute; z-index: 8; width: 340px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 10px; display: grid; gap: 8px; cursor: default; }
+.fc .q { font-size: 12px; color: var(--t2); border-left: 2px solid var(--acc); padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fc .q b { color: var(--t1); font-weight: 600; }
+.fc textarea { font: 13px/18px var(--f-app); color: var(--t1); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; min-height: 56px; resize: none; outline: none; }
+.fc textarea:focus { border-color: var(--acc); }
+.fc .rowc { display: flex; gap: 6px; align-items: center; }
+.fc .rowc .grow { flex: 1; }
 /* expanded thread */
 .body.expanded .content > * { opacity: 0; pointer-events: none; }
 
@@ -444,7 +486,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <div class="ctl"><span>Window</span><div class="seg" data-ctl="width"><button data-v="1440" aria-pressed="true">1440</button><button data-v="1280">1280</button><button data-v="1100">1100</button></div></div>
       <div class="ctl"><span>Theme</span><div class="seg" data-ctl="theme"><button data-v="light" aria-pressed="true">Light</button><button data-v="dark">Dark</button></div></div>
     </div>
-    <div class="hint">Click inside the window, then try <kbd>Ctrl</kbd>+<kbd>B</kbd> navigator · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> discussions · <kbd>J</kbd>/<kbd>K</kbd> next change · <kbd>A</kbd>/<kbd>R</kbd> accept/reject · <kbd>Esc</kbd> back. Hover the left edge when the navigator is unpinned. Margin bubbles open threads.</div>
+    <div class="hint">Click inside the window, then try <kbd>Ctrl</kbd>+<kbd>B</kbd> navigator · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> discussions · <kbd>J</kbd>/<kbd>K</kbd> next change · <kbd>A</kbd>/<kbd>R</kbd> accept/reject · <kbd>Esc</kbd> back. <kbd>C</kbd> comment mode: point at a word or an element, or drag a selection. Avatar pins open threads. Hover the left edge when the navigator is unpinned.</div>
     <div class="viewport" id="vp"><div class="scaler" id="scaler"><div class="mock" id="mock" data-theme="light" tabindex="0" aria-label="Peer Spec prototype window"></div></div></div>
     <p class="note" id="note"></p>
   </section>
@@ -531,7 +573,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
     <div class="card"><span class="k">New · V1 additions</span><h4>Close the loop faster</h4><ul>
       <li>Resume where you left off (last document and position).</li>
       <li>Review triage keys: J/K, A/R, undo.</li>
-      <li>Comment or Ask on a text selection.</li>
+      <li>Comment anywhere: a word, a selection or any element, with avatar pins in the text instead of the gutter "+".</li>
       <li>An agent work view: every delegated task, its state, and what it returned (section 3).</li>
       <li>Outline from the breadcrumb, Settings search.</li>
     </ul></div>
@@ -662,6 +704,9 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <tr><td>Settings page</td><td>Open, Back</td><td>250 ms</td><td>Workspace scales .985 and fades; page fades in</td><td>Instant</td></tr>
     </tbody>
   </table></div>
+  <h3>Comment anywhere</h3>
+  <div class="prose"><p>Today a comment starts from a "+" on a hovered block, so every comment is about a whole block. In comment mode (<kbd>C</kbd>, or Comment in the document bar) the pointer picks its own target: over a word it boxes the word, over empty space it outlines the smallest element (paragraph, list item, heading, table cell, code block, diagram), and dragging selects an exact range. A click drops a pin and opens a small composer right there; after Send the pin stays in the text as the author's avatar, and the thread continues in the Discussions panel. Rings on pins say what the thread needs: amber for you, accent for changes to review. Try it in the prototype.</p>
+  <p>The core already supports this. <code>resolve_rendered_selection</code> turns any rendered selection into exact source coordinates, and passage anchors re-attach at character level after edits, so word, element and selection comments need no change to anchors or storage. The work is in the renderer (hover targeting, pin layout, two new protocol messages) and the interface.</p></div>
   <div class="prose"><p>Rules: only <code>transform</code> and <code>opacity</code> animate (plus the one-time grid change); every transition can be reversed mid-way; nothing animates on first render, during window resize, or while dragging a divider.</p></div>
   <div class="three">
     <div class="card"><span class="k">Resizing</span><h4>Widths and priorities</h4><ul>
@@ -803,10 +848,19 @@ const I = {
   plus: '<path d="M8 3v10M3 8h10"/>', expand: '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>',
   branch: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4"/>',
   gear: '<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M1.8 8h1.6M12.6 8h1.6M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>',
-  send: '<path d="M8 13V3.5M4 7.5 8 3.5l4 4"/>', home: '<path d="M2.5 7.5 8 3l5.5 4.5V13H9.8V9.6H6.2V13H2.5z"/>',
+  send: '<path d="M8 13V3.5M4 7.5 8 3.5l4 4"/>', chat: '<path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z"/>', home: '<path d="M2.5 7.5 8 3l5.5 4.5V13H9.8V9.6H6.2V13H2.5z"/>',
   min: '<path d="M3 8h10"/>', max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>', check: '<path d="m3.5 8.5 3 3 6-7"/>'
 };
 const ic = (n) => `<svg viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`;
+const mock = $("#mock");
+const MODELS = [["gpt-5.5-codex", "GPT-5.5 Codex", "Best for specification work"], ["gpt-5.5-codex-mini", "GPT-5.5 Codex mini", "Faster, cheaper"]];
+function modelChip(key) {
+  const m = S.model || "gpt-5.5-codex", eff = S.effort || "medium";
+  const menu = S.modelMenu === key ? `<div class="mmenu" role="menu"><div class="mh">Model</div>${MODELS.map(([id, name, d]) => `<div class="mi${id === m ? " on" : ""}" data-act="pick-model" data-v="${id}" role="menuitemradio" aria-checked="${id === m}"><span>${name}<small>${d}</small></span>${id === m ? ic("check") : ""}</div>`).join("")}
+    <div class="mh">Reasoning</div><div class="mode" style="margin:0 8px 6px">${["low", "medium", "high"].map((e) => `<span class="${e === eff ? "on" : ""}" data-act="pick-effort" data-v="${e}">${e[0].toUpperCase() + e.slice(1)}</span>`).join("")}</div>
+    <div class="mf">Applies to this discussion. Defaults for new ones are in Settings › Agent.</div></div>` : "";
+  return `<span class="mwrap"><span class="model" data-act="model" data-k="${key}" title="Model and reasoning">${m} · ${eff} ${ic("down")}</span>${menu}</span>`;
+}
 
 /* ---------- state ---------- */
 const S = { scene: "read", nav: "pinned", pnl: "pinned", width: 1440, theme: "light",
@@ -852,12 +906,12 @@ function navigator(overlay) {
     <div class="nav-head"><span class="lbl">Projects</span><button class="ib" title="Search projects · Ctrl+Shift+F">${ic("search")}</button><button class="ib" title="Add project">${ic("plus")}</button>${overlay ? `<button class="ib" data-act="pin-nav" title="Pin navigator">${ic("pin")}</button>` : `<button class="ib" data-act="unpin-nav" title="Unpin navigator" aria-pressed="true">${ic("pin")}</button>`}</div>
     <div class="nav-scroll">
       <div class="row${S.scene === "home" ? " sel" : ""}" data-act="home">${ic("home")}<span class="lbl">Home</span><span class="meta" style="color:var(--att);font-weight:600">2</span></div>
-      <div class="group" data-act="project"><span class="tw">${ic("down")}</span><span class="lbl">peer-spec</span></div>
+      <div class="group" data-act="project" title="Open project page · click the caret to collapse"><span class="lbl">peer-spec</span><span class="cr">${ic("down")}</span></div>
       ${rowsA.map(r).join("")}
       <div class="row indent more">Show 4 more</div>
-      <div class="group"><span class="tw">${ic("down")}</span><span class="lbl">catalog-service</span></div>
+      <div class="group"><span class="lbl">catalog-service</span><span class="cr">${ic("down")}</span></div>
       ${rowsB.map(r).join("")}
-      <div class="group"><span class="tw" style="transform:rotate(-90deg)">${ic("down")}</span><span class="lbl">example-storefront</span></div>
+      <div class="group collapsed"><span class="lbl">example-storefront</span><span class="n">8</span><span class="cr">${ic("down")}</span></div>
     </div>
     <div class="nav-foot"><span class="br">${ic("branch")} main <span class="chg-dot" title="Uncommitted changes"></span></span><button class="ib" data-act="settings" title="Settings · Ctrl+,">${ic("gear")}</button></div>
   </aside>`;
@@ -874,34 +928,35 @@ function documentView() {
     return `<div class="blk chgblk${S.change === i ? " focus" : ""}" data-chg="${i}"><p style="margin:0">${html}</p><div class="who"><span>Codex · from "Tighten REQ-077 group wording"</span><span class="grow"></span><button class="btn quiet" data-act="reject" data-i="${i}">Reject</button><button class="btn" data-act="accept" data-i="${i}">Accept</button></div></div>`;
   };
   const tabs = ["README", "Requirements", "Design", "Tasks"];
+  const pin = (id, who, cls) => `<span class="pin ${cls}${open === id ? " on" : ""}${who === "MK" ? " p2" : ""}" data-act="marker" data-d="${id}" title="${discussions.find((x) => x.id === id)?.t ?? ""}">${who}</span>`;
   return `<div class="docbar">
       ${tabs.map((t) => `<div class="dtab${t === "Requirements" ? " on" : ""}" data-tab>${t}${t === "Requirements" && review ? '<span class="cd" title="Changes to review"></span>' : ""}</div>`).join("")}
       <div class="dtab" title="Analysis, ADR-001">More ${ic("down")}</div>
       <div class="tab-ind" id="tabind"></div>
       <div style="flex:1"></div>
+      ${review ? "" : `<button class="cmt-btn" data-act="cmode" aria-pressed="${S.cmode}" title="Comment mode · C">${ic("chat")}Comment<kbd>C</kbd></button>`}
       <div class="mseg"><span class="on">Read</span><span>Source</span></div><span class="zoom">100%</span>
       <button class="ib" title="View: outline, find, open in editor">${ic("more")}</button>
     </div>
-    <div class="doc-scroll" id="docscroll"><article class="doc">
+    <div class="doc-scroll" id="docscroll"><article class="doc${S.cmode ? " cm" : ""}">
       <h1>Chat-first discussions and specification drafting</h1>
       <div class="status">requirements.md · SPEC-014 · edited 12 min ago</div>
       <h2>Outcome and scope</h2>
-      <div class="blk"><p>A spec author can start from an idea before a specification exists, talk it through with an agent in a project discussion, and turn that discussion into a new specification on disk through one reviewed creation proposal. Home becomes the place to start work and to see, across all specifications, which discussions wait for the user.</p><button class="addc">${ic("plus")} Comment</button></div>
+      <div class="blk"><p>A spec author can start from an idea before a specification exists, talk it through with an agent in a project discussion, and turn that discussion into a new specification on disk through one reviewed creation proposal. Home becomes the place to start work and to see, across all specifications, which discussions wait for the user.</p></div>
       <h2>Requirements</h2>
       <h3>REQ-076: Start from Home</h3>
-      <div class="blk"><p>Home SHALL show a start composer with a project selector that lists every loaded project and ends with <code>Open project…</code>. Send stays disabled until a project is chosen.</p><button class="addc">${ic("plus")} Comment</button></div>
+      <div class="blk"><p>Home SHALL show a start composer with a project selector that lists every loaded project and ends with <code>Open project…</code>. Send stays disabled until a project is chosen.</p></div>
       <h3>REQ-077: See what needs me across specifications</h3>
-      <div class="blk"><ol><li>The core SHALL list discussions across every specification and the project discussions of the open projects, <span class="hl${on("a1")}">optionally limited to one project, with keyset paging</span>.</li></ol>
-        <div class="mk att${on("a1")}" data-act="marker" data-d="d1" style="top:2px"><span class="bar" style="height:44px"></span><span class="bub">1</span></div></div>
+      <div class="blk"><ol><li>The core SHALL list discussions across every specification and the project discussions of the open projects, <span class="hl${on("a1")}">optionally limited to one project, with keyset paging</span>${pin("d1", "AE", "att")}.</li></ol></div>
       ${review ? chg(0, `2. The core SHALL place each open discussion in exactly one inbox group, <span class="del">the first that applies</span><span class="ins">chosen by the first matching rule below, evaluated in this order</span>:`, "requirements.md")
-        : `<div class="blk"><p>2. The core SHALL place each open discussion in exactly one inbox group, <span class="hl${on("a2")}">the first that applies</span>:</p><div class="mk${on("a2")}" data-act="marker" data-d="d2"><span class="bar" style="height:24px"></span><span class="bub">1</span></div></div>`}
+        : `<div class="blk"><p>2. The core SHALL place each open discussion in exactly one inbox group, <span class="hl${on("a2")}">the first that applies</span>${pin("d2", "AE", "rev")}:</p></div>`}
       <div class="blk"><ul><li><b>Needs input</b>: an agent question waits for an answer, the newest run failed or was interrupted, or the discussion holds a paused queue.</li>
         ${review ? "" : "<li><b>Ready for review</b>: a proposal or creation proposal is pending.</li>"}
         <li><b>Working</b>: a run is active, or a request or follow-up is queued.</li></ul></div>
       ${review ? chg(1, `<b>Ready for review</b>: a proposal or creation proposal is pending<span class="ins">, including one whose base revision changed since it was proposed</span>.`, "requirements.md") : ""}
       <h3>REQ-078: Bell from the same state</h3>
       ${review ? chg(2, `The bell SHALL show <span class="del">the same groups</span><span class="ins">the Needs input and Ready for review groups of REQ-077</span>, newest first, and SHALL count only discussions that need the user.`, "requirements.md")
-        : `<div class="blk"><p>The bell SHALL show the same groups, newest first, and SHALL count only discussions that need the user.</p><div class="mk${on("a3")}" data-act="marker" data-d="d3"><span class="bar" style="height:24px"></span><span class="bub">2</span></div></div>`}
+        : `<div class="blk"><p class="anc-el${on("a3")}">The bell SHALL show the same groups, newest first, and SHALL count only discussions that need the user.${pin("d3", "MK", "")}</p></div>`}
       <h3>REQ-079: Discuss a project before a specification exists</h3>
       <div class="blk"><p>A project discussion SHALL belong to a project and to no specification. Its agent runs in the project's working directory with the project's containment and skills.</p></div>
     </article></div>
@@ -931,7 +986,12 @@ function panel(overlay) {
       <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="grow"></span><span>Sort: activity</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
-  const thread = d ? `<div class="pane thread" id="threadpane">
+  const thread = d && d.mine ? `<div class="pane thread" id="threadpane">
+      <div class="th-scroll"><div class="quote"><b>requirements.md · your selection</b>${d.quote.slice(0, 160)}</div>
+        <div class="msg"><div class="who"><b>You</b>now</div><p>${d.pre}</p></div>
+        ${d.ask ? '<div class="run"><span class="spin"></span>Codex is working · reading requirements.md</div>' : '<div class="run" style="color:var(--t3)">Comment saved. Ask Codex from the composer when you want an answer.</div>'}</div>
+      <div class="composer"><div class="ta">Reply, or ask Codex to change the document…</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    </div>` : d ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll">
         ${d.anchor ? `<div class="quote" data-act="marker" data-d="${d.id}"><b>requirements.md · REQ-07${d.id === "d3" ? "8" : "7"}</b>${d.id === "d2" ? "the first that applies" : d.id === "d3" ? "The bell SHALL show the same groups…" : "optionally limited to one project, with keyset paging"}</div>` : ""}
         <div class="msg"><div class="who"><b>You</b>7:07</div><p>${d.id === "d2" ? "REQ-077.2 says \"the first that applies\" but doesn't say in which order the rules are checked. Can you make it unambiguous, and align REQ-078?" : "The inbox groups by attention today. Should project be the first grouping instead, since most people work in one project at a time?"}</p></div>
@@ -940,7 +1000,7 @@ function panel(overlay) {
         ${d.id === "d3" ? `<div class="run"><span class="spin"></span>Codex is working · 0:42 · reading storage.rs</div>` : ""}
       </div>
       <div class="composer"><div class="ta${d.id === "d1" ? "" : ""}">${d.id === "d3" ? "Add a follow-up or steer the run…" : "Reply, or ask Codex to change the document…"}</div>
-        <div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span><span class="model">gpt-5.5-codex · medium</span>${d.id === "d3" ? '<button class="btn">Stop</button>' : ""}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+        <div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}${d.id === "d3" ? '<button class="btn">Stop</button>' : ""}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>` : "";
   const head = d
     ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
@@ -952,7 +1012,7 @@ function homePage() {
   const ir = (k, t, m, a) => `<div class="irow"><span class="k">${k}</span><span class="t">${t}</span><span class="m">${m}</span><span class="a">${a}</span></div>`;
   return `<div class="pagewrap"><div class="pg">
     <div><h2>Home</h2><div class="sub">2 need you · 2 working · across 3 projects</div></div>
-    <div class="startc"><div class="ta">Start a discussion… describe an idea, a change, or a question</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span><span class="model">gpt-5.5-codex ${ic("down")}</span><button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="startc"><div class="ta">Start a discussion… describe an idea, a change, or a question</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("home")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     <div class="cols">
       <div style="display:grid;gap:20px;align-content:start">
         <div class="sect"><h3>Needs you <span class="n">2</span></h3>
@@ -975,7 +1035,7 @@ function projectPage() {
   const rows = [["SPEC-014-chat-first-discussions", "12 min ago", "2", "3"], ["SPEC-013-desktop-updater", "5 h ago", "", ""], ["SPEC-012-session-context-provider-usage", "15 h ago", "", ""], ["SPEC-010-claude-code-provider", "2 d ago", "", "2"], ["SPEC-009-lan-collaboration", "3 d ago", "", ""], ["SPEC-008-tauri-desktop", "6 d ago", "", ""]];
   return `<div class="pagewrap"><div class="pg">
     <div class="phead"><div><h2>peer-spec</h2><div class="sub mono" style="font-size:12px">C:\\dev\\peer-spec · .specs</div></div><span class="grow"></span><span class="chip">${ic("branch")} main · uncommitted changes</span><button class="btn">Branches and worktrees…</button><button class="btn">Locations…</button><button class="btn primary">New specification</button></div>
-    <div class="startc"><div class="ta">Start a project discussion… an idea that may become a specification</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span><button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="startc"><div class="ta">Start a project discussion… an idea that may become a specification</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("project")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     <div class="sect"><h3>Specifications <span class="n">10</span></h3><table class="ptable"><thead><tr><th>Name</th><th>Last activity</th><th>Needs you</th><th>Changes to review</th></tr></thead><tbody>
       ${rows.map(([n, a, q, c]) => `<tr data-act="open-spec" style="cursor:pointer"><td class="n">${n}</td><td style="color:var(--t3)">${a}</td><td>${q ? `<span class="st q">${q}</span>` : ""}</td><td>${c ? `<span class="st r">${c}</span>` : ""}</td></tr>`).join("")}
     </tbody></table></div>
@@ -1035,6 +1095,90 @@ function agentWork() {
     <div class="f"><span>2 running · limit 4</span><span style="flex:1"></span><span>Notify when something needs you</span></div>
   </div>`;
 }
+
+/* ---------- comment anywhere ---------- */
+const TARGETS = "h1,h2,h3,p,li,td,th,pre,blockquote";
+S.cmode = false; S.mine = []; S.draft = null; S.seq = 0;
+const docOf = () => $(".doc", mock);
+const targets = () => [...docOf().querySelectorAll(TARGETS)];
+function rangeAt(el, a, b) {
+  const r = document.createRange(); let pos = 0, started = false; const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let n;
+  while ((n = w.nextNode())) { const len = n.data.length; if (!started && a <= pos + len) { r.setStart(n, a - pos); started = true; } if (started && b <= pos + len) { r.setEnd(n, b - pos); return r; } pos += len; }
+  return null;
+}
+function offsetsIn(el, range) { const pre = document.createRange(); pre.selectNodeContents(el); pre.setEnd(range.startContainer, range.startOffset); const a = pre.toString().length; return [a, a + range.toString().length]; }
+function wordAt(x, y) {
+  const cr = document.caretRangeFromPoint(x, y); if (!cr || cr.startContainer.nodeType !== 3) return null;
+  const t = cr.startContainer.data, W = /[\p{L}\p{N}_\-’']/u; let a = cr.startOffset, b = a;
+  while (a > 0 && W.test(t[a - 1])) a--; while (b < t.length && W.test(t[b])) b++;
+  if (a === b) return null;
+  const r = document.createRange(); r.setStart(cr.startContainer, a); r.setEnd(cr.startContainer, b);
+  const q = r.getBoundingClientRect(); if (x < q.left - 1 || x > q.right + 1 || y < q.top - 2 || y > q.bottom + 2) return null;
+  return r;
+}
+function local(rect) { const d = docOf().getBoundingClientRect(), k = currentScale(); return { left: (rect.left - d.left) / k, top: (rect.top - d.top) / k, width: rect.width / k, height: rect.height / k, bottom: (rect.bottom - d.top) / k }; }
+function mark(a, cls, id, who) {
+  const el = targets()[a.idx]; if (!el) return null;
+  const pinHtml = `<span class="pin ${cls}" ${id ? `data-act="marker" data-d="${id}"` : ""} title="${a.text.replace(/"/g, "")}">${who}</span>`;
+  if (a.kind === "el") { el.classList.add(cls === "draft" ? "pick" : "anc-el"); if (id && S.thread === id) el.classList.add("on"); el.insertAdjacentHTML("beforeend", pinHtml); return el; }
+  const r = rangeAt(el, a.s, a.e); if (!r) return null;
+  const span = document.createElement("span"); span.className = cls === "draft" ? "pick" : "hl" + (id && S.thread === id ? " on" : "");
+  span.appendChild(r.extractContents()); r.insertNode(span); span.insertAdjacentHTML("afterend", pinHtml); return span;
+}
+function applyAnchors() {
+  const doc = docOf(); if (!doc || S.scene === "review") return;
+  for (const a of S.mine) mark(a, "", a.id, "AE");
+  if (S.draft) {
+    const host = mark(S.draft, "draft", null, "AE"); if (!host) return;
+    const box = local(host.getBoundingClientRect()), docW = doc.clientWidth;
+    const what = S.draft.kind === "el" ? `whole ${S.draft.tag}` : S.draft.kind === "word" ? "word" : "selection";
+    doc.insertAdjacentHTML("beforeend", `<div class="fc" id="fc" style="top:${box.bottom + 8}px;left:${Math.max(0, Math.min(box.left, docW - 350))}px">
+      <div class="q"><b>${what}</b> · ${S.draft.text.slice(0, 80)}</div>
+      <textarea id="fc-ta" aria-label="Comment" placeholder="Comment, or ask Codex about this ${what.replace("whole ", "")}…"></textarea>
+      <div class="rowc"><span class="mode"><span class="${S.draftMode === "comment" ? "on" : ""}" data-act="fc-mode" data-m="comment">Comment</span><span class="${S.draftMode !== "comment" ? "on" : ""}" data-act="fc-mode" data-m="ask">Ask</span><span data-act="fc-mode" data-m="ask">Edit</span></span><span class="grow"></span>${modelChip("fc")}<button class="btn quiet" data-act="fc-cancel">Cancel</button><button class="btn primary" data-act="fc-send">Send</button></div></div>`);
+    if (!reduce) $("#fc", mock).animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE });
+    setTimeout(() => $("#fc-ta", mock)?.focus(), 0);
+  }
+}
+function keepDraft(fn) { const v = $("#fc-ta", mock)?.value; fn(); if (v) { const ta = $("#fc-ta", mock); if (ta) ta.value = v; } }
+function startDraft(a) { S.draft = a; S.draftMode = S.draftMode || "ask"; render(); }
+function sendDraft() {
+  const ta = $("#fc-ta", mock), text = (ta?.value || "").trim() || `About “${S.draft.text.slice(0, 40)}”`;
+  const id = "u" + ++S.seq;
+  discussions.push({ id, t: text.length > 60 ? text.slice(0, 57) + "…" : text, who: "You", age: "now", pre: text, grp: "open", mine: true, quote: S.draft.text, ask: S.draftMode !== "comment", st: S.draftMode !== "comment" ? "w" : undefined });
+  S.mine.push({ ...S.draft, id }); S.draft = null; S.cmode = false;
+  if (S.effPnl === "closed") S.pnl = "pinned";
+  openThread(id);
+}
+mock.addEventListener("mousemove", (e) => {
+  if (!S.cmode || S.draft) return;
+  const doc = docOf(); if (!doc || !doc.contains(e.target) || e.target.closest(".fc,.pin")) { clearHover(); return; }
+  const el = e.target.closest(TARGETS); const w = el ? wordAt(e.clientX, e.clientY) : null;
+  doc.querySelectorAll(".hov").forEach((x) => x !== el && x.classList.remove("hov", "wordy"));
+  if (!el) { clearHover(); return; }
+  el.classList.add("hov"); el.classList.toggle("wordy", !!w);
+  let wh = $(".wh", doc);
+  if (w) { const b = local(w.getBoundingClientRect()); if (!wh) { doc.insertAdjacentHTML("beforeend", '<div class="wh"></div>'); wh = $(".wh", doc); } Object.assign(wh.style, { left: b.left - 2 + "px", top: b.top - 1 + "px", width: b.width + 4 + "px", height: b.height + 2 + "px" }); }
+  else wh?.remove();
+});
+function clearHover() { const d = docOf(); if (!d) return; d.querySelectorAll(".hov").forEach((x) => x.classList.remove("hov", "wordy")); $(".wh", d)?.remove(); }
+mock.addEventListener("mouseup", (e) => {
+  if (!S.cmode || S.draft) return;
+  const sel = getSelection(); if (!sel || sel.isCollapsed) return;
+  const r = sel.getRangeAt(0), el = (r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentElement : r.commonAncestorContainer).closest(TARGETS);
+  if (!el || !docOf().contains(el)) return;
+  const [a, b] = offsetsIn(el, r); sel.removeAllRanges(); S.justSelected = true;
+  startDraft({ idx: targets().indexOf(el), kind: "sel", s: a, e: b, text: r.toString() });
+});
+mock.addEventListener("click", (e) => {
+  if (!S.cmode || S.draft || S.justSelected) { S.justSelected = false; return; }
+  const doc = docOf(); if (!doc || !doc.contains(e.target) || e.target.closest(".pin,.fc,[data-act]")) return;
+  const el = e.target.closest(TARGETS); if (!el) return;
+  e.stopPropagation();
+  const w = wordAt(e.clientX, e.clientY);
+  if (w) { const [a, b] = offsetsIn(el, w); startDraft({ idx: targets().indexOf(el), kind: "word", s: a, e: b, text: w.toString() }); }
+  else startDraft({ idx: targets().indexOf(el), kind: "el", tag: { H1: "heading", H2: "heading", H3: "heading", P: "paragraph", LI: "list item", TD: "cell", TH: "cell", PRE: "code block", BLOCKQUOTE: "quote" }[el.tagName], text: el.textContent.trim() });
+}, true);
 /* ---------- layout and render ---------- */
 function effective() {
   // Width priority (proposal 6.3): keep the document at least DOC_MIN wide; temporary states never change S.nav/S.pnl.
@@ -1048,7 +1192,6 @@ function effective() {
   return notes;
 }
 
-const mock = $("#mock");
 function render() {
   const notes = effective();
   mock.dataset.theme = S.theme;
@@ -1075,9 +1218,11 @@ function render() {
     const p = $("#pnl", mock);
     if (p) { p.style.cssText = "position:absolute;top:0;bottom:0;right:0;z-index:12;width:auto;left:" + navCol + ";border-radius:0;box-shadow:none"; }
   }
+  if (inSpec) applyAnchors();
   placeTabIndicator();
   const n = [];
   if (notes.length) n.push(`At ${S.width} px: <b>${notes.join(", ")}</b> to keep the document at least ${DOC_MIN} px wide. The saved pins are unchanged.`);
+  if (S.cmode && !S.draft) n.push("Comment mode: hover a word to target it, empty space targets the element (paragraph, list item, heading, cell), or drag to select. Click to comment. Esc leaves the mode.");
   if (S.scene === "review") n.push("Review: J/K move between changes, A accepts, R rejects, Ctrl+Z or Undo restores.");
   if (S.scene === "thread" && !n.length) n.push("Thread open in the panel: the passage is highlighted in the document. Esc goes back to the list.");
   $("#note").innerHTML = n.join(" ");
@@ -1148,7 +1293,9 @@ function moveChange(d) { S.change = (S.change + d + 3) % 3; render(); const e = 
 
 /* ---------- events ---------- */
 mock.addEventListener("click", (e) => {
-  const t = e.target.closest("[data-act]"); if (!t) { if (S.navPeek && !e.target.closest("#nav")) peekNav(false); return; }
+  const t = e.target.closest("[data-act]");
+  if (S.modelMenu && !e.target.closest(".mwrap")) { S.modelMenu = null; keepDraft(render); return; }
+  if (!t) { if (S.navPeek && !e.target.closest("#nav")) peekNav(false); return; }
   const a = t.dataset.act;
   if (a === "nav") { if (S.effNav === "pinned" || S.nav === "pinned" && S.effNav !== "pinned" && false) flip(() => { S.nav = "unpinned"; }); else if (S.nav === "unpinned" || S.effNav === "unpinned") peekNav(!S.navPeek); syncSeg(); }
   else if (a === "unpin-nav") { flip(() => { S.nav = "unpinned"; S.navPeek = false; }); syncSeg(); }
@@ -1157,6 +1304,13 @@ mock.addEventListener("click", (e) => {
   else if (a === "float-pnl") { flip(() => { S.pnl = "floating"; S.pnlPeek = true; }); syncSeg(); }
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
+  else if (a === "model") { S.modelMenu = S.modelMenu === t.dataset.k ? null : t.dataset.k; keepDraft(render); }
+  else if (a === "pick-model") { S.model = t.dataset.v; S.modelMenu = null; keepDraft(render); }
+  else if (a === "pick-effort") { S.effort = t.dataset.v; S.modelMenu = null; keepDraft(render); }
+  else if (a === "cmode") { S.cmode = !S.cmode; S.draft = null; render(); }
+  else if (a === "fc-cancel") { S.draft = null; render(); }
+  else if (a === "fc-send") sendDraft();
+  else if (a === "fc-mode") { S.draftMode = t.dataset.m; const v = $("#fc-ta", mock)?.value; render(); if (v) $("#fc-ta", mock).value = v; }
   else if (a === "agents") { S.agents = !S.agents; render(); const w = $("#awv", mock); if (w && !reduce) w.animate([{ opacity: 0, transform: "scale(.98)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE }); }
   else if (a === "open-thread" || a === "marker") openThread(t.dataset.d);
   else if (a === "back") back();
@@ -1181,6 +1335,10 @@ mock.addEventListener("mousemove", (e) => {
 mock.addEventListener("mouseleave", () => clearTimeout(S.et));
 mock.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
+  if (e.target.tagName === "TEXTAREA") { if (k === "enter" && !e.shiftKey) { e.preventDefault(); sendDraft(); } else if (k === "escape") { if (S.modelMenu) { S.modelMenu = null; keepDraft(render); } else { S.draft = null; render(); } } return; }
+  if (k === "c" && !e.ctrlKey && !e.metaKey && !e.altKey && ["read", "thread"].includes(S.scene)) { S.cmode = !S.cmode; S.draft = null; render(); return; }
+  if (k === "escape" && S.modelMenu) { S.modelMenu = null; keepDraft(render); return; }
+  if (k === "escape" && (S.draft || S.cmode)) { if (S.draft) S.draft = null; else S.cmode = false; render(); return; }
   if (e.ctrlKey && !e.shiftKey && k === "b") { e.preventDefault(); mock.querySelector('[data-act="nav"]').click(); }
   else if (e.ctrlKey && e.shiftKey && k === "d") { e.preventDefault(); mock.querySelector('[data-act="pnl"]')?.click(); }
   else if (e.ctrlKey && e.shiftKey && k === "enter") { e.preventDefault(); if (S.thread) mock.querySelector('[data-act="expand"]').click(); }
@@ -1201,7 +1359,7 @@ document.querySelectorAll(".seg[data-ctl]").forEach((g) => g.addEventListener("c
   const b = e.target.closest("button"); if (!b) return;
   const c = g.dataset.ctl, v = b.dataset.v;
   if (c === "scene" && v === "agents") { S.agents = true; if (!["read","thread","review","home","project"].includes(S.scene)) S.scene = "read"; render(); syncSeg(); g.querySelector('[data-v="agents"]').setAttribute("aria-pressed","true"); return; }
-  if (c === "scene") { S.agents = false; S.toast = null; S.scene = v; S.expanded = false; S.thread = v === "thread" ? "d1" : v === "review" ? "d2" : null; if (v === "review") { S.decided = {}; S.change = 0; } S.navPeek = false; S.pnlPeek = S.pnl === "floating" && !!S.thread; render(); }
+  if (c === "scene") { S.agents = false; S.toast = null; S.cmode = false; S.draft = null; S.scene = v; S.expanded = false; S.thread = v === "thread" ? "d1" : v === "review" ? "d2" : null; if (v === "review") { S.decided = {}; S.change = 0; } S.navPeek = false; S.pnlPeek = S.pnl === "floating" && !!S.thread; render(); }
   else if (c === "nav") flip(() => { S.nav = v; S.navPeek = false; });
   else if (c === "pnl") flip(() => { S.pnl = v; S.pnlPeek = v === "floating"; });
   else if (c === "width") { S.width = +v; S.navPeek = false; S.pnlPeek = S.pnl === "floating"; render(); }
