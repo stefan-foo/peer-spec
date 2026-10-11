@@ -365,29 +365,29 @@ export function DocumentReader({
     setPointerMode(null);
   }, [setPointerMode]);
   const canStart = shownRevision !== null && discussions.canComment;
+  // What pointing does: nothing, or choose the passage a reattachment waits for, or start a discussion.
+  const interaction: "none" | "reattach" | "start" =
+    shownRevision === null ? "none" : reattaching !== null ? "reattach" : canStart ? "start" : "none";
   // The frame points while the person chose a mode, and while a reattachment waits for its passage.
   // An open composer pauses it: Escape there cancels the composer first.
   const framePointerMode: PointerMode | null =
-    shownRevision === null || pointedCard !== undefined
+    pointedCard !== undefined || interaction === "none"
       ? null
-      : reattaching !== null
+      : interaction === "reattach"
         ? "comment"
-        : canStart
-          ? pointerMode
-          : null;
-  const onTarget = useMemo(
-    () =>
-      shownRevision === null
-        ? null
-        : reattaching !== null
-          ? (target: CommentTarget) => {
-              startReattachment(target.selection);
-            }
-          : canStart
-            ? startNewDiscussion
-            : null,
-    [shownRevision, reattaching, canStart, startReattachment, startNewDiscussion],
-  );
+        : pointerMode;
+  const onTarget = useMemo(() => {
+    switch (interaction) {
+      case "none":
+        return null;
+      case "reattach":
+        return (target: CommentTarget) => {
+          startReattachment(target.selection);
+        };
+      case "start":
+        return startNewDiscussion;
+    }
+  }, [interaction, startReattachment, startNewDiscussion]);
   const onPointerModeRequest = useCallback(
     (requested: PointerMode | null) => {
       if (reattaching !== null) {
