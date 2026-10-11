@@ -17,7 +17,7 @@ import { composerProjectAfterSelection } from "../features/home/startComposerMod
 import { type CatalogSelection, specificationShownInDocument } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
-import { SettingsDialog } from "../features/settings/SettingsDialog";
+import { SettingsView } from "../features/settings/SettingsView";
 import { type HostState, loadHostState } from "../ipc/appInfo";
 import type { DiscussionInboxRow, DiscussionOwner, SubmitReceipt } from "../generated/bindings";
 import { currentPlatform } from "../theme/platform";
@@ -335,10 +335,9 @@ function Workbench({
         />
       )}
       {settingsOpen && (
-        <SettingsDialog
+        <SettingsView
           appearance={appearance}
           host={host}
-          selected={shownEntry}
           onClose={() => {
             setSettingsOpen(false);
           }}

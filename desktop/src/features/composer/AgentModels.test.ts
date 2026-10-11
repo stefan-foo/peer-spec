@@ -8,7 +8,10 @@ import { type AgentModelsState, AgentModelsProvider, useAgentModels } from "./Ag
 
 vi.mock("../../app/workbenchData", () => ({ useWorkbenchData: () => ({ ready: true }) }));
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
-vi.mock("../../ipc/agentSettings", () => ({ agentSwitches: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("../../ipc/agentSettings", () => ({
+  agentSwitches: vi.fn().mockResolvedValue(undefined),
+  modelVisibility: vi.fn().mockResolvedValue({ shown_models: null, shown_reasoning_efforts: null }),
+}));
 vi.mock("../../ipc/projects", () => ({
   cancelOperation: vi.fn().mockResolvedValue(undefined),
   newOperationId: () => "operation",

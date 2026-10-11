@@ -451,7 +451,9 @@ function AgentControls({ session }: { session: ComposerSession }) {
   const modelValue = current === null ? "" : modelKey(current);
   const effort =
     explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
-  const available = models.setup?.models ?? null;
+  // Hidden models and levels (Settings > Agent > Advanced) are not offered; the one this
+  // discussion already uses stays listed so its choice is never shown as something else.
+  const available = models.pickable?.models ?? null;
   const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
   const name =
     selected?.display_name ??
@@ -468,6 +470,17 @@ function AgentControls({ session }: { session: ComposerSession }) {
     ...(selected === undefined ? [{ value: modelValue, label: name, disabled: modelValue === "" }] : []),
     ...(available ?? []).map((model) => ({ value: agentModelKey(model), label: model.display_name })),
   ];
+  const effortChoices = selected?.reasoning_efforts ?? [];
+  const effortOptions: PopUpOption<string>[] = [
+    ...(effort !== "" && !effortChoices.includes(effort)
+      ? [{ value: effort, label: capitalized(effort) }]
+      : []),
+    ...effortChoices.map((value) => ({ value, label: capitalized(value) })),
+  ];
+  // One shown model, or one shown level, leaves nothing to choose: it reads as plain text, as long as
+  // it is what the discussion uses (D12).
+  const onlyModel = available?.length === 1 && selected !== undefined;
+  const onlyEffort = selected !== undefined && effortChoices.length === 1 && effortChoices[0] === effort;
   const integrations = models.configuration;
 
   // The icon buttons lead, so the pickers keep their place whatever the selected names' widths.
@@ -502,33 +515,48 @@ function AgentControls({ session }: { session: ComposerSession }) {
         </Button>
       ) : (
         <>
-          <PopUpButton<string>
-            label="Model"
-            size="small"
-            options={modelOptions}
-            value={modelValue}
-            disabled={busy}
-            onChange={(key) => {
-              const model = available.find((entry) => agentModelKey(entry) === key);
-              if (model !== undefined) {
-                choose(
-                  model,
-                  model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort,
-                );
-              }
-            }}
-          />
-          {selected !== undefined && (
-            <PopUpButton<string>
-              label="Reasoning effort"
-              size="small"
-              options={selected.reasoning_efforts.map((value) => ({ value, label: capitalized(value) }))}
-              value={effort}
-              disabled={busy}
-              onChange={(value) => {
-                choose(selected, value);
-              }}
-            />
+          {onlyModel && onlyEffort ? (
+            <span className="composer-agent-static">
+              {selected.display_name} · {effort}
+            </span>
+          ) : (
+            <>
+              {onlyModel ? (
+                <span className="composer-agent-static">{selected.display_name}</span>
+              ) : (
+                <PopUpButton<string>
+                  label="Model"
+                  size="small"
+                  options={modelOptions}
+                  value={modelValue}
+                  disabled={busy}
+                  onChange={(key) => {
+                    const model = available.find((entry) => agentModelKey(entry) === key);
+                    if (model !== undefined) {
+                      choose(
+                        model,
+                        model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort,
+                      );
+                    }
+                  }}
+                />
+              )}
+              {selected !== undefined &&
+                (onlyEffort ? (
+                  <span className="composer-agent-static">{effort}</span>
+                ) : (
+                  <PopUpButton<string>
+                    label="Reasoning effort"
+                    size="small"
+                    options={effortOptions}
+                    value={effort}
+                    disabled={busy}
+                    onChange={(value) => {
+                      choose(selected, value);
+                    }}
+                  />
+                ))}
+            </>
           )}
         </>
       )}
