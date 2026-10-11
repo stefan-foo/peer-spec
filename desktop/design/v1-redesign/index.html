@@ -117,6 +117,12 @@ p { margin: 0; }
 .pill, .crumb .proj { white-space: nowrap; }
 .crumb { flex: 0 1 auto; }
 .pill { height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 13px; border: 0; cursor: pointer; font-weight: 500; flex: none; }
+.agents-btn { height: 28px; display: inline-flex; align-items: center; gap: 12px; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; flex: none; white-space: nowrap; }
+.agents-btn:hover { background: var(--hover); }
+.agents-btn .need { color: var(--att); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.agents-btn .need::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.agents-btn .work { color: var(--t2); display: inline-flex; align-items: center; gap: 6px; }
+.agents-btn .spin { width: 11px; height: 11px; }
 .pill.agents { padding: 0; gap: 0; background: transparent; border: 1px solid var(--line); overflow: hidden; }
 .pill.agents > span { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 10px; }
 .pill.agents .need { background: var(--att-soft); color: var(--att); }
@@ -230,7 +236,9 @@ p { margin: 0; }
 .starter { margin: 8px 8px 4px; height: 30px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--t3); display: flex; align-items: center; padding: 0 10px; cursor: text; }
 .filters { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; color: var(--t2); font-size: 12px; }
 .filters .grow { flex: 1; }
-.chip-sel { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; color: var(--t1); background: var(--paper); }
+.filters { flex-wrap: nowrap; }
+.chip-sel svg { width: 12px; height: 12px; }
+.chip-sel { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; color: var(--t1); background: var(--paper); }
 .lgrp { font-size: 12px; font-weight: 600; color: var(--t2); padding: 10px 8px 4px; display: flex; gap: 6px; }
 .lgrp .n { color: var(--t3); font-weight: 400; }
 .lgrp .grow { flex: 1; }
@@ -242,13 +250,17 @@ p { margin: 0; }
 .drow .t.read { font-weight: 400; }
 .drow .age { color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .drow .l2 { color: var(--t2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drow .loc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drow .l3 { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--t3); }
-.st { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 8px; line-height: 16px; }
-.st.q { background: var(--att-soft); color: var(--att); }
-.st.r { background: var(--acc-soft); color: var(--acc); }
-.st.w { background: var(--hover); color: var(--t2); display: inline-flex; gap: 4px; align-items: center; }
-.st.w .spin { width: 9px; height: 9px; border-width: 1.4px; }
+.drow .loc { min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drow .l3 { min-width: 0; overflow: hidden; display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--t3); }
+.st { font-size: 12px; font-weight: 500; line-height: 16px; display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; color: var(--t2); }
+.st.q, .st.r { font-weight: 600; }
+.st.q { color: var(--att); }
+.st.r { color: var(--acc); }
+.st.q::before, .st.r::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.st.p { color: var(--t3); font-weight: 400; }
+.st .spin { width: 10px; height: 10px; border-width: 1.4px; }
+.st button { border: 0; background: none; padding: 0; font: inherit; font-weight: 600; color: var(--acc); cursor: pointer; }
+.st button.no { color: var(--t2); font-weight: 500; }
 .unread { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); flex: none; }
 .th-scroll { flex: 1; overflow: auto; padding: 10px 14px 12px; }
 .quote { border-left: 2px solid var(--anchor); background: var(--anchor-quiet); padding: 6px 10px; border-radius: 0 6px 6px 0; color: var(--t2); font-size: 12.5px; cursor: pointer; margin-bottom: 12px; }
@@ -396,7 +408,8 @@ p { margin: 0; }
 .grip { color: var(--t3); cursor: grab; letter-spacing: -2px; }
 .ag-foot { margin: 10px 8px 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--t3); font-size: 12px; line-height: 1.5; }
 .ag-foot a { color: var(--acc); }
-.starter { gap: 8px; }
+.starter { gap: 8px; white-space: nowrap; }
+.starter > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .starter .vis { color: var(--t2); font-size: 12px; display: inline-flex; gap: 2px; align-items: center; }
 .starter .vis svg { width: 12px; height: 12px; }
 .sharepop { position: absolute; top: 44px; right: 230px; left: auto; bottom: auto; width: 380px; z-index: 40; padding: 8px 0; }
@@ -424,6 +437,16 @@ p { margin: 0; }
 .codepeek .ln.cited { background: var(--anchor-quiet); }
 .c-kw { color: #b0408a; } .c-ty { color: var(--acc); } .c-cm { color: var(--t3); font-style: italic; }
 .cp-meta { padding: 0 12px; color: var(--t3); font-size: 12px; }
+.ovtrack { position: absolute; right: 0; bottom: 0; width: 14px; border-left: 1px solid var(--line); background: var(--chrome); z-index: 4; }
+.ovtrack i { position: absolute; left: 3px; right: 3px; height: 3px; border-radius: 2px; cursor: pointer; background: var(--t3); }
+.ovtrack i.att { background: var(--att); height: 5px; }
+.ovtrack i.rev { background: var(--acc); height: 5px; }
+.ovtrack i.on { box-shadow: 0 0 0 1.5px var(--t1); }
+.ovtrack .ov-c { left: 4px; right: 4px; height: 6px; background: var(--acc); transform: rotate(45deg); width: 6px; border-radius: 1px; }
+.ovtrack .ov-p { left: 0; right: auto; width: 3px; height: 14px; background: #2f8f7a; border-radius: 0 2px 2px 0; }
+.ovtrack .ov-v { position: absolute; left: 0; right: 0; background: var(--hover); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); pointer-events: none; }
+.doc-scroll { scrollbar-width: none; }
+.doc-scroll::-webkit-scrollbar { display: none; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -547,7 +570,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
   <section class="stage" id="prototype" aria-label="Interactive prototype">
     <div class="controls">
       <div class="ctl"><span>Screen</span><div class="seg" data-ctl="scene">
-        <button data-v="read" aria-pressed="true">Reading</button><button data-v="thread">Thread</button><button data-v="review">Review</button><button data-v="home">Home</button><button data-v="project">Project</button><button data-v="settings">Settings</button><button data-v="agent">Agent tab</button><button data-v="agents">Agent work</button>
+        <button data-v="read" aria-pressed="true">Reading</button><button data-v="thread">Thread</button><button data-v="review">Review</button><button data-v="home">Home</button><button data-v="project">Project</button><button data-v="settings">Settings</button><button data-v="agents">Agent work</button>
       </div></div>
       <div class="ctl"><span>Navigator</span><div class="seg" data-ctl="nav"><button data-v="pinned" aria-pressed="true">Pinned</button><button data-v="unpinned">Unpinned</button></div></div>
       <div class="ctl"><span>Discussions</span><div class="seg" data-ctl="pnl"><button data-v="pinned" aria-pressed="true">Pinned</button><button data-v="floating">Floating</button><button data-v="closed">Closed</button></div></div>
@@ -643,7 +666,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <li>Resume where you left off (last document and position).</li>
       <li>Review triage keys: J/K, A/R, undo.</li>
       <li>Comment anywhere: a word, a selection or any element, with avatar pins in the text instead of the gutter "+".</li>
-      <li>An Agent work tab and popover: what runs, what waits, what needs you (section 3).</li><li>Sharing in the title bar: invite, admit, roles, presence (section 4).</li><li>Code citations open a read-only code peek; diagrams pan and zoom.</li>
+      <li>Agent state in words on each discussion row, plus one Agent work view across projects (section 3).</li><li>Sharing in the title bar: invite, admit, roles, presence (section 4).</li><li>Code citations open a read-only code peek; diagrams pan and zoom.</li><li>An overview track beside the scroll bar marks every discussion, change and reader.</li>
       <li>Outline from the breadcrumb, Settings search.</li>
     </ul></div>
   </div>
@@ -884,7 +907,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
     <li><b>V1-PNL-02</b> Margin markers and passage highlight; marker opens the thread.</li>
     <li><b>V1-PNL-03</b> Retire the inline card and the two views; add Expand thread; keep Open in window.</li>
     <li><b>V1-PNL-04</b> Thread header and composer at 24 px targets. <b>V1-PNL-05</b> Agent mode in the panel menu.</li>
-    <li><b>V1-AGT-01</b> Agents popover becomes the agent work view, and the panel gets an Agent work tab for this specification in either agent mode (section 3).</li></ul></div>
+    <li><b>V1-AGT-01</b> Agents popover becomes the agent work view across projects; inside a specification, each discussion row says in words what the agent is doing for it, and the list's "Edits: parallel / in order" control governs edits only (section 3).</li></ul></div>
   <div class="phase card"><h3>Phase 2b · Sharing and code <small>after SPEC-009 P0–P6 land</small></h3><ul>
     <li><b>V1-COL-01</b> Share popover (invite, admit with code, roles, visible nearby, stop sharing), presence avatars and Follow, Shared/Private choice on new discussions, "Shared with you" on Home.</li>
     <li><b>V1-COL-02</b> Request routing: answers and questions return to the requester's thread; guest requests to the host's agent behind the host's setting (decision Q13).</li>
@@ -964,7 +987,10 @@ const NAV_W = 248, PNL_W = 360, DOC_MIN = 560;
 const discussions = [
   { id: "d1", t: "Should the inbox group by project or by attention?", who: "Codex", age: "4m", pre: "I'd keep attention first: Needs you, then Working.", st: "q", unread: true, grp: "need", anchor: "a1" },
   { id: "d2", t: "Tighten REQ-077 group wording", who: "Codex", age: "18m", pre: "3 changes in requirements.md", st: "r", grp: "need", anchor: "a2" },
-  { id: "d3", t: "Keyset paging for the inbox", who: "Codex", age: "26m", pre: "Working · 0:42", st: "w", grp: "open", anchor: "a3" },
+  { id: "d7", t: "Add a sequence diagram for creation proposals", who: "Milo", age: "2m", pre: "Can the agent draw the flow from discussion to new specification?", st: "guest", grp: "need" },
+  { id: "d6", t: "Mention archived projects in REQ-076", who: "You", age: "1m", pre: "Should this also list archived projects?", st: "edit", grp: "open" },
+  { id: "d8", t: "Align REQ-078 bell wording with REQ-077", who: "You", age: "3m", pre: "Use the same group names in the bell.", st: "editq", grp: "open" },
+  { id: "d3", t: "Keyset paging for the inbox", who: "Avery", age: "26m", pre: "Is keyset paging needed with 500 discussions?", st: "ask", grp: "open", anchor: "a3" },
   { id: "d4", t: "Creation proposal folder naming", who: "You", age: "55m", pre: "Use the skill's proposal; Peer Spec has no numbering rule.", grp: "open" },
   { id: "d5", t: "Home composer project chooser", who: "You", age: "1d", pre: "Restored per D11 with Open project… at the end.", grp: "open", priv: true },
 ];
@@ -984,7 +1010,7 @@ function titlebar() {
     <div class="grow"></div>
     <div class="search" data-act="palette">${ic("search")}<span>${S.width < 1200 ? "Search" : "Search or run a command"}</span><kbd>Ctrl K</kbd></div>
     ${["read", "thread", "review"].includes(S.scene) ? `<div class="faces" title="In this session: Milo (contributor), Avery (viewer)"><span class="av p2">MK</span><span class="av p3">AP</span></div><button class="btn share${S.share ? " on" : ""}" data-act="share">Shared</button>` : ""}
-    <button class="pill agents" data-act="agents" title="Agent work: 2 need you, 2 working · Ctrl+Shift+A"><span class="need"><span class="dot"></span>${S.width < 1200 ? "2" : "2 need you"}</span><span class="work"><span class="spin"></span>${S.width < 1200 ? "2" : "2 working"}</span></button>
+    <button class="agents-btn" data-act="agents" title="Agent work: 3 need you, 3 running · Ctrl+Shift+A"><span class="need">${S.width < 1200 ? "3" : "3 need you"}</span><span class="work"><span class="spin"></span>${S.width < 1200 ? "3" : "3 running"}</span></button>
     ${inSpec ? `<button class="ib panel-toggle" data-act="pnl" aria-label="Toggle discussions (Ctrl+Shift+D)" title="Discussions · Ctrl+Shift+D" aria-pressed="${S.effPnl !== "closed"}">${ic("panel")}<span class="count">2</span></button>` : ""}
     <div class="caps" aria-hidden="true"><i>${ic("min")}</i><i>${ic("max")}</i><i>${ic("x")}</i></div>
   </div>`;
@@ -1068,17 +1094,30 @@ function reviewBar() {
     <button class="btn quiet" data-act="accept-all">Accept all</button></div>`;
 }
 
+function statusOf(x) {
+  const seq = S.editMode === "seq";
+  switch (x.st) {
+    case "q": return '<span class="st q">Waiting for your answer</span>';
+    case "r": return '<span class="st r">3 changes to review</span>';
+    case "guest": return '<span class="st q">Edit request from Milo</span><span class="st"><button data-act="noop">Allow</button><button class="no" data-act="noop">Decline</button></span>';
+    case "edit": return '<span class="st"><span class="spin"></span>Editing requirements.md · 0:12</span>';
+    case "editq": return seq ? '<span class="st">Edit queued · next</span>' : '<span class="st">Waits for the REQ-076 edit</span>';
+    case "ask": return '<span class="st"><span class="spin"></span>Answering · 0:42</span>';
+    case "w": return '<span class="st"><span class="spin"></span>Working</span>';
+    default: return "";
+  }
+}
 function panel(overlay) {
   const d = discussions.find((x) => x.id === S.thread);
   const need = discussions.filter((x) => x.grp === "need"), open = discussions.filter((x) => x.grp === "open");
   const row = (x) => `<div class="drow${S.thread === x.id ? " sel" : ""}" data-act="open-thread" data-d="${x.id}" tabindex="0">
       <div class="l1"><span class="t${x.unread ? "" : " read"}">${x.t}</span><span class="age">${x.age}</span>${x.unread ? '<span class="unread" title="Unread"></span>' : ""}</div>
       <div class="l2">${x.who}: ${x.pre}</div>
-      <div class="l3">${x.st === "q" ? '<span class="st q">Question</span>' : x.st === "r" ? '<span class="st r">3 changes to review</span>' : x.st === "w" ? '<span class="st w"><span class="spin"></span>Working</span>' : ""}${x.priv ? '<span class="st w" title="Only you can see this conversation">Private</span>' : ""}<span class="loc${x.anchor || x.mine ? "" : " whole"}">${x.anchor ? "requirements.md · REQ-07" + (x.id === "d3" ? "8" : "7") : x.mine ? "requirements.md · " + x.quote.slice(0, 24) : "Whole specification"}</span></div>
+      <div class="l3">${statusOf(x)}${x.priv ? '<span class="st p" title="Only you can see this conversation">Private</span>' : ""}<span class="loc${x.anchor || x.mine ? "" : " whole"}">${x.anchor ? "requirements.md · REQ-07" + (x.id === "d3" ? "8" : "7") : x.mine ? "requirements.md · " + x.quote.slice(0, 24) : "Whole specification"}</span></div>
     </div>`;
   const list = `<div class="pane list">
       <div class="starter"><span style="flex:1">Start a discussion about this specification…</span><span class="vis" title="Shared with the session · switch to a private conversation">Shared ${ic("down")}</span></div>
-      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span><span>Sort: activity</span></div>
+      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span><span class="chip-sel emode" data-act="emode-toggle" title="How edits run in this specification. Questions always run right away.">Edits: ${S.editMode === "seq" ? "in order" : "parallel"} ${ic("down")}</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
   const thread = d && d.mine ? `<div class="pane thread" id="threadpane">
@@ -1104,24 +1143,10 @@ function panel(overlay) {
       <div class="pnl-body"><div class="pane"><div class="codepeek"><div class="cp-meta">crates/peer-spec-core/src/discussions/owner.rs · main · read-only</div><pre>${lines.map(([t, k], i) => `<span class="ln${i < 4 ? " cited" : ""}"><i>${41 + i}</i>${hl(t.replace(/&/g, "&amp;").replace(/</g, "&lt;"), k)}</span>`).join("")}</pre>
         <div class="cp-meta">Cited in requirements.md · REQ-079. The agent reads the same file when it answers.</div></div></div></div></aside>`;
   }
-  const seq = S.editMode === "seq";
-  const editRow = (av, cls, title, meta, state, extra = "") => `<div class="ag-item"><span class="av ${cls}">${av}</span><div><div style="display:flex;gap:6px;align-items:center">${state === "run" ? '<span class="spin" style="color:var(--acc)"></span>' : ""}${title}</div><div class="m">${meta}</div>${extra}</div>${state === "run" ? '<button class="btn quiet">Stop</button>' : ""}</div>`;
-  const agentPane = `<div class="pane agentpane">
-      <div class="lgrp">Edits <span class="n">3</span><span class="grow"></span><span style="font-weight:400;color:var(--t3)">${seq ? "one at a time" : "at the same time"}</span></div>
-      ${editRow("AE", "", "Tighten REQ-077 group wording", "comment on REQ-077 · 0:42 · editing requirements.md", "run")}
-      ${editRow("AE", "", "Mention archived projects in REQ-076", seq ? "Queued · 1st · starts when the edit above finishes" : "comment on REQ-076 · 0:12 · editing requirements.md", seq ? "wait" : "run")}
-      ${editRow("MK", "p2", "Add a sequence diagram for creation proposals", "Milo · whole specification" + (seq ? " · will queue 2nd" : ""), "guest", '<div class="acts"><button class="btn primary">Allow</button><button class="btn quiet">Decline</button><span class="m">Guest request, runs on your agent</span></div>')}
-      <div class="lgrp">Questions <span class="n">1</span><span class="grow"></span><span style="font-weight:400;color:var(--t3)">always run right away</span></div>
-      ${editRow("AP", "p3", "Is keyset paging needed with 500 discussions?", "Ask · Avery · REQ-077 · the answer goes to Avery's thread", "run")}
-      <div class="lgrp">Done today</div>
-      <div class="ag-item done"><span class="av">AE</span><div><div>Clarify the trust prompt wording</div><div class="m">Edit · 2 changes accepted by you · run 7f3c</div></div></div>
-      <div class="ag-foot"><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="flex:1;color:var(--t2)">Edits in this specification</span><span class="mode"><span class="${seq ? "" : "on"}" data-act="emode" data-v="par">At the same time</span><span class="${seq ? "on" : ""}" data-act="emode" data-v="seq">One at a time</span></span></div>${seq ? "Edits run in order and each sees the result of the one before." : "Each edit runs in its own session; edits that touch the same passage still wait for each other."} Questions are never queued behind edits.</div>
-    </div>`;
-  const tabs = `<div class="ptabs" role="tablist"><span role="tab" class="${S.ptab !== "agent" ? "on" : ""}" data-act="ptab" data-v="discussions">Discussions <i>5</i></span><span role="tab" class="${S.ptab === "agent" ? "on" : ""}" data-act="ptab" data-v="agent">Agent work <i>3</i></span></div>`;
   const head = d
     ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
-    : `<div class="ttl">${tabs}</div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" title="This specification: agent mode, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
-  return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${S.ptab === "agent" && !d ? agentPane : list}${thread}</div></aside>`;
+    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">${discussions.length}</span></div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" title="This specification: agent mode, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
+  return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${list}${thread}</div></aside>`;
 }
 
 function homePage() {
@@ -1329,6 +1354,28 @@ function crumbMenu() {
     <div class="mf mact"><span data-act="project">Open project page</span><span>New specification…</span><span>Reveal in Explorer</span><span>Copy path</span></div>
   </div>`;
 }
+
+/* Overview track beside the scroll bar: where discussions, changes and other readers are in the document. */
+function drawOverview() {
+  const sc = $("#docscroll", mock), content = $("#content", mock); if (!sc || !content) return;
+  content.querySelector(".ovtrack")?.remove();
+  const k = currentScale(), sr = sc.getBoundingClientRect(), H = sc.scrollHeight, top0 = sc.offsetTop;
+  const marks = [];
+  sc.querySelectorAll(".pin").forEach((p) => {
+    const y = (p.getBoundingClientRect().top - sr.top) / k + sc.scrollTop;
+    const cls = p.classList.contains("att") ? "att" : p.classList.contains("rev") ? "rev" : "";
+    marks.push(`<i class="ov-d ${cls}${p.classList.contains("on") ? " on" : ""}" style="top:${(y / H) * 100}%" data-act="marker" data-d="${p.dataset.d || ""}" title="${p.title}"></i>`);
+  });
+  sc.querySelectorAll(".chgblk:not(.done)").forEach((c) => {
+    const y = (c.getBoundingClientRect().top - sr.top) / k + sc.scrollTop;
+    marks.push(`<i class="ov-c" style="top:${(y / H) * 100}%" title="Change to review"></i>`);
+  });
+  const pres = sc.querySelector(".presence");
+  if (pres) { const y = (pres.getBoundingClientRect().top - sr.top) / k + sc.scrollTop; marks.push(`<i class="ov-p" style="top:${(y / H) * 100}%" title="Milo is reading here"></i>`); }
+  const vis = `<b class="ov-v" style="top:${(sc.scrollTop / H) * 100}%;height:${(sc.clientHeight / H) * 100}%"></b>`;
+  content.insertAdjacentHTML("beforeend", `<div class="ovtrack" style="top:${top0}px" aria-label="Overview: discussions and changes in this document">${vis}${marks.join("")}</div>`);
+  if (!sc.dataset.ov) { sc.dataset.ov = "1"; sc.addEventListener("scroll", () => { const v = content.querySelector(".ov-v"); if (v) v.style.top = (sc.scrollTop / sc.scrollHeight) * 100 + "%"; }, { passive: true }); }
+}
 /* ---------- layout and render ---------- */
 function effective() {
   // Width priority (proposal 6.3): keep the document at least DOC_MIN wide; temporary states never change S.nav/S.pnl.
@@ -1370,7 +1417,7 @@ function render() {
     const p = $("#pnl", mock);
     if (p) { p.style.cssText = "position:absolute;top:0;bottom:0;right:0;z-index:12;width:auto;left:" + navCol + ";border-radius:0;box-shadow:none"; }
   }
-  if (inSpec) applyAnchors();
+  if (inSpec) { applyAnchors(); drawOverview(); }
   placeTabIndicator();
   const n = [];
   if (notes.length) n.push(`At ${S.width} px: <b>${notes.join(", ")}</b> to keep the document at least ${DOC_MIN} px wide. The saved pins are unchanged.`);
@@ -1459,6 +1506,7 @@ mock.addEventListener("click", (e) => {
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
   else if (a === "share") { S.share = !S.share; render(); return; }
+  else if (a === "emode-toggle") { S.editMode = S.editMode === "seq" ? "par" : "seq"; render(); return; }
   else if (a === "emode") { S.editMode = t.dataset.v; render(); return; }
   else if (a === "ptab") { S.ptab = t.dataset.v; render(); return; }
   else if (a === "code") { S.code = true; if (S.effPnl === "closed") S.pnl = "pinned"; render(); if (S.effPnl === "floating") { S.pnlPeek = false; peekPnl(true); } return; }
