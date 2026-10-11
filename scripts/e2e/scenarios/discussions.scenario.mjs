@@ -17,6 +17,7 @@ import {
   pointAtWord,
   POINTED_COMPOSER,
   READER_FRAME,
+  setMessageMode,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
@@ -28,16 +29,7 @@ export const description =
 const READER_SCROLLER = "main.reader .content-surface-scroller";
 
 /** Sets the composer inside `scope` to Comment, so posting needs no agent. */
-async function chooseComment(window, scope) {
-  const set = await window.evaluate(`(() => {
-    const select = document.querySelector(${JSON.stringify(`${scope} select[aria-label="Message mode"]`)});
-    if (select === null) return false;
-    select.value = "comment";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
-  if (!set) throw new StepFailure(`No Message mode pop-up in ${scope}.`);
-}
+const chooseComment = (window, scope) => setMessageMode(window, scope, "comment");
 
 /** Types `text` into the composer inside `scope` and sends it as a comment. */
 async function postComment(window, scope, text) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { InlineNotice } from "../../components";
+import { Icon, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import { isActiveStatus } from "./runPresentation";
 import { useRunWork } from "./useRunWork";
@@ -25,34 +25,39 @@ export function WorkLine({ run }: { run: AgentRun }) {
     };
   }, [active]);
   const model = workLineModel(run.status, evidence?.steps ?? null, now);
+  const failure = evidence?.failure ?? null;
+  if (!model.visible && failure === null) return null;
   return (
-    <div className="agent-work-line">
-      <details
-        open={disclosure.open}
-        onToggle={(event) => {
-          setDisclosure({ ...disclosure, open: event.currentTarget.open });
-        }}
-      >
-        <summary title="Duration of reported work, from provider step observation times">
-          {model.summary}
-        </summary>
-        {evidence === null ? (
-          <p>Loading work steps…</p>
-        ) : (
-          <ol>
-            {model.steps.map((step, index) => (
-              <li key={index}>
-                <span>{step.label}</span>
-                {step.detail !== null && <p>{step.detail}</p>}
-                {step.completion !== null && <small>{step.completion}</small>}
-              </li>
-            ))}
-          </ol>
-        )}
-      </details>
-      {evidence?.failure !== null && evidence?.failure !== undefined && (
-        <InlineNotice title="Couldn’t read work steps">{evidence.failure}</InlineNotice>
+    <div className="agent-work-line" data-active={model.active || undefined}>
+      {model.visible && (
+        <details
+          open={disclosure.open}
+          onToggle={(event) => {
+            setDisclosure({ ...disclosure, open: event.currentTarget.open });
+          }}
+        >
+          <summary title="Duration of reported work, from provider step observation times">
+            <span className="agent-work-chevron" aria-hidden="true">
+              <Icon name="disclosure" size={11} />
+            </span>
+            {model.summary}
+          </summary>
+          {evidence === null ? (
+            <p>Loading work steps…</p>
+          ) : (
+            <ol>
+              {model.steps.map((step, index) => (
+                <li key={index}>
+                  <span>{step.label}</span>
+                  {step.detail !== null && <p>{step.detail}</p>}
+                  {step.completion !== null && <small>{step.completion}</small>}
+                </li>
+              ))}
+            </ol>
+          )}
+        </details>
       )}
+      {failure !== null && <InlineNotice title="Couldn’t read work steps">{failure}</InlineNotice>}
     </div>
   );
 }

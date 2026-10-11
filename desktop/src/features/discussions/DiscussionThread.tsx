@@ -1,6 +1,14 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy, useMinuteClock } from "../../components";
+import {
+  Button,
+  Icon,
+  InlineNotice,
+  type MenuAction,
+  MenuButton,
+  useFocusAfterBusy,
+  useMinuteClock,
+} from "../../components";
 import { startOfLocalDay } from "../../components/localTime";
 import { useOpenDocument } from "../../app/OpenDocuments";
 import type { Conversation, DiscussionAnchor } from "../../generated/bindings";
@@ -25,6 +33,7 @@ import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
 import { EditMessageDialog } from "./EditMessageDialog";
+import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { ThreadComposer } from "./ThreadComposer";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
@@ -72,6 +81,7 @@ export function DiscussionThread({
   shown,
   scope,
   onOpenDocument,
+  panel,
   page,
 }: {
   /** The discussion to show; `null` shows an empty thread. */
@@ -83,6 +93,8 @@ export function DiscussionThread({
   scope: RefObject<HTMLElement | null>;
   /** Selects a document in the main window; absent in the detached window, which has no reader. */
   onOpenDocument?: (specificationId: string, path: string) => void;
+  /** The panel's controls the `pane` presentation shows in its bar: Back, Expand and Close. */
+  panel?: ThreadPanelControls;
   /** Required for the `page` presentation. */
   page?: PageThreadChrome;
 }) {
@@ -127,13 +139,14 @@ export function DiscussionThread({
       window.clearTimeout(timer);
     };
   }, [copied]);
-  // Closing the rename field puts focus back on the Rename button that opened it.
-  const renameButton = useRef<HTMLButtonElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  // Closing the rename field puts focus on the title it edited, as the menu entry that opened it is gone.
+  const titleElement = useRef<HTMLHeadingElement>(null);
   const restoreRenameFocus = useRef(false);
   useEffect(() => {
     if (renaming === null && restoreRenameFocus.current) {
       restoreRenameFocus.current = false;
-      renameButton.current?.focus();
+      titleElement.current?.focus();
     }
   }, [renaming]);
   const closeRename = () => {
@@ -343,11 +356,64 @@ export function DiscussionThread({
     run(() => renameConversation(conversation.id, conversation.title, title));
   };
 
+  const reattachable =
+    presentation === "pane" &&
+    anchor !== undefined &&
+    attachment?.kind === "attached" &&
+    specificationId !== null &&
+    conversation !== null;
+  const threadActions: MenuAction[] = [
+    {
+      label: "Rename…",
+      onSelect: () => {
+        setRenaming(conversation?.title ?? "");
+      },
+    },
+    ...(editable === undefined
+      ? []
+      : [
+          {
+            label: "Edit comment…",
+            onSelect: () => {
+              setEditing(true);
+            },
+          },
+        ]),
+    { label: "Copy as Markdown", onSelect: copyDiscussion },
+    ...(presentation === "pane" ? [{ label: "Open in window", onSelect: openInWindow }] : []),
+    ...(reattachable
+      ? [
+          {
+            label: "Reattach to another passage…",
+            onSelect: () => {
+              discussions.beginReattach({
+                conversationId: conversation.id,
+                specificationId,
+                anchorVersion: anchor.attachment_version,
+              });
+            },
+          },
+        ]
+      : []),
+    ...(discussions.canDelete
+      ? [
+          {
+            label: "Delete…",
+            separated: true,
+            onSelect: () => {
+              setDeleting(true);
+            },
+          },
+        ]
+      : []),
+  ];
+
   return (
     <div className="discussion-thread" data-presentation={presentation}>
-      <header className="discussion-thread-header">
-        <div className="discussion-title-row">
-          {renaming !== null ? (
+      <ThreadBar
+        panel={panel}
+        title={
+          renaming !== null ? (
             <form
               className="discussion-rename"
               onSubmit={(event) => {
@@ -385,55 +451,23 @@ export function DiscussionThread({
             </form>
           ) : (
             <>
-              <Title className="discussion-title" title={conversation?.title}>
+              <Title
+                ref={titleElement}
+                tabIndex={-1}
+                className="discussion-title"
+                title={conversation?.title}
+              >
                 {conversation === null ? "" : displayTitle(conversation.title)}
               </Title>
-              <IconButton
-                ref={renameButton}
-                variant="borderless"
-                size="small"
-                label="Rename discussion"
-                icon={<Icon name="rename" size={12} />}
-                disabled={conversation === null}
-                onClick={() => {
-                  setRenaming(conversation?.title ?? "");
-                }}
-              />
+              {/* Mounted always, so the confirmation is announced when it appears. */}
+              <span className="discussion-copy-status" role="status">
+                {copied ? "Copied" : ""}
+              </span>
             </>
-          )}
-        </div>
-        <div className="discussion-actions">
-          <span className="discussion-actions-spacer" />
-          {editable !== undefined && (
-            <Button
-              size="small"
-              title="Edit your last comment"
-              onClick={() => {
-                setEditing(true);
-              }}
-            >
-              Edit comment
-            </Button>
-          )}
-          {/* Mounted always, so the confirmation is announced when it appears. */}
-          <span className="discussion-copy-status" role="status">
-            {copied ? "Copied" : ""}
-          </span>
-          <IconButton
-            size="small"
-            label="Copy complete discussion as Markdown"
-            icon={<Icon name="copy" size={12} />}
-            onClick={copyDiscussion}
-          />
-          {presentation === "pane" && (
-            <IconButton
-              size="small"
-              label="Open in window"
-              icon={<Icon name="openExternally" size={12} />}
-              onClick={openInWindow}
-            />
-          )}
-          {conversation !== null && (
+          )
+        }
+        actions={
+          conversation !== null && (
             <Button
               size="small"
               disabled={resolving}
@@ -446,29 +480,33 @@ export function DiscussionThread({
                 toggleResolved(conversation);
               }}
             >
-              <Icon name={conversation.resolved ? "reopen" : "selected"} size={12} />
               {conversation.resolved ? "Reopen" : "Resolve"}
             </Button>
-          )}
-          {discussions.canDelete && (
-            <IconButton
-              size="small"
-              label="Delete discussion"
-              icon={<Icon name="delete" size={12} />}
-              onClick={() => {
-                setDeleting(true);
-              }}
-            />
-          )}
-        </div>
-      </header>
-      {presentation === "pane" && anchor !== undefined && attachment !== undefined && (
+          )
+        }
+        menu={
+          <MenuButton
+            label="Discussion actions"
+            icon={<Icon name="more" />}
+            actions={threadActions}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            disabled={conversation === null}
+          />
+        }
+      />
+      {anchor !== undefined && attachment !== undefined && (
         <PassageHeader
           anchor={anchor}
           attachment={attachment}
-          onShowInDocument={() => {
-            discussions.showInDocument(selectedId);
-          }}
+          // Showing a passage in its document needs the main window's reader.
+          onShowInDocument={
+            presentation === "pane"
+              ? () => {
+                  discussions.showInDocument(selectedId);
+                }
+              : undefined
+          }
         />
       )}
       {anchor !== undefined && conversation !== null && specificationId !== null && (
@@ -605,48 +643,58 @@ export function DiscussionThread({
 }
 
 /**
- * The passage a block discussion is about, at the top of its thread in the panel: the quoted
- * `selected_source` (three lines, then a fade), where the core locates it now, and Show in
- * document, which shows its document scrolled to the passage. A passage the core cannot locate
- * offers no Show in document; the source evidence below says why.
+ * The passage a block discussion is about, at the top of its thread in the panel: one card with a
+ * label line (the file and lines where the core locates it now, or the file it was started in) and
+ * the quoted `selected_source` (three lines, then an ellipsis). While the passage is attached the
+ * card is a button that shows its document scrolled to the passage; one the core cannot locate, or
+ * shown where there is no reader, is not clickable, and the source evidence below says why.
  */
-function PassageHeader({
+export function PassageHeader({
   anchor,
   attachment,
   onShowInDocument,
 }: {
   anchor: DiscussionAnchor;
   attachment: Attachment;
-  onShowInDocument: () => void;
+  /** Absent where the reader is not available (the detached window): the card only quotes. */
+  onShowInDocument: (() => void) | undefined;
 }) {
   const location = rowLocation(anchor, attachment);
-  return (
-    <div className="discussion-passage">
-      <blockquote className="discussion-passage-quote" translate="no">
+  const content = (
+    <>
+      {location !== null && (
+        <span className="discussion-passage-location" translate="no">
+          {location}
+        </span>
+      )}
+      <span className="discussion-passage-quote" translate="no">
         {anchor.original.selected_source}
-      </blockquote>
-      <div className="discussion-passage-footer">
-        {location !== null && (
-          <span className="discussion-passage-location" translate="no">
-            {location}
-          </span>
-        )}
-        <span className="discussion-actions-spacer" />
-        {attachment.kind === "attached" && (
-          <Button size="small" onClick={onShowInDocument}>
-            <Icon name="showInDocument" size={12} />
-            Show in document
-          </Button>
-        )}
-      </div>
+      </span>
+    </>
+  );
+  return (
+    <div className="discussion-passage-area">
+      {attachment.kind === "attached" && onShowInDocument !== undefined ? (
+        <button
+          type="button"
+          className="discussion-passage"
+          title="Show in document"
+          onClick={onShowInDocument}
+        >
+          {content}
+        </button>
+      ) : (
+        <div className="discussion-passage">{content}</div>
+      )}
     </div>
   );
 }
 
 /**
- * An inline discussion’s source: its exact selected passage and original revision, and where the
- * core finds the passage now. A passage the core cannot place is a visible warning with Reattach,
- * which asks the reader for a new block (the core appends it as evidence).
+ * The source evidence of an inline discussion whose passage the core cannot place: a visible
+ * warning with Reattach, which asks the reader for a new block (the core appends it as evidence),
+ * and the exact selected passage with its original revision. An attached passage has none: it is
+ * the card above the transcript.
  */
 export function SourceEvidence({
   anchor,
@@ -658,30 +706,30 @@ export function SourceEvidence({
 }) {
   const attachment = attachmentOf(anchor);
   const original = anchor.original;
+  // An attached passage is the card above the transcript; only a passage with a problem has evidence to show.
+  if (attachment.kind === "attached") return null;
   return (
     <div className="discussion-source">
-      {attachment.kind !== "attached" && (
-        <InlineNotice
-          severity="warning"
-          title={attachment.kind === "unattached" ? "Unattached" : "Source unavailable"}
-        >
-          {attachment.kind === "unattached"
-            ? `This discussion no longer matches the document: ${attachment.reason}.`
-            : attachment.message}
-          {onReattach !== undefined && (
-            <span className="discussion-source-action">
-              <Button
-                size="small"
-                onClick={onReattach}
-                title="Select a new passage to reattach this discussion"
-              >
-                <Icon name="unattached" size={12} />
-                Reattach
-              </Button>
-            </span>
-          )}
-        </InlineNotice>
-      )}
+      <InlineNotice
+        severity="warning"
+        title={attachment.kind === "unattached" ? "Unattached" : "Source unavailable"}
+      >
+        {attachment.kind === "unattached"
+          ? `This discussion no longer matches the document: ${attachment.reason}.`
+          : attachment.message}
+        {onReattach !== undefined && (
+          <span className="discussion-source-action">
+            <Button
+              size="small"
+              onClick={onReattach}
+              title="Select a new passage to reattach this discussion"
+            >
+              <Icon name="unattached" size={12} />
+              Reattach
+            </Button>
+          </span>
+        )}
+      </InlineNotice>
       <details className="discussion-source-details">
         <summary>
           Source: <span translate="no">{original.relative_path}</span>
@@ -695,23 +743,12 @@ export function SourceEvidence({
           <span translate="no">{original.original_revision.slice(0, shownRevisionCharacters)}</span>
         </p>
         <div className="discussion-source-status">
-          <Icon name={attachment.kind === "attached" ? "attached" : "unattached"} size={12} />
+          <Icon name="unattached" size={12} />
           <span>
-            {attachment.kind === "attached"
-              ? "Attached to current source"
-              : attachment.kind === "unattached"
-                ? `Unattached: ${attachment.reason}`
-                : `Source unavailable: ${attachment.message}`}
+            {attachment.kind === "unattached"
+              ? `Unattached: ${attachment.reason}`
+              : `Source unavailable: ${attachment.message}`}
           </span>
-          {attachment.kind === "attached" && onReattach !== undefined && (
-            <Button
-              size="small"
-              onClick={onReattach}
-              title="Select a new passage to reattach this discussion"
-            >
-              Reattach
-            </Button>
-          )}
         </div>
       </details>
     </div>

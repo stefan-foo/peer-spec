@@ -77,6 +77,11 @@
     color-mix(in srgb, var(--accent) 24%, transparent)
   );
   --color-focus-ring: var(--accent);
+  /* A quiet accent fill: the One session strip and a pressed header toggle (prototype --acc-soft) */
+  --color-accent-soft: light-dark(
+    color-mix(in srgb, var(--accent) 10%, transparent),
+    color-mix(in srgb, var(--accent) 16%, transparent)
+  );
 
   /* Bordered controls: buttons, pop-up buttons, icon buttons */
   --color-control: light-dark(#ffffff, rgba(255, 255, 255, 0.12));

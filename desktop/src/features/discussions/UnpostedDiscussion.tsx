@@ -1,9 +1,9 @@
-import { Button, Icon } from "../../components";
 import type { Draft } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
 import { useDiscussionActions, useDraftAnchors } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
-import { SourceEvidence } from "./DiscussionThread";
+import { PassageHeader, SourceEvidence } from "./DiscussionThread";
+import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 
 /**
  * A discussion that has no message yet, shown in the Discussions panel: its composer, and for an
@@ -11,7 +11,7 @@ import { SourceEvidence } from "./DiscussionThread";
  * it a discussion (`adoptPosted`), and the panel then shows that discussion in its place. Nothing
  * about it is saved until it has text, and an emptied one is forgotten when it is left.
  */
-export function UnpostedDiscussion({ draft }: { draft: Draft }) {
+export function UnpostedDiscussion({ draft, panel }: { draft: Draft; panel: ThreadPanelControls }) {
   const discussions = useDiscussionActions();
   const anchor = useDraftAnchors().get(draft.id);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
@@ -19,24 +19,16 @@ export function UnpostedDiscussion({ draft }: { draft: Draft }) {
 
   return (
     <div className="discussion-thread" data-presentation="pane">
-      <header className="discussion-thread-header">
-        <div className="discussion-title-row">
-          <h2 className="discussion-title">New discussion</h2>
-        </div>
-        {inline && attachment?.kind === "attached" && (
-          <div className="discussion-actions">
-            <Button
-              size="small"
-              onClick={() => {
-                discussions.showDraftInDocument(draft.id);
-              }}
-            >
-              <Icon name="showInDocument" size={12} />
-              Show in document
-            </Button>
-          </div>
-        )}
-      </header>
+      <ThreadBar panel={panel} title={<h2 className="discussion-title">New discussion</h2>} />
+      {inline && anchor !== undefined && attachment !== undefined && (
+        <PassageHeader
+          anchor={anchor}
+          attachment={attachment}
+          onShowInDocument={() => {
+            discussions.showDraftInDocument(draft.id);
+          }}
+        />
+      )}
       {inline && anchor !== undefined && <SourceEvidence anchor={anchor} onReattach={undefined} />}
       <p className="empty-state discussion-empty discussion-unposted-empty">No messages yet</p>
       <Composer draft={draft} presentation="pane" focusRequest={1} />

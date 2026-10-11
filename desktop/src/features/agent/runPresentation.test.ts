@@ -6,6 +6,7 @@ import {
   enforcementLabel,
   isActiveStatus,
   questionTitle,
+  showsRunLine,
   statusLabel,
   steeringLabel,
   suggestedNothing,
@@ -95,5 +96,19 @@ describe("enforcement labels", () => {
     expect(enforcementLabel("OsEnforced")).toBe("OS-enforced");
     expect(enforcementLabel("NotSandboxed")).toBe("Not sandboxed");
     expect(enforcementLabel("ProviderEnforced")).toBe("Provider-enforced");
+  });
+});
+
+describe("showsRunLine", () => {
+  it("leaves a completed or working run to the work line until containment is recorded", () => {
+    expect(showsRunLine("Completed", false)).toBe(false);
+    expect(showsRunLine("Running", false)).toBe(false);
+    expect(showsRunLine("Completed", true)).toBe(true);
+  });
+
+  it("always states a run that waits, failed, stopped or was interrupted", () => {
+    for (const status of ["Preparing", "WaitingForAnswers", "Failed", "Stopped", "Interrupted"] as const) {
+      expect(showsRunLine(status, false)).toBe(true);
+    }
   });
 });

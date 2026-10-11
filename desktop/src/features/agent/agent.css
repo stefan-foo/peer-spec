@@ -16,6 +16,11 @@
   overflow-y: auto;
 }
 
+/* A completed run with nothing to report leaves the area empty: it takes no room. */
+.agent-run-area:empty {
+  display: none;
+}
+
 .composer[data-presentation="inline"] .agent-run-area {
   gap: var(--space-2-5);
 }
