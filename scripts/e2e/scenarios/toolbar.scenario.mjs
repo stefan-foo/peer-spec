@@ -108,10 +108,11 @@ async function checkFileKeys(window) {
   if ((await selectedFileTab(window)) !== "Requirements") throw new StepFailure("An arrow key opened a file; only Enter or Space may.");
   await window.press("Enter");
   await window.waitUntil("Design to be selected", async () => (await selectedFileTab(window)) === "Design");
-  await window.press("Tab", { ctrl: true, shift: true });
-  await window.waitUntil("Ctrl+Shift+Tab to select Requirements", async () => (await selectedFileTab(window)) === "Requirements");
   // The strip's commands are re-registered after the render that shows the new tab; a key sent in
   // that gap steps from the previous file (about one frame; no person is that fast).
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  await window.press("Tab", { ctrl: true, shift: true });
+  await window.waitUntil("Ctrl+Shift+Tab to select Requirements", async () => (await selectedFileTab(window)) === "Requirements");
   await new Promise((resolve) => setTimeout(resolve, 250));
   await window.press("Tab", { ctrl: true });
   await window.waitUntil("Ctrl+Tab to select Design", async () => (await selectedFileTab(window)) === "Design");

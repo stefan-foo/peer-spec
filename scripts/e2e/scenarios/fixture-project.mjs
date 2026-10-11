@@ -145,11 +145,11 @@ export function panelState(window) {
   return window.evaluate(`document.querySelector(${JSON.stringify(PANEL)})?.dataset.state ?? null`);
 }
 
-/** Shows the Discussions panel (its saved state may already show it) and waits for its header. */
+/** Shows the Discussions panel (its saved state may already show it) and waits until it is drawn (an open thread hides its header). */
 export async function showDiscussionsPanel(window) {
   if ((await panelState(window)) === "hidden") await window.click(PANEL_TOGGLE);
   await window.waitUntil("the Discussions panel to be shown", async () => (await panelState(window)) !== "hidden");
-  await window.waitForSelector(`${PANEL} .discussions-panel-header`);
+  await window.waitForSelector(`${PANEL} .discussions-panel`);
 }
 
 /**

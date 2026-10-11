@@ -45,7 +45,8 @@ export async function run(app) {
   await window.waitForSelector(THREAD, { timeout: 20_000 });
   // The thread's composer and read state settle before the window opens, so the window shows it whole.
   await new Promise((resolve) => setTimeout(resolve, 1_500));
-  await window.click(`${THREAD} button[aria-label="Open in window"]`);
+  await window.click(`${THREAD} button[aria-label="Discussion actions"]`);
+  await window.clickByName("Open in window", { role: "menuitem" });
   await window.waitUntil("the discussion window to open", async () => (await pages(app)).some((page) => page.discussionWindow), {
     timeout: 20_000,
   });
