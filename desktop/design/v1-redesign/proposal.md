@@ -199,6 +199,34 @@ Source quality: Claude Code docs, the Spec Kit repository, the AAIF announcement
 read directly; OpenAI Codex, Copilot, Cursor, Jules, Kiro and Devin only through search summaries. Re-check before
 copying any specific behaviour.
 
+### 3.5 Sharing, presence and code
+
+SPEC-009 (local-network sharing) has no place in the current window. V1 gives it one, without new concepts:
+
+| SPEC-009 feature | Where it lives |
+|---|---|
+| Share, stop sharing, visible nearby, invitation link, Secured or Open join | **Share** button in the title bar (only when Collaboration is on); one popover; reads "Shared" while a session runs |
+| Join requests and the 6-digit pairing code | Top of the same popover with Admit / Decline, and a "needs you" item in Agent work |
+| People and roles (host, contributor, viewer) | Popover list with a role menu; present people as avatars in the title bar |
+| Presence and Follow (REQ-034) | A coloured bar with the person's name beside the block they read; clicking it or their avatar follows; own scrolling stops it |
+| Private conversations (REQ-044) | Shared / Private choice on the start field; "Private" label on rows; Make public opens the disclosure preview |
+| Joining as a guest | "Shared with you" on Home lists nearby sessions with Join; an invitation link opens the same flow |
+
+**Agent requests from several people.** Both agent modes stay (at the same time is the default; one at a time remains
+a per-specification choice). One routing rule works in either mode: every request belongs to the thread and person it
+came from, so answers and clarifying questions return there; a guest's question reaches the guest, not the host. Only
+host authority reaches the host: allowing a guest request to run on the host's agent (setting: Ask me first / Allow /
+Off) and accepting changes. SPEC-009 currently keeps agents local and does not let guests run the host's agent, so
+this needs a decision (Q13). Guests keep their own local agents for private questions.
+
+**Agent work tab.** The Discussions panel gets a second tab, Agent work, listing this specification's running,
+waiting and done requests with requester, origin and Stop; the mode control sits at its foot. Requests that touch the
+same passage wait for each other even in at-the-same-time mode.
+
+**Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
+panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
+same containment as agent reads (Q14). Mermaid diagrams keep pan and zoom; Source view and highlighted code blocks stay.
+
 Not in V1: three-way merge and partial acceptance (`todo.txt`) need their own specification; multi-user presence
 (SPEC-009) must fit the panel and margin markers but is not designed here.
 
@@ -520,6 +548,10 @@ Order matters: each phase is shippable and demonstrable on its own.
 | V1-PNL-04 | Thread header per 6.2 (labelled Resolve, one overflow menu) and composer row (mode, model, Send) at 24 px targets. | |
 | V1-PNL-05 | Agent mode for the specification in the panel's header menu (BEH-6). | Settings no longer shows "This specification". |
 | V1-AGT-01 | Agent work view from the title-bar pill (AGT-1, AGT-2): groups across projects, inline answers, Stop, queued follow-ups removable until read. Replaces the Agent status popover; Home reuses the list. | e2e with a question, a pending proposal and two runs: answering inline resolves the question without opening the thread. |
+| V1-AGT-05 | Agent work tab in the Discussions panel (3.5), mode-agnostic, with the mode control at its foot. | Shows running, waiting and done requests in both modes; Stop works per request. |
+| V1-COL-01 | Sharing in the title bar, presence, Shared/Private, "Shared with you" on Home (3.5); after SPEC-009 P0–P6. | e2e with two app instances: invite, admit by code, follow, private row hidden from the guest. |
+| V1-COL-02 | Request routing to the requester's thread; guest requests to the host's agent behind the host setting (Q13). | A guest's Ask question appears only in the guest's thread. |
+| V1-CODE-01 | Code peek for repository citations (Q14). | Citation opens the file at the line; files outside the project are refused. |
 | V1-AGT-02 | Run usage and concurrency (AGT-6), quiet OS notifications (AGT-7). | Notification appears only while the window is unfocused. Needs core data for token usage (SPEC-012 overlap). |
 
 ### Phase 3: Home, review and Settings
@@ -554,4 +586,6 @@ Every visual claim needs a capture of the real window at 1200×800 and 1440×900
 | Q9 | Reader prose size 15 px default? | Yes, with a setting. |
 | Q11 | Adopt the agent-work model (AGT-1 to AGT-8), with Plan first and provenance as core contract work? | Yes; AGT-1, 2, 6, 7 in V1, the rest designed in V1 and built after. |
 | Q12 | Evaluate ACP as the provider layer before SPEC-010 builds a Claude Code adapter? | Yes, as a short core investigation. |
+| Q13 | May guest requests run on the host's agent (host setting per session), with answers routed to the requester's thread? Changes SPEC-009's agents-stay-local rule. | Yes, default "Ask me first"; guests keep local agents for private questions. |
+| Q14 | Add a read-only code peek for repository citations? | Yes, bounded core read with agent-read containment. |
 | Q10 | Which specification carries this work? | A new SPEC-015 "Desktop V1 refinement"; SPEC-014 stays as background. |
