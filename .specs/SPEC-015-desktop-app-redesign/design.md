@@ -63,6 +63,16 @@ always run on the sender's agent (D4). Auto-accept for a contributor (Q3) is not
 Settings becomes a route-like full-window view rendered above the mounted workspace (`inert` underneath), with its own
 title bar. Page components are reused; per-specification controls move to the panel's ⋯ menu.
 
+## DD-10 One session mode
+
+The core already has `EditingMode::SingleWorker` with a worker context, a queue and deferred Compact / Fresh context
+(SPEC-001, SPEC-002, SPEC-012 Requirement 4). One session extends it: Ask submissions in that mode become queued jobs
+of the same worker context instead of personal runs, carrying their origin discussion so results route back
+(`EditingJob.conversation_id` already exists). The mode is exposed as a third value in the interface (it was hidden from
+the Tauri UI by the queue simplification, desktop/design/queue-proposal.md and SPEC-008 T4.5); whether it stays `SingleWorker` or becomes a new
+`OneSession` value is a core decision recorded in the tasks. Context and compaction use SPEC-012's worker context
+reads.
+
 ## Risks
 
 - Renderer protocol changes touch the frame's security boundary (SPEC-008 D37); review them like any envelope change.

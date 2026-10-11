@@ -46,6 +46,7 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 | D13 | Agent questions keep the **vertical option list** of today's form. |
 | D14 | Status uses **coloured text and at most one dot per row**, never filled pills; unread is a bolder title. |
 | D15 | The navigator has a **collapse-all / expand-all** button. |
+| D16 | Add a third per-specification agent mode, **One session**: every question and edit in the specification goes, in order, to one long-lived session on the side that keeps its context. The user wants to test whether it saves context and tokens for simple specifications. It complements D2; it does not replace the default. |
 
 ### Open questions for the user
 
@@ -99,7 +100,7 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 2. Each row SHALL be at most two lines: title and age; then either the agent status in words or the last message, with the place (requirement, file or "Whole spec", and "Private") at the right.
 3. Agent status SHALL read in words, for example "Waiting for your answer", "3 changes to review", "Editing requirements.md · 0:12", "Answering · 0:42", "Waits for the REQ-076 edit", "Edit queued · next", or for another person "Ana's agent is answering" (D3).
 4. Opening a row SHALL show the thread in the panel with back navigation; Escape SHALL return to the list with the row focused.
-5. The panel's ⋯ menu SHALL hold this specification's edit mode (at the same time / one at a time), Auto-accept edits (showing whether it follows the app default), Resolve all… and Edit history… (D2, D10).
+5. The panel's ⋯ menu SHALL hold this specification's agent mode (separate sessions with edits at the same time, separate sessions with edits in order, or one session; REQ-099), Auto-accept edits (showing whether it follows the app default), Resolve all… and Edit history… (D2, D10).
 6. Selecting a thread anchored in another file SHALL switch the document tab and scroll to the passage.
 
 ### REQ-090: Comment anywhere
@@ -117,6 +118,17 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 2. Each agent reply SHALL begin with a collapsible work line summarising duration and steps; expanded, it SHALL list the provider-reported reasoning summary, reads, searches, commands and edits. While running it SHALL show elapsed time and the steps as they arrive. Nothing SHALL be shown that the provider did not report.
 3. Agent questions SHALL show options stacked vertically with number keys, a free-text option and question navigation (D13), answerable from the thread, Home and Agent work.
 4. A request SHALL run on the sender's own agent; its answers and questions SHALL go to the sender in that thread (D4).
+
+### REQ-099: One session mode
+
+1. The user SHALL be able to choose One session as a specification's agent mode, and as the default for new specifications in Settings › Agent › Edits (D16).
+2. WHILE a specification is in One session mode, every Ask and Edit submitted from any of its discussions SHALL be delivered, in submission order, to one persistent agent session for that specification and that person; no other session SHALL run for that specification's questions or edits.
+3. Each answer, clarifying question and proposal SHALL be posted to the discussion its request came from and attributed to that request; the session's other discussions SHALL NOT receive it.
+4. Discussion rows SHALL show the request's place in the session ("In session · editing requirements.md", "In session · 2nd in line"), and the list SHALL show a strip with the session's current request, queue length, context meter and the mode menu.
+5. The session SHALL keep its context between requests until the user compacts it, starts it fresh, or changes the mode; Compact and Start fresh SHALL be available from the strip's context meter (SPEC-012 rules apply).
+6. Stopping the current request SHALL NOT discard queued requests; removing a queued request SHALL be possible until the session has read it.
+7. In a shared session (SPEC-009) each person's One session SHALL run on their own agent (D4).
+8. Switching mode while requests are queued SHALL keep them and run them under the new mode; switching while a request runs SHALL take effect after it finishes.
 
 ### REQ-092: Review in the document
 
@@ -178,6 +190,8 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 | SCN-301 | 091 | An agent turn running | Steps arrive | The work line shows elapsed time and the steps; on completion it collapses to the summary |
 | SCN-302 | 093 | A shared session with a guest | The guest's agent proposes changes | The host sees "<name>'s agent proposed N changes" and accepts or rejects them; the guest's questions never reach the host |
 | SCN-303 | 094 | Advanced shows only Astra at Low | A composer opens | The model control reads "astra · low" as plain text |
+| SCN-305 | 099 | One session mode, an edit running | The user asks a question in another discussion | The question queues in the same session, the row reads "In session · 2nd in line", and the answer is posted in the asking discussion |
+| SCN-306 | 099 | One session mode with three answered requests | The user opens the strip's context meter and compacts | The session keeps running with a smaller reported context; history stays |
 | SCN-304 | 095 | No usage reported yet | The user opens the context meter | Fields show unavailable, not zero |
 
 ## Out of scope

@@ -225,6 +225,15 @@ their agent; it appears in the shared thread and in the document for the host to
 host writes the specification. The agent mode (at the same time / one at a time) and the queue apply to each person's
 own agent; others' runs are shown only as information ("Avery's agent is answering").
 
+**One session mode.** A third per-specification agent mode, beside separate sessions with edits at the same time
+(default) and separate sessions with edits in order: **One session**. Every question and edit in the specification,
+from any discussion, goes to one long-lived agent session that works through them in order and keeps its context, so
+simple specifications are refined by one agent that remembers earlier requests and the file is not re-read for each
+one. Answers and questions still return to the thread each request came from. Rows say "In session · 2nd in line";
+a slim strip at the top of the list shows "One session · editing REQ-076 · 2 in line" with that session's context
+pie (Compact keeps it small) and the mode menu. In a shared session each person's one session runs on their own agent
+(D4). It builds on the core's existing Single worker mode, extended to take questions as well as edits.
+
 **Agent state stays on the discussion rows.** There is no separate agent tab. Each row's status line says what the
 agent is doing for that discussion, in words: "Waiting for your answer", "3 changes to review", "Editing
 requirements.md · 0:12", "Answering · 0:42", "Waits for the REQ-076 edit" or "Edit queued · next", and for a guest's
