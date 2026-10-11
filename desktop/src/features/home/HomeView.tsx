@@ -3,6 +3,7 @@ import { useRef, useState } from "react";
 import { runAppCommand } from "../../app/appCommands";
 import { Button, Icon, InlineNotice } from "../../components";
 import type { DiscussionInboxRow, ProjectRow, SubmitReceipt } from "../../generated/bindings";
+import { useCollaborationEnabled } from "../collaboration/useSharing";
 import { useDiscussions } from "../discussions/DiscussionsContext";
 import { DiscussionThread } from "../discussions/DiscussionThread";
 import { canAddSpecification } from "../projects/treeModel";
@@ -155,23 +156,39 @@ export function ProjectPage({
 
 /** The page's title row: its title (with the folder as the tooltip) and New specification…. */
 function PageHeading({ title, detail, canAdd }: { title: string; detail?: string; canAdd: boolean }) {
+  // Joining is offered where sharing exists: with Collaboration on. Single-user Home is unchanged.
+  const collaborating = useCollaborationEnabled() === true;
   return (
     <div className="home-heading">
       <h1 className="home-title" title={detail}>
         {title}
       </h1>
-      <Button
-        size="small"
-        variant="borderless"
-        disabled={!canAdd}
-        title="Add a specification folder to a project"
-        onClick={() => {
-          runAppCommand("add_specification");
-        }}
-      >
-        <Icon name="add" size={12} />
-        New specification…
-      </Button>
+      <div className="home-heading-actions">
+        <Button
+          size="small"
+          variant="borderless"
+          disabled={!canAdd}
+          title="Add a specification folder to a project"
+          onClick={() => {
+            runAppCommand("add_specification");
+          }}
+        >
+          <Icon name="add" size={12} />
+          New specification…
+        </Button>
+        {collaborating && (
+          <Button
+            size="small"
+            variant="borderless"
+            title="Join a specification someone shares"
+            onClick={() => {
+              runAppCommand("join_specification");
+            }}
+          >
+            Join shared specification…
+          </Button>
+        )}
+      </div>
     </div>
   );
 }

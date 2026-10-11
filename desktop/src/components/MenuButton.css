@@ -56,7 +56,7 @@
 
 .ps-menu-item:hover:not(:disabled),
 .ps-menu-item:focus-visible,
-.ps-menu-item[aria-expanded="true"] {
+.ps-menu-item[data-open] {
   color: var(--color-accent-text);
   background: var(--color-accent);
   outline: none;
@@ -114,7 +114,7 @@
 .ps-menu-item:focus-visible .ps-menu-detail,
 .ps-menu-item:hover:not(:disabled) .ps-menu-submenu-indicator,
 .ps-menu-item:focus-visible .ps-menu-submenu-indicator,
-.ps-menu-item[aria-expanded="true"] .ps-menu-submenu-indicator {
+.ps-menu-item[data-open] .ps-menu-submenu-indicator {
   color: inherit;
 }
 
@@ -170,7 +170,7 @@
 
   .ps-menu-item:hover:not(:disabled),
   .ps-menu-item:focus-visible,
-  .ps-menu-item[aria-expanded="true"] {
+  .ps-menu-item[data-open] {
     color: HighlightText;
     background: Highlight;
   }

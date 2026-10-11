@@ -11,6 +11,19 @@ function notice(kind: ChangeKind): ChangeNotice {
 
 const catalogChanged = (generation: number) => notice({ CatalogChanged: { generation } });
 
+describe("a share change", () => {
+  it("makes the sharing of that specification stale and no other", () => {
+    const cache = new EntityCache();
+    const changed = vi.fn();
+    const other = vi.fn();
+    cache.subscribe(entityKeys.sharing("s1"), changed);
+    cache.subscribe(entityKeys.sharing("s2"), other);
+    cache.apply([notice({ ShareChanged: { specification_id: "s1" } })]);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(other).not.toHaveBeenCalled();
+  });
+});
+
 describe("EntityCache", () => {
   it("refreshes only the changed specification's document list, coalescing a notice batch", () => {
     const cache = new EntityCache();

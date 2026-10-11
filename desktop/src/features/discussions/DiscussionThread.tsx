@@ -4,6 +4,7 @@ import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy, useMinuteClo
 import { startOfLocalDay } from "../../components/localTime";
 import { useOpenDocument } from "../../app/OpenDocuments";
 import type { Conversation, DiscussionAnchor } from "../../generated/bindings";
+import { retryMessage } from "../../ipc/collaboration";
 import {
   exportDiscussion,
   markConversationRead,
@@ -26,7 +27,7 @@ import { useDiscussions } from "./DiscussionsContext";
 import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadComposer } from "./ThreadComposer";
-import { transcriptMarkup } from "./transcriptMarkup";
+import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
 
@@ -221,6 +222,9 @@ export function DiscussionThread({
         : { document: transcriptKey(selectedId), markup: transcriptMarkup(messages, new Date(day)) },
     [selectedId, messages, day],
   );
+  // The person's own messages the host refused, each offered again under the transcript.
+  const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
+  const [retrying, setRetrying] = useState<string | null>(null);
 
   // The discussion is acknowledged as read once its newest message was seen (the end of the
   // transcript in view, in a focused window, after a short dwell), not when it is merely selected.
@@ -316,6 +320,23 @@ export function DiscussionThread({
       });
   };
 
+  const retry = (messageId: string) => {
+    setRetrying(messageId);
+    setActionFailure(null);
+    retryMessage(messageId)
+      .then(
+        () => {
+          state.reload();
+        },
+        (error: unknown) => {
+          setActionFailure(`The message could not be sent again: ${describeFailure(error)}`);
+        },
+      )
+      .finally(() => {
+        setRetrying(null);
+      });
+  };
+
   const editableId = transcript?.snapshot.editable_message_id ?? null;
   const editable =
     editableId === null ? undefined : transcript?.messages.find((message) => message.id === editableId);
@@ -363,9 +384,13 @@ export function DiscussionThread({
           onResolve={() => {
             toggleResolved(conversation);
           }}
-          onDelete={() => {
-            setDeleting(true);
-          }}
+          onDelete={
+            discussions.canDelete
+              ? () => {
+                  setDeleting(true);
+                }
+              : null
+          }
           onOpenInWindow={openInWindow}
         />
       )}
@@ -481,14 +506,16 @@ export function DiscussionThread({
                 {conversation.resolved ? "Reopen" : "Resolve"}
               </Button>
             )}
-            <IconButton
-              size="small"
-              label="Delete discussion"
-              icon={<Icon name="delete" size={12} />}
-              onClick={() => {
-                setDeleting(true);
-              }}
-            />
+            {discussions.canDelete && (
+              <IconButton
+                size="small"
+                label="Delete discussion"
+                icon={<Icon name="delete" size={12} />}
+                onClick={() => {
+                  setDeleting(true);
+                }}
+              />
+            )}
           </div>
         </header>
       )}
@@ -577,6 +604,28 @@ export function DiscussionThread({
           onEndInView={setEndVisible}
         />
       </div>
+      {unsent.length > 0 && (
+        <ul className="discussion-unsent" aria-label="Messages not sent">
+          {unsent.map((message) => (
+            <li key={message.id} className="discussion-unsent-row">
+              <span className="discussion-unsent-status">Not sent</span>
+              <span className="discussion-unsent-excerpt" title={message.body}>
+                {message.body}
+              </span>
+              <Button
+                size="small"
+                title="Send this message to the host again"
+                disabled={retrying === message.id}
+                onClick={() => {
+                  retry(message.id);
+                }}
+              >
+                Retry
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
       <ProposalSuggestions
         conversationId={selectedId}
@@ -760,7 +809,8 @@ function InlineThreadHeader({
   onResolve: () => void;
   /** The change is being saved. */
   resolving: boolean;
-  onDelete: () => void;
+  /** `null` where the discussion cannot be deleted here (a joined specification's). */
+  onDelete: (() => void) | null;
   onOpenInWindow: () => void;
 }) {
   return (
@@ -784,13 +834,15 @@ function InlineThreadHeader({
         disabled={resolving}
         onClick={onResolve}
       />
-      <IconButton
-        variant="borderless"
-        size="small"
-        label="Delete discussion"
-        icon={<Icon name="delete" size={12} />}
-        onClick={onDelete}
-      />
+      {onDelete !== null && (
+        <IconButton
+          variant="borderless"
+          size="small"
+          label="Delete discussion"
+          icon={<Icon name="delete" size={12} />}
+          onClick={onDelete}
+        />
+      )}
       <IconButton
         variant="borderless"
         size="small"

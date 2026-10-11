@@ -34,7 +34,8 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, ModelRef, ProviderKind, choice, persistence,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind,
+    choice, persistence,
     providers::codex::executable,
     repository::RepositoryContext,
     scheduling::{EditingMode, options_at},
@@ -70,7 +71,7 @@ pub struct ComposerSelection {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SendUnavailableReason {
-    /// No provider settings were saved: configure Codex in Settings.
+    /// No default model was saved: choose one in Settings.
     ProviderNotConfigured,
     /// The configured executable cannot be used (it is missing, not absolute or unsupported here).
     ProviderUnavailable { detail: String },
@@ -127,6 +128,8 @@ pub(super) enum Readiness {
 /// of any provider is judged by its own provider (D22).
 #[derive(Clone, Debug)]
 pub(super) enum Provider {
+    /// Every provider is turned off in Settings (SPEC-010 E14); nothing can send until one is on.
+    NoneEnabled,
     NotConfigured,
     Configured {
         configuration: AgentConfiguration,
@@ -156,7 +159,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let mode_change_pending = facts.selected_mode != facts.effective_mode;
     let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
-        Provider::NotConfigured => None,
+        Provider::NoneEnabled | Provider::NotConfigured => None,
         Provider::Configured { configuration, .. } => {
             let worker = is_worker_submission
                 .then_some(facts.worker_override.as_ref())
@@ -205,6 +208,12 @@ fn provider_reason(
     provider: &Provider,
     selection: Option<&ComposerSelection>,
 ) -> Option<SendUnavailableReason> {
+    if matches!(provider, Provider::NoneEnabled) {
+        return Some(SendUnavailableReason::ProviderUnavailable {
+            detail: "No agent provider is turned on. Turn on Codex or Claude Code in Settings."
+                .into(),
+        });
+    }
     let (Provider::Configured { readiness, .. }, Some(selection)) = (provider, selection) else {
         return Some(SendUnavailableReason::ProviderNotConfigured);
     };
@@ -391,24 +400,32 @@ impl Workbench {
 
     /// The saved provider settings and what is known of every registered provider.
     fn provider_facts(&self, owner: &DiscussionOwner) -> Result<Provider, WorkbenchError> {
-        let Some(saved) =
-            persistence::saved_settings_at(self.core.directory(), || self.core.reads())?
-                .configuration
-        else {
+        let settings = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        if !settings.codex.enabled && !settings.claude.enabled {
+            return Ok(Provider::NoneEnabled);
+        }
+        let Some(saved) = settings.configuration else {
             return Ok(Provider::NotConfigured);
         };
-        let (configuration, unresolved) =
-            resolve_for_composer(saved.clone(), persistence::resolved)?;
+        let (configuration, unresolved) = resolve_for_composer(saved.clone(), |saved| {
+            persistence::resolved(saved, &settings.codex)
+        })?;
         let readiness = ProviderKind::all()
             .iter()
             .map(|&kind| {
                 Ok((
                     kind,
                     match (kind, &unresolved) {
-                        (ProviderKind::Codex, Some(detail)) => {
+                        (ProviderKind::Codex, Some(detail)) if settings.codex.enabled => {
                             Readiness::Unavailable(detail.clone())
                         }
-                        _ => self.readiness(kind, &configuration, owner)?,
+                        _ => self.readiness(
+                            kind,
+                            &configuration,
+                            &settings.codex,
+                            &settings.claude,
+                            owner,
+                        )?,
                     },
                 ))
             })
@@ -422,14 +439,21 @@ impl Workbench {
     /// What is known of `provider` without starting it. For Codex: the discovery from the owner's
     /// working directory (the specification's folder, or a project's repository root), which is
     /// what its admission validates against (a project-level Codex configuration can change the
-    /// models), else any discovery for the same executable and configuration.
+    /// models), else any discovery for the same executable and configuration. For Claude Code:
+    /// its allowlist while it is turned on; installation and sign-in are checked when a turn
+    /// starts, because checking them here would start a process.
     fn readiness(
         &self,
         provider: ProviderKind,
         configuration: &AgentConfiguration,
+        codex: &CodexSettings,
+        claude: &ClaudeCodeSettings,
         owner: &DiscussionOwner,
     ) -> Result<Readiness, WorkbenchError> {
         match provider {
+            ProviderKind::Codex if !codex.enabled => Ok(Readiness::Unavailable(
+                "Codex is turned off. Turn it on in Settings, or choose another model.".into(),
+            )),
             ProviderKind::Codex => {
                 match executable::verify_binary(Path::new(&configuration.executable_path)) {
                     Err(WorkbenchError::Unavailable(detail)) => Ok(Readiness::Unavailable(detail)),
@@ -450,6 +474,13 @@ impl Workbench {
                     }
                 }
             }
+            ProviderKind::ClaudeCode if claude.enabled => Ok(Readiness::Discovered(
+                super::providers::claude::models::models(),
+            )),
+            ProviderKind::ClaudeCode => Ok(Readiness::Unavailable(
+                "Claude Code is turned off. Turn it on in Settings, or choose another model."
+                    .into(),
+            )),
             #[cfg(test)]
             ProviderKind::Fake => Ok(Readiness::Discovered(super::providers::fake::models())),
         }

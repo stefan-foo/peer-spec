@@ -13,7 +13,9 @@ fn summary(status: ProposalStatus, operation: Option<SourceOperationStatus>) -> 
         predecessor_id: None,
         conversation_id: "conversation".into(),
         specification_id: "specification".into(),
-        run_id: "run".into(),
+        origin: crate::review::ProposalOrigin::LocalRun {
+            run_id: "run".into(),
+        },
         rationale: "Because".into(),
         group_digest: "group".into(),
         base_revision: "base".into(),
@@ -541,7 +543,7 @@ fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
             .summary
             .after_message_id
             .as_deref()
-            .or(Some(&proposal.summary.run_id[..]))
+            .or(proposal.summary.origin.run_id())
     );
     assert!(!transcript.has_following_person_message);
     assert!(transcript.offers_inline_decisions);

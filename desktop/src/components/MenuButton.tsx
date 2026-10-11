@@ -250,6 +250,9 @@ function MenuPanel({
   const submenuAnchor = useRef<HTMLButtonElement | null>(null);
   const hoverTimer = useRef<number | undefined>(undefined);
   const [openSubmenu, setOpenSubmenu] = useState<{ id: string; focusFirst: boolean } | null>(null);
+  // The enabled entry of this panel under the pointer. The entry whose submenu is open stays
+  // highlighted only while the pointer is not on another entry, so one entry is highlighted at a time.
+  const [pointerEntry, setPointerEntry] = useState<string | null>(null);
 
   useAnchoredOverlay(
     true,
@@ -416,6 +419,9 @@ function MenuPanel({
         aria-label={label}
         onKeyDown={onKeyDown}
         onPointerEnter={onPointerEnterPanel}
+        onPointerLeave={() => {
+          setPointerEntry(null);
+        }}
       >
         {filter !== undefined && (
           <li role="none" className="ps-menu-filter">
@@ -457,9 +463,21 @@ function MenuPanel({
                 aria-haspopup={submenu ? "menu" : undefined}
                 aria-expanded={submenu ? openSubmenu?.id === entryId(action) : undefined}
                 aria-controls={submenu && openSubmenu?.id === entryId(action) ? submenuId : undefined}
+                data-open={
+                  submenu &&
+                  openSubmenu?.id === entryId(action) &&
+                  (pointerEntry === null || pointerEntry === entryId(action))
+                    ? ""
+                    : undefined
+                }
                 disabled={action.disabled}
                 tabIndex={-1}
-                onPointerEnter={() => {
+                onPointerEnter={(event) => {
+                  if (action.disabled !== true) {
+                    // The highlight follows the pointer, so the entry the menu opened on does not keep it.
+                    setPointerEntry(entryId(action));
+                    event.currentTarget.focus({ preventScroll: true });
+                  }
                   hoverEntry(action);
                 }}
                 onClick={(event) => {
@@ -500,6 +518,7 @@ function MenuPanel({
       </ul>
       {open !== undefined && isSubmenu(open) && openSubmenu !== null && (
         <MenuPanel
+          key={openSubmenu.id}
           id={submenuId}
           label={open.label}
           actions={open.submenu}

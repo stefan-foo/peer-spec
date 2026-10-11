@@ -97,6 +97,7 @@ describe("saving a default model", () => {
     diagnostic: null,
     models: advertised,
     configuration: null,
+    providers: [],
   };
 
   it("starts the first selection from the resolved executable and the saved switches", () => {

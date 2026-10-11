@@ -1,7 +1,8 @@
 //! Agent schema and transitions share the workbench's single serialized SQLite writer.
 use super::{
-    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches, ModelRef,
-    ProviderKind, capture::FrozenInput, ownership::RunLease, policy::RunContainment,
+    AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus, AgentSwitches,
+    ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind, capture::FrozenInput,
+    ownership::RunLease, policy::RunContainment,
     providers::codex::executable::configured_executable,
 };
 use crate::recovery::RunRecoveryFailure;
@@ -154,14 +155,20 @@ pub(super) fn require_reservation(
     Ok(())
 }
 
-/// The provider section of the user's settings: the saved model selection, once a default model
-/// was chosen, and the switches, which exist without one (D19, REQ-053.3).
+/// The provider sections of the user's settings: the saved model selection, once a default model
+/// was chosen, the switches, which exist without one (D19, REQ-053.3), Codex's own settings
+/// (SPEC-010 E14) and Claude Code's own section (SPEC-010 E12).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ProviderSettings {
     /// `None` until a default model is saved.
     pub configuration: Option<AgentConfiguration>,
     /// The saved switches; [`AgentSwitches::default`] while nothing was ever saved.
     pub switches: AgentSwitches,
+    /// `[provider.codex]`: whether Codex is on and the executable the person chose. A file
+    /// without the section reads as on, with the `[provider]` `executable_path` as the saved path.
+    pub codex: CodexSettings,
+    /// `[provider.claude]`; [`ClaudeCodeSettings::default`] (off) when the file has none.
+    pub claude: ClaudeCodeSettings,
 }
 
 /// Reads the user-editable provider section before falling back to the legacy local database,
@@ -184,30 +191,39 @@ pub(super) fn configuration(store: &Store) -> Result<Option<AgentConfiguration>,
 /// [`settings`] for callers without the writer: the settings file is read first, and the legacy
 /// row through a connection borrowed only when the file is absent.
 ///
-/// The saved executable path is resolved by the one executable rule
-/// ([`configured_executable`]): a saved Codex that an update moved (a version-stamped Windows app
-/// package, a relocated macOS bundle) reads as the installation that replaced it. Every reader
-/// (discovery, composer state, admission, skills, refinement) therefore judges and starts the
-/// same executable; the saved file is not rewritten.
+/// The Codex executable is resolved by the one executable rule ([`configured_executable`]) from
+/// the saved Codex path, or by detection without one: a saved Codex that an update moved (a
+/// version-stamped Windows app package, a relocated macOS bundle) reads as the installation that
+/// replaced it. Every reader (discovery, composer state, admission, skills, refinement) therefore
+/// judges and starts the same executable; the saved file is not rewritten.
 pub(super) fn settings_at<C: std::ops::Deref<Target = Connection>>(
     directory: &std::path::Path,
     connection: impl FnOnce() -> Result<C, WorkbenchError>,
 ) -> Result<ProviderSettings, WorkbenchError> {
     let mut settings = saved_settings_at(directory, connection)?;
-    settings.configuration = settings.configuration.map(resolved).transpose()?;
+    settings.configuration = settings
+        .configuration
+        .map(|configuration| resolved(configuration, &settings.codex))
+        .transpose()?;
     Ok(settings)
 }
 
-/// `configuration` with its saved executable resolved by the one executable rule
+/// The Codex executable for `codex`, resolved by the one executable rule
 /// ([`configured_executable`]). Fails with [`WorkbenchError::Unavailable`] when a moved saved path
 /// cannot be searched again (the installed Codex app packages cannot be listed).
+pub(super) fn codex_executable(
+    codex: &CodexSettings,
+) -> Result<std::path::PathBuf, WorkbenchError> {
+    configured_executable(codex.executable_path.as_deref().map(std::path::Path::new))
+}
+
+/// `configuration` with its executable set to the resolved Codex executable of `codex`
+/// ([`codex_executable`]); the saved `executable_path` of a selection only mirrors it.
 pub(super) fn resolved(
     mut configuration: AgentConfiguration,
+    codex: &CodexSettings,
 ) -> Result<AgentConfiguration, WorkbenchError> {
-    configuration.executable_path =
-        configured_executable(Some(std::path::Path::new(&configuration.executable_path)))?
-            .to_string_lossy()
-            .into_owned();
+    configuration.executable_path = codex_executable(codex)?.to_string_lossy().into_owned();
     Ok(configuration)
 }
 
@@ -234,11 +250,17 @@ pub(super) fn saved_settings_at<C: std::ops::Deref<Target = Connection>>(
             .as_ref()
             .map(AgentConfiguration::switches)
             .unwrap_or_default(),
+        codex: CodexSettings {
+            enabled: true,
+            executable_path: legacy.as_ref().map(|c| c.executable_path.clone()),
+        },
         configuration: legacy,
+        claude: ClaudeCodeSettings::default(),
     })
 }
 
 /// [`settings_at`]'s saved model selection, `None` until a default model is saved.
+#[cfg(test)]
 pub(super) fn configuration_at<C: std::ops::Deref<Target = Connection>>(
     directory: &std::path::Path,
     connection: impl FnOnce() -> Result<C, WorkbenchError>,
@@ -253,11 +275,15 @@ pub(super) fn configuration_at<C: std::ops::Deref<Target = Connection>>(
 /// The switches are saved on their own ([`save_switches`]) and may change while the caller
 /// validates its selection, so a store that already holds settings keeps its saved switches; the
 /// caller's switches are used only for the first save.
+///
+/// The selection's `executable_path` names the Codex executable. When it is not the one the saved
+/// Codex settings resolve to, the person chose another and it becomes the saved Codex path; when
+/// it is, the Codex settings are unchanged, so choosing a model never pins a detected executable.
 pub(super) fn save_configuration(
     store: &Store,
     configuration: &AgentConfiguration,
 ) -> Result<(), WorkbenchError> {
-    let stored = saved_settings(store)?;
+    let mut stored = saved_settings(store)?;
     let first_save =
         stored.configuration.is_none() && !store.directory.join(SETTINGS_FILE).try_exists()?;
     let switches = if first_save {
@@ -265,26 +291,70 @@ pub(super) fn save_configuration(
     } else {
         stored.switches
     };
+    if std::path::Path::new(&configuration.executable_path) != codex_executable(&stored.codex)? {
+        stored.codex.executable_path = Some(configuration.executable_path.clone());
+    }
     write_settings(
         store,
         Some(&configuration.clone().with_switches(switches)),
         &switches,
+        &stored.codex,
+        &stored.claude,
     )
 }
 
 /// Atomically saves the switches, keeping the saved model selection as it is. Without a saved
 /// model the file holds the switches alone.
 pub(super) fn save_switches(store: &Store, switches: AgentSwitches) -> Result<(), WorkbenchError> {
-    let saved = saved_settings(store)?
+    let stored = saved_settings(store)?;
+    let saved = stored
         .configuration
         .map(|saved| saved.with_switches(switches));
-    write_settings(store, saved.as_ref(), &switches)
+    write_settings(
+        store,
+        saved.as_ref(),
+        &switches,
+        &stored.codex,
+        &stored.claude,
+    )
+}
+
+/// Atomically saves Codex's settings, keeping the model selection, the switches and Claude Code's
+/// section as they are (SPEC-010 E14). The selection's `executable_path` is a mirror no reader
+/// uses for resolution, so it is not rewritten.
+pub(super) fn save_codex(store: &Store, codex: &CodexSettings) -> Result<(), WorkbenchError> {
+    let stored = saved_settings(store)?;
+    write_settings(
+        store,
+        stored.configuration.as_ref(),
+        &stored.switches,
+        codex,
+        &stored.claude,
+    )
+}
+
+/// Atomically saves Claude Code's section, keeping the Codex selection and the switches as they
+/// are (SPEC-010 E12).
+pub(super) fn save_claude(
+    store: &Store,
+    claude: &ClaudeCodeSettings,
+) -> Result<(), WorkbenchError> {
+    let stored = saved_settings(store)?;
+    write_settings(
+        store,
+        stored.configuration.as_ref(),
+        &stored.switches,
+        &stored.codex,
+        claude,
+    )
 }
 
 fn write_settings(
     store: &Store,
     configuration: Option<&AgentConfiguration>,
     switches: &AgentSwitches,
+    codex: &CodexSettings,
+    claude: &ClaudeCodeSettings,
 ) -> Result<(), WorkbenchError> {
     let mut body = String::from(
         "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\n",
@@ -305,24 +375,132 @@ fn write_settings(
         switches.skills_enabled,
         switches.debug_diagnostics,
     ));
+    // Builds before SPEC-010 read only `[provider]` and skip the sections below. Codex's section is
+    // always written: without it a reader takes the mirrored `executable_path` above as the
+    // person's choice.
+    body.push_str(&format!(
+        "\n[{CODEX_SECTION}]\nenabled = {}\n",
+        codex.enabled
+    ));
+    if let Some(path) = &codex.executable_path {
+        body.push_str(&format!(
+            "executable_path = {}\n",
+            serde_json::to_string(path)?
+        ));
+    }
+    // A file that never turned Claude Code on keeps its earlier shape.
+    if *claude != ClaudeCodeSettings::default() {
+        body.push_str(&format!(
+            "\n[{CLAUDE_SECTION}]\nenabled = {}\n",
+            claude.enabled
+        ));
+        if let Some(path) = &claude.executable_path {
+            body.push_str(&format!(
+                "executable_path = {}\n",
+                serde_json::to_string(path)?
+            ));
+        }
+    }
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
 }
 
+/// The section header of Claude Code's settings, without brackets.
+const CLAUDE_SECTION: &str = "provider.claude";
+/// The section header of Codex's settings, without brackets.
+const CODEX_SECTION: &str = "provider.codex";
+
+/// The `enabled` and `executable_path` keys of a provider section; `None` for a missing `enabled`.
+fn parse_provider_section(
+    values: &BTreeMap<&str, &str>,
+    name: &str,
+) -> Result<(Option<bool>, Option<String>), WorkbenchError> {
+    let invalid =
+        || WorkbenchError::InvalidInput(format!("Invalid {name} setting in settings.toml."));
+    if values
+        .keys()
+        .any(|key| !["enabled", "executable_path"].contains(key))
+    {
+        return Err(invalid());
+    }
+    Ok((
+        values
+            .get("enabled")
+            .map(|value| value.parse::<bool>().map_err(|_| invalid()))
+            .transpose()?,
+        values
+            .get("executable_path")
+            .map(|value| serde_json::from_str(value).map_err(|_| invalid()))
+            .transpose()?,
+    ))
+}
+
+/// Reads `[provider.claude]` from its `values`; an absent section is the default (off).
+fn parse_claude(values: &BTreeMap<&str, &str>) -> Result<ClaudeCodeSettings, WorkbenchError> {
+    let (enabled, executable_path) = parse_provider_section(values, "Claude Code")?;
+    Ok(ClaudeCodeSettings {
+        enabled: enabled.unwrap_or(false),
+        executable_path,
+    })
+}
+
+/// Reads `[provider.codex]` from its `values`. `section` tells whether the file has the section:
+/// without it Codex is on and the legacy `[provider]` `executable_path` (`legacy`) is the saved
+/// path, as it was before Codex could be turned off; with it, the section decides and a missing
+/// path is detection.
+fn parse_codex(
+    values: &BTreeMap<&str, &str>,
+    section: bool,
+    legacy: Option<String>,
+) -> Result<CodexSettings, WorkbenchError> {
+    if !section {
+        return Ok(CodexSettings {
+            enabled: true,
+            executable_path: legacy,
+        });
+    }
+    let (enabled, executable_path) = parse_provider_section(values, "Codex")?;
+    Ok(CodexSettings {
+        enabled: enabled.unwrap_or(true),
+        executable_path,
+    })
+}
+
 fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
-    let mut provider = false;
+    /// The section a line belongs to; other sections are left to their own readers.
+    enum Section {
+        Provider,
+        Codex,
+        Claude,
+        Other,
+    }
+    let mut section = Section::Other;
     let mut values = BTreeMap::new();
+    let mut codex_values = BTreeMap::new();
+    let mut codex_section = false;
+    let mut claude_values = BTreeMap::new();
     for raw in source.lines() {
         let line = raw.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            provider = line == "[provider]";
+            section = match &line[1..line.len() - 1] {
+                "provider" => Section::Provider,
+                CODEX_SECTION => {
+                    codex_section = true;
+                    Section::Codex
+                }
+                CLAUDE_SECTION => Section::Claude,
+                _ => Section::Other,
+            };
             continue;
         }
-        if !provider {
-            continue;
-        }
+        let values = match section {
+            Section::Provider => &mut values,
+            Section::Codex => &mut codex_values,
+            Section::Claude => &mut claude_values,
+            Section::Other => continue,
+        };
         let Some((key, value)) = line.split_once('=') else {
             return Err(WorkbenchError::InvalidInput(
                 "Invalid provider setting in settings.toml.".into(),
@@ -334,6 +512,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
             ));
         }
     }
+    let claude = parse_claude(&claude_values)?;
     let string = |name| {
         values
             .get(name)
@@ -379,6 +558,8 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         return Ok(ProviderSettings {
             configuration: None,
             switches,
+            codex: parse_codex(&codex_values, codex_section, None)?,
+            claude,
         });
     }
     // A file written before schema 12 has no `model_provider`: its model is a Codex model, the
@@ -391,9 +572,11 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
     } else {
         ProviderKind::Codex
     };
+    let executable_path: String = string("executable_path")?;
     Ok(ProviderSettings {
+        codex: parse_codex(&codex_values, codex_section, Some(executable_path.clone()))?,
         configuration: Some(AgentConfiguration {
-            executable_path: string("executable_path")?,
+            executable_path,
             model: ModelRef {
                 provider,
                 model_id: string("model")?,
@@ -405,6 +588,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
             debug_diagnostics: switches.debug_diagnostics,
         }),
         switches,
+        claude,
     })
 }
 pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
@@ -709,6 +893,139 @@ mod tests {
             )
             .is_err()
         );
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// SPEC-010 E12: Claude Code's section is optional and independent. A file without it (every
+    /// earlier file) reads as Claude Code off with Codex unchanged; saving it keeps the Codex
+    /// selection and switches, and saving those keeps it.
+    #[test]
+    fn the_claude_code_section_is_optional_and_kept_by_every_writer() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-claude-settings-{}", uuid::Uuid::new_v4()));
+        let store =
+            Store::open(crate::storage::DataDirectory::acquire(&directory, "test").unwrap())
+                .unwrap();
+        let selection = AgentConfiguration {
+            executable_path: "/fixture/codex".into(),
+            model: ModelRef::codex("gpt-6-astra"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        save_configuration(&store, &selection).unwrap();
+        let before = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
+        assert!(
+            !before.contains("provider.claude"),
+            "an untouched file keeps its shape"
+        );
+        assert_eq!(
+            saved_settings(&store).unwrap().claude,
+            ClaudeCodeSettings::default()
+        );
+
+        let claude = ClaudeCodeSettings {
+            enabled: true,
+            executable_path: Some("/fixture/claude".into()),
+        };
+        save_claude(&store, &claude).unwrap();
+        save_switches(&store, AgentSwitches::default()).unwrap();
+        save_configuration(&store, &selection).unwrap();
+        let saved = saved_settings(&store).unwrap();
+        assert_eq!(saved.claude, claude);
+        assert_eq!(saved.configuration, Some(selection));
+        let source = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
+        assert!(
+            source.starts_with(&before),
+            "the [provider] section is unchanged"
+        );
+        assert!(source.contains(
+            "[provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\n"
+        ));
+        for invalid in ["enabled = maybe", "enabled = true\ncolor = \"blue\""] {
+            let changed = source.replace("\nenabled = true", &format!("\n{invalid}"));
+            assert_ne!(changed, source);
+            assert!(parse_settings(&changed).is_err(), "{invalid}");
+        }
+        drop(store);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// SPEC-010 E14: a file written before Codex could be turned off reads as Codex on with its
+    /// `[provider]` path as the saved executable; once the section exists it decides, and a
+    /// missing path there is detection. An unknown or malformed key is refused.
+    #[test]
+    fn the_codex_section_defaults_to_on_with_the_legacy_path() {
+        let legacy = "[provider]\nexecutable_path = \"/fixture/codex\"\nmodel_provider = \"codex\"\nmodel = \"m\"\nreasoning_effort = \"high\"\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\n";
+        assert_eq!(
+            parse_settings(legacy).unwrap().codex,
+            CodexSettings {
+                enabled: true,
+                executable_path: Some("/fixture/codex".into()),
+            }
+        );
+        assert_eq!(
+            parse_settings(&format!("{legacy}\n[provider.codex]\nenabled = false\n"))
+                .unwrap()
+                .codex,
+            CodexSettings {
+                enabled: false,
+                executable_path: None,
+            }
+        );
+        let switches_only = "[provider]\nmcp_servers_enabled = true\nplugins_enabled = true\nskills_enabled = true\n";
+        assert_eq!(
+            parse_settings(switches_only).unwrap().codex,
+            CodexSettings::default()
+        );
+        for invalid in ["enabled = maybe", "color = \"blue\""] {
+            assert!(
+                parse_settings(&format!("{legacy}\n[provider.codex]\n{invalid}\n")).is_err(),
+                "{invalid}"
+            );
+        }
+    }
+
+    /// Choosing a model never pins a detected executable, while a selection that names another
+    /// executable than the one resolved is the person's choice and is kept as the Codex path.
+    #[test]
+    fn a_selection_pins_only_an_executable_the_person_chose() {
+        let directory =
+            std::env::temp_dir().join(format!("peer-codex-pin-{}", uuid::Uuid::new_v4()));
+        let store =
+            Store::open(crate::storage::DataDirectory::acquire(&directory, "test").unwrap())
+                .unwrap();
+        let detected = codex_executable(&CodexSettings::default())
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        let mut selection = AgentConfiguration {
+            executable_path: detected,
+            model: ModelRef::codex("gpt-6-astra"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        save_configuration(&store, &selection).unwrap();
+        assert_eq!(saved_settings(&store).unwrap().codex.executable_path, None);
+
+        selection.executable_path = crate::test_support::absolute("/fixture/chosen-codex");
+        save_configuration(&store, &selection).unwrap();
+        let saved = saved_settings(&store).unwrap();
+        assert_eq!(
+            saved.codex.executable_path.as_deref(),
+            Some(selection.executable_path.as_str())
+        );
+        // Resetting to detection keeps the model selection.
+        save_codex(&store, &CodexSettings::default()).unwrap();
+        let reset = saved_settings(&store).unwrap();
+        assert_eq!(reset.codex, CodexSettings::default());
+        assert_eq!(reset.configuration.unwrap().model, selection.model);
         drop(store);
         std::fs::remove_dir_all(directory).unwrap();
     }

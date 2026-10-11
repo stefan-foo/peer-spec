@@ -192,6 +192,13 @@ pub(super) fn admit(
     if run.status != AgentRunStatus::Running || persistence::cancellation_requested(db, run_id)? {
         return Err(not_accepting());
     }
+    let provider = run.requested_model.provider;
+    if provider.steer_turn() == super::Capability::Unavailable {
+        return Err(WorkbenchError::Conflict(format!(
+            "{} turns cannot be steered yet. The comment remains posted; send it again after the turn ends.",
+            provider.display_name()
+        )));
+    }
     let templates = &prepared.templates;
     let prepared_repository = &prepared.repository;
     {
@@ -204,7 +211,7 @@ pub(super) fn admit(
             .optional()?
             .ok_or_else(|| {
                 WorkbenchError::Conflict(
-                    "Wait for Codex to acknowledge the active turn before steering.".into(),
+                    "Wait for the agent to acknowledge the active turn before steering.".into(),
                 )
             })?;
         let body: String = db.query_row("SELECT v.body FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version WHERE m.id=?1 AND m.conversation_id=?2 AND m.version=?3 AND v.actor='local-human'",params![message_id,run.conversation_id,expected_message_version],|r|r.get(0)).optional()?

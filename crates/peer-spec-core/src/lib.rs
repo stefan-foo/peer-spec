@@ -21,6 +21,7 @@ pub mod heading_anchor;
 mod instrumentation;
 mod journal;
 mod operations;
+pub mod people;
 mod platform;
 pub mod preferences;
 mod projects;
@@ -52,6 +53,9 @@ pub use catalog_view::{
 pub use change_feed::{
     ChangeKind, ChangeNotice, LONGEST_WAIT, OperationOutcome, OperationProgress, SUBSCRIBER_QUEUE,
     SettingsArea,
+};
+pub use collaboration::hosting::{
+    GeneralAccess, ShareOptions, SharePerson, ShareRequest, ShareState, ShareStatus,
 };
 pub use creation::SpecificationOrigin;
 pub use diagnostics::{DiagnosticsExport, HostDiagnosticFacts};
@@ -212,6 +216,8 @@ impl Workbench {
         let runs = agent::recover(&store)?.failures;
         // Follow-ups are never sent automatically after a restart; the person sends them again.
         agent::hold_follow_ups_after_restart(&store.connection)?;
+        // Shared-specification replicas reconnect only when the person asks.
+        collaboration::replica::pause_after_restart(&store.connection)?;
         let operations = review::recover(&store)?
             .into_iter()
             .map(|unrecorded| {

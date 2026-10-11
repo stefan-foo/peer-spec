@@ -4,7 +4,10 @@
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
 //! files; these commands only forward its calls on the lane the native app's FFI uses.
 
-use peer_spec_core::agent::{AgentConfiguration, AgentSwitches, ContainmentStatus, ProviderState};
+use peer_spec_core::agent::{
+    AgentConfiguration, AgentSwitches, ClaudeCodeSettings, CodexSettings, ContainmentStatus,
+    ProviderState,
+};
 use peer_spec_core::preferences::InlineChatDefaults;
 use peer_spec_core::{Lane, WorkbenchFailure};
 use serde::Serialize;
@@ -71,6 +74,52 @@ pub async fn containment_status(
     )
     .await
     .map(ContainmentStatusView::from)
+}
+
+/// The saved Claude Code section (turned on, optional executable path). Reads the settings file
+/// only; nothing starts.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn claude_code_settings(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<ClaudeCodeSettings, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.claude_code_settings()).await
+}
+
+/// Saves the Claude Code section, keeping the Codex selection and the switches.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_claude_code_settings(
+    launched: State<'_, LaunchedWorkbench>,
+    settings: ClaudeCodeSettings,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_claude_code_settings(settings)
+    })
+    .await
+}
+
+/// The saved Codex settings (turned on, optional executable path). Reads the settings file only;
+/// nothing starts.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn codex_settings(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<CodexSettings, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.codex_settings()).await
+}
+
+/// Saves the Codex settings, keeping the model selection, the switches and Claude Code's section.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_codex_settings(
+    launched: State<'_, LaunchedWorkbench>,
+    settings: CodexSettings,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_codex_settings(settings)
+    })
+    .await
 }
 
 /// Validates `configuration` against the models its provider advertises (for Codex, a real

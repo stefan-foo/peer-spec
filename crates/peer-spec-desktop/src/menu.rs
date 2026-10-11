@@ -23,6 +23,7 @@ pub(crate) const APP_COMMAND_EVENT: &str = "app-command";
 /// The action ids the interface understands (`desktop/src/app/appCommands.ts`).
 const ADD_PROJECT: &str = "add_project";
 const ADD_SPECIFICATION: &str = "add_specification";
+const JOIN_SPECIFICATION: &str = "join_specification";
 const RENAME_PROJECT: &str = "rename_project";
 const CLOSE_PROJECT: &str = "close_project";
 const REFRESH_PROJECT: &str = "refresh_project";
@@ -57,6 +58,13 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "Add specification…",
         true,
         Some("CmdOrCtrl+N"),
+    )?;
+    let join_specification = MenuItem::with_id(
+        app,
+        JOIN_SPECIFICATION,
+        "Join shared specification…",
+        true,
+        Some("CmdOrCtrl+Shift+J"),
     )?;
     let rename_project = MenuItem::with_id(
         app,
@@ -155,6 +163,7 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &add_project,
             &add_specification,
+            &join_specification,
             &PredefinedMenuItem::separator(app)?,
             &rename_project,
             &close_project,
