@@ -14,6 +14,8 @@ export interface SelectableListProps<T> {
   /** The selected item's id, or `undefined` when nothing is selected. */
   selectedId: string | undefined;
   onSelect: (id: string) => void;
+  /** Called with the row's id after a pointer click on it selected it, including a click on the selected row. */
+  onActivate?: (id: string) => void;
   renderItem: (item: T, state: { selected: boolean }) => ReactNode;
   /** Shown instead of the list when `items` is empty. */
   emptyContent?: ReactNode;
@@ -35,6 +37,7 @@ export function SelectableList<T>({
   getId,
   selectedId,
   onSelect,
+  onActivate,
   renderItem,
   emptyContent,
   startsGroup,
@@ -95,6 +98,7 @@ export function SelectableList<T>({
               data-selected={selected}
               onClick={() => {
                 onSelect(id);
+                onActivate?.(id);
               }}
             >
               {renderItem(item, { selected })}
