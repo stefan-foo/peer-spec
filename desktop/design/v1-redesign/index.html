@@ -945,7 +945,7 @@ function documentView() {
       <div class="dtab" title="Analysis, ADR-001">More ${ic("down")}</div>
       <div class="tab-ind" id="tabind"></div>
       <div style="flex:1"></div>
-      ${review ? "" : `<button class="cmt-btn" data-act="cmode" aria-pressed="${S.cmode}" title="Comment mode · C">${ic("chat")}Comment<kbd>C</kbd></button>`}
+      ${review ? "" : `<button class="cmt-btn" data-act="cmode" aria-pressed="${S.cmode}" title="Comment mode · C">${ic("chat")}${S.cmode ? "Commenting" : "Comment"}<kbd>${S.cmode ? "Esc" : "C"}</kbd></button>`}
       <div class="mseg"><span class="on">Read</span><span>Source</span></div><span class="zoom">100%</span>
       <button class="ib" title="View: outline, find, open in editor">${ic("more")}</button>
     </div>
@@ -1337,7 +1337,7 @@ mock.addEventListener("click", (e) => {
   else if (a === "model") { S.modelMenu = S.modelMenu === t.dataset.k ? null : t.dataset.k; keepDraft(render); }
   else if (a === "pick-model") { S.model = t.dataset.v; S.modelMenu = null; keepDraft(render); }
   else if (a === "pick-effort") { S.effort = t.dataset.v; S.modelMenu = null; keepDraft(render); }
-  else if (a === "cmode") { S.cmode = !S.cmode; S.draft = null; render(); }
+  else if (a === "cmode") { S.cmode = !S.cmode; S.draft = null; render(); mock.focus({ preventScroll: true }); }
   else if (a === "fc-cancel") { S.draft = null; render(); }
   else if (a === "fc-send") sendDraft();
   else if (a === "fc-mode") { S.draftMode = t.dataset.m; const v = $("#fc-ta", mock)?.value; render(); if (v) $("#fc-ta", mock).value = v; }
@@ -1381,6 +1381,13 @@ mock.addEventListener("keydown", (e) => {
   }
 });
 
+// Escape also works when focus has left the window mock (for example after a control re-rendered).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape" || mock.contains(document.activeElement)) return;
+  if (!(S.cmode || S.draft || S.crumb || S.modelMenu || S.agents || S.navPeek || S.thread)) return;
+  mock.focus({ preventScroll: true });
+  mock.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+});
 /* ---------- controls ---------- */
 function syncSeg() {
   const v = { scene: S.scene, nav: S.nav, pnl: S.pnl, width: String(S.width), theme: S.theme };
