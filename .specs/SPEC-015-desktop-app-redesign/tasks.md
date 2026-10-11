@@ -5,6 +5,11 @@
 - Status: **Proposed worklist, 2026-10-11. Not authorized.** Inputs: [requirements](requirements.md), [design](design.md), [proposal](../../desktop/design/v1-redesign/proposal.md), [prototype](../../desktop/design/v1-redesign/index.html).
 - Sizes: S (under half a day), M (about a day), L (two to three days), XL (split before starting).
 - Each task ends with its focused checks and a capture of the real window at 1200×800 and 1440×900 in light and dark.
+- Implementation started 2026-10-11 on branch `feature/SPEC-015-desktop-redesign` at the user's request. Working
+  assumptions, pending the user's confirmation: the open questions take their proposed defaults where they lie inside
+  this specification (Q1 retire the inline card, Q2 persist reading positions and recent specifications, Q4 Ctrl+B and
+  Ctrl+Shift+F); Q3 is not built (G2); Q5–Q7 are outside this increment. T12 waits for SPEC-012's context and limit
+  reads (not in the core yet); T13 waits for G3 (SPEC-009 P0–P6 not complete).
 
 ### Gates
 
