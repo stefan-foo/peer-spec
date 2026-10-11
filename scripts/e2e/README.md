@@ -54,7 +54,7 @@ suspended; the failure message lists the ended PIDs. The app's own job (see
 
 | Scenario | What it does |
 |---|---|
-| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each) |
+| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each); in a short window checks the overview track replacing the scroll bar: track and visible part drawn, native bar hidden, a click on the track and PageDown in the document both scroll |
 | `settings` | Ctrl+, then every Settings page |
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
 | `home` | Adds the project, restarts the app (Home with its Home row selected, the start composer with no project chosen, no document tools in the title bar), expands the project and shows the specification, restarts again (the window reopens on that specification, its project expanded), then chooses the Home row |
