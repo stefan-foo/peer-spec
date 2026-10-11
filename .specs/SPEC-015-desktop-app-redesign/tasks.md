@@ -26,6 +26,20 @@
 | Renderer protocol regeneration | `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1` with the renderer_protocol test |
 | End-to-end on the real window | `pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs <scenario>` |
 
+### Design alignment pass (2026-10-11)
+
+After a review of the running app: the title bar reserves the agent status and panel-toggle slots so the search field
+keeps its place across agent states and between Home and a specification (toolbar scenario asserts it); the needs-you
+state is amber text and dot; navigator, breadcrumb, search field, document bar, Home/project page, Settings, the
+Discussions panel and thread, the shared Composer (segmented mode, model chip, square Send), reader headings,
+selection, comment composer and review bar follow the prototype more closely. User decisions kept over the prototype:
+the scalable centred page column, single-column Home, "Nothing needs your attention", the accent tab underline and no
+explanatory text. Validated: all 20 end-to-end scenarios pass on a clean rebuild
+(`node scripts/e2e/run.mjs`), plus typecheck, lint and vitest. Not done: pin author initials (no author data in the interface), rendered-prose inline change
+blocks, "Same as Discussions" model choice (the stored setting has no inheritance), a theme segmented control, and a
+screenshot comparison by verification agents. Collaboration avatars can still move the search field on shared
+specifications.
+
 ## Phase 0 — Foundations
 
 - [ ] **T1 Tokens, type and contrast** (M). REQ-097.1–3. Tokens of proposal §5; remove raw colours, radii, z-index; 12 px caption; tooltip component.
