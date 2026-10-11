@@ -192,6 +192,7 @@ describe("what a change in the discussions state re-renders", () => {
   }
 
   const session = typingSession();
+  const opened = vi.fn();
   const needsYou: LoadedList = {
     items: [],
     hasMore: false,
@@ -215,7 +216,7 @@ describe("what a change in the discussions state re-renders", () => {
             place: "all",
             onPlaceChange: () => undefined,
             listRef: null,
-            onOpen: () => undefined,
+            onOpen: opened,
           }),
           h(Reader, { key: "reader" }),
           h(ComposerProbe, { key: "composer", session }),
@@ -227,6 +228,7 @@ describe("what a change in the discussions state re-renders", () => {
     renders.rows = 0;
     renders.reader = 0;
     renders.composer = 0;
+    opened.mockClear();
   });
 
   afterEach(() => {
@@ -271,6 +273,20 @@ describe("what a change in the discussions state re-renders", () => {
       discussions.openDiscussionIn("s2", "x1");
     });
     expect(renders).toEqual({ rows: 0, reader: 0, composer: 0 });
+  });
+
+  it("opens the clicked row, not the one selected before the click", () => {
+    act$((discussions) => {
+      discussions.select("c1");
+    });
+    const row = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((option) =>
+      option.textContent.includes("Scope"),
+    );
+    if (row === undefined) throw new Error("no Scope row");
+    act(() => {
+      row.click();
+    });
+    expect(opened).toHaveBeenCalledWith("pointer", "c2");
   });
 
   it("re-renders the reader when a thread opens, for its focused marker", () => {
