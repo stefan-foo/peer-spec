@@ -74,7 +74,7 @@ function rowLabel(node: TreeNode): string {
     case "specification":
       return node.row.specification.title;
     case "show_more":
-      return "Show more";
+      return `Show ${String(node.row.remaining)} more`;
     case "show_less":
       return "Show less";
     case "notice":
@@ -506,7 +506,7 @@ export function CatalogTree({
       }
       case "show_more":
       case "show_less": {
-        const label = node.row.kind === "show_more" ? "Show more" : "Show less";
+        const label = node.row.kind === "show_more" ? `Show ${String(node.row.remaining)} more` : "Show less";
         return (
           <li key={node.id} {...common} aria-label={label}>
             <div className={rowClass("more")} onClick={select}>

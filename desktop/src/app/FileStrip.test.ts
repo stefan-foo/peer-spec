@@ -59,7 +59,8 @@ describe("FileStrip", () => {
   it("shows quick tabs for the conventional documents and the Documents pop-up", () => {
     const view = strip(conventional, "requirements.md");
     expect(query(view.container, '[role="tablist"]').getAttribute("aria-label")).toBe("Documents");
-    expect(labels(view.container)).toEqual(["Requirements", "Design", "Tasks", ""]);
+    expect(labels(view.container)).toEqual(["Requirements", "Design", "Tasks", "More"]);
+    expect(tabs(view.container)[3]?.getAttribute("aria-label")).toBe("More documents");
     expect(tabs(view.container).map((tab) => tab.getAttribute("aria-selected"))).toEqual([
       "true",
       "false",
@@ -128,19 +129,20 @@ describe("FileStrip", () => {
       "requirements.md",
       "design.md",
       "tasks.md",
-      "adrs/",
       "ADR-001-opening.md",
-      "Other files",
       "gwt.yaml",
     ]);
-    // Section headings are not choices.
-    expect(menuItems().filter((item) => (item as HTMLButtonElement).disabled)).toHaveLength(2);
+    // Section headings are headers, not choices.
+    expect([...document.querySelectorAll(".ps-menu-header")].map((header) => header.textContent)).toEqual([
+      "adrs/",
+      "Other files",
+    ]);
     expect(menuItems().find((item) => item.getAttribute("aria-checked") === "true")?.textContent).toBe(
       "design.md",
     );
     // No filter for a short list.
     expect(document.querySelector(".ps-menu-filter-field")).toBeNull();
-    click(menuItems()[4] as HTMLElement);
+    click(menuItems()[3] as HTMLElement);
     expect(onOpen).toHaveBeenCalledWith("adrs/ADR-001-opening.md");
     view.unmount();
   });
@@ -157,7 +159,7 @@ describe("FileStrip", () => {
     expect(field.value).toBe("d");
     expect(document.activeElement).toBe(field);
     typeInto(field, "doc");
-    expect(menuItems().map((item) => item.textContent)).toEqual(["docs/", "a.md", "b.md", "c.md"]);
+    expect(menuItems().map((item) => item.textContent)).toEqual(["a.md", "b.md", "c.md"]);
     // Return chooses the first remaining document.
     pressKey(field, "Enter");
     expect(onOpen).toHaveBeenCalledWith("docs/a.md");

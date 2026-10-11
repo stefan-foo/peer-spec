@@ -40,6 +40,15 @@ describe("quick documents", () => {
     ]);
   });
 
+  it("leads with README when the specification has one", () => {
+    expect(quickDocuments([entry("README.md"), ...conventional]).map((tab) => tab.label)).toEqual([
+      "README",
+      "Requirements",
+      "Design",
+      "Tasks",
+    ]);
+  });
+
   it("assumes nothing when they are absent, and ignores look-alikes", () => {
     expect(quickDocuments(other)).toEqual([]);
     expect(
