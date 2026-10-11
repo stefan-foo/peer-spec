@@ -2,18 +2,16 @@ import type { ReactElement } from "react";
 
 import { InlineNotice, PopUpButton, useFocusAfterBusy } from "../../components";
 import type { EditingMode } from "../../generated/bindings";
-import { modeChoices, modeName, singleWorkerNote } from "./editingModel";
+import { modeChoices, modeName } from "./editingModel";
 import type { EditingState } from "./useEditing";
 
 import "./activity.css";
 
 /**
- * The control for a specification's agent mode (At the same time, One at a time), shared by the
- * Activity popover and Settings, so both entry points show and change the same core state and
- * follow the same `EditingChanged` notices. The core applies a selected mode when existing editing
- * work settles; until then the selection is saved and `mode_change_pending` says so. A
- * specification another app put in Single worker mode shows that mode as a disabled entry, so the
- * pop-up names it and offers only the two modes to switch to (decision 4, DESIGN.md 60).
+ * The control for a specification's agent mode (`modeChoices`), shared by the Activity popover and
+ * Settings, so both entry points show and change the same core state and follow the same
+ * `EditingChanged` notices. The core applies a selected mode when existing editing work settles;
+ * until then the selection is saved and `mode_change_pending` says so.
  */
 export function AgentModePicker({
   editing,
@@ -27,15 +25,11 @@ export function AgentModePicker({
 }): ReactElement {
   const { activity, actions, busy } = editing;
   useFocusAfterBusy(busy);
-  const options =
-    activity?.selected_mode === "SingleWorker"
-      ? [{ value: "SingleWorker" as const, label: modeName("SingleWorker"), disabled: true }, ...modeChoices]
-      : modeChoices;
   return (
     <PopUpButton<EditingMode>
       label="Agent mode"
       size={size}
-      options={options}
+      options={modeChoices}
       value={activity?.selected_mode ?? "ParallelSessions"}
       disabled={activity === null || actions === null || busy}
       onChange={(mode) => {
@@ -48,20 +42,10 @@ export function AgentModePicker({
   );
 }
 
-/**
- * What the selected mode waits for, while it is not effective yet, or why Single worker is shown
- * read-only.
- */
+/** What the selected mode waits for, while it is not effective yet. */
 export function AgentModeNote({ editing }: { editing: EditingState }): ReactElement | null {
   const { activity } = editing;
   if (activity === null) return null;
-  if (activity.selected_mode === "SingleWorker" && !activity.mode_change_pending) {
-    return (
-      <p className="agent-mode-note" role="status">
-        {singleWorkerNote}
-      </p>
-    );
-  }
   if (!activity.mode_change_pending) return null;
   return (
     <p className="agent-mode-note" role="status">
