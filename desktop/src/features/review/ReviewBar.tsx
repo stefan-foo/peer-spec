@@ -1,4 +1,4 @@
-import { Button } from "../../components";
+import { Button, Tooltip } from "../../components";
 import type { OutstandingSuggestion } from "./specificationReview";
 
 /** Pinned host toolbar; counts and bulk scope describe the exact outstanding core previews shown. */
@@ -64,45 +64,67 @@ export function ReviewBar({
                 {position.index} of {position.total}
               </span>
             )}
-            <Button
-              aria-label="Previous suggested change"
-              title="Previous suggested change ([ or K)"
-              disabled={busy || !canPrevious}
-              onClick={onPrevious}
-            >
-              Previous
-            </Button>
-            <Button
-              aria-label="Next suggested change"
-              title="Next suggested change (] or J)"
-              disabled={busy || !canNext}
-              onClick={onNext}
-            >
-              Next
-            </Button>
+            <Tooltip label="Previous suggested change" shortcut="[ or K">
+              {({ ref, describedBy }) => (
+                <Button
+                  ref={ref}
+                  aria-label="Previous suggested change"
+                  aria-describedby={describedBy}
+                  disabled={busy || !canPrevious}
+                  onClick={onPrevious}
+                >
+                  Previous
+                </Button>
+              )}
+            </Tooltip>
+            <Tooltip label="Next suggested change" shortcut="] or J">
+              {({ ref, describedBy }) => (
+                <Button
+                  ref={ref}
+                  aria-label="Next suggested change"
+                  aria-describedby={describedBy}
+                  disabled={busy || !canNext}
+                  onClick={onNext}
+                >
+                  Next
+                </Button>
+              )}
+            </Tooltip>
           </>
         )}
-        <Button
-          disabled={busy || !canReject}
-          aria-label={`Reject all ${String(outstanding)} suggestions in this specification`}
-          title={`Reject all ${String(outstanding)} suggestions in this specification without changing source files`}
-          onClick={() => {
-            onDecide("reject");
-          }}
+        <Tooltip
+          label={`Reject all ${String(outstanding)} suggestions in this specification without changing source files`}
         >
-          Reject all
-        </Button>
-        <Button
-          variant="prominent"
-          disabled={busy || !canAccept}
-          aria-label={`Accept all ${scope} in this specification`}
-          title={`Accept all ${scope} in this specification`}
-          onClick={() => {
-            onDecide("acceptAll");
-          }}
-        >
-          Accept all {changes}
-        </Button>
+          {({ ref, describedBy }) => (
+            <Button
+              ref={ref}
+              disabled={busy || !canReject}
+              aria-label={`Reject all ${String(outstanding)} suggestions in this specification`}
+              aria-describedby={describedBy}
+              onClick={() => {
+                onDecide("reject");
+              }}
+            >
+              Reject all
+            </Button>
+          )}
+        </Tooltip>
+        <Tooltip label={`Accept all ${scope} in this specification`}>
+          {({ ref, describedBy }) => (
+            <Button
+              ref={ref}
+              variant="prominent"
+              disabled={busy || !canAccept}
+              aria-label={`Accept all ${scope} in this specification`}
+              aria-describedby={describedBy}
+              onClick={() => {
+                onDecide("acceptAll");
+              }}
+            >
+              Accept all {changes}
+            </Button>
+          )}
+        </Tooltip>
       </div>
       {unplaced.length > 0 && (
         <div className="reader-review-unplaced">
