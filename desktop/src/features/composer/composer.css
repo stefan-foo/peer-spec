@@ -127,6 +127,16 @@
   max-width: 180px;
 }
 
+/* A model or level with nothing else to choose reads as text, not as a pop-up (D12). */
+.composer-agent-static {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .composer-progress {
   display: inline-block;
   flex: 0 0 auto;

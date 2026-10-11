@@ -55,7 +55,8 @@ suspended; the failure message lists the ended PIDs. The app's own job (see
 | Scenario | What it does |
 |---|---|
 | `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each); in a short window checks the overview track replacing the scroll bar: track and visible part drawn, native bar hidden, a click on the track and PageDown in the document both scroll |
-| `settings` | Ctrl+, then every Settings page |
+| `settings` | Ctrl+, then every Settings section |
+| `settings-page` | SPEC-015 REQ-094: Settings covers the whole window with Back, its title and no workspace controls, and the workspace is inert; search filters sections and rows and Escape clears it first; the reading size changes the open document; Agent > Advanced hides a model and a level (the last shown ones are disabled) and a composer then reads "Astra · low" as plain text (SCN-303; needs the fake-codex binary) |
 | `appearance` | The reader with Light and then Dark chosen in Settings > General |
 | `home` | Adds the project, restarts the app (Home with its Home row selected, the start composer with no project chosen, no document tools in the title bar), expands the project and shows the specification, restarts again (the window reopens on that specification, its project expanded), then chooses the Home row |
 | `discussions` | Posts a block comment (a word chosen in comment pointer mode) and a specification-wide one (the start field), then checks Document and Discussions: no discussion column beside the reader, one list with both kinds (Needs you first when present), the block thread's passage and Show in document opening its card, the reading position after Ctrl+Shift+D twice, and the layout at 1500 x 1000 and 900 x 700 (emulated viewport; one column with Back) |

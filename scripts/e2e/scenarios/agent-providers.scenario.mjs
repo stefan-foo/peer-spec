@@ -18,7 +18,7 @@ const checked = (window, label) =>
 
 async function openAgentSettings(window) {
   await window.press(",", { ctrl: true });
-  await window.waitForSelector("dialog.settings-dialog");
+  await window.waitForSelector(".settings-view");
   await window.clickByName("Agent", { role: "option" });
   await window.waitForSelector(SWITCH("Use Claude Code"));
   // The switch is disabled until the saved settings are read.
@@ -29,7 +29,7 @@ async function openAgentSettings(window) {
 
 async function closeSettings(window) {
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
 }
 
 async function expectChecked(window, label, expected) {
