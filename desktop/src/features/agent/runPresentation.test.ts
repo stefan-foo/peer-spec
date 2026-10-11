@@ -70,8 +70,8 @@ describe("steering and answers", () => {
       questions: [],
       ...flags,
     });
-    expect(questionTitle(request({ is_blocking: true }), true)).toBe("Answer to continue");
-    expect(questionTitle(request({}), true)).toBe("Answer to continue");
+    expect(questionTitle(request({ is_blocking: true }), true)).toBe("The agent is waiting for your answer");
+    expect(questionTitle(request({}), true)).toBe("The agent is waiting for your answer");
     expect(questionTitle(request({ is_blocking: false, is_async_message: true }), true)).toBe(
       "Answer when ready · agent is continuing",
     );

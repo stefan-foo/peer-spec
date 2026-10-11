@@ -34,7 +34,8 @@ describe("transcriptMarkup", () => {
     expect(markup.match(/<article class="discussion-message">/g)).toHaveLength(2);
     expect(markup.indexOf("<p>Hello</p>")).toBeLessThan(markup.indexOf("<p>An answer</p>"));
     expect(markup).toContain("<strong>You</strong>");
-    expect(markup).toContain("<strong>Codex</strong>");
+    expect(markup).toContain("<strong>Agent</strong>");
+    expect(markup).toContain(">gpt · <");
   });
 
   it("names another person and another person's agent, and the own agent by itself", () => {
@@ -49,13 +50,13 @@ describe("transcriptMarkup", () => {
       message({ actor: "claude:sonnet", author: { Provider: { provider: "claude", model: "sonnet" } } }),
     ]);
     expect(markup).toContain("<strong>Anna</strong>");
-    expect(markup).toContain("<strong>Codex · Anna's agent</strong>");
-    expect(markup).toContain("<strong>Claude Code</strong>");
+    expect(markup).toContain("<strong>Agent · Anna's agent</strong>");
+    expect(markup).not.toContain("Claude Code");
     expect(markup).toContain("for Anna");
     expect(markup).toContain("for you");
     // No avatar circle: the who-line is the name and the time, with the model and owner on hover.
     expect(markup).not.toContain("discussion-avatar");
-    expect(markup).toContain('title="Claude Code (sonnet) · for you"');
+    expect(markup).toContain('title="Agent · sonnet · for you"');
   });
 
   it("says Sending… while the host has not confirmed a message and Not sent when it refused it", () => {
@@ -85,9 +86,11 @@ describe("transcriptMarkup", () => {
     const markup = transcriptMarkup([
       message({ author: { Provider: { provider: "<img src=x>", model: '"><script>' } } }),
     ]);
+    // The provider is named only in Settings; the model is escaped where it is shown.
     expect(markup).not.toContain("<img src=x>");
+    expect(markup).not.toContain("img src=x");
     expect(markup).not.toContain("<script>");
-    expect(markup).toContain("&lt;img src=x&gt;");
+    expect(markup).toContain("&quot;&gt;&lt;script&gt;");
   });
 });
 

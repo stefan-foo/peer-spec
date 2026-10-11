@@ -128,7 +128,7 @@ export const allowsOtherAnswer = (question: AgentQuestion): boolean => question.
 /** The question form's title: what answering does to the agent. */
 export function questionTitle(request: AgentQuestionRequest, live: boolean): string {
   if (!live) return "Retained question";
-  if (isBlockingRequest(request)) return "Answer to continue";
+  if (isBlockingRequest(request)) return "The agent is waiting for your answer";
   return isAsyncMessageRequest(request) ? "Answer when ready · agent is continuing" : "Answer requested";
 }
 

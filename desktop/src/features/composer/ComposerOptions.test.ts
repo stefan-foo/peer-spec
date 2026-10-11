@@ -66,8 +66,11 @@ describe("composer model control", () => {
     const container = render();
     click(query(container, "button.composer-chip"));
     expect(document.body.textContent).not.toContain("Borealis");
-    click(query(document.body, '[role="menuitem"][aria-haspopup="menu"]'));
-    const levels = [...document.querySelectorAll('[role="menuitemradio"]')].map((entry) => entry.textContent);
+    // Reasoning is an inline segmented control under its header, not a submenu.
+    expect(document.querySelector('[role="menuitem"][aria-haspopup="menu"]')).toBeNull();
+    const levels = [...document.querySelectorAll('.ps-menu-control [role="radio"]')].map(
+      (entry) => entry.textContent,
+    );
     expect(levels).toEqual(["Low", "Medium"]);
   });
 
@@ -92,8 +95,7 @@ describe("composer model control", () => {
     ];
     const container = render();
     click(query(container, "button.composer-chip"));
-    click(query(document.body, '[role="menuitem"][aria-haspopup="menu"]'));
-    const level = query(document.body, '[role="menuitemradio"]');
+    const level = query(document.body, '.ps-menu-control [role="radio"]');
     expect(level.textContent).toBe("Low");
     click(level);
     expect(setModel).toHaveBeenCalledWith({
