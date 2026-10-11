@@ -219,11 +219,13 @@ host authority reaches the host: allowing a guest request to run on the host's a
 Off) and accepting changes. SPEC-009 currently keeps agents local and does not let guests run the host's agent, so
 this needs a decision (Q13). Guests keep their own local agents for private questions.
 
-**Agent work tab.** The Discussions panel gets a second tab, Agent work, with two groups. **Edits** follow the
-specification's agent mode: at the same time (each in its own session; edits to the same passage still wait for each
-other) or one at a time (queued in order, position shown). **Questions** (Ask) are not governed by the mode: they always
-run right away and never wait for edits. Each row shows requester, origin, elapsed time and Stop; the mode control for
-edits sits at the tab's foot.
+**Agent state stays on the discussion rows.** There is no separate agent tab. Each row's status line says what the
+agent is doing for that discussion, in words: "Waiting for your answer", "3 changes to review", "Editing
+requirements.md · 0:12", "Answering · 0:42", "Waits for the REQ-076 edit" or "Edit queued · next", and for a guest
+request "Edit request from Milo · Allow · Decline". The **Edits: parallel / in order** control sits in the list's
+filter row; it governs edits only, and questions (Ask) always run right away. Status is coloured text with a small dot
+for the two states that need the person, never filled pills; the title bar shows "3 need you · 3 running" as one quiet
+button that opens Agent work across projects.
 
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
@@ -335,7 +337,11 @@ The prototype in [index.html](index.html) shows each screen live (light and dark
 
 - Margin markers sit in the gutter between the prose and the panel: a 2 px bar along the passage and a count bubble
   at its first line. Amber when the thread needs the person.
-- Hovering a block shows "Comment" in the gutter; selecting text shows the Comment/Ask chip (NEW-3).
+- **Overview track** (kept from today's app, restyled): a 14 px strip in place of the vertical scroll bar shows the
+  visible part of the document and a mark for every discussion (amber = needs you, accent = changes to review, grey =
+  other open threads, outlined = the open thread), a diamond for each change to review, and a coloured edge for each
+  person reading in a shared session. Clicking a mark opens its thread or change; dragging the visible part scrolls.
+- Comment mode (6.7) replaces the gutter "Comment" control.
 
 ### 6.2 Specification workspace (thread open)
 
@@ -550,7 +556,7 @@ Order matters: each phase is shippable and demonstrable on its own.
 | V1-PNL-04 | Thread header per 6.2 (labelled Resolve, one overflow menu) and composer row (mode, model, Send) at 24 px targets. | |
 | V1-PNL-05 | Agent mode for the specification in the panel's header menu (BEH-6). | Settings no longer shows "This specification". |
 | V1-AGT-01 | Agent work view from the title-bar pill (AGT-1, AGT-2): groups across projects, inline answers, Stop, queued follow-ups removable until read. Replaces the Agent status popover; Home reuses the list. | e2e with a question, a pending proposal and two runs: answering inline resolves the question without opening the thread. |
-| V1-AGT-05 | Agent work tab in the Discussions panel (3.5), mode-agnostic, with the mode control at its foot. | Shows running, waiting and done requests in both modes; Stop works per request. |
+| V1-AGT-05 | Agent state on discussion rows and the Edits mode control in the filter row (3.5). | Rows show the states listed in 3.5 in both modes; questions never show as queued. |
 | V1-COL-01 | Sharing in the title bar, presence, Shared/Private, "Shared with you" on Home (3.5); after SPEC-009 P0–P6. | e2e with two app instances: invite, admit by code, follow, private row hidden from the guest. |
 | V1-COL-02 | Request routing to the requester's thread; guest requests to the host's agent behind the host setting (Q13). | A guest's Ask question appears only in the guest's thread. |
 | V1-CODE-01 | Code peek for repository citations (Q14). | Citation opens the file at the line; files outside the project are refused. |
