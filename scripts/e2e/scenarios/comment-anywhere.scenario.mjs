@@ -172,13 +172,25 @@ export async function run(app) {
     const paragraph = document.querySelector("#document p");
     const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
     let word = null;
-    for (let node = walker.nextNode(); node && word === null; node = walker.nextNode()) {
-      const match = [...node.data.matchAll(/[A-Za-z]+/g)].find((candidate) => candidate[0] === "small");
-      if (match === undefined) continue;
+    // The first visible character after the word: the pin must not cover it.
+    let next = null;
+    for (let node = walker.nextNode(); node && next === null; node = walker.nextNode()) {
+      let from = 0;
+      if (word === null) {
+        const match = [...node.data.matchAll(/[A-Za-z]+/g)].find((candidate) => candidate[0] === "small");
+        if (match === undefined) continue;
+        const range = document.createRange();
+        range.setStart(node, match.index);
+        range.setEnd(node, match.index + 5);
+        word = range.getBoundingClientRect();
+        from = match.index + 5;
+      }
+      const at = node.data.slice(from).search(/\\S/);
+      if (at === -1) continue;
       const range = document.createRange();
-      range.setStart(node, match.index);
-      range.setEnd(node, match.index + 5);
-      word = range.getBoundingClientRect();
+      range.setStart(node, from + at);
+      range.setEnd(node, from + at + 1);
+      next = range.getBoundingClientRect();
     }
     const rect = pin.getBoundingClientRect();
     return {
@@ -187,6 +199,7 @@ export async function run(app) {
       face: pin.querySelector("svg") !== null ? "glyph" : pin.textContent.trim(),
       left: rect.left, top: rect.top, width: rect.width, height: rect.height,
       wordRight: word?.right ?? null, wordMiddle: word === null ? null : word.top + word.height / 2,
+      nextLeft: next?.left ?? null, nextMiddle: next === null ? null : next.top + next.height / 2,
       tinted: CSS.highlights?.get("peer-spec-discussion-anchor-open")?.size
         + CSS.highlights?.get("peer-spec-discussion-anchor")?.size,
     };
@@ -205,6 +218,17 @@ export async function run(app) {
   ) {
     throw new StepFailure(
       `The pin is at ${JSON.stringify(pin)}; expected just after the word "small".`,
+    );
+  }
+  // The pin sits in room reserved after the word, over neither the word nor the text after it on its line.
+  if (
+    pin.left < pin.wordRight ||
+    (pin.nextLeft !== null &&
+      Math.abs(pin.nextMiddle - pin.wordMiddle) < pin.height / 2 &&
+      pin.left + pin.width > pin.nextLeft)
+  ) {
+    throw new StepFailure(
+      `The pin at ${JSON.stringify(pin)} covers the text around the word "small".`,
     );
   }
   if (!(pin.tinted >= 1))
