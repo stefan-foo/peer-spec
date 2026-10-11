@@ -1,0 +1,1262 @@
+<title>Peer Spec V1 Redesign</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;1,400&display=swap">
+<style>
+/* Layout concept: a proposal you can operate. The live prototype window is the hero; the written
+   proposal follows as a reference document with a sticky contents rail on wide screens. */
+:root {
+  --pg-bg: #f5f6f8;
+  --pg-card: #ffffff;
+  --pg-fg: #16181d;
+  --pg-muted: #575d68;
+  --pg-line: #dde0e6;
+  --pg-accent: #0b62d6;
+  --pg-amber: #9a5300;
+  --pg-amber-fill: #fff3e0;
+  --pg-green: #17663a;
+  --pg-red: #b42318;
+  --pg-code: #eef0f3;
+  --f-body: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  --f-app: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --pg-bg: #111216; --pg-card: #191b20; --pg-fg: #e6e7ea; --pg-muted: #a2a7b0; --pg-line: #2b2e35;
+    --pg-accent: #5aa2ff; --pg-amber: #f0a845; --pg-amber-fill: rgba(240,168,69,.12); --pg-green: #86dca8; --pg-red: #ff9e95; --pg-code: #22252b;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --pg-bg: #111216; --pg-card: #191b20; --pg-fg: #e6e7ea; --pg-muted: #a2a7b0; --pg-line: #2b2e35;
+  --pg-accent: #5aa2ff; --pg-amber: #f0a845; --pg-amber-fill: rgba(240,168,69,.12); --pg-green: #86dca8; --pg-red: #ff9e95; --pg-code: #22252b;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--pg-bg); color: var(--pg-fg); font: 15px/1.6 var(--f-body); margin: 0; }
+a { color: var(--pg-accent); }
+code, kbd, .mono { font-family: var(--f-mono); font-size: .88em; }
+code { background: var(--pg-code); padding: .05em .35em; border-radius: 4px; }
+kbd { border: 1px solid var(--pg-line); border-bottom-width: 2px; border-radius: 4px; padding: 0 .35em; background: var(--pg-card); white-space: nowrap; }
+h1, h2, h3, h4 { text-wrap: balance; line-height: 1.25; margin: 0; }
+p { margin: 0; }
+:focus-visible { outline: 2px solid var(--pg-accent); outline-offset: 2px; }
+
+.page { padding-inline: 16px; padding-block: 0 96px; max-width: 1480px; margin: 0 auto; }
+.masthead { padding-block: 40px 24px; display: grid; gap: 14px; max-width: 980px; }
+.masthead .status { font: 500 13px/1.4 var(--f-mono); color: var(--pg-muted); display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.masthead .status b { color: var(--pg-amber); font-weight: 500; }
+.masthead h1 { font-size: clamp(30px, 4.2vw, 46px); font-weight: 600; letter-spacing: -.015em; }
+.masthead .lede { font-size: 17px; color: var(--pg-muted); max-width: 70ch; }
+.moves { list-style: none; padding: 0; margin: 8px 0 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.moves li { background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 8px; padding: 12px 14px; font-size: 14px; line-height: 1.45; }
+.moves li b { display: block; font-weight: 600; margin-bottom: 2px; }
+
+/* ---------- Prototype stage ---------- */
+.stage { min-width: 0; background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 12px; padding: 14px; display: grid; gap: 12px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; font-size: 13px; }
+.ctl { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; max-width: 100%; }
+.ctl > span { color: var(--pg-muted); font-weight: 500; }
+.seg { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--pg-line); border-radius: 7px; overflow: hidden; background: var(--pg-bg); }
+.seg button { font: 500 12.5px/1 var(--f-body); border: 0; background: transparent; color: var(--pg-fg); padding: 7px 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--pg-line); }
+.seg button[aria-pressed="true"] { background: var(--pg-fg); color: var(--pg-card); }
+.hint { font-size: 12.5px; color: var(--pg-muted); overflow-wrap: anywhere; }
+.hint kbd { white-space: normal; }
+.hint kbd { font-size: 11px; }
+.viewport { position: relative; width: 100%; overflow: hidden; border-radius: 10px; background: #0c0d10; }
+.scaler { transform-origin: 0 0; position: absolute; left: 0; top: 0; }
+.note { font-size: 13px; color: var(--pg-muted); min-height: 1.4em; }
+.note b { color: var(--pg-fg); font-weight: 600; }
+
+/* ---------- The app mock (tokens from proposal §5) ---------- */
+.mock {
+  --paper: #ffffff; --chrome: #f5f6f8; --raised: #ffffff; --hover: rgba(20,30,50,.05); --selected: rgba(20,30,50,.085);
+  --line: #e2e4e9; --t1: #1c1e22; --t2: #565b64; --t3: #6c717b; --acc: #0b62d6; --acc-soft: rgba(11,98,214,.1);
+  --att: #a55a00; --att-soft: rgba(214,130,20,.13); --add: #e7f5ec; --add-t: #17663a; --del: #fdecec; --del-t: #b42318;
+  --anchor: rgba(255,190,40,.30); --anchor-quiet: rgba(255,190,40,.12); --shadow: 0 10px 30px rgba(15,20,30,.14), 0 1px 3px rgba(15,20,30,.08);
+  --cap-hover: rgba(0,0,0,.06);
+  font: 13px/18px var(--f-app); color: var(--t1); background: var(--chrome);
+  display: grid; grid-template-rows: 40px 1fr; overflow: hidden; position: relative;
+  border-radius: 8px; box-shadow: 0 0 0 1px rgba(0,0,0,.25);
+}
+.mock[data-theme="dark"] {
+  --paper: #1b1c1f; --chrome: #222327; --raised: #2b2d32; --hover: rgba(255,255,255,.055); --selected: rgba(255,255,255,.095);
+  --line: #33353b; --t1: #e7e8eb; --t2: #a9adb5; --t3: #8e939c; --acc: #4a9bff; --acc-soft: rgba(74,155,255,.16);
+  --att: #f0a845; --att-soft: rgba(240,168,69,.16); --add: rgba(63,185,107,.16); --add-t: #86dca8; --del: rgba(248,96,86,.15); --del-t: #ff9e95;
+  --anchor: rgba(255,190,40,.22); --anchor-quiet: rgba(255,190,40,.09); --shadow: 0 12px 34px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.06);
+  --cap-hover: rgba(255,255,255,.08);
+}
+.mock button { font: inherit; color: inherit; }
+.mock .ib { width: 28px; height: 28px; border: 0; background: transparent; border-radius: 6px; display: inline-grid; place-items: center; color: var(--t2); cursor: pointer; flex: none; }
+.mock .ib:hover { background: var(--hover); color: var(--t1); }
+.mock .ib[aria-pressed="true"] { color: var(--acc); background: var(--acc-soft); }
+.mock svg { width: 16px; height: 16px; stroke: currentColor; fill: none; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.mock .btn { height: 24px; padding: 0 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--raised); cursor: pointer; font-weight: 500; white-space: nowrap; }
+.mock .btn:hover { border-color: var(--t3); }
+.mock .btn.primary { background: var(--acc); border-color: var(--acc); color: #fff; }
+.mock .btn.quiet { border-color: transparent; background: transparent; color: var(--t2); }
+.mock .btn.quiet:hover { background: var(--hover); color: var(--t1); }
+.mock kbd { font: 11px/16px var(--f-app); color: var(--t3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; background: transparent; }
+
+/* title bar */
+.tb { display: flex; align-items: center; gap: 6px; padding-left: 8px; border-bottom: 1px solid var(--line); background: var(--chrome); min-width: 0; }
+.crumb { display: flex; align-items: center; gap: 4px; min-width: 0; font-weight: 500; }
+.crumb .proj { color: var(--t2); font-weight: 400; white-space: nowrap; }
+.crumb .sep { color: var(--t3); }
+.crumb .spec { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding: 3px 6px; border-radius: 6px; cursor: pointer; display: flex; align-items: center; gap: 4px; min-width: 0; }
+.crumb .spec:hover { background: var(--hover); }
+.crumb .spec span { overflow: hidden; text-overflow: ellipsis; }
+.tb .grow { flex: 1; min-width: 12px; }
+.search { width: 260px; height: 26px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); display: flex; align-items: center; gap: 6px; padding: 0 6px 0 8px; color: var(--t3); flex: none; cursor: text; }
+.search span { flex: 1; }
+.pill { height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 13px; border: 0; cursor: pointer; font-weight: 500; flex: none; }
+.pill.att { background: var(--att-soft); color: var(--att); }
+.pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+.pill.work { background: transparent; color: var(--t2); }
+.spin { width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid currentColor; border-right-color: transparent; animation: spin 1s linear infinite; flex: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.caps { display: flex; margin-left: 4px; align-self: stretch; }
+.caps i { width: 46px; display: grid; place-items: center; color: var(--t2); font-style: normal; }
+.caps i:hover { background: var(--cap-hover); }
+.panel-toggle { position: relative; }
+.panel-toggle .count { position: absolute; top: 1px; right: 0; font: 600 9.5px/13px var(--f-app); min-width: 13px; padding: 0 3px; border-radius: 7px; background: var(--att); color: #fff; }
+
+/* body grid */
+.body { position: relative; display: grid; grid-template-columns: var(--nav-col) minmax(0,1fr) var(--pnl-col); min-height: 0; }
+.nav, .pnl { min-width: 0; min-height: 0; background: var(--chrome); display: flex; flex-direction: column; }
+.nav { border-right: 1px solid var(--line); grid-column: 1; grid-row: 1; }
+.content { grid-column: 2; grid-row: 1; }
+.pnl { border-left: 1px solid var(--line); grid-column: 3; grid-row: 1; }
+.nav.overlay, .pnl.overlay { position: absolute; top: 0; bottom: 0; z-index: 20; box-shadow: var(--shadow); border: 0; }
+.nav.overlay { left: 0; width: var(--nav-w); border-radius: 0 10px 10px 0; }
+.pnl.overlay { right: 8px; top: 44px; bottom: 8px; width: var(--pnl-w); border-radius: 10px; background: var(--raised); }
+.nav.overlay.away { transform: translateX(-104%); visibility: hidden; }
+.pnl.overlay.away { transform: translateX(calc(100% + 16px)); visibility: hidden; }
+.content { min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--paper); position: relative; }
+.edge { position: absolute; top: 0; bottom: 0; left: 0; width: 8px; z-index: 15; }
+
+/* navigator */
+.nav-scroll { flex: 1; overflow: auto; padding: 6px 8px; display: flex; flex-direction: column; gap: 1px; }
+.row { height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; min-width: 0; }
+.row:hover { background: var(--hover); }
+.row.sel { background: var(--selected); font-weight: 500; }
+.row .lbl { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.row .meta { color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.row .att-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--att); flex: none; }
+.row .chg { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 8px; background: var(--acc-soft); color: var(--acc); font-weight: 600; }
+.group { margin-top: 10px; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 8px; color: var(--t2); font-weight: 600; font-size: 12px; }
+.group .lbl { flex: 1; }
+.group .tw { transition: transform var(--dur-fast,120ms); }
+.row.indent { padding-left: 22px; }
+.more { color: var(--t3); }
+.nav-foot { border-top: 1px solid var(--line); height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; color: var(--t2); }
+.nav-foot .br { flex: 1; display: flex; align-items: center; gap: 6px; }
+.nav-foot .chg-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--att); }
+.nav-head { height: 36px; display: flex; align-items: center; padding: 0 6px 0 14px; gap: 2px; color: var(--t2); font-weight: 600; font-size: 12px; }
+.nav-head .lbl { flex: 1; }
+
+/* document bar + doc */
+.docbar { height: 36px; display: flex; align-items: center; gap: 2px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line); background: var(--paper); position: relative; flex: none; }
+.dtab { height: 36px; display: flex; align-items: center; padding: 0 10px; color: var(--t2); cursor: pointer; position: relative; white-space: nowrap; }
+.dtab:hover { color: var(--t1); }
+.dtab.on { color: var(--t1); font-weight: 500; }
+.dtab .cd { width: 5px; height: 5px; border-radius: 50%; background: var(--acc); margin-left: 6px; }
+.tab-ind { position: absolute; bottom: -1px; height: 2px; background: var(--t1); border-radius: 2px; transition: transform 120ms var(--ease-move), width 120ms var(--ease-move); left: 0; }
+.mseg { display: inline-flex; background: var(--hover); border-radius: 7px; padding: 2px; }
+.mseg span { padding: 2px 9px; border-radius: 5px; color: var(--t2); cursor: pointer; }
+.mseg span.on { background: var(--raised); color: var(--t1); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.zoom { color: var(--t3); padding: 0 6px; font-variant-numeric: tabular-nums; }
+.doc-scroll { flex: 1; overflow: auto; position: relative; }
+.doc { max-width: 70ch; margin: 0 auto; padding: 36px 56px 120px 40px; font-size: 15px; line-height: 1.6; position: relative; }
+.doc h1 { font-size: 26px; line-height: 1.25; font-weight: 650; margin: 0 0 6px; letter-spacing: -.01em; }
+.doc .status { color: var(--t2); font-size: 13.5px; margin-bottom: 24px; }
+.doc h2 { font-size: 19px; font-weight: 600; margin: 30px 0 8px; }
+.doc h3 { font-size: 15.5px; font-weight: 600; margin: 22px 0 6px; }
+.doc p, .doc li { margin: 0 0 10px; }
+.doc ol { padding-left: 22px; margin: 0 0 10px; }
+.doc ul { padding-left: 20px; margin: 4px 0 8px; }
+.doc code { font: 13px var(--f-mono); background: var(--hover); padding: 1px 4px; border-radius: 4px; color: var(--t1); }
+.blk { position: relative; }
+.blk:hover .addc { opacity: 1; }
+.addc { position: absolute; right: -44px; top: 2px; opacity: 0; transition: opacity 120ms; height: 22px; padding: 0 7px; border-radius: 11px; font-size: 11.5px; color: var(--t2); border: 1px solid var(--line); background: var(--paper); cursor: pointer; display: flex; align-items: center; gap: 4px; }
+.mk { position: absolute; right: -40px; top: 2px; display: flex; align-items: flex-start; gap: 0; cursor: pointer; }
+.mk .bar { position: absolute; right: 30px; top: 0; width: 2px; border-radius: 2px; background: var(--t3); opacity: .45; }
+.mk .bub { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; background: var(--hover); color: var(--t2); font-size: 11px; font-weight: 600; display: grid; place-items: center; border: 1px solid var(--line); }
+.mk.att .bar { background: var(--att); opacity: 1; }
+.mk.att .bub { background: var(--att-soft); color: var(--att); border-color: transparent; }
+.mk.on .bar { background: var(--acc); opacity: 1; }
+.mk.on .bub { background: var(--acc); color: #fff; border-color: transparent; }
+.hl { background: var(--anchor-quiet); border-radius: 3px; box-shadow: 0 0 0 2px var(--anchor-quiet); }
+.hl.on { background: var(--anchor); box-shadow: 0 0 0 2px var(--anchor); }
+.del { background: var(--del); color: var(--del-t); text-decoration: line-through; text-decoration-thickness: 1px; border-radius: 3px; padding: 0 2px; }
+.ins { background: var(--add); color: var(--add-t); border-radius: 3px; padding: 0 2px; }
+.chgblk { border-radius: 8px; box-shadow: 0 0 0 1px var(--line); padding: 10px 12px 8px; margin: 0 -12px 12px; position: relative; }
+.chgblk.focus { box-shadow: 0 0 0 2px var(--acc); }
+.chgblk .who { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--t3); margin-top: 6px; }
+.chgblk .who .grow { flex: 1; }
+.chgblk.done { box-shadow: 0 0 0 1px var(--line); opacity: .75; }
+.revbar { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); background: var(--raised); box-shadow: var(--shadow); border-radius: 10px; height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; white-space: nowrap; z-index: 5; }
+.revbar .ct { font-weight: 500; }
+.revbar .ct small { color: var(--t3); font-weight: 400; font-size: 12px; margin-left: 6px; }
+.toast { position: absolute; left: 50%; bottom: 66px; transform: translateX(-50%); background: var(--t1); color: var(--paper); border-radius: 8px; padding: 7px 8px 7px 12px; display: flex; gap: 10px; align-items: center; font-size: 12.5px; z-index: 6; }
+.toast button { border: 0; background: transparent; color: var(--paper); font-weight: 600; cursor: pointer; text-decoration: underline; }
+
+/* panel */
+.pnl-head { height: 36px; display: flex; align-items: center; gap: 2px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--line); flex: none; }
+.pnl-head .ttl { font-weight: 600; flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.pnl-head .ttl span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pnl-body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.pane { position: absolute; inset: 0; display: flex; flex-direction: column; background: inherit; }
+.pnl .pane { background: var(--chrome); }
+.pnl.overlay .pane { background: var(--raised); }
+.pane.thread { z-index: 2; }
+.lst { flex: 1; overflow: auto; padding: 4px 6px 10px; }
+.starter { margin: 8px 8px 4px; height: 30px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--t3); display: flex; align-items: center; padding: 0 10px; cursor: text; }
+.filters { display: flex; align-items: center; gap: 6px; padding: 6px 8px 2px; color: var(--t2); font-size: 12px; }
+.filters .grow { flex: 1; }
+.chip-sel { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; color: var(--t1); background: var(--paper); }
+.lgrp { font-size: 12px; font-weight: 600; color: var(--t2); padding: 10px 8px 4px; display: flex; gap: 6px; }
+.lgrp .n { color: var(--t3); font-weight: 400; }
+.drow { padding: 7px 8px 8px; border-radius: 7px; cursor: pointer; display: grid; gap: 2px; }
+.drow:hover { background: var(--hover); }
+.drow.sel { background: var(--selected); }
+.drow .l1 { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.drow .t { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.drow .t.read { font-weight: 400; }
+.drow .age { color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.drow .l2 { color: var(--t2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drow .l3 { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--t3); }
+.st { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 8px; line-height: 16px; }
+.st.q { background: var(--att-soft); color: var(--att); }
+.st.r { background: var(--acc-soft); color: var(--acc); }
+.st.w { background: var(--hover); color: var(--t2); display: inline-flex; gap: 4px; align-items: center; }
+.st.w .spin { width: 9px; height: 9px; border-width: 1.4px; }
+.unread { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); flex: none; }
+.th-scroll { flex: 1; overflow: auto; padding: 10px 14px 12px; }
+.quote { border-left: 2px solid var(--anchor); background: var(--anchor-quiet); padding: 6px 10px; border-radius: 0 6px 6px 0; color: var(--t2); font-size: 12.5px; cursor: pointer; margin-bottom: 12px; }
+.quote b { color: var(--t1); font-weight: 500; display: block; font-size: 11.5px; }
+.msg { padding: 8px 0 10px; border-bottom: 1px solid var(--line); }
+.msg:last-child { border-bottom: 0; }
+.msg .who { display: flex; gap: 6px; align-items: baseline; font-size: 12px; color: var(--t3); margin-bottom: 3px; }
+.msg .who b { color: var(--t1); font-weight: 600; font-size: 12.5px; }
+.msg p { margin: 0 0 6px; line-height: 1.5; }
+.msg ul { margin: 0 0 6px; padding-left: 18px; }
+.sugg { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--paper); display: grid; gap: 6px; margin-top: 4px; }
+.sugg .h { display: flex; gap: 6px; align-items: center; font-weight: 500; }
+.sugg .h .grow { flex: 1; }
+.sugg .f { font: 12px var(--f-mono); color: var(--t2); }
+.sugg .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+.run { display: flex; align-items: center; gap: 8px; color: var(--t2); font-size: 12.5px; padding: 8px 0; }
+.composer { border-top: 1px solid var(--line); padding: 8px 10px 10px; display: grid; gap: 6px; flex: none; }
+.composer .ta { min-height: 52px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 7px 9px; color: var(--t3); }
+.composer .ta.typed { color: var(--t1); }
+.composer .rowc { display: flex; align-items: center; gap: 6px; }
+.composer .rowc .grow { flex: 1; }
+.mode { display: inline-flex; background: var(--hover); border-radius: 7px; padding: 2px; }
+.mode span { padding: 1px 8px; border-radius: 5px; color: var(--t2); cursor: pointer; font-size: 12px; line-height: 20px; }
+.mode span.on { background: var(--raised); color: var(--t1); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.model { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; color: var(--t2); font-size: 12px; display: inline-flex; gap: 4px; align-items: center; padding: 2px 6px; border-radius: 6px; cursor: pointer; }
+.model:hover { background: var(--hover); }
+.send { width: 28px; height: 28px; border-radius: 7px; border: 0; background: var(--acc); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.send svg { stroke: #fff; }
+
+/* pages (home, project, settings) */
+.pagewrap { flex: 1; overflow: auto; background: var(--paper); }
+.pg { max-width: 940px; margin: 0 auto; padding: 32px 36px 60px; display: grid; gap: 24px; }
+.pg h2 { font-size: 20px; font-weight: 600; }
+.pg .sub { color: var(--t2); margin-top: 2px; }
+.startc { border: 1px solid var(--line); border-radius: 10px; padding: 10px; display: grid; gap: 8px; background: var(--paper); box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.startc .ta { min-height: 44px; color: var(--t3); padding: 2px 4px; }
+.startc .rowc { display: flex; gap: 8px; align-items: center; }
+.startc .grow { flex: 1; }
+.cols { display: grid; grid-template-columns: 1.35fr 1fr; gap: 28px; }
+.sect h3 { font-size: 12.5px; font-weight: 600; color: var(--t2); margin-bottom: 6px; display: flex; gap: 6px; }
+.sect h3 .n { color: var(--t3); font-weight: 400; }
+.irow { display: grid; grid-template-columns: auto 1fr auto; gap: 4px 10px; align-items: center; padding: 9px 8px; border-radius: 8px; cursor: pointer; }
+.irow:hover { background: var(--hover); }
+.irow .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irow .m { grid-column: 2; color: var(--t3); font-size: 12px; }
+.irow .a { grid-row: 1 / span 2; grid-column: 3; }
+.irow .k { grid-row: 1 / span 2; width: 64px; }
+.recent { display: grid; gap: 2px; }
+.rrow { display: grid; grid-template-columns: 1fr auto; padding: 8px; border-radius: 8px; cursor: pointer; }
+.rrow:hover { background: var(--hover); }
+.rrow .t { font-weight: 500; }
+.rrow .m { color: var(--t3); font-size: 12px; }
+.rrow .rprog { grid-row: 1 / span 2; grid-column: 2; align-self: center; width: 54px; height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.rrow .rprog i { display: block; height: 100%; background: var(--t3); }
+.ptable { width: 100%; border-collapse: collapse; }
+.ptable th { text-align: left; font-size: 12px; font-weight: 600; color: var(--t2); padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.ptable td { padding: 8px; border-bottom: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.ptable td.n { font-weight: 500; }
+.ptable tr:hover td { background: var(--hover); }
+.phead { display: flex; gap: 16px; align-items: flex-end; flex-wrap: wrap; }
+.phead .grow { flex: 1; }
+.chip { display: inline-flex; gap: 5px; align-items: center; border: 1px solid var(--line); border-radius: 12px; padding: 1px 9px; color: var(--t2); font-size: 12px; }
+
+/* settings page */
+.settings { display: grid; grid-template-columns: 220px 1fr; min-height: 0; flex: 1; background: var(--paper); }
+.s-nav { background: var(--chrome); border-right: 1px solid var(--line); padding: 10px 8px; display: flex; flex-direction: column; gap: 1px; }
+.s-search { height: 28px; border: 1px solid var(--line); border-radius: 7px; display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--t3); background: var(--paper); margin: 0 0 10px; }
+.s-back { display: flex; align-items: center; gap: 6px; color: var(--t2); height: 28px; padding: 0 8px; border-radius: 6px; cursor: pointer; margin-bottom: 6px; }
+.s-back:hover { background: var(--hover); }
+.s-main { overflow: auto; padding: 26px 40px 60px; }
+.s-main h2 { font-size: 20px; font-weight: 600; margin-bottom: 4px; }
+.s-sec { margin-top: 26px; }
+.s-sec h3 { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.frow { display: grid; grid-template-columns: 1fr 320px; gap: 16px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.frow .d { color: var(--t3); font-size: 12px; margin-top: 1px; }
+.frow .c { display: flex; justify-content: flex-end; gap: 6px; }
+.combo { white-space: nowrap; height: 28px; border: 1px solid var(--line); border-radius: 6px; padding: 0 8px 0 10px; display: flex; align-items: center; gap: 8px; background: var(--raised); min-width: 0; flex: 1; justify-content: space-between; }
+.combo.sm { flex: 0 0 96px; }
+.combo span { overflow: hidden; text-overflow: ellipsis; }
+.sw { width: 36px; height: 20px; border-radius: 10px; background: var(--line); position: relative; flex: none; }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--t2); transition: transform 120ms var(--ease-move); }
+.sw.on { background: var(--acc); }
+.sw.on::after { transform: translateX(16px); background: #fff; }
+.prov { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; margin-top: 10px; }
+.prov .ok { width: 8px; height: 8px; border-radius: 50%; background: #2f9e5a; }
+.prov .grow { flex: 1; }
+.prov .m { color: var(--t3); font-size: 12px; font-family: var(--f-mono); }
+
+.awv { position: absolute; top: 44px; right: 150px; width: 420px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); z-index: 40; display: grid; max-height: 640px; overflow: hidden; transform-origin: 70% 0; }
+.awv .h { display: flex; align-items: center; gap: 8px; padding: 10px 12px 8px 14px; border-bottom: 1px solid var(--line); }
+.awv .h b { font-weight: 600; flex: 1; }
+.awv .g { padding: 8px 14px 2px; font-size: 12px; font-weight: 600; color: var(--t2); }
+.awv .it { padding: 8px 14px 10px; display: grid; gap: 4px; border-bottom: 1px solid var(--line); }
+.awv .it .t { font-weight: 500; }
+.awv .it .m { color: var(--t3); font-size: 12px; }
+.awv .it .acts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.awv .q { font-size: 12.5px; color: var(--t1); background: var(--att-soft); border-radius: 6px; padding: 6px 8px; }
+.awv .fu { display: inline-flex; gap: 6px; align-items: center; font-size: 11.5px; border: 1px dashed var(--line); border-radius: 10px; padding: 0 4px 0 8px; color: var(--t2); }
+.awv .f { padding: 8px 14px; color: var(--t3); font-size: 12px; display: flex; gap: 8px; white-space: nowrap; }
+/* expanded thread */
+.body.expanded .content > * { opacity: 0; pointer-events: none; }
+
+/* ---------- Proposal document ---------- */
+.doc-grid { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 40px; margin-top: 48px; }
+.toc { position: sticky; top: 16px; align-self: start; font-size: 13.5px; display: grid; gap: 2px; }
+.toc a { color: var(--pg-muted); text-decoration: none; padding: 3px 8px; border-radius: 6px; }
+.toc a:hover { color: var(--pg-fg); background: var(--pg-card); }
+.toc .tt { font: 500 12px/1.4 var(--f-mono); color: var(--pg-muted); padding: 0 8px 6px; }
+section.s { padding-block: 8px 48px; border-top: 1px solid var(--pg-line); scroll-margin-top: 16px; display: grid; gap: 16px; }
+section.s > h2 { font-size: 26px; font-weight: 600; padding-top: 28px; letter-spacing: -.01em; }
+section.s > h2 small { font: 500 13px var(--f-mono); color: var(--pg-muted); display: block; letter-spacing: 0; margin-bottom: 4px; }
+section.s h3 { font-size: 18px; font-weight: 600; margin-top: 12px; }
+.prose { max-width: 72ch; display: grid; gap: 12px; }
+.tw { overflow-x: auto; border: 1px solid var(--pg-line); border-radius: 10px; background: var(--pg-card); }
+table.t { border-collapse: collapse; width: 100%; font-size: 13.5px; line-height: 1.45; }
+table.t th { text-align: left; font-weight: 600; padding: 9px 12px; border-bottom: 1px solid var(--pg-line); white-space: nowrap; font-size: 12.5px; color: var(--pg-muted); }
+table.t td { padding: 9px 12px; border-bottom: 1px solid var(--pg-line); vertical-align: top; }
+table.t tr:last-child td { border-bottom: 0; }
+table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
+.sev { font: 600 11px/18px var(--f-mono); padding: 0 6px; border-radius: 4px; white-space: nowrap; }
+.sev.p1 { background: var(--pg-amber-fill); color: var(--pg-amber); }
+.sev.p2 { background: var(--pg-code); color: var(--pg-fg); }
+.sev.p3 { color: var(--pg-muted); border: 1px solid var(--pg-line); }
+.ev { font: 500 11.5px var(--f-mono); color: var(--pg-muted); white-space: nowrap; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
+.shots figure { margin: 0; background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 10px; overflow: hidden; display: grid; }
+.shots img { display: block; width: 100%; height: auto; border-bottom: 1px solid var(--pg-line); cursor: zoom-in; }
+.shots figcaption { padding: 10px 12px; font-size: 13px; line-height: 1.45; color: var(--pg-muted); }
+.shots figcaption b { color: var(--pg-fg); font-weight: 600; display: block; }
+.three { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.card { background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; align-content: start; font-size: 14px; line-height: 1.5; }
+.card h4 { font-size: 15px; font-weight: 600; }
+.card ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+.card .k { font: 500 12px var(--f-mono); color: var(--pg-muted); }
+.opt { position: relative; }
+.opt.rec { border-color: var(--pg-accent); box-shadow: 0 0 0 1px var(--pg-accent); }
+.opt .badge { font: 600 11px/18px var(--f-mono); color: var(--pg-accent); }
+.wire { height: 92px; border-radius: 6px; border: 1px solid var(--pg-line); background: var(--pg-bg); display: grid; gap: 3px; padding: 4px; }
+.wire div { border-radius: 3px; background: var(--pg-code); }
+.wire .d { background: var(--pg-card); border: 1px solid var(--pg-line); }
+.wire .a { background: color-mix(in srgb, var(--pg-accent) 22%, var(--pg-code)); }
+.pc { margin: 0; padding-left: 18px; font-size: 13.5px; }
+.pc li::marker { content: "+ "; color: var(--pg-green); }
+.pc.con li::marker { content: "− "; color: var(--pg-red); }
+.flipdemo { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.fd { background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+.fd .head { display: flex; justify-content: space-between; align-items: center; font-size: 13.5px; font-weight: 600; }
+.fd .box { height: 150px; border: 1px solid var(--pg-line); border-radius: 8px; overflow: hidden; display: flex; background: var(--pg-bg); position: relative; }
+.fd .sb { width: 34%; background: var(--pg-code); border-right: 1px solid var(--pg-line); padding: 8px; display: grid; gap: 6px; align-content: start; flex: none; }
+.fd .sb i, .fd .ct i { display: block; height: 7px; border-radius: 4px; background: var(--pg-line); }
+.fd .ct { flex: 1; padding: 14px 16px; display: grid; gap: 7px; align-content: start; background: var(--pg-card); min-width: 0; }
+.fd .ct i:nth-child(1) { height: 11px; width: 60%; background: var(--pg-muted); opacity: .5; }
+.fd button { font: 500 12.5px var(--f-body); border: 1px solid var(--pg-line); border-radius: 6px; background: var(--pg-bg); color: var(--pg-fg); padding: 4px 10px; cursor: pointer; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.sw2 { border: 1px solid var(--pg-line); border-radius: 8px; overflow: hidden; background: var(--pg-card); font-size: 12px; }
+.sw2 .c { height: 40px; display: grid; grid-template-columns: 1fr 1fr; }
+.sw2 .c i { display: block; }
+.sw2 .l { padding: 6px 8px; line-height: 1.35; }
+.sw2 .l b { font: 500 11.5px var(--f-mono); display: block; }
+.sw2 .l span { color: var(--pg-muted); }
+.typescale { display: grid; gap: 4px; background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 10px; padding: 12px 16px; font-family: var(--f-app); }
+.typescale div { display: grid; grid-template-columns: 150px 1fr; align-items: baseline; gap: 12px; padding: 4px 0; border-bottom: 1px dashed var(--pg-line); }
+.typescale div:last-child { border: 0; }
+.typescale code { font-size: 11.5px; background: none; color: var(--pg-muted); padding: 0; }
+.phase { display: grid; gap: 10px; }
+.phase h3 { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.phase h3 small { font: 500 12.5px var(--f-mono); color: var(--pg-muted); }
+.agent-flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0; border: 1px solid var(--pg-line); border-radius: 10px; overflow: hidden; background: var(--pg-card); }
+.agent-flow > div { padding: 12px 14px; border-right: 1px solid var(--pg-line); display: grid; gap: 4px; align-content: start; font-size: 13.5px; line-height: 1.45; }
+.agent-flow > div:last-child { border-right: 0; }
+.agent-flow b { font-weight: 600; }
+.agent-flow .k { font: 500 11.5px var(--f-mono); color: var(--pg-muted); }
+.lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.82); display: grid; place-items: center; z-index: 100; padding: 16px; cursor: zoom-out; }
+.lightbox img { max-width: 100%; max-height: 100%; border-radius: 8px; }
+@media (max-width: 900px) {
+  .doc-grid { grid-template-columns: 1fr; gap: 0; }
+  .toc { position: static; grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-bottom: 12px; }
+  .search { width: 180px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+</style>
+
+<div class="page">
+  <header class="masthead">
+    <div class="status"><span>Peer Spec desktop · Tauri</span><span>Proposal · 11 Oct 2026</span><b>Not authorized for implementation</b></div>
+    <h1>Peer Spec V1 redesign</h1>
+    <p class="lede">An audit of the current desktop app and a proposal for a calmer, faster V1 built around one loop: read a specification, question or change part of it with an agent, review what comes back, accept it into the file.</p>
+    <ul class="moves">
+      <li><b>One navigator, discussions on the right</b>The macOS pinnable rail returns as a Discussions panel beside the document. No second column on the left.</li>
+      <li><b>A quieter navigator</b>Single-line rows, no repeated icons or paths, no document rows. Pinned, or sliding over on demand.</li>
+      <li><b>Bars with one job each</b>The title bar holds context and search; a document bar holds tabs and Read/Source.</li>
+      <li><b>Agents as collaborators, not chat</b>Work is delegated, tracked, and returned as reviewable changes, with one "needs you" meaning everywhere.</li>
+      <li><b>Motion and memory</b>Panels move with the content, and every layout choice survives a restart. Settings becomes a page.</li>
+    </ul>
+  </header>
+
+  <!-- ===================== PROTOTYPE ===================== -->
+  <section class="stage" id="prototype" aria-label="Interactive prototype">
+    <div class="controls">
+      <div class="ctl"><span>Screen</span><div class="seg" data-ctl="scene">
+        <button data-v="read" aria-pressed="true">Reading</button><button data-v="thread">Thread</button><button data-v="review">Review</button><button data-v="home">Home</button><button data-v="project">Project</button><button data-v="settings">Settings</button><button data-v="agents">Agent work</button>
+      </div></div>
+      <div class="ctl"><span>Navigator</span><div class="seg" data-ctl="nav"><button data-v="pinned" aria-pressed="true">Pinned</button><button data-v="unpinned">Unpinned</button></div></div>
+      <div class="ctl"><span>Discussions</span><div class="seg" data-ctl="pnl"><button data-v="pinned" aria-pressed="true">Pinned</button><button data-v="floating">Floating</button><button data-v="closed">Closed</button></div></div>
+      <div class="ctl"><span>Window</span><div class="seg" data-ctl="width"><button data-v="1440" aria-pressed="true">1440</button><button data-v="1280">1280</button><button data-v="1100">1100</button></div></div>
+      <div class="ctl"><span>Theme</span><div class="seg" data-ctl="theme"><button data-v="light" aria-pressed="true">Light</button><button data-v="dark">Dark</button></div></div>
+    </div>
+    <div class="hint">Click inside the window, then try <kbd>Ctrl</kbd>+<kbd>B</kbd> navigator · <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> discussions · <kbd>J</kbd>/<kbd>K</kbd> next change · <kbd>A</kbd>/<kbd>R</kbd> accept/reject · <kbd>Esc</kbd> back. Hover the left edge when the navigator is unpinned. Margin bubbles open threads.</div>
+    <div class="viewport" id="vp"><div class="scaler" id="scaler"><div class="mock" id="mock" data-theme="light" tabindex="0" aria-label="Peer Spec prototype window"></div></div></div>
+    <p class="note" id="note"></p>
+  </section>
+
+  <div class="doc-grid">
+    <nav class="toc" aria-label="Contents">
+      <div class="tt">Contents</div>
+      <a href="#audit">1 · Current state</a>
+      <a href="#recs">2 · Recommendations</a>
+      <a href="#agents">3 · Working with agents</a>
+      <a href="#navigation">4 · Navigation options</a>
+      <a href="#settings">5 · Settings</a>
+      <a href="#motion">6 · Interaction spec</a>
+      <a href="#language">7 · Design language</a>
+      <a href="#perf">8 · Performance</a>
+      <a href="#plan">9 · V1 plan</a>
+      <a href="#decide">10 · Decisions</a>
+    </nav>
+    <main>
+
+<!-- ===================== AUDIT ===================== -->
+<section class="s" id="audit">
+  <h2><small>1</small>Current state</h2>
+  <div class="prose">
+    <p>The real React interface was run in Chromium with a stand-in for the Tauri host that returns example data from this repository's own SPEC-014. The findings below are labelled by evidence: <b>Observed</b> in a capture, <b>Code</b> read in source, <b>Doc</b> stated in project documents. Missing Windows caption buttons and an empty Agent status list are artifacts of the stand-in, not findings.</p>
+  </div>
+  <ul class="prose">
+  <li><b>Two left columns</b>. At 1200×800 the sidebar and the discussion list take 610 px; the thread gets 590 and the document is hidden.</li>
+  <li><b>Documents listed three times</b>. Tree rows under the specification, title-bar tabs, and the Documents pop-up. Two-line rows repeat the folder name as a path.</li>
+  <li><b>Thread actions far from the title</b>. Four unlabelled icon buttons on a second header line; small composer controls; a decorative chat glyph on every row.</li>
+  <li><b>Hidden sidebar</b>. The document jumps in one frame; Settings and Git are no longer reachable by pointer.</li>
+  <li><b>Home when nothing waits</b>. A composer in an empty canvas, with no path back to recent work.</li>
+  <li><b>Agent status</b>. One popover for needs-you, working and replies, plus this specification's agent mode.</li>
+  <li><b>Palette</b>. Useful and fast; every command row repeats the same chevron.</li>
+  </ul>
+
+  <h3>Findings, by impact</h3>
+  <div class="tw"><table class="t">
+    <thead><tr><th>ID</th><th>Sev</th><th>Finding</th><th>Evidence</th></tr></thead>
+    <tbody>
+      <tr><td class="id">A-01</td><td><span class="sev p1">P1</span></td><td>Two navigation columns on the left in the Discussions view (sidebar 310 + list 300–340 px).</td><td class="ev">Observed · Code</td></tr>
+      <tr><td class="id">A-02</td><td><span class="sev p1">P1</span></td><td>Discussing hides the document. A specification-wide thread cannot sit beside the text it talks about; the macOS app keeps a pinnable rail beside it.</td><td class="ev">Observed · Doc</td></tr>
+      <tr><td class="id">A-03</td><td><span class="sev p1">P1</span></td><td>A thread has four homes (Discussions view, inline card, rail entry, detached window), each with its own header and actions.</td><td class="ev">Doc · Code</td></tr>
+      <tr><td class="id">G-01</td><td><span class="sev p1">P1</span></td><td>Agent work is presented as chat plus scattered status (badge, pill, popover, composer run line). There is no single place that answers "what are my agents doing, and what do they need from me".</td><td class="ev">Observed · Doc</td></tr>
+      <tr><td class="id">A-04</td><td><span class="sev p2">P2</span></td><td>Documents are listed three times (tree rows, quick tabs, Documents pop-up).</td><td class="ev">Observed</td></tr>
+      <tr><td class="id">A-05</td><td><span class="sev p2">P2</span></td><td>Tree rows are two lines with a path that repeats the name, every row carries the same glyph, and a 5-row cap hides the rest. About 11 specifications fit in 900 px.</td><td class="ev">Observed · Code</td></tr>
+      <tr><td class="id">A-06</td><td><span class="sev p2">P2</span></td><td>The 40 px title bar holds nine kinds of item and drops them silently at seven hard-coded widths.</td><td class="ev">Observed · Code</td></tr>
+      <tr><td class="id">A-07</td><td><span class="sev p2">P2</span></td><td>Sidebar hide is <code>display:none</code>: the document jumps, the toggle moves, focus is lost.</td><td class="ev">Code</td></tr>
+      <tr><td class="id">A-08</td><td><span class="sev p2">P2</span></td><td>No layout state persists (sidebar, widths, zoom, Read/Source).</td><td class="ev">Code</td></tr>
+      <tr><td class="id">R-01</td><td><span class="sev p2">P2</span></td><td>Reader prose is 13 px, UI size rather than reading size.</td><td class="ev">Observed</td></tr>
+      <tr><td class="id">R-02</td><td><span class="sev p2">P2</span></td><td>The rail becomes 24 px markers below a 164 px margin, the usual laptop case.</td><td class="ev">Doc</td></tr>
+      <tr><td class="id">S-01</td><td><span class="sev p2">P2</span></td><td>Settings: four agent pages, per-specification options in a global dialog, five model pickers, an info button on most rows.</td><td class="ev">Observed</td></tr>
+      <tr><td class="id">P-01</td><td><span class="sev p2">P2</span></td><td>One 70-field discussions context re-renders toolbar, list, thread and reader on every change, including composer keystrokes.</td><td class="ev">Code</td></tr>
+      <tr><td class="id">P-02</td><td><span class="sev p2">P2</span></td><td>Anchors are read with one IPC call per discussion.</td><td class="ev">Code</td></tr>
+      <tr><td class="id">H-01</td><td><span class="sev p2">P2</span></td><td>Home has no way back to recent work; with nothing waiting it is one composer in an empty canvas.</td><td class="ev">Observed</td></tr>
+      <tr><td class="id">V-01</td><td><span class="sev p3">P3</span></td><td>11 px caption is the most used size; tertiary text at 30 % alpha fails contrast.</td><td class="ev">Code</td></tr>
+      <tr><td class="id">V-02</td><td><span class="sev p3">P3</span></td><td>Decorative icons (folder, file, chat bubble, chevron) on every row; Home uses the "new discussion" pencil.</td><td class="ev">Observed · Code</td></tr>
+      <tr><td class="id">V-03</td><td><span class="sev p3">P3</span></td><td>Native <code>title</code> tooltips only; motion limited to colour fades; 26 raw radii and untokenized z-index.</td><td class="ev">Code</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>What stays: the change feed and versioned cache, in-document suggestions with a review bar, the single Agent status item, the palette, the quick tabs, the keyboard and ARIA foundations, the save rules in Settings, and the quiet-chrome principles of <code>DESIGN.md</code>. The full table with file references is in <code>proposal.md</code>.</p></div>
+</section>
+
+<!-- ===================== RECOMMENDATIONS ===================== -->
+<section class="s" id="recs">
+  <h2><small>2</small>Recommendations</h2>
+  <div class="three">
+    <div class="card"><span class="k">Visual · no behaviour change</span><h4>Make it read like a document</h4><ul>
+      <li>Reader prose 15/1.6 at a 70 ch measure; UI caption 12 px.</li>
+      <li>Text roles at 4.5:1 or better on every surface.</li>
+      <li>One radius, elevation and z-index scale; shadows only on things that float.</li>
+      <li>Icons only for state and meaning; a House glyph for Home.</li>
+      <li>A real tooltip with the shortcut, also on keyboard focus.</li>
+      <li>Windows-native combo boxes and switches in forms.</li>
+    </ul></div>
+    <div class="card"><span class="k">Behaviour · existing features</span><h4>Fewer surfaces, same features</h4><ul>
+      <li>Discussions panel on the right replaces the Document | Discussions switch; full width stays as Expand thread.</li>
+      <li>One home per thread: the panel. Margin markers open it; the inline card retires.</li>
+      <li>Single-line navigator rows; no document rows; pin or unpin.</li>
+      <li>Title bar for context and search; document bar for tabs and Read/Source.</li>
+      <li>Agent mode moves to the specification; Settings becomes a page.</li>
+      <li>"Needs you" means one thing everywhere.</li>
+    </ul></div>
+    <div class="card"><span class="k">New · V1 additions</span><h4>Close the loop faster</h4><ul>
+      <li>Resume where you left off (last document and position).</li>
+      <li>Review triage keys: J/K, A/R, undo.</li>
+      <li>Comment or Ask on a text selection.</li>
+      <li>An agent work view: every delegated task, its state, and what it returned (section 3).</li>
+      <li>Outline from the breadcrumb, Settings search.</li>
+    </ul></div>
+  </div>
+</section>
+
+<!-- ===================== AGENTS ===================== -->
+<section class="s" id="agents">
+  <h2><small>3</small>Working with agents</h2>
+  <div class="prose">
+    <p>Agent tools changed shape in the last year. People no longer only chat with an assistant; they <b>delegate</b> work that runs in the background, often several tasks at once, and comes back as a <b>reviewable change</b>. The person's role moves from typing to directing and reviewing. The tools converge on a few patterns, and Peer Spec already has most of the parts. What it lacks is presenting them as one model of delegated work rather than as chat with scattered status.</p>
+  </div>
+  <div class="agent-flow" aria-label="Lifecycle of a delegated task">
+    <div><span class="k">1 · Delegate</span><b>Ask or Edit</b>From a passage, a thread, Home or a project. The request names its scope.</div>
+    <div><span class="k">2 · Plan</span><b>Optional gate</b>For multi-file or whole-spec work the agent proposes a plan to approve or edit first.</div>
+    <div><span class="k">3 · Working</span><b>Steer, queue, stop</b>Follow-ups queue and can be taken back until read; steer now; stop.</div>
+    <div><span class="k">4 · Needs you</span><b>Questions are a state</b>Answered inline with choices, from anywhere the task is listed.</div>
+    <div><span class="k">5 · Ready for review</span><b>Changes, not chat</b>Inline diffs with accept, reject, and "revise this" back to the agent.</div>
+    <div><span class="k">6 · Done</span><b>Provenance</b>Every applied change records who asked, which agent and run, and who accepted it.</div>
+  </div>
+  <div class="tw"><table class="t">
+    <thead><tr><th>Pattern in current tools</th><th>Where it is used</th><th>Peer Spec today</th><th>V1 proposal</th></tr></thead>
+    <tbody>
+      <tr><td><b>Inbox of agent work</b>, grouped Needs input, Ready for review, Working, Completed, with a count and notifications</td><td>Claude Code agent view; Devin; Codex cloud task list</td><td>Groups exist (SPEC-014) but are split across Home, the Discussions tab badge and the Agent status popover</td><td>The title-bar agents pill opens one <b>Agent work</b> view with these groups across projects; inline answers and Stop; Home shows the same list. One count, one meaning.</td></tr>
+      <tr><td><b>Questions as a first-class state</b> with an inline answer</td><td>Claude Code "Needs input" peek; Devin in Slack threads</td><td>Question form inside the composer, one at a time</td><td>The same form is reachable from the agent work view, Home and the thread; offered choices as buttons; the question pins to the top of its thread until answered.</td></tr>
+      <tr><td><b>Plan, then execute</b> for large work</td><td>Claude Code plan mode; Jules; GitHub Spec Kit and Kiro review gates</td><td>None; creation proposals are reviewed only at the end</td><td>"Plan first" toggle for Edit requests and spec drafting: the agent returns a short plan card (files and sections it will change); Approve, Edit plan, or Cancel.</td></tr>
+      <tr><td><b>Steering mid-run</b>: queued messages, retract before read, stop</td><td>Claude Code cloud sessions; Copilot coding agent log prompt</td><td>Follow-ups (max 20), Steer now, Stop</td><td>Keep; show queued follow-ups as chips under the run line with a remove control until the agent has read them.</td></tr>
+      <tr><td><b>Review-centric return</b> with comments back to the agent</td><td>Claude Code diff view with inline comments; Copilot draft PRs; Devin Review</td><td>Inline suggestions with Accept and Reject; Full review dialog</td><td>Add <b>Revise</b> on a change: a comment on that hunk goes back to the same agent as the next message. Triage keys J/K/A/R.</td></tr>
+      <tr><td><b>Provenance</b> of agent and human edits</td><td>Labelled replies and agent branches; no tool attributes per hunk</td><td>Edit history (dialog) records runs</td><td>Per-change attribution in the document's change history: requester, agent, model, run, accepter. "Changed since you last read" marks in the margin. A differentiator for a review tool.</td></tr>
+      <tr><td><b>Permissions as two controls</b>: what the agent may touch, and when it must ask</td><td>Codex sandbox plus approval policy; Claude Code permission modes</td><td>Project trust, auto-approve, safety switches, run details</td><td>Show both per run in the run details and per project on the project page, with the trust state; keep Settings for defaults.</td></tr>
+      <tr><td><b>Usage and concurrency visible</b></td><td>Claude Code plan limits for parallel sessions</td><td>Not shown</td><td>Elapsed time and token use per run; the agents pill shows how many run in parallel; a concurrency limit in Settings → Agent → Edits.</td></tr>
+      <tr><td><b>Quiet notifications</b></td><td>Devin's "no nagging"; Claude Code notifies on needs input, finished, failed</td><td>In-app counts only</td><td>OS notification only when the window is not focused and something needs the person or a run failed. Nothing for routine progress.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Standards to build on rather than reinvent</h3>
+  <div class="tw"><table class="t">
+    <thead><tr><th>Standard</th><th>What it is</th><th>Use in Peer Spec</th></tr></thead>
+    <tbody>
+      <tr><td class="id">AGENTS.md</td><td>Repository instructions for coding agents, now under the Linux Foundation's Agentic AI Foundation and read by Codex, Copilot, Cursor and Claude Code</td><td>Show the project's AGENTS.md (and CLAUDE.md) on the project page as "Agent instructions", openable and editable, so people see what context their agents get.</td></tr>
+      <tr><td class="id">Agent Skills</td><td>A folder with <code>SKILL.md</code> loaded on demand; an open format used by several agents</td><td>Peer Spec already resolves <code>$skills</code>. Ship its spec workflows (draft a specification, check a specification, find ambiguities) as skills that both Codex and Claude Code can load.</td></tr>
+      <tr><td class="id">MCP</td><td>Connects agents to tools and data</td><td>Later: expose read-a-spec and propose-a-change as tools so agents outside Peer Spec can contribute reviewable proposals.</td></tr>
+      <tr><td class="id">ACP</td><td>Agent Client Protocol: JSON-RPC over stdio between a host UI and an agent process; Codex, Claude Code, Gemini CLI and Copilot have adapters</td><td>A candidate for the provider layer when SPEC-010 adds Claude Code. An architecture decision for the core, not a UI change; listed for the user to weigh.</td></tr>
+      <tr><td class="id">Spec Kit, Kiro</td><td>Spec-driven development: requirements, design and tasks with review gates; <code>[NEEDS CLARIFICATION]</code> markers; checklists as tests for the spec; EARS-style requirements</td><td>A <b>Check specification</b> action: an agent run whose findings (ambiguities, contradictions, untestable requirements, tasks without a requirement) arrive as discussions anchored to the passages. Review in the spec's own terms.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>Sources: Claude Code documentation (agent view, permission modes, checkpointing, cloud sessions), GitHub Spec Kit repository, Linux Foundation AAIF announcement, Zed external agents documentation; OpenAI Codex, Copilot, Cursor, Jules, Kiro and Devin pages were read only through search summaries and need a check before anything is copied. Peer Spec's differentiator stays the document: the agents' work is judged where the text lives, with people and agents in the same thread.</p></div>
+</section>
+
+<!-- ===================== NAVIGATION ===================== -->
+<section class="s" id="navigation">
+  <h2><small>4</small>Navigation options</h2>
+  <div class="prose"><p>The main decision is where discussions live relative to the document and the project navigator. Four shapes were considered; the schematic shows the window at 1280 px with the regions to scale.</p></div>
+  <div class="three">
+    <div class="card opt rec"><span class="badge">Recommended</span><h4>A · Navigator left, pinnable panel right</h4>
+      <div class="wire" style="grid-template-columns: 19% 1fr 28%"><div></div><div class="d"></div><div class="a"></div></div>
+      <ul class="pc"><li>Read and discuss side by side</li><li>One navigation column</li><li>The macOS pin model on both sides</li></ul>
+      <ul class="pc con"><li>Needs width priority rules</li><li>The inline card goes away</li></ul></div>
+    <div class="card opt"><h4>B · Discussions inside the navigator</h4>
+      <div class="wire" style="grid-template-columns: 26% 1fr"><div style="display:grid;grid-template-rows:1fr 1fr;gap:3px;background:none"><div></div><div class="a"></div></div><div class="d"></div></div>
+      <ul class="pc"><li>One sidebar, no right panel</li></ul>
+      <ul class="pc con"><li>Rejected before (experience direction A)</li><li>Mixes "where" with "what is said"</li><li>The list is squeezed to tree width</li></ul></div>
+    <div class="card opt"><h4>C · Activity bar</h4>
+      <div class="wire" style="grid-template-columns: 4% 22% 1fr"><div class="a"></div><div></div><div class="d"></div></div>
+      <ul class="pc"><li>One left panel at a time</li><li>Familiar from editors</li></ul>
+      <ul class="pc con"><li>Hides the tree while discussing</li><li>A strip of icon-only buttons</li><li>Still hides the thread from the text</li></ul></div>
+    <div class="card opt"><h4>D · Keep two views, auto-hide the sidebar</h4>
+      <div class="wire" style="grid-template-columns: 26% 1fr"><div class="a"></div><div class="d" style="opacity:.4"></div></div>
+      <ul class="pc"><li>Smallest change</li></ul>
+      <ul class="pc con"><li>Still hides the document</li><li>The navigator vanishes unexpectedly</li></ul></div>
+  </div>
+  <div class="tw"><table class="t">
+    <thead><tr><th>Decision</th><th>Recommended</th><th>Alternative</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Title bar</td><td>Title bar (breadcrumb, search, agents, panel) plus a 36 px document bar</td><td>One bar with tabs in an overflow menu</td><td>Each bar has one job and nothing disappears between 900 and 1920 px; the alternative hides the three most used documents.</td></tr>
+      <tr><td>Thread homes</td><td>The panel, plus Open in window</td><td>Keep the inline card for block threads</td><td>One header, one set of actions, one width rule. Markers already show where threads are.</td></tr>
+      <tr><td>Navigator rows</td><td>Specifications only, single line</td><td>Keep document rows under the selection</td><td>Documents live in the document bar; the tree stays stable when selection changes.</td></tr>
+      <tr><td>Unpinned panels</td><td>Slide over the content, close on Esc or outside click</td><td>Collapse to a thin icon rail</td><td>Full width for reading; a rail of icons adds chrome without content.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ===================== SETTINGS ===================== -->
+<section class="s" id="settings">
+  <h2><small>5</small>Settings</h2>
+  <div class="prose">
+    <p>Today Settings is a 720×560 dialog opened from a gear in the sidebar footer. It has seven pages; four of them are about the agent. It shows the open specification's agent mode, which changes with whatever is behind the dialog, and it asks for a model in three places on one page. Most rows carry an info button, and controls sit at different horizontal positions.</p>
+    <p>The proposal keeps every setting and the existing save rules (choices save at once, text has Revert and Save). It changes where Settings lives and how it is organised. Open the <b>Settings</b> screen in the prototype to see it.</p>
+  </div>
+  <div class="tw"><table class="t">
+    <thead><tr><th>Section</th><th>Contains</th><th>Moved from</th></tr></thead>
+    <tbody>
+      <tr><td>General</td><td>Appearance; Reading (prose size, discussion tab layout); Collaboration</td><td>General</td></tr>
+      <tr><td>Agent</td><td>Provider status and Refresh models; Models (one table: Discussions, Prompt refiner, Diagram repair; "Same as Discussions" first); Edits (Auto-approve, Conflict handling, default mode for new specifications); Safety (MCP servers, Plugins, Skills, Web search, Check protection)</td><td>Agent, Agent edits, Agent safety</td></tr>
+      <tr><td>Prompts</td><td>Comment prompts (Ask, Request edit, Steer); Prompt refiner instructions</td><td>Prompts</td></tr>
+      <tr><td>Storage and diagnostics</td><td>Unchanged</td><td>Storage and diagnostics</td></tr>
+      <tr><td>About</td><td>Versions; "What Peer Spec connects to" collapsed by default</td><td>About</td></tr>
+      <tr><td><i>Removed from Settings</i></td><td>This specification's agent mode</td><td>Now in the Discussions panel menu and the agents popover</td></tr>
+    </tbody>
+  </table></div>
+  <div class="three">
+    <div class="card"><span class="k">Placement</span><h4>A page, not a dialog</h4><p>Settings replaces the window content with Back and <kbd>Esc</kbd> to return; the workspace stays mounted underneath, so nothing reloads. Entry points: <kbd>Ctrl</kbd>+<kbd>,</kbd>, the palette, the title bar's app menu, and the navigator footer gear. Reachable with the navigator hidden.</p></div>
+    <div class="card"><span class="k">Organisation</span><h4>Grouped by what people change</h4><p>Five sections. The agent's settings are one section with four groups. One form grid: label and a one-line description on the left, the control in a 260 px column on the right. Info buttons only where an explanation is longer than two lines.</p></div>
+    <div class="card"><span class="k">Findability</span><h4>Search</h4><p>A search field filters sections and rows by label and description and highlights the match. Results keep their group heading so people learn where a setting lives.</p></div>
+  </div>
+</section>
+
+<!-- ===================== MOTION / INTERACTION ===================== -->
+<section class="s" id="motion">
+  <h2><small>6</small>Interaction specification</h2>
+  <div class="prose"><p>Panels move with the content. The technique is FLIP: apply the final layout once, then animate only <code>transform</code> from the old positions to the new ones. The document is laid out a single time, at its final width, so a 2 MB specification animates as smoothly as an empty one. Try both:</p></div>
+  <div class="flipdemo">
+    <div class="fd"><div class="head">Today: <code>display: none</code><button data-demo="jump">Toggle sidebar</button></div><div class="box" id="demo-jump"><div class="sb"><i></i><i></i><i></i><i></i></div><div class="ct"><i></i><i></i><i></i><i></i><i></i></div></div></div>
+    <div class="fd"><div class="head">Proposed: coordinated FLIP<button data-demo="flip">Toggle sidebar</button></div><div class="box" id="demo-flip"><div class="sb"><i></i><i></i><i></i><i></i></div><div class="ct"><i></i><i></i><i></i><i></i><i></i></div></div></div>
+  </div>
+  <div class="tw"><table class="t">
+    <thead><tr><th>Element</th><th>Trigger</th><th>Timing</th><th>Technique</th><th>Reduced motion</th></tr></thead>
+    <tbody>
+      <tr><td>Navigator hide/show (pinned)</td><td>Toggle, <kbd>Ctrl</kbd>+<kbd>B</kbd></td><td>200 ms, enter curve</td><td>FLIP; focus moves to the toggle that remains</td><td>Instant</td></tr>
+      <tr><td>Navigator peek (unpinned)</td><td>Left edge hover 300 ms, toggle, shortcut</td><td>200 ms in, 160 ms out</td><td>Overlay with <code>transform</code>; content does not move</td><td>Opacity 120 ms</td></tr>
+      <tr><td>Pin / unpin</td><td>Pin button</td><td>200 ms</td><td>FLIP between column and overlay, no jump</td><td>Instant</td></tr>
+      <tr><td>Panel list → thread</td><td>Open a row, marker</td><td>200 ms</td><td>Thread slides 24 px and fades in; the list stays mounted with its scroll</td><td>Cross-fade</td></tr>
+      <tr><td>Thread → list</td><td>Back, <kbd>Esc</kbd></td><td>160 ms</td><td>Reverse; focus returns to the row</td><td>Cross-fade</td></tr>
+      <tr><td>Expand thread</td><td>Expand, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd></td><td>250 ms</td><td>FLIP of the panel over the document; document becomes <code>inert</code></td><td>Instant</td></tr>
+      <tr><td>Marker → passage</td><td>Click, <kbd>Enter</kbd></td><td>≤ 300 ms</td><td>Smooth scroll to the upper third; passage highlight</td><td>Jump</td></tr>
+      <tr><td>Tab indicator</td><td>Document switch</td><td>120 ms</td><td>Transformed bar; content switches instantly</td><td>Jump</td></tr>
+      <tr><td>Popover, menu</td><td>Open / close</td><td>120 ms / 83 ms</td><td>Scale .98 → 1 and opacity from the anchor</td><td>Opacity</td></tr>
+      <tr><td>Review decision</td><td><kbd>A</kbd>, <kbd>R</kbd>, buttons</td><td>120 ms</td><td>Change block settles; toast with Undo for 5 s</td><td>Instant</td></tr>
+      <tr><td>Settings page</td><td>Open, Back</td><td>250 ms</td><td>Workspace scales .985 and fades; page fades in</td><td>Instant</td></tr>
+    </tbody>
+  </table></div>
+  <div class="prose"><p>Rules: only <code>transform</code> and <code>opacity</code> animate (plus the one-time grid change); every transition can be reversed mid-way; nothing animates on first render, during window resize, or while dragging a divider.</p></div>
+  <div class="three">
+    <div class="card"><span class="k">Resizing</span><h4>Widths and priorities</h4><ul>
+      <li>Navigator 200–360 px (248). Panel 300–520 px (360). Document at least 560 px.</li>
+      <li>Shrinking: panel to minimum, navigator to minimum, navigator unpins, panel floats. Growing reverses it. Temporary states never overwrite the saved preference.</li>
+      <li>Dividers: 8 px hit area, double-click resets, arrows move 8 px (Shift 32). Drags write a CSS variable per frame; state saves on release.</li>
+    </ul></div>
+    <div class="card"><span class="k">Keyboard</span><h4>Shortcuts</h4><ul>
+      <li><kbd>Ctrl</kbd>+<kbd>B</kbd> navigator (⌃⌘S on macOS), <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>D</kbd> panel, <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> expand thread.</li>
+      <li><kbd>F6</kbd> cycles navigator → document bar → document → panel → title bar.</li>
+      <li><kbd>J</kbd>/<kbd>K</kbd>, <kbd>A</kbd>/<kbd>R</kbd>, <kbd>Ctrl</kbd>+<kbd>Z</kbd> in the document only. <kbd>Esc</kbd> backs out one level.</li>
+      <li>Alt chords (Ctrl+Alt+S, Ctrl+Alt+F) are replaced: they clash with Windows menu mnemonics.</li>
+    </ul></div>
+    <div class="card"><span class="k">Loading and memory</span><h4>States and persistence</h4><ul>
+      <li>Previous content stays while newer loads; a 2 px progress line only after 300 ms; skeletons only for first loads over 300 ms.</li>
+      <li>Diagrams render after first paint into placeholders sized from their last render.</li>
+      <li>Saved by the core in <code>presentation.json</code>: pins, widths, panel state, prose size, zoom, expanded projects, last document and position per specification.</li>
+    </ul></div>
+  </div>
+</section>
+
+<!-- ===================== LANGUAGE ===================== -->
+<section class="s" id="language">
+  <h2><small>7</small>Design language</h2>
+  <div class="prose"><p>Internal name: <b>Margin</b>. The document is the paper, the chrome is the desk around it, and discussion lives in the margin. Chrome is one step off the paper and separated by 1 px lines, never shadows. Shadows belong only to things that float. One accent (the platform blue) for focus, the active item and the primary action. Amber means "needs you" and nothing else. Green and red appear only inside changes. The app keeps the system UI face on every platform; no web fonts.</p></div>
+  <div class="swatches" id="swatches"></div>
+  <div class="typescale">
+    <div><code>title · 20/26 600</code><span style="font-size:20px;font-weight:600">Chat-first discussions</span></div>
+    <div><code>prose · 15/1.6</code><span style="font-size:15px;line-height:1.6">The core SHALL list discussions across every specification.</span></div>
+    <div><code>body · 13/18</code><span style="font-size:13px">Tighten REQ-079 acceptance wording</span></div>
+    <div><code>row · 13/18 500</code><span style="font-size:13px;font-weight:500">SPEC-014-chat-first-discussions</span></div>
+    <div><code>section · 12/16 600</code><span style="font-size:12px;font-weight:600">Needs you</span></div>
+    <div><code>caption · 12/16</code><span style="font-size:12px;color:var(--pg-muted)">Codex · 4 min ago · requirements.md</span></div>
+  </div>
+  <div class="tw"><table class="t">
+    <thead><tr><th>Motion token</th><th>Value</th><th>Use</th></tr></thead>
+    <tbody>
+      <tr><td class="id">--dur-instant</td><td>83 ms</td><td>Press, popover exit</td></tr>
+      <tr><td class="id">--dur-fast</td><td>120 ms</td><td>Hover, tooltip, tab indicator, review decision</td></tr>
+      <tr><td class="id">--dur-panel</td><td>200 ms</td><td>Navigator and panel moves, drill-in</td></tr>
+      <tr><td class="id">--dur-slow</td><td>250 ms</td><td>Expand thread, Settings page</td></tr>
+      <tr><td class="id">--ease-enter / --ease-move</td><td><code>cubic-bezier(0.2, 0, 0, 1)</code></td><td>Arrivals and layout moves</td></tr>
+      <tr><td class="id">--ease-exit</td><td><code>cubic-bezier(0.3, 0, 1, 1)</code></td><td>Departures, at 0.8× duration</td></tr>
+    </tbody>
+  </table></div>
+  <div class="three">
+    <div class="card"><span class="k">Icons</span><h4>Only when they mean something</h4><ul><li>State: needs you, working, review, conflict.</li><li>Kinds that are not Markdown (image, other files).</li><li>Icon-only buttons, always with a tooltip and shortcut.</li><li>Never as row decoration, never repeated down a list.</li></ul></div>
+    <div class="card"><span class="k">Density</span><h4>4 px grid</h4><ul><li>Navigator rows 28 px; discussion rows two lines.</li><li>24 px minimum targets (WCAG 2.2); 32 px form rows.</li><li>Spacing 2, 4, 8, 12, 16, 24, 32. Radius 4, 6, 8, 12.</li></ul></div>
+    <div class="card"><span class="k">Words</span><h4>Sentence case, verbs, counts with nouns</h4><ul><li>"Accept change", "Open thread", "Retry run".</li><li>"2 need you", "3 changes", "Working · 0:42".</li><li>Errors say what happened and what to do.</li></ul></div>
+  </div>
+</section>
+
+<!-- ===================== PERFORMANCE ===================== -->
+<section class="s" id="perf">
+  <h2><small>8</small>Performance</h2>
+  <div class="tw"><table class="t">
+    <thead><tr><th>ID</th><th>Requirement</th><th>Measure</th></tr></thead>
+    <tbody>
+      <tr><td class="id">PERF-1</td><td>Split the discussions context into selection, list, drafts and anchors stores with selector subscriptions.</td><td>A composer keystroke renders only the composer (React Profiler).</td></tr>
+      <tr><td class="id">PERF-2</td><td>One core read for a specification's anchors.</td><td>1 IPC call per refresh instead of one per discussion.</td></tr>
+      <tr><td class="id">PERF-3</td><td>Panel and navigator transitions lay out the document once.</td><td>No layout inside animation frames (Performance panel).</td></tr>
+      <tr><td class="id">PERF-4</td><td>Divider drags write a CSS variable per frame; no React state per pointer move.</td><td>60 fps while dragging beside a 2 MB document.</td></tr>
+      <tr><td class="id">PERF-5</td><td>Scroll and measurement frame messages validated in the window from <code>protocol.json</code> without an IPC hop; others keep the core check. Needs a security review (D37).</td><td>No IPC per scroll event.</td></tr>
+      <tr><td class="id">PERF-6</td><td>Hidden layers use <code>content-visibility: hidden</code>.</td><td>A navigator resize lays out one document.</td></tr>
+      <tr><td class="id">PERF-7</td><td>Virtualize the navigator above 300 visible rows.</td><td>Constant DOM size.</td></tr>
+      <tr><td class="id">PERF-8</td><td>Diagrams render after first paint into sized placeholders.</td><td>First text of a 2 MB document under 1 s.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<!-- ===================== PLAN ===================== -->
+<section class="s" id="plan">
+  <h2><small>9</small>V1 implementation plan</h2>
+  <div class="prose"><p>Each phase ships on its own and can be demonstrated. Requirement IDs, acceptance criteria and files are in <code>desktop/design/v1-redesign/proposal.md</code>, written for coding agents. Validation on Windows: <code>npm run typecheck</code>, <code>npm run lint</code>, <code>npm test</code>, focused core tests through <code>scripts/test-core.ps1</code>, and <code>node scripts/e2e/run.mjs</code> with new scenarios. Every visual claim needs a capture of the real window at 1200×800 and 1440×900 in both appearances.</p></div>
+  <div class="phase card"><h3>Phase 0 · Foundations <small>no layout change</small></h3><ul>
+    <li><b>V1-VIS-01</b> Tokens of section 7; no raw colours, radii or z-index outside the theme files; contrast ≥ 4.5:1.</li>
+    <li><b>V1-VIS-02</b> Icon rules; House for Home. <b>V1-VIS-03</b> Tooltip component.</li>
+    <li><b>V1-PER-01</b> Persist pins, widths, Read/Source and zoom through the core's presentation preferences.</li>
+    <li><b>V1-MOT-01</b> FLIP navigator hide/show with focus kept on a toggle.</li>
+    <li><b>V1-PERF-01</b> PERF-1, PERF-2, PERF-4.</li></ul></div>
+  <div class="phase card"><h3>Phase 1 · Navigator and bars</h3><ul>
+    <li><b>V1-NAV-01</b> Single-line rows with trailing state only. <b>V1-NAV-02</b> No document rows.</li>
+    <li><b>V1-NAV-03</b> Pinned and unpinned navigator with peek, Esc and outside click.</li>
+    <li><b>V1-NAV-04</b> Title bar and document bar; the seven breakpoints go. <b>V1-NAV-05</b> App menu with Settings and Git.</li></ul></div>
+  <div class="phase card"><h3>Phase 2 · Discussions panel and agent work</h3><ul>
+    <li><b>V1-PNL-01</b> Right panel with list and thread, pinned or floating, 300–520 px, width priority rules.</li>
+    <li><b>V1-PNL-02</b> Margin markers and passage highlight; marker opens the thread.</li>
+    <li><b>V1-PNL-03</b> Retire the inline card and the two views; add Expand thread; keep Open in window.</li>
+    <li><b>V1-PNL-04</b> Thread header and composer at 24 px targets. <b>V1-PNL-05</b> Agent mode in the panel menu.</li>
+    <li><b>V1-AGT-01</b> Agents popover becomes the agent work view (section 3).</li></ul></div>
+  <div class="phase card"><h3>Phase 3 · Home, review, Settings</h3><ul>
+    <li><b>V1-HOME-01</b> Home with Needs you (inline action), Working (Stop) and Continue.</li>
+    <li><b>V1-REV-01</b> Review triage keys with Undo. <b>V1-NEW-01</b> Comment or Ask on selection.</li>
+    <li><b>V1-SET-01</b> Settings page with five sections and search.</li>
+    <li><b>V1-NEW-02</b> Resume reading position, after the decision on persisting positions.</li></ul></div>
+  <div class="prose"><p>Not in V1: three-way merge and partial acceptance (<code>todo.txt</code>) need their own specification. Multi-person sessions (SPEC-009) must fit the panel and margin markers, which leave room for author colours and presence, but are not designed here.</p></div>
+</section>
+
+<!-- ===================== DECISIONS ===================== -->
+<section class="s" id="decide">
+  <h2><small>10</small>Decisions needed</h2>
+  <div class="tw"><table class="t">
+    <thead><tr><th>#</th><th>Question</th><th>Recommendation</th></tr></thead>
+    <tbody>
+      <tr><td class="id">Q1</td><td>Replace the Document | Discussions views (decision D9, 8 Oct) with the pinnable right panel plus Expand thread?</td><td>Yes, option A.</td></tr>
+      <tr><td class="id">Q2</td><td>Retire the inline card so each thread has one home?</td><td>Yes; markers open the panel.</td></tr>
+      <tr><td class="id">Q3</td><td>Remove document rows from the navigator?</td><td>Yes.</td></tr>
+      <tr><td class="id">Q4</td><td>Two bars: title bar plus document bar?</td><td>Yes.</td></tr>
+      <tr><td class="id">Q5</td><td>Settings as a full-window page with five sections?</td><td>Yes.</td></tr>
+      <tr><td class="id">Q6</td><td>Persist reading positions and recent specifications (DR-20)?</td><td>Yes, last 200 documents, in <code>presentation.json</code>.</td></tr>
+      <tr><td class="id">Q7</td><td>Composer modes: keep "Comment · Ask · Agent" or rename Agent to "Edit"?</td><td>"Edit": it says what will happen.</td></tr>
+      <tr><td class="id">Q8</td><td>Replace Alt shortcuts with <kbd>Ctrl</kbd>+<kbd>B</kbd> and <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>F</kbd>?</td><td>Yes.</td></tr>
+      <tr><td class="id">Q9</td><td>Reader prose 15 px by default?</td><td>Yes, with a setting.</td></tr>
+      <tr><td class="id">Q11</td><td>Adopt the agent-work model of section 3 (Agent work view, inline answers, plan first, provenance, Check specification)?</td><td>Yes; the view, inline answers, usage and notifications in V1; plan first and provenance designed in V1 and built after, since they need core contracts.</td></tr>
+      <tr><td class="id">Q12</td><td>Evaluate the Agent Client Protocol as the provider layer before SPEC-010 builds a Claude Code adapter?</td><td>Yes, as a short core investigation.</td></tr>
+      <tr><td class="id">Q10</td><td>Which specification carries this work?</td><td>A new SPEC-015; SPEC-014 stays background.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+    </main>
+  </div>
+</div>
+
+<script>
+(() => {
+"use strict";
+const $ = (s, r = document) => r.querySelector(s);
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const EASE = "cubic-bezier(0.2, 0, 0, 1)", EXIT = "cubic-bezier(0.3, 0, 1, 1)";
+
+/* ---------- icons (stroke paths, 16 px) ---------- */
+const I = {
+  sidebar: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6 3v10"/>',
+  panel: '<rect x="2" y="3" width="12" height="10" rx="2"/><path d="M10 3v10"/>',
+  search: '<circle cx="7" cy="7" r="4.2"/><path d="m10.2 10.2 3.3 3.3"/>',
+  chev: '<path d="m6 4 4 4-4 4"/>', down: '<path d="m4 6 4 4 4-4"/>', back: '<path d="M10 3.5 5.5 8l4.5 4.5"/>',
+  pin: '<path d="M9.5 2.5 13.5 6.5 10.6 7.6 8.4 9.8 8.6 12.6 3.4 7.4 6.2 7.6 8.4 5.4z"/><path d="M5.6 10.4 2.5 13.5"/>',
+  x: '<path d="m4 4 8 8M12 4l-8 8"/>', more: '<circle cx="3.5" cy="8" r=".6"/><circle cx="8" cy="8" r=".6"/><circle cx="12.5" cy="8" r=".6"/>',
+  plus: '<path d="M8 3v10M3 8h10"/>', expand: '<path d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13.5 2.5 9 7M2.5 13.5 7 9"/>',
+  branch: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4"/>',
+  gear: '<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M1.8 8h1.6M12.6 8h1.6M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>',
+  send: '<path d="M8 13V3.5M4 7.5 8 3.5l4 4"/>', home: '<path d="M2.5 7.5 8 3l5.5 4.5V13H9.8V9.6H6.2V13H2.5z"/>',
+  min: '<path d="M3 8h10"/>', max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>', check: '<path d="m3.5 8.5 3 3 6-7"/>'
+};
+const ic = (n) => `<svg viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`;
+
+/* ---------- state ---------- */
+const S = { scene: "read", nav: "pinned", pnl: "pinned", width: 1440, theme: "light",
+  navPeek: false, pnlPeek: false, thread: null, change: 0, decided: {}, expanded: false, toast: null, effNav: "pinned", effPnl: "pinned" };
+const NAV_W = 248, PNL_W = 360, DOC_MIN = 560;
+
+const discussions = [
+  { id: "d1", t: "Should the inbox group by project or by attention?", who: "Codex", age: "4m", pre: "I'd keep attention first: Needs you, then Working.", st: "q", unread: true, grp: "need", anchor: "a1" },
+  { id: "d2", t: "Tighten REQ-077 group wording", who: "Codex", age: "18m", pre: "3 changes in requirements.md", st: "r", grp: "need", anchor: "a2" },
+  { id: "d3", t: "Keyset paging for the inbox", who: "Codex", age: "26m", pre: "Working · 0:42", st: "w", grp: "open", anchor: "a3" },
+  { id: "d4", t: "Creation proposal folder naming", who: "You", age: "55m", pre: "Use the skill's proposal; Peer Spec has no numbering rule.", grp: "open" },
+  { id: "d5", t: "Home composer project chooser", who: "You", age: "1d", pre: "Restored per D11 with Open project… at the end.", grp: "open" },
+];
+
+/* ---------- pieces ---------- */
+function titlebar() {
+  const settings = S.scene === "settings";
+  const crumb = S.scene === "home" ? `<span class="spec"><span>Home</span></span>`
+    : S.scene === "project" ? `<span class="spec"><span>peer-spec</span>${ic("down")}</span>`
+    : settings ? `<span class="spec"><span>Settings</span></span>`
+    : `<span class="proj">peer-spec</span><span class="sep">›</span><span class="spec" title="Switch specification"><span>SPEC-014-chat-first-discussions</span>${ic("down")}</span>`;
+  const inSpec = ["read", "thread", "review"].includes(S.scene);
+  return `<div class="tb" data-tauri-drag-region>
+    <button class="ib" data-act="nav" aria-label="Toggle navigator (Ctrl+B)" title="Toggle navigator · Ctrl+B" aria-pressed="${S.effNav === "pinned"}">${ic("sidebar")}</button>
+    <button class="ib" aria-label="App menu" title="App menu: Settings, Git, Add project, Quit">${ic("more")}</button>
+    <div class="crumb">${crumb}</div>
+    <div class="grow"></div>
+    <div class="search" data-act="palette">${ic("search")}<span>Search or run a command</span><kbd>Ctrl K</kbd></div>
+    <button class="pill att" data-act="agents" title="Agent work · Ctrl+Shift+A"><span class="dot"></span>2 need you</button>
+    <button class="pill work" data-act="agents" title="Agent work"><span class="spin"></span>2 working</button>
+    ${inSpec ? `<button class="ib panel-toggle" data-act="pnl" aria-label="Toggle discussions (Ctrl+Shift+D)" title="Discussions · Ctrl+Shift+D" aria-pressed="${S.effPnl !== "closed"}">${ic("panel")}<span class="count">2</span></button>` : ""}
+    <div class="caps" aria-hidden="true"><i>${ic("min")}</i><i>${ic("max")}</i><i>${ic("x")}</i></div>
+  </div>`;
+}
+
+function navigator(overlay) {
+  const rowsA = [
+    ["SPEC-014-chat-first-discussions", "att", true], ["SPEC-013-desktop-updater"], ["SPEC-012-session-context-provider-usage"],
+    ["SPEC-010-claude-code-provider", "chg2"], ["SPEC-009-lan-collaboration"], ["SPEC-008-tauri-desktop"]];
+  const rowsB = [["example specification-catalog-suggestions", "work"], ["example specification-index-decision"], ["example specification-inventory-reconciliation", "chg1"]];
+  const r = ([n, s, sel]) => `<div class="row indent${sel && ["read","thread","review"].includes(S.scene) ? " sel" : ""}" data-act="open-spec" title="${n}\n.specs/${n}"><span class="lbl">${n}</span>${s === "att" ? '<span class="att-dot" title="Needs you"></span>' : s === "work" ? '<span class="spin" style="color:var(--t3)" title="Working"></span>' : s === "chg2" ? '<span class="chg" title="2 changes to review">2</span>' : s === "chg1" ? '<span class="chg" title="1 change to review">1</span>' : ""}</div>`;
+  return `<aside class="nav${overlay ? " overlay" + (S.navPeek ? "" : " away") : ""}" id="nav" aria-label="Navigator">
+    <div class="nav-head"><span class="lbl">Projects</span><button class="ib" title="Search projects · Ctrl+Shift+F">${ic("search")}</button><button class="ib" title="Add project">${ic("plus")}</button>${overlay ? `<button class="ib" data-act="pin-nav" title="Pin navigator">${ic("pin")}</button>` : `<button class="ib" data-act="unpin-nav" title="Unpin navigator" aria-pressed="true">${ic("pin")}</button>`}</div>
+    <div class="nav-scroll">
+      <div class="row${S.scene === "home" ? " sel" : ""}" data-act="home">${ic("home")}<span class="lbl">Home</span><span class="meta" style="color:var(--att);font-weight:600">2</span></div>
+      <div class="group" data-act="project"><span class="tw">${ic("down")}</span><span class="lbl">peer-spec</span></div>
+      ${rowsA.map(r).join("")}
+      <div class="row indent more">Show 4 more</div>
+      <div class="group"><span class="tw">${ic("down")}</span><span class="lbl">catalog-service</span></div>
+      ${rowsB.map(r).join("")}
+      <div class="group"><span class="tw" style="transform:rotate(-90deg)">${ic("down")}</span><span class="lbl">example-storefront</span></div>
+    </div>
+    <div class="nav-foot"><span class="br">${ic("branch")} main <span class="chg-dot" title="Uncommitted changes"></span></span><button class="ib" data-act="settings" title="Settings · Ctrl+,">${ic("gear")}</button></div>
+  </aside>`;
+}
+
+function documentView() {
+  const review = S.scene === "review";
+  const open = S.thread;
+  const on = (a) => open && discussions.find((d) => d.id === open)?.anchor === a ? " on" : "";
+  const chg = (i, html, file) => {
+    const dec = S.decided[i];
+    if (dec === "accept") return `<div class="blk chgblk done"><p style="margin:0">${html.replace(/<span class="del">.*?<\/span>/g, "").replace(/<span class="ins">(.*?)<\/span>/g, "$1")}</p><div class="who">${ic("check")} Accepted · ${file}</div></div>`;
+    if (dec === "reject") return `<div class="blk chgblk done"><p style="margin:0">${html.replace(/<span class="ins">.*?<\/span>/g, "").replace(/<span class="del">(.*?)<\/span>/g, "$1")}</p><div class="who">Rejected · ${file}</div></div>`;
+    return `<div class="blk chgblk${S.change === i ? " focus" : ""}" data-chg="${i}"><p style="margin:0">${html}</p><div class="who"><span>Codex · from "Tighten REQ-077 group wording"</span><span class="grow"></span><button class="btn quiet" data-act="reject" data-i="${i}">Reject</button><button class="btn" data-act="accept" data-i="${i}">Accept</button></div></div>`;
+  };
+  const tabs = ["README", "Requirements", "Design", "Tasks"];
+  return `<div class="docbar">
+      ${tabs.map((t) => `<div class="dtab${t === "Requirements" ? " on" : ""}" data-tab>${t}${t === "Requirements" && review ? '<span class="cd" title="Changes to review"></span>' : ""}</div>`).join("")}
+      <div class="dtab" title="Analysis, ADR-001">More ${ic("down")}</div>
+      <div class="tab-ind" id="tabind"></div>
+      <div style="flex:1"></div>
+      <div class="mseg"><span class="on">Read</span><span>Source</span></div><span class="zoom">100%</span>
+      <button class="ib" title="View: outline, find, open in editor">${ic("more")}</button>
+    </div>
+    <div class="doc-scroll" id="docscroll"><article class="doc">
+      <h1>Chat-first discussions and specification drafting</h1>
+      <div class="status">requirements.md · SPEC-014 · edited 12 min ago</div>
+      <h2>Outcome and scope</h2>
+      <div class="blk"><p>A spec author can start from an idea before a specification exists, talk it through with an agent in a project discussion, and turn that discussion into a new specification on disk through one reviewed creation proposal. Home becomes the place to start work and to see, across all specifications, which discussions wait for the user.</p><button class="addc">${ic("plus")} Comment</button></div>
+      <h2>Requirements</h2>
+      <h3>REQ-076: Start from Home</h3>
+      <div class="blk"><p>Home SHALL show a start composer with a project selector that lists every loaded project and ends with <code>Open project…</code>. Send stays disabled until a project is chosen.</p><button class="addc">${ic("plus")} Comment</button></div>
+      <h3>REQ-077: See what needs me across specifications</h3>
+      <div class="blk"><ol><li>The core SHALL list discussions across every specification and the project discussions of the open projects, <span class="hl${on("a1")}">optionally limited to one project, with keyset paging</span>.</li></ol>
+        <div class="mk att${on("a1")}" data-act="marker" data-d="d1" style="top:2px"><span class="bar" style="height:44px"></span><span class="bub">1</span></div></div>
+      ${review ? chg(0, `2. The core SHALL place each open discussion in exactly one inbox group, <span class="del">the first that applies</span><span class="ins">chosen by the first matching rule below, evaluated in this order</span>:`, "requirements.md")
+        : `<div class="blk"><p>2. The core SHALL place each open discussion in exactly one inbox group, <span class="hl${on("a2")}">the first that applies</span>:</p><div class="mk${on("a2")}" data-act="marker" data-d="d2"><span class="bar" style="height:24px"></span><span class="bub">1</span></div></div>`}
+      <div class="blk"><ul><li><b>Needs input</b>: an agent question waits for an answer, the newest run failed or was interrupted, or the discussion holds a paused queue.</li>
+        ${review ? "" : "<li><b>Ready for review</b>: a proposal or creation proposal is pending.</li>"}
+        <li><b>Working</b>: a run is active, or a request or follow-up is queued.</li></ul></div>
+      ${review ? chg(1, `<b>Ready for review</b>: a proposal or creation proposal is pending<span class="ins">, including one whose base revision changed since it was proposed</span>.`, "requirements.md") : ""}
+      <h3>REQ-078: Bell from the same state</h3>
+      ${review ? chg(2, `The bell SHALL show <span class="del">the same groups</span><span class="ins">the Needs input and Ready for review groups of REQ-077</span>, newest first, and SHALL count only discussions that need the user.`, "requirements.md")
+        : `<div class="blk"><p>The bell SHALL show the same groups, newest first, and SHALL count only discussions that need the user.</p><div class="mk${on("a3")}" data-act="marker" data-d="d3"><span class="bar" style="height:24px"></span><span class="bub">2</span></div></div>`}
+      <h3>REQ-079: Discuss a project before a specification exists</h3>
+      <div class="blk"><p>A project discussion SHALL belong to a project and to no specification. Its agent runs in the project's working directory with the project's containment and skills.</p></div>
+    </article></div>
+    ${review ? reviewBar() : ""}
+    ${S.toast ? `<div class="toast">${S.toast}<button data-act="undo">Undo</button></div>` : ""}`;
+}
+
+function reviewBar() {
+  const left = [0, 1, 2].filter((i) => !S.decided[i]).length;
+  if (left === 0) return `<div class="revbar"><span class="ct">All changes decided<small>requirements.md</small></span><button class="btn" data-act="reset-review">Show again</button></div>`;
+  return `<div class="revbar" role="toolbar" aria-label="Review changes"><span class="ct">Change ${S.change + 1} of 3<small>${left} left · requirements.md</small></span>
+    <button class="ib" data-act="prev" title="Previous change · K">${ic("back")}</button><button class="ib" data-act="next" title="Next change · J">${ic("chev")}</button>
+    <button class="btn quiet" data-act="reject" data-i="${S.change}">Reject <kbd>R</kbd></button><button class="btn primary" data-act="accept" data-i="${S.change}">Accept <kbd style="color:#fff;border-color:rgba(255,255,255,.4)">A</kbd></button>
+    <button class="btn quiet" data-act="accept-all">Accept all</button></div>`;
+}
+
+function panel(overlay) {
+  const d = discussions.find((x) => x.id === S.thread);
+  const need = discussions.filter((x) => x.grp === "need"), open = discussions.filter((x) => x.grp === "open");
+  const row = (x) => `<div class="drow${S.thread === x.id ? " sel" : ""}" data-act="open-thread" data-d="${x.id}" tabindex="0">
+      <div class="l1"><span class="t${x.unread ? "" : " read"}">${x.t}</span><span class="age">${x.age}</span>${x.unread ? '<span class="unread" title="Unread"></span>' : ""}</div>
+      <div class="l2">${x.who}: ${x.pre}</div>
+      ${x.st ? `<div class="l3">${x.st === "q" ? '<span class="st q">Question</span>' : x.st === "r" ? '<span class="st r">3 changes to review</span>' : '<span class="st w"><span class="spin"></span>Working</span>'}${x.anchor ? "<span>REQ-07" + (x.id === "d3" ? "8" : "7") + "</span>" : ""}</div>` : ""}
+    </div>`;
+  const list = `<div class="pane list">
+      <div class="starter">Start a discussion about this specification…</div>
+      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="grow"></span><span>Sort: activity</span></div>
+      <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
+    </div>`;
+  const thread = d ? `<div class="pane thread" id="threadpane">
+      <div class="th-scroll">
+        ${d.anchor ? `<div class="quote" data-act="marker" data-d="${d.id}"><b>requirements.md · REQ-07${d.id === "d3" ? "8" : "7"}</b>${d.id === "d2" ? "the first that applies" : d.id === "d3" ? "The bell SHALL show the same groups…" : "optionally limited to one project, with keyset paging"}</div>` : ""}
+        <div class="msg"><div class="who"><b>You</b>7:07</div><p>${d.id === "d2" ? "REQ-077.2 says \"the first that applies\" but doesn't say in which order the rules are checked. Can you make it unambiguous, and align REQ-078?" : "The inbox groups by attention today. Should project be the first grouping instead, since most people work in one project at a time?"}</p></div>
+        <div class="msg"><div class="who"><b>Codex</b>gpt-5.5-codex · 7:17</div>${d.id === "d2" ? `<p>The order matters when a discussion has both a question and a pending proposal. I made the order explicit and aligned the bell with it.</p><div class="sugg"><div class="h">3 changes<span class="grow"></span><span class="st r">Pending</span></div><div class="f">requirements.md · REQ-077.2, REQ-077.2b, REQ-078</div><div class="acts"><button class="btn primary" data-act="go-review">Review in document</button><button class="btn quiet">Reject all</button></div></div>` : `<p>I'd keep attention first. The inbox answers <i>what needs me now</i>; a project grouping would split one question across sections.</p><ul><li><b>Needs you</b>: questions and suggestions</li><li><b>Working</b>: runs in progress</li><li><b>Recent</b>: everything else</li></ul><p>Project stays visible as a row caption, and the project page already filters to one project.</p><p>Before I change REQ-077, which should win when a discussion has both a question and a pending proposal?</p>`}</div>
+        ${d.id === "d1" ? `<div class="sugg" style="border-color:var(--att)"><div class="h" style="color:var(--att)">Codex is waiting for your answer</div><div class="acts"><button class="btn">Question first</button><button class="btn">Proposal first</button><button class="btn quiet">Type an answer</button></div></div>` : ""}
+        ${d.id === "d3" ? `<div class="run"><span class="spin"></span>Codex is working · 0:42 · reading storage.rs</div>` : ""}
+      </div>
+      <div class="composer"><div class="ta${d.id === "d1" ? "" : ""}">${d.id === "d3" ? "Add a follow-up or steer the run…" : "Reply, or ask Codex to change the document…"}</div>
+        <div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span><span class="model">gpt-5.5-codex · medium</span>${d.id === "d3" ? '<button class="btn">Stop</button>' : ""}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    </div>` : "";
+  const head = d
+    ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
+    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">5</span></div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" title="This specification: agent mode, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
+  return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${list}${thread}</div></aside>`;
+}
+
+function homePage() {
+  const ir = (k, t, m, a) => `<div class="irow"><span class="k">${k}</span><span class="t">${t}</span><span class="m">${m}</span><span class="a">${a}</span></div>`;
+  return `<div class="pagewrap"><div class="pg">
+    <div><h2>Home</h2><div class="sub">2 need you · 2 working · across 3 projects</div></div>
+    <div class="startc"><div class="ta">Start a discussion… describe an idea, a change, or a question</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span><span class="model">gpt-5.5-codex ${ic("down")}</span><button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="cols">
+      <div style="display:grid;gap:20px;align-content:start">
+        <div class="sect"><h3>Needs you <span class="n">2</span></h3>
+          ${ir('<span class="st q">Question</span>', "Should the inbox group by project or by attention?", "SPEC-014 · peer-spec · 4m", '<button class="btn primary" data-act="go-thread">Answer</button>')}
+          ${ir('<span class="st r">Review</span>', "Tighten REQ-077 group wording · 3 changes", "SPEC-014 · peer-spec · 18m", '<button class="btn" data-act="go-review">Review</button>')}
+        </div>
+        <div class="sect"><h3>Working <span class="n">2</span></h3>
+          ${ir('<span class="st w"><span class="spin"></span>0:42</span>', "Keyset paging for the inbox", "SPEC-014 · peer-spec · reading storage.rs", '<button class="btn quiet">Stop</button>')}
+          ${ir('<span class="st w"><span class="spin"></span>3:10</span>', "Draft stock rules for canceled orders", "example specification · catalog-service · writing design.md", '<button class="btn quiet">Stop</button>')}
+        </div>
+      </div>
+      <div class="sect"><h3>Continue</h3><div class="recent">
+        ${[["SPEC-014-chat-first-discussions", "requirements.md · peer-spec", 62], ["example specification-inventory-reconciliation", "design.md · catalog-service", 30], ["SPEC-010-claude-code-provider", "tasks.md · peer-spec", 88], ["SPEC-009-lan-collaboration", "design.md · peer-spec", 12], ["example specification-catalog-suggestions", "requirements.md · catalog-service", 100]]
+          .map(([t, m, p]) => `<div class="rrow" data-act="open-spec"><span class="t">${t}</span><span class="m">${m}</span><span class="rprog" title="Read ${p}%"><i style="width:${p}%"></i></span></div>`).join("")}
+      </div></div>
+    </div></div></div>`;
+}
+
+function projectPage() {
+  const rows = [["SPEC-014-chat-first-discussions", "12 min ago", "2", "3"], ["SPEC-013-desktop-updater", "5 h ago", "", ""], ["SPEC-012-session-context-provider-usage", "15 h ago", "", ""], ["SPEC-010-claude-code-provider", "2 d ago", "", "2"], ["SPEC-009-lan-collaboration", "3 d ago", "", ""], ["SPEC-008-tauri-desktop", "6 d ago", "", ""]];
+  return `<div class="pagewrap"><div class="pg">
+    <div class="phead"><div><h2>peer-spec</h2><div class="sub mono" style="font-size:12px">C:\\dev\\peer-spec · .specs</div></div><span class="grow"></span><span class="chip">${ic("branch")} main · uncommitted changes</span><button class="btn">Branches and worktrees…</button><button class="btn">Locations…</button><button class="btn primary">New specification</button></div>
+    <div class="startc"><div class="ta">Start a project discussion… an idea that may become a specification</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span><button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="sect"><h3>Specifications <span class="n">10</span></h3><table class="ptable"><thead><tr><th>Name</th><th>Last activity</th><th>Needs you</th><th>Changes to review</th></tr></thead><tbody>
+      ${rows.map(([n, a, q, c]) => `<tr data-act="open-spec" style="cursor:pointer"><td class="n">${n}</td><td style="color:var(--t3)">${a}</td><td>${q ? `<span class="st q">${q}</span>` : ""}</td><td>${c ? `<span class="st r">${c}</span>` : ""}</td></tr>`).join("")}
+    </tbody></table></div>
+    <div class="sect"><h3>Project discussions <span class="n">2</span></h3>
+      <div class="irow"><span class="k"><span class="st r">Proposal</span></span><span class="t">Spec for Claude Code usage limits in the composer</span><span class="m">Codex proposes a new specification with 3 files · 2 h</span><span class="a"><button class="btn">Review proposal</button></span></div>
+      <div class="irow"><span class="k"><span class="st w" style="background:none;padding:0"></span></span><span class="t">Should worktrees be per discussion?</span><span class="m">You · 1 d</span><span class="a"></span></div>
+    </div>
+  </div></div>`;
+}
+
+function settingsPage() {
+  const fr = (l, d, c) => `<div class="frow"><div><div>${l}</div>${d ? `<div class="d">${d}</div>` : ""}</div><div class="c">${c}</div></div>`;
+  const combo = (t, sm) => `<span class="combo${sm ? " sm" : ""}"><span>${t}</span>${ic("down")}</span>`;
+  const secs = ["General", "Agent", "Prompts", "Storage and diagnostics", "About"];
+  return `<div class="settings">
+    <nav class="s-nav"><div class="s-back" data-act="close-settings">${ic("back")} Back to SPEC-014</div><div class="s-search">${ic("search")} Search settings</div>
+      ${secs.map((s) => `<div class="row${s === "Agent" ? " sel" : ""}"><span class="lbl">${s}</span></div>`).join("")}</nav>
+    <div class="s-main"><div style="max-width:720px">
+      <h2>Agent</h2><div style="color:var(--t2)">How Peer Spec runs Codex for discussions, edits and helpers.</div>
+      <div class="prov"><span class="ok"></span><div class="grow"><div><b style="font-weight:600">Codex</b> · ready · 2 models</div><div class="m">/Users/example\\AppData\\Roaming\\npm\\codex.cmd</div></div><button class="btn">Refresh models</button></div>
+      <div class="s-sec"><h3>Models</h3>
+        ${fr("Discussions", "Default for new discussions. Each discussion can change it in its composer.", combo("GPT-5.5 Codex") + combo("Medium", 1))}
+        ${fr("Prompt refiner", "Rewrites a request before it is sent.", combo("Same as Discussions") + combo("—", 1))}
+        ${fr("Diagram repair", "Fixes Mermaid diagrams that fail to render.", combo("GPT-5.5 Codex mini") + combo("Low", 1))}
+      </div>
+      <div class="s-sec"><h3>Edits</h3>
+        ${fr("Apply agent changes automatically", "Changes are still recorded and can be reverted from Edit history.", '<span class="sw"></span>')}
+        ${fr("When a file changed after the agent read it", "", combo("Merge independent changes"))}
+        ${fr("Default for new specifications", "Each specification can change this in its Discussions menu.", combo("Run at the same time"))}
+      </div>
+      <div class="s-sec"><h3>Safety</h3>
+        ${fr("MCP servers", "Let Codex use the MCP servers in your Codex configuration.", '<span class="sw"></span>')}
+        ${fr("Plugins", "", '<span class="sw"></span>')}
+        ${fr("Skills", "Use $skills from the project and your personal skill folders.", '<span class="sw on"></span>')}
+        ${fr("Web search", "Follows your Codex configuration.", '<span style="color:var(--t3)">From Codex config</span>')}
+        ${fr("Protection", "Checks which limits the operating system enforces for agent runs.", '<button class="btn">Check protection</button>')}
+      </div>
+    </div></div></div>`;
+}
+
+
+function agentWork() {
+  return `<div class="awv" id="awv" role="dialog" aria-label="Agent work">
+    <div class="h"><b>Agent work</b><span style="color:var(--t3);font-size:12px">all projects</span><button class="ib" data-act="agents" title="Close · Esc">${ic("x")}</button></div>
+    <div class="g">Needs you · 2</div>
+    <div class="it"><span class="t">Should the inbox group by project or by attention?</span><span class="m">SPEC-014 · Codex asks · 4m</span>
+      <div class="q">Which should win when a discussion has both a question and a pending proposal?</div>
+      <div class="acts"><button class="btn">Question first</button><button class="btn">Proposal first</button><button class="btn quiet" data-act="go-thread">Open thread</button></div></div>
+    <div class="it"><span class="t">Tighten REQ-077 group wording</span><span class="m">SPEC-014 · 3 changes in requirements.md · 18m</span>
+      <div class="acts"><button class="btn primary" data-act="go-review">Review changes</button></div></div>
+    <div class="g">Working · 2</div>
+    <div class="it"><span class="t" style="display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--t3)"></span>Keyset paging for the inbox</span><span class="m">SPEC-014 · 0:42 · reading storage.rs · 18k tokens</span>
+      <div class="acts"><span class="fu">Queued: also cover the Swift FFI <button class="ib" style="width:18px;height:18px" title="Remove before Codex reads it">${ic("x")}</button></span><button class="btn quiet">Stop</button></div></div>
+    <div class="it"><span class="t" style="display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--t3)"></span>Draft stock rules for canceled orders</span><span class="m">example specification · 3:10 · plan approved · writing design.md</span></div>
+    <div class="g">Done today</div>
+    <div class="it"><span class="t">Clarify trust prompt wording</span><span class="m">SPEC-008 · 2 changes accepted by you · Codex gpt-5.5-codex · run 7f3c</span></div>
+    <div class="f"><span>2 running · limit 4</span><span style="flex:1"></span><span>Notify when something needs you</span></div>
+  </div>`;
+}
+/* ---------- layout and render ---------- */
+function effective() {
+  // Width priority (proposal 6.3): keep the document at least DOC_MIN wide; temporary states never change S.nav/S.pnl.
+  const inSpec = ["read", "thread", "review"].includes(S.scene);
+  let nav = S.nav, pnl = inSpec ? S.pnl : "closed";
+  const need = () => (nav === "pinned" ? NAV_W : 0) + (pnl === "pinned" ? PNL_W : 0) + DOC_MIN;
+  const notes = [];
+  if (need() > S.width && nav === "pinned") { nav = "unpinned"; notes.push("navigator unpinned temporarily"); }
+  if (need() > S.width && pnl === "pinned") { pnl = "floating"; notes.push("panel floats temporarily"); }
+  S.effNav = nav; S.effPnl = pnl;
+  return notes;
+}
+
+const mock = $("#mock");
+function render() {
+  const notes = effective();
+  mock.dataset.theme = S.theme;
+  const inSpec = ["read", "thread", "review"].includes(S.scene);
+  const navCol = S.effNav === "pinned" ? NAV_W + "px" : "0px";
+  const pnlCol = inSpec && S.effPnl === "pinned" ? PNL_W + "px" : "0px";
+  let center = "";
+  if (inSpec) center = documentView();
+  else if (S.scene === "home") center = homePage();
+  else if (S.scene === "project") center = projectPage();
+  if (S.scene === "settings") {
+    mock.innerHTML = titlebar() + `<div class="body" style="grid-template-columns:1fr">${settingsPage()}</div>`;
+  } else {
+    mock.innerHTML = titlebar() + `<div class="body${S.expanded ? " expanded" : ""}" id="body" style="--nav-col:${navCol};--pnl-col:${pnlCol};--nav-w:${NAV_W}px;--pnl-w:${PNL_W}px">
+      ${S.effNav === "pinned" ? navigator(false) : ""}
+      <div class="content" id="content">${S.effNav !== "pinned" ? '<div class="edge" id="edge"></div>' : ""}${center}</div>
+      ${inSpec && S.effPnl === "pinned" ? panel(false) : ""}
+      ${S.effNav !== "pinned" ? navigator(true) : ""}
+      ${inSpec && S.effPnl === "floating" ? panel(true) : ""}
+    </div>`;
+  }
+  if (S.agents) mock.insertAdjacentHTML("beforeend", agentWork());
+  if (S.expanded && inSpec) {
+    const p = $("#pnl", mock);
+    if (p) { p.style.cssText = "position:absolute;top:0;bottom:0;right:0;z-index:12;width:auto;left:" + navCol + ";border-radius:0;box-shadow:none"; }
+  }
+  placeTabIndicator();
+  const n = [];
+  if (notes.length) n.push(`At ${S.width} px: <b>${notes.join(", ")}</b> to keep the document at least ${DOC_MIN} px wide. The saved pins are unchanged.`);
+  if (S.scene === "review") n.push("Review: J/K move between changes, A accepts, R rejects, Ctrl+Z or Undo restores.");
+  if (S.scene === "thread" && !n.length) n.push("Thread open in the panel: the passage is highlighted in the document. Esc goes back to the list.");
+  $("#note").innerHTML = n.join(" ");
+  fit();
+}
+function placeTabIndicator() {
+  const on = mock.querySelector(".dtab.on"), ind = $("#tabind", mock);
+  if (on && ind) { ind.style.width = on.offsetWidth - 20 + "px"; ind.style.transform = `translateX(${on.offsetLeft + 10}px)`; }
+}
+
+/* FLIP: render the final layout, then animate from the recorded positions using transforms only. */
+function flip(mutate) {
+  if (reduce) { mutate(); render(); return; }
+  const before = {};
+  for (const id of ["nav", "content", "pnl"]) { const e = $("#" + id, mock); if (e) before[id] = e.getBoundingClientRect(); }
+  const scale = currentScale();
+  mutate(); render();
+  for (const id of ["nav", "content", "pnl"]) {
+    const e = $("#" + id, mock); if (!e) continue;
+    const a = e.getBoundingClientRect(), b = before[id];
+    if (e.classList.contains("away")) continue;
+    if (!b) { // entering
+      const from = id === "nav" ? -a.width : a.width;
+      e.animate([{ transform: `translateX(${from}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
+      continue;
+    }
+    const dx = (b.left - a.left) / scale;
+    if (Math.abs(dx) > 0.5) e.animate([{ transform: `translateX(${dx}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
+  }
+}
+function slide(el, show, side) {
+  const off = side === "left" ? "translateX(-104%)" : "translateX(calc(100% + 16px))";
+  el.classList.remove("away"); el.style.visibility = "visible";
+  if (reduce) { if (!show) el.classList.add("away"); return; }
+  const a = el.animate(show ? [{ transform: off }, { transform: "none" }] : [{ transform: "none" }, { transform: off }], { duration: show ? 200 : 160, easing: show ? EASE : EXIT });
+  if (!show) a.onfinish = () => { el.classList.add("away"); el.style.visibility = ""; };
+}
+function peekNav(show) {
+  const el = $("#nav.overlay", mock) || $("#nav", mock); if (!el || !el.classList.contains("overlay") || S.navPeek === show) return;
+  S.navPeek = show; slide(el, show, "left");
+}
+function peekPnl(show) {
+  const el = $("#pnl.overlay", mock); if (!el || S.pnlPeek === show) return;
+  S.pnlPeek = show; slide(el, show, "right");
+}
+function openThread(id) {
+  const fresh = S.thread === null;
+  S.thread = id; S.scene = S.scene === "review" ? "review" : "thread"; syncSeg();
+  if (S.effPnl === "closed") S.pnl = "pinned";
+  render();
+  if (S.effPnl === "floating") { S.pnlPeek = false; peekPnl(true); }
+  const tp = $("#threadpane", mock);
+  if (tp && fresh && !reduce) tp.animate([{ transform: "translateX(24px)", opacity: 0 }, { transform: "none", opacity: 1 }], { duration: 200, easing: EASE });
+}
+function back() {
+  const tp = $("#threadpane", mock);
+  const done = () => { S.thread = null; if (S.scene === "thread") S.scene = "read"; S.expanded = false; syncSeg(); render(); if (S.effPnl === "floating") { S.pnlPeek = false; peekPnl(true); } };
+  if (tp && !reduce) { const a = tp.animate([{ transform: "none", opacity: 1 }, { transform: "translateX(24px)", opacity: 0 }], { duration: 160, easing: EXIT }); a.onfinish = done; } else done();
+}
+function decide(i, how) {
+  if (S.decided[i]) return;
+  S.decided[i] = how; S.lastDecision = i;
+  S.toast = `${how === "accept" ? "Accepted" : "Rejected"} change ${i + 1} in requirements.md`;
+  const next = [0, 1, 2].find((k) => !S.decided[k]); if (next !== undefined) S.change = next;
+  render(); clearTimeout(S.tt); S.tt = setTimeout(() => { S.toast = null; render(); }, 5000);
+}
+function moveChange(d) { S.change = (S.change + d + 3) % 3; render(); const e = mock.querySelector(`[data-chg="${S.change}"]`); e?.scrollIntoView({ block: "center", behavior: reduce ? "auto" : "smooth" }); }
+
+/* ---------- events ---------- */
+mock.addEventListener("click", (e) => {
+  const t = e.target.closest("[data-act]"); if (!t) { if (S.navPeek && !e.target.closest("#nav")) peekNav(false); return; }
+  const a = t.dataset.act;
+  if (a === "nav") { if (S.effNav === "pinned" || S.nav === "pinned" && S.effNav !== "pinned" && false) flip(() => { S.nav = "unpinned"; }); else if (S.nav === "unpinned" || S.effNav === "unpinned") peekNav(!S.navPeek); syncSeg(); }
+  else if (a === "unpin-nav") { flip(() => { S.nav = "unpinned"; S.navPeek = false; }); syncSeg(); }
+  else if (a === "pin-nav") { flip(() => { S.nav = "pinned"; S.navPeek = false; }); syncSeg(); }
+  else if (a === "pnl") { if (S.effPnl === "pinned") flip(() => { S.pnl = "closed"; }); else if (S.effPnl === "floating") peekPnl(!S.pnlPeek); else flip(() => { S.pnl = "pinned"; }); syncSeg(); }
+  else if (a === "float-pnl") { flip(() => { S.pnl = "floating"; S.pnlPeek = true; }); syncSeg(); }
+  else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
+  else if (a === "close-pnl") peekPnl(false);
+  else if (a === "agents") { S.agents = !S.agents; render(); const w = $("#awv", mock); if (w && !reduce) w.animate([{ opacity: 0, transform: "scale(.98)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE }); }
+  else if (a === "open-thread" || a === "marker") openThread(t.dataset.d);
+  else if (a === "back") back();
+  else if (a === "expand") { S.expanded = !S.expanded; render(); const p = $("#pnl", mock); if (p && !reduce && S.expanded) p.animate([{ transform: "translateX(40px)", opacity: .6 }, { transform: "none", opacity: 1 }], { duration: 250, easing: EASE }); }
+  else if (a === "accept" || a === "reject") decide(+t.dataset.i, a);
+  else if (a === "accept-all") [0, 1, 2].forEach((i) => { if (!S.decided[i]) S.decided[i] = "accept"; }) || render();
+  else if (a === "undo") { if (S.lastDecision !== undefined) { delete S.decided[S.lastDecision]; S.change = S.lastDecision; } S.toast = null; render(); }
+  else if (a === "reset-review") { S.decided = {}; S.change = 0; render(); }
+  else if (a === "next") moveChange(1); else if (a === "prev") moveChange(-1);
+  else if (a === "home") { S.scene = "home"; S.thread = null; syncSeg(); render(); }
+  else if (a === "project") { S.scene = "project"; S.thread = null; syncSeg(); render(); }
+  else if (a === "open-spec") { S.scene = "read"; S.thread = null; syncSeg(); render(); }
+  else if (a === "go-thread") { S.agents = false; S.scene = "thread"; syncSeg(); render(); openThread("d1"); }
+  else if (a === "go-review") { S.agents = false; S.scene = "review"; S.thread = "d2"; syncSeg(); render(); }
+  else if (a === "settings") { S.prev = S.scene; S.scene = "settings"; syncSeg(); render(); if (!reduce) mock.querySelector(".settings")?.animate([{ opacity: 0, transform: "scale(.985)" }, { opacity: 1, transform: "none" }], { duration: 250, easing: EASE }); }
+  else if (a === "close-settings") { S.scene = S.prev && S.prev !== "settings" ? S.prev : "read"; syncSeg(); render(); }
+  if (S.navPeek && !e.target.closest("#nav") && a !== "nav") peekNav(false);
+});
+mock.addEventListener("mousemove", (e) => {
+  if (e.target.id === "edge" && !S.navPeek) { clearTimeout(S.et); S.et = setTimeout(() => peekNav(true), 300); }
+});
+mock.addEventListener("mouseleave", () => clearTimeout(S.et));
+mock.addEventListener("keydown", (e) => {
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey && !e.shiftKey && k === "b") { e.preventDefault(); mock.querySelector('[data-act="nav"]').click(); }
+  else if (e.ctrlKey && e.shiftKey && k === "d") { e.preventDefault(); mock.querySelector('[data-act="pnl"]')?.click(); }
+  else if (e.ctrlKey && e.shiftKey && k === "enter") { e.preventDefault(); if (S.thread) mock.querySelector('[data-act="expand"]').click(); }
+  else if (e.ctrlKey && k === "z") { e.preventDefault(); mock.querySelector('[data-act="undo"]')?.click(); }
+  else if (k === "escape") { if (S.agents) { S.agents = false; render(); } else if (S.navPeek) peekNav(false); else if (S.expanded) { S.expanded = false; render(); } else if (S.thread) back(); else if (S.pnlPeek) peekPnl(false); else if (S.scene === "settings") mock.querySelector('[data-act="close-settings"]').click(); }
+  else if (S.scene === "review" && !e.ctrlKey && !e.altKey) {
+    if (k === "j") moveChange(1); else if (k === "k") moveChange(-1);
+    else if (k === "a") decide(S.change, "accept"); else if (k === "r") decide(S.change, "reject");
+  }
+});
+
+/* ---------- controls ---------- */
+function syncSeg() {
+  const v = { scene: S.scene, nav: S.nav, pnl: S.pnl, width: String(S.width), theme: S.theme };
+  document.querySelectorAll(".seg[data-ctl]").forEach((g) => g.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.v === v[g.dataset.ctl]))));
+}
+document.querySelectorAll(".seg[data-ctl]").forEach((g) => g.addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const c = g.dataset.ctl, v = b.dataset.v;
+  if (c === "scene" && v === "agents") { S.agents = true; if (!["read","thread","review","home","project"].includes(S.scene)) S.scene = "read"; render(); syncSeg(); g.querySelector('[data-v="agents"]').setAttribute("aria-pressed","true"); return; }
+  if (c === "scene") { S.agents = false; S.toast = null; S.scene = v; S.expanded = false; S.thread = v === "thread" ? "d1" : v === "review" ? "d2" : null; if (v === "review") { S.decided = {}; S.change = 0; } S.navPeek = false; S.pnlPeek = S.pnl === "floating" && !!S.thread; render(); }
+  else if (c === "nav") flip(() => { S.nav = v; S.navPeek = false; });
+  else if (c === "pnl") flip(() => { S.pnl = v; S.pnlPeek = v === "floating"; });
+  else if (c === "width") { S.width = +v; S.navPeek = false; S.pnlPeek = S.pnl === "floating"; render(); }
+  else if (c === "theme") { S.theme = v; render(); }
+  syncSeg();
+}));
+
+/* ---------- scale the 1:1 window into the viewport ---------- */
+const vp = $("#vp"), scaler = $("#scaler");
+const H = 820;
+function currentScale() { return Math.min(1, vp.clientWidth / S.width); }
+function fit() {
+  mock.style.width = S.width + "px"; mock.style.height = H + "px";
+  const s = currentScale();
+  scaler.style.transform = `scale(${s})`;
+  scaler.style.left = Math.max(0, (vp.clientWidth - S.width * s) / 2) + "px";
+  vp.style.height = H * s + "px";
+}
+new ResizeObserver(fit).observe(vp);
+if (matchMedia("(prefers-color-scheme: dark)").matches) S.theme = "dark";
+syncSeg(); render();
+
+/* ---------- FLIP demo ---------- */
+document.querySelectorAll("[data-demo]").forEach((b) => b.addEventListener("click", () => {
+  const box = $("#demo-" + b.dataset.demo), sb = box.querySelector(".sb"), ct = box.querySelector(".ct");
+  if (b.dataset.demo === "jump") { sb.hidden = !sb.hidden; return; }
+  const before = ct.getBoundingClientRect().left;
+  const hiding = !sb.hidden;
+  if (hiding) {
+    const w = sb.getBoundingClientRect().width;
+    sb.hidden = true;
+    const after = ct.getBoundingClientRect().left;
+    if (!reduce) {
+      ct.animate([{ transform: `translateX(${before - after}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
+      const ghost = sb.cloneNode(true); ghost.hidden = false; ghost.style.cssText = `position:absolute;left:0;top:0;bottom:0;width:${w}px`; box.appendChild(ghost);
+      ghost.animate([{ transform: "none" }, { transform: "translateX(-100%)" }], { duration: 200, easing: EASE }).onfinish = () => ghost.remove();
+    }
+  } else {
+    sb.hidden = false;
+    const after = ct.getBoundingClientRect().left;
+    if (!reduce) {
+      ct.animate([{ transform: `translateX(${before - after}px)` }, { transform: "none" }], { duration: 200, easing: EASE });
+      sb.animate([{ transform: "translateX(-100%)" }, { transform: "none" }], { duration: 200, easing: EASE });
+    }
+  }
+}));
+
+/* ---------- swatches ---------- */
+const sw = [["--surface-paper", "#ffffff", "#1b1c1f", "Document"], ["--surface-chrome", "#f5f6f8", "#222327", "Navigator, bars, panel"], ["--surface-raised", "#ffffff", "#2b2d32", "Popovers, floating panels"], ["--line", "#e2e4e9", "#33353b", "Separators"], ["--text", "#1c1e22", "#e7e8eb", "Primary text"], ["--text-2", "#565b64", "#a9adb5", "Secondary"], ["--text-3", "#6c717b", "#8e939c", "Meta, ≥ 4.5:1"], ["--accent", "#0b62d6", "#4a9bff", "Focus, active, primary"], ["--attention", "#a55a00", "#f0a845", "Needs you, only"], ["--diff-add", "#e7f5ec", "#1f3a2a", "Inserted text"], ["--diff-del", "#fdecec", "#3d2224", "Removed text"], ["--anchor", "#ffeab8", "#4a3d1c", "Open thread passage"]];
+$("#swatches").innerHTML = sw.map(([n, l, d, u]) => `<div class="sw2"><div class="c"><i style="background:${l}"></i><i style="background:${d}"></i></div><div class="l"><b>${n}</b><span>${l} · ${d}</span><br><span>${u}</span></div></div>`).join("");
+
+/* ---------- lightbox ---------- */
+document.querySelectorAll(".shots img").forEach((img) => img.addEventListener("click", () => {
+  const lb = document.createElement("div"); lb.className = "lightbox"; lb.innerHTML = `<img src="${img.src}" alt="${img.alt}">`;
+  lb.addEventListener("click", () => lb.remove()); document.body.appendChild(lb);
+}));
+})();
+</script>
