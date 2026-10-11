@@ -58,7 +58,6 @@ export function AppearanceSettings({ appearance }: { appearance: AppearanceModel
       <div className="settings-heading">
         <h3>Appearance</h3>
       </div>
-      <p className="settings-lead">Choose how Peer Spec looks.</p>
       <div
         ref={groupRef}
         className="appearance-choices"
@@ -92,10 +91,6 @@ export function AppearanceSettings({ appearance }: { appearance: AppearanceModel
           );
         })}
       </div>
-      <p className="settings-note">
-        <Icon name="desktop" size={14} />
-        System follows your computer&apos;s appearance automatically.
-      </p>
       {appearance.failure !== null && <InlineNotice>{appearance.failure}</InlineNotice>}
     </>
   );

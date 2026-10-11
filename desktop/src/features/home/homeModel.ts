@@ -210,7 +210,7 @@ export function continueLines(
   return lines;
 }
 
-/** One single-line row of a project page’s specification list. */
+/** One row of a project page’s specification table. */
 export interface SpecificationLine {
   id: string;
   title: string;

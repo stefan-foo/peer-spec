@@ -401,7 +401,7 @@ function Workbench({
           onOpenSpecificationDocument={onSelectionChange}
           onSelectedEntryChange={onSelectedEntryChange}
           projectActionsRef={projectActionsRef}
-          footerLeading={
+          footerTrailing={
             // macOS opens Settings from the app menu.
             currentPlatform === "macos" ? undefined : (
               <IconButton

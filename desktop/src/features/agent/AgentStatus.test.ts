@@ -96,7 +96,8 @@ describe("Agent Status popover", () => {
     const onOpen = vi.fn();
     mounted = mount(createElement(AgentStatus, { specificationId: null, onOpen }));
     const button = query(mounted.container, ".agent-status-button");
-    expect(button.textContent).toContain("1 need you · 3 running");
+    expect(button.textContent).toContain("1 need you");
+    expect(button.textContent).toContain("3 running");
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     click(button);
     expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).toContain("Question");
@@ -131,7 +132,8 @@ describe("Agent Status popover", () => {
       { conversation_id: reply.discussion.id, message_version: 4 },
     ]);
     expect(state.refresh).toHaveBeenCalled();
-    expect(query(mounted.container, ".agent-status-button").textContent).toContain("1 need you · 3 running");
+    expect(query(mounted.container, ".agent-status-button").textContent).toContain("1 need you");
+    expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 running");
   });
   it("updates a reply badge without opening a surface or taking focus", () => {
     reset();

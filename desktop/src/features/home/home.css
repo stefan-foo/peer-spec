@@ -1,19 +1,20 @@
 /*
  * Home and a project's page (SPEC-015 REQ-096): one centered column with the title, the start
- * composer as a card, then lists of single-line rows (Needs you, Working, Shared with you,
- * Continue; a project page: its specifications and discussions), centred and growing with the window
- * rather than spanning it. It sits where the reader is. The sidebar's Home row is here too, so the
+ * composer as a card, then lists of two-line rows (Needs you, Working, Shared with you, Continue;
+ * a project page: its specifications as a table, and its discussions), centred and growing with the
+ * window rather than spanning it. Everything in the column shares its text edge; only the hover
+ * background of a row reaches 8 px past it. It sits where the reader is. The sidebar's Home row is here too, so the
  * two share one definition of "Home".
  */
 .home {
   justify-content: flex-start;
-  padding-top: 15vh;
+  padding-top: var(--space-7);
 }
 
 .home-column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-6);
   width: 100%;
   /* Grows with the window, about three quarters of the content, between a reading width and a cap. */
   max-width: clamp(640px, 75%, 1040px);
@@ -34,25 +35,17 @@
 /* The project's folder under its name. */
 .home-path {
   margin: var(--space-1) 0 0;
-  overflow: hidden;
-  font-family: var(--font-family-mono);
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .home-title {
   margin: 0;
-  font-size: var(--font-size-title2);
+  font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
 }
 
 /* The start composer: the discussion composer as a card, its project the first control of its row. */
-.home-start-composer {
-  margin-top: var(--space-3);
-}
-
 .home-start-composer .composer[data-presentation="start"] {
   padding: var(--space-3);
   background: var(--color-content);
@@ -112,9 +105,9 @@
   white-space: nowrap;
 }
 
+/* The empty line shares the title's text edge. */
 .home-empty {
   margin: 0;
-  padding: 0 var(--space-3);
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
 }
@@ -124,7 +117,6 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-6);
-  margin-top: var(--space-6);
   align-items: start;
 }
 
@@ -139,11 +131,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
-  margin-top: var(--space-6);
-}
-
-.home-lane > .home-section {
-  margin-top: 0;
 }
 
 .home-section-title {
@@ -151,7 +138,6 @@
   gap: var(--space-2);
   align-items: center;
   min-height: var(--size-control-height-small);
-  padding: 0 var(--space-3);
   margin: 0;
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
@@ -164,11 +150,12 @@
   color: var(--color-text-tertiary);
 }
 
+/* The rows keep 8 px of padding for their hover background; the container takes it back so their text lines up with the heading. */
 .home-rows {
   display: flex;
   flex-direction: column;
   padding: 0;
-  margin: 0;
+  margin: 0 calc(-1 * var(--space-3));
   list-style: none;
 }
 
@@ -178,7 +165,7 @@
   gap: var(--space-3);
   align-items: center;
   min-height: 28px;
-  padding: 0 var(--space-3);
+  padding: calc(var(--space-3) + 1px) var(--space-3);
   border-radius: var(--radius-medium);
 }
 
@@ -216,8 +203,10 @@
 .home-row-main {
   display: flex;
   flex: 1 1 0;
-  gap: var(--space-3);
-  align-items: center;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: stretch;
+  justify-content: center;
   align-self: stretch;
   min-width: 0;
   padding: 0;
@@ -251,26 +240,22 @@ button.home-row-line:focus-visible,
 }
 
 .home-row-title {
-  flex: 1 1 0;
+  flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;
+  font-weight: var(--font-weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .home-row-caption {
-  flex: 0 1 40%;
+  flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;
   font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.home-row-time {
-  flex: 0 0 auto;
-  font-variant-numeric: tabular-nums;
 }
 
 /* The question of a row, answered under it. */
@@ -278,11 +263,106 @@ button.home-row-line:focus-visible,
   padding: var(--space-2) var(--space-3) var(--space-3);
 }
 
-/* Narrow content: the caption gives way before the title does. */
-@container content (max-width: 560px) {
-  .home-row-caption:not(.home-row-time) {
-    display: none;
-  }
+/* A project page's specifications: Name, Last activity, Needs you, Changes to review. */
+.home-table {
+  table-layout: fixed;
+  width: calc(100% + 2 * var(--space-3));
+  margin: 0 calc(-1 * var(--space-3));
+  border-collapse: collapse;
+}
+
+.home-table th {
+  padding: var(--space-2-5) var(--space-3);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  text-align: start;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.home-table td {
+  padding: var(--space-3);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.home-table .home-table-activity {
+  width: 7.5rem;
+}
+
+td.home-table-activity {
+  color: var(--color-text-secondary);
+}
+
+.home-table .home-table-needs-you {
+  width: 6rem;
+}
+
+.home-table .home-table-changes {
+  width: 9rem;
+}
+
+td.home-table-needs-you {
+  font-weight: var(--font-weight-semibold);
+  color: var(--attention);
+}
+
+td.home-table-changes {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-accent);
+}
+
+/* The row is one control: the name's button stretches over it. */
+.home-table tbody tr {
+  position: relative;
+}
+
+.home-table tbody tr:hover td {
+  background: var(--color-row-hover);
+}
+
+.home-table-open {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+
+.home-table-open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.home-table-open:focus-visible {
+  outline: none;
+}
+
+.home-table tbody tr:has(.home-table-open:focus-visible) {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.home-table-open[data-unavailable="true"] {
+  color: var(--color-text-secondary);
+}
+
+.home-table-working {
+  margin-left: var(--space-2-5);
+  vertical-align: middle;
 }
 
 /* A project discussion over the page's width, like the Discussions view's thread column. */
@@ -395,7 +475,7 @@ button.home-row-line:focus-visible,
   align-items: center;
   min-height: var(--size-row-height);
   margin: 0 var(--space-3) var(--space-1);
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-3);
   font: inherit;
   color: var(--color-text);
   text-align: start;
@@ -425,15 +505,12 @@ button.home-row-line:focus-visible,
 
 .sidebar-home-count {
   flex: 0 0 auto;
-  min-width: 18px;
-  padding: 0 var(--space-2);
   font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
-  color: var(--color-accent-text);
-  text-align: center;
-  background: var(--color-accent);
-  border-radius: var(--radius-field);
+  color: var(--attention);
+  text-align: end;
 }
 
 @media (forced-colors: active) {
