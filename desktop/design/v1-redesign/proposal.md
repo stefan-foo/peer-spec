@@ -424,7 +424,10 @@ in the renderer and the interface.
 
 Two columns at ≥ 1100 px content, one below:
 
-- Top: start composer (existing) with the project chooser.
+- Top: the start composer with the project chooser and the model chip, and **no Comment / Ask / Edit control**. On
+  Home and the project page every message goes to the agent, which does what it is told: answer, research across the
+  project, or draft a new specification, which comes back as a creation proposal reviewed as a set (SPEC-014). The
+  mode control exists only where the text it acts on is open: specification threads and the comment composer.
 - **Needs you**: rows with kind (Question, Review, Failed, Paused), title, "SPEC-014 · peer-spec", age, and the one
   action that resolves it (Answer, Review, Retry). Enter opens it in its specification with the panel on that thread.
 - **Working**: live runs with elapsed time and Stop.
