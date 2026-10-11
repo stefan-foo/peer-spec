@@ -40,6 +40,7 @@
 - [ ] **T9 Comment anywhere** (XL, split: renderer targeting; composer and pins). REQ-090, DD-05.
 - [ ] **T10 Agent status and work steps** (L). REQ-091, DD-06.
 - [ ] **T11 Review triage keys** (S). REQ-092.
+- [ ] **T18 One session mode** (L). REQ-099, DD-10. Core: route Ask to the worker context in this mode with origin routing, queue removal before read, mode switch rules; interface: third mode in the ⋯ menu and Settings, row states, session strip. Focused core tests for ordering, routing and mode switching; scenario `one-session`.
 - [ ] **T12 Context meter** (M). REQ-095, DD-07, after SPEC-012's core reads exist.
 
 ## Phase 3 — Pages and sharing

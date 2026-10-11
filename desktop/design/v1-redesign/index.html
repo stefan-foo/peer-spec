@@ -574,6 +574,11 @@ p { margin: 0; }
 .cx-sub { display: flex; justify-content: space-between; align-items: center; padding-left: 72px; margin-top: -2px; }
 .cx-sub .btn { height: 22px; font-size: 12px; }
 .cx-mini { height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.sess { display: flex; align-items: center; gap: 8px; margin: 6px 8px 0; padding: 4px 4px 4px 10px; border-radius: 7px; background: var(--acc-soft); color: var(--acc); font-size: 12px; }
+.sess .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sess .spin { width: 10px; height: 10px; }
+.sess .ctxpop { right: -40px; bottom: auto; top: calc(100% + 6px); }
+.smenu .mi > span:first-child { display: grid; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -856,7 +861,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
   </table></div>
   <h3>Agent requests from several people</h3>
   <div class="prose">
-    <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. Everyone uses their own local agent, in a shared session as well, so nobody can queue work on your agent. A request runs on the sender's agent, and <b>its answers and questions go back to the sender</b> in that thread. The agent mode (at the same time, one at a time) governs edits only; questions (Ask) never wait for edits or for each other, in either mode. Avery's question reaches Avery, not the host. A guest's edit comes back as a proposal from their agent, shown in the shared thread and the document; only the host accepts it.</p>
+    <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. Everyone uses their own local agent, in a shared session as well, so nobody can queue work on your agent. A request runs on the sender's agent, and <b>its answers and questions go back to the sender</b> in that thread. Each specification picks one of three agent modes: separate sessions with edits at the same time (default), separate sessions with edits in order, or <b>one session</b>, where every question and edit in the specification goes, in order, to one long-lived session that keeps its context. In the first two, questions never wait; in one session they queue with the edits. Answers always return to the thread they came from. Avery's question reaches Avery, not the host. A guest's edit comes back as a proposal from their agent, shown in the shared thread and the document; only the host accepts it.</p>
   </div>
   <h3>Mentions when several people share a thread</h3>
   <div class="prose"><p>Typing <b>@</b> lists the agent first, then the people in the session. Each control in the composer answers one question. <code>@agent</code> says <b>who</b> should respond. The mode control says <b>how</b>: Ask for an answer, Edit for changes; mentioning the agent while the mode is Comment switches it to Ask. The model chip says <b>which model</b>. The menu only lists agents that are set up and shown in Settings. A person mention notifies that person and puts the thread in their "needs you". Open the "Keyset paging" thread in the prototype for the example below.</p></div>
@@ -1250,7 +1255,12 @@ function reviewBar() {
 }
 
 function statusOf(x) {
-  const seq = S.editMode === "seq";
+  const seq = S.editMode === "seq", one = S.editMode === "one";
+  if (one && x.who !== "Avery" && x.who !== "Milo") {
+    if (x.st === "edit") return '<span class="st"><span class="spin"></span>In session · editing requirements.md</span>';
+    if (x.st === "editq") return '<span class="st">In session · 1st in line</span>';
+    if (x.st === "ask") return '<span class="st">In session · 2nd in line</span>';
+  }
   switch (x.st) {
     case "q": return '<span class="st q">Waiting for your answer</span>';
     case "r": return '<span class="st r">3 changes to review</span>';
@@ -1272,6 +1282,7 @@ function panel(overlay) {
     </div>`; };
   const list = `<div class="pane list">
       <div class="starter"><span>New discussion…</span></div>
+      ${S.editMode === "one" ? `<div class="sess"><span class="spin"></span><span class="grow">One session · editing REQ-076 · 2 in line</span>${ctxRing("sess")}<button class="ib" data-act="specmenu" title="Agent for this specification">${ic("more")}</button></div>` : ""}
       <div class="filters"><span class="fbtn">Open ${ic("down")}</span><span class="fbtn" title="All places, this document, or whole specification">All places ${ic("down")}</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
@@ -1399,7 +1410,7 @@ function settingsPage() {
       <div class="s-sec"><h3>Edits</h3>
         ${fr("Auto-accept agent changes", "Changes are still recorded and can be reverted from Edit history.", '<span class="sw"></span>')}
         ${fr("When a file changed after the agent read it", "", combo("Merge independent changes"))}
-        ${fr("Default for new specifications", "Each specification can change this in its Discussions menu.", combo("Run at the same time"))}
+        ${fr("Default for new specifications", "Each specification can change this in its Discussions menu.", combo("Separate sessions"))}
       </div>
       <div class="s-sec"><h3>Safety</h3>
         ${fr("MCP servers", "Let the agent use the MCP servers in its configuration.", '<span class="sw"></span>')}
@@ -1568,11 +1579,13 @@ function projMenu() {
 function specMenu() {
   const seq = S.editMode === "seq", auto = !!S.autoApply;
   return `<div class="mmenu smenu" role="menu" aria-label="This specification">
-    <div class="mh">Edits in this specification</div>
-    <div class="mi" data-act="emode" data-v="par">At the same time${!seq ? ic("check") : ""}</div>
-    <div class="mi" data-act="emode" data-v="seq">One at a time${seq ? ic("check") : ""}</div>
+    <div class="mh">Agent for this specification</div>
+    <div class="mi" data-act="emode" data-v="par"><span>Separate sessions<small>Edits at the same time; questions right away</small></span>${S.editMode !== "seq" && S.editMode !== "one" ? ic("check") : ""}</div>
+    <div class="mi" data-act="emode" data-v="seq"><span>Separate sessions, edits in order<small>Questions still right away</small></span>${seq ? ic("check") : ""}</div>
+    <div class="mi" data-act="emode" data-v="one"><span>One session<small>Questions and edits in order, shared context</small></span>${S.editMode === "one" ? ic("check") : ""}</div>
+    <div class="sep"></div>
     <div class="mi" data-act="auto-apply"><span>Auto-accept edits<small>${S.autoApply === undefined ? "App default: off" : "Overrides the app default"}</small></span><span class="sw${auto ? " on" : ""}"></span></div>
-    <div class="mf" style="margin-top:2px">Questions always run right away. The app default is in Settings › Agent › Edits.</div>
+    <div class="mf" style="margin-top:2px">App default: Settings › Agent › Edits.</div>
     <div class="sep"></div>
     <div class="mi">Resolve all…</div>
     <div class="mi">Edit history…</div>
