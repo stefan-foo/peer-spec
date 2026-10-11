@@ -21,6 +21,7 @@ import {
   resizedCardWidth,
   useBlockCardHost,
 } from "../reader/blockPlacement";
+import { useReaderControls } from "../reader/ReaderControls";
 import { useQueuePositions } from "../editing/QueueBadge";
 import { type BlockTab, BlockDiscussionTabs } from "./BlockDiscussionTabs";
 import { useDiscussions } from "./DiscussionsContext";
@@ -68,6 +69,7 @@ export function InlineDiscussionCard({
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const host = useBlockCardHost();
+  const { setPointerMode } = useReaderControls();
   const discussions = useDiscussions();
   const { anchors, openInline, closeInline, closeInlineDraft, openDiscussion, setInlineCardWidth } =
     discussions;
@@ -169,7 +171,15 @@ export function InlineDiscussionCard({
         onSelect={(id) => {
           openInline(id, path);
         }}
-        onNew={discussions.canComment ? host.startOnFocusedBlock : null}
+        onNew={
+          discussions.canComment
+            ? () => {
+                // Another discussion here: point at the word, element or selection it is about
+                // (Enter takes this block).
+                setPointerMode("comment");
+              }
+            : null
+        }
       />
     );
 

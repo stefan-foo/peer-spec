@@ -323,6 +323,17 @@ const RECORDS: &[Record] = &[
 
 const MESSAGES: &[Message] = &[
     Message {
+        name: "commentTarget",
+        purpose: "In pointer mode (setPointerMode) the person chose a target, or pressed C, A or E with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`comment`, `ask` or `edit`).",
+        fields: &[
+            GENERATION,
+            Field::new("mode", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("kind", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("selection", Kind::Record("selection")),
+            Field::new("geometry", Kind::Record("viewportRectangle")).nullable(),
+        ],
+    },
+    Message {
         name: "contentHeight",
         purpose: "The measured height of a message transcript, so the host can size its view.",
         fields: &[
@@ -401,6 +412,16 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "pointerModeRequest",
+        purpose: "C, A, E or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`comment`, `ask`, `edit`, or null to leave it). The host owns the mode and answers with setPointerMode.",
+        fields: &[
+            GENERATION,
+            Field::new("mode", Kind::String)
+                .nullable()
+                .limited("maximumIdentifierBytes"),
+        ],
+    },
+    Message {
         name: "repairDiagram",
         purpose: "The user asked the agent to fix a diagram that failed to render.",
         fields: &[
@@ -432,7 +453,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "startDiscussion",
-        purpose: "The user asked to start a discussion on a source selection.",
+        purpose: "The user asked to start a discussion on a source selection from a block's start control. Sent only while setDiscussionCreationEnabled is on, which the native macOS app uses until it adopts pointer mode (SPEC-015 REQ-090).",
         fields: &[
             GENERATION,
             Field::new("selection", Kind::Record("selection")),
@@ -577,7 +598,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setDiscussionCreationEnabled",
         function: "peerSpecSetDiscussionCreationEnabled",
-        purpose: "Shows or hides the controls that start a discussion on a selection.",
+        purpose: "Shows or hides the block start controls (startDiscussion): the native macOS app's affordance until it adopts pointer mode. The Tauri host uses setPointerMode instead.",
         arguments: &[Field::new("enabled", Kind::Boolean), GENERATION_ID],
     },
     HostMessage {
@@ -620,6 +641,12 @@ const HOST_MESSAGES: &[HostMessage] = &[
         ],
     },
     HostMessage {
+        name: "setPointerMode",
+        function: "peerSpecSetPointerMode",
+        purpose: "Enters comment, ask or edit pointer mode (`comment`, `ask`, `edit`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it.",
+        arguments: &[Field::new("mode", Kind::String).nullable()],
+    },
+    HostMessage {
         name: "setPresentation",
         function: "peerSpecSetPresentation",
         purpose: "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system.",
@@ -646,7 +673,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "startDiscussionOnFocusedBlock",
         function: "peerSpecStartDiscussionOnFocusedBlock",
-        purpose: "Starts a discussion on the focused marker's block, as its control would.",
+        purpose: "Starts a discussion on the focused marker's block, as its start control would (native macOS app only, with setDiscussionCreationEnabled).",
         arguments: &[MARKER_ID, GENERATION_ID],
     },
     HostMessage {
@@ -950,11 +977,36 @@ fn check_renderer_message(name: &str, payload: &Value, generation: &str) -> Fram
 
 /// Rules a message must meet beyond its fields' types and limits. A document link names a path
 /// and, optionally, a heading anchor of the one anchor grammar; the host still resolves the path
-/// against the specification's inventory.
+/// against the specification's inventory. A comment target and a pointer-mode request name a
+/// known mode and target kind.
 fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String> {
-    if name != "openDocumentLink" {
-        return Ok(());
+    match name {
+        "openDocumentLink" => check_document_link(payload),
+        "commentTarget" => {
+            one_of("mode", &payload["mode"], POINTER_MODES)?;
+            one_of("kind", &payload["kind"], COMMENT_TARGET_KINDS)
+        }
+        "pointerModeRequest" if !payload["mode"].is_null() => {
+            one_of("mode", &payload["mode"], POINTER_MODES)
+        }
+        _ => Ok(()),
     }
+}
+
+/// The pointer modes of `setPointerMode`, `pointerModeRequest` and `commentTarget` (REQ-090).
+const POINTER_MODES: &[&str] = &["comment", "ask", "edit"];
+/// What a `commentTarget` names: a word, a dragged selection, the smallest source-mapped element,
+/// or a whole diagram.
+const COMMENT_TARGET_KINDS: &[&str] = &["word", "selection", "element", "diagram"];
+
+fn one_of(field: &str, value: &Value, allowed: &[&str]) -> Result<(), String> {
+    match value.as_str() {
+        Some(text) if allowed.contains(&text) => Ok(()),
+        _ => Err(format!("{field} is not one of {}", allowed.join(", "))),
+    }
+}
+
+fn check_document_link(payload: &Map<String, Value>) -> Result<(), String> {
     let path = payload["path"].as_str().unwrap_or_default();
     if path.is_empty() || path.chars().any(char::is_control) {
         return Err("path is empty or holds a control character".into());
@@ -1300,6 +1352,33 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_target_names_a_known_mode_and_kind() {
+        let target = |mode: &str, kind: &str| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "commentTarget",
+                    "payload": { "generation": "3", "mode": mode, "kind": kind,
+                        "selection": { "startSpan": 2, "startOffset": 4, "endSpan": 2, "endOffset": 9 },
+                        "geometry": null } }),
+                "3",
+            )
+        };
+        assert!(matches!(target("ask", "word"), FrameMessage::RendererMessage { .. }));
+        assert!(matches!(target("edit", "diagram"), FrameMessage::RendererMessage { .. }));
+        assert!(matches!(target("agent", "word"), FrameMessage::Rejected { .. }));
+        assert!(matches!(target("comment", "block"), FrameMessage::Rejected { .. }));
+        let request = |mode: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "pointerModeRequest",
+                    "payload": { "generation": "3", "mode": mode } }),
+                "3",
+            )
+        };
+        assert!(matches!(request(json!("comment")), FrameMessage::RendererMessage { .. }));
+        assert!(matches!(request(json!(null)), FrameMessage::RendererMessage { .. }));
+        assert!(matches!(request(json!("pointer")), FrameMessage::Rejected { .. }));
+    }
+
+    #[test]
     fn a_negative_document_height_is_rejected() {
         let report = |height: f64| {
             check_frame_message(
@@ -1325,11 +1404,12 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_eleven_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_thirteen_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
             [
+                "commentTarget",
                 "contentHeight",
                 "diagramViewports",
                 "discussionMarker",
@@ -1337,6 +1417,7 @@ mod tests {
                 "focusedDiscussionPlacement",
                 "inlineSlots",
                 "openDocumentLink",
+                "pointerModeRequest",
                 "repairDiagram",
                 "scrollOverview",
                 "sourceSelection",

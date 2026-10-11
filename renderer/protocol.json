@@ -311,7 +311,7 @@
         }
       ],
       "function": "peerSpecSetDiscussionCreationEnabled",
-      "purpose": "Shows or hides the controls that start a discussion on a selection."
+      "purpose": "Shows or hides the block start controls (startDiscussion): the native macOS app's affordance until it adopts pointer mode. The Tauri host uses setPointerMode instead."
     },
     "setDiscussionMarkers": {
       "arguments": [
@@ -381,6 +381,17 @@
       "function": "peerSpecSetOverviewScrolling",
       "purpose": "Turns overview scroll reports on or off, with each marker's last span."
     },
+    "setPointerMode": {
+      "arguments": [
+        {
+          "name": "mode",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetPointerMode",
+      "purpose": "Enters comment, ask or edit pointer mode (`comment`, `ask`, `edit`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it."
+    },
     "setPresentation": {
       "arguments": [
         {
@@ -437,7 +448,7 @@
         }
       ],
       "function": "peerSpecStartDiscussionOnFocusedBlock",
-      "purpose": "Starts a discussion on the focused marker's block, as its control would."
+      "purpose": "Starts a discussion on the focused marker's block, as its start control would (native macOS app only, with setDiscussionCreationEnabled)."
     },
     "zoomDiagram": {
       "arguments": [
@@ -493,6 +504,31 @@
     "minimumDiagramScale": 1
   },
   "messages": {
+    "commentTarget": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "geometry": {
+          "nullable": true,
+          "record": "viewportRectangle",
+          "type": "record"
+        },
+        "kind": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "mode": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "selection": {
+          "record": "selection",
+          "type": "record"
+        }
+      },
+      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C, A or E with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`comment`, `ask` or `edit`)."
+    },
     "contentHeight": {
       "fields": {
         "generation": {
@@ -643,6 +679,19 @@
       },
       "purpose": "The user followed a link to another document of the specification; the host opens it, never the frame."
     },
+    "pointerModeRequest": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "mode": {
+          "limit": "maximumIdentifierBytes",
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "purpose": "C, A, E or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`comment`, `ask`, `edit`, or null to leave it). The host owns the mode and answers with setPointerMode."
+    },
     "repairDiagram": {
       "fields": {
         "error": {
@@ -720,7 +769,7 @@
           "type": "record"
         }
       },
-      "purpose": "The user asked to start a discussion on a source selection."
+      "purpose": "The user asked to start a discussion on a source selection from a block's start control. Sent only while setDiscussionCreationEnabled is on, which the native macOS app uses until it adopts pointer mode (SPEC-015 REQ-090)."
     }
   },
   "protocolVersion": 1,

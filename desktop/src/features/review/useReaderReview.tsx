@@ -150,17 +150,20 @@ export function useReaderReview(
     void commitHeld();
     go(entry);
   };
-  const decideFocused = (kind: HeldDecision["kind"]) => {
-    if (busy || heldRef.current !== null || controls.mode === "source") return;
+  /** Holds a decision on the focused change; returns whether a change is focused (the key is consumed). */
+  const decideFocused = (kind: HeldDecision["kind"]): boolean => {
     const entry = traversable.find((candidate) => candidate.id === selectedId);
-    const decision = entry === undefined ? null : inlineDecision(entry, kind);
-    if (entry === undefined || decision === null) return;
+    if (entry === undefined || controls.mode === "source") return false;
+    if (busy || heldRef.current !== null) return true;
+    const decision = inlineDecision(entry, kind);
+    if (decision === null) return true;
     const next = { entry, decision, kind };
     heldRef.current = next;
     timer.current = window.setTimeout(() => {
       void commitHeld();
     }, undoWindowMs);
     setHeld(next);
+    return true;
   };
   useEffect(() => {
     if (request !== null && controls.canSwitchMode && controls.mode !== "read") controls.setMode("read");
