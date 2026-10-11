@@ -27,6 +27,7 @@ function host(initial: EditingActivity) {
     pause: vi.fn(unexpected),
     resume: vi.fn(unexpected),
     cancel: unexpected,
+    nextContext: unexpected,
     retry: vi.fn(unexpected),
     revise: unexpected,
     stop: unexpected,

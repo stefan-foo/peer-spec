@@ -2,10 +2,9 @@ import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } fr
 
 import { runAppCommand } from "../../app/appCommands";
 import { Button, Icon, IconButton, type MenuAction, MenuButton } from "../../components";
-import type { EditingMode } from "../../generated/bindings";
-import { modeChoices } from "../editing/editingModel";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { tokenMilliseconds } from "../../app/panelMotion";
+import { agentModeActions } from "./agentModeMenu";
 import { DiscussionList } from "./DiscussionList";
 import {
   useDiscussionActions,
@@ -143,29 +142,8 @@ export function DiscussionsPanel({
     else if (placement.floating) placement.onClose();
   };
 
-  const activity = editing.activity;
-  const selectMode = (mode: EditingMode) => {
-    if (activity === null || mode === activity.selected_mode) return;
-    void editing.actions?.selectMode(mode);
-  };
   const menuActions: MenuAction[] = [
-    ...modeChoices.map((choice) => ({
-      id: choice.value,
-      label: choice.label,
-      checked: activity?.selected_mode === choice.value,
-      disabled: activity === null || editing.busy,
-      detail:
-        activity?.selected_mode !== choice.value
-          ? undefined
-          : activity.mode_change_pending
-            ? "After current work"
-            : activity.uses_app_default
-              ? "App default"
-              : undefined,
-      onSelect: () => {
-        selectMode(choice.value);
-      },
-    })),
+    ...agentModeActions(editing),
     {
       label: "Resolve all…",
       separated: true,
