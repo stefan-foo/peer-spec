@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DiscussionSummary } from "../../generated/bindings";
 import { activity, job } from "../editing/editingFixtures";
-import { oneSessionLine, oneSessionStatus } from "./oneSessionModel";
+import { oneSessionLine, oneSessionStatus } from "./oneSessionStripModel";
 
 const titles = new Map([["c1", { title: "Naming" } as DiscussionSummary]]);
 const inSession = { effective_mode: "SingleWorker", selected_mode: "SingleWorker" } as const;
