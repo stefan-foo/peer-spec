@@ -1183,7 +1183,7 @@ function navigator(overlay) {
   const rowsA = [
     ["SPEC-014-chat-first-discussions", "att", true], ["SPEC-013-desktop-updater"], ["SPEC-012-session-context-provider-usage"],
     ["SPEC-010-claude-code-provider", "chg2"], ["SPEC-009-lan-collaboration"], ["SPEC-008-tauri-desktop"]];
-  const rowsB = [["example specification-catalog-suggestions", "work"], ["example specification-index-decision"], ["example specification-inventory-reconciliation", "chg1"]];
+  const rowsB = [["DEMO-101-catalog-suggestions", "work"], ["DEMO-102-index-decision"], ["DEMO-103-inventory-reconciliation", "chg1"]];
   const r = ([n, s, sel]) => `<div class="row indent${sel && ["read","thread","review"].includes(S.scene) ? " sel" : ""}" data-act="open-spec" title="${n}\n.specs/${n}"><span class="lbl">${n}</span>${s === "att" ? '<span class="att-dot" title="Needs you"></span>' : s === "work" ? '<span class="spin" style="color:var(--t3)" title="Working"></span>' : s === "chg2" ? '<span class="rev-dot" title="2 changes to review"></span>' : s === "chg1" ? '<span class="rev-dot" title="1 change to review"></span>' : ""}</div>`;
   return `<aside class="nav${overlay ? " overlay" + (S.navPeek ? "" : " away") : ""}" id="nav" aria-label="Navigator">
     <div class="nav-head"><span class="lbl">Projects</span><button class="ib" data-act="collapse-all" title="${S.allCollapsed ? "Expand all projects" : "Collapse all projects"}" aria-label="${S.allCollapsed ? "Expand all projects" : "Collapse all projects"}">${ic(S.allCollapsed ? "expandAll" : "collapseAll")}</button><button class="ib" title="Search projects · Ctrl+Shift+F">${ic("search")}</button><button class="ib" title="Add project">${ic("plus")}</button>${overlay ? `<button class="ib" data-act="pin-nav" title="Pin navigator">${ic("pin")}</button>` : `<button class="ib" data-act="unpin-nav" title="Unpin navigator" aria-pressed="true">${ic("pin")}</button>`}</div>
@@ -1297,7 +1297,7 @@ function panel(overlay) {
         <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:08 · ask</div><p><span class="mention agent">@agent</span> does the Swift app page the same way?</p></div>
         <div class="run"><span class="av p3 agent-av" title="Avery's agent">AP</span><span class="spin"></span>Avery's agent is answering · 0:12</div>
       </div>
-      <div class="composer"><div class="mpop"><div class="mi on"><b>@agent</b><small>replies using the model below</small></div><div class="mh">People in this session</div><div class="mi"><span class="av p2" style="width:18px;height:18px;font-size:8px">MK</span>Milo<small>contributor · reading</small></div><div class="mi"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span>Avery<small>viewer · in this thread</small></div></div>
+      <div class="composer"><div class="mpop"><div class="mh">Agents</div><div class="mi on"><b>@agent</b><small>general · model below</small></div><div class="mi"><b>@spec-refiner</b><small>tightens wording · edits</small></div><div class="mi"><b>@reviewer</b><small>finds gaps · read-only</small></div><div class="mh">People in this session</div><div class="mi"><span class="av p2" style="width:18px;height:18px;font-size:8px">MK</span>Milo<small>contributor · reading</small></div><div class="mi"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span>Avery<small>viewer · in this thread</small></div></div>
         <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode" title="@agent turned Comment into Ask"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${S.editMode === "one" ? '<span class="dest" title="This goes to your one session for SPEC-014">Your session · 3rd</span>' : ""}${ctxRing("thread")}${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>`;
   const thread = d && d.id === "d3" ? shared3 : d && d.mine ? `<div class="pane thread" id="threadpane">
@@ -1346,13 +1346,13 @@ function homePage() {
         </div>
         <div class="sect"><h3>Working <span class="n">2</span></h3>
           ${ir('<span class="st w"><span class="spin"></span>0:42</span>', "Keyset paging for the inbox", "SPEC-014 · peer-spec · reading storage.rs", '<button class="btn quiet">Stop</button>')}
-          ${ir('<span class="st w"><span class="spin"></span>3:10</span>', "Draft stock rules for canceled orders", "example specification · catalog-service · writing design.md", '<button class="btn quiet">Stop</button>')}
+          ${ir('<span class="st w"><span class="spin"></span>3:10</span>', "Draft stock rules for canceled orders", "DEMO-103 · catalog-service · writing design.md", '<button class="btn quiet">Stop</button>')}
         </div>
       </div>
       <div style="display:grid;gap:20px;align-content:start"><div class="sect"><h3>Shared with you</h3>
         <div class="irow"><span class="k"><span class="av p2">MK</span></span><span class="t">DEMO-111-stock-limits</span><span class="m">Milo's laptop · nearby · Secured</span><span class="a"><button class="btn">Join</button></span></div></div>
       <div class="sect"><h3>Continue</h3><div class="recent">
-        ${[["SPEC-014-chat-first-discussions", "requirements.md · peer-spec", 62], ["example specification-inventory-reconciliation", "design.md · catalog-service", 30], ["SPEC-010-claude-code-provider", "tasks.md · peer-spec", 88], ["SPEC-009-lan-collaboration", "design.md · peer-spec", 12], ["example specification-catalog-suggestions", "requirements.md · catalog-service", 100]]
+        ${[["SPEC-014-chat-first-discussions", "requirements.md · peer-spec", 62], ["DEMO-103-inventory-reconciliation", "design.md · catalog-service", 30], ["SPEC-010-claude-code-provider", "tasks.md · peer-spec", 88], ["SPEC-009-lan-collaboration", "design.md · peer-spec", 12], ["DEMO-101-catalog-suggestions", "requirements.md · catalog-service", 100]]
           .map(([t, m, p]) => `<div class="rrow" data-act="open-spec"><span class="t">${t}</span><span class="m">${m}</span></div>`).join("")}
       </div></div></div>
     </div></div></div>`;
@@ -1437,7 +1437,7 @@ function agentWork() {
     <div class="g">Working · 2</div>
     <div class="it"><span class="t" style="display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--t3)"></span>Keyset paging for the inbox</span><span class="m">SPEC-014 · 0:42 · reading storage.rs · 18k tokens</span>
       <div class="acts"><span class="fu">Queued: also cover the Swift FFI <button class="ib" style="width:18px;height:18px" title="Remove before the agent reads it">${ic("x")}</button></span><button class="btn quiet">Stop</button></div></div>
-    <div class="it"><span class="t" style="display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--t3)"></span>Draft stock rules for canceled orders</span><span class="m">example specification · 3:10 · plan approved · writing design.md</span></div>
+    <div class="it"><span class="t" style="display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--t3)"></span>Draft stock rules for canceled orders</span><span class="m">DEMO-103 · 3:10 · plan approved · writing design.md</span></div>
     <div class="g">Done today</div>
     <div class="it"><span class="t">Clarify trust prompt wording</span><span class="m">SPEC-008 · 2 changes accepted by you · gpt-5.5-codex · run 7f3c</span></div>
     <div class="f"><span>2 running · limit 4</span><span style="flex:1"></span><span>Notify when something needs you</span></div>
@@ -1620,8 +1620,8 @@ function crumbMenu() {
     ${r("SPEC-010-claude-code-provider", "2 d ago · 2 changes to review", '<span class="rev-dot"></span>')}
     ${r("SPEC-009-lan-collaboration", "3 d ago")}
     <div class="mh">Recent in other projects</div>
-    ${r("example specification-inventory-reconciliation", "catalog-service · 1 change to review", '<span class="rev-dot"></span>')}
-    ${r("example specification-catalog-suggestions", "catalog-service · working", '<span class="spin" style="color:var(--t3)"></span>')}
+    ${r("DEMO-103-inventory-reconciliation", "catalog-service · 1 change to review", '<span class="rev-dot"></span>')}
+    ${r("DEMO-101-catalog-suggestions", "catalog-service · working", '<span class="spin" style="color:var(--t3)"></span>')}
     <div class="mf mact"><span data-act="project">Open project page</span><span>New specification…</span><span>Reveal in Explorer</span><span>Copy path</span></div>
   </div>`;
 }

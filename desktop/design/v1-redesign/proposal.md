@@ -274,6 +274,17 @@ sessions continue that discussion's own session; One session joins the sender's 
 "Your session · 3rd" next to send. A and E in pointer mode, Ask / Edit in a composer, and the Home composer address the
 agent without a mention. Agent replies carry the owner's initials and colour plus "for <name>".
 
+**Named agents (proposed, Q7).** Besides `@agent`, a project can define a few named agents, each a small file
+(`.peerspec/agents/spec-refiner.md`): name, one-line description, instructions, default model and reasoning, allowed
+actions (read-only or may propose edits) and the `$skills` it uses. The format mirrors Claude Code subagents and Agent
+Skills so the same files can serve both. Tagging `@spec-refiner` again in the same discussion continues that agent's
+own session there (in One session mode, its one session for the specification), so each named agent keeps its own
+context. Project files are shared with the team through the repository; personal agents live in the data directory.
+In shared sessions everyone still runs them on their own machine. Start with two built-ins, `@agent` and `@reviewer`
+(read-only: ambiguities, contradictions, untestable requirements; the Check specification action uses it), and let
+people add their own; keep the @ list short and show each agent's description in it. Named agents differ from
+`$skills`: a skill is a procedure used inside one request, a named agent is who answers and keeps a session.
+
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
 same containment as agent reads (Q14). Mermaid diagrams keep pan and zoom; Source view and highlighted code blocks stay.
