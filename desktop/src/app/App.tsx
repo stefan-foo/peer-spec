@@ -15,6 +15,7 @@ import { DiscussionsPanel } from "../features/discussions/DiscussionsPanel";
 import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
+import { SpecificationMarksProvider } from "../features/projects/useSpecificationMarks";
 import { HomeProvider, useHome } from "../features/home/HomeState";
 import { HomeSidebarRow } from "../features/home/HomeSidebarRow";
 import { HomeView, ProjectPage } from "../features/home/HomeView";
@@ -57,7 +58,9 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
   // Above the layout, which follows saved presentation changes through the workbench's change feed.
   return (
     <WorkbenchDataProvider>
-      <WindowContent appearance={appearance} />
+      <SpecificationMarksProvider>
+        <WindowContent appearance={appearance} />
+      </SpecificationMarksProvider>
     </WorkbenchDataProvider>
   );
 }

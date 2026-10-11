@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 
+import { ValueStore, useStoreValue } from "../../app/valueStore";
 import type { DiscussionAnchor, DiscussionOwner, Draft, SubmitReceipt } from "../../generated/bindings";
 import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
 import { canComment, canDeleteDiscussions } from "../collaboration/collaborationModel";
@@ -18,7 +19,6 @@ import { AgentModelsProvider } from "../composer/AgentModels";
 import { ComposerSessionsProvider, useComposerRegistry } from "../composer/ComposerSessions";
 import { type DiscussionDrafts, useDiscussionDrafts } from "../composer/useDiscussionDrafts";
 import { attachmentOf } from "./discussionModel";
-import { DiscussionsStore, useStoreValue } from "./discussionsStore";
 import { type SpecificationAnchors, useSpecificationAnchors } from "./useSpecificationAnchors";
 import { useProjectJoined } from "./useProjectJoined";
 
@@ -166,10 +166,10 @@ interface DraftsState {
 
 /** The four stores of DD-04, created once per provider. */
 interface DiscussionsStores {
-  selection: DiscussionsStore<SelectionState>;
-  list: DiscussionsStore<DiscussionListOptions>;
-  drafts: DiscussionsStore<DraftsState>;
-  anchors: DiscussionsStore<SpecificationAnchors>;
+  selection: ValueStore<SelectionState>;
+  list: ValueStore<DiscussionListOptions>;
+  drafts: ValueStore<DraftsState>;
+  anchors: ValueStore<SpecificationAnchors>;
 }
 
 interface DiscussionsContextValue {
@@ -278,7 +278,7 @@ function DiscussionsStateProvider({
     [owner, specificationId, mayComment, mayDelete],
   );
   const [stores] = useState<DiscussionsStores>(() => ({
-    selection: new DiscussionsStore<SelectionState>({
+    selection: new ValueStore<SelectionState>({
       scope,
       scopeKey: shownKey,
       selection: null,
@@ -287,9 +287,9 @@ function DiscussionsStateProvider({
       reveal: null,
       revealSerial: 0,
     }),
-    list: new DiscussionsStore<DiscussionListOptions>({ showResolved: false, creationFailure: null }),
-    drafts: new DiscussionsStore<DraftsState>(draftsState(drafts, null)),
-    anchors: new DiscussionsStore<SpecificationAnchors>(anchors),
+    list: new ValueStore<DiscussionListOptions>({ showResolved: false, creationFailure: null }),
+    drafts: new ValueStore<DraftsState>(draftsState(drafts, null)),
+    anchors: new ValueStore<SpecificationAnchors>(anchors),
   }));
   // What the provider reads (owner, permissions, composers, anchors) reaches the stores after it
   // renders; the components that read a changed value render again before the window paints.
