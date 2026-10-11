@@ -56,6 +56,33 @@ describe("reader review controls", () => {
     view.unmount();
   });
 
+  it("keeps the focus in the bar when the stepped control becomes unavailable, so review keys still reach the reader", () => {
+    const props = {
+      counts: [{ path: "requirements.md", count: 2 }],
+      outstanding: 1,
+      unplaced: [],
+      busy: false,
+      source: false,
+      canShowRead: true,
+      position: { index: 1, total: 2 },
+      canPrevious: false,
+      canNext: true,
+      onPrevious: vi.fn(),
+      onNext: vi.fn(),
+      onShowRead: vi.fn(),
+      onDecide: vi.fn(),
+      onExactSource: vi.fn(),
+      canAccept: true,
+      canReject: true,
+      announcement: "",
+    };
+    const view = mount(h(ReviewBar, props));
+    query(view.container, '[aria-label="Next suggested change"]').focus();
+    view.rerender(h(ReviewBar, { ...props, position: { index: 2, total: 2 }, canNext: false }));
+    expect(document.activeElement).toBe(query(view.container, '[role="toolbar"]'));
+    view.unmount();
+  });
+
   it("offers a block acceptance and labels whole-suggestion rejection honestly", () => {
     const presentation = reviewPresentation();
     const review = new ReviewStore(new EntityCache()).of("c1");

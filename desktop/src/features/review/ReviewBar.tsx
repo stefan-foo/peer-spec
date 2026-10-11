@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from "react";
+
 import { Button, Tooltip } from "../../components";
 import type { OutstandingSuggestion } from "./specificationReview";
 
@@ -40,10 +42,30 @@ export function ReviewBar({
   canReject: boolean;
   announcement: string;
 }) {
+  const bar = useRef<HTMLDivElement>(null);
+  const lastFocused = useRef<HTMLButtonElement | null>(null);
+  // A step disables the control that took it (Next on the last change, every control while busy).
+  // The focus then stays in the bar instead of falling to the page, so the review keys, which the
+  // reader around the bar handles, keep working.
+  useLayoutEffect(() => {
+    const control = lastFocused.current;
+    const active = document.activeElement;
+    if (control?.disabled !== true || (active !== control && active !== document.body)) return;
+    bar.current?.focus({ preventScroll: true });
+  });
   const changes = counts.reduce((total, file) => total + file.count, 0);
   const scope = `${String(changes)} ${changes === 1 ? "change" : "changes"} in ${String(counts.length)} ${counts.length === 1 ? "file" : "files"}`;
   return (
-    <div className="reader-review-bar" role="toolbar" aria-label="Review suggestions">
+    <div
+      ref={bar}
+      className="reader-review-bar"
+      role="toolbar"
+      aria-label="Review suggestions"
+      tabIndex={-1}
+      onFocus={(event) => {
+        if (event.target instanceof HTMLButtonElement) lastFocused.current = event.target;
+      }}
+    >
       <div className="reader-review-row">
         <span className="reader-review-counts">
           {counts
