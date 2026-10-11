@@ -21,7 +21,7 @@ export const composerModes: ReadonlyArray<{ value: DiscussionComposerMode; label
   { value: "ask", label: "Ask", help: "Post your message and ask the agent to discuss it" },
   {
     value: "agent",
-    label: "Agent",
+    label: "Edit",
     help: "Post your message and ask the agent to propose changes for review",
   },
 ];
@@ -39,9 +39,8 @@ export function offeredModes(
   );
 }
 
-/** What the mode is called: Agent hands the draft to the specification’s worker in a Single worker specification. */
-export function modeLabel(mode: DiscussionComposerMode, state: ComposerState | null): string {
-  if (mode === "agent" && state?.editing_action === "SubmitWork") return "Submit work";
+/** Message modes keep their names independently of the session destination. */
+export function modeLabel(mode: DiscussionComposerMode): string {
   return composerModes.find((entry) => entry.value === mode)?.label ?? mode;
 }
 
@@ -76,7 +75,7 @@ export function editingModeLabel(mode: EditingMode): string {
     case "SequentialSessions":
       return "Sequential sessions";
     case "SingleWorker":
-      return "Single worker";
+      return "One session";
   }
 }
 

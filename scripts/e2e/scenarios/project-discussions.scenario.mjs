@@ -128,7 +128,8 @@ export async function run(app) {
   const cut = await window.truncatedTexts(`${PROJECT_BUTTON} span, .home-title`);
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
 
-  // Posting a message opens the new project discussion on the project's page.
+  // Posting a message addresses the sender's agent (REQ-091.6) and opens the new project discussion
+  // on the project's page.
   await window.click(`${START} textarea`);
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });

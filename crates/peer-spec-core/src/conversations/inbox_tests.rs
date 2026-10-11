@@ -259,7 +259,7 @@ fn inbox_pages_across_specs_projects_and_unavailable_sources_with_snapshot_count
             .discussion_inbox(None, DiscussionInboxFilter::Open, cursor.as_ref())
             .unwrap();
         assert_eq!(page.counts, expected_counts);
-        assert_eq!(page.waiting_for_you_count, 32);
+        assert_eq!(page.waiting_for_you_count, 31);
         for row in &page.items {
             assert!(projects.contains(row.project_id.as_ref().unwrap()));
             assert!(row.project_title.as_ref().unwrap().starts_with("Project "));

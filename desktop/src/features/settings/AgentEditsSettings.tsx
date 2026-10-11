@@ -10,7 +10,8 @@ import {
   updateEditingOptions,
 } from "../../ipc/editing";
 import { describeFailure, hasHost } from "../../ipc/host";
-import { conflictChoices, conflictInfo, defaultModeChoices } from "./agentEdits";
+import { modeChoices } from "../editing/editingModel";
+import { conflictChoices, conflictInfo } from "./agentEdits";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 
@@ -18,6 +19,12 @@ const approvalInfo = {
   title: "About auto-accept",
   details:
     "Agent requests apply completed edits to existing specification files without an Accept step. This switch saves immediately as the app default for new requests; each specification can choose its own in its Discussions menu. Ask stays read-only. Changed target files require review unless the request separately opted into clean merging or bounded reconciliation; source history and recovery evidence are retained.",
+};
+
+const defaultModeInfo = {
+  title: "About the default agent mode",
+  details:
+    "New specifications start in this mode. Separate sessions can edit at the same time or in order; One session queues Ask and Edit in one context. A specification can choose its own mode.",
 };
 
 /**
@@ -118,12 +125,13 @@ export function AgentEditsSettings(): ReactElement {
       {defaultMode.value !== null && (
         <SettingsRow
           label="Default for new specifications"
+          info={defaultModeInfo}
           status={defaultMode.status}
           onRetry={defaultMode.retry}
         >
           <PopUpButton<EditingMode>
             label="Default for new specifications"
-            options={defaultModeChoices}
+            options={modeChoices}
             value={defaultMode.value}
             disabled={defaultMode.busy}
             onChange={defaultMode.choose}

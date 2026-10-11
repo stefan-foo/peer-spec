@@ -177,11 +177,10 @@ export interface AttentionBadge {
 }
 
 /**
- * Whether the core's group of a discussion is one that waits for the person (the groups its
- * Waiting for you count adds up): the agent asked a question or finished work to review.
+ * The core's sole needs-you group; review has its own group and count (REQ-091.1).
  */
 export function waitsForPerson(group: DiscussionGroup | null): boolean {
-  return group === "NeedsInput" || group === "ReadyForReview";
+  return group === "NeedsInput";
 }
 
 /** The badge of the core's attention state of a discussion. */
