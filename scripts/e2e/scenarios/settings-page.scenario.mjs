@@ -169,9 +169,12 @@ export async function run(app) {
   // SCN-303: one model at one level reads as plain text in a composer.
   await pointAtWord(window, "a", "small");
   await window.waitUntil("the composer to read 'Astra · low' as plain text", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-agent-static`)})?.textContent === "Astra · low"`),
+    window.evaluate(`(() => {
+      const chip = document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-chip`)});
+      return chip?.dataset.choice === "none" && chip.textContent === "Astra · low";
+    })()`),
   { timeout: 30_000 });
-  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-agent-controls select`)}) !== null`)) {
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-controls select`)}) !== null`)) {
     throw new StepFailure("The composer still draws a model or reasoning pop-up.");
   }
   await window.screenshot("05-plain-text-composer");

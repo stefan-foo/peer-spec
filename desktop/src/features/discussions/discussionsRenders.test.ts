@@ -212,6 +212,7 @@ describe("what a change in the discussions state re-renders", () => {
           h(DiscussionList, {
             key: "list",
             needsYou,
+            open: stubs.list as LoadedList,
             shownPath: null,
             place: "all",
             onPlaceChange: () => undefined,

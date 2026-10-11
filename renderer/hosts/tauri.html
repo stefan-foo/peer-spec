@@ -48,6 +48,8 @@
     :root {
       --text: light-dark(#1c1e22, #e7e8eb);
       --text-2: light-dark(#565b64, #a9adb5);
+      --text-3: light-dark(#656a74, #979ca5);
+      --line: light-dark(#e2e4e9, #33353b);
       --accent: light-dark(#0b62d6, #4a9bff);
       --accent-on: light-dark(#ffffff, #08162b);
       --attention: light-dark(#a55a00, #f0a845);
@@ -55,6 +57,35 @@
       --anchor-quiet: light-dark(rgba(245, 166, 0, 0.16), rgba(255, 190, 40, 0.1));
       --anchor-line: light-dark(rgba(190, 120, 0, 0.8), rgba(240, 180, 60, 0.7));
     }
+    /* A discussion's messages (SPEC-015 design pass, proposal section 6.2): no avatar and no indent, a quiet
+       who-line with the name in bold, one separator between messages. The text keeps the reading size and
+       line spacing of Settings (REQ-094.3). */
+    /* The transcript sits on the panel's chrome surface, so its canvas is transparent and its text has the
+       thread's 16 px side gutter (discussions.css, --thread-gutter). */
+    html:has(.discussion-transcript), html:has(.discussion-transcript) body { background: transparent; }
+    #document:has(> .discussion-transcript) { padding-inline: 16px; }
+    .discussion-message { padding: 8px 0 10px; }
+    .discussion-message + .discussion-message { border-top-color: var(--line); }
+    .discussion-message header { gap: 6px; align-items: baseline; margin-bottom: 3px; font-size: 12px; color: var(--text-3); }
+    .discussion-message header strong { font-size: 12.5px; font-weight: 600; color: var(--text); }
+    .discussion-message-time, .discussion-agent-owner { color: var(--text-3); font-size: inherit; }
+    .discussion-message-body { margin-left: 0; }
+    /* The work line: a disclosure in tertiary text (accent while the agent works) whose chevron turns 90 degrees. */
+    .discussion-work-line { margin: 2px 0 8px; font-size: 12.5px; color: var(--text-3); }
+    .discussion-work-line[data-active] { color: var(--accent); }
+    .discussion-work-line summary { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px 2px 0; list-style: none; cursor: default; }
+    .discussion-work-line summary::-webkit-details-marker { display: none; }
+    .discussion-work-line summary:hover { color: var(--text); }
+    .discussion-work-line summary::before {
+      content: ""; flex: none; width: 5px; height: 5px; margin: 0 2px 0 -1px;
+      border-top: 1.5px solid currentColor; border-right: 1.5px solid currentColor;
+      transform: rotate(45deg); transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+    }
+    .discussion-work-line[open] > summary::before { transform: rotate(135deg); }
+    .discussion-work-line ol { display: grid; gap: 5px; margin: 4px 0 0 5px; padding: 0 0 0 12px; list-style: none; border-left-color: var(--line); }
+    .discussion-work-line li { margin-block: 0; color: var(--text-2); }
+    .discussion-work-line li small { margin-left: 6px; color: var(--text-3); }
+    @media (prefers-reduced-motion: reduce) { .discussion-work-line summary::before { transition: none; } }
     .image-unavailable {
       display: inline-block; margin-block: 1em; padding: 0.5em 0.8em; border-radius: 6px; font-size: 0.92em;
       color: color-mix(in srgb, CanvasText 72%, transparent);

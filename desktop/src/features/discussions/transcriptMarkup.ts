@@ -1,6 +1,5 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
 import type { Message, MessageSync } from "../../generated/bindings";
-import { initials } from "../collaboration/collaborationModel";
 import { authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
@@ -69,18 +68,13 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
 }
 
 function workMarkup(model: WorkLineModel): string {
-  return `<details class="discussion-work-line"><summary title="Duration of reported work, from provider step observation times">${escapeText(model.summary)}</summary><ol>${model.steps
+  if (!model.visible) return "";
+  return `<details class="discussion-work-line"${model.active ? " data-active" : ""}><summary title="Duration of reported work, from provider step observation times">${escapeText(model.summary)}</summary><ol>${model.steps
     .map(
       (step) =>
         `<li><span>${escapeText(step.label)}</span>${step.detail === null ? "" : `<p>${escapeText(step.detail)}</p>`}${step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`}</li>`,
     )
     .join("")}</ol></details>`;
-}
-
-function ownerMark(person: Message["person"]): { initials: string; colour: number } {
-  const name = person.is_self ? "You" : person.label;
-  const colour = Array.from(person.id).reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 3, 0);
-  return { initials: initials(name), colour };
 }
 
 function messageMarkup(
@@ -91,17 +85,15 @@ function messageMarkup(
 ): string {
   const author = authorLabel(message.author, message.person);
   const agent = message.author !== "LocalHuman";
-  const mark = ownerMark(message.person);
   const owner = message.person.is_self ? "you" : message.person.label;
   const model = message.author === "LocalHuman" ? "" : ` (${message.author.Provider.model})`;
-  const avatarTitle = agent ? `${author}${model} · for ${owner}` : author;
+  const authorTitle = agent ? `${author}${model} · for ${owner}` : author;
   const times = messageTimes(message.recorded_at, now);
   const sync = syncText(message.sync);
   const shownTime = sync === null ? times.short : `${times.short} · ${sync.text}`;
   const timeTitle = sync === null ? times.full : `${sync.title}. ${times.full}`;
   return (
-    `<article class="discussion-message"><header>` +
-    `<span class="discussion-avatar discussion-owner-${String(mark.colour)}" title="${escapeText(avatarTitle)}">${escapeText(mark.initials)}</span>` +
+    `<article class="discussion-message"><header title="${escapeText(authorTitle)}">` +
     `<strong>${escapeText(author)}</strong>${agent && shared ? `<span class="discussion-agent-owner">for ${escapeText(owner)}</span>` : ""}` +
     `<span class="discussion-message-time" title="${escapeText(timeTitle)}">${escapeText(shownTime)}</span>` +
     `</header><div class="discussion-message-body">${agent ? workMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime())) : ""}${message.html}</div></article>`

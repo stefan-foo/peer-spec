@@ -7,6 +7,7 @@ import {
   groupHeadingAt,
   inPlace,
   needsYouCountLabel,
+  openDiscussionCount,
 } from "./discussionsViewModel";
 
 const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): DiscussionSummary => ({
@@ -77,5 +78,11 @@ describe("the one list", () => {
     expect(needsYouCountLabel(0, false)).toBeNull();
     expect(needsYouCountLabel(2, false)).toBe("2");
     expect(needsYouCountLabel(50, true)).toBe("50+");
+  });
+
+  it("counts the open discussions of the panel's title once each", () => {
+    const needs = [summary("q"), summary("p")];
+    expect(openDiscussionCount(needs, [summary("p"), summary("a")])).toBe(3);
+    expect(openDiscussionCount([], [])).toBe(0);
   });
 });

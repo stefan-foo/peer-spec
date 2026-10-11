@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
-import { Button, Icon, IconButton, type MenuAction, MenuButton } from "../../components";
+import { Icon, IconButton, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { tokenMilliseconds } from "../../app/panelMotion";
 import { agentModeActions } from "./agentModeMenu";
@@ -14,11 +14,12 @@ import {
   useUnpostedDrafts,
 } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
-import { draftIdOf, type PlaceFilter } from "./discussionsViewModel";
+import { countLabel, draftIdOf, openDiscussionCount, type PlaceFilter } from "./discussionsViewModel";
 import { DiscussionThread } from "./DiscussionThread";
+import type { ThreadPanelControls } from "./ThreadBar";
 import { ResolveAllDialog } from "./ResolveAllDialog";
 import { UnpostedDiscussion } from "./UnpostedDiscussion";
-import type { DiscussionList as LoadedList } from "./useDiscussionList";
+import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
 
 import "./discussions.css";
 
@@ -62,10 +63,12 @@ function enter(element: HTMLElement): void {
  * discussions and, drilled into from it, one thread with back navigation. The list stays mounted
  * under an open thread, so its scroll and selection stay; Back or Escape returns to it with the row
  * focused. A thread whose passage is in a document is opened at its passage: the document it is in
- * is shown and scrolled there. The header holds the specification's menu (agent mode, Resolve all,
- * Edit history), Expand (the open thread takes the document area; Escape or the same control
- * restores it), the pin and, while the panel floats, Close. `needsYou` is the caller's reading of
- * what needs the person; `shown` is whether the panel is on screen.
+ * is shown and scrolled there. The list's header holds the title with the count of open
+ * discussions, New discussion, the specification's menu (agent mode, Resolve all, Edit history),
+ * the pin and, while the panel floats, Close. An open thread covers it with its own one-line bar
+ * (`ThreadBar`): Back, the title, Resolve, Expand (the thread takes the document area; Escape or
+ * the same control restores it) and its menu. `needsYou` is the caller's reading of what needs the
+ * person; `shown` is whether the panel is on screen.
  */
 export function DiscussionsPanel({
   needsYou,
@@ -82,7 +85,7 @@ export function DiscussionsPanel({
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const discussions = useDiscussionActions();
-  const { specificationId } = useDiscussionScope();
+  const { specificationId, canComment } = useDiscussionScope();
   const { selectedId, selectedDraftId, threadOpen } = useDiscussionSelection();
   const anchors = useDiscussionAnchors();
   const unpostedDrafts = useUnpostedDrafts();
@@ -93,11 +96,14 @@ export function DiscussionsPanel({
   const [menuOpen, setMenuOpen] = useState(false);
   const [resolvingAll, setResolvingAll] = useState(false);
   const editing = useSpecificationEditing(specificationId);
+  const open = useDiscussionList(specificationId, "Open");
+  const count = countLabel(openDiscussionCount(needsYou.items, open.items), needsYou.hasMore || open.hasMore);
   const after = useRef<"focusList" | "focusComposer" | null>(null);
 
   const unposted = unpostedDrafts.find((draft) => draft.id === selectedDraftId);
   const showsThread = threadOpen && (unposted !== undefined || selectedId !== null);
   const { onExpandedChange } = placement;
+  const pinned = placement.pinned && !placement.temporarilyFloating;
 
   // The thread slides in when the panel drills into it; focus follows the way it was opened.
   const shownThread = showsThread ? (unposted?.id ?? selectedId) : null;
@@ -120,7 +126,15 @@ export function DiscussionsPanel({
     discussions.showList();
   }, [discussions, onExpandedChange]);
 
-  const open = (via: "keyboard" | "pointer", entry: string) => {
+  const threadControls: ThreadPanelControls = {
+    expanded: placement.expanded,
+    floating: placement.floating,
+    onBack: backToList,
+    onExpandedChange,
+    onClose: placement.onClose,
+  };
+
+  const openEntry = (via: "keyboard" | "pointer", entry: string) => {
     if (via === "keyboard") after.current = "focusComposer";
     const draftId = draftIdOf(entry);
     if (draftId !== null) {
@@ -167,49 +181,31 @@ export function DiscussionsPanel({
       data-thread={showsThread || undefined}
       onKeyDown={handleKeyDown}
     >
-      <header className="discussions-panel-header">
-        {showsThread ? (
-          <>
-            <span className="discussions-panel-back">
-              <IconButton
-                variant="borderless"
-                size="small"
-                label="Back to list"
-                shortcut="Esc"
-                icon={<Icon name="disclosure" />}
-                onClick={backToList}
-              />
-            </span>
-            <span className="discussions-panel-title" />
-            <Button
-              size="small"
-              variant="borderless"
-              aria-pressed={placement.expanded}
-              onClick={() => {
-                onExpandedChange(!placement.expanded);
-              }}
-            >
-              {placement.expanded ? "Restore" : "Expand"}
-            </Button>
-          </>
-        ) : (
-          <>
-            <h2 className="discussions-panel-title">Discussions</h2>
-            <MenuButton
-              label="This specification"
-              icon={<Icon name="more" />}
-              actions={menuActions}
-              open={menuOpen}
-              onOpenChange={setMenuOpen}
-              disabled={specificationId === null}
-            />
-          </>
-        )}
+      <header className="discussions-panel-header" inert={showsThread}>
+        <h2 className="discussions-panel-title">
+          Discussions {count !== null && <span className="discussions-panel-count">{count}</span>}
+        </h2>
         <IconButton
           variant="borderless"
           size="small"
-          label={placement.pinned && !placement.temporarilyFloating ? "Unpin panel" : "Pin panel"}
-          aria-pressed={placement.pinned && !placement.temporarilyFloating}
+          label="New discussion"
+          disabled={specificationId === null || !canComment}
+          icon={<Icon name="add" />}
+          onClick={discussions.newDiscussion}
+        />
+        <MenuButton
+          label="This specification"
+          icon={<Icon name="more" />}
+          actions={menuActions}
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          disabled={specificationId === null}
+        />
+        <IconButton
+          variant="borderless"
+          size="small"
+          label={pinned ? "Unpin panel" : "Pin panel"}
+          aria-pressed={pinned}
           disabled={placement.temporarilyFloating}
           icon={<Icon name="pin" filled={placement.pinned} />}
           onClick={() => {
@@ -235,21 +231,23 @@ export function DiscussionsPanel({
         >
           <DiscussionList
             needsYou={needsYou}
+            open={open}
             shownPath={shownPath}
             place={place}
             onPlaceChange={setPlace}
             listRef={listRows}
-            onOpen={open}
+            onOpen={openEntry}
           />
         </div>
         {showsThread && (
           <div ref={threadArea} className="discussions-panel-thread">
             {unposted !== undefined ? (
-              <UnpostedDiscussion key={unposted.id} draft={unposted} />
+              <UnpostedDiscussion key={unposted.id} draft={unposted} panel={threadControls} />
             ) : (
               <DiscussionThread
                 conversationId={selectedId}
                 presentation="pane"
+                panel={threadControls}
                 shown={shown}
                 scope={root}
                 onOpenDocument={onOpenDocument}
