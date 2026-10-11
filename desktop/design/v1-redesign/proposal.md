@@ -227,8 +227,9 @@ filter row; it governs edits only, and questions (Ask) always run right away. St
 for the two states that need the person, never filled pills; the title bar shows "3 need you · 3 running" as one quiet
 button that opens Agent work across projects.
 
-**Mentions.** Typing @ lists agents, then people in the session. `@codex` sends the message as Ask and `@codex edit`
-as an edit request; without an agent mention the mode control decides. A person mention notifies that person and adds
+**Mentions.** Typing @ lists the agent, then people in the session. Each composer control answers one question:
+`@codex` says who should respond, the mode control says how (Ask or Edit; mentioning the agent in Comment mode switches
+it to Ask), and the model chip says which model. Only agents that are set up and shown in Settings are listed. A person mention notifies that person and adds
 the thread to their "needs you". Example with Avery (viewer) and you (host) in one thread:
 
 | Message | What happens |
@@ -237,7 +238,7 @@ the thread to their "needs you". Example with Avery (viewer) and you (host) in o
 | You: "@Avery activity order changes while you scroll… @codex how much does the inbox query cost?" | Avery is notified; the question runs on your agent; the answer is labelled "Codex · for you". |
 | Codex (for you) asks whether to add a scale assumption | The question goes to you, the asker, not to Avery. |
 | Avery: "@codex does the Swift app page the same way?" | Runs on Avery's own agent (SPEC-009: agents stay local); labelled "for Avery"; follow-ups go to her. |
-| Milo: "@codex edit add a sequence diagram" | Guest edit request: waits on the host's Allow (setting "Ask me first"), then runs on the host's agent; changes need host acceptance; its questions go to Milo (Q13). |
+| Milo, mode set to Edit: "@codex add a sequence diagram" | Guest edit request: waits on the host's Allow (setting "Ask me first"), then runs on the host's agent; changes need host acceptance; its questions go to Milo (Q13). |
 
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
@@ -401,6 +402,12 @@ in the renderer and the interface.
   threads at one spot stack as a count.
 - **Highlights**: anchored ranges are tinted quietly; the open thread's range is tinted strongly. Element anchors tint
   the element.
+- **Pointer mode before selecting**: C, A or E (without a selection) enters Commenting, Asking or Editing; the one
+  document-bar button shows the current mode by name and colour, the target box takes the same colour, and a click
+  opens the composer in that mode. Pressing the current key again or Esc leaves the mode. No three-way selector in
+  the bar.
+- **Target animation**: one box follows the pointer and glides between words and elements (transform and size,
+  110 ms, `cubic-bezier(0.2, 0, 0, 1)`), fading in and out over 120 ms; under reduced motion it jumps and only fades.
 - **Exit**: Esc cancels the draft, a second Esc leaves comment mode. Comment mode never activates on its own.
 - **Mode before opening**: with text selected, a small bar offers Comment (C), Ask (A), Edit (E); in comment mode the
   same keys act on the hovered word or element. The composer opens in that mode and its send button names the action
@@ -432,7 +439,7 @@ Git actions and Specification locations are buttons in the header, not hidden in
 
 ### 6.6 Settings
 
-Full-window page with its own left section list, a search field and Back (Esc). Sections:
+Settings takes the whole window, title bar included: Back (Esc), the title "Settings", the window buttons, then its own section list with a search field. No workspace controls (navigator, search, agent status, sharing) show while it is open; the workspace stays loaded underneath and returns exactly as it was. Sections:
 
 | Section | Contents (existing settings) |
 |---|---|
@@ -441,6 +448,12 @@ Full-window page with its own left section list, a search field and Back (Esc). 
 | Prompts | Comment prompts (Ask / Request edit / Steer), Prompt refiner instructions |
 | Storage and diagnostics | unchanged content |
 | About | versions; network activity collapsed under "What Peer Spec connects to" |
+
+**Advanced (collapsed): models and reasoning levels shown in pickers.** A table of the provider's models, each with
+a show checkbox and its reasoning levels as toggles (for example: show only Astra, only at Low). Hidden choices
+disappear from every model picker, the defaults above included; a default that becomes hidden moves to the first shown
+choice; at least one model and one level stay shown. A picker left with one model and one level becomes plain text.
+Stored by the core with the other agent preferences.
 
 Rules: one form grid (label and one-line description on the left, the control right-aligned in a 240 px column);
 descriptions replace most (i) buttons, (i) only where the explanation is longer than two lines; per-specification
