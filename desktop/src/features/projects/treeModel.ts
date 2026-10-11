@@ -38,22 +38,6 @@ export type CatalogSelection =
   // A document of a specification, by its specification-relative path.
   | { kind: "document"; specificationId: string; path: string };
 
-/**
- * The specification whose Document view a sidebar choice shows, so a Discussions view left open
- * there gives way to what was chosen: any file, or a specification other than the selected one.
- * `null` for a project, Home, or the specification that is already selected.
- */
-export function specificationShownInDocument(
-  current: CatalogSelection | null,
-  chosen: CatalogSelection | null,
-): string | null {
-  if (chosen?.kind === "document") return chosen.specificationId;
-  if (chosen?.kind === "specification" && !(current?.kind === "specification" && current.id === chosen.id)) {
-    return chosen.id;
-  }
-  return null;
-}
-
 /** The documents of one specification, as the sidebar knows them. */
 export interface DocumentListing {
   specificationId: string;

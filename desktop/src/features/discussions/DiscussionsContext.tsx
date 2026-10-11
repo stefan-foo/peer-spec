@@ -19,13 +19,6 @@ import { AgentModelsProvider } from "../composer/AgentModels";
 import { ComposerSessionsProvider, useComposerRegistry } from "../composer/ComposerSessions";
 import { type DiscussionDrafts, useDiscussionDrafts } from "../composer/useDiscussionDrafts";
 import { attachmentOf } from "./discussionModel";
-import {
-  type SpecificationView,
-  type SpecificationViews,
-  toggledView,
-  viewOf,
-  withView,
-} from "./discussionsViewModel";
 import { type SpecificationAnchors, useSpecificationAnchors } from "./useSpecificationAnchors";
 import { useProjectJoined } from "./useProjectJoined";
 
@@ -46,43 +39,26 @@ export interface RevealRequest {
   serial: number;
 }
 
-/** The inline discussion whose card is open at its block in a document. */
-export interface OpenInline {
-  conversationId: string;
-  /** The document the card hangs in. */
-  path: string;
-}
-
-/** The unposted inline discussion whose composer card is open at its block in a document. */
-export interface OpenInlineDraft {
-  draftId: string;
-  /** The document the card hangs in. */
-  path: string;
-}
-
-/** What the Discussions view, the project page, the reader's markers and the toolbar share. */
+/** What the Discussions panel, the project page, the reader's markers and the toolbar share. */
 export interface DiscussionsState {
   /** Whose discussions are shown: the shown specification, the shown project page, or `null`. */
   owner: DiscussionOwner | null;
   /** The specification whose discussions are shown, or `null` when none is selected. */
   specificationId: string | null;
-  /** The view of the shown specification, Document or Discussions; Document while none is shown. */
-  view: SpecificationView;
-  /** Shows a view of the shown specification; the other keeps its state (reading position, selection). */
-  showView: (view: SpecificationView) => void;
-  /** Shows a view of any specification, for example Document of the one the sidebar just selected. */
-  showViewOf: (specificationId: string, view: SpecificationView) => void;
-  /** Switches the shown specification to its other view (Ctrl+Shift+D, the Discussions tab). */
-  toggleView: () => void;
   /** The list shows the Resolved group after Needs you and Open. */
   showResolved: boolean;
   setShowResolved: (shown: boolean) => void;
-  /** The selected discussion of this specification; kept while Document is shown. */
+  /** The selected discussion of the owner; kept while the panel shows the list. */
   selectedId: string | null;
+  /** Selects a discussion in the list without opening its thread (the arrow keys). */
   select: (id: string | null) => void;
+  /** The panel shows the selected discussion's thread (or unposted composer) instead of the list. */
+  threadOpen: boolean;
+  /** Back to the list; the selection stays, so the list shows the row the thread was. */
+  showList: () => void;
   /**
-   * Selects an attached inline discussion and shows it where it belongs: Document opens its
-   * document, scrolls to the passage and opens its card there.
+   * Opens an attached inline discussion's thread in the panel and brings its passage into view:
+   * the document it is in is shown and scrolled to the passage.
    */
   selectAtPassage: (id: string) => void;
   /**
@@ -95,20 +71,21 @@ export interface DiscussionsState {
    * joined specification or project, whose discussions only the host deletes.
    */
   canDelete: boolean;
-  /** The open unposted discussion (a composer that has not posted its first message), or `null`. */
+  /** The selected unposted discussion (a composer that has not posted its first message), or `null`. */
   selectedDraftId: string | null;
   selectDraft: (id: string) => void;
-  /** Shows the Discussions view with a discussion selected. */
+  /** Opens an unposted discussion's composer in the panel. */
+  openDraft: (id: string) => void;
+  /** Opens a discussion's thread in the panel. */
   openDiscussion: (id: string) => void;
   /** The same for a discussion of any specification, which the caller shows (a notification names it). */
   openDiscussionIn: (specificationId: string, id: string) => void;
   /** Selects a project discussion, which its project page shows once the caller shows that project. */
   openProjectDiscussion: (projectId: string, id: string) => void;
   /**
-   * After Create specification (REQ-081.3): selects the new specification at `path` in Document
-   * (or its Discussions view when `path` is `null`), with the discussion that moved into it
-   * selected in its list. `null` where the window cannot select a specification (a discussion's
-   * own window).
+   * After Create specification (REQ-081.3): selects the new specification at `path` (or without a
+   * document when `path` is `null`), with the discussion that moved into it open in the panel.
+   * `null` where the window cannot select a specification (a discussion's own window).
    */
   openCreatedSpecification:
     ((specificationId: string, conversationId: string, path: string | null) => void) | null;
@@ -116,34 +93,23 @@ export interface DiscussionsState {
   anchors: SpecificationAnchors;
   /** The composers of the owner: unposted discussions and the reply composers of posted ones. */
   drafts: DiscussionDrafts;
-  /** Starts an unposted specification-wide discussion and opens its composer in the Discussions view. */
+  /** Starts an unposted specification-wide discussion and opens its composer in the panel. */
   newDiscussion: () => void;
   /** Why a new discussion could not be started. */
   creationFailure: string | null;
   dismissCreationFailure: () => void;
   /** An unposted composer posted its first message: the discussion it became replaces it everywhere. */
   adoptPosted: (draftId: string, receipt: SubmitReceipt) => void;
-  /** The inline discussion whose card is open in the reader, or `null`. The view's selection is separate. */
-  inline: OpenInline | null;
-  /** Opens the card of an inline discussion at its block; another open card is replaced. */
-  openInline: (conversationId: string, path: string) => void;
-  closeInline: () => void;
-  /** The unposted inline discussion whose composer card is open in the reader, or `null`. */
-  inlineDraft: OpenInlineDraft | null;
-  /** Opens the composer card of an unposted inline discussion at its block. */
-  openInlineDraft: (draftId: string, path: string) => void;
-  /** An unposted inline discussion was just started on a block: shows its composer card there. */
-  beginInlineDraft: (draft: Draft, anchor: DiscussionAnchor | null, path: string) => void;
-  closeInlineDraft: () => void;
-  /** The width the person gave the inline card, kept for the window's lifetime; `null` is the default. */
-  inlineCardWidth: number | null;
-  setInlineCardWidth: (width: number) => void;
+  /** An unposted inline discussion was just started on a target in the reader: keeps its composer. */
+  beginInlineDraft: (draft: Draft, anchor: DiscussionAnchor | null) => void;
+  /** Forgets an unposted discussion nothing was written in, unless the panel shows it. */
+  forgetEmptyDraft: (draftId: string) => void;
   reattach: ReattachRequest | null;
   beginReattach: (request: ReattachRequest) => void;
   cancelReattach: () => void;
-  /** Shows Document at the document an attached inline discussion is on, with its card open. */
+  /** Shows the document an attached inline discussion is on and brings its passage into view. */
   showInDocument: (conversationId: string) => void;
-  /** The same for an unposted inline discussion: opens its document and its composer card at the block. */
+  /** The same for an unposted inline discussion. */
   showDraftInDocument: (draftId: string) => void;
   reveal: RevealRequest | null;
   /** The reader focused the requested marker. */
@@ -155,15 +121,13 @@ const DiscussionsContext = createContext<DiscussionsState | null>(null);
 /**
  * Presentation state of the discussions of the shown specification or project page (`owner`); a
  * project has no document, so only its selected discussion and composers apply. For a
- * specification: which of its two views is
- * shown (each specification keeps the one it was left in), whether the list shows Resolved, the
- * selected discussion or unposted composer, the inline card open in the reader (a discussion of
- * its own, apart from the view's selection), a pending reattachment and a request to reveal a
- * passage. It stays in memory for the window's lifetime, so navigation keeps
- * what was chosen, and so do the composers' unsent text (the composer sessions). It reads the
- * specification's inline anchors once for the list and the reader's markers, and its saved
- * composers for the unposted discussions that survive a restart. `openDocument` selects a
- * document in the app, for Show in document.
+ * specification: whether the list shows Resolved, the selected discussion or unposted composer and
+ * whether the panel shows its thread, a pending reattachment and a request to reveal a passage.
+ * The selection is kept per owner for the window's lifetime, so navigation keeps what was chosen,
+ * and so do the composers' unsent text (the composer sessions). It reads the specification's inline
+ * anchors once for the list and the reader's markers, and its saved composers for the unposted
+ * discussions that survive a restart. `openDocument` selects a document in the app (a passage's
+ * document) and `showPanel` opens the Discussions panel when a thread is opened.
  */
 export function DiscussionsProvider(props: {
   /** Kept stable while it names the same owner. */
@@ -171,6 +135,8 @@ export function DiscussionsProvider(props: {
   openDocument?: (specificationId: string, path: string) => void;
   /** Selects a specification without a document (the main window only). */
   openSpecification?: (specificationId: string) => void;
+  /** Opens the Discussions panel (the main window only). */
+  showPanel?: () => void;
   children: ReactNode;
 }) {
   return (
@@ -189,29 +155,27 @@ type Selection = {
   owner: string;
   kind: "conversation" | "draft";
   id: string;
+  /** The panel shows its thread or composer, not the list. */
+  open: boolean;
 };
 
 function DiscussionsStateProvider({
   owner,
   openDocument,
   openSpecification,
+  showPanel,
   children,
 }: {
   owner: DiscussionOwner | null;
   openDocument?: (specificationId: string, path: string) => void;
   openSpecification?: (specificationId: string) => void;
+  showPanel?: () => void;
   children: ReactNode;
 }) {
-  const [views, setViews] = useState<SpecificationViews>(() => new Map());
   const [showResolved, setShowResolved] = useState(false);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [reattach, setReattach] = useState<ReattachRequest | null>(null);
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
-  const [openCard, setOpenCard] = useState<(OpenInline & { specificationId: string }) | null>(null);
-  const [openDraftCard, setOpenDraftCard] = useState<(OpenInlineDraft & { specificationId: string }) | null>(
-    null,
-  );
-  const [inlineCardWidth, setInlineCardWidth] = useState<number | null>(null);
   const [creationFailure, setCreationFailure] = useState<string | null>(null);
   const revealSerial = useRef(0);
   const specificationId =
@@ -228,39 +192,12 @@ function DiscussionsStateProvider({
   const current = selection !== null && selection.owner === shownKey ? selection : null;
   const selectedId = current?.kind === "conversation" ? current.id : null;
   const selectedDraftId = current?.kind === "draft" ? current.id : null;
-  const view = viewOf(views, specificationId);
-  const showViewOf = useCallback((target: string, next: SpecificationView) => {
-    setViews((existing) => withView(existing, target, next));
-  }, []);
-  const showView = useCallback(
-    (next: SpecificationView) => {
-      if (specificationId !== null) showViewOf(specificationId, next);
-    },
-    [specificationId, showViewOf],
-  );
-  const toggleView = useCallback(() => {
-    if (specificationId !== null) showViewOf(specificationId, toggledView(view));
-  }, [specificationId, view, showViewOf]);
-  const inlineDraft = useMemo<OpenInlineDraft | null>(
-    () =>
-      openDraftCard !== null && openDraftCard.specificationId === specificationId
-        ? { draftId: openDraftCard.draftId, path: openDraftCard.path }
-        : null,
-    [openDraftCard, specificationId],
-  );
-  const inline = useMemo<OpenInline | null>(
-    () =>
-      openCard !== null && openCard.specificationId === specificationId
-        ? { conversationId: openCard.conversationId, path: openCard.path }
-        : null,
-    [openCard, specificationId],
-  );
+  const threadOpen = current?.open === true;
 
   // A composer that was never written in is forgotten once nothing shows it, as the native app does.
   const { remove: removeDraft } = drafts;
   const discardIfEmpty = useCallback(
-    (draftId: string, shownElsewhere: boolean) => {
-      if (shownElsewhere) return;
+    (draftId: string) => {
       const state = registry.peek(draftId);
       if (state !== undefined && state.projection.text.trim() === "" && !state.unsaved && !state.posting) {
         removeDraft(draftId);
@@ -268,101 +205,104 @@ function DiscussionsStateProvider({
     },
     [registry, removeDraft],
   );
+  /** Leaves the selected unposted discussion for `next`, forgetting it when it is empty. */
+  const leaveDraft = useCallback(
+    (next: string | null) => {
+      if (selectedDraftId !== null && selectedDraftId !== next) discardIfEmpty(selectedDraftId);
+    },
+    [selectedDraftId, discardIfEmpty],
+  );
+  const forgetEmptyDraft = useCallback(
+    (draftId: string) => {
+      if (selectedDraftId !== draftId) discardIfEmpty(draftId);
+    },
+    [selectedDraftId, discardIfEmpty],
+  );
 
   const select = useCallback(
     (id: string | null) => {
-      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      setSelection(id === null || shownKey === null ? null : { owner: shownKey, kind: "conversation", id });
+      leaveDraft(null);
+      setSelection(
+        id === null || shownKey === null ? null : { owner: shownKey, kind: "conversation", id, open: false },
+      );
     },
-    [shownKey, selectedDraftId, inlineDraft, discardIfEmpty],
+    [shownKey, leaveDraft],
   );
   const selectDraft = useCallback(
     (id: string) => {
       if (shownKey === null) return;
-      if (selectedDraftId !== null && selectedDraftId !== id) {
-        discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      }
-      setSelection({ owner: shownKey, kind: "draft", id });
+      leaveDraft(id);
+      setSelection({ owner: shownKey, kind: "draft", id, open: false });
     },
-    [shownKey, selectedDraftId, inlineDraft, discardIfEmpty],
+    [shownKey, leaveDraft],
   );
+  const openDraft = useCallback(
+    (id: string) => {
+      if (shownKey === null) return;
+      leaveDraft(id);
+      setSelection({ owner: shownKey, kind: "draft", id, open: true });
+      showPanel?.();
+    },
+    [shownKey, leaveDraft, showPanel],
+  );
+  const showList = useCallback(() => {
+    setSelection((existing) => (existing === null ? existing : { ...existing, open: false }));
+  }, []);
   const openDiscussion = useCallback(
     (id: string) => {
       if (shownKey === null) return;
-      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      setSelection({ owner: shownKey, kind: "conversation", id });
-      if (specificationId !== null) showViewOf(specificationId, "discussions");
+      leaveDraft(null);
+      setSelection({ owner: shownKey, kind: "conversation", id, open: true });
+      showPanel?.();
     },
-    [shownKey, specificationId, selectedDraftId, inlineDraft, discardIfEmpty, showViewOf],
+    [shownKey, leaveDraft, showPanel],
   );
   const openDiscussionIn = useCallback(
     (targetSpecificationId: string, id: string) => {
-      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
+      leaveDraft(null);
       // The selection is kept per specification, so it applies once the caller shows that specification.
-      setSelection({ owner: ownerKey(specificationOwner(targetSpecificationId)), kind: "conversation", id });
-      showViewOf(targetSpecificationId, "discussions");
+      setSelection({
+        owner: ownerKey(specificationOwner(targetSpecificationId)),
+        kind: "conversation",
+        id,
+        open: true,
+      });
+      showPanel?.();
     },
-    [selectedDraftId, inlineDraft, discardIfEmpty, showViewOf],
+    [leaveDraft, showPanel],
   );
   const openProjectDiscussion = useCallback(
     (projectId: string, id: string) => {
-      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      setSelection({ owner: ownerKey(projectOwner(projectId)), kind: "conversation", id });
+      leaveDraft(null);
+      setSelection({ owner: ownerKey(projectOwner(projectId)), kind: "conversation", id, open: true });
     },
-    [selectedDraftId, inlineDraft, discardIfEmpty],
+    [leaveDraft],
   );
   const showCreatedSpecification = useCallback(
     (targetSpecificationId: string, id: string, path: string | null) => {
       if (openDocument === undefined || openSpecification === undefined) return;
-      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      setSelection({ owner: ownerKey(specificationOwner(targetSpecificationId)), kind: "conversation", id });
-      if (path === null) {
-        showViewOf(targetSpecificationId, "discussions");
-        openSpecification(targetSpecificationId);
-      } else {
-        showViewOf(targetSpecificationId, "document");
-        openDocument(targetSpecificationId, path);
-      }
+      leaveDraft(null);
+      setSelection({
+        owner: ownerKey(specificationOwner(targetSpecificationId)),
+        kind: "conversation",
+        id,
+        open: true,
+      });
+      showPanel?.();
+      if (path === null) openSpecification(targetSpecificationId);
+      else openDocument(targetSpecificationId, path);
     },
-    [openDocument, openSpecification, selectedDraftId, inlineDraft, discardIfEmpty, showViewOf],
+    [openDocument, openSpecification, leaveDraft, showPanel],
   );
   const openCreatedSpecification =
     openDocument === undefined || openSpecification === undefined ? null : showCreatedSpecification;
 
-  const closeInlineDraft = useCallback(() => {
-    if (inlineDraft !== null) discardIfEmpty(inlineDraft.draftId, selectedDraftId === inlineDraft.draftId);
-    setOpenDraftCard(null);
-  }, [inlineDraft, selectedDraftId, discardIfEmpty]);
-  const openInline = useCallback(
-    (conversationId: string, path: string) => {
-      if (specificationId === null) return;
-      if (inlineDraft !== null) discardIfEmpty(inlineDraft.draftId, selectedDraftId === inlineDraft.draftId);
-      setOpenDraftCard(null);
-      setOpenCard({ specificationId, conversationId, path });
-    },
-    [specificationId, inlineDraft, selectedDraftId, discardIfEmpty],
-  );
-  const closeInline = useCallback(() => {
-    setOpenCard(null);
-  }, []);
-  const openInlineDraft = useCallback(
-    (draftId: string, path: string) => {
-      if (specificationId === null) return;
-      if (inlineDraft !== null && inlineDraft.draftId !== draftId) {
-        discardIfEmpty(inlineDraft.draftId, selectedDraftId === inlineDraft.draftId);
-      }
-      setOpenCard(null);
-      setOpenDraftCard({ specificationId, draftId, path });
-    },
-    [specificationId, inlineDraft, selectedDraftId, discardIfEmpty],
-  );
   const { add: addDraft } = drafts;
   const beginInlineDraft = useCallback(
-    (draft: Draft, anchor: DiscussionAnchor | null, path: string) => {
+    (draft: Draft, anchor: DiscussionAnchor | null) => {
       addDraft(draft, anchor ?? undefined);
-      openInlineDraft(draft.id, path);
     },
-    [addDraft, openInlineDraft],
+    [addDraft],
   );
 
   const newDiscussion = useCallback(() => {
@@ -371,13 +311,12 @@ function DiscussionsStateProvider({
     void startNewDiscussion(specificationOwner(specificationId)).then((composer) => {
       if (composer.kind === "ready") {
         addDraft(composer.draft);
-        selectDraft(composer.draft.id);
-        showViewOf(specificationId, "discussions");
+        openDraft(composer.draft.id);
       } else {
         setCreationFailure(composer.failure);
       }
     });
-  }, [specificationId, addDraft, selectDraft, showViewOf]);
+  }, [specificationId, addDraft, openDraft]);
 
   const { posted } = drafts;
   const { reload: reloadAnchors } = anchors;
@@ -385,18 +324,13 @@ function DiscussionsStateProvider({
     (draftId: string, receipt: SubmitReceipt) => {
       posted(draftId, receipt.conversation_id);
       reloadAnchors();
-      if (shownKey === null) return;
-      if (selectedDraftId === draftId) {
-        setSelection({ owner: shownKey, kind: "conversation", id: receipt.conversation_id });
-      }
-      if (specificationId === null) return;
-      if (inlineDraft?.draftId === draftId) {
-        // The card follows the discussion the composer became.
-        setOpenDraftCard(null);
-        setOpenCard({ specificationId, conversationId: receipt.conversation_id, path: inlineDraft.path });
-      }
+      if (shownKey === null || selectedDraftId !== draftId) return;
+      // The panel follows the discussion the composer became.
+      setSelection((existing) =>
+        existing === null ? existing : { ...existing, kind: "conversation", id: receipt.conversation_id },
+      );
     },
-    [posted, reloadAnchors, shownKey, specificationId, selectedDraftId, inlineDraft],
+    [posted, reloadAnchors, shownKey, selectedDraftId],
   );
 
   // An unposted composer whose first message the core recorded becomes its discussion, wherever
@@ -412,53 +346,43 @@ function DiscussionsStateProvider({
     [registry, draftList, adoptPosted],
   );
 
-  // The new passage is chosen in the reader, so reattaching shows Document.
-  const beginReattach = useCallback(
-    (request: ReattachRequest) => {
-      setReattach(request);
-      showViewOf(request.specificationId, "document");
-    },
-    [showViewOf],
-  );
+  const beginReattach = useCallback((request: ReattachRequest) => {
+    setReattach(request);
+  }, []);
   const cancelReattach = useCallback(() => {
     setReattach(null);
   }, []);
   const dismissCreationFailure = useCallback(() => {
     setCreationFailure(null);
   }, []);
-  const showInDocument = useCallback(
-    (conversationId: string) => {
-      const anchor: DiscussionAnchor | undefined = anchors.anchors.get(conversationId);
+  const revealAnchor = useCallback(
+    (id: string, anchor: DiscussionAnchor | undefined) => {
       const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
       if (specificationId === null || attachment?.kind !== "attached") return;
-      showViewOf(specificationId, "document");
       openDocument?.(specificationId, attachment.path);
-      openInline(conversationId, attachment.path);
-      setReveal({ conversationId, path: attachment.path, serial: ++revealSerial.current });
+      setReveal({ conversationId: id, path: attachment.path, serial: ++revealSerial.current });
     },
-    [anchors.anchors, specificationId, openDocument, openInline, showViewOf],
+    [specificationId, openDocument],
+  );
+  const showInDocument = useCallback(
+    (conversationId: string) => {
+      revealAnchor(conversationId, anchors.anchors.get(conversationId));
+    },
+    [anchors.anchors, revealAnchor],
   );
   const selectAtPassage = useCallback(
     (id: string) => {
-      if (specificationId === null || shownKey === null) return;
-      if (selectedDraftId !== null) discardIfEmpty(selectedDraftId, inlineDraft?.draftId === selectedDraftId);
-      setSelection({ owner: shownKey, kind: "conversation", id });
+      openDiscussion(id);
       showInDocument(id);
     },
-    [specificationId, shownKey, selectedDraftId, inlineDraft, discardIfEmpty, showInDocument],
+    [openDiscussion, showInDocument],
   );
   const draftAnchors = drafts.anchors;
   const showDraftInDocument = useCallback(
     (draftId: string) => {
-      const anchor: DiscussionAnchor | undefined = draftAnchors.get(draftId);
-      const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
-      if (specificationId === null || attachment?.kind !== "attached") return;
-      showViewOf(specificationId, "document");
-      openDocument?.(specificationId, attachment.path);
-      openInlineDraft(draftId, attachment.path);
-      setReveal({ conversationId: draftId, path: attachment.path, serial: ++revealSerial.current });
+      revealAnchor(draftId, draftAnchors.get(draftId));
     },
-    [draftAnchors, specificationId, openDocument, openInlineDraft, showViewOf],
+    [draftAnchors, revealAnchor],
   );
   const revealed = useCallback((serial: number) => {
     setReveal((existing) => (existing?.serial === serial ? null : existing));
@@ -468,19 +392,18 @@ function DiscussionsStateProvider({
     () => ({
       owner,
       specificationId,
-      view,
-      showView,
-      showViewOf,
-      toggleView,
       showResolved,
       setShowResolved,
       selectedId,
       select,
+      threadOpen,
+      showList,
       selectAtPassage,
       canComment: mayComment,
       canDelete: mayDelete,
       selectedDraftId,
       selectDraft,
+      openDraft,
       openDiscussion,
       openDiscussionIn,
       openProjectDiscussion,
@@ -491,15 +414,8 @@ function DiscussionsStateProvider({
       creationFailure,
       dismissCreationFailure,
       adoptPosted,
-      inline,
-      openInline,
-      closeInline,
-      inlineDraft,
-      openInlineDraft,
       beginInlineDraft,
-      closeInlineDraft,
-      inlineCardWidth,
-      setInlineCardWidth,
+      forgetEmptyDraft,
       reattach,
       beginReattach,
       cancelReattach,
@@ -511,18 +427,17 @@ function DiscussionsStateProvider({
     [
       owner,
       specificationId,
-      view,
-      showView,
-      showViewOf,
-      toggleView,
       showResolved,
       selectedId,
       select,
+      threadOpen,
+      showList,
       selectAtPassage,
       mayComment,
       mayDelete,
       selectedDraftId,
       selectDraft,
+      openDraft,
       openDiscussion,
       openDiscussionIn,
       openProjectDiscussion,
@@ -533,14 +448,8 @@ function DiscussionsStateProvider({
       creationFailure,
       dismissCreationFailure,
       adoptPosted,
-      inline,
-      openInline,
-      closeInline,
-      inlineDraft,
-      openInlineDraft,
       beginInlineDraft,
-      closeInlineDraft,
-      inlineCardWidth,
+      forgetEmptyDraft,
       reattach,
       beginReattach,
       cancelReattach,

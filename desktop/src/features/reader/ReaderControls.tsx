@@ -52,9 +52,6 @@ export interface ReaderControls {
   closeFind: () => void;
   /** Where each document view was scrolled to, for this window's lifetime. */
   positions: ReadingPositions;
-  /** Whether the discussion rail is shown beside the text of documents that have discussions. */
-  railShown: boolean;
-  toggleRail: () => void;
   /**
    * The pointer mode of the shown document (REQ-090): C, A or E point at a word, an element or a
    * selection to comment, ask or edit there; `null` outside it. Only a rendered Markdown document
@@ -90,7 +87,7 @@ function modeKey(document: DocumentKey): string {
 /**
  * Owns the reader's presentation state for the window (T2.9): the mode of each document (kept in
  * memory per document, as in the native app), the magnification, the find bar, the reading
- * positions, whether the discussion rail is shown (shown until the person hides it) and the pointer mode. It registers the zoom and find commands of the keymap, so the keyboard, the host menu
+ * positions and the pointer mode. It registers the zoom and find commands of the keymap, so the keyboard, the host menu
  * and the toolbar all reach it the same way.
  */
 export function ReaderControlsProvider({
@@ -104,12 +101,8 @@ export function ReaderControlsProvider({
   const [zoom, setZoom] = useState<number>(zoomLimits.actual);
   const [find, setFind] = useState<ReaderControls["find"]>({ open: false, focusRequest: 0, step: null });
   const [positions] = useState(() => new ReadingPositions());
-  const [railShown, setRailShown] = useState(true);
   // The pointer mode with the document it was chosen in.
   const [pointer, setPointer] = useState<{ document: string; mode: PointerMode } | null>(null);
-  const toggleRail = useCallback(() => {
-    setRailShown((shown) => !shown);
-  }, []);
 
   const presentation = presentationOf(document?.kind ?? null);
   const mode: ReaderMode =
@@ -221,8 +214,6 @@ export function ReaderControlsProvider({
       addFindOverride,
       closeFind,
       positions,
-      railShown,
-      toggleRail,
       pointerMode,
       canPoint,
       setPointerMode,
@@ -242,8 +233,6 @@ export function ReaderControlsProvider({
       addFindOverride,
       closeFind,
       positions,
-      railShown,
-      toggleRail,
       pointerMode,
       canPoint,
       setPointerMode,

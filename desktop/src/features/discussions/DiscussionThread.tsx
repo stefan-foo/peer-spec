@@ -1,4 +1,4 @@
-import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, Icon, IconButton, InlineNotice, useFocusAfterBusy, useMinuteClock } from "../../components";
 import { startOfLocalDay } from "../../components/localTime";
@@ -14,7 +14,6 @@ import {
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { currentPlatform } from "../../theme/platform";
 
 import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
@@ -34,33 +33,14 @@ import { useTranscript } from "./useTranscript";
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
 
-/** Show in document's shortcut in the Discussions view (`DiscussionsView` handles it). */
-const showInDocumentShortcut = currentPlatform === "macos" ? "⌥Return" : "Alt+Enter";
-
 /** How long "Copied" stays after copying the discussion. */
 const copiedStatusMilliseconds = 2000;
 
-/** The tallest the transcript of an inline card grows before it scrolls (`conversations-review.md` §4). */
-const inlineTranscriptMaximumHeight = 250;
-
 /**
  * Where a thread is shown; the presentations share this component, as the native editor does.
- * `pane` is the thread column of the Discussions view; it and the detached window's page are the
- * standard presentation (title, actions, source evidence, transcript); the card is the compact one.
+ * `pane` is the thread of the Discussions panel; `page` is the detached window's.
  */
-export type ThreadPresentation = "pane" | "inline" | "page";
-
-/** What an inline card adds around its thread: the card's own header actions and block tabs. */
-export interface InlineThreadChrome {
-  /** Closes the card (the header's close button). */
-  onClose: () => void;
-  /** Opens the discussion in the Discussions view, where renaming, copying and its source are. */
-  onOpenInDiscussions: () => void;
-  /** The tab strip of the discussions on the same block, when there are several. */
-  tabs: ReactNode;
-  /** The thread is read and shown, so the card can be revealed at its measured height. */
-  onReady: () => void;
-}
+export type ThreadPresentation = "pane" | "page";
 
 /** What the detached window adds around its thread: what the window does when the discussion changes. */
 export interface PageThreadChrome {
@@ -71,14 +51,11 @@ export interface PageThreadChrome {
 }
 
 /**
- * One discussion’s thread (`conversations-review.md` §3, §4, §5, §9), in the Discussions view, in
- * a detached window or in the inline card under its block. The view shows the title with Rename,
- * the actions (Edit comment, Copy, Open in window, Resolve or Reopen, Delete), for a block
- * discussion the quoted passage with its location and Show in document (Alt+Enter, which switches
- * to Document and opens the card at the block), its source evidence and attachment with Reattach,
- * a find bar, and the transcript. The card shows a compact
- * header (close, Resolve or Reopen, Delete, Open in Discussions, Open in window), the block's tabs, a find bar and a transcript at most
- * 250 px tall. All messages are one document in the shared content surface, so find, selection and
+ * One discussion’s thread (`conversations-review.md` §3, §5, §9), in the Discussions panel or in
+ * a detached window. It shows the title with Rename, the actions (Edit comment, Copy, Open in
+ * window, Resolve or Reopen, Delete), for a block discussion the quoted passage with its location
+ * and Show in document (which shows its document scrolled to the passage), its source evidence and
+ * attachment with Reattach, a find bar, and the transcript. All messages are one document in the shared content surface, so find, selection and
  * the reading position work across them; the reading position of each discussion is kept while
  * another is shown. A discussion is acknowledged as read once its newest message was seen
  * (`useReadAcknowledgement`), which the core turns into the list's unread state. The detached window shows the pane's thread over the full window, as the
@@ -94,7 +71,6 @@ export function DiscussionThread({
   shown,
   scope,
   onOpenDocument,
-  inline,
   page,
 }: {
   /** The discussion to show; `null` shows an empty thread. */
@@ -106,19 +82,15 @@ export function DiscussionThread({
   scope: RefObject<HTMLElement | null>;
   /** Selects a document in the main window; absent in the detached window, which has no reader. */
   onOpenDocument?: (specificationId: string, path: string) => void;
-  /** Required for the `inline` presentation. */
-  inline?: InlineThreadChrome;
   /** Required for the `page` presentation. */
   page?: PageThreadChrome;
 }) {
   const discussions = useDiscussions();
   const { specificationId, anchors } = discussions;
   const state = useTranscript(selectedId);
-  const [contentHeight, setContentHeight] = useState<number | null>(null);
   const controls = useReaderControls();
   const { transcript } = state;
   const conversation = transcript?.snapshot.conversation ?? null;
-  const standard = presentation !== "inline";
   // The detached window's page has no heading above the discussion, so its title is the page's h1.
   const Title = presentation === "page" ? "h1" : "h2";
   const anchor: DiscussionAnchor | undefined =
@@ -275,14 +247,6 @@ export function DiscussionThread({
   );
   const noReveal = useCallback(() => undefined, []);
 
-  // An inline card is revealed once, at the height its thread settles at: after the messages are
-  // read and, when there are any, the transcript reported how tall it is.
-  const onReady = inline?.onReady;
-  const settled = transcript !== null && (transcript.messages.length === 0 || contentHeight !== null);
-  useEffect(() => {
-    if (settled) onReady?.();
-  }, [settled, onReady]);
-
   if (selectedId === null) {
     return (
       <div className="discussion-thread discussion-thread-empty">
@@ -376,149 +340,123 @@ export function DiscussionThread({
 
   return (
     <div className="discussion-thread" data-presentation={presentation}>
-      {presentation === "inline" && inline !== undefined && conversation !== null && (
-        <InlineThreadHeader
-          chrome={inline}
-          conversation={conversation}
-          resolving={resolving}
-          onResolve={() => {
-            toggleResolved(conversation);
-          }}
-          onDelete={
-            discussions.canDelete
-              ? () => {
-                  setDeleting(true);
-                }
-              : null
-          }
-          onOpenInWindow={openInWindow}
-        />
-      )}
-      {presentation === "inline" && inline?.tabs}
-      {standard && (
-        <header className="discussion-thread-header">
-          <div className="discussion-title-row">
-            {renaming !== null ? (
-              <form
-                className="discussion-rename"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  saveTitle();
+      <header className="discussion-thread-header">
+        <div className="discussion-title-row">
+          {renaming !== null ? (
+            <form
+              className="discussion-rename"
+              onSubmit={(event) => {
+                event.preventDefault();
+                saveTitle();
+              }}
+            >
+              <input
+                type="text"
+                autoComplete="off"
+                aria-label="Discussion title"
+                value={renaming}
+                autoFocus
+                onChange={(event) => {
+                  setRenaming(event.target.value);
                 }}
-              >
-                <input
-                  type="text"
-                  autoComplete="off"
-                  aria-label="Discussion title"
-                  value={renaming}
-                  autoFocus
-                  onChange={(event) => {
-                    setRenaming(event.target.value);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === "Escape") {
-                      event.preventDefault();
-                      closeRename();
-                    }
-                  }}
-                />
-                <Button
-                  size="small"
-                  variant="prominent"
-                  disabled={renaming.trim() === ""}
-                  onClick={saveTitle}
-                >
-                  Save
-                </Button>
-                <Button
-                  size="small"
-                  onClick={() => {
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
                     closeRename();
-                  }}
-                >
-                  Cancel
-                </Button>
-              </form>
-            ) : (
-              <>
-                <Title className="discussion-title" title={conversation?.title}>
-                  {conversation === null ? "" : displayTitle(conversation.title)}
-                </Title>
-                <IconButton
-                  ref={renameButton}
-                  variant="borderless"
-                  size="small"
-                  label="Rename discussion"
-                  icon={<Icon name="rename" size={12} />}
-                  disabled={conversation === null}
-                  onClick={() => {
-                    setRenaming(conversation?.title ?? "");
-                  }}
-                />
-              </>
-            )}
-          </div>
-          <div className="discussion-actions">
-            <span className="discussion-actions-spacer" />
-            {editable !== undefined && (
+                  }
+                }}
+              />
+              <Button size="small" variant="prominent" disabled={renaming.trim() === ""} onClick={saveTitle}>
+                Save
+              </Button>
               <Button
                 size="small"
-                title="Edit your last comment"
                 onClick={() => {
-                  setEditing(true);
+                  closeRename();
                 }}
               >
-                Edit comment
+                Cancel
               </Button>
-            )}
-            {/* Mounted always, so the confirmation is announced when it appears. */}
-            <span className="discussion-copy-status" role="status">
-              {copied ? "Copied" : ""}
-            </span>
+            </form>
+          ) : (
+            <>
+              <Title className="discussion-title" title={conversation?.title}>
+                {conversation === null ? "" : displayTitle(conversation.title)}
+              </Title>
+              <IconButton
+                ref={renameButton}
+                variant="borderless"
+                size="small"
+                label="Rename discussion"
+                icon={<Icon name="rename" size={12} />}
+                disabled={conversation === null}
+                onClick={() => {
+                  setRenaming(conversation?.title ?? "");
+                }}
+              />
+            </>
+          )}
+        </div>
+        <div className="discussion-actions">
+          <span className="discussion-actions-spacer" />
+          {editable !== undefined && (
+            <Button
+              size="small"
+              title="Edit your last comment"
+              onClick={() => {
+                setEditing(true);
+              }}
+            >
+              Edit comment
+            </Button>
+          )}
+          {/* Mounted always, so the confirmation is announced when it appears. */}
+          <span className="discussion-copy-status" role="status">
+            {copied ? "Copied" : ""}
+          </span>
+          <IconButton
+            size="small"
+            label="Copy complete discussion as Markdown"
+            icon={<Icon name="copy" size={12} />}
+            onClick={copyDiscussion}
+          />
+          {presentation === "pane" && (
             <IconButton
               size="small"
-              label="Copy complete discussion as Markdown"
-              icon={<Icon name="copy" size={12} />}
-              onClick={copyDiscussion}
+              label="Open in window"
+              icon={<Icon name="openExternally" size={12} />}
+              onClick={openInWindow}
             />
-            {presentation === "pane" && (
-              <IconButton
-                size="small"
-                label="Open in window"
-                icon={<Icon name="openExternally" size={12} />}
-                onClick={openInWindow}
-              />
-            )}
-            {conversation !== null && (
-              <Button
-                size="small"
-                disabled={resolving}
-                title={
-                  conversation.resolved
-                    ? "Reopen this discussion"
-                    : "Resolve this discussion without changing source files"
-                }
-                onClick={() => {
-                  toggleResolved(conversation);
-                }}
-              >
-                <Icon name={conversation.resolved ? "reopen" : "selected"} size={12} />
-                {conversation.resolved ? "Reopen" : "Resolve"}
-              </Button>
-            )}
-            {discussions.canDelete && (
-              <IconButton
-                size="small"
-                label="Delete discussion"
-                icon={<Icon name="delete" size={12} />}
-                onClick={() => {
-                  setDeleting(true);
-                }}
-              />
-            )}
-          </div>
-        </header>
-      )}
+          )}
+          {conversation !== null && (
+            <Button
+              size="small"
+              disabled={resolving}
+              title={
+                conversation.resolved
+                  ? "Reopen this discussion"
+                  : "Resolve this discussion without changing source files"
+              }
+              onClick={() => {
+                toggleResolved(conversation);
+              }}
+            >
+              <Icon name={conversation.resolved ? "reopen" : "selected"} size={12} />
+              {conversation.resolved ? "Reopen" : "Resolve"}
+            </Button>
+          )}
+          {discussions.canDelete && (
+            <IconButton
+              size="small"
+              label="Delete discussion"
+              icon={<Icon name="delete" size={12} />}
+              onClick={() => {
+                setDeleting(true);
+              }}
+            />
+          )}
+        </div>
+      </header>
       {presentation === "pane" && anchor !== undefined && attachment !== undefined && (
         <PassageHeader
           anchor={anchor}
@@ -528,7 +466,7 @@ export function DiscussionThread({
           }}
         />
       )}
-      {standard && anchor !== undefined && conversation !== null && specificationId !== null && (
+      {anchor !== undefined && conversation !== null && specificationId !== null && (
         <SourceEvidence
           anchor={anchor}
           // Reattaching asks the reader for a new passage, which only the main window has.
@@ -572,23 +510,10 @@ export function DiscussionThread({
           }}
         />
       )}
-      {standard && transcript !== null && transcript.messages.length === 0 && (
+      {transcript !== null && transcript.messages.length === 0 && (
         <p className="empty-state discussion-empty">No messages yet</p>
       )}
-      <div
-        className="discussion-transcript-area"
-        data-empty={content === null || undefined}
-        style={
-          presentation === "inline" && content !== null
-            ? {
-                height: Math.min(
-                  inlineTranscriptMaximumHeight,
-                  contentHeight ?? inlineTranscriptMaximumHeight,
-                ),
-              }
-            : undefined
-        }
-      >
+      <div className="discussion-transcript-area" data-empty={content === null || undefined}>
         <ContentSurface
           title="Discussion"
           content={content}
@@ -600,7 +525,6 @@ export function DiscussionThread({
           onOpenDocument={openLink}
           onFindTarget={setFindTarget}
           startAt="end"
-          onContentHeight={setContentHeight}
           onEndInView={setEndVisible}
         />
       </div>
@@ -661,7 +585,6 @@ export function DiscussionThread({
           onDeleted={() => {
             setDeleting(false);
             if (discussions.selectedId === selectedId) discussions.select(null);
-            if (discussions.inline?.conversationId === selectedId) discussions.closeInline();
             page?.onGone();
           }}
           onClose={() => {
@@ -674,10 +597,10 @@ export function DiscussionThread({
 }
 
 /**
- * The passage a block discussion is about, at the top of its thread in the Discussions view: the
- * quoted `selected_source` (three lines, then a fade), where the core locates it now, and Show in
- * document (Alt+Enter), which switches to Document and opens the card at the block. A passage the
- * core cannot locate offers no Show in document; the source evidence below says why.
+ * The passage a block discussion is about, at the top of its thread in the panel: the quoted
+ * `selected_source` (three lines, then a fade), where the core locates it now, and Show in
+ * document, which shows its document scrolled to the passage. A passage the core cannot locate
+ * offers no Show in document; the source evidence below says why.
  */
 function PassageHeader({
   anchor,
@@ -702,11 +625,7 @@ function PassageHeader({
         )}
         <span className="discussion-actions-spacer" />
         {attachment.kind === "attached" && (
-          <Button
-            size="small"
-            title={`Open this discussion at its passage in the document (${showInDocumentShortcut})`}
-            onClick={onShowInDocument}
-          >
+          <Button size="small" onClick={onShowInDocument}>
             <Icon name="showInDocument" size={12} />
             Show in document
           </Button>
@@ -788,75 +707,5 @@ export function SourceEvidence({
         </div>
       </details>
     </div>
-  );
-}
-
-/**
- * The header of an inline card (`conversations-review.md` §4): close, the discussion’s title when
- * the card has no tabs, and the borderless Resolve or Reopen, Delete, Show in pane and Open in
- * window actions. Rename, copy and the source evidence are in the Discussions view, one action away.
- */
-function InlineThreadHeader({
-  chrome,
-  conversation,
-  onResolve,
-  resolving,
-  onDelete,
-  onOpenInWindow,
-}: {
-  chrome: InlineThreadChrome;
-  conversation: Conversation;
-  onResolve: () => void;
-  /** The change is being saved. */
-  resolving: boolean;
-  /** `null` where the discussion cannot be deleted here (a joined specification's). */
-  onDelete: (() => void) | null;
-  onOpenInWindow: () => void;
-}) {
-  return (
-    <header className="discussion-card-header">
-      <IconButton
-        variant="borderless"
-        size="small"
-        label="Close inline discussion"
-        shortcut="Esc"
-        icon={<Icon name="close" size={12} />}
-        onClick={chrome.onClose}
-      />
-      <span className="discussion-card-heading" title={conversation.title}>
-        {chrome.tabs === null ? displayTitle(conversation.title) : ""}
-      </span>
-      <IconButton
-        variant="borderless"
-        size="small"
-        label={conversation.resolved ? "Reopen discussion" : "Resolve discussion"}
-        icon={<Icon name={conversation.resolved ? "reopen" : "selected"} size={12} />}
-        disabled={resolving}
-        onClick={onResolve}
-      />
-      {onDelete !== null && (
-        <IconButton
-          variant="borderless"
-          size="small"
-          label="Delete discussion"
-          icon={<Icon name="delete" size={12} />}
-          onClick={onDelete}
-        />
-      )}
-      <IconButton
-        variant="borderless"
-        size="small"
-        label="Open in Discussions"
-        icon={<Icon name="discussions" size={12} />}
-        onClick={chrome.onOpenInDiscussions}
-      />
-      <IconButton
-        variant="borderless"
-        size="small"
-        label="Open in window"
-        icon={<Icon name="openExternally" size={12} />}
-        onClick={onOpenInWindow}
-      />
-    </header>
   );
 }

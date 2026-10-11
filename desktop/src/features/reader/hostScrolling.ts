@@ -1,7 +1,7 @@
 /**
  * The content surface, not its frame, owns vertical scrolling (desktop/DESIGN.md, improvement 56).
  * The content frame is sized to its document and sits in one scroll container of the host page with
- * the inline discussion card and the diagram controls, so the compositor moves them together and
+ * the diagram controls and the floating composer, so the compositor moves them together and
  * nothing follows the document by messages while it scrolls. The frame reports its document's height
  * when its layout changes (`documentHeight`) and asks the surface to scroll; the surface tells it the
  * visible range (`setReaderViewport`). This file holds the arithmetic, not the surface.
@@ -75,9 +75,9 @@ export class DocumentHeightOrder {
 }
 
 /**
- * The room kept after the document, in pixels, so that a card can hang below the last block and
- * that block can still be scrolled to the top. While a card is wanted it is one view tall. Then it
- * shrinks only as the reader scrolls out of it, so closing or deleting a card never makes the view
+ * The room kept after the document, in pixels, so that the open discussion's passage can be
+ * scrolled to the top even in the last block. While a discussion is open it is one view tall. Then
+ * it shrinks only as the reader scrolls out of it, so closing a discussion never makes the view
  * jump: `scrollTop` and `viewportHeight` are the scroll container's, `contentHeight` is where the
  * room starts (the frame's height).
  */
@@ -91,23 +91,4 @@ export function trailingSpace(
   if (reserving) return viewportHeight;
   if (current <= 0) return 0;
   return Math.min(current, Math.max(0, Math.ceil(scrollTop + viewportHeight - contentHeight)));
-}
-
-/** The gap kept between a revealed card and the edge of the view. */
-const revealMargin = 8;
-
-/**
- * Where to scroll so that a card reaching from `top` to `bottom` (scroll content coordinates) is in
- * view, or `null` when it already is. A card taller than the view shows its bottom, where the
- * composer is.
- */
-export function revealScrollTop(
-  top: number,
-  bottom: number,
-  scrollTop: number,
-  viewportHeight: number,
-): number | null {
-  if (bottom > scrollTop + viewportHeight - revealMargin) return bottom - viewportHeight + revealMargin;
-  if (top < scrollTop + revealMargin) return top - revealMargin;
-  return null;
 }
