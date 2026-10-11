@@ -2,6 +2,7 @@ import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 
 import type { Draft } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
+import { cancelsOnEscape } from "../composer/escapeCancel";
 import type { CommentTargetKind, TargetRect } from "./commentTarget";
 
 /** The composer's width before the frame's width limits it. */
@@ -57,8 +58,7 @@ export function CommentComposer({
   }, []);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const inDialog = event.target instanceof Element && event.target.closest("dialog") !== null;
-    if (event.key === "Escape" && !event.defaultPrevented && !inDialog) {
+    if (cancelsOnEscape(event)) {
       event.preventDefault();
       onCancel();
     }
