@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type MouseEvent, type Ref, useMemo, useRef } from "react";
+import { type KeyboardEvent, type Ref, useMemo } from "react";
 
 import { Button, Icon, InlineNotice, PopUpButton, SelectableList, useMinuteClock } from "../../components";
 import type { Draft } from "../../generated/bindings";
@@ -119,10 +119,7 @@ export function DiscussionList({
     (failure): failure is string => failure !== null,
   );
 
-  // The row a click chose: the click reaches the list in the same event that selects it.
-  const chosen = useRef<string | null>(null);
   const choose = (id: string) => {
-    chosen.current = id;
     const draftId = draftIdOf(id);
     if (draftId === null) discussions.select(id);
     else discussions.selectDraft(draftId);
@@ -135,13 +132,6 @@ export function DiscussionList({
       if (selectedEntryId !== undefined) onOpen("keyboard", selectedEntryId);
     }
   };
-  const handleClick = (event: MouseEvent<HTMLDivElement>) => {
-    // The row's own click chose it just before this handler runs.
-    const entry = chosen.current;
-    if (entry !== null && event.target instanceof Element && event.target.closest('[role="option"]') !== null)
-      onOpen("pointer", entry);
-  };
-
   const hasMore = open.hasMore || (showResolved && resolved.hasMore);
   const loadMore = () => {
     if (open.hasMore) open.loadMore();
@@ -149,7 +139,7 @@ export function DiscussionList({
   };
 
   return (
-    <div className="discussion-list" onKeyDown={handleKeyDown} onClick={handleClick}>
+    <div className="discussion-list" onKeyDown={handleKeyDown}>
       <div className="discussion-list-header">
         <button
           type="button"
@@ -210,6 +200,9 @@ export function DiscussionList({
           getId={entryId}
           selectedId={selectedEntryId}
           onSelect={choose}
+          onActivate={(id) => {
+            onOpen("pointer", id);
+          }}
           groupHeading={(_entry, index) => groupHeadingAt(entries, index)}
           emptyContent={
             loading ? (
