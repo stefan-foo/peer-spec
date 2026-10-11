@@ -18,10 +18,22 @@ import type {
  * sessions whose edits run at the same time, separate sessions whose edits run in order, or one
  * session for every question and edit (the core's Single worker).
  */
-export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string }> = [
-  { value: "ParallelSessions", label: "Separate sessions, edits at the same time" },
-  { value: "SequentialSessions", label: "Separate sessions, edits in order" },
-  { value: "SingleWorker", label: "One session" },
+export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string; description: string }> = [
+  {
+    value: "ParallelSessions",
+    label: "Separate sessions",
+    description: "Edits at the same time; questions right away",
+  },
+  {
+    value: "SequentialSessions",
+    label: "Separate sessions, edits in order",
+    description: "Questions still right away",
+  },
+  {
+    value: "SingleWorker",
+    label: "One session",
+    description: "Questions and edits in order, shared context",
+  },
 ];
 
 /** The short name of a mode. */

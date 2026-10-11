@@ -233,10 +233,11 @@
 .agent-question {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 4px;
   min-width: 0;
-  padding: var(--space-3-5);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  padding: 8px;
+  background: var(--surface-paper);
+  border: 1px solid var(--attention);
   border-radius: var(--radius-field);
 }
 
@@ -246,7 +247,10 @@
   align-items: center;
   margin: 0;
   font-size: var(--font-size-subheadline);
-  font-weight: var(--font-weight-medium);
+  font-weight: 600;
+  color: var(--attention);
+  justify-content: space-between;
+  padding: 0 4px;
 }
 
 .agent-question-nav {
@@ -258,7 +262,8 @@
 
 .agent-question-position {
   font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
+  color: var(--text-3);
+  font-weight: 400;
 }
 
 .agent-question-arrow {
@@ -273,7 +278,7 @@
 .agent-question-content {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 4px;
   max-height: min(320px, 40vh);
   padding: var(--space-1);
   margin: calc(-1 * var(--space-1));
@@ -301,16 +306,17 @@
 
 .agent-question-option {
   display: flex;
-  gap: var(--space-4);
+  gap: 10px;
   align-items: flex-start;
   width: 100%;
-  padding: var(--space-3);
+  padding: 7px 8px;
   font: inherit;
   color: var(--color-text);
   text-align: start;
   cursor: default;
   background: transparent;
-  border: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
   border-radius: var(--radius-medium);
 }
 
@@ -335,6 +341,24 @@
 
 .agent-question-option[aria-pressed="true"] .agent-question-option-mark {
   color: var(--color-link);
+}
+.agent-question-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--color-accent-soft);
+}
+.agent-question-option-mark kbd {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  font: 11px var(--font-family-ui);
+  color: var(--text-3);
+}
+.agent-question-option[aria-pressed="true"] kbd {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .agent-question-option-text {

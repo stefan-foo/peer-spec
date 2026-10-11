@@ -66,6 +66,7 @@ export function activity(jobs: EditingJob[], overrides: Partial<EditingActivity>
       worker_reasoning: null,
     },
     uses_app_default: true,
+    automatically_apply_edits: false,
     jobs,
     blocker: null,
     context_events: [],

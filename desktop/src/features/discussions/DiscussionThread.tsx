@@ -399,6 +399,7 @@ export function DiscussionThread({
       ? [
           {
             label: "Delete…",
+            destructive: true,
             separated: true,
             onSelect: () => {
               setDeleting(true);

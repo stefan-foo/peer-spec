@@ -36,6 +36,7 @@ export function QuestionForm({
   const titleId = useId();
   const content = useRef<HTMLDivElement>(null);
   const [guard] = useState(() => new ImeGuard());
+  const [otherQuestion, setOtherQuestion] = useState<string | null>(null);
   const { saved, values, questionIndex } = state;
   const questions = saved.request.questions;
   const question: AgentQuestion | undefined = questions[questionIndex];
@@ -66,38 +67,13 @@ export function QuestionForm({
   return (
     <section className="agent-question" aria-labelledby={titleId}>
       <h3 className="agent-question-title" id={titleId}>
-        <Icon name="discussion" size={14} />
         {questionTitle(saved.request, state.live)}
+        <span className="agent-question-position" role="status">
+          {questionIndex + 1} of {questions.length}
+        </span>
       </h3>
       {question !== undefined && (
         <>
-          <div className="agent-question-nav">
-            <Button
-              size="small"
-              disabled={questionIndex === 0}
-              onClick={() => {
-                session.previous();
-              }}
-            >
-              <span className="agent-question-arrow" data-direction="previous">
-                <Icon name="disclosure" size={12} />
-              </span>
-              Previous
-            </Button>
-            <span className="agent-question-position" role="status">
-              {`Question ${String(questionIndex + 1)} of ${String(questions.length)}`}
-            </span>
-            <Button
-              size="small"
-              disabled={questionIndex + 1 >= questions.length}
-              onClick={() => {
-                session.next();
-              }}
-            >
-              Next
-              <Icon name="disclosure" size={12} />
-            </Button>
-          </div>
           <div
             key={question.id}
             ref={content}
@@ -120,7 +96,6 @@ export function QuestionForm({
               if (option === undefined || !/^[1-9]$/.test(event.key)) return;
               event.preventDefault();
               session.selectOption(question.id, option.label);
-              session.advanceAnswered();
             }}
           >
             {question.header !== "" && <p className="agent-question-header">{question.header}</p>}
@@ -137,12 +112,11 @@ export function QuestionForm({
                   aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
                   onClick={() => {
                     session.selectOption(question.id, option.label);
-                    session.advanceAnswered();
+                    setOtherQuestion(null);
                   }}
                 >
                   <span className="agent-question-option-mark">
                     <kbd>{String(index + 1)}</kbd>
-                    <Icon name={selected ? "selected" : "unselected"} size={14} filled={selected} />
                   </span>
                   <span className="agent-question-option-text">
                     <span className="agent-question-option-label">{option.label}</span>
@@ -153,7 +127,33 @@ export function QuestionForm({
                 </button>
               );
             })}
-            {(allowsOtherAnswer(question) || question.options.length === 0) &&
+            {allowsOtherAnswer(question) && question.options.length > 0 && (
+              <button
+                type="button"
+                className="agent-question-option"
+                aria-pressed={
+                  otherQuestion === question.id ||
+                  answers.some((answer) => !question.options.some((option) => option.label === answer))
+                }
+                disabled={!state.canEdit}
+                onClick={() => {
+                  setOtherQuestion(question.id);
+                  session.setAnswer(question.id, 0, "");
+                  requestAnimationFrame(() =>
+                    content.current?.querySelector<HTMLInputElement>("input")?.focus(),
+                  );
+                }}
+              >
+                <span className="agent-question-option-mark">
+                  <kbd>{question.options.length + 1}</kbd>
+                </span>
+                <span>Something else…</span>
+              </button>
+            )}
+            {(question.options.length === 0 ||
+              (allowsOtherAnswer(question) &&
+                (otherQuestion === question.id ||
+                  answers.some((answer) => !question.options.some((option) => option.label === answer))))) &&
               Array.from({ length: fieldCount }, (_, index) => (
                 <input
                   // The fields are positional, as the answers are.
@@ -181,6 +181,15 @@ export function QuestionForm({
         </>
       )}
       <div className="agent-question-footer">
+        <Button
+          size="small"
+          disabled={questionIndex === 0}
+          onClick={() => {
+            session.previous();
+          }}
+        >
+          Previous
+        </Button>
         {state.deliveryLabel !== null && (
           <span className="agent-question-delivery">{state.deliveryLabel}</span>
         )}
@@ -202,7 +211,19 @@ export function QuestionForm({
             Stop
           </Button>
         )}
-        {state.canEdit && (
+        {state.canEdit && questionIndex + 1 < questions.length && (
+          <Button
+            size="small"
+            variant="prominent"
+            disabled={answers.every((answer) => answer.trim() === "")}
+            onClick={() => {
+              session.advanceAnswered();
+            }}
+          >
+            Next
+          </Button>
+        )}
+        {state.canEdit && questionIndex + 1 >= questions.length && (
           <Button
             size="small"
             variant="prominent"

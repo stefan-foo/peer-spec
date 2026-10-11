@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
-import { workLineModel } from "./workLineModel";
+import { currentActivity, workLineModel } from "./workLineModel";
 
 const start = "2026-10-11T10:00:00Z";
 const end = "2026-10-11T10:01:12Z";
@@ -27,7 +27,7 @@ describe("provider work line", () => {
       ],
       Date.parse(end),
     );
-    expect(model.summary).toBe("Worked for 1m 12s · 4 reads · 2 commands · 1 edit");
+    expect(model.summary).toBe("Worked for 1 min 12 s · 4 files · 2 commands · 1 edit");
     expect(model.active).toBe(false);
   });
   it("states what a settled run did not report and never reads it as a clean success", () => {
@@ -54,7 +54,8 @@ describe("provider work line", () => {
       active: true,
     });
     const model = workLineModel("Running", [step("Command", { ended_at: null })], Date.parse(start) + 5000);
-    expect(model.summary).toBe("Working · 5s · 1 command");
+    expect(model.summary).toBe("Working · 0:05");
+    expect(model.steps[0]).toMatchObject({ verb: "Ran", live: true });
     expect(model.steps[0]?.completion).toBe("In progress");
   });
   it("preserves reported reasoning and metadata without inventing missing detail", () => {
@@ -64,6 +65,18 @@ describe("provider work line", () => {
       Date.parse(end),
     );
     expect(model.steps[0]?.detail).toBe("Provider summary");
+    expect(model.steps.map((step) => step.verb)).toEqual(["Thought", "Read"]);
+    expect(model.steps.some((step) => step.live)).toBe(false);
     expect(model.steps[1]?.detail).toBeNull();
+  });
+});
+
+describe("current activity", () => {
+  it("names the latest reported step in the present tense, and nothing without one", () => {
+    expect(currentActivity([step("FileRead", { label: "storage.rs" })])).toBe("reading storage.rs");
+    expect(currentActivity([step("FileRead"), step("ReasoningSummary")])).toBe("thinking");
+    expect(currentActivity([step("Truncated")])).toBeNull();
+    expect(currentActivity([])).toBeNull();
+    expect(currentActivity(null)).toBeNull();
   });
 });
