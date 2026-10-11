@@ -152,7 +152,7 @@ Severity: **P1** blocks or slows the core loop for everyone; **P2** confusing or
 | BEH-3 | Navigator rows become single-line; the selected specification no longer expands into document rows; paths move to the tooltip and the project page. | Fixes A-04, A-05. |
 | BEH-4 | Navigator and panel each have **Pinned** and **Unpinned** states. Unpinned panels slide over the content when invoked and hide again on Escape, on click outside, or when focus leaves. | The pin model the macOS app uses; gives full width to reading without losing navigation. |
 | BEH-5 | Title bar: breadcrumb (project › specification; the specification opens a switcher with a filter field (Ctrl+P), the project's specifications by activity with their needs-you and changes markers, recent specifications from other projects, and Open project page, New specification…, Reveal in Explorer, Copy path), search field (opens the palette), agent activity pill, panel toggle. A 36 px document bar under it: document tabs and the Documents pop-up on the left; Read/Source, zoom and the View menu on the right. | Fixes A-06, removes the seven breakpoints. |
-| BEH-6 | Agent mode and auto-approval for a specification move out of Settings into the Discussions panel's ⋯ menu ("Edits in this specification": at the same time / one at a time; "Apply edits without review", showing whether it follows the app default). Settings › Agent › Edits keeps the app defaults. | Fixes S-02, R-06. |
+| BEH-6 | Agent mode and auto-accept for a specification move out of Settings into the Discussions panel's ⋯ menu ("Edits in this specification": at the same time / one at a time; "Auto-accept edits", showing whether it follows the app default). Settings › Agent › Edits keeps the app defaults. | Fixes S-02, R-06. |
 | BEH-9 | The interface says "agent" (author "Agent", "The agent is working", `@agent`). The provider is named only in Settings › Agent (Provider: Codex), and model names stay as the provider reports them. | Provider-neutral before SPEC-010 adds Claude Code. |
 | BEH-10 | Project actions stay in the navigator's per-project ⋯ menu (hover, focus, or context menu): New specification…, Open project page, Branches and worktrees…, Specification locations…, Visible specifications…, Rename…, Trust, Reveal in Explorer, Close project. The project page header shows only name, path and the same ⋯ menu. | Familiar, keeps the project page clean. |
 | BEH-11 | Agent questions keep today's form: options stacked vertically with number keys, "Something else…" for a typed answer, "1 of 2" with Previous/Next; the question text is shown once, in the form. The Agent work popover lists the options the same way. | Familiar and scannable. |
@@ -211,6 +211,7 @@ SPEC-009 (local-network sharing) has no place in the current window. V1 gives it
 | Share, stop sharing, visible nearby, invitation link, Secured or Open join | **Share** button in the title bar (only when Collaboration is on); one popover; reads "Shared" while a session runs |
 | Join requests and the 6-digit pairing code | Top of the same popover with Admit / Decline, and a "needs you" item in Agent work |
 | People and roles (host, contributor, viewer) | Popover list with a role menu; present people as avatars in the title bar |
+| Auto-accept for a guest | Under each contributor in the popover: "Auto-accept <name>'s changes" (off by default, for this session). Their agent's proposals are then accepted like the host's auto-accepted edits, keep full provenance (proposer, agent, who allowed it) and stay revertible in Edit history. Needs Q15. |
 | Presence and Follow (REQ-034) | A coloured bar with the person's name beside the block they read; clicking it or their avatar follows; own scrolling stops it |
 | Private conversations (REQ-044) | While sharing, the panel's + offers New discussion (shared) and New private discussion; private rows say "Private" beside their place; Make public opens the disclosure preview. Nothing about visibility shows outside a session. |
 | Joining as a guest | "Shared with you" on Home lists nearby sessions with Join; an invitation link opens the same flow |
@@ -244,6 +245,19 @@ the thread to their "needs you". Example with Avery (viewer) and you (host) in o
 | The agent (for you) asks whether to add a scale assumption | The question goes to you, the asker, not to Avery. |
 | Avery: "@agent does the Swift app page the same way?" | Runs on Avery's own agent (SPEC-009: agents stay local); labelled "for Avery"; follow-ups go to her. |
 | Milo, mode set to Edit: "@agent add a sequence diagram" | Runs on Milo's own agent. Its questions go to Milo. Its result is a proposal in the shared thread and the document; only the host can accept it. |
+
+**Agent work in a thread.** Each agent reply starts with a collapsible line summarising its work: "Worked for 41 s ·
+2 files · 1 search · 1 edit". Expanded, it lists the steps on a thin timeline: Thought (the provider's reasoning
+summary, italic, never raw chain of thought), Read (path and range), Searched (query, scope, match count), Ran
+(command, exit status), Edited (path, +/− lines). While the agent works, the line reads "Working · 0:05" in accent
+colour, the list is open, new steps slide in (160 ms) and the current step shimmers; when it finishes the list
+collapses to the summary. Steps come from the provider's event stream; nothing is invented when a provider reports
+less. Reduced motion: no slide or shimmer.
+
+**Context meter.** A small pie beside the model chip in every agent composer shows the last reported context
+footprint of this discussion's agent session (SPEC-012). Clicking it opens: tokens used of the window and approximate
+percentage with model and report time; Compact now; and Account limits as the provider reports them (each bucket with
+its percentage and reset time, never summed), with Refresh limits. Unknown values show as unavailable, never as zero.
 
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
@@ -454,7 +468,7 @@ Settings takes the whole window, title bar included: Back (Esc), the title "Sett
 | Section | Contents (existing settings) |
 |---|---|
 | General | Appearance; **Reading**: document font (system sans, system serif, monospace, or any installed font), size (12–22 px, default 15), line width (narrow 60 ch / medium 70 ch / wide 90 ch), line spacing (compact / comfortable), with a live preview paragraph; discussion tab layout; Collaboration |
-| Agent | Provider status and Refresh models; **Models** (one table: Discussions, Prompt refiner, Diagram repair, each row model + reasoning, "Same as Discussions" as the first choice); **Edits** (Auto-approve, Conflict handling, default Agent mode for new specifications); **Safety** (MCP servers, Plugins, Skills, Web search, Check protection) |
+| Agent | Provider status and Refresh models; **Models** (one table: Discussions, Prompt refiner, Diagram repair, each row model + reasoning, "Same as Discussions" as the first choice); **Edits** (Auto-accept, Conflict handling, default Agent mode for new specifications); **Safety** (MCP servers, Plugins, Skills, Web search, Check protection) |
 | Prompts | Comment prompts (Ask / Request edit / Steer), Prompt refiner instructions |
 | Storage and diagnostics | unchanged content |
 | About | versions; network activity collapsed under "What Peer Spec connects to" |
@@ -635,4 +649,5 @@ Every visual claim needs a capture of the real window at 1200×800 and 1440×900
 | Q12 | Evaluate ACP as the provider layer before SPEC-010 builds a Claude Code adapter? | Yes, as a short core investigation. |
 | Q13 | (Decided 11 Oct) Everyone uses their own local agent in shared sessions; guests' edits arrive as proposals for the host. | Recorded. |
 | Q14 | Add a read-only code peek for repository citations? | Yes, bounded core read with agent-read containment. |
+| Q15 | Let the host auto-accept a contributor's changes (per person, per session)? SPEC-009 REQ-019.2 allows only host acceptance and asks for a separately reviewed change for delegated apply. | Yes, off by default, with provenance and revert. |
 | Q10 | Which specification carries this work? | A new SPEC-015 "Desktop V1 refinement"; SPEC-014 stays as background. |

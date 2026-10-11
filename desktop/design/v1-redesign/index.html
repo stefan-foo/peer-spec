@@ -423,6 +423,8 @@ p { margin: 0; }
 .sp-req { margin: 8px 10px 2px; padding: 8px 10px; border-radius: 8px; background: var(--att-soft); display: flex; gap: 10px; align-items: center; }
 .sp-p, .sp-row { display: flex; align-items: center; gap: 10px; padding: 6px 14px; }
 .sp-p .grow, .sp-row .grow { flex: 1; min-width: 0; }
+.sp-sub { display: flex; align-items: center; gap: 10px; padding: 0 14px 6px 46px; color: var(--t2); font-size: 12px; }
+.sp-sub .grow { flex: 1; }
 .role { color: var(--t2); display: inline-flex; gap: 2px; align-items: center; cursor: pointer; }
 .role svg { width: 12px; height: 12px; }
 .pres-host { position: relative; }
@@ -535,6 +537,40 @@ p { margin: 0; }
 .fbtn:hover { background: var(--hover); color: var(--t1); }
 .fbtn svg { width: 11px; height: 11px; }
 .lgrp { padding: 12px 10px 4px; font-size: 11.5px; }
+.work { margin: 2px 0 8px; font-size: 12.5px; }
+.wk-h { white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 2px 4px 2px 0; color: var(--t3); cursor: pointer; border-radius: 5px; font-size: 12.5px; }
+.wk-h:hover { color: var(--t1); }
+.wk-h .car svg { width: 11px; height: 11px; transition: transform 120ms var(--ease-move, ease); }
+.work.open .wk-h .car svg { transform: rotate(90deg); }
+.work.running .wk-h { color: var(--acc); }
+.work.running .wk-h .spin { width: 11px; height: 11px; }
+.wk-steps { list-style: none; margin: 4px 0 0 5px; padding: 0 0 0 12px; border-left: 1px solid var(--line); display: grid; gap: 5px; }
+.wk-steps li { display: flex; gap: 6px; align-items: baseline; min-width: 0; color: var(--t2); animation: stepin 160ms cubic-bezier(0.2, 0, 0, 1); }
+.wk-steps .v { color: var(--t3); flex: none; min-width: 58px; }
+.wk-steps code { font: 11.5px var(--f-mono); color: var(--t1); background: none; padding: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.wk-steps .m { color: var(--t3); flex: none; font-size: 11.5px; }
+.wk-steps .diffm { color: var(--add-t); }
+.wk-steps li.th .tx { font-style: italic; color: var(--t3); line-height: 1.45; }
+.wk-steps li.live code, .wk-steps li.live .tx { background: linear-gradient(90deg, var(--t3) 0%, var(--t1) 50%, var(--t3) 100%); background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; color: transparent; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@keyframes stepin { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .wk-steps li, .wk-steps li.live code, .wk-steps li.live .tx { animation: none; color: var(--t1); background: none; } }
+.ctxwrap { position: relative; display: inline-flex; flex: none; }
+.ctxring { width: 24px; height: 24px; border: 0; background: none; border-radius: 6px; display: grid; place-items: center; cursor: pointer; padding: 0; }
+.ctxring:hover { background: var(--hover); }
+.pie { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--t2) var(--p), var(--line) 0); box-shadow: inset 0 0 0 1px var(--line); }
+.ctxring .bg { fill: none; stroke: var(--line); stroke-width: 2.2; }
+.ctxring .fg { fill: none; stroke: var(--t2); stroke-width: 2.2; stroke-linecap: round; }
+.ctxpop { position: absolute; right: -120px; bottom: calc(100% + 8px); width: 300px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 12px 14px; z-index: 30; display: grid; gap: 6px; font-size: 12.5px; }
+.cx-h { display: flex; justify-content: space-between; align-items: baseline; }
+.cx-h .m, .ctxpop .m { color: var(--t3); font-size: 11.5px; }
+.cx-bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
+.cx-bar i, .cx-mini i { display: block; height: 100%; background: var(--t2); border-radius: 3px; }
+.cx-row { display: flex; justify-content: space-between; }
+.cx-note { color: var(--t3); font-size: 11.5px; line-height: 1.45; }
+.cx-act { display: flex; gap: 8px; align-items: center; }
+.cx-lim { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px; align-items: center; }
+.cx-mini { height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -751,7 +787,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <li>One home per thread: the panel. Margin markers open it; the inline card retires.</li>
       <li>Single-line navigator rows; no document rows; pin or unpin.</li>
       <li>Title bar for context and search; document bar for tabs and Read/Source.</li>
-      <li>Agent mode and auto-approval for a specification live in the Discussions panel's ⋯ menu; Settings becomes a page.</li><li>The interface says "agent"; the provider is named only in Settings › Agent.</li>
+      <li>Agent mode and auto-accept for a specification live in the Discussions panel's ⋯ menu; Settings becomes a page.</li><li>The interface says "agent"; the provider is named only in Settings › Agent.</li>
       <li>"Needs you" means one thing everywhere.</li>
     </ul></div>
     <div class="card"><span class="k">New · V1 additions</span><h4>Close the loop faster</h4><ul>
@@ -831,6 +867,8 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <tr><td>Milo, with the mode set to Edit: "@agent add a sequence diagram"</td><td>Runs on Milo's own agent; its questions go to Milo. The result is a proposal in the shared thread and the document, and only you, the host, can accept it.</td></tr>
     </tbody>
   </table></div>
+  <h3>Agent work and context</h3>
+  <div class="prose"><p>Each agent reply starts with a collapsible line such as "Worked for 41 s · 2 files · 1 search · 1 edit". Expanded, it lists the steps on a thin timeline: the reasoning summary the provider reports, files read, searches, commands and edits. While the agent works the line reads "Working · 0:05", new steps slide in and the current one shimmers; when it finishes the list folds back to the summary. A small pie beside the model chip shows how full this discussion's agent context is; clicking it shows tokens used, Compact now, and your account limits with reset times (SPEC-012). Try it: open "Tighten REQ-077" and expand its work line, or select text, press A and send a question.</p></div>
   <h3>Code and diagrams</h3>
   <div class="prose">
     <p>Specifications describe architecture, so they cite code and draw diagrams. A citation such as <code>discussions/owner.rs:41</code> opens a read-only <b>code peek</b> in the panel, highlighted, with the cited lines marked and "Open in editor"; the agent reads the same file when it answers. Mermaid diagrams render in place with pan and zoom (already built). Source view stays for the raw Markdown. Code blocks keep syntax highlighting. Try the citation under REQ-079 in the prototype.</p>
@@ -881,7 +919,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
     <thead><tr><th>Section</th><th>Contains</th><th>Moved from</th></tr></thead>
     <tbody>
       <tr><td>General</td><td>Appearance; Reading (prose size, discussion tab layout); Collaboration</td><td>General</td></tr>
-      <tr><td>Agent</td><td>Provider status and Refresh models; Models (one table: Discussions, Prompt refiner, Diagram repair; "Same as Discussions" first); Edits (Auto-approve, Conflict handling, default mode for new specifications); Safety (MCP servers, Plugins, Skills, Web search, Check protection)</td><td>Agent, Agent edits, Agent safety</td></tr>
+      <tr><td>Agent</td><td>Provider status and Refresh models; Models (one table: Discussions, Prompt refiner, Diagram repair; "Same as Discussions" first); Edits (Auto-accept, Conflict handling, default mode for new specifications); Safety (MCP servers, Plugins, Skills, Web search, Check protection)</td><td>Agent, Agent edits, Agent safety</td></tr>
       <tr><td>Prompts</td><td>Comment prompts (Ask, Request edit, Steer); Prompt refiner instructions</td><td>Prompts</td></tr>
       <tr><td>Storage and diagnostics</td><td>Unchanged</td><td>Storage and diagnostics</td></tr>
       <tr><td>About</td><td>Versions; "What Peer Spec connects to" collapsed by default</td><td>About</td></tr>
@@ -1044,6 +1082,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <tr><td class="id">Q12</td><td>Evaluate the Agent Client Protocol as the provider layer before SPEC-010 builds a Claude Code adapter?</td><td>Yes, as a short core investigation.</td></tr>
       <tr><td class="id">Q13</td><td>(Decided) Everyone uses their own local agent in shared sessions.</td><td>Guests' edits arrive as proposals for the host.</td></tr>
       <tr><td class="id">Q14</td><td>Add a read-only code peek for citations to repository files?</td><td>Yes; needs a bounded core read of project files, the same containment as agent reads.</td></tr>
+      <tr><td class="id">Q15</td><td>Let the host auto-accept a contributor's changes (per person, per session)? SPEC-009 currently allows only host acceptance.</td><td>Yes, off by default; every applied change still records who proposed and who allowed it, and stays revertible in Edit history.</td></tr>
       <tr><td class="id">Q10</td><td>Which specification carries this work?</td><td>A new SPEC-015; SPEC-014 stays background.</td></tr>
     </tbody>
   </table></div>
@@ -1244,18 +1283,18 @@ function panel(overlay) {
         <div class="run"><span class="spin"></span>The agent is answering Avery · on Avery's machine · 0:12</div>
       </div>
       <div class="composer"><div class="mpop"><div class="mi on"><b>@agent</b><small>replies using the model below</small></div><div class="mh">People in this session</div><div class="mi"><span class="av p2" style="width:18px;height:18px;font-size:8px">MK</span>Milo<small>contributor · reading</small></div><div class="mi"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span>Avery<small>viewer · in this thread</small></div></div>
-        <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode" title="@agent turned Comment into Ask"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+        <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode" title="@agent turned Comment into Ask"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${ctxRing("thread")}${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>`;
   const thread = d && d.id === "d3" ? shared3 : d && d.mine ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll"><div class="quote"><b>requirements.md · your selection</b>${d.quote.slice(0, 160)}</div>
         <div class="msg"><div class="who"><b>You</b>now</div><p>${d.pre}</p></div>
-        ${d.mode === "edit" ? '<div class="run"><span class="spin"></span>The agent is preparing an edit · requirements.md</div>' : d.ask ? '<div class="run"><span class="spin"></span>The agent is working · reading requirements.md</div>' : '<div class="run" style="color:var(--t3)">Comment saved. Ask the agent from the composer when you want an answer.</div>'}</div>
-      <div class="composer"><div class="ta">Reply, or ask the agent to change the document…</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+        ${d.ask && d.live ? `<div class="msg"><div class="who"><b>Agent</b>gpt-5.5-codex · now</div>${workBlock(d.id, STEPS.live.slice(0, d.live.n), { running: !d.live.done, secs: d.live.secs })}${d.live.done ? '<p>Archived projects are not loaded into the catalog, so the selector cannot list them. I suggest keeping REQ-076 as written and noting that archived projects need to be reopened first.</p>' : ""}</div>` : d.mode === "edit" ? '<div class="run"><span class="spin"></span>The agent is preparing an edit · requirements.md</div>' : d.ask ? '<div class="run"><span class="spin"></span>The agent is working · reading requirements.md</div>' : '<div class="run" style="color:var(--t3)">Comment saved. Ask the agent from the composer when you want an answer.</div>'}</div>
+      <div class="composer"><div class="ta">Reply, or ask the agent to change the document…</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${ctxRing("thread")}${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>` : d ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll">
         ${d.anchor ? `<div class="quote" data-act="marker" data-d="${d.id}"><b>requirements.md · REQ-07${d.id === "d3" ? "8" : "7"}</b>${d.id === "d2" ? "the first that applies" : d.id === "d3" ? "The bell SHALL show the same groups…" : "optionally limited to one project, with keyset paging"}</div>` : ""}
         <div class="msg"><div class="who"><b>You</b>7:07</div><p>${d.id === "d2" ? "REQ-077.2 says \"the first that applies\" but doesn't say in which order the rules are checked. Can you make it unambiguous, and align REQ-078?" : "The inbox groups by attention today. Should project be the first grouping instead, since most people work in one project at a time?"}</p></div>
-        <div class="msg"><div class="who"><b>Agent</b>gpt-5.5-codex · 7:17</div>${d.id === "d2" ? `<p>The order matters when a discussion has both a question and a pending proposal. I made the order explicit and aligned the bell with it.</p><div class="sugg"><div class="h">3 changes<span class="grow"></span><span class="st r">Pending</span></div><div class="f">requirements.md · REQ-077.2, REQ-077.2b, REQ-078</div><div class="acts"><button class="btn primary" data-act="go-review">Review in document</button><button class="btn quiet">Reject all</button></div></div>` : `<p>I'd keep attention first. The inbox answers <i>what needs me now</i>; a project grouping would split one question across sections.</p><ul><li><b>Needs you</b>: questions and suggestions</li><li><b>Working</b>: runs in progress</li><li><b>Recent</b>: everything else</li></ul><p>Project stays visible as a row caption, and the project page already filters to one project.</p>`}</div>
+        <div class="msg"><div class="who"><b>Agent</b>gpt-5.5-codex · 7:17</div>${workBlock(d.id, STEPS[d.id] || STEPS.d1, { secs: d.id === "d2" ? 41 : 18 })}${d.id === "d2" ? `<p>The order matters when a discussion has both a question and a pending proposal. I made the order explicit and aligned the bell with it.</p><div class="sugg"><div class="h">3 changes<span class="grow"></span><span class="st r">Pending</span></div><div class="f">requirements.md · REQ-077.2, REQ-077.2b, REQ-078</div><div class="acts"><button class="btn primary" data-act="go-review">Review in document</button><button class="btn quiet">Reject all</button></div></div>` : `<p>I'd keep attention first. The inbox answers <i>what needs me now</i>; a project grouping would split one question across sections.</p><ul><li><b>Needs you</b>: questions and suggestions</li><li><b>Working</b>: runs in progress</li><li><b>Recent</b>: everything else</li></ul><p>Project stays visible as a row caption, and the project page already filters to one project.</p>`}</div>
         ${d.id === "d1" ? `<div class="qform"><div class="qh"><span>The agent is waiting for your answer</span><span class="qn">1 of 2</span></div>
           <div class="qq">Which should win when a discussion has both a question and a pending proposal?</div>
           ${[["Question first", "Needs input outranks Ready for review"], ["Proposal first", "Ready for review outranks Needs input"]].map(([o, h], i) => `<label class="qo${S.qpick === i ? " on" : ""}" data-act="qpick" data-i="${i}"><span class="qk">${i + 1}</span><span><b>${o}</b><small>${h}</small></span></label>`).join("")}
@@ -1264,7 +1303,7 @@ function panel(overlay) {
         ${d.id === "d3" ? `<div class="run"><span class="spin"></span>The agent is working · 0:42 · reading storage.rs</div>` : ""}
       </div>
       <div class="composer"><div class="ta${d.id === "d1" ? "" : ""}">${d.id === "d3" ? "Add a follow-up or steer the run…" : "Reply, or ask the agent to change the document…"}</div>
-        <div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}${d.id === "d3" ? '<button class="btn">Stop</button>' : ""}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+        <div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${ctxRing("thread")}${modelChip("thread")}${d.id === "d3" ? '<button class="btn">Stop</button>' : ""}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>` : "";
   if (S.code) {
     const lines = [["pub enum DiscussionOwner {", 1], ["    Specification { specification_id: SpecificationId },", 0], ["    Project { project_id: ProjectId },", 0], ["}", 0], ["", 0], ["impl DiscussionOwner {", 1], ["    /// The project whose working directory and containment an agent run uses.", 2], ["    pub fn project_id(&self, catalog: &Catalog) -> Option<ProjectId> {", 1], ["        match self {", 1], ["            Self::Project { project_id } => Some(*project_id),", 0], ["            Self::Specification { specification_id } => catalog.project_of(*specification_id),", 0], ["        }", 0], ["    }", 0], ["}", 0]];
@@ -1275,7 +1314,7 @@ function panel(overlay) {
   }
   const head = d
     ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
-    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">${discussions.length}</span></div><button class="ib" title="New discussion · while sharing, its menu also offers New private discussion">${ic("plus")}</button><button class="ib" data-act="specmenu" title="This specification: edits, auto-approval, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
+    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">${discussions.length}</span></div><button class="ib" title="New discussion · while sharing, its menu also offers New private discussion">${ic("plus")}</button><button class="ib" data-act="specmenu" title="This specification: edits, auto-accept, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
   return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${list}${thread}</div></aside>`;
 }
 
@@ -1356,7 +1395,7 @@ function settingsPage() {
         <table class="vis"><tbody>${MODELS.map(([id, name]) => `<tr class="${VIS[id].shown ? "" : "off"}"><td><span class="ckb${VIS[id].shown ? " on" : ""}" data-act="vis-model" data-id="${id}" role="checkbox" aria-checked="${VIS[id].shown}"></span>${name}</td><td><div class="ef">${EFFORTS.map(([e, l]) => `<span class="${VIS[id].effs.has(e) ? "on" : ""}" data-act="vis-eff" data-id="${id}" data-e="${e}">${l}</span>`).join("")}</div></td></tr>`).join("")}</tbody></table>
       </details>
       <div class="s-sec"><h3>Edits</h3>
-        ${fr("Apply agent changes automatically", "Changes are still recorded and can be reverted from Edit history.", '<span class="sw"></span>')}
+        ${fr("Auto-accept agent changes", "Changes are still recorded and can be reverted from Edit history.", '<span class="sw"></span>')}
         ${fr("When a file changed after the agent read it", "", combo("Merge independent changes"))}
         ${fr("Default for new specifications", "Each specification can change this in its Discussions menu.", combo("Run at the same time"))}
       </div>
@@ -1455,6 +1494,14 @@ function sendDraft() {
   S.mine.push({ ...S.draft, id }); S.draft = null; S.cmode = false;
   if (S.effPnl === "closed") S.pnl = "pinned";
   openThread(id);
+  const d = discussions.find((x) => x.id === id);
+  if (d.ask) {
+    d.live = { n: 1, secs: 1, done: false };
+    const tick = setInterval(() => {
+      d.live.secs += 2; if (d.live.n < STEPS.live.length) d.live.n++; else { d.live.done = true; d.st = undefined; clearInterval(tick); }
+      if (S.thread === id) { const sc = $("#threadpane .th-scroll", mock), y = sc?.scrollTop; render(); const sc2 = $("#threadpane .th-scroll", mock); if (sc2) sc2.scrollTop = sc2.scrollHeight; }
+    }, 1100);
+  }
 }
 mock.addEventListener("mousemove", (e) => {
   if (!S.cmode || S.draft) return;
@@ -1522,7 +1569,7 @@ function specMenu() {
     <div class="mh">Edits in this specification</div>
     <div class="mi" data-act="emode" data-v="par">At the same time${!seq ? ic("check") : ""}</div>
     <div class="mi" data-act="emode" data-v="seq">One at a time${seq ? ic("check") : ""}</div>
-    <div class="mi" data-act="auto-apply"><span>Apply edits without review<small>${S.autoApply === undefined ? "App default: off" : "Overrides the app default"}</small></span><span class="sw${auto ? " on" : ""}"></span></div>
+    <div class="mi" data-act="auto-apply"><span>Auto-accept edits<small>${S.autoApply === undefined ? "App default: off" : "Overrides the app default"}</small></span><span class="sw${auto ? " on" : ""}"></span></div>
     <div class="mf" style="margin-top:2px">Questions always run right away. The app default is in Settings › Agent › Edits.</div>
     <div class="sep"></div>
     <div class="mi">Resolve all…</div>
@@ -1536,12 +1583,13 @@ function sharePop() {
     <div class="mh">People</div>
     <div class="sp-p"><span class="av">AE</span><span class="grow">You</span><span class="m">Host</span></div>
     <div class="sp-p"><span class="av p2">MK</span><span class="grow">Milo K. <span class="m">· reading requirements.md</span></span><span class="role">Contributor ${ic("down")}</span></div>
+    <div class="sp-sub"><span class="grow">Auto-accept Milo's changes</span><span class="sw${S.autoGuest ? " on" : ""}" data-act="auto-guest" role="switch" aria-checked="${!!S.autoGuest}"></span></div>
     <div class="sp-p"><span class="av p3">AP</span><span class="grow">Avery P. <span class="m">· idle</span></span><span class="role">Viewer ${ic("down")}</span></div>
     <div class="mh">Invite</div>
     <div class="sp-row"><span class="grow">Visible to people nearby</span><span class="sw on"></span></div>
     <div class="sp-row"><span class="grow">Join mode</span><span class="mode"><span class="on">Secured</span><span>Open</span></span></div>
     <div class="sp-row"><button class="btn">Copy invitation link</button><span class="m">For other networks or VPNs. Expires in 24 h.</span></div>
-    <div class="sp-row m">Everyone uses their own agent. Guests' edits arrive as proposals for you to review.</div>
+    <div class="sp-row m">Everyone uses their own agent. Guests' edits arrive as proposals for you to review, unless you auto-accept a contributor's changes.</div>
     <div class="mf mact"><span style="color:var(--del-t)">Stop sharing</span><span>Known people…</span></div>
   </div>`;
 }
@@ -1581,6 +1629,35 @@ function drawOverview() {
   const vis = `<b class="ov-v" style="top:${(sc.scrollTop / H) * 100}%;height:${(sc.clientHeight / H) * 100}%"></b>`;
   content.insertAdjacentHTML("beforeend", `<div class="ovtrack" style="top:${top0}px" aria-label="Overview: discussions and changes in this document">${vis}${marks.join("")}</div>`);
   if (!sc.dataset.ov) { sc.dataset.ov = "1"; sc.addEventListener("scroll", () => { const v = content.querySelector(".ov-v"); if (v) v.style.top = (sc.scrollTop / sc.scrollHeight) * 100 + "%"; }, { passive: true }); }
+}
+
+/* ---------- agent work steps and context meter ---------- */
+const STEPS = {
+  d1: [["Thought", "The inbox answers what needs the person now; grouping by project would split one question across groups."], ["Read", "requirements.md", "REQ-076 to REQ-079"], ["Read", "desktop/design/discussions-direction.md", "192 lines"]],
+  d2: [["Thought", "\"First that applies\" has no defined order when a discussion has both a question and a pending proposal. Make the order explicit and align the bell."], ["Read", "requirements.md", "REQ-077, REQ-078"], ["Searched", "\"Ready for review\" in .specs/SPEC-014", "4 matches"], ["Read", "crates/peer-spec-core/src/discussions/inbox.rs", "lines 40–118"], ["Edited", "requirements.md", "+5 −2"]],
+  live: [["Thought", "Check whether archived projects are part of the catalog the composer lists."], ["Read", "requirements.md", "REQ-076"], ["Searched", "\"archived\" in crates/peer-spec-core/src/catalog", "6 matches"], ["Read", "crates/peer-spec-core/src/catalog_view.rs", "lines 210–262"]],
+};
+function workBlock(key, steps, { running = false, secs = 0 } = {}) {
+  const open = running || S.wkOpen?.[key];
+  const reads = steps.filter(([v]) => v === "Read").length, searches = steps.filter(([v]) => v === "Searched").length, edit = steps.find(([v]) => v === "Edited");
+  const summary = running ? `Working · 0:${String(secs).padStart(2, "0")}` : `Worked for ${secs} s · ${reads} file${reads === 1 ? "" : "s"}${searches ? ` · ${searches} search${searches > 1 ? "es" : ""}` : ""}${edit ? " · 1 edit" : ""}`;
+  const li = ([v, a, m], i) => v === "Thought" ? `<li class="th${running && i === steps.length - 1 ? " live" : ""}"><span class="v">Thought</span><span class="tx">${a}</span></li>` : `<li class="${running && i === steps.length - 1 ? "live" : ""}"><span class="v">${v}</span><code>${a}</code>${m ? `<span class="m${v === "Edited" ? " diffm" : ""}">${m}</span>` : ""}</li>`;
+  return `<div class="work${open ? " open" : ""}${running ? " running" : ""}"><button class="wk-h" data-act="wk" data-k="${key}" aria-expanded="${!!open}">${running ? '<span class="spin"></span>' : `<span class="car">${ic("chev")}</span>`}<span>${summary}</span></button>${open ? `<ol class="wk-steps">${steps.map(li).join("")}</ol>` : ""}</div>`;
+}
+function ctxRing(key) {
+  const pct = 24, r = 7, c = 2 * Math.PI * r;
+  const pop = S.ctxOpen === key ? `<div class="ctxpop" role="dialog" aria-label="Context and usage">
+      <div class="cx-h"><b>Context</b><span class="m">gpt-5.5-codex · reported 9:06</span></div>
+      <div class="cx-bar"><i style="width:${pct}%"></i></div>
+      <div class="cx-row"><span>65k of 272k tokens</span><span class="m">about ${pct}% used</span></div>
+      <div class="cx-note">The agent's context for this discussion, as the provider last reported it. It grows with each turn and is separate from your account limits.</div>
+      <div class="cx-act"><button class="btn">Compact now</button><span class="m">Summarises older turns; history stays.</span></div>
+      <div class="cx-h" style="margin-top:6px"><b>Account limits</b><span class="m">whole account · 9:02</span></div>
+      <div class="cx-lim"><span>5-hour window</span><span class="cx-mini"><i style="width:34%"></i></span><span class="m">34% · resets 13:40</span></div>
+      <div class="cx-lim"><span>Weekly</span><span class="cx-mini"><i style="width:61%"></i></span><span class="m">61% · resets Mon 09:00</span></div>
+      <div class="cx-act"><button class="btn quiet">Refresh limits</button><span class="m">Asks the provider; no model turn.</span></div>
+    </div>` : "";
+  return `<span class="ctxwrap"><button class="ctxring" data-act="ctx" data-k="${key}" title="Context ${pct}% used · click for usage" aria-label="Context ${pct}% used"><span class="pie" style="--p:${pct}%"></span></button>${pop}</span>`;
 }
 /* ---------- layout and render ---------- */
 function effective() {
@@ -1702,6 +1779,7 @@ function moveChange(d) { S.change = (S.change + d + 3) % 3; render(); const e = 
 /* ---------- events ---------- */
 mock.addEventListener("click", (e) => {
   const t = e.target.closest("[data-act]");
+  if (S.ctxOpen && !e.target.closest(".ctxwrap")) { S.ctxOpen = null; if (!t) { render(); return; } }
   if (S.projMenu && !e.target.closest(".pmenu") && !(t && t.dataset.act === "projmenu")) { S.projMenu = null; if (!t) { render(); return; } }
   if (S.specMenu && !e.target.closest(".smenu") && !(t && t.dataset.act === "specmenu")) { S.specMenu = false; if (!t) { render(); return; } }
   if (S.share && !e.target.closest(".sharepop") && !(t && t.dataset.act === "share")) { S.share = false; if (!t) { render(); return; } }
@@ -1717,6 +1795,9 @@ mock.addEventListener("click", (e) => {
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
   else if (a === "qpick") { S.qpick = +t.dataset.i; render(); return; }
+  else if (a === "auto-guest") { S.autoGuest = !S.autoGuest; render(); return; }
+  else if (a === "wk") { S.wkOpen = { ...(S.wkOpen || {}), [t.dataset.k]: !(S.wkOpen || {})[t.dataset.k] }; render(); return; }
+  else if (a === "ctx") { S.ctxOpen = S.ctxOpen === t.dataset.k ? null : t.dataset.k; render(); return; }
   else if (a === "setpage") { S.setPage = t.dataset.v; render(); return; }
   else if (a === "font") { S.font = t.dataset.v; render(); return; }
   else if (a === "fsize") { S.fsize = Math.max(12, Math.min(22, (S.fsize || 15) + +t.dataset.v)); render(); return; }
@@ -1774,6 +1855,7 @@ mock.addEventListener("keydown", (e) => {
   if (modeKey && !e.ctrlKey && !e.metaKey && !e.altKey && S.sel) { const t2 = S.sel; getSelection().removeAllRanges(); startDraft(t2, modeKey); return; }
   // Without a selection, C / A / E choose the pointer mode (pressing the current one again leaves it).
   if (modeKey && !e.ctrlKey && !e.metaKey && !e.altKey && !S.draft && ["read", "thread"].includes(S.scene)) { S.cmode = S.cmode === modeKey ? false : modeKey; render(); return; }
+  if (k === "escape" && S.ctxOpen) { S.ctxOpen = null; render(); return; }
   if (k === "escape" && (S.projMenu || S.specMenu)) { S.projMenu = null; S.specMenu = false; render(); return; }
   if (k === "escape" && S.share) { S.share = false; render(); return; }
   if (k === "escape" && S.code) { S.code = false; render(); return; }
