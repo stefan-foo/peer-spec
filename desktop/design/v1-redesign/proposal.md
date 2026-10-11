@@ -162,7 +162,7 @@ Severity: **P1** blocks or slows the core loop for everyone; **P2** confusing or
 |---|---|---|
 | NEW-1 | **Resume where you left off**: Home lists recent specifications with the last document; each specification reopens its last document, view and scroll position. Needs the DR-20 decision (persist reading positions). | Fixes H-01; long specs are read over days. |
 | NEW-2 | **Review triage keys** in the document: J/K next/previous change, A accept, R reject, U undo last decision (5 s toast). | `ux-ideas` item 5, a missing piece of the core loop. |
-| NEW-3 | **Comment on selection**: selecting text in the document shows a small "Comment" / "Ask" chip; it opens a draft in the panel anchored to the selection. | Fastest path from reading to discussing. |
+| NEW-3 | **Comment anywhere** (section 6.7): a comment mode in which a word, a selection or any element (paragraph, list item, heading, table cell, code block, diagram) is the target; replaces the block gutter "+". | Fastest path from reading to discussing, at the granularity people mean. |
 | NEW-4 | **Outline** in the document bar's View menu and as a panel tab? No: as a pop-over list from the breadcrumb's document name, with type-to-filter. | Long documents (design.md is 40 KB+). Cheaper than a third column. |
 | NEW-5 | **Settings search** across labels and descriptions. | Fewer pages, findable options. |
 
@@ -311,7 +311,10 @@ The prototype in [index.html](index.html) shows each screen live (light and dark
 The panel drills into the thread: header with back arrow, title, state (Open/Resolved) and one overflow menu
 (Rename, Copy as Markdown, Open in window, Delete); Resolve is a labelled button. The quoted passage sits at the top
 of the transcript and scrolls the document to it on click. The composer is pinned to the bottom of the panel:
-text area, then one row with mode (Comment · Ask · Edit), model, and Send.
+text area, then one row with mode (Comment · Ask · Edit), the model chip, and Send. The chip reads
+"gpt-5.5-codex · medium" and opens one menu with the model list and a Low · Medium · High reasoning control; the
+choice applies to that discussion only, and the menu points to Settings › Agent for defaults. Every composer (thread,
+Home, project page, the floating comment composer) has the same chip.
 
 Suggestions from the agent show in the transcript as a compact card ("3 changes in requirements.md · Review") and in
 the document as inline diffs; the review bar appears at the bottom of the document.
@@ -327,6 +330,35 @@ Minimum document width (prose area) is 560 px. When the window shrinks:
 
 Growing reverses the order. The temporary state never writes the saved preference. At 1440 px both stay pinned
 (248 + 360 + 832 for the document); at 1280 px both stay pinned (document 672); at 1100 px the navigator floats.
+
+### 6.7 Comment anywhere (replaces the gutter "+")
+
+Today a comment starts from a "+" control on a hovered block, so every comment is about a whole block. The core
+already anchors finer than that: `resolve_rendered_selection` turns any rendered selection (span + offset) into exact
+source coordinates, anchors are `Passage` ranges with quote and context, and relocation maps passage selections at
+character level. Word, selection and element comments therefore need **no change to anchors or storage**; the work is
+in the renderer and the interface.
+
+| Gesture | Target | Anchor sent to the core |
+|---|---|---|
+| Comment mode on (**C**, or Comment in the document bar), pointer over a word | The word (highlighted box) | The word's range |
+| Comment mode, pointer over empty space inside an element | The smallest element: paragraph, list item, heading, table cell, code block, quote, diagram (dashed outline) | The element's text range; a diagram stays `WholeDiagram` |
+| Drag a selection (in comment mode, or the Comment/Ask chip in normal reading) | Exact selection | The selection's range |
+| Click | Drops a pin and opens a small floating composer at the target: quote line, text field, Comment · Ask · Edit, Send | |
+| Send | The pin stays in the text as the author's avatar; the thread opens in the Discussions panel | |
+
+- **Pins**: 20 px avatar circles at the end of the anchored range (initials, person colour; agent findings use the
+  agent's mark). Ring colours: amber = needs you, accent = changes to review, primary text = the open thread. Several
+  threads at one spot stack as a count.
+- **Highlights**: anchored ranges are tinted quietly; the open thread's range is tinted strongly. Element anchors tint
+  the element.
+- **Exit**: Esc cancels the draft, a second Esc leaves comment mode. Comment mode never activates on its own.
+- **Keyboard**: in comment mode, arrow keys move the target between elements, Shift+arrows extend to words; Enter
+  opens the composer.
+- **Multiple people (SPEC-009)**: avatars carry presence and authorship without extra UI.
+- **Renderer work**: hover targeting and pin layout run inside the renderer frame; new protocol messages
+  `commentTarget` (span/offset range plus element kind) and a host call to place pins. The protocol is generated from
+  `renderer_protocol.rs`, so this is a contract change with its own tests.
 
 ### 6.4 Home
 
@@ -471,7 +503,7 @@ Order matters: each phase is shippable and demonstrable on its own.
 
 | ID | Requirement | Acceptance |
 |---|---|---|
-| V1-NAV-01 | Single-line rows (28 px): project rows with name and a trailing ⋯ on hover/focus/selection; specification rows with name and trailing state (needs-you dot, working spinner, pending changes count). Paths in the tooltip. | 20 or more specifications visible at 900 px window height. |
+| V1-NAV-01 | Single-line rows (28 px): project headers with the name only, no leading chevron or folder glyph (a small caret appears at the right on hover and stays, rotated, while collapsed; a collapsed project shows its specification count) and a trailing ⋯ on hover/focus/selection; specification rows with name and trailing state (needs-you dot, working spinner, pending changes count). Paths in the tooltip. | 20 or more specifications visible at 900 px window height. |
 | V1-NAV-02 | Remove document rows from the tree. | Selecting a specification never adds rows. |
 | V1-NAV-03 | Pinned / unpinned navigator with peek (7.1), Escape and click-outside to close, F6 reachable. | e2e: unpin, peek by hover and shortcut, select a specification, the overlay closes. |
 | V1-NAV-04 | Title bar per BEH-5; document bar with tabs, Documents pop-up, Read/Source, zoom, View menu. Remove the seven toolbar breakpoints. | No toolbar item disappears between 900 and 1920 px; the breadcrumb truncates the specification name first. |
@@ -496,7 +528,7 @@ Order matters: each phase is shippable and demonstrable on its own.
 | V1-HOME-01 | Home per 6.4 (Needs you with inline action, Working with Stop, Continue). | e2e home scenario with a question, a review and a run. |
 | V1-REV-01 | Review triage keys (NEW-2) with Undo toast. | e2e: J moves to the next change, A accepts it, Ctrl+Z restores it. |
 | V1-SET-01 | Settings page per 6.6 with search. | All 19 inventory settings of `settings-proposal.md` are reachable; search finds each by label. |
-| V1-NEW-01 | Comment on selection (NEW-3). | e2e: select text, choose Ask, the draft opens in the panel anchored to the selection. |
+| V1-NEW-01 | Comment anywhere (6.7): comment mode, word/element/selection targets, floating composer, avatar pins; retire the gutter "+". Renderer protocol additions. | e2e: comment on a word, a list item and a selection; each anchor round-trips through `resolve_rendered_selection` and survives an edit above it. |
 | V1-NEW-02 | Resume (NEW-1), only after the DR-20 decision. | Restart reopens the last document at its block. |
 | V1-AGT-03 | Plan first (AGT-3), Revise on a change (AGT-4), per-change provenance (AGT-5). Needs core contracts; design before build. | |
 | V1-AGT-04 | Check specification (AGT-8) as a shipped skill plus anchored findings. | |
