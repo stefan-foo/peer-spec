@@ -2,9 +2,14 @@ import { type ReactElement, useCallback, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice } from "../../components";
+import type { ClaudeCodeSettings, CodexSettings, ProviderKind } from "../../generated/bindings";
 import {
+  claudeCodeSettings,
+  codexSettings,
   diagramRepairDefaults,
   inlineChatDefaults,
+  saveClaudeCodeSettings,
+  saveCodexSettings,
   saveDiagramRepairDefaults,
   saveInlineChatDefaults,
   updateAgentConfiguration,
@@ -14,10 +19,14 @@ import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc
 import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
+import { ProviderSection } from "./ProviderSection";
 import { SettingsPage } from "./SettingsPage";
 
-const executableInfo =
-  "Peer Spec starts Codex without a shell and uses the first of these that starts as a native program: the saved path, the Codex install directory variable, the operating system's official installer locations, the PATH, then known package layouts. Launcher scripts are never run.";
+/** The providers in selector order. */
+const providerKinds: readonly ProviderKind[] = ["Codex", "ClaudeCode"];
+
+const providersInfo =
+  "Every provider is optional. A provider that is off starts no program and offers no models; with none on, reading and discussions still work. Peer Spec uses the programs you installed and never asks for your credentials: sign in through the provider itself.";
 
 const discussionInfo = {
   title: "About the discussion default",
@@ -34,19 +43,50 @@ const refinerInfo = {
 const diagramInfo = {
   title: "About diagram repair",
   details:
-    "The Fix diagram button creates a diagram discussion and asks Codex to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.",
+    "The Fix diagram button creates a diagram discussion and asks the agent to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.",
 };
 
-/** What the person reads in the provider row: the state of Codex as the last discovery found it. */
-function providerState(discovering: boolean, available: boolean | undefined): string {
-  if (discovering) return "Checking…";
-  if (available === undefined) return "Not checked";
-  return available ? "Ready" : "Unavailable";
+/**
+ * One provider's saved settings: read when the page opens and whenever another window saves the
+ * Agent settings, and saved with `write`; a save then checks every provider again, because the
+ * models and the state depend on which providers are on.
+ */
+function useProviderSettings<T>(
+  read: () => Promise<T>,
+  write: (next: T) => Promise<unknown>,
+  check: () => void,
+): [T | null, (next: T) => Promise<void>] {
+  const [value, setValue] = useState<T | null>(null);
+  const revision = useSettingsRevision("Agent");
+  useEffect(() => {
+    if (!hasHost()) return;
+    let current = true;
+    read().then(
+      (saved) => {
+        if (current) setValue(saved);
+      },
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+    // `read` is a module function; only a saved change reads again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [revision]);
+  const save = useCallback(
+    async (next: T): Promise<void> => {
+      await write(next);
+      setValue(next);
+      check();
+    },
+    [write, check],
+  );
+  return [value, save];
 }
 
 /**
- * The Agent page: Codex's state and executable, one Refresh models for the whole app, and the
- * default models (discussions, prompt refiner, diagram repair). Opening the page reads saved files only; the
+ * The Agent page: each provider's state, program and models (Codex and Claude Code, presented the
+ * same way, each optional), one Refresh models for the whole app, and the default models (discussions, prompt refiner, diagram repair). Opening the page reads saved files only; the
  * models are the launch's discovery (SPEC-014 D12) until the person presses Refresh models, and the
  * page rendering never asks Codex. A model pair saves as soon as either pop-up changes.
  */
@@ -57,6 +97,16 @@ export function AgentSettings(): ReactElement {
   const [refiner, setRefiner] = useState<ModelPair | null | undefined>(undefined);
   const [diagram, setDiagram] = useState<ModelPair | null | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
+  const [codex, saveCodex] = useProviderSettings<CodexSettings>(
+    codexSettings,
+    saveCodexSettings,
+    models.discover,
+  );
+  const [claude, saveClaude] = useProviderSettings<ClaudeCodeSettings>(
+    claudeCodeSettings,
+    saveClaudeCodeSettings,
+    models.discover,
+  );
   // Another window saved one of the model choices.
   const settingsRevision = useSettingsRevision(
     "InlineChatDefaults",
@@ -120,42 +170,44 @@ export function AgentSettings(): ReactElement {
   return (
     <SettingsPage title="Agent">
       <div className="settings-heading">
-        <h3>Provider</h3>
-        <InfoButton title="About the Codex executable" details={executableInfo} />
-      </div>
-      <div className="agent-provider">
-        <div className="agent-provider-line">
-          <span className="agent-provider-name">Codex</span>
-          <span className="agent-provider-state" data-state={available === false ? "unavailable" : undefined}>
-            {providerState(models.discovering, available)}
-          </span>
-          <span className="settings-spacer" />
-          {models.discoveredAt !== null && (
-            <span className="settings-caption">{updatedText(models.discoveredAt)}</span>
-          )}
-          {models.discovering ? <Button onClick={models.cancelDiscovery}>Cancel</Button> : null}
-          <Button disabled={models.discovering} onClick={models.discover}>
-            {models.discovering ? "Loading models…" : "Refresh models"}
-          </Button>
-        </div>
-        {setup !== null && (
-          <span className="agent-provider-path" title={setup.executable_path}>
-            {setup.executable_path === "" ? "No executable found" : setup.executable_path}
-          </span>
+        <h3>Providers</h3>
+        <InfoButton title="About providers" details={providersInfo} />
+        <span className="settings-spacer" />
+        {models.discoveredAt !== null && (
+          <span className="settings-caption">{updatedText(models.discoveredAt)}</span>
         )}
+        {models.discovering ? <Button onClick={models.cancelDiscovery}>Cancel</Button> : null}
+        <Button disabled={models.discovering} onClick={models.discover}>
+          {models.discovering ? "Checking…" : "Refresh models"}
+        </Button>
       </div>
       {models.refusal !== null && (
         <InlineNotice severity="warning" title="Agents cannot start turns on this computer yet">
           {models.refusal.message}
         </InlineNotice>
       )}
-      {setup?.available === false && (
-        <InlineNotice severity="warning" title="Codex is unavailable">
-          {setup.diagnostic ?? "Codex could not be started."}
-        </InlineNotice>
-      )}
+      {providerKinds.map((provider) => (
+        <ProviderSection
+          key={provider}
+          provider={provider}
+          settings={provider === "Codex" ? codex : claude}
+          status={setup?.providers.find((status) => status.provider === provider)}
+          checking={models.discovering}
+          modelNames={(loaded ?? [])
+            .filter((model) => model.provider === provider)
+            .map((model) => model.display_name)}
+          onSave={provider === "Codex" ? saveCodex : saveClaude}
+          onCheck={models.discover}
+        />
+      ))}
       {models.failure !== null && models.failure !== setup?.diagnostic && (
         <InlineNotice>{models.failure}</InlineNotice>
+      )}
+      {codex?.enabled === false && claude?.enabled === false && (
+        <InlineNotice severity="warning" title="No provider is on">
+          Reading and discussions work, but no agent can answer or propose changes. Turn on Codex or Claude
+          Code above.
+        </InlineNotice>
       )}
       <hr className="settings-rule" />
       <div className="settings-heading">

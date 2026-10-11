@@ -1068,6 +1068,70 @@ Each is a deliberate departure, with its reason:
     `desktop/` `npx vitest run src/app src/ipc src/features/discussions`; on screen,
     `node scripts/e2e/run.mjs toolbar repository project-discussion-window`.
 
+82. **Sharing in the title bar, the Share and Join dialogs, attributed discussions** (2026-10-10,
+    SPEC-009 revision 2026-10-10, WP-D, D10 to D13; the Swift app has no counterpart yet). (a) A
+    group before the agent status: for a local specification with Collaboration on a bordered
+    small **Share** button (a person glyph, because the vendored icon set has no share glyph and
+    nothing is hand-drawn), with the avatar row while it is shared (22 px circles overlapping by
+    6 px, a dot on connected people, the tooltip `‹Name› · viewing ‹file›`, the person in the
+    accent color); for a joined specification `Shared by ‹host›` with the link state, the avatar
+    row, **Reconnect** and **Leave**. Nothing is drawn for a specification that is neither, so the
+    single-user bar is unchanged. The bar is already full at the default 890 px column, so the
+    group is compact and gives way in the narrow-window order of improvement 73. Host: the avatar
+    row shows the people with access (the host alone as themselves), the Share label goes below
+    960 px (icon only, named by `aria-label`), the avatar row below 820 px, and two or more avatars
+    take the room of Read | Source between 820 and 1000 px (the View menu keeps both). Guest: other
+    people's avatars go below 1100 px; below 1000 px the host's name (a tooltip keeps it), the
+    state label of a healthy link (the dot stays) and the Reconnect and Leave buttons (one menu
+    holds them) go. (b) **Share "‹specification›"** is the shared modal
+    sheet at 520 px with a scrolling body; **Stop sharing** asks inline ("Stop sharing for
+    everyone?") instead of opening a second sheet. In a Secured share **Admit** stays disabled
+    until **Show code** was used and the code shows with `Do these codes match?`; the core
+    decides, the sheet only reads `needs_code` and `comparison_code`. Join mode is chosen at the
+    first share and shown read-only afterwards because the core does not change it for a running
+    session. (c) **Join a shared specification** (File menu with Ctrl/Cmd+Shift+J, the command
+    palette, and a borderless button in Home's heading while Collaboration is on) searches nearby
+    only while it is open and asks `join_status` only while a join is in progress. (d) Message
+    authors read `You`, `‹Name›`, `‹Agent›` for the own agent and `‹Agent› · ‹Name›'s agent` for
+    another person's; a joined specification's message says **Sending…** or **Not sent** after its
+    time (the text shares the renderer's time element, so the shared renderer stays unchanged).
+    **Not sent** has no Retry yet: the core exposes no retry command for a refused message. A
+    Viewer of a joined specification sees a short note instead of every composer and
+    new-discussion control. Focused validation: from `desktop/` `npx vitest run
+src/features/collaboration src/features/discussions src/features/settings`; on screen
+    `node scripts/e2e/run.mjs share share-join`.
+83. **Different code is a warning under the title bar; the checkout link is in the sidebar footer**
+    (2026-10-10, SPEC-009 D16, WP-G; no Swift counterpart). The title bar has no room for a
+    sentence, so a shared or joined specification whose people work from different code shows a
+    dismissible warning `InlineNotice` under it (`Different code: ‹Name› is on ‹branch› @‹commit›
+    · you are on …`) with an info icon saying why it matters and that nothing is blocked;
+    dismissing hides that wording until the divergence changes. Avatar tooltips add
+    `‹branch› @‹commit›` and `uncommitted code changes`. A joined specification's app-owned folder
+    has no Git control, so the sidebar footer shows its linked checkout's branch in that place, or
+    **Link your checkout…**; its menu lists the local projects of the host's repository first,
+    then **Choose folder…**, and shows the linked path with **Unlink**. Nothing is drawn when
+    nothing is shared or the host shares no repository. The core decides what matches; the
+    interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
+run src/features/collaboration`.
+84. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
+    SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
+    (Zed's and Cursor's per-provider layout): name, state with version, the on switch; while it
+    is on, a Program row (the path on one line, **Find automatically** or **Reset to automatic**,
+    **Choose…** opening the native file dialog, an info popover) and a Models row; a warning
+    notice carries sign-in or install guidance. Both providers look alike and either can be off.
+    (b) The title bar's Read | Source segmented control is **one** toolbar icon toggle that shows
+    the view it switches to (the source icon in the rendered view, the preview icon in the source
+    view), as VS Code's preview toggle does. It is named by the action ("Show source", "Show
+    rendered document"), carries `aria-pressed` while the source is shown and has that tooltip.
+    Its two icons are drawn inline (`app/ReaderModeIcon.tsx`, 16 unit grid, 1.25 stroke,
+    `currentColor`) because the vendored Phosphor set has no matching glyphs; the View menu keeps
+    Read and Source with their shortcuts. (c) Home's sidebar row uses Phosphor's `House`
+    (vendored now, replacing the start-page stand-in of improvement 65). (d) In the composer,
+    Send and Stop are round 19 px primary buttons (as tall as the small pop-ups), Refine is a
+    small bordered button with a sparkle. Keyboard behavior is unchanged. Focused validation:
+    from `desktop/` `npx vitest run src/features/settings src/features/composer src/app`; on
+    screen `node scripts/e2e/run.mjs agent-providers`.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |

@@ -34,6 +34,7 @@ import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
+import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
 import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
 import { firstChosenSpecification, worktreeLabel } from "../repositories/repositoryModel";
 import { useRepositories } from "../repositories/useRepositories";
@@ -55,6 +56,7 @@ import {
   activeSpecificationId,
   canAddSpecification,
   catalogTree,
+  documentToOpen,
 } from "./treeModel";
 import { useCatalog } from "./useCatalog";
 
@@ -82,6 +84,11 @@ const closeShortcut = commandShortcutLabel("close_project");
 interface ProjectSidebarProps {
   selection: CatalogSelection | null;
   onSelectionChange: (selection: CatalogSelection | null) => void;
+  /**
+   * Opens a specification's document after the specification itself was selected (not a choice of
+   * that document, so it does not change the view the specification is shown in).
+   */
+  onOpenSpecificationDocument: (selection: CatalogSelection) => void;
   /** Reports the selected row as the latest presentation shows it, or `null` when it is not shown. */
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
   /** Shown at the start of the footer row, before the Git control (the shell's Settings button). */
@@ -123,6 +130,7 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
 export function ProjectSidebar({
   selection,
   onSelectionChange,
+  onOpenSpecificationDocument,
   onSelectedEntryChange,
   footerLeading,
 }: ProjectSidebarProps) {
@@ -224,6 +232,25 @@ export function ProjectSidebar({
           : { specificationId: activeSpecification, documents: { kind: "loading" } },
     [activeSpecification, listing],
   );
+
+  // Selecting a specification opens a document, as in the native app: the one last shown for it in
+  // this session, otherwise the first in the core's inventory order. Remembered per specification
+  // for the session only, like the native `selectedDocumentBySpecification`.
+  const lastDocuments = useRef(new Map<string, string>());
+  useEffect(() => {
+    if (selection?.kind === "document") {
+      lastDocuments.current.set(selection.specificationId, selection.path);
+    }
+  }, [selection]);
+  useEffect(() => {
+    if (selection?.kind !== "specification") {
+      return;
+    }
+    const path = documentToOpen(documents, selection.id, lastDocuments.current.get(selection.id));
+    if (path !== null) {
+      onOpenSpecificationDocument({ kind: "document", specificationId: selection.id, path });
+    }
+  }, [selection, documents, onOpenSpecificationDocument]);
 
   const nodes = useMemo(
     () =>
@@ -904,6 +931,7 @@ export function ProjectSidebar({
         (selectedProject !== undefined && selectedRepository !== undefined)) && (
         <div className="sidebar-footer">
           {footerLeading}
+          <LinkedCheckoutFooter specificationId={activeSpecification} />
           {selectedProject !== undefined && selectedRepository !== undefined && (
             <RepositoryFooter
               project={selectedProject}

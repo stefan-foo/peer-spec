@@ -6,6 +6,7 @@ import type {
   DiscussionPreview,
   DiscussionScope,
   DiscussionSummary,
+  PersonRef,
   SourceSpan,
   UnattachedReason,
 } from "../../generated/bindings";
@@ -163,7 +164,9 @@ export function rowSecondLine(
  */
 export function previewLine(preview: DiscussionPreview | null): string | null {
   if (preview === null) return null;
-  return preview.author === "LocalHuman" ? preview.text : `${authorName(preview.author)}: ${preview.text}`;
+  return isOwnMessage(preview.author, preview.person)
+    ? preview.text
+    : `${authorLabel(preview.author, preview.person)}: ${preview.text}`;
 }
 
 /** How a row shows what its discussion needs from the person. */
@@ -240,11 +243,32 @@ export function activityTime(recordedAt: string | null, now: Date): { text: stri
   return { text, full };
 }
 
-/** The name of a message's author: the person, or the provider ("Codex"). */
-export function authorName(author: Actor): string {
-  if (author === "LocalHuman") return "You";
-  const { provider } = author.Provider;
-  return provider.charAt(0).toUpperCase() + provider.slice(1);
+/** The product name of an agent provider: `codex` is Codex, `claude` is Claude Code. */
+export function agentName(provider: string): string {
+  switch (provider) {
+    case "codex":
+      return "Codex";
+    case "claude":
+      return "Claude Code";
+    default:
+      return provider.charAt(0).toUpperCase() + provider.slice(1);
+  }
+}
+
+/** Whether the message was written by the person using this app (a person or their own agent). */
+export function isOwnMessage(author: Actor, person: PersonRef): boolean {
+  return author === "LocalHuman" && person.is_self;
+}
+
+/**
+ * Who a message is from, as the transcript names it (SPEC-009 revision 2026-10-10, "Names"): the
+ * person's own message is "You"; another person's is their name; an agent of this person is the
+ * agent's name ("Codex"); another person's agent is "‹Agent› · ‹Name›'s agent".
+ */
+export function authorLabel(author: Actor, person: PersonRef): string {
+  if (author === "LocalHuman") return person.is_self ? "You" : person.label;
+  const agent = agentName(author.Provider.provider);
+  return person.is_self ? agent : `${agent} · ${person.label}'s agent`;
 }
 
 /** What a marker needs to find its source span: the shown document and its source map. */

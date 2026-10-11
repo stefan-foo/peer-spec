@@ -378,7 +378,14 @@ export function DocumentReader({
           : { id: revealRequest.conversationId, path: revealRequest.path, serial: revealRequest.serial },
       onRevealed: discussions.revealed,
       onMarker: toggleCard,
-      onStart: shownRevision === null ? null : reattaching === null ? startNewDiscussion : startReattachment,
+      onStart:
+        shownRevision === null
+          ? null
+          : reattaching !== null
+            ? startReattachment
+            : discussions.canComment
+              ? startNewDiscussion
+              : null,
       card:
         cardDraft !== undefined ? (
           <InlineDiscussionCard
@@ -420,6 +427,7 @@ export function DocumentReader({
       path,
       revealRequest,
       discussions.revealed,
+      discussions.canComment,
       toggleCard,
       closeCard,
       railEntries,
@@ -472,14 +480,6 @@ export function DocumentReader({
       }}
     >
       {review.toolbar}
-      {find.open && canFind && (
-        <FindBar
-          target={mode === "source" ? sourceTarget : readTarget}
-          focusRequest={find.focusRequest}
-          stepRequest={find.step}
-          onClose={closeFind}
-        />
-      )}
       {result?.kind === "failed" && (
         <InlineNotice title="Couldn’t open the document">{result.message}</InlineNotice>
       )}
@@ -550,6 +550,14 @@ export function DocumentReader({
             zoom={zoom}
             positions={positions}
             onFindTarget={setSourceTarget}
+          />
+        )}
+        {find.open && canFind && (
+          <FindBar
+            target={mode === "source" ? sourceTarget : readTarget}
+            focusRequest={find.focusRequest}
+            stepRequest={find.step}
+            onClose={closeFind}
           />
         )}
       </div>

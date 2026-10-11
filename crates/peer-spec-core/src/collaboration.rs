@@ -18,23 +18,32 @@
 //! - [`host`]: a hosted session's listeners, admission, groups, revocation and Stop sharing;
 //! - [`guest`]: joining a session by invitation or discovery up to an open connection group.
 //! - [`lifecycle`]: installation-local capability, ownership, generation fences and teardown;
-//! - [`persistence`]: schema 17 and transaction-scoped trust adapters.
+//! - [`persistence`]: schema 17 and transaction-scoped trust adapters; schema 19 roles.
+//! - [`share`]: the contracts between transport, the host share domain and the guest replica.
+//! - [`hosting`]: the host share domain: Share, access, the event log, commands and schema 21.
+//! - [`replica`]: the guest replica (join, record application, folder, outbox; schema 22;
+//!   the linked checkout, schema 24).
+//! - [`code_context`]: everyone's code context and the divergence rule (D16).
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
 //! on `mdns-sd`; the other modules on `protocol`, `platform` (credential store), `rustls`, `ring`
 //! and `rcgen`; `host` and `guest` on the modules above except `discovery`. The future session
 //! runtime, storage and interface bindings will depend on this module, never the reverse.
+pub mod code_context;
 pub mod discovery;
 pub mod enrollment;
 pub mod group;
 pub mod guest;
 pub mod host;
+pub mod hosting;
 pub mod identity;
 pub mod invitation;
 pub mod lifecycle;
 pub mod pairing;
 pub mod persistence;
 pub mod protocol;
+pub mod replica;
+pub mod share;
 pub mod tls;
 pub mod transport;
 pub mod trust;

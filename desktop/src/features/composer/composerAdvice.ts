@@ -4,8 +4,10 @@ import type {
   ComposerState,
   DiscussionComposerMode,
   EditingMode,
+  ModelRef,
   SendUnavailableReason,
 } from "../../generated/bindings";
+import { providerNames } from "../settings/providerState";
 import type { ComposerSnapshot } from "./composerSession";
 
 /**
@@ -42,6 +44,17 @@ export function modeLabel(mode: DiscussionComposerMode, state: ComposerState | n
 }
 
 /**
+ * The name of the provider the next message goes to: the discussion's own model choice, else the
+ * core's selection for it, else the Settings default; the neutral "the agent" while none is known.
+ */
+export function selectedProviderName(
+  ...choices: ReadonlyArray<Pick<ModelRef, "provider"> | null | undefined>
+): string {
+  const choice = choices.find((candidate) => candidate !== null && candidate !== undefined);
+  return choice === undefined ? "the agent" : providerNames[choice.provider];
+}
+
+/**
  * What the empty input suggests for the mode (an improvement over the native composer, which has
  * none): what the next message will do, in the words of the mode. In a project discussion Agent
  * proposes a new specification (SPEC-014 T8) rather than changes.
@@ -50,12 +63,13 @@ export function placeholderFor(
   mode: DiscussionComposerMode,
   state: ComposerState | null,
   inProject = false,
+  providerName = "the agent",
 ): string {
   switch (mode) {
     case "comment":
       return "Add a comment";
     case "ask":
-      return "Ask Codex about this";
+      return `Ask ${providerName} about this`;
     case "agent":
       if (inProject) return "Describe the specification you want";
       return state?.editing_action === "SubmitWork"
@@ -85,7 +99,8 @@ export function sendUnavailableMessage(reason: SendUnavailableReason): string {
     return "Codex is not set up. Configure it in Settings before sending.";
   }
   if (reason === "ModelMissing") return "Choose a model before sending.";
-  if ("ProviderUnavailable" in reason) return `Codex is unavailable: ${reason.ProviderUnavailable.detail}`;
+  if ("ProviderUnavailable" in reason)
+    return `The agent is unavailable: ${reason.ProviderUnavailable.detail}`;
   if ("ModelNotAdvertised" in reason) {
     return "This chat’s saved model is unavailable. Choose another model or refresh models.";
   }
@@ -234,28 +249,6 @@ export function canSteerNow(
   runStatus: AgentRunStatus | null,
 ): boolean {
   return advice.canSend && !advice.resume && steersTurn(snapshot) && runStatus === "Running";
-}
-
-/** The keyboard hints shown under the composer while the discussion’s own turn runs. */
-export function turnHints({
-  snapshot,
-  steerable,
-  followUps,
-  steerShortcut,
-}: {
-  snapshot: ComposerSnapshot;
-  steerable: boolean;
-  /** The discussion has follow-ups that Up takes back into an empty composer. */
-  followUps: boolean;
-  /** The platform’s spelling of the steering shortcut. */
-  steerShortcut: string;
-}): string[] {
-  if (!hasComposerActiveRun(snapshot)) return [];
-  if (snapshot.projection.text.trim() !== "") {
-    if (!steersTurn(snapshot)) return [];
-    return steerable ? ["Enter to queue", `${steerShortcut} to steer`] : ["Enter to queue"];
-  }
-  return followUps ? ["Esc to stop", "↑ to edit queued"] : ["Esc to stop"];
 }
 
 /** What Continue conversation does, in the words of the mode. */

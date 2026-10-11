@@ -32,8 +32,8 @@ export function BlockDiscussionTabs({
   tabs: ReadonlyArray<BlockTab>;
   selectedId: string;
   onSelect: (id: string) => void;
-  /** Starts a discussion on the block these tabs are on. */
-  onNew: () => void;
+  /** Starts a discussion on the block these tabs are on; `null` where the person may not (a Viewer). */
+  onNew: (() => void) | null;
 }) {
   const strip = useRef<HTMLDivElement>(null);
   const [overflow, setOverflow] = useState({ before: false, after: false, scrolls: false });
@@ -129,12 +129,14 @@ export function BlockDiscussionTabs({
           }}
         />
       )}
-      <IconButton
-        size="small"
-        label="New discussion on this block"
-        icon={<Icon name="add" size={12} />}
-        onClick={onNew}
-      />
+      {onNew !== null && (
+        <IconButton
+          size="small"
+          label="New discussion on this block"
+          icon={<Icon name="add" size={12} />}
+          onClick={onNew}
+        />
+      )}
     </div>
   );
 }

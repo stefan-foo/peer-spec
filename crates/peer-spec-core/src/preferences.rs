@@ -21,6 +21,34 @@ pub(crate) fn agent_edit_preferences(
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// The person's name in shared specifications: what hosts and guests see in the Share dialog,
+/// the people list and discussion authors. Absent until the person chooses one; interfaces
+/// suggest a name (the operating-system user) rather than the core inventing it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CollaborationProfile {
+    pub display_name: Option<String>,
+}
+
+impl CollaborationProfile {
+    /// A saved name is a label of 1 to 128 bytes that is not only whitespace, as the peers
+    /// of a share are shown it ([`MAX_LABEL_BYTES`](crate::collaboration::trust::MAX_LABEL_BYTES)).
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        match &self.display_name {
+            Some(name)
+                if name.trim().is_empty()
+                    || name.len() > crate::collaboration::trust::MAX_LABEL_BYTES =>
+            {
+                Err(WorkbenchError::InvalidInput(
+                    "Enter a name of at most 128 bytes.".into(),
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -210,6 +238,33 @@ impl Workbench {
         )
     }
 
+    /// Reads the person's name for shared specifications; none is saved until they choose one.
+    pub fn collaboration_profile(&self) -> Result<CollaborationProfile, WorkbenchError> {
+        let state = self.writer()?;
+        let path = state.store.directory.join("collaboration-profile.json");
+        if !path.try_exists()? {
+            return Ok(CollaborationProfile::default());
+        }
+        let profile: CollaborationProfile = serde_json::from_slice(&std::fs::read(path)?)?;
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    /// Atomically replaces the name used in shared specifications. Names already given to hosts
+    /// of joined specifications are not changed; the next share or join uses the new one.
+    pub fn save_collaboration_profile(
+        &self,
+        profile: CollaborationProfile,
+    ) -> Result<(), WorkbenchError> {
+        profile.validate()?;
+        let state = self.writer()?;
+        state.save_personal_settings(
+            "collaboration-profile.json",
+            &serde_json::to_vec_pretty(&profile)?,
+            SettingsArea::Collaboration,
+        )
+    }
+
     /// Reads saved choices. Invalid or unreadable data is reported rather than replaced with defaults.
     pub fn presentation_preferences(&self) -> Result<PresentationPreferences, WorkbenchError> {
         let state = self.writer()?;
@@ -272,6 +327,30 @@ mod tests {
             std::fs::write(root.join("agent-edits.json"), invalid).unwrap();
             assert!(app.agent_edit_preferences().is_err());
         }
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn collaboration_name_is_absent_until_saved_and_validated() {
+        let root = std::env::temp_dir().join(format!("peer-profile-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.collaboration_profile().unwrap().display_name, None);
+        for invalid in ["", "   ", &"x".repeat(129)] {
+            assert!(
+                app.save_collaboration_profile(CollaborationProfile {
+                    display_name: Some(invalid.into()),
+                })
+                .is_err()
+            );
+        }
+        let profile = CollaborationProfile {
+            display_name: Some("Alex".into()),
+        };
+        app.save_collaboration_profile(profile.clone()).unwrap();
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.collaboration_profile().unwrap(), profile);
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -11,6 +11,8 @@ import {
 
 import type { DiscussionAnchor, DiscussionOwner, Draft, SubmitReceipt } from "../../generated/bindings";
 import { ownerKey, projectOwner, specificationOwner, startNewDiscussion } from "../../ipc/composer";
+import { canComment, canDeleteDiscussions } from "../collaboration/collaborationModel";
+import { useSharing } from "../collaboration/useSharing";
 import { QuestionSessionsProvider } from "../agent/QuestionSessions";
 import { ReviewNavigationProvider } from "../review/ReviewNavigation";
 import { AgentModelsProvider } from "../composer/AgentModels";
@@ -25,6 +27,7 @@ import {
   withView,
 } from "./discussionsViewModel";
 import { type SpecificationAnchors, useSpecificationAnchors } from "./useSpecificationAnchors";
+import { useProjectJoined } from "./useProjectJoined";
 
 /** An inline discussion waiting for the reader to show it the passage it is to be attached to. */
 export interface ReattachRequest {
@@ -67,6 +70,8 @@ export interface DiscussionsState {
   view: SpecificationView;
   /** Shows a view of the shown specification; the other keeps its state (reading position, selection). */
   showView: (view: SpecificationView) => void;
+  /** Shows a view of any specification, for example Document of the one the sidebar just selected. */
+  showViewOf: (specificationId: string, view: SpecificationView) => void;
   /** Switches the shown specification to its other view (Ctrl+Shift+D, the Discussions tab). */
   toggleView: () => void;
   /** The list shows the Resolved group after Needs you and Open. */
@@ -80,6 +85,16 @@ export interface DiscussionsState {
    * document, scrolls to the passage and opens its card there.
    */
   selectAtPassage: (id: string) => void;
+  /**
+   * Whether the person may post in the shown specification's discussions: always, except as a
+   * Viewer of a joined specification (the core reports the role; composers are not drawn then).
+   */
+  canComment: boolean;
+  /**
+   * Whether Delete is offered for the shown specification's or project's discussions: not in a
+   * joined specification or project, whose discussions only the host deletes.
+   */
+  canDelete: boolean;
   /** The open unposted discussion (a composer that has not posted its first message), or `null`. */
   selectedDraftId: string | null;
   selectDraft: (id: string) => void;
@@ -203,6 +218,10 @@ function DiscussionsStateProvider({
     owner !== null && "Specification" in owner ? owner.Specification.specification_id : null;
   const shownKey = owner === null ? null : ownerKey(owner);
   const anchors = useSpecificationAnchors(specificationId);
+  const replica = useSharing(specificationId).sharing?.replica ?? null;
+  const mayComment = canComment(replica);
+  const projectJoined = useProjectJoined(owner);
+  const mayDelete = canDeleteDiscussions(replica) && projectJoined === false;
   const drafts = useDiscussionDrafts(owner);
   const registry = useComposerRegistry();
 
@@ -451,12 +470,15 @@ function DiscussionsStateProvider({
       specificationId,
       view,
       showView,
+      showViewOf,
       toggleView,
       showResolved,
       setShowResolved,
       selectedId,
       select,
       selectAtPassage,
+      canComment: mayComment,
+      canDelete: mayDelete,
       selectedDraftId,
       selectDraft,
       openDiscussion,
@@ -491,12 +513,14 @@ function DiscussionsStateProvider({
       specificationId,
       view,
       showView,
+      showViewOf,
       toggleView,
       showResolved,
       selectedId,
       select,
       selectAtPassage,
-
+      mayComment,
+      mayDelete,
       selectedDraftId,
       selectDraft,
       openDiscussion,

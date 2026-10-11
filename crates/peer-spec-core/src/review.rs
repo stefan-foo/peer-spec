@@ -28,11 +28,12 @@ use std::collections::HashSet;
 pub(crate) use types::RefinementEvidence;
 use types::*;
 pub use types::{
-    OutstandingProposals, ProposalBlock, ProposalCurrentFile, ProposalDetail, ProposalFile,
-    ProposalStatus, ProposalSummary, ProposedEdit, SourceOperationStatus, SourceRecoveryAction,
-    SourceRecoveryKind,
+    OutstandingProposals, PeerPublication, ProposalBlock, ProposalCurrentFile, ProposalDetail,
+    ProposalFile, ProposalOrigin, ProposalStatus, ProposalSummary, ProposedEdit,
+    SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
+pub(crate) use persistence::upgrade_to_23;
 
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
 #[derive(Deserialize)]
@@ -387,16 +388,7 @@ pub(crate) fn prepare_publication(
         .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
     uuid::Uuid::parse_str(run_id)
         .map_err(|_| WorkbenchError::InvalidInput("Invalid proposal run identity.".into()))?;
-    if rationale.trim().is_empty()
-        || rationale.len() > 64 * 1024
-        || edits.is_empty()
-        || edits.len() > files::INVENTORY_LIMIT
-        || serde_json::to_vec(&edits)?.len() + rationale.len() > 4 * 1024 * 1024
-    {
-        return Err(WorkbenchError::Limit(
-            "A proposal needs a rationale and 1–2,000 edits within the 4 MiB result limit.".into(),
-        ));
-    }
+    require_publication_bounds(rationale, &edits)?;
     let (run, manifest, digest) = {
         let reads = core.reads()?;
         let run: AgentRun = serde_json::from_str(&reads.query_row(
@@ -478,20 +470,7 @@ pub(crate) fn prepare_publication(
     let mut replacements = Vec::new();
     let mut edited = HashSet::new();
     for edit in edits {
-        SpecPath::parse(&edit.relative_path)?;
-        if !edited.insert(edit.relative_path.clone()) {
-            return Err(WorkbenchError::InvalidInput(
-                "Overlapping replacements must be one coherent edit per file.".into(),
-            ));
-        }
-        if !matches!(
-            files::kind(&edit.relative_path),
-            DocumentKind::Markdown | DocumentKind::SourceText
-        ) {
-            return Err(WorkbenchError::InvalidInput(
-                "Proposal replacements support Markdown and configuration text files.".into(),
-            ));
-        }
+        require_replaceable(&edit.relative_path, &mut edited)?;
         let captured_entry = manifest
             .sources
             .iter()
@@ -503,28 +482,13 @@ pub(crate) fn prepare_publication(
             ));
         }
         let bytes = persistence::object(objects.directory(), &captured_entry.digest)?;
-        if bytes.len() as u64 > files::TEXT_LIMIT
-            || edit.after_source.len() as u64 > files::TEXT_LIMIT
-            || std::str::from_utf8(&bytes).is_err()
-            || bytes.contains(&0)
-            || edit.after_source.contains('\0')
-        {
-            return Err(WorkbenchError::InvalidEncoding(
-                "Proposal text must be UTF-8 without null bytes and within 2 MiB per file.".into(),
-            ));
-        }
-        let after_digest = files::digest(edit.after_source.as_bytes());
-        if after_digest == captured_entry.digest {
-            return Err(WorkbenchError::InvalidInput(
-                "A proposal replacement must change the captured bytes.".into(),
-            ));
-        }
-        objects.install(&after_digest, edit.after_source.as_bytes())?;
-        replacements.push(Replacement {
-            relative_path: edit.relative_path,
-            before_digest: captured_entry.digest.clone(),
-            after_digest,
-        });
+        replacements.push(replacement(
+            objects,
+            edit.relative_path,
+            &captured_entry.digest,
+            &bytes,
+            &edit.after_source,
+        )?);
     }
     replacements.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(PreparedProposal {
@@ -548,6 +512,306 @@ fn require_publishable(run: &AgentRun) -> Result<(), WorkbenchError> {
         ));
     }
     Ok(())
+}
+
+/// The bounds of every published proposal, whatever its origin: a rationale and 1–2,000 edits
+/// within the 4 MiB result limit.
+fn require_publication_bounds(
+    rationale: &str,
+    edits: &[ProposedEdit],
+) -> Result<(), WorkbenchError> {
+    if rationale.trim().is_empty()
+        || rationale.len() > 64 * 1024
+        || edits.is_empty()
+        || edits.len() > files::INVENTORY_LIMIT
+        || serde_json::to_vec(edits)?.len() + rationale.len() > 4 * 1024 * 1024
+    {
+        return Err(WorkbenchError::Limit(
+            "A proposal needs a rationale and 1–2,000 edits within the 4 MiB result limit.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// One edit's path: a specification path of a replaceable text kind, edited once per proposal.
+fn require_replaceable(
+    relative_path: &str,
+    edited: &mut HashSet<String>,
+) -> Result<SpecPath, WorkbenchError> {
+    let path = SpecPath::parse(relative_path)?;
+    if !edited.insert(relative_path.to_owned()) {
+        return Err(WorkbenchError::InvalidInput(
+            "Overlapping replacements must be one coherent edit per file.".into(),
+        ));
+    }
+    if !matches!(
+        files::kind(relative_path),
+        DocumentKind::Markdown | DocumentKind::SourceText
+    ) {
+        return Err(WorkbenchError::InvalidInput(
+            "Proposal replacements support Markdown and configuration text files.".into(),
+        ));
+    }
+    Ok(path)
+}
+
+/// Checks the replacement of `before` (whose digest is `before_digest`) by `after_source` and
+/// installs the after object: both UTF-8 without null bytes, within the text limit, and changed.
+fn replacement(
+    objects: &crate::storage::ObjectStore,
+    relative_path: String,
+    before_digest: &str,
+    before: &[u8],
+    after_source: &str,
+) -> Result<Replacement, WorkbenchError> {
+    if before.len() as u64 > files::TEXT_LIMIT
+        || after_source.len() as u64 > files::TEXT_LIMIT
+        || std::str::from_utf8(before).is_err()
+        || before.contains(&0)
+        || after_source.contains('\0')
+    {
+        return Err(WorkbenchError::InvalidEncoding(
+            "Proposal text must be UTF-8 without null bytes and within 2 MiB per file.".into(),
+        ));
+    }
+    let after_digest = files::digest(after_source.as_bytes());
+    if after_digest == before_digest {
+        return Err(WorkbenchError::InvalidInput(
+            "A proposal replacement must change the captured bytes.".into(),
+        ));
+    }
+    objects.install(&after_digest, after_source.as_bytes())?;
+    Ok(Replacement {
+        relative_path,
+        before_digest: before_digest.to_owned(),
+        after_digest,
+    })
+}
+
+/// A peer's agent edit checked against the host's current files and with its objects installed,
+/// ready for [`publish_peer_prepared`] (SPEC-009 D12).
+pub(crate) struct PreparedPeerProposal {
+    specification_id: String,
+    rationale: String,
+    root_identity: String,
+    inventory: Vec<SourceEntry>,
+    replacements: Vec<Replacement>,
+}
+
+/// The outcome of checking a peer's agent edit against the host's current files.
+pub(crate) enum PeerPreparation {
+    Ready(PreparedPeerProposal),
+    /// A file the edit touched differs from the base the edit was made from (or is absent): the
+    /// edit is out of date and nothing was recorded.
+    Stale,
+}
+
+/// Prepares a peer's agent edit of the host's own specification without the writer: the same
+/// bounds, path and text rules as a local run's proposal, and every `expected_revision` (the
+/// file's base digest on the submitter's side) must equal the current file's digest. The current
+/// bytes become the proposal's base inventory; the full new text of each file its replacement.
+pub(crate) fn prepare_peer_publication(
+    core: &CoreState,
+    specification_id: &str,
+    rationale: &str,
+    edits: Vec<ProposedEdit>,
+) -> Result<PeerPreparation, WorkbenchError> {
+    require_publication_bounds(rationale, &edits)?;
+    let row = crate::specification(&core.catalog(), specification_id)?;
+    let root_identity = core.reads()?.query_row(
+        "SELECT identity FROM specifications WHERE id=?1",
+        [specification_id],
+        |row| row.get::<_, String>(0),
+    )?;
+    let root = files::open_root(std::path::Path::new(&row.path), Some(&root_identity))?;
+    let objects = core.objects();
+    let mut edited = HashSet::new();
+    let mut inventory = Vec::with_capacity(edits.len());
+    let mut replacements = Vec::with_capacity(edits.len());
+    for edit in edits {
+        let path = require_replaceable(&edit.relative_path, &mut edited)?;
+        let cancellation = Cancellation::new();
+        if files::inventory_entry(&root, &path, &cancellation)?.is_none() {
+            return Ok(PeerPreparation::Stale);
+        }
+        let current = files::read_verified_file_with_cancellation(
+            &root,
+            &path,
+            files::TEXT_LIMIT,
+            &cancellation,
+        )?;
+        let digest = files::digest(&current.bytes);
+        if digest != edit.expected_revision {
+            return Ok(PeerPreparation::Stale);
+        }
+        objects.install(&digest, &current.bytes)?;
+        replacements.push(replacement(
+            objects,
+            edit.relative_path.clone(),
+            &digest,
+            &current.bytes,
+            &edit.after_source,
+        )?);
+        inventory.push(SourceEntry {
+            relative_path: edit.relative_path,
+            digest,
+            identity: current.identity,
+            size: current.bytes.len(),
+        });
+    }
+    inventory.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    replacements.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    Ok(PeerPreparation::Ready(PreparedPeerProposal {
+        specification_id: specification_id.to_owned(),
+        rationale: rationale.to_owned(),
+        root_identity,
+        inventory,
+        replacements,
+    }))
+}
+
+/// Records a prepared peer edit as a pending `PeerPublication` proposal in the discussion
+/// `conversation_id`, inside the caller's open writer transaction (the host's command
+/// transaction). Reusing a proposal identity reconciles only the identical publication.
+pub(crate) fn publish_peer_prepared(
+    connection: &rusqlite::Connection,
+    prepared: PreparedPeerProposal,
+    proposal_id: &str,
+    conversation_id: &str,
+    publication: PeerPublication,
+) -> Result<(), WorkbenchError> {
+    uuid::Uuid::parse_str(proposal_id)
+        .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
+    crate::conversations::deletion::require_live(connection, conversation_id)?;
+    let owner: Option<String> = connection.query_row(
+        "SELECT specification_id FROM conversations WHERE id=?1",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    if owner.as_deref() != Some(prepared.specification_id.as_str()) {
+        return Err(WorkbenchError::InvalidInput(
+            "An agent edit belongs to a discussion of its specification.".into(),
+        ));
+    }
+    insert_proposal(
+        connection,
+        Proposal {
+            summary: ProposalSummary {
+                ordinal: 0,
+                proposal_id: proposal_id.to_owned(),
+                predecessor_id: None,
+                conversation_id: conversation_id.to_owned(),
+                specification_id: prepared.specification_id,
+                origin: ProposalOrigin::PeerPublication { publication },
+                rationale: prepared.rationale,
+                group_digest: String::new(),
+                base_revision: base_revision(&prepared.inventory),
+                affected_paths: Vec::new(),
+                status: ProposalStatus::Pending,
+                operation_status: None,
+                diagnostic: None,
+                after_message_id: last_message(connection, conversation_id)?,
+            },
+            root_identity: prepared.root_identity,
+            inventory: prepared.inventory,
+            replacements: prepared.replacements,
+        },
+    )
+}
+
+/// A retained proposal's summary, or `None` when the identity is unknown.
+pub(crate) fn find_proposal(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+) -> Result<Option<ProposalSummary>, WorkbenchError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?1)",
+        [proposal_id],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(None);
+    }
+    Ok(Some(persistence::load(connection, proposal_id)?.summary))
+}
+
+/// The host refuses a peer's pending agent edit that could not be applied automatically (D12:
+/// out of date, it returns to its submitter): the proposal becomes `Rejected` inside the caller's
+/// transaction. Returns whether it is rejected now; an accepted proposal or one with a source
+/// operation in flight or awaiting recovery is never changed and returns false.
+pub(crate) fn refuse_peer_publication(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+) -> Result<bool, WorkbenchError> {
+    let proposal = persistence::load(connection, proposal_id)?;
+    if proposal.summary.origin.publication().is_none() {
+        return Err(WorkbenchError::InvalidInput(
+            "Only a peer's agent edit can be refused by its host.".into(),
+        ));
+    }
+    if proposal.summary.status == ProposalStatus::Rejected {
+        return Ok(true);
+    }
+    let in_flight = persistence::operation(connection, proposal_id)?.is_some_and(|op| {
+        matches!(
+            op.status,
+            SourceOperationStatus::Preparing | SourceOperationStatus::RecoveryRequired
+        )
+    });
+    if in_flight
+        || !matches!(
+            proposal.summary.status,
+            ProposalStatus::Pending | ProposalStatus::Conflicted
+        )
+    {
+        return Ok(false);
+    }
+    persistence::set_status_on(connection, proposal_id, ProposalStatus::Rejected)?;
+    Ok(true)
+}
+
+/// Peer publications of one shared session (`proposals.share_session`) in creation order, for the
+/// host's share domain to publish their decisions.
+pub(crate) fn session_publications(
+    connection: &rusqlite::Connection,
+    session: &str,
+) -> Result<Vec<ProposalSummary>, WorkbenchError> {
+    let ids = connection
+        .prepare("SELECT id FROM proposals WHERE share_session=?1 ORDER BY ordinal")?
+        .query_map([session], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    ids.iter()
+        .map(|id| Ok(persistence::load(connection, id)?.summary))
+        .collect()
+}
+
+/// How many peer publications of one shared session are decided (accepted or rejected). A
+/// decision never reverts, so the count only grows; one indexed read without loading evidence.
+pub(crate) fn decided_publications(
+    connection: &rusqlite::Connection,
+    session: &str,
+) -> Result<usize, WorkbenchError> {
+    let count: i64 = connection.query_row(
+        "SELECT COUNT(*) FROM proposals WHERE share_session=?1
+            AND json_extract(status,'$') IN ('Accepted','Rejected')",
+        [session],
+        |row| row.get(0),
+    )?;
+    usize::try_from(count).map_err(|_| {
+        WorkbenchError::RecoveryRequired("Invalid proposal count in the local store.".into())
+    })
+}
+
+/// After the host decided a peer publication without a reviewed preview (applied it
+/// automatically or refused it): settles the specification's agent scheduling and publishes the
+/// decision, as an accepted or rejected local review does.
+pub(crate) fn publish_peer_decision(
+    core: &CoreState,
+    specification_id: &str,
+) -> Result<(), WorkbenchError> {
+    let state = core.writer()?;
+    crate::agent::scheduling::settle_mode_transition(&state.store, specification_id)?;
+    publish_decision(&state, specification_id)
 }
 
 /// Publishes a prepared proposal in a short transaction (the caller's, if one is open). Revalidates
@@ -599,68 +863,115 @@ pub(crate) fn publish_prepared(
             ));
         }
     }
-    let mut proposal = Proposal {
+    let proposal = Proposal {
         summary: ProposalSummary {
             ordinal: 0,
             proposal_id: proposal_id.clone(),
             predecessor_id,
             conversation_id: run.conversation_id.clone(),
             specification_id: run.require_specification()?.to_owned(),
-            run_id: run_id.clone(),
+            origin: ProposalOrigin::LocalRun { run_id },
             rationale,
             group_digest: String::new(),
             base_revision: base_revision(&sources),
-            affected_paths: replacements
-                .iter()
-                .map(|edit| edit.relative_path.clone())
-                .collect(),
+            affected_paths: Vec::new(),
             status: ProposalStatus::Pending,
             operation_status: None,
             diagnostic: None,
-            after_message_id: store.connection.query_row(
-                "SELECT id FROM messages WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 1",
-                [&run.conversation_id], |row| row.get(0),
-            ).optional()?,
+            after_message_id: last_message(&store.connection, &run.conversation_id)?,
         },
         root_identity: store.spec_identity(run.require_specification()?)?,
         inventory: sources,
         replacements,
     };
-    proposal.summary.group_digest = group_digest(&proposal);
-    let existing: bool = store.connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?1)",
-        [&proposal_id],
-        |r| r.get(0),
-    )?;
-    if existing {
-        let retained = persistence::load(&store.connection, &proposal_id)?;
-        if retained.summary.group_digest != proposal.summary.group_digest {
-            return Err(WorkbenchError::Conflict(
-                "A proposal identity already retains a different immutable result.".into(),
-            ));
-        }
-        return Ok(proposal_id);
-    }
-    store.connection.execute("INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,status,digest_version) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",params![proposal_id,proposal.summary.conversation_id,proposal.summary.specification_id,run_id,proposal.summary.predecessor_id,serde_json::to_string(&proposal)?,serde_json::to_string(&ProposalStatus::Pending)?,crate::digest::DIGEST_VERSION])?;
-    // The new row must load and verify before the transaction commits.
-    persistence::load(&store.connection, &proposal_id)?;
+    insert_proposal(&store.connection, proposal)?;
     if let Some(transaction) = transaction {
         transaction.commit()?;
     }
     Ok(proposal_id)
 }
 
+/// The newest message of a discussion: where a new proposal is placed in its transcript.
+fn last_message(
+    connection: &rusqlite::Connection,
+    conversation_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT id FROM messages WHERE conversation_id=?1 ORDER BY ordinal DESC LIMIT 1",
+            [conversation_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Seals a new proposal (affected paths and group digest) and inserts it, pending, inside the
+/// caller's open transaction. An existing identity is reconciled only when it retains the
+/// identical group; a different one is refused with `Conflict`.
+fn insert_proposal(
+    connection: &rusqlite::Connection,
+    mut proposal: Proposal,
+) -> Result<(), WorkbenchError> {
+    proposal.summary.affected_paths = proposal
+        .replacements
+        .iter()
+        .map(|edit| edit.relative_path.clone())
+        .collect();
+    proposal.summary.group_digest = group_digest(&proposal);
+    let id = proposal.summary.proposal_id.clone();
+    let existing: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?1)",
+        [&id],
+        |r| r.get(0),
+    )?;
+    if existing {
+        let retained = persistence::load(connection, &id)?;
+        if retained.summary.group_digest != proposal.summary.group_digest {
+            return Err(WorkbenchError::Conflict(
+                "A proposal identity already retains a different immutable result.".into(),
+            ));
+        }
+        return Ok(());
+    }
+    persistence::insert(connection, &proposal)?;
+    // The new row must load and verify before the transaction commits.
+    persistence::load(connection, &id)?;
+    Ok(())
+}
+
 /// `digest-v2` of an immutable proposal group: identity, origin, rationale, root identity, the
-/// captured inventory and the replacements, in that order.
+/// captured inventory and the replacements, in that order. A local run's group keeps the original
+/// `proposal-group` encoding; a peer publication has its own `peer-proposal-group` domain, so the
+/// two origins never share a digest and retained local digests are unchanged.
 fn group_digest(proposal: &Proposal) -> String {
-    let mut encoder = crate::digest::DigestEncoder::new("proposal-group");
+    let summary = &proposal.summary;
+    let mut encoder = match &summary.origin {
+        ProposalOrigin::LocalRun { run_id } => {
+            let mut encoder = crate::digest::DigestEncoder::new("proposal-group");
+            encoder
+                .text(&summary.proposal_id)
+                .optional_text(summary.predecessor_id.as_deref())
+                .text(run_id);
+            encoder
+        }
+        ProposalOrigin::PeerPublication { publication } => {
+            let mut encoder = crate::digest::DigestEncoder::new("peer-proposal-group");
+            encoder
+                .text(&summary.proposal_id)
+                .optional_text(summary.predecessor_id.as_deref())
+                .text(&publication.person_id)
+                .text(&publication.person_label)
+                .text(&publication.agent_provider)
+                .text(&publication.agent_model)
+                .text(&publication.session)
+                .text(&publication.operation);
+            encoder
+        }
+    };
     encoder
-        .text(&proposal.summary.proposal_id)
-        .optional_text(proposal.summary.predecessor_id.as_deref())
-        .text(&proposal.summary.run_id)
-        .text(&proposal.summary.conversation_id)
-        .text(&proposal.summary.specification_id)
-        .text(&proposal.summary.rationale)
+        .text(&summary.conversation_id)
+        .text(&summary.specification_id)
+        .text(&summary.rationale)
         .text(&proposal.root_identity);
     encode_inventory(&mut encoder, &proposal.inventory);
     encode_replacements(&mut encoder, &proposal.replacements);
@@ -843,14 +1154,20 @@ fn apply_agent_candidate(
         return Ok(AutomaticApplication::AlreadySatisfied);
     }
     prepared.select(core.objects(), None)?;
-    match source_changes::apply(core, &prepared, &row.path) {
-        Ok(source_changes::Application::Applied) => Ok(AutomaticApplication::Applied),
+    match write_source(core, &prepared, &row.path) {
+        Ok(SourceWrite::Applied(source_changes::Application::Applied)) => {
+            Ok(AutomaticApplication::Applied)
+        }
+        // A shared specification's host applies it; the proposal waits for its decision.
+        Ok(SourceWrite::SentToHost) => Ok(AutomaticApplication::LeftForReview(
+            "Sent to the host of this shared specification.".into(),
+        )),
         // Settled `Failed`: nothing changed and the reservation is released. A conflict is an
         // expected edit of an affected file; any other error is a fault the run must report.
-        Ok(source_changes::Application::Failed(error @ WorkbenchError::Conflict(_))) => {
-            Ok(AutomaticApplication::LeftForReview(error.to_string()))
-        }
-        Ok(source_changes::Application::Failed(error)) => {
+        Ok(SourceWrite::Applied(source_changes::Application::Failed(
+            error @ WorkbenchError::Conflict(_),
+        ))) => Ok(AutomaticApplication::LeftForReview(error.to_string())),
+        Ok(SourceWrite::Applied(source_changes::Application::Failed(error))) => {
             Ok(AutomaticApplication::StoppedOnError(error.to_string()))
         }
         Err(error) => {
@@ -932,10 +1249,121 @@ fn accept_review(
         return Err(WorkbenchError::Conflict("An affected file changed after this preview. Refresh and review the updated suggestion.".into()));
     }
     prepared.select(core.objects(), block)?;
-    match source_changes::apply(core, &prepared, &row.path)? {
-        source_changes::Application::Applied => Ok(specification_id),
-        source_changes::Application::Failed(error) => Err(error),
+    match write_source(core, &prepared, &row.path)? {
+        SourceWrite::Applied(source_changes::Application::Applied) | SourceWrite::SentToHost => {
+            Ok(specification_id)
+        }
+        SourceWrite::Applied(source_changes::Application::Failed(error)) => Err(error),
     }
+}
+
+/// How the source-write boundary handled a reviewed or automatic application.
+enum SourceWrite {
+    /// This device owns the files: the local source operation ran.
+    Applied(source_changes::Application),
+    /// The specification is a shared replica (SPEC-009 WP-C): the edit went to its host as a
+    /// `PublishProposal`; no file was written and the proposal stays pending until the host's
+    /// published revision or refusal settles it.
+    SentToHost,
+}
+
+/// The one source-write boundary of agent edits and accepted proposals: both
+/// [`apply_agent_candidate`] and [`accept_review`] reach the files only through here, after every
+/// review check, so a replica's files are never written by a local decision. Only applying the
+/// host's published manifests writes a replica's folder.
+fn write_source(
+    core: &CoreState,
+    prepared: &preview::PreparedPreview,
+    root_path: &str,
+) -> Result<SourceWrite, WorkbenchError> {
+    let summary = &prepared.proposal.summary;
+    let authority =
+        crate::collaboration::replica::authority(&*core.reads()?, &summary.specification_id)?;
+    match authority {
+        crate::collaboration::replica::Authority::Local => {
+            source_changes::apply(core, prepared, root_path).map(SourceWrite::Applied)
+        }
+        crate::collaboration::replica::Authority::Replica { .. } => {
+            let directory = core.objects().directory();
+            let edits = prepared
+                .proposal
+                .replacements
+                .iter()
+                .map(|replacement| {
+                    let after = String::from_utf8(persistence::object(
+                        directory,
+                        &replacement.after_digest,
+                    )?)
+                    .map_err(|_| {
+                        WorkbenchError::RecoveryRequired("Invalid proposal UTF-8.".into())
+                    })?;
+                    Ok(crate::collaboration::share::RemoteEdit {
+                        relative_path: replacement.relative_path.clone(),
+                        // The captured bytes the agent read; the host refuses a stale base.
+                        base_digest: replacement.before_digest.clone(),
+                        after_source: after,
+                    })
+                })
+                .collect::<Result<Vec<_>, WorkbenchError>>()?;
+            crate::collaboration::replica::submit_edit(
+                core,
+                &crate::collaboration::replica::ReplicaEdit {
+                    specification_id: summary.specification_id.clone(),
+                    proposal_id: summary.proposal_id.clone(),
+                    conversation_id: summary.conversation_id.clone(),
+                    // A replica's own proposals come from its person's local runs.
+                    run_id: summary
+                        .origin
+                        .run_id()
+                        .ok_or_else(|| {
+                            WorkbenchError::RecoveryRequired(
+                                "A replica's agent edit names no local run.".into(),
+                            )
+                        })?
+                        .to_owned(),
+                    rationale: summary.rationale.clone(),
+                    edits,
+                },
+            )?;
+            Ok(SourceWrite::SentToHost)
+        }
+    }
+}
+
+/// Records the host's decision on a proposal this replica sent it (SPEC-009 WP-C): applied
+/// (`accepted`) or refused. Only a pending or conflicted proposal changes; returns its
+/// specification when it did. Runs inside the caller's transaction; the caller publishes with
+/// [`publish_host_decision`] after its commit.
+pub(crate) fn settle_host_decision(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+    accepted: bool,
+) -> Result<Option<String>, WorkbenchError> {
+    let proposal = persistence::load(connection, proposal_id)?;
+    if !matches!(
+        proposal.summary.status,
+        ProposalStatus::Pending | ProposalStatus::Conflicted
+    ) {
+        return Ok(None);
+    }
+    let status = if accepted {
+        ProposalStatus::Accepted
+    } else {
+        ProposalStatus::Rejected
+    };
+    connection.execute(
+        "UPDATE proposals SET status=?2 WHERE id=?1",
+        params![proposal_id, serde_json::to_string(&status)?],
+    )?;
+    Ok(Some(proposal.summary.specification_id))
+}
+
+/// Publishes a host decision recorded by [`settle_host_decision`], after its commit.
+pub(crate) fn publish_host_decision(
+    state: &crate::WriterSection<'_>,
+    specification_id: &str,
+) -> Result<(), WorkbenchError> {
+    publish_decision(state, specification_id)
 }
 
 /// Records the proposal as conflicted with the affected files' current bytes and returns

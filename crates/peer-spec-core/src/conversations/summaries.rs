@@ -188,8 +188,10 @@ static GROUP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionPreview {
-    /// Who wrote the message's current version.
+    /// What wrote the message's current version: a person or an agent.
     pub author: Actor,
+    /// Who wrote it, or whose agent did.
+    pub person: crate::people::PersonRef,
     pub text: String,
 }
 
@@ -507,12 +509,15 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 COALESCE(m.ordinal,-1) AS activity,s.title AS specification_title,
                 COALESCE(c.project_id,s.project_id) AS project_id,p.label AS project_title,
                 CASE WHEN c.message_version>c.read_message_version AND head.actor!='{local_human}'
-                     THEN 1 ELSE 0 END AS has_unread_agent_reply
+                     THEN 1 ELSE 0 END AS has_unread_agent_reply,
+                hp.id AS preview_person_id,hp.label AS preview_person_label,
+                hp.is_self AS preview_person_is_self
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
          LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
          LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
+         LEFT JOIN people hp ON hp.id=head.person_id
          WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
         attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
     )
@@ -526,6 +531,11 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
     ) {
         (Some(body), Some(author)) => Some(DiscussionPreview {
             author,
+            person: crate::people::PersonRef {
+                id: row.get("preview_person_id")?,
+                label: row.get("preview_person_label")?,
+                is_self: row.get("preview_person_is_self")?,
+            },
             text: preview_text(&body, DISCUSSION_PREVIEW_CHARACTERS),
         }),
         _ => None,

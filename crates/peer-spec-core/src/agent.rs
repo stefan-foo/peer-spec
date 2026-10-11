@@ -86,6 +86,34 @@ pub(crate) fn unavailable(message: &str) -> WorkbenchError {
     WorkbenchError::Unavailable(message.into())
 }
 
+/// What a discovery learned of Codex, before it is joined with the other providers' facts.
+struct CodexDiscovery {
+    executable_path: String,
+    available: bool,
+    diagnostic: Option<String>,
+    models: Vec<AgentModel>,
+    status: ProviderStatus,
+}
+
+impl CodexDiscovery {
+    /// A turned-off Codex: nothing was resolved, started or asked.
+    fn disabled() -> Self {
+        Self {
+            executable_path: String::new(),
+            available: false,
+            diagnostic: None,
+            models: Vec::new(),
+            status: ProviderStatus {
+                provider: ProviderKind::Codex,
+                enabled: false,
+                executable_path: None,
+                version: None,
+                state: InstallState::Disabled,
+            },
+        }
+    }
+}
+
 /// Provider turns that may run at once, across personal and specification-worker sessions.
 const AGENT_CAPACITY: i64 = 4;
 /// How long [`AgentRuntime`]'s drop waits for cancelled workers before it detaches the rest;
@@ -388,7 +416,9 @@ impl Workbench {
     /// setup windows adopt ([`Self::latest_agent_setup`]).
     ///
     /// `available`, `diagnostic` and `executable_path` describe Codex discovery; `models` lists
-    /// the models of every registered provider in one selector (D22, SCN-235).
+    /// the models of every registered provider in one selector (D22, SCN-235); `providers`
+    /// reports every provider's installation. A provider that is turned off in Settings is not
+    /// started, discovered or checked: it reports `Disabled` and lists no models (SPEC-010 E14).
     pub fn discover_agent_with_cancellation(
         &self,
         cancellation: &Cancellation,
@@ -396,61 +426,116 @@ impl Workbench {
         cancellation.check()?;
         let _temporary_files = self.temporary_files_lease()?;
         let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
-        let mut configuration = settings.configuration;
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = crate::platform::canonicalize(&directory)?;
-        let executable = providers::codex::executable::configured_executable(
-            configuration
-                .as_ref()
-                .map(|c| Path::new(&c.executable_path)),
-        )?;
-        if let Some(configuration) = &mut configuration {
+        let mut configuration = settings.configuration.clone();
+        let codex = if settings.codex.enabled {
+            self.discover_codex(&settings, &mut configuration, &directory, cancellation)?
+        } else {
+            CodexDiscovery::disabled()
+        };
+        let claude =
+            providers::claude::executable::status(&settings.claude, &directory, cancellation)?;
+        let mut models = codex.models;
+        models.extend(providers::listed_models(&settings.claude));
+        let setup = AgentSetup {
+            executable_path: codex.executable_path,
+            available: codex.available,
+            diagnostic: codex.diagnostic,
+            models,
+            configuration,
+            providers: vec![codex.status, claude],
+        };
+        self.agents.latest_discovery.record(&setup);
+        Ok(setup)
+    }
+
+    /// Codex's part of a discovery: resolves its executable, asks it for its models, records the
+    /// result in the provider cache and reports its installation. Only called while Codex is
+    /// turned on.
+    fn discover_codex(
+        &self,
+        settings: &persistence::ProviderSettings,
+        configuration: &mut Option<AgentConfiguration>,
+        directory: &Path,
+        cancellation: &Cancellation,
+    ) -> Result<CodexDiscovery, WorkbenchError> {
+        let executable = persistence::codex_executable(&settings.codex)?;
+        if let Some(configuration) = configuration {
             configuration.executable_path = executable.to_string_lossy().into_owned();
         }
         let discovery = providers::codex::policy::discover(
             &executable,
-            &directory,
-            &directory,
+            directory,
+            directory,
             &settings.switches,
             &cancellation.into(),
         );
         if cancellation.is_cancelled() {
             return Err(Cancellation::cancelled());
         }
-        let (available, diagnostic, models) = match discovery {
+        let executable_path = executable.to_string_lossy().into_owned();
+        Ok(match discovery {
             Ok(result) => {
-                if let Some(configuration) = &configuration {
+                if let Some(configuration) = configuration {
                     self.core.provider_cache().record_discovery(
                         configuration,
-                        &directory,
+                        directory,
                         &result.models,
                     )?;
                 }
-                (true, None, result.models)
+                CodexDiscovery {
+                    available: true,
+                    diagnostic: None,
+                    models: result.models,
+                    status: ProviderStatus {
+                        provider: ProviderKind::Codex,
+                        enabled: true,
+                        executable_path: Some(executable_path.clone()),
+                        version: result.version,
+                        state: InstallState::Ready,
+                    },
+                    executable_path,
+                }
             }
-            Err(error) => (false, Some(error.to_string()), Vec::new()),
-        };
-        let mut models = models;
-        models.extend(providers::listed_models());
-        let setup = AgentSetup {
-            executable_path: executable.to_string_lossy().into_owned(),
-            available,
-            diagnostic,
-            models,
-            configuration,
-        };
-        self.agents.latest_discovery.record(&setup);
-        Ok(setup)
+            Err(error) => {
+                let installed = executable.is_file();
+                CodexDiscovery {
+                    available: false,
+                    diagnostic: Some(error.to_string()),
+                    models: Vec::new(),
+                    status: ProviderStatus {
+                        provider: ProviderKind::Codex,
+                        enabled: true,
+                        executable_path: installed.then(|| executable_path.clone()),
+                        version: None,
+                        state: if installed {
+                            InstallState::Unavailable {
+                                reason: error.to_string(),
+                            }
+                        } else {
+                            InstallState::NotInstalled
+                        },
+                    },
+                    executable_path,
+                }
+            }
+        })
     }
     /// Validates explicit selection against its provider's models before storing it (for Codex,
     /// an actual discovery). Active runs keep their capture. This Settings command is the only
     /// writer of `settings.toml`; turns never write it (A-03). The saved switches are kept as they
     /// are when settings exist (they change only through [`Self::save_agent_switches`]); the
-    /// configuration's own switches apply to discovery and to the first save.
+    /// configuration's own switches apply to discovery and to the first save. A model of a provider
+    /// that is turned off is refused before that provider starts.
     pub fn configure_agent(&self, configuration: AgentConfiguration) -> Result<(), WorkbenchError> {
         match configuration.model.provider {
             ProviderKind::Codex => {
+                providers::codex::executable::require_enabled(
+                    &persistence::saved_settings_at(self.core.directory(), || self.core.reads())?
+                        .codex,
+                )?;
                 let _temporary_files = self.temporary_files_lease()?;
                 let directory = self.core.directory().join("agent-setup");
                 std::fs::create_dir_all(&directory)?;
@@ -470,6 +555,17 @@ impl Workbench {
                     &discovery.models,
                 )?;
             }
+            ProviderKind::ClaudeCode => {
+                let settings =
+                    persistence::settings_at(self.core.directory(), || self.core.reads())?;
+                if !settings.claude.enabled {
+                    return Err(providers::claude::executable::refusal(
+                        &InstallState::Disabled,
+                    ));
+                }
+                choice::validate_selection(&configuration, &providers::claude::models::models())?;
+                self.save_selection(&configuration)?;
+            }
             #[cfg(test)]
             ProviderKind::Fake => {
                 choice::validate_selection(&configuration, &providers::fake::models())?;
@@ -477,6 +573,71 @@ impl Workbench {
             }
         }
         Ok(())
+    }
+
+    /// The saved Codex settings (SPEC-010 E14): whether Codex is turned on (on for a store that
+    /// never saved them) and the executable the person chose, `None` for detection. Reads the
+    /// file only; nothing starts.
+    pub fn codex_settings(&self) -> Result<CodexSettings, WorkbenchError> {
+        Ok(persistence::saved_settings_at(self.core.directory(), || self.core.reads())?.codex)
+    }
+
+    /// Saves Codex's settings, keeping the model selection, the switches and Claude Code's
+    /// section. A saved path must be absolute; it is checked when discovery or a turn starts.
+    /// Turning Codex off does not change saved model choices that name its models: their turns are
+    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_codex_settings(&self, settings: CodexSettings) -> Result<(), WorkbenchError> {
+        if let Some(path) = &settings.executable_path
+            && (path.len() > 4096 || !Path::new(path).is_absolute())
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Choose an absolute path to the codex program, or leave the path empty to find it automatically.".into(),
+            ));
+        }
+        let state = self.writer()?;
+        persistence::save_codex(&state.store, &settings)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// The saved Claude Code section of `settings.toml` (SPEC-010 E12); off when none is saved.
+    /// Reads the file only.
+    pub fn claude_code_settings(&self) -> Result<ClaudeCodeSettings, WorkbenchError> {
+        Ok(persistence::saved_settings_at(self.core.directory(), || self.core.reads())?.claude)
+    }
+
+    /// Saves Claude Code's section, keeping the Codex selection and the switches. A saved path
+    /// must be absolute; it is checked when Claude Code's status is read or a turn starts. Turning
+    /// Claude Code off does not change saved model choices that name its models: their turns are
+    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_claude_code_settings(
+        &self,
+        settings: ClaudeCodeSettings,
+    ) -> Result<(), WorkbenchError> {
+        if let Some(path) = &settings.executable_path
+            && (path.len() > 4096 || !Path::new(path).is_absolute())
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Choose an absolute path to the claude program, or leave the path empty to find it automatically.".into(),
+            ));
+        }
+        let state = self.writer()?;
+        persistence::save_claude(&state.store, &settings)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
+    /// Reads Claude Code's installation for Settings (REQ-063.2): its executable, version and
+    /// sign-in state. Starts `claude --version` and `claude auth status` only while Claude Code is
+    /// turned on, never a turn; reads only the sign-in state and method, never the account.
+    /// Cancellable through `cancellation`.
+    pub fn claude_code_status(
+        &self,
+        cancellation: &Cancellation,
+    ) -> Result<ProviderStatus, WorkbenchError> {
+        cancellation.check()?;
+        let settings = self.claude_code_settings()?;
+        let directory = self.core.directory().join("agent-setup");
+        std::fs::create_dir_all(&directory)?;
+        providers::claude::executable::status(&settings, &directory, cancellation)
     }
 
     /// Writes the validated selection and announces it.
@@ -999,21 +1160,17 @@ impl Workbench {
         let directory = self.core.directory().join("agent-setup");
         std::fs::create_dir_all(&directory)?;
         let directory = crate::platform::canonicalize(&directory)?;
-        let read = providers::codex::executable::configured_executable(
-            settings
-                .configuration
-                .as_ref()
-                .map(|c| Path::new(&c.executable_path)),
-        )
-        .and_then(|executable| {
-            providers::codex::policy::read_provider_state(
-                &executable,
-                &directory,
-                &directory,
-                &settings.switches,
-                &cancellation.into(),
-            )
-        });
+        let read = providers::codex::executable::require_enabled(&settings.codex)
+            .and_then(|()| persistence::codex_executable(&settings.codex))
+            .and_then(|executable| {
+                providers::codex::policy::read_provider_state(
+                    &executable,
+                    &directory,
+                    &directory,
+                    &settings.switches,
+                    &cancellation.into(),
+                )
+            });
         if cancellation.is_cancelled() {
             return Err(Cancellation::cancelled());
         }
@@ -1386,3 +1543,7 @@ mod turn_tests;
 #[cfg(test)]
 #[path = "agent/project_run_tests.rs"]
 mod project_run_tests;
+
+#[cfg(test)]
+#[path = "agent/provider_settings_tests.rs"]
+mod provider_settings_tests;

@@ -19,8 +19,8 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSteering, AgentSwitches, ComposerState, FollowUpDelivery, FollowUpList,
-    FollowUpReceipt, FollowUpRequest, SubmitReceipt, SubmitRequest,
+    AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeSettings, CodexSettings, ComposerState,
+    FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -75,6 +75,16 @@ fn types() -> Types {
     Types::default()
         .register::<AppInfo>()
         .register::<peer_spec_core::collaboration::lifecycle::CollaborationState>()
+        .register::<peer_spec_core::preferences::CollaborationProfile>()
+        .register::<peer_spec_core::collaboration::hosting::ShareOptions>()
+        .register::<peer_spec_core::collaboration::hosting::ShareStatus>()
+        .register::<peer_spec_core::collaboration::replica::NearbyShare>()
+        .register::<peer_spec_core::collaboration::replica::JoinTarget>()
+        .register::<peer_spec_core::collaboration::replica::JoinId>()
+        .register::<peer_spec_core::collaboration::replica::JoinStatus>()
+        .register::<peer_spec_core::collaboration::replica::ReplicaStatus>()
+        .register::<peer_spec_core::collaboration::replica::SuggestedCheckout>()
+        .register::<peer_spec_core::collaboration::code_context::CodeContextStatus>()
         .register::<WorkbenchFailure>()
         .register::<CatalogSort>()
         .register::<CatalogVisibility>()
@@ -142,6 +152,8 @@ fn types() -> Types {
         .register::<AgentSetup>()
         .register::<AgentSwitches>()
         .register::<ContainmentStatusView>()
+        .register::<ClaudeCodeSettings>()
+        .register::<CodexSettings>()
         .register::<InlineChatDefaults>()
         .register::<AgentSkill>()
         .register::<SkillCatalog>()

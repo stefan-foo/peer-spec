@@ -39,6 +39,22 @@ export type CatalogSelection =
   // A document of a specification, by its specification-relative path.
   | { kind: "document"; specificationId: string; path: string };
 
+/**
+ * The specification whose Document view a sidebar choice shows, so a Discussions view left open
+ * there gives way to what was chosen: any file, or a specification other than the selected one.
+ * `null` for a project, Home, or the specification that is already selected.
+ */
+export function specificationShownInDocument(
+  current: CatalogSelection | null,
+  chosen: CatalogSelection | null,
+): string | null {
+  if (chosen?.kind === "document") return chosen.specificationId;
+  if (chosen?.kind === "specification" && !(current?.kind === "specification" && current.id === chosen.id)) {
+    return chosen.id;
+  }
+  return null;
+}
+
 /** The documents of one specification, as the sidebar knows them. */
 export interface DocumentListing {
   specificationId: string;
@@ -55,6 +71,27 @@ export interface DocumentListing {
  */
 export function canAddSpecification(presentation: CatalogPresentation | null): boolean {
   return presentation?.projects.some((project) => project.roots.length > 0) === true;
+}
+
+/**
+ * The document that opening a specification shows, as the native app does (`loadDocuments`): the
+ * one last shown for it when the listing still has it, otherwise the first entry in the core's
+ * inventory order. `null` while the listing is not loaded for that specification, or when it has
+ * no documents.
+ */
+export function documentToOpen(
+  listing: DocumentListing | null,
+  specificationId: string,
+  remembered: string | undefined,
+): string | null {
+  if (listing?.specificationId !== specificationId || listing.documents.kind !== "loaded") {
+    return null;
+  }
+  const { entries } = listing.documents;
+  if (remembered !== undefined && entries.some((entry) => entry.relative_path === remembered)) {
+    return remembered;
+  }
+  return entries[0]?.relative_path ?? null;
 }
 
 /** The specification whose documents the tree shows: the selected one, or the selected document's. */

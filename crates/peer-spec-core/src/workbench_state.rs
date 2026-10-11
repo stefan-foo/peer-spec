@@ -85,6 +85,10 @@ pub(crate) struct CoreState {
     operations: OperationRegistry,
     changes: Arc<ChangeFeed>,
     pub(crate) collaboration: Arc<crate::collaboration::lifecycle::CollaborationRuntime>,
+    /// The shared specifications this process hosts (SPEC-009 WP-B).
+    pub(crate) shares: crate::collaboration::hosting::Shares,
+    /// Live guest replicas, joins in progress and the nearby search (SPEC-009 WP-C).
+    replicas: crate::collaboration::replica::ReplicaRuntime,
     queue_wakeups: QueueWakeups,
     watch: Arc<ProjectWatchSet>,
     recovery: RecoveryRegistry,
@@ -210,6 +214,8 @@ impl CoreState {
             operations: OperationRegistry::new(),
             changes,
             collaboration,
+            shares: crate::collaboration::hosting::Shares::default(),
+            replicas: crate::collaboration::replica::ReplicaRuntime::default(),
             queue_wakeups: QueueWakeups::default(),
             watch: Arc::new(ProjectWatchSet::new()),
             recovery,
@@ -265,6 +271,11 @@ impl CoreState {
     /// only notices that belong to no commit are appended here directly.
     pub(crate) fn changes(&self) -> &ChangeFeed {
         &self.changes
+    }
+
+    /// The live guest replicas of this workbench.
+    pub(crate) fn replicas(&self) -> &crate::collaboration::replica::ReplicaRuntime {
+        &self.replicas
     }
 
     /// The wake signals of this workbench's running queue dispatchers.

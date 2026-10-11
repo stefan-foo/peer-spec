@@ -81,6 +81,11 @@ pub enum ChangeKind {
     /// The optional durable preference generation is context, not a deduplication version:
     /// several runtime phases can change without another preference commit.
     CollaborationChanged { generation: Option<u64> },
+    /// A shared specification changed on this device: as host, its state, options, people with
+    /// access, connections, open files, pending requests or invite link; as guest, the replica's
+    /// link, people, presence, role or pending commands. Not versioned and not tied to one commit;
+    /// re-read `Workbench::share_status` or `Workbench::replica_status`.
+    ShareChanged { specification_id: String },
     /// Immutable creation evidence was published or its review decision changed.
     CreationProposalChanged {
         conversation_id: String,
@@ -173,6 +178,8 @@ pub enum SettingsArea {
     Prompts,
     /// The prompt refiner's model and instructions.
     PromptRefinement,
+    /// The person's name shown to the people they share with (`collaboration-profile.json`).
+    Collaboration,
 }
 
 /// How a registered operation settled.
@@ -397,6 +404,39 @@ impl ChangeFeed {
         recover_lock(&self.state).latest
     }
 
+    /// The notices after `after` without waiting: those available, or one [`ChangeKind::Resync`]
+    /// when `after` is outside the retained window (as [`Workbench::wait_for_changes`] reports).
+    /// For core threads that follow the feed by polling; a closed feed reports nothing.
+    pub(crate) fn notices_after(&self, after: u64) -> Vec<ChangeNotice> {
+        let state = recover_lock(&self.state);
+        if state.closed {
+            return Vec::new();
+        }
+        Self::available(&state, after)
+    }
+
+    /// The notices after `after` in `state`, or one Resync outside the retained window.
+    fn available(state: &FeedState, after: u64) -> Vec<ChangeNotice> {
+        let outside_window = after > state.latest
+            || state
+                .retained
+                .front()
+                .is_some_and(|oldest| after.saturating_add(1) < oldest.sequence);
+        if outside_window {
+            vec![ChangeNotice {
+                sequence: state.latest,
+                kind: ChangeKind::Resync,
+            }]
+        } else {
+            state
+                .retained
+                .iter()
+                .filter(|notice| notice.sequence > after)
+                .cloned()
+                .collect()
+        }
+    }
+
     /// Returns the notices after `after`, or one [`ChangeKind::Resync`] when `after` is outside
     /// the retained window. When none are available, registers (or refreshes) `waker` under
     /// `waiter` and returns `None`; checking and registering happen under one lock, so a notice
@@ -414,24 +454,7 @@ impl ChangeFeed {
             }
             return Some(Err(closed()));
         }
-        let outside_window = after > state.latest
-            || state
-                .retained
-                .front()
-                .is_some_and(|oldest| after.saturating_add(1) < oldest.sequence);
-        let notices = if outside_window {
-            vec![ChangeNotice {
-                sequence: state.latest,
-                kind: ChangeKind::Resync,
-            }]
-        } else {
-            state
-                .retained
-                .iter()
-                .filter(|notice| notice.sequence > after)
-                .cloned()
-                .collect()
-        };
+        let notices = Self::available(&state, after);
         if !notices.is_empty() {
             if let Some(id) = waiter.take() {
                 state.waiters.retain(|(waiting, _)| *waiting != id);

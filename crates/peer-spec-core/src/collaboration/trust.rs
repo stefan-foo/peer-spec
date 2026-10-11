@@ -64,14 +64,21 @@ pub trait KnownHostsStore {
     fn forget_host(&self, pin: &KeyPin) -> Result<bool, TrustStoreError>;
 }
 
-/// A guest's role in a session (REQ-019). The host is not a member role.
+/// A guest's role in one shared specification (revision 2026-10-10, D11). The host is the
+/// owner, not a member role. Ordered by capability: each role includes the ones before it.
 // Provisional until P0 freezes the field tables (SPEC-009 D5): the wire names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "lowercase")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum MemberRole {
-    /// Reads, chats and uses a private read-only Ask.
+    /// Reads the specification and its discussions.
     Viewer,
-    /// Also publishes and reviews proposals.
-    Contributor,
+    /// Also posts in discussions and publishes their own agents' answers.
+    Commenter,
+    /// Also has their own agents change the documents (D12).
+    Editor,
 }
 
 impl MemberRole {
@@ -79,7 +86,8 @@ impl MemberRole {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Viewer => "viewer",
-            Self::Contributor => "contributor",
+            Self::Commenter => "commenter",
+            Self::Editor => "editor",
         }
     }
 
@@ -87,22 +95,10 @@ impl MemberRole {
     pub fn from_name(name: &str) -> Option<Self> {
         match name {
             "viewer" => Some(Self::Viewer),
-            "contributor" => Some(Self::Contributor),
+            "commenter" => Some(Self::Commenter),
+            "editor" => Some(Self::Editor),
             _ => None,
         }
-    }
-}
-
-impl serde::Serialize for MemberRole {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(self.as_str())
-    }
-}
-
-impl<'de> serde::Deserialize<'de> for MemberRole {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let name = String::deserialize(deserializer)?;
-        Self::from_name(&name).ok_or_else(|| serde::de::Error::custom("unknown MemberRole"))
     }
 }
 
@@ -273,6 +269,11 @@ impl KnownPeople {
             },
         );
         Ok(())
+    }
+
+    /// Puts back an entry exactly as it was before an admission that could not be stored.
+    pub fn restore(&mut self, person: KnownPerson) {
+        self.people.insert(person.pin, person);
     }
 
     /// Forgets a device (Forget, or the revocation of its membership). Returns whether it was

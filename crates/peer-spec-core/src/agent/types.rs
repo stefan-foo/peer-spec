@@ -25,6 +25,8 @@ pub struct AgentAction {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentConfiguration {
+    /// The Codex executable, whichever provider the model belongs to; Claude Code's executable is
+    /// in [`ClaudeCodeSettings`] (SPEC-010 E12).
     pub executable_path: String,
     /// The default model; its provider runs turns that do not choose another (D22).
     pub model: ModelRef,
@@ -97,6 +99,80 @@ impl Default for AgentSwitches {
     }
 }
 
+/// The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). Codex keeps
+/// its own fields in `[provider]`; a file without this section reads as [`Default`]: Claude Code
+/// off, its executable found by detection.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ClaudeCodeSettings {
+    /// Whether Claude Code's models are offered and its turns may start. A turned-off provider
+    /// starts no process, detection or turn (REQ-063.1).
+    pub enabled: bool,
+    /// An absolute path to the native `claude` executable chosen by the user; `None` uses
+    /// detection.
+    pub executable_path: Option<String>,
+}
+
+/// The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14). Every provider is
+/// optional. A file without this section reads as [`Default`] (Codex on, executable found by
+/// detection) except that a legacy `[provider]` `executable_path` stays the saved path.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CodexSettings {
+    /// Whether Codex's models are offered and its processes may start. A turned-off provider
+    /// starts no process, discovery or proof (REQ-063.1).
+    pub enabled: bool,
+    /// An absolute path to the native `codex` executable chosen by the user; `None` uses
+    /// detection. The `executable_path` of [`AgentConfiguration`] mirrors the resolved executable
+    /// for older builds; resolution reads this field.
+    pub executable_path: Option<String>,
+}
+
+impl Default for CodexSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            executable_path: None,
+        }
+    }
+}
+
+/// What Peer Spec found of one provider's installation (REQ-063.2). Reading it starts the
+/// provider's version check (for Claude Code also its sign-in check) only while the provider is
+/// turned on; only the sign-in state and method are read, never the account.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ProviderStatus {
+    pub provider: ProviderKind,
+    /// Whether the provider is turned on in Settings.
+    pub enabled: bool,
+    /// The executable that was checked; `None` when it is turned off or none was found.
+    pub executable_path: Option<String>,
+    /// The version the executable reported.
+    pub version: Option<String>,
+    pub state: InstallState,
+}
+
+/// The availability of one provider for turns.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum InstallState {
+    /// Turned off in Settings; nothing was started.
+    Disabled,
+    /// Installed, at least the minimum version and, where the provider has one, signed in.
+    Ready,
+    /// No native executable was found, or the saved path is not one.
+    NotInstalled,
+    /// The provider reports no sign-in; sign in through the provider itself.
+    NotSignedIn,
+    /// Older than the oldest version this Peer Spec supports.
+    TooOld { minimum: String },
+    /// Installed but could not be checked (the program failed or its report was not understood).
+    Unavailable { reason: String },
+}
+
 /// Existing saved provider selections predate capability switches and must retain their behavior.
 fn enabled_by_default() -> bool {
     true
@@ -128,6 +204,9 @@ pub struct AgentSetup {
     pub diagnostic: Option<String>,
     pub models: Vec<AgentModel>,
     pub configuration: Option<AgentConfiguration>,
+    /// The installation of every registered provider as this discovery found it; a turned-off
+    /// provider is `Disabled` and was not started.
+    pub providers: Vec<ProviderStatus>,
 }
 /// Durable execution state. Terminal states cannot accept clarification answers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

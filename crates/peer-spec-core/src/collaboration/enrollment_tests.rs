@@ -118,7 +118,7 @@ fn pair_offer_carries_the_mode_epoch_and_nonce() {
 fn admission_result_fields_follow_the_state() {
     let admission = Admission {
         member: uuid(MEMBER),
-        role: MemberRole::Contributor,
+        role: MemberRole::Editor,
         session: uuid(SESSION),
         epoch: uuid(EPOCH),
         membership_version: Sequence(3),
@@ -126,7 +126,7 @@ fn admission_result_fields_follow_the_state() {
     };
     let admitted = AdmissionResult::admitted(admission);
     let expected = format!(
-        r#"{{"state":"Admitted","member":"{MEMBER}","role":"contributor","session":"{SESSION}","epoch":"{EPOCH}","membership_version":"3","data_port":47001}}"#
+        r#"{{"state":"Admitted","member":"{MEMBER}","role":"editor","session":"{SESSION}","epoch":"{EPOCH}","membership_version":"3","data_port":47001}}"#
     );
     assert_eq!(payload(&admitted), expected.as_bytes());
     assert_eq!(

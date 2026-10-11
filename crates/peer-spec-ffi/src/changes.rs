@@ -90,6 +90,7 @@ pub enum SettingsArea {
     AgentEdits,
     Prompts,
     PromptRefinement,
+    Collaboration,
 }
 
 /// How a long operation registered under an interface-chosen identifier settled.
@@ -127,6 +128,8 @@ impl From<core::ChangeKind> for ChangeKind {
             // Native capability controls follow in the dated mac-session record. Keep the
             // existing Swift enum compilable; its resync refreshes adopted snapshots.
             core::ChangeKind::CollaborationChanged { .. } => Self::Resync,
+            // Sharing is not presented natively yet; a resync refreshes adopted snapshots.
+            core::ChangeKind::ShareChanged { .. } => Self::Resync,
             core::ChangeKind::CatalogChanged { generation } => Self::CatalogChanged { generation },
             core::ChangeKind::DocumentChanged {
                 specification_id,
@@ -196,6 +199,7 @@ impl From<core::ChangeKind> for ChangeKind {
                     core::SettingsArea::AgentEdits => SettingsArea::AgentEdits,
                     core::SettingsArea::Prompts => SettingsArea::Prompts,
                     core::SettingsArea::PromptRefinement => SettingsArea::PromptRefinement,
+                    core::SettingsArea::Collaboration => SettingsArea::Collaboration,
                 },
             },
             core::ChangeKind::DiscussionGroupChanged {

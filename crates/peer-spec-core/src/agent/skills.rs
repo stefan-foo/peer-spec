@@ -84,10 +84,14 @@ impl Workbench {
                 state.store.directory.join("skill-discovery/global"),
             )
         };
+        if !settings.codex.enabled {
+            return Ok(codex_off_catalog());
+        }
         fs::create_dir_all(&scratch)?;
         let (cwd, identity) = files::canonical_directory(&scratch)?;
+        let executable = persistence::codex_executable(&settings.codex)?;
         let mut response = discover_at(
-            saved_executable(&settings),
+            Some(&executable),
             &settings.switches,
             &cwd,
             &cwd,
@@ -117,14 +121,18 @@ impl Workbench {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
         let (settings, repository, scratch, project_name) = self.skill_context(owner)?;
+        if !settings.codex.enabled {
+            return Ok(codex_off_catalog());
+        }
         if !settings.switches.skills_enabled {
             return Ok(SkillCatalog {
                 skills: Vec::new(),
                 diagnostics: vec!["Skills are disabled in Provider Settings.".into()],
             });
         }
+        let executable = persistence::codex_executable(&settings.codex)?;
         let response = discover(
-            saved_executable(&settings),
+            Some(&executable),
             &settings.switches,
             &repository,
             &scratch,
@@ -153,8 +161,10 @@ impl Workbench {
             return Ok(());
         }
         let (settings, repository, scratch, _) = self.skill_context(owner)?;
+        super::providers::codex::executable::require_enabled(&settings.codex)?;
+        let executable = persistence::codex_executable(&settings.codex)?;
         let response = discover(
-            saved_executable(&settings),
+            Some(&executable),
             &settings.switches,
             &repository,
             &scratch,
@@ -220,13 +230,12 @@ impl Workbench {
     }
 }
 
-/// The provider executable of a saved model selection; `None` until one is saved, when the
-/// default executable resolution applies.
-fn saved_executable(settings: &persistence::ProviderSettings) -> Option<&Path> {
-    settings
-        .configuration
-        .as_ref()
-        .map(|configuration| Path::new(&configuration.executable_path))
+/// The skill catalog of a turned-off Codex: empty, with the reason, and nothing started.
+fn codex_off_catalog() -> SkillCatalog {
+    SkillCatalog {
+        skills: Vec::new(),
+        diagnostics: vec!["Skills come from Codex, which is turned off in Settings.".into()],
+    }
 }
 
 fn discover(

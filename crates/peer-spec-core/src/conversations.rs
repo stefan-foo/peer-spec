@@ -1,5 +1,6 @@
 //! Durable human conversations. SQLite commits own acknowledgements and ordering;
 //! neither message text nor opening a draft can start a provider or change source.
+use crate::people::{PersonId, PersonRef};
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
 mod actor;
@@ -8,6 +9,7 @@ mod drafts;
 mod export;
 mod inbox;
 pub(crate) mod preferences;
+pub(crate) mod shared;
 mod snapshot;
 mod summaries;
 pub use actor::Actor;
@@ -423,7 +425,92 @@ pub struct Message {
     pub actor: String,
     /// The same author as a typed value derived from `actor`; no stored format changes.
     pub author: Actor,
+    /// The person who wrote this version, or whose agent did for a provider message.
+    pub person: PersonRef,
+    /// Whether the message is confirmed by a shared specification's host. Local messages, and
+    /// every message outside a shared specification, are `Committed`.
+    pub sync: MessageSync,
     pub recorded_at: String,
+}
+
+impl Message {
+    /// Whether this is a message the person using this device wrote ([`is_own_human_message`]).
+    pub fn is_own(&self) -> bool {
+        is_own_human_message(&self.author, self.person.is_self)
+    }
+}
+
+/// Whether a message is the own person's human message: the precondition of correcting it.
+/// A remote person's message and any agent message, including one's own agent's, are not.
+pub fn is_own_human_message(author: &Actor, by_self: bool) -> bool {
+    author.is_local_human() && by_self
+}
+
+/// The replication state of a message (`messages.sync`). Transitions are owned by
+/// [`shared::set_message_sync`]: a local post queued for a shared specification's host becomes
+/// `Pending`; the host's receipt makes it `Committed` or `Rejected`; a retry of a rejected
+/// message makes it `Pending` again. A committed message never becomes rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum MessageSync {
+    Committed,
+    Pending,
+    Rejected,
+}
+
+impl MessageSync {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Committed => "committed",
+            Self::Pending => "pending",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+impl rusqlite::types::FromSql for MessageSync {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        match value.as_str()? {
+            "committed" => Ok(Self::Committed),
+            "pending" => Ok(Self::Pending),
+            "rejected" => Ok(Self::Rejected),
+            _ => Err(rusqlite::types::FromSqlError::Other(
+                "Invalid message sync state".into(),
+            )),
+        }
+    }
+}
+
+/// When a new message version or resolution was recorded: now on this device, or at the shared
+/// specification host's commit time (milliseconds since the Unix epoch), which replicated rows
+/// keep. Stored as the store's UTC text form `YYYY-MM-DDTHH:MM:SS.sssZ`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordedAt {
+    Now,
+    UnixMillis(u64),
+}
+
+impl RecordedAt {
+    /// The SQL expression of the time with its milliseconds bound as `?{parameter}`
+    /// ([`Self::millis`]); NULL milliseconds mean now.
+    fn sql(parameter: usize) -> String {
+        format!(
+            "COALESCE(strftime('%Y-%m-%dT%H:%M:%S',?{parameter}/1000,'unixepoch')||printf('.%03dZ',?{parameter}%1000),strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+        )
+    }
+
+    /// The milliseconds to bind for [`Self::sql`], NULL for now; refuses a time beyond the
+    /// wire's 2^53 bound.
+    fn millis(self) -> Result<Option<i64>, WorkbenchError> {
+        match self {
+            Self::Now => Ok(None),
+            Self::UnixMillis(ms) if ms < (1 << 53) => Ok(Some(ms as i64)),
+            Self::UnixMillis(_) => Err(WorkbenchError::InvalidInput(
+                "A recorded time is out of range.".into(),
+            )),
+        }
+    }
 }
 
 /// A committed submission receipt; retries return this same identity after restart.
@@ -1012,11 +1099,11 @@ impl Workbench {
     ) -> Result<Vec<Message>, WorkbenchError> {
         let state = self.writer()?;
         required_conversation(&state.store.connection, conversation_id)?;
-        let mut query = state.store.connection.prepare(
-            "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
-             WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT 50",
-        )?;
+             {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT 50"
+        ))?;
         Ok(query
             .query_map(params![conversation_id, after], message_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -1034,9 +1121,12 @@ impl Workbench {
             .store
             .connection
             .query_row(
-                "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+                &format!(
+                    "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
-             WHERE m.conversation_id=?1 AND m.actor='local-human' ORDER BY m.ordinal DESC LIMIT 1",
+             {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.actor='local-human'
+             ORDER BY m.ordinal DESC LIMIT 1"
+                ),
                 [conversation_id],
                 message_row,
             )
@@ -1054,19 +1144,16 @@ impl Workbench {
         valid_text("Correction", body, true)?;
         let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
-        let (conversation_id, version, actor): (String, i64, String) = transaction
-            .query_row(
-                "SELECT conversation_id,version,actor FROM messages WHERE id=?1",
-                [message_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?
+        let target = message_authorship(&transaction, message_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("The message does not exist.".into()))?;
-        if actor != "local-human" || version != expected_version {
+        if !is_own_human_message(&target.author, target.person.is_self())
+            || target.version != expected_version
+        {
             return Err(conflict(
                 "Only the observed version of your own message can be corrected.",
             ));
         }
+        let conversation_id = target.conversation_id.clone();
         let captured: bool = transaction.query_row(
             "SELECT EXISTS (
                 SELECT 1 FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id,
@@ -1088,20 +1175,15 @@ impl Workbench {
                 "This message has already been sent to an agent. Post a new message to correct it.",
             ));
         }
-        let version = next_version(version)?;
-        transaction.execute(
-            "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,?2,?3,'local-human')",
-            params![message_id,version,body],
-        )?;
-        transaction.execute(
-            "UPDATE messages SET version=?2 WHERE id=?1",
-            params![message_id, version],
-        )?;
-        record_human_message_version(&transaction, &conversation_id)?;
+        record_correction(&transaction, message_id, &target, body, RecordedAt::Now)?;
         let result = transaction.query_row(
-            "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
-             FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version WHERE m.id=?1",
-            [message_id], message_row,
+            &format!(
+                "SELECT {MESSAGE_COLUMNS} FROM messages m
+                 JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+                 {PERSON_JOIN} WHERE m.id=?1"
+            ),
+            [message_id],
+            message_row,
         )?;
         transaction.commit()?;
         publish_changed(&state, &conversation_id)?;
@@ -1125,11 +1207,11 @@ impl Workbench {
                 "The message does not exist.".into(),
             ));
         }
-        let mut query = state.store.connection.prepare(
-            "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id
-             WHERE m.id=?1 AND v.version>?2 ORDER BY v.version LIMIT 50",
-        )?;
+             {PERSON_JOIN} WHERE m.id=?1 AND v.version>?2 ORDER BY v.version LIMIT 50"
+        ))?;
         Ok(query
             .query_map(params![message_id, after_version], message_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -1154,7 +1236,7 @@ impl Workbench {
                 "This conversation changed. Review its latest messages and resolution before retrying.",
             ));
         }
-        record_resolution(&transaction, &conversation, resolved)?;
+        record_resolution(&transaction, &conversation, resolved, RecordedAt::Now)?;
         let result = required_conversation(&transaction, conversation_id)?;
         transaction.commit()?;
         publish_changed(&state, conversation_id)?;
@@ -1200,7 +1282,7 @@ impl Workbench {
         }
         let mut resolved = Vec::with_capacity(conversations.len());
         for conversation in conversations {
-            record_resolution(&transaction, &conversation, true)?;
+            record_resolution(&transaction, &conversation, true, RecordedAt::Now)?;
             resolved.push(required_conversation(&transaction, &conversation.id)?);
         }
         transaction.commit()?;
@@ -1238,15 +1320,28 @@ impl Workbench {
     }
 }
 
+/// Records a resolve or reopen of `conversation` at its observed message version, inside the
+/// caller's transaction. The event's actor is the person kind; resolution events name no person.
 fn record_resolution(
     connection: &Connection,
     conversation: &Conversation,
     resolved: bool,
+    recorded_at: RecordedAt,
 ) -> Result<(), WorkbenchError> {
     let version = next_version(conversation.resolution_version)?;
     connection.execute(
-        "INSERT INTO resolution_events(conversation_id,version,message_version,resolved,actor) VALUES(?1,?2,?3,?4,'local-human')",
-        params![conversation.id,version,conversation.message_version,resolved],
+        &format!(
+            "INSERT INTO resolution_events(conversation_id,version,message_version,resolved,actor,recorded_at)
+             VALUES(?1,?2,?3,?4,'local-human',{})",
+            RecordedAt::sql(5)
+        ),
+        params![
+            conversation.id,
+            version,
+            conversation.message_version,
+            resolved,
+            recorded_at.millis()?
+        ],
     )?;
     connection.execute(
         "UPDATE conversations SET resolution_version=?2,resolved=?3 WHERE id=?1",
@@ -1393,6 +1488,12 @@ fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
         latest_message_ordinal: r.get(10)?,
     })
 }
+/// The columns [`message_row`] maps, over `messages m`, one of its versions `v` and that
+/// version's person `p` ([`PERSON_JOIN`]).
+pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,m.sync";
+/// Joins the person of message version `v` as `p`.
+pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id";
+
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
     let body: String = r.get(4)?;
     Ok(Message {
@@ -1405,6 +1506,8 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         actor: r.get(5)?,
         author: r.get(5)?,
         recorded_at: r.get(6)?,
+        person: crate::people::person_ref(r, 7)?,
+        sync: r.get(10)?,
     })
 }
 fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {
@@ -1461,7 +1564,8 @@ fn conflict(message: &str) -> WorkbenchError {
 }
 
 /// Appends one provider-owned message inside the caller's transaction; a retry must match all evidence.
-/// This does not resolve/reopen the discussion or execute a provider.
+/// This does not resolve/reopen the discussion or execute a provider. The message is the own
+/// person's agent's.
 pub(crate) fn append_agent_message(
     connection: &Connection,
     conversation_id: &str,
@@ -1470,16 +1574,15 @@ pub(crate) fn append_agent_message(
     actor: &str,
 ) -> Result<(), WorkbenchError> {
     valid_id(message_id)?;
-    if !matches!(Actor::from_stored(actor), Ok(Actor::Provider { .. })) {
-        return Err(WorkbenchError::InvalidInput(
-            "Agent attribution requires a registered provider's model identity.".into(),
-        ));
-    }
-    if body.trim().is_empty() || body.len() > 4 * 1024 * 1024 {
-        return Err(WorkbenchError::Limit(
-            "Agent message must contain text within 4 MiB.".into(),
-        ));
-    }
+    let author = match Actor::from_stored(actor) {
+        Ok(author @ Actor::Provider { .. }) => author,
+        _ => {
+            return Err(WorkbenchError::InvalidInput(
+                "Agent attribution requires a registered provider's model identity.".into(),
+            ));
+        }
+    };
+    valid_agent_body(body)?;
     let existing = connection.query_row("SELECT m.conversation_id,v.body,v.actor FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=1 WHERE m.id=?1",[message_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((thread, text, author)) = existing {
         if thread != conversation_id || text != body || author != actor {
@@ -1490,36 +1593,26 @@ pub(crate) fn append_agent_message(
         return Ok(());
     }
     let conversation = required_conversation(connection, conversation_id)?;
-    let version = next_version(conversation.message_version)?;
-    connection.execute(
-        "INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,?3)",
-        params![message_id, conversation_id, actor],
-    )?;
-    connection.execute(
-        "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,?3)",
-        params![message_id, body, actor],
-    )?;
-    connection.execute(
-        "UPDATE conversations SET message_version=?2 WHERE id=?1",
-        params![conversation_id, version],
-    )?;
-    Ok(())
+    record_posted_message(
+        connection,
+        &conversation,
+        &NewMessage {
+            id: message_id,
+            body,
+            author: &author,
+            person: &PersonId::own(),
+            recorded_at: RecordedAt::Now,
+            sync: MessageSync::Committed,
+        },
+    )
 }
 
-/// Advances the message version for a message or correction by the local human, inside the
-/// caller's transaction. The author has seen their own text, so a discussion that was fully read
-/// stays read; one with unread replies keeps its acknowledgement, so the post cannot hide them.
-fn record_human_message_version(
-    connection: &Connection,
-    conversation_id: &str,
-) -> Result<(), WorkbenchError> {
-    connection.execute(
-        "UPDATE conversations SET message_version=message_version+1,
-            read_message_version=CASE WHEN read_message_version=message_version
-                THEN message_version+1 ELSE read_message_version END
-         WHERE id=?1",
-        [conversation_id],
-    )?;
+fn valid_agent_body(body: &str) -> Result<(), WorkbenchError> {
+    if body.trim().is_empty() || body.len() > 4 * 1024 * 1024 {
+        return Err(WorkbenchError::Limit(
+            "Agent message must contain text within 4 MiB.".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -1534,15 +1627,87 @@ pub(crate) fn post_question_answer(
     valid_id(message_id)?;
     let conversation = required_conversation(connection, conversation_id)?;
     valid_text(&conversation.title, body, true)?;
+    record_posted_message(
+        connection,
+        &conversation,
+        &NewMessage {
+            id: message_id,
+            body,
+            author: &Actor::LocalHuman,
+            person: &PersonId::own(),
+            recorded_at: RecordedAt::Now,
+            sync: MessageSync::Committed,
+        },
+    )
+}
+
+/// A message about to be posted by [`record_posted_message`]; the caller validated its text.
+struct NewMessage<'a> {
+    id: &'a str,
+    body: &'a str,
+    author: &'a Actor,
+    person: &'a PersonId,
+    recorded_at: RecordedAt,
+    sync: MessageSync,
+}
+
+/// Inserts a new message as version 1 and applies every posting side effect, inside the caller's
+/// transaction. The one place these effects exist, for local posting (submissions, question
+/// answers, agent output) and for shared posting ([`shared::post_shared_message`]):
+///
+/// - the discussion's message version advances; the own person's post keeps a fully read
+///   discussion read (they saw their text), any other post leaves it unread;
+/// - a person's post (of any device) declines the discussion's outstanding suggestions, except
+///   one whose source operation is already prepared, and reopens a resolved discussion;
+/// - a discussion created without a title ([`shared::insert_shared_conversation`]) takes its provisional
+///   name from its first message.
+///
+/// `conversation` is the discussion as read in this transaction before the post.
+fn record_posted_message(
+    connection: &Connection,
+    conversation: &Conversation,
+    message: &NewMessage<'_>,
+) -> Result<(), WorkbenchError> {
+    let actor = message.author.to_stored();
     connection.execute(
-        "INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,'local-human')",
-        params![message_id, conversation_id],
+        "INSERT INTO messages(id,conversation_id,version,actor,person_id,sync) VALUES(?1,?2,1,?3,?4,?5)",
+        params![
+            message.id,
+            conversation.id,
+            actor,
+            message.person.as_str(),
+            message.sync.as_str()
+        ],
     )?;
     connection.execute(
-        "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,'local-human')",
-        params![message_id, body],
+        &format!(
+            "INSERT INTO message_versions(message_id,version,body,actor,person_id,recorded_at)
+             VALUES(?1,1,?2,?3,?4,{})",
+            RecordedAt::sql(5)
+        ),
+        params![
+            message.id,
+            message.body,
+            actor,
+            message.person.as_str(),
+            message.recorded_at.millis()?
+        ],
     )?;
-    record_human_message_version(connection, conversation_id)?;
+    let by_person = message.author.is_local_human();
+    record_message_version(
+        connection,
+        &conversation.id,
+        is_own_human_message(message.author, message.person.is_self()),
+    )?;
+    if conversation.title.is_empty() && conversation.latest_message_ordinal.is_none() {
+        connection.execute(
+            "UPDATE conversations SET title=?2 WHERE id=?1 AND title_origin='fallback' AND title=''",
+            params![conversation.id, initial_title(message.body)],
+        )?;
+    }
+    if !by_person {
+        return Ok(());
+    }
     // Continuing the discussion declines its outstanding suggestions in the same transaction.
     // An already prepared source operation retains its recovery authority and evidence.
     connection.execute(
@@ -1550,10 +1715,98 @@ pub(crate) fn post_question_answer(
          WHERE conversation_id=?1 AND status IN ('\"Pending\"','\"Conflicted\"')
          AND NOT EXISTS(SELECT 1 FROM source_operations o WHERE o.proposal_id=proposals.id
              AND json_extract(o.journal,'$.status') IN ('Preparing','RecoveryRequired'))",
-        [conversation_id],
+        [&conversation.id],
     )?;
     if conversation.resolved {
-        record_resolution(connection, &conversation, false)?;
+        record_resolution(connection, conversation, false, message.recorded_at)?;
     }
     Ok(())
+}
+
+/// Advances the message version for a new message or correction, inside the caller's
+/// transaction. With `read_by_author` (the own person's post) a discussion that was fully read
+/// stays read; one with unread replies keeps its acknowledgement, so the post cannot hide them.
+fn record_message_version(
+    connection: &Connection,
+    conversation_id: &str,
+    read_by_author: bool,
+) -> Result<(), WorkbenchError> {
+    let current: i64 = connection.query_row(
+        "SELECT message_version FROM conversations WHERE id=?1",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    let version = next_version(current)?;
+    connection.execute(
+        "UPDATE conversations SET message_version=?2,
+            read_message_version=CASE WHEN ?3 AND read_message_version=message_version
+                THEN ?2 ELSE read_message_version END
+         WHERE id=?1",
+        params![conversation_id, version, read_by_author],
+    )?;
+    Ok(())
+}
+
+/// Who wrote a message's current version and in which discussion.
+struct MessageAuthorship {
+    conversation_id: String,
+    version: i64,
+    author: Actor,
+    person: PersonId,
+}
+
+fn message_authorship(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<MessageAuthorship>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT conversation_id,version,actor,person_id FROM messages WHERE id=?1",
+            [message_id],
+            |r| {
+                Ok(MessageAuthorship {
+                    conversation_id: r.get(0)?,
+                    version: r.get(1)?,
+                    author: r.get(2)?,
+                    person: r.get(3)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Records `body` as the next version of a person's message, by its author, inside the caller's
+/// transaction; earlier versions stay unchanged. The caller checked who may correct it.
+fn record_correction(
+    connection: &Connection,
+    message_id: &str,
+    target: &MessageAuthorship,
+    body: &str,
+    recorded_at: RecordedAt,
+) -> Result<(), WorkbenchError> {
+    let version = next_version(target.version)?;
+    connection.execute(
+        &format!(
+            "INSERT INTO message_versions(message_id,version,body,actor,person_id,recorded_at)
+             VALUES(?1,?2,?3,?4,?5,{})",
+            RecordedAt::sql(6)
+        ),
+        params![
+            message_id,
+            version,
+            body,
+            target.author.to_stored(),
+            target.person.as_str(),
+            recorded_at.millis()?
+        ],
+    )?;
+    connection.execute(
+        "UPDATE messages SET version=?2 WHERE id=?1",
+        params![message_id, version],
+    )?;
+    record_message_version(
+        connection,
+        &target.conversation_id,
+        is_own_human_message(&target.author, target.person.is_self()),
+    )
 }
