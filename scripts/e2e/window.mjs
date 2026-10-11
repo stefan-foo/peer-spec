@@ -203,6 +203,19 @@ export class AppWindow {
     await this.#clickQuery({ name, role }, options);
   }
 
+  /** Moves the real mouse to a point of the window, in CSS pixels from its top-left corner. */
+  async hoverAt(x, y) {
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  }
+
+  /** Clicks a point of the window with the real mouse (a point inside a frame reaches the frame). */
+  async clickAt(x, y) {
+    const mouse = { x, y, button: "left", clickCount: 1 };
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse });
+  }
+
   /** Types `text` into the focused element, as an input method commits it. */
   async type(text) {
     await this.send("Input.insertText", { text });

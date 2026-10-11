@@ -3,7 +3,7 @@
 // thread, replacing the reader), at 1200 x 800, 1500 x 1000 and 900 x 700.
 
 import { StepFailure } from "../window.mjs";
-import { addFixtureProject, openFixtureDocument, READER_FRAME } from "./fixture-project.mjs";
+import { addFixtureProject, openFixtureDocument, pointAtWord, POINTED_COMPOSER, READER_FRAME } from "./fixture-project.mjs";
 
 export const name = "discussions";
 export const description =
@@ -128,18 +128,11 @@ export async function run(app) {
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
 
-  // A block discussion: the renderer's start control on the first block opens a composer card.
-  await window.waitUntil("the reader to offer the start control", () =>
-    window.evaluateInFrame(READER_FRAME, `document.querySelector("button.discussion-start-control") !== null`),
-  );
-  const started = await window.evaluateInFrame(
-    READER_FRAME,
-    `(() => { const control = document.querySelector("button.discussion-start-control"); control?.click(); return control !== null; })()`,
-  );
-  if (!started) throw new StepFailure("The reader offers no control to start a block discussion.");
-  await window.waitForSelector(".inline-card .composer textarea");
+  // A block discussion: in comment pointer mode a word of the first paragraph opens a composer there
+  // (SPEC-015 REQ-090; comment-anywhere covers the modes).
+  await pointAtWord(window, "c", "small");
   await window.screenshot("00a-new-block-discussion");
-  await postComment(window, ".inline-card", "E2E block comment");
+  await postComment(window, POINTED_COMPOSER, "E2E block comment");
   await window.waitForName("Open in Discussions", { role: "button" });
   await window.press("Escape");
 

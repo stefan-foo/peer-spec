@@ -3,7 +3,7 @@ import { randomUUID, createHash } from "node:crypto";
 
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
-import { addFixtureProject, openFixtureDocument, READER_FRAME } from "./fixture-project.mjs";
+import { addFixtureProject, openFixtureDocument, pointAtWord, POINTED_COMPOSER, READER_FRAME } from "./fixture-project.mjs";
 
 export const name = "review";
 export const description =
@@ -126,20 +126,18 @@ async function expectUnchanged(window, specificationId, edits) {
   }
 }
 
-/** Posts a comment on the first block from the renderer's start control, so the overview has a discussion mark. */
+/** Posts a comment on a word of the first paragraph (comment pointer mode), so the overview has a discussion mark. */
 async function postBlockComment(window) {
-  await window.waitUntil("the reader's control to start a block discussion", () => window.evaluateInFrame(READER_FRAME,
-    `(() => { const control = document.querySelector("button.discussion-start-control"); control?.click(); return control !== null; })()`));
-  await window.waitForSelector(".inline-card .composer textarea");
+  await pointAtWord(window, "c", "small");
   const set = await window.evaluate(`(() => {
-    const select = document.querySelector('.inline-card select[aria-label="Message mode"]');
+    const select = document.querySelector('${POINTED_COMPOSER} select[aria-label="Message mode"]');
     if (select === null) return false;
     select.value = "comment";
     select.dispatchEvent(new Event("change", { bubbles: true }));
     return true;
   })()`);
-  if (!set) throw new StepFailure("No Message mode pop-up in the inline card.");
-  await window.click(".inline-card .composer textarea");
+  if (!set) throw new StepFailure("No Message mode pop-up in the pointed composer.");
+  await window.click(`${POINTED_COMPOSER} .composer textarea`);
   await window.type("E2E overview comment");
   await window.press("Enter");
   await window.waitForName("Open in Discussions", { role: "button" });

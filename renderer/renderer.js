@@ -569,6 +569,8 @@
     while (stage.firstChild) content.appendChild(stage.firstChild);
     documentRoot.replaceChildren(content);
     invalidateSourceElements();
+    // The pointer target was an element of the replaced document; the mode itself stays.
+    showPointerTarget(null);
     window.peerSpecDiagramViewports.installAll(pendingViewports, sourceGeneration).forEach((installed, index) => {
       if (!installed) {
         pendingViewports[index].container.title = "Diagram zoom is unavailable because its rendered dimensions are missing.";
@@ -870,6 +872,9 @@
     return true;
   };
 
+  // Block start controls ("+" in the gutter): the native macOS app's way to start a discussion until it adopts
+  // pointer mode (SPEC-015 REQ-090). A host turns them on with peerSpecSetDiscussionCreationEnabled; the Tauri
+  // host never does and uses pointer mode instead.
   function sendStartDiscussion(selection, geometry) {
     window.peerSpecPostToHost("startDiscussion", { generation: sourceGeneration, selection, geometry: geometry || null });
   }
@@ -1132,6 +1137,283 @@
     const control = block && discussionCreationControlsByBlock.get(block);
     if (!control || !discussionCreationSelection(block)) return false;
     control.click();
+    return true;
+  };
+
+  // --- Pointer mode (SPEC-015 REQ-090, DD-05) ------------------------------------------------------------------
+  // The host enters comment, ask or edit pointer mode (peerSpecSetPointerMode) and owns that choice: C, A, E and
+  // Escape pressed here only ask it to (pointerModeRequest). In pointer mode one box follows the target under the
+  // pointer: the word under it, or, over the empty part of an element, the smallest source-mapped element; code
+  // blocks and diagrams are whole objects. A click, the end of a drag or Enter posts commentTarget with the same
+  // span and offset selection as any rendered selection, which the core resolves; nothing is anchored here.
+  // Arrow keys move the target between elements, so the keyboard reaches every element the pointer does.
+  const pointerModes = new Set(["comment", "ask", "edit"]);
+  const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
+  const pointerObjectSelector = "pre, .diagram-source";
+  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .pointer-target-box`;
+  const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
+  // A host that never sets a pointer mode (the native macOS app, for now) offers none: C, A and E stay inert.
+  let pointerModeOffered = false;
+  let pointerMode = null;
+  // { kind: "word" | "selection" | "element" | "diagram", element, range: Range | null }
+  let pointerTarget = null;
+  let pointerBox = null;
+  let pointerMoveFrame = null;
+  let pointerMoveEvent = null;
+  // A drag that ended in a target: the click that follows it is not another target.
+  let pointerDragTargeted = false;
+
+  function pointerElementSelection(element) {
+    if (element.matches(".diagram-source")) {
+      const span = Number(element.getAttribute("data-ps-source"));
+      return Number.isInteger(span) && span >= 0 && span <= maximumSpanIndex
+        ? { startSpan: span, startOffset: 0, endSpan: span, endOffset: 0 } : null;
+    }
+    const sources = element.matches("[data-ps-source]") ? [element] : [];
+    element.querySelectorAll("[data-ps-source]").forEach(source => {
+      if (!source.closest(`${ownedInlineSlotSelector}, .diagram-source`)) sources.push(source);
+    });
+    return discussionCreationSelectionForSources(sources);
+  }
+
+  function pointerRangeSelection(range) {
+    const start = sourceEndpoint(range.startContainer, range.startOffset);
+    const end = sourceEndpoint(range.endContainer, range.endOffset);
+    return start && end ? { startSpan: start.span, startOffset: start.offset, endSpan: end.span, endOffset: end.offset } : null;
+  }
+
+  function pointerSelection(target) {
+    return target.range ? pointerRangeSelection(target.range) : pointerElementSelection(target.element);
+  }
+
+  function pointerElementTarget(element) {
+    if (!pointerElementSelection(element)) return null;
+    return { kind: element.matches(".diagram-source") ? "diagram" : "element", element, range: null };
+  }
+
+  // The word under the point: caretRangeFromPoint answers the nearest caret even beside the end of a line, so
+  // the word's own rectangles must hold the point.
+  function pointerWordAt(x, y, element) {
+    const caret = document.caretRangeFromPoint(x, y);
+    const node = caret?.startContainer;
+    if (!node || node.nodeType !== Node.TEXT_NODE || !element.contains(node) || !sourceEndpoint(node, 0)) return null;
+    for (const segment of wordSegmenter.segment(node.data)) {
+      const end = segment.index + segment.segment.length;
+      if (!segment.isWordLike || caret.startOffset < segment.index || caret.startOffset > end) continue;
+      const range = document.createRange();
+      range.setStart(node, segment.index);
+      range.setEnd(node, end);
+      const under = Array.from(range.getClientRects()).some(rect =>
+        x >= rect.left - 1 && x <= rect.right + 1 && y >= rect.top - 1 && y <= rect.bottom + 1);
+      if (under) return range;
+    }
+    return null;
+  }
+
+  function pointerTargetAt(x, y, node) {
+    const element = node instanceof Element ? node : node?.parentElement;
+    if (!element || !documentRoot.contains(element) || element.closest(pointerExcludedSelector)) return null;
+    const object = element.closest(pointerObjectSelector);
+    if (object && documentRoot.contains(object)) return pointerElementTarget(object);
+    const host = element.closest(pointerElementSelector);
+    if (!host || !documentRoot.contains(host)) return null;
+    const word = pointerWordAt(x, y, host);
+    if (word) return { kind: "word", element: host, range: word };
+    for (let candidate = host; candidate && documentRoot.contains(candidate);
+      candidate = candidate.parentElement?.closest(pointerElementSelector)) {
+      const target = pointerElementTarget(candidate);
+      if (target) return target;
+    }
+    return null;
+  }
+
+  function pointerTargetRect(target) {
+    return (target.range || target.element).getBoundingClientRect();
+  }
+
+  function showPointerTarget(target) {
+    pointerTarget = target;
+    const root = document.documentElement;
+    root.classList.toggle("pointer-over-text", target?.kind === "word");
+    root.classList.toggle("pointer-over-object", target !== null && target.element.matches(pointerObjectSelector));
+    if (!target) {
+      pointerBox?.classList.remove("pointer-target-visible");
+      return;
+    }
+    let appeared = false;
+    if (!pointerBox || !documentRoot.contains(pointerBox)) {
+      pointerBox = document.createElement("div");
+      pointerBox.className = "pointer-target-box";
+      pointerBox.setAttribute("aria-hidden", "true");
+      documentRoot.appendChild(pointerBox);
+      appeared = true;
+    } else if (!pointerBox.classList.contains("pointer-target-visible")) {
+      appeared = true;
+    }
+    const rect = pointerTargetRect(target);
+    const rootRect = documentRoot.getBoundingClientRect();
+    // Client rectangles include the host's magnification (zoom on the root); the box's own pixels are scaled by it.
+    const scale = documentRoot.currentCSSZoom || 1;
+    const [padX, padY] = target.kind === "word" || target.kind === "selection" ? [2, 1] : [6, 4];
+    pointerBox.dataset.kind = target.kind === "word" || target.kind === "selection" ? "text" : "element";
+    // A box that appears starts at its target and only fades in; it glides only between targets.
+    if (appeared) pointerBox.style.transition = "none";
+    pointerBox.style.width = `${rect.width / scale + padX * 2}px`;
+    pointerBox.style.height = `${rect.height / scale + padY * 2}px`;
+    pointerBox.style.transform = `translate(${(rect.left - rootRect.left) / scale - padX}px, ${(rect.top - rootRect.top) / scale - padY}px)`;
+    if (appeared) {
+      pointerBox.getBoundingClientRect();
+      pointerBox.style.removeProperty("transition");
+    }
+    pointerBox.classList.add("pointer-target-visible");
+  }
+
+  function postCommentTarget(target, mode) {
+    const selection = pointerSelection(target);
+    if (!selection) return false;
+    window.peerSpecPostToHost("commentTarget", {
+      generation: sourceGeneration, mode, kind: target.kind, selection,
+      geometry: normalizedGeometry(pointerTargetRect(target))
+    });
+    return true;
+  }
+
+  function requestPointerMode(mode) {
+    window.peerSpecPostToHost("pointerModeRequest", { generation: sourceGeneration, mode });
+  }
+
+  // The reader's text selection as a target, when it maps to source.
+  function selectedTextTarget() {
+    const selection = window.getSelection();
+    if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
+    const range = selection.getRangeAt(0);
+    if (!pointerRangeSelection(range)) return null;
+    const element = range.commonAncestorContainer instanceof Element
+      ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    return element ? { kind: "selection", element, range: range.cloneRange() } : null;
+  }
+
+  // The elements the keyboard steps through: the innermost ones (a paragraph, not the list item around it).
+  function pointerKeyboardElements() {
+    return Array.from(documentRoot.querySelectorAll(pointerElementSelector)).filter(element =>
+      !element.closest(pointerExcludedSelector)
+      && (element.matches(pointerObjectSelector) || element.querySelector(pointerElementSelector) === null)
+      && pointerElementSelection(element) !== null);
+  }
+
+  function revealPointerTarget(target) {
+    const rect = pointerTargetRect(target);
+    const top = viewportY(rect.top);
+    const bottom = viewportY(rect.bottom);
+    const height = viewportHeight();
+    const offset = viewportOffset();
+    if (top < 0) scrollViewportTo(offset.x, offset.y + top - 16);
+    else if (bottom > height) scrollViewportTo(offset.x, offset.y + Math.min(top - 16, bottom - height + 16));
+  }
+
+  // The first target of the keyboard: the open discussion's element, else the first element in view.
+  function initialKeyboardElement(elements) {
+    const focused = focusedDiscussionMarkerID
+      ? discussionHighlightElement(discussionSourceElement(focusedDiscussionMarkerID)) : null;
+    const inFocused = focused ? elements.find(element => focused === element || focused.contains(element)) : undefined;
+    return inFocused || elements.find(element => viewportY(element.getBoundingClientRect().bottom) > 0) || null;
+  }
+
+  function stepPointerTarget(direction) {
+    const elements = pointerKeyboardElements();
+    if (elements.length === 0) return;
+    const current = pointerTarget
+      ? elements.findIndex(element => element === pointerTarget.element || element.contains(pointerTarget.element)
+        || pointerTarget.element.contains(element))
+      : -1;
+    const next = current === -1 ? initialKeyboardElement(elements)
+      : elements[Math.max(0, Math.min(elements.length - 1, current + direction))];
+    const target = next ? pointerElementTarget(next) : null;
+    if (!target) return;
+    showPointerTarget(target);
+    revealPointerTarget(target);
+  }
+
+  document.addEventListener("pointermove", event => {
+    if (pointerMode === null) return;
+    pointerMoveEvent = event;
+    if (pointerMoveFrame !== null) return;
+    pointerMoveFrame = requestAnimationFrame(() => {
+      pointerMoveFrame = null;
+      const latest = pointerMoveEvent;
+      // While a drag selects text the selection is the target, taken when the drag ends.
+      if (pointerMode === null || !latest || latest.buttons & 1) return;
+      showPointerTarget(pointerTargetAt(latest.clientX, latest.clientY, latest.target));
+    });
+  }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => {
+    if (pointerMode !== null) showPointerTarget(null);
+  });
+  document.addEventListener("pointerup", event => {
+    if (pointerMode === null || event.button !== 0) return;
+    const selected = selectedTextTarget();
+    if (!selected) return;
+    pointerDragTargeted = postCommentTarget(selected, pointerMode);
+    if (pointerDragTargeted) window.getSelection()?.removeAllRanges();
+  });
+  // Capturing: in pointer mode a click chooses a target and never follows a link or selects a diagram.
+  document.addEventListener("click", event => {
+    if (pointerMode === null) return;
+    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!element || !documentRoot.contains(element) || element.closest(pointerExcludedSelector)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (pointerDragTargeted) {
+      pointerDragTargeted = false;
+      return;
+    }
+    const target = pointerTargetAt(event.clientX, event.clientY, event.target);
+    if (target) postCommentTarget(target, pointerMode);
+  }, true);
+  // Capturing, so that arrow keys move the target before the host shim scrolls with them.
+  document.addEventListener("keydown", event => {
+    if (!pointerModeOffered || event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey
+      || event.isComposing) return;
+    const element = event.target instanceof Element ? event.target : null;
+    if (element?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+    // A discussion transcript is not a document to comment on.
+    if (documentRoot.querySelector(":scope > .discussion-transcript, :scope > .native-message-body")) return;
+    const requested = { c: "comment", a: "ask", e: "edit" }[event.key.toLowerCase()];
+    if (requested && !event.shiftKey) {
+      event.preventDefault();
+      // With text selected the key opens the composer on the selection in that mode.
+      const selected = selectedTextTarget();
+      if (selected && postCommentTarget(selected, requested)) window.getSelection()?.removeAllRanges();
+      else requestPointerMode(pointerMode === requested ? null : requested);
+      return;
+    }
+    if (pointerMode === null || event.shiftKey) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      requestPointerMode(null);
+    } else if (event.key === "Enter") {
+      if (!pointerTarget) stepPointerTarget(1);
+      if (pointerTarget) {
+        event.preventDefault();
+        postCommentTarget(pointerTarget, pointerMode);
+      }
+    } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      stepPointerTarget(event.key === "ArrowDown" ? 1 : -1);
+    }
+  }, true);
+
+  /// The host's pointer mode: `comment`, `ask`, `edit`, or null to leave it. It outlives renders.
+  window.peerSpecSetPointerMode = function (mode) {
+    if (mode !== null && !pointerModes.has(mode)) return false;
+    pointerModeOffered = true;
+    pointerMode = mode;
+    pointerDragTargeted = false;
+    const root = document.documentElement;
+    root.classList.toggle("pointer-mode", mode !== null);
+    if (mode === null) delete root.dataset.pointerMode;
+    else root.dataset.pointerMode = mode;
+    showPointerTarget(null);
     return true;
   };
 
