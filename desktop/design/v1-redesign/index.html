@@ -111,8 +111,11 @@ p { margin: 0; }
 .crumb .spec:hover { background: var(--hover); }
 .crumb .spec span { overflow: hidden; text-overflow: ellipsis; }
 .tb .grow { flex: 1; min-width: 12px; }
-.search { width: 260px; height: 26px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); display: flex; align-items: center; gap: 6px; padding: 0 6px 0 8px; color: var(--t3); flex: none; cursor: text; }
-.search span { flex: 1; }
+.search { flex: 0 1 260px; min-width: 120px; white-space: nowrap; height: 26px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); display: flex; align-items: center; gap: 6px; padding: 0 6px 0 8px; color: var(--t3); flex: none; cursor: text; }
+.search span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.search svg, .search kbd { flex: none; }
+.pill, .crumb .proj { white-space: nowrap; }
+.crumb { flex: 0 1 auto; }
 .pill { height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 13px; border: 0; cursor: pointer; font-weight: 500; flex: none; }
 .pill.att { background: var(--att-soft); color: var(--att); }
 .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
@@ -465,7 +468,6 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 @media (max-width: 900px) {
   .doc-grid { grid-template-columns: 1fr; gap: 0; }
   .toc { position: static; grid-auto-flow: row; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); margin-bottom: 12px; }
-  .search { width: 180px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -899,9 +901,9 @@ function titlebar() {
     <button class="ib" aria-label="App menu" title="App menu: Settings, Git, Add project, Quit">${ic("more")}</button>
     <div class="crumb">${crumb}</div>
     <div class="grow"></div>
-    <div class="search" data-act="palette">${ic("search")}<span>Search or run a command</span><kbd>Ctrl K</kbd></div>
+    <div class="search" data-act="palette">${ic("search")}<span>${S.width < 1200 ? "Search" : "Search or run a command"}</span><kbd>Ctrl K</kbd></div>
     <button class="pill att" data-act="agents" title="Agent work · Ctrl+Shift+A"><span class="dot"></span>2 need you</button>
-    <button class="pill work" data-act="agents" title="Agent work"><span class="spin"></span>2 working</button>
+    <button class="pill work" data-act="agents" title="2 agents working"><span class="spin"></span>${S.width < 1200 ? "2" : "2 working"}</button>
     ${inSpec ? `<button class="ib panel-toggle" data-act="pnl" aria-label="Toggle discussions (Ctrl+Shift+D)" title="Discussions · Ctrl+Shift+D" aria-pressed="${S.effPnl !== "closed"}">${ic("panel")}<span class="count">2</span></button>` : ""}
     <div class="caps" aria-hidden="true"><i>${ic("min")}</i><i>${ic("max")}</i><i>${ic("x")}</i></div>
   </div>`;
