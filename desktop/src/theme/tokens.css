@@ -214,6 +214,7 @@
   --size-toolbar-height: 40px; /* the unified title bar */
   --size-toolbar-item: 28px; /* icon button hit area; small 24 */
   --size-toolbar-item-small: 24px;
+  --size-document-bar-height: 36px; /* the bar of document tabs under the title bar */
   --size-traffic-lights: 76px; /* room the macOS window buttons need at the start */
   --size-caption-button: 46px; /* Windows caption button width */
   --size-sidebar-width: 310px;

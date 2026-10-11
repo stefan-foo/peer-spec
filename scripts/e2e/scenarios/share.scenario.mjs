@@ -58,7 +58,7 @@ export async function run(app) {
   if (!group.avatars[0].startsWith("Alex (you)")) throw new StepFailure(`The first avatar is ${JSON.stringify(group.avatars[0])}.`);
   await window.screenshot("05-toolbar-shared");
 
-  // Narrow windows: the avatar row leaves first, then the Share label; the button stays (WindowToolbar.css).
+  // Narrow windows: the avatar row leaves first, then the Share label; the button stays (TitleBar.css).
   // The content column is the window width less the sidebar, about 310 px.
   for (const width of [1200, 1100, 1000, 900]) {
     await viewport(window, width, 800);

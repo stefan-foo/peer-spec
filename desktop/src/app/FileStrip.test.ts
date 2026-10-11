@@ -33,9 +33,6 @@ const many = [
   entry("docs/c.md"),
 ];
 
-/** The trailing Discussions tab while Document is shown and nothing needs the person. */
-const discussionsTab = { selected: false, count: null, onShow: () => undefined };
-
 function tabs(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>('[role="tablist"] [role="tab"]')];
 }
@@ -55,19 +52,16 @@ function typeInto(field: HTMLInputElement, text: string): void {
 }
 
 function strip(documents: DocumentEntry[], shownPath: string | null, onOpen = vi.fn()) {
-  return mount(h(FileStrip, { discussions: discussionsTab, documents, shownPath, onOpen }));
+  return mount(h(FileStrip, { documents, shownPath, onOpen }));
 }
 
 describe("FileStrip", () => {
-  it("shows quick tabs for the conventional documents, the switcher and Discussions", () => {
+  it("shows quick tabs for the conventional documents and the Documents pop-up", () => {
     const view = strip(conventional, "requirements.md");
-    expect(query(view.container, '[role="tablist"]').getAttribute("aria-label")).toBe(
-      "Documents and discussions",
-    );
-    expect(labels(view.container)).toEqual(["Requirements", "Design", "Tasks", "", "Discussions"]);
+    expect(query(view.container, '[role="tablist"]').getAttribute("aria-label")).toBe("Documents");
+    expect(labels(view.container)).toEqual(["Requirements", "Design", "Tasks", ""]);
     expect(tabs(view.container).map((tab) => tab.getAttribute("aria-selected"))).toEqual([
       "true",
-      "false",
       "false",
       "false",
       "false",
@@ -78,7 +72,7 @@ describe("FileStrip", () => {
 
   it("shows only the switcher, naming the shown file, when no conventional document exists", () => {
     const view = strip(many, "docs/b.md");
-    expect(labels(view.container)).toEqual(["docs/b.md", "Discussions"]);
+    expect(labels(view.container)).toEqual(["docs/b.md"]);
     const switcher = tabs(view.container)[0] as HTMLElement;
     expect(switcher.title).toBe("docs/b.md");
     expect(switcher.getAttribute("aria-selected")).toBe("true");
@@ -89,36 +83,23 @@ describe("FileStrip", () => {
   it("names a shown file that has no quick tab on the switcher, which is then the selected tab", () => {
     const view = strip(conventional, "adrs/ADR-001-opening.md");
     const all = tabs(view.container);
-    expect(labels(view.container)).toEqual([
-      "Requirements",
-      "Design",
-      "Tasks",
-      "adrs/ADR-001-opening.md",
-      "Discussions",
-    ]);
-    expect(all.map((tab) => tab.getAttribute("aria-selected"))).toEqual([
-      "false",
-      "false",
-      "false",
-      "true",
-      "false",
-    ]);
-    expect(all.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, 0, -1]);
+    expect(labels(view.container)).toEqual(["Requirements", "Design", "Tasks", "adrs/ADR-001-opening.md"]);
+    expect(all.map((tab) => tab.getAttribute("aria-selected"))).toEqual(["false", "false", "false", "true"]);
+    expect(all.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, 0]);
     view.unmount();
   });
 
   it("makes the selected tab the one tab stop, the first with none shown", () => {
     const view = strip(conventional, "design.md");
-    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1, -1]);
+    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([-1, 0, -1, -1]);
     view.rerender(
       h(FileStrip, {
-        discussions: discussionsTab,
         documents: conventional,
         shownPath: null,
         onOpen: vi.fn(),
       }),
     );
-    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+    expect(tabs(view.container).map((tab) => tab.tabIndex)).toEqual([0, -1, -1, -1]);
     view.unmount();
   });
 
@@ -191,35 +172,9 @@ describe("FileStrip", () => {
     view.unmount();
   });
 
-  it("keeps only Discussions for a specification without documents", () => {
+  it("draws no tabs for a specification without documents", () => {
     const view = strip([], null);
-    expect(labels(view.container)).toEqual(["Discussions"]);
-    view.unmount();
-  });
-
-  it("selects only the Discussions tab while Discussions is shown, with its needs-you count", () => {
-    const onShow = vi.fn();
-    const view = mount(
-      h(FileStrip, {
-        discussions: { selected: true, count: "2", onShow },
-        documents: conventional,
-        shownPath: "requirements.md",
-        onOpen: vi.fn(),
-      }),
-    );
-    const all = tabs(view.container);
-    expect(all.map((tab) => tab.getAttribute("aria-selected"))).toEqual([
-      "false",
-      "false",
-      "false",
-      "false",
-      "true",
-    ]);
-    expect(all.map((tab) => tab.tabIndex)).toEqual([-1, -1, -1, -1, 0]);
-    const discussions = all.at(-1) as HTMLElement;
-    expect(discussions.textContent).toBe("Discussions2, 2 need you");
-    click(discussions);
-    expect(onShow).toHaveBeenCalledTimes(1);
+    expect(labels(view.container)).toEqual([]);
     view.unmount();
   });
 });
