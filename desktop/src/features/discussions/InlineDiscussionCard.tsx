@@ -12,6 +12,7 @@ import {
 import { Icon, IconButton } from "../../components";
 import type { Draft } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
+import { cancelsOnEscape } from "../composer/escapeCancel";
 import {
   type BlockPlacement,
   cardFrame,
@@ -129,8 +130,7 @@ export function InlineDiscussionCard({
   }, [host, draftCard, closeInline, closeInlineDraft]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    const inDialog = event.target instanceof Element && event.target.closest("dialog") !== null;
-    if (event.key === "Escape" && !event.defaultPrevented && !inDialog) {
+    if (cancelsOnEscape(event)) {
       event.preventDefault();
       close();
     }

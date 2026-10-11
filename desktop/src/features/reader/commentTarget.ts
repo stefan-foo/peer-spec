@@ -37,7 +37,12 @@ export interface SelectedPassage {
   rect: TargetRect | null;
 }
 
-const pointerModes: readonly PointerMode[] = ["comment", "ask", "edit"];
+/** The pointer modes with the key that chooses each and the name it carries in controls and tooltips. */
+export const pointerModeChoices: ReadonlyArray<{ mode: PointerMode; key: string; label: string }> = [
+  { mode: "comment", key: "C", label: "Comment" },
+  { mode: "ask", key: "A", label: "Ask" },
+  { mode: "edit", key: "E", label: "Edit" },
+];
 const targetKinds: readonly CommentTargetKind[] = ["word", "selection", "element", "diagram"];
 
 /** The composer mode a pointer mode opens: Edit asks the agent to change the specification. */
@@ -47,13 +52,13 @@ export function composerModeOf(mode: PointerMode): DiscussionComposerMode {
 
 /** The pointer mode a key chooses (C, A or E, either case), or `null` for any other key. */
 export function pointerModeOfKey(key: string): PointerMode | null {
-  return pointerModes.find((mode) => mode[0] === key.toLowerCase() && key.length === 1) ?? null;
+  return pointerModeChoices.find((choice) => choice.key.toLowerCase() === key.toLowerCase())?.mode ?? null;
 }
 
 /** A pointer mode a payload names, `null` for none, or `undefined` when the value names no mode. */
 export function parsePointerMode(value: unknown): PointerMode | null | undefined {
   if (value === null) return null;
-  return pointerModes.find((mode) => mode === value);
+  return pointerModeChoices.find((choice) => choice.mode === value)?.mode;
 }
 
 function field(value: unknown, name: string): unknown {
@@ -64,12 +69,16 @@ function finite(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) ? value : null;
 }
 
+/** The named fields of `value`, in order, or `null` unless every one is a finite number. */
+function numbers(value: unknown, names: readonly string[]): number[] | null {
+  const read = names.map((name) => finite(field(value, name)));
+  return read.every((entry) => entry !== null) ? read : null;
+}
+
 function parseSelection(value: unknown): RenderedSelection | null {
-  const start = finite(field(value, "startSpan"));
-  const startOffset = finite(field(value, "startOffset"));
-  const end = finite(field(value, "endSpan"));
-  const endOffset = finite(field(value, "endOffset"));
-  if (start === null || startOffset === null || end === null || endOffset === null) return null;
+  const read = numbers(value, ["startSpan", "startOffset", "endSpan", "endOffset"]);
+  if (read === null) return null;
+  const [start, startOffset, end, endOffset] = read as [number, number, number, number];
   return { start_span: start, start_offset: startOffset, end_span: end, end_offset: endOffset };
 }
 
@@ -79,11 +88,9 @@ function parseSelection(value: unknown): RenderedSelection | null {
  * fraction of the frame's size is a position in the content.
  */
 function parseRect(value: unknown, frame: { width: number; height: number }): TargetRect | null {
-  const x = finite(field(value, "x"));
-  const y = finite(field(value, "y"));
-  const width = finite(field(value, "width"));
-  const height = finite(field(value, "height"));
-  if (x === null || y === null || width === null || height === null) return null;
+  const read = numbers(value, ["x", "y", "width", "height"]);
+  if (read === null) return null;
+  const [x, y, width, height] = read as [number, number, number, number];
   return {
     left: x * frame.width,
     top: y * frame.height,
