@@ -1399,7 +1399,10 @@
   // Capturing: in pointer mode a click chooses a target and never follows a link or selects a diagram.
   document.addEventListener("click", event => {
     if (pointerMode === null) return;
-    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
+    // The press captured the pointer on the document for selection autoscroll, so the click names the
+    // document itself; the target is what lies under the point.
+    const under = document.elementFromPoint(event.clientX, event.clientY) ?? event.target;
+    const element = under instanceof Element ? under : under?.parentElement;
     if (!element || !documentRoot.contains(element) || element.closest(pointerExcludedSelector)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1407,7 +1410,7 @@
       pointerDragTargeted = false;
       return;
     }
-    const target = pointerTargetAt(event.clientX, event.clientY, event.target);
+    const target = pointerTargetAt(event.clientX, event.clientY, element);
     if (target) postCommentTarget(target, pointerMode);
   }, true);
   // Capturing, so that arrow keys move the target before the host shim scrolls with them.
