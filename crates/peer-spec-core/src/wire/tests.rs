@@ -660,7 +660,9 @@ fn creation_review_wire_shapes_are_pinned() {
         predecessor_id: None,
         conversation_id: "discussion".into(),
         project_id: "project".into(),
-        run_id: "run".into(),
+        origin: crate::review::ProposalOrigin::LocalRun {
+            run_id: "run".into(),
+        },
         rationale: "Rationale".into(),
         title: "Title".into(),
         root: "specs".into(),
@@ -691,7 +693,9 @@ fn specification_origin_wire_is_explicit() {
     let origin = crate::SpecificationOrigin {
         creation_proposal_id: "proposal".into(),
         conversation_id: "discussion".into(),
-        run_id: "run".into(),
+        origin: crate::review::ProposalOrigin::LocalRun {
+            run_id: "run".into(),
+        },
         files: vec![("requirements.md".into(), "revision".into())],
     };
     assert_eq!(

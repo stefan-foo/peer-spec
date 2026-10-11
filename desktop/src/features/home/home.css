@@ -53,16 +53,6 @@
   min-height: 120px;
 }
 
-.home-start-reason {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* The project pop-up: a compact borderless control, the folder glyph, the name and a chevron. */
 .home-project-selector {
   display: inline-flex;

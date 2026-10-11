@@ -409,6 +409,32 @@
     if (find.current >= 0) CSS.highlights.set("peer-spec-find-current", new Highlight(find.ranges[find.current]));
   }
 
+  // A render replaces the document's nodes, which collapses the ranges that were inside them (to an empty range in
+  // the document root, which is still connected) and leaves nothing painted.
+  function findIsStale() {
+    return find.ranges.some(range => range.collapsed || !range.startContainer.isConnected);
+  }
+
+  // Finds the same query again in the replaced text, keeping the selected match's place, and paints it. The host is
+  // not scrolled: the person did not ask for another match.
+  let findRefreshing = false;
+  function refreshFind() {
+    findRefreshing = false;
+    if (find.query === "" || !findIsStale()) return;
+    const ranges = matchesOf(find.query);
+    find = { query: find.query, ranges, current: ranges.length === 0 ? -1 : Math.min(Math.max(find.current, 0), ranges.length - 1) };
+    paintFind();
+  }
+
+  // This script runs in the head, before the document root exists.
+  document.addEventListener("DOMContentLoaded", () => {
+    new MutationObserver(() => {
+      if (find.query === "" || findRefreshing) return;
+      findRefreshing = true;
+      queueMicrotask(refreshFind);
+    }).observe(document.getElementById("document"), { childList: true, subtree: true, characterData: true });
+  }, { once: true });
+
   window.peerSpecClearFind = function () {
     find = { query: "", ranges: [], current: -1 };
     paintFind();
@@ -423,8 +449,7 @@
       window.peerSpecClearFind();
       return { count: 0, current: 0 };
     }
-    const stale = find.ranges.length > 0 && !find.ranges[0].startContainer.isConnected;
-    if (step === "first" || query !== find.query || stale) {
+    if (step === "first" || query !== find.query || findIsStale()) {
       const ranges = matchesOf(query);
       // The first match at or below the top of the view, else the first of the document.
       const below = ranges.findIndex(range => range.getBoundingClientRect().bottom + window.scrollY > hostOffset);

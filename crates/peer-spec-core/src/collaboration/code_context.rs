@@ -15,6 +15,7 @@
 //!
 //! Dependency direction: uses `share` (the wire state), `repository` (Git inspection) and the
 //! catalog; `hosting` and `replica` use it; nothing it uses depends on it.
+use super::identity::KeyPin;
 use super::share::RepositoryState;
 use crate::repository::{CheckoutState, checkout_state};
 use crate::{Cancellation, CatalogSnapshot, CoreState, Workbench, WorkbenchError};
@@ -49,8 +50,14 @@ pub enum CodeContextState {
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PersonContext {
-    /// The person's name; empty for this device's own person on a guest, who is "you".
+    /// The person's name; empty for this device's own person on a guest, who is "you". Display
+    /// only: two people may share a name, so interfaces match a person by `pin`.
     pub person: String,
+    /// The device key pin (lowercase hex) the host authenticated for this person: the identity
+    /// interfaces match people on. `None` for this device's own person (matched by `is_self`)
+    /// and for a member whose device is not recorded yet.
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub pin: Option<KeyPin>,
     pub is_self: bool,
     pub is_host: bool,
     /// The checked-out branch, for information; `None` when detached or without code context.
@@ -77,6 +84,8 @@ pub struct CodeContextStatus {
 #[derive(Clone, Debug)]
 pub(crate) struct PresentPerson {
     pub label: String,
+    /// The person's device key pin; `None` for this device's own person or an unrecorded member.
+    pub pin: Option<KeyPin>,
     pub is_self: bool,
     pub is_host: bool,
     pub repository: Option<RepositoryState>,
@@ -126,6 +135,7 @@ pub(crate) fn status(people: Vec<PresentPerson>) -> Option<CodeContextStatus> {
                 .as_ref()
                 .is_some_and(|repository| repository.outside_spec_changes),
             person: person.label,
+            pin: person.pin,
             is_self: person.is_self,
             is_host: person.is_host,
         })

@@ -7,6 +7,7 @@ import { checkoutLabel, codeNote, divergenceText, personFor } from "./codeContex
 function person(overrides: Partial<PersonContext>): PersonContext {
   return {
     person: "Ana",
+    pin: "a".repeat(64),
     is_self: false,
     is_host: false,
     branch: "main",
@@ -56,15 +57,32 @@ describe("code context wording", () => {
     const ana = person({ outside_spec_changes: true });
     expect(codeNote(ana)).toBe("main @abc1234 · uncommitted code changes");
     expect(codeNote(person({ head_short: null, branch: null }))).toBeNull();
-    const context = status([ana, person({ person: "", is_self: true })], true);
-    const avatar = { key: "a", name: "Ana", isSelf: false, connected: true, openFile: "design.md" };
+    const context = status([ana, person({ person: "", pin: null, is_self: true })], true);
+    const avatar = {
+      key: "a",
+      pin: "a".repeat(64),
+      name: "Ana",
+      isSelf: false,
+      connected: true,
+      openFile: "design.md",
+    };
     const found = personFor(context, avatar);
     expect(found).toBe(ana);
     expect(avatarTooltip({ ...avatar, code: codeNote(ana) })).toBe(
       "Ana · viewing design.md · main @abc1234 · uncommitted code changes",
     );
-    expect(personFor(context, { name: "You", isSelf: true })?.is_self).toBe(true);
+    expect(personFor(context, { pin: null, isSelf: true })?.is_self).toBe(true);
     expect(personFor(null, avatar)).toBeNull();
+  });
+
+  it("gives two people with the same name each their own checkout", () => {
+    const first = person({ pin: "1".repeat(64), branch: "main" });
+    const second = person({ pin: "2".repeat(64), branch: "feature/x", head_short: "def5678" });
+    const context = status([first, second, person({ person: "", pin: null, is_self: true })], true);
+    expect(personFor(context, { pin: "2".repeat(64), isSelf: false })).toBe(second);
+    expect(personFor(context, { pin: "1".repeat(64), isSelf: false })).toBe(first);
+    // A person whose device is not recorded matches nobody rather than a namesake.
+    expect(personFor(context, { pin: null, isSelf: false })).toBeNull();
   });
 
   it("labels the joined specification's checkout in the sidebar", () => {

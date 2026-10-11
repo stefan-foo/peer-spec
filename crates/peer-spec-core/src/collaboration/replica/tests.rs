@@ -1,7 +1,7 @@
 //! Deterministic replica tests: host records are fed straight into the sink, the outbox follower
 //! runs one pass at a time and receipts are settled directly, with no network.
 use super::materialize;
-use super::outbox::{follow_once, outgoing, settle_receipt};
+use super::outbox::{follow_once, outgoing, settle_exhausted_resends, settle_receipt};
 use super::runtime::LiveStatus;
 use super::sink::Sink;
 use crate::collaboration::protocol::command::{CommandKind, Receipt, ReceiptState};
@@ -525,6 +525,90 @@ fn a_transient_failure_keeps_the_post_pending_and_queued_under_its_operation() {
 }
 
 #[test]
+fn members_with_the_same_name_keep_their_own_device_identity() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let (first, second) = (uuid(), uuid());
+    let third_pin = "d".repeat(64);
+    let admitted: Vec<EventRecord> = [(first, OTHER_PIN), (second, third_pin.as_str())]
+        .into_iter()
+        .map(|(member, pin)| {
+            replica.record(
+                KnownEventKind::MemberAdmitted,
+                Actor::Host,
+                MemberAdmittedBody {
+                    member,
+                    pin: pin.into(),
+                    label: "Ben".into(),
+                    role: "commenter".into(),
+                },
+            )
+        })
+        .collect();
+    replica.sink.apply(&admitted).unwrap();
+
+    let pin = |text: &str| crate::collaboration::identity::KeyPin::parse(text).unwrap();
+    let reads = replica.app.core.reads().unwrap();
+    let session = replica.target().session;
+    assert_eq!(
+        super::member_person(&reads, session, first).unwrap(),
+        ("Ben".to_owned(), Some(pin(OTHER_PIN)))
+    );
+    assert_eq!(
+        super::member_person(&reads, session, second).unwrap(),
+        ("Ben".to_owned(), Some(pin(&third_pin)))
+    );
+    drop(reads);
+    let status = replica
+        .app
+        .replica_status(&specification_id)
+        .unwrap()
+        .unwrap();
+    let bens: Vec<_> = status
+        .people
+        .iter()
+        .filter(|person| person.person.label == "Ben")
+        .map(|person| person.pin)
+        .collect();
+    assert_eq!(bens, vec![Some(pin(OTHER_PIN)), Some(pin(&third_pin))]);
+    let host = status
+        .people
+        .iter()
+        .find(|person| person.role == super::ReplicaRole::Owner);
+    assert_eq!(host.and_then(|host| host.pin), Some(pin(HOST_PIN)));
+}
+
+#[test]
+fn a_post_whose_resends_stopped_shows_not_sent_and_can_be_retried() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    assert!(replica.follow());
+    let first = replica.outbox()[0].op;
+    settle_exhausted_resends(
+        &replica.app.core,
+        replica.target(),
+        &failed(first, ErrorCategory::StorageUnavailable),
+    )
+    .unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Rejected)
+    );
+    assert!(replica.outbox().is_empty());
+
+    replica.app.retry_message(&message).unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Pending)
+    );
+    let outbox = replica.outbox();
+    assert_eq!(outbox.len(), 1);
+    assert_ne!(outbox[0].op, first);
+}
+
+#[test]
 fn retry_sends_a_rejected_post_again_under_a_new_operation() {
     let mut replica = Replica::new("editor");
     replica.joined();
@@ -789,7 +873,9 @@ fn a_linked_checkout_must_be_the_hosts_repository_and_becomes_the_agents_code_co
     assert!(status.host_shares_repository);
     assert_eq!(status.linked_checkout, None);
 
-    // Any folder in the checkout links its repository root.
+    // Any folder in the checkout of a trusted local project links its repository root.
+    app.add_project(same.to_str().unwrap(), "Same", ProjectTrust::Trusted)
+        .unwrap();
     app.link_replica_checkout(&specification_id, same.join("src").to_str().unwrap())
         .unwrap();
     let canonical = crate::platform::canonicalize(&same).unwrap();
@@ -853,6 +939,79 @@ fn without_the_hosts_repository_no_checkout_can_be_linked() {
         matches!(refused, Err(WorkbenchError::Conflict(_))),
         "{refused:?}"
     );
+}
+
+/// The project trust gate (D39) applies to a linked checkout (D16): a folder that is no opened
+/// local project's checkout, or only an untrusted one's, cannot be linked; a linked checkout's
+/// agents are refused once its project is untrusted or closed, and again allowed when trusted.
+#[test]
+fn a_linked_checkout_goes_through_the_project_trust_gate() {
+    use crate::projects::require_trusted_specification;
+    use crate::test_support::git;
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-checkout-trust-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(&same, &[(".specs/plan/README.md", "# Plan\n")]);
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let app = &replica.app;
+    let path = same.to_str().unwrap();
+    let not_trusted = |result: Result<(), WorkbenchError>| {
+        assert!(
+            matches!(result, Err(WorkbenchError::ProjectNotTrusted(_))),
+            "{result:?}"
+        );
+    };
+    let gate = || require_trusted_specification(&app.core.reads().unwrap(), &specification_id);
+
+    // Not a registered project: refused, nothing linked.
+    not_trusted(app.link_replica_checkout(&specification_id, path));
+    let project_id = app
+        .add_project(path, "Same", ProjectTrust::Untrusted)
+        .unwrap()
+        .project_id;
+    // Registered but untrusted: refused, nothing linked.
+    not_trusted(app.link_replica_checkout(&specification_id, path));
+    let status = app.replica_status(&specification_id).unwrap().unwrap();
+    assert_eq!(status.linked_checkout, None);
+    gate().unwrap();
+
+    app.set_project_trust(&project_id, ProjectTrust::Trusted)
+        .unwrap();
+    app.link_replica_checkout(&specification_id, path).unwrap();
+    gate().unwrap();
+    // Withdrawing trust refuses the joined specification's agents, as for the project's own.
+    app.set_project_trust(&project_id, ProjectTrust::Untrusted)
+        .unwrap();
+    not_trusted(gate());
+    app.set_project_trust(&project_id, ProjectTrust::Trusted)
+        .unwrap();
+    gate().unwrap();
+    // A checkout linked before schema 26 names no project and is refused until linked again.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE replica_checkouts SET project_id=NULL WHERE specification_id=?1",
+            [&specification_id],
+        )
+        .unwrap();
+    not_trusted(gate());
+    app.link_replica_checkout(&specification_id, path).unwrap();
+    gate().unwrap();
+    // Closing the project refuses too.
+    let generation = app
+        .core
+        .catalog()
+        .projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .unwrap()
+        .catalog_generation;
+    app.remove_project(&project_id, generation).unwrap();
+    not_trusted(gate());
+    let _ = std::fs::remove_dir_all(&checkouts);
 }
 
 /// Projects of the same repository are suggested by repository root; others are not.

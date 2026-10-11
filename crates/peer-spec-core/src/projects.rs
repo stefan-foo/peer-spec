@@ -453,7 +453,9 @@ pub(crate) fn register_project(
 
 /// Refuses agent and network Git work for a specification of an untrusted project (D39), read
 /// through any connection; callers check before any provider or Git process starts. A standalone
-/// specification belongs to no project and has no trust state, so it is not refused.
+/// specification belongs to no project and has no trust state, so it is not refused. A joined
+/// shared specification whose agents read a linked checkout (SPEC-009 D16) also needs the
+/// project that checkout is linked through to be trusted ([`require_trusted_checkout`]).
 pub(crate) fn require_trusted_specification(
     connection: &Connection,
     specification_id: &str,
@@ -468,10 +470,47 @@ pub(crate) fn require_trusted_specification(
         .ok_or_else(|| {
             WorkbenchError::Unavailable("The specification is no longer registered.".into())
         })?;
-    match project {
-        Some(project_id) => require_trusted_project(connection, &project_id),
+    if let Some(project_id) = project {
+        require_trusted_project(connection, &project_id)?;
+    }
+    let checkout: Option<Option<String>> = connection
+        .query_row(
+            "SELECT project_id FROM replica_checkouts WHERE specification_id=?1",
+            [specification_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    match checkout {
+        Some(project_id) => require_trusted_checkout(connection, project_id.as_deref()),
         None => Ok(()),
     }
+}
+
+/// Refuses a guest's linked checkout (SPEC-009 D16) unless it goes through an opened, trusted
+/// local project, the same answer (D39) a registered project needs before agents read its files.
+/// `None` is a checkout linked before schema 26, which names no project and is refused until it
+/// is linked again.
+pub(crate) fn require_trusted_checkout(
+    connection: &Connection,
+    project_id: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    let refused = || {
+        WorkbenchError::ProjectNotTrusted(
+            "Your linked checkout is not in an open project you trust, so agents are turned off for it. Add the checkout as a project, trust it, and link it again.".into(),
+        )
+    };
+    let project_id = project_id.ok_or_else(refused)?;
+    let opened: Option<bool> = connection
+        .query_row(
+            "SELECT opened=1 FROM projects WHERE id=?1",
+            [project_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if opened != Some(true) {
+        return Err(refused());
+    }
+    require_trusted_project(connection, project_id)
 }
 
 /// Refuses agent and network Git work for an untrusted project (D39); see

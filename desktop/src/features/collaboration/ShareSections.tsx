@@ -34,6 +34,7 @@ export function PeopleWithAccess({
           <Avatar
             entry={{
               key: "self",
+              pin: null,
               name: hostName,
               isSelf: true,
               connected: hostConnected,
@@ -51,6 +52,7 @@ export function PeopleWithAccess({
             <Avatar
               entry={{
                 key: person.pin,
+                pin: person.pin,
                 name: person.label,
                 isSelf: false,
                 connected: person.connected,

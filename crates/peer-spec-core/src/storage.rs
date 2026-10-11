@@ -99,6 +99,17 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::collaboration::replica::upgrade_to_24,
         rebuilds_tables: false,
     },
+    // The tagged creation proposal origin (SPEC-009 design): `creation_proposals` is rebuilt with
+    // a nullable run, as `proposals` was at schema 23.
+    Upgrade {
+        apply: crate::review::creation::upgrade_to_25,
+        rebuilds_tables: true,
+    },
+    // The project whose trust a guest's linked checkout goes through (SPEC-009 D16, D39).
+    Upgrade {
+        apply: crate::collaboration::replica::upgrade_to_26,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

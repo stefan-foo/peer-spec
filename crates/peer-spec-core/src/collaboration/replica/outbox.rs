@@ -154,8 +154,21 @@ fn refusal_reason(category: ErrorCategory) -> String {
     match category {
         ErrorCategory::StaleReview => "Out of date — run the agent again.".into(),
         ErrorCategory::RoleDenied => "Your role does not allow this change.".into(),
+        // Only after the link stopped resending (`settle_exhausted_resends`).
+        transient if transient.is_transient() => {
+            "The host could not take the change right now. Try again.".into()
+        }
         other => format!("The host refused the change ({}).", other.as_str()),
     }
+}
+
+/// What settling a transient failure ([`ErrorCategory::is_transient`]) does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransientFailure {
+    /// The command stays queued and the link sends it again.
+    KeepQueued,
+    /// The link stopped resending it: it settles like a definitive failure.
+    Settle,
 }
 
 /// Settles the host's answer to one outgoing command. A committed or definitively failed command
@@ -164,6 +177,26 @@ pub(super) fn settle_receipt(
     core: &CoreState,
     target: &LinkTarget,
     receipt: &Receipt,
+) -> Result<(), WorkbenchError> {
+    settle(core, target, receipt, TransientFailure::KeepQueued)
+}
+
+/// Settles a command whose resends the link stopped after the host kept answering it with a
+/// transient failure (`receipt`, the last answer) like a definitive failure: it leaves the outbox
+/// and its message shows as not sent, which the person may retry under a new operation.
+pub(super) fn settle_exhausted_resends(
+    core: &CoreState,
+    target: &LinkTarget,
+    receipt: &Receipt,
+) -> Result<(), WorkbenchError> {
+    settle(core, target, receipt, TransientFailure::Settle)
+}
+
+fn settle(
+    core: &CoreState,
+    target: &LinkTarget,
+    receipt: &Receipt,
+    transient: TransientFailure,
 ) -> Result<(), WorkbenchError> {
     let state = core.writer()?;
     let mut changed = Vec::new();
@@ -201,7 +234,10 @@ pub(super) fn settle_receipt(
             ReceiptState::PendingSource => return Ok(()),
             // The host stored no answer: the command stays queued (its message pending) and the
             // link sends it again under the same operation.
-            ReceiptState::Failed if receipt.failure.is_some_and(ErrorCategory::is_transient) => {
+            ReceiptState::Failed
+                if transient == TransientFailure::KeepQueued
+                    && receipt.failure.is_some_and(ErrorCategory::is_transient) =>
+            {
                 return Ok(());
             }
             ReceiptState::Committed => {

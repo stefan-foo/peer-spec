@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
 import { Icon, IconButton, InlineNotice, LoadingStatus, MenuPopup } from "../../components";
@@ -125,12 +125,11 @@ function ProjectStartComposer({
 
 /**
  * The start composer before a project is chosen: the same field and control row, where Send waits
- * for a project and says so. There is no draft yet, because a draft belongs to a project; the text
+ * for a project and says why in its tooltip. There is no draft yet, because a draft belongs to a project; the text
  * is kept by Home and moves into the project's composer when one is chosen.
  */
 function UnboundComposer({ selector }: { selector: ReactNode }) {
   const { unboundText, setUnboundText } = useHome();
-  const reason = useId();
   return (
     <div className="home-start-composer">
       <div className="composer" data-presentation="start">
@@ -138,7 +137,6 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
           <textarea
             className="composer-input"
             aria-label="Comment"
-            aria-describedby={reason}
             placeholder={startPlaceholder}
             spellCheck
             rows={2}
@@ -151,9 +149,6 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
         <div className="composer-controls">
           {selector}
           <span className="composer-controls-spacer" />
-          <span id={reason} className="home-start-reason">
-            {chooseProjectReason}
-          </span>
           <IconButton
             variant="prominent"
             size="small"
@@ -161,7 +156,6 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
             title={chooseProjectReason}
             icon={<Icon name="send" size={12} />}
             disabled
-            aria-describedby={reason}
           />
         </div>
       </div>

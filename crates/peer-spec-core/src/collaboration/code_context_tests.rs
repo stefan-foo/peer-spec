@@ -18,6 +18,7 @@ fn person(
 ) -> PresentPerson {
     PresentPerson {
         label: label.into(),
+        pin: None,
         is_self: own,
         is_host: host,
         repository,

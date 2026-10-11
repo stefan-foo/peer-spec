@@ -5,6 +5,7 @@ import type {
   CreationProposalSummary,
   DocumentEntry,
 } from "../../generated/bindings";
+import { agentName } from "../discussions/discussionModel";
 
 /**
  * Presentation of creation proposals (SPEC-014 T8): what a proposal's state is called, which
@@ -20,6 +21,16 @@ export const creationStatusLabels: Readonly<Record<CreationProposalStatus, strin
   Rejected: "Rejected",
   Created: "Created",
 };
+
+/**
+ * Who proposed it, as proposals name another person's agent (SPEC-009 REQ-085.3): "‹Agent› ·
+ * ‹Name›'s agent" for a creation proposal published by someone else's agent, `null` for this
+ * person's own agent run.
+ */
+export function creationProposer(row: CreationProposalSummary): string | null {
+  if (row.publication === undefined) return null;
+  return `${agentName(row.publication.agent_provider)} · ${row.publication.person_label}'s agent`;
+}
 
 /** Only a Pending proposal can be created or rejected; the others are read-only history. */
 export function isDecidable(status: CreationProposalStatus): boolean {
