@@ -48,13 +48,13 @@ const treeState = `(() => {
       .filter((item) => item.getAttribute("aria-level") === "1" && item.querySelector(".tree-row-project") !== null)
       .map((item) => ({
         expanded: item.getAttribute("aria-expanded") === "true",
-        count: item.querySelector(".tree-count")?.textContent ?? null,
+        count: item.querySelector(":scope > .tree-row .tree-count")?.textContent ?? null,
       })),
-    specifications: items.filter((item) => item.querySelector(".tree-row-specification") !== null).map((item) => ({
+    specifications: items.filter((item) => item.querySelector(":scope > .tree-row-specification") !== null).map((item) => ({
       label: item.getAttribute("aria-label"),
-      height: item.querySelector(".tree-row-specification").getBoundingClientRect().height,
-      lines: item.querySelectorAll(".tree-secondary").length,
-      marks: item.querySelectorAll(".tree-mark").length,
+      height: item.querySelector(":scope > .tree-row-specification").getBoundingClientRect().height,
+      lines: item.querySelectorAll(":scope > .tree-row .tree-secondary").length,
+      marks: item.querySelectorAll(":scope > .tree-row .tree-mark").length,
     })),
     rows: items.length,
     documentRows: items.filter((item) => /\\.md$/.test(item.getAttribute("aria-label") ?? "")).length,
@@ -75,6 +75,8 @@ export async function run(app) {
   }
 
   // Three expanded projects, each with its one specification as a single line without a path line.
+  // A project's specification row appears once its discovery finishes, after the project row.
+  await window.waitUntil("three specification rows", async () => (await window.evaluate(treeState)).specifications.length >= 3, { timeout: 30_000 });
   let tree = await window.evaluate(treeState);
   if (tree.projects.length !== 3 || !tree.projects.every((project) => project.expanded && project.count === null)) {
     throw new StepFailure(`Expected three expanded projects without a count, got ${JSON.stringify(tree.projects)}.`);
@@ -129,7 +131,8 @@ export async function run(app) {
   await window.waitForSelector("main.home");
   await app.restart();
   const restarted = app.window;
-  await restarted.waitForName(FIXTURE_PROJECT_NAME, { role: "treeitem", timeout: 30_000 });
+  // A collapsed project's name also carries its specification count, so wait for the rows themselves.
+  await restarted.waitUntil("three project rows", async () => (await restarted.evaluate(treeState)).projects.length === 3, { timeout: 30_000 });
   await restarted.waitForName("Expand all projects", { role: "button" });
   tree = await restarted.evaluate(treeState);
   if (tree.projects.length !== 3 || !tree.projects.every((project) => !project.expanded && project.count === "1")) {
