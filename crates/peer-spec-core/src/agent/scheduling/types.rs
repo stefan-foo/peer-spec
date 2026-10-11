@@ -7,6 +7,7 @@ pub enum EditingMode {
     #[default]
     ParallelSessions,
     SequentialSessions,
+    /// One persistent specification session for every Ask and Edit, in submission order.
     SingleWorker,
 }
 /// Additional captured authority, independent of edit approval and execution order.
@@ -131,6 +132,8 @@ pub struct EditingJob {
     /// One-based place among the waiting jobs of the ordered queue (Queued, not Parallel), in queue
     /// order, including a paused queue; absent for any other job.
     pub queue_position: Option<u64>,
+    /// One-based place in One session, counting an active request before waiting requests.
+    pub session_position: Option<u64>,
     /// The job's state needs the person's attention ([`EditingJobState::needs_attention`]).
     pub needs_attention: bool,
     /// `revise_queued_edit` admits this job: an ordered job of an ordered specification in a

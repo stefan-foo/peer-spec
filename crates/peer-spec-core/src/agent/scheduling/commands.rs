@@ -93,7 +93,8 @@ impl Workbench {
         }
         self.editing_activity(id)
     }
-    /// Changes mode immediately when idle; existing work keeps its captured mode until settlement.
+    /// Changes mode when active work settles. One session transitions retain waiting requests
+    /// under the selected mode; the currently executing request retains its captured authority.
     pub fn select_editing_mode(
         &self,
         id: &str,
@@ -136,6 +137,7 @@ impl Workbench {
             refinement,
             requires,
             None,
+            AgentActionIntent::RequestEdit,
         )
     }
 
@@ -152,6 +154,7 @@ impl Workbench {
         refinement: Option<&str>,
         requires: Option<&str>,
         choice: Option<AgentChoice>,
+        intent: AgentActionIntent,
     ) -> Result<AgentRun, WorkbenchError> {
         crate::conversations::valid_id(run_id)?;
         // Prepare the capture's repository walk, templates and choices without the writer; an
@@ -171,6 +174,7 @@ impl Workbench {
                 &state,
                 &tx,
                 QueuedRequest {
+                    intent,
                     conversation_id,
                     run_id,
                     message_version,
@@ -205,6 +209,7 @@ impl Workbench {
         preparation: TurnPreparation,
     ) -> Result<Enqueued, WorkbenchError> {
         let QueuedRequest {
+            intent,
             conversation_id,
             run_id,
             message_version,
@@ -226,6 +231,7 @@ impl Workbench {
             if run.conversation_id != conversation_id
                 || run.captured_message_version != message_version
                 || identity.action.trigger_message_id != trigger_id
+                || identity.action.intent != intent
                 || identity.selected_refinement_proposal_id.as_deref() != refinement
                 || !persistence::admission(tx, run_id)?
                     .matches_queue_dependency(requires, dependency.as_deref())
@@ -245,6 +251,7 @@ impl Workbench {
         let id = &conversation.require_specification()?.to_owned();
         // An untrusted project accepts no editing job (D39); dispatch checks again on admission.
         crate::projects::require_trusted_specification(tx, id)?;
+        settle_mode_transition(&state.store, id)?;
         let activated_generation = generation(state, id)?;
         let mode: EditingMode = decoded(tx.query_row(
             "SELECT effective_mode FROM editing_specs WHERE specification_id=?1",
@@ -259,6 +266,12 @@ impl Workbench {
         let waiting = tx.prepare("SELECT id,ordinal,requires_job_id FROM editing_jobs WHERE conversation_id=?1 AND specification_id=?2 AND mode=?3 AND state='Queued' ORDER BY ordinal")?
                 .query_map(params![conversation_id,id,encoded(&mode)?], |row| Ok((row.get::<_, String>(0)?,row.get::<_, i64>(1)?,row.get::<_, Option<String>>(2)?)))?
                 .collect::<Result<Vec<_>,_>>()?;
+        // One session delivers every submitted request, including successive requests in one chat.
+        let waiting = if mode == EditingMode::SingleWorker {
+            Vec::new()
+        } else {
+            waiting
+        };
         if waiting.is_empty() {
             require_editing_admission(&state.store, id)?;
         }
@@ -316,23 +329,11 @@ impl Workbench {
             message_version,
             &configuration,
             refinement,
-            (AgentActionIntent::RequestEdit, trigger_id),
+            (intent, trigger_id),
             admission,
         )?;
         frozen.prepare_queued(mode, selected_options.clone())?;
         frozen.queue_dependency(requires);
-        let next: Option<String> = tx.query_row(
-            "SELECT next_context_action FROM editing_specs WHERE specification_id=?1",
-            [id],
-            |r| r.get(0),
-        )?;
-        if mode == EditingMode::SingleWorker {
-            frozen.worker_context_action(next.as_deref())?;
-            tx.execute(
-                "UPDATE editing_specs SET next_context_action=NULL WHERE specification_id=?1",
-                [id],
-            )?;
-        }
         let input = serde_json::to_string(&frozen)?;
         for (old, _, _) in &waiting {
             tx.execute("UPDATE editing_jobs SET state='Skipped',version=version+1,diagnostic='Superseded by an updated queued session' WHERE id=?1", [old])?;
@@ -499,6 +500,16 @@ impl Workbench {
                 rusqlite::TransactionBehavior::Immediate,
             )?;
             let expected=tx.prepare("SELECT id FROM editing_jobs WHERE specification_id=?1 AND state='Queued' ORDER BY ordinal")?.query_map([id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
+            let worker: bool = tx.query_row(
+                "SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1",
+                [id],
+                |row| row.get(0),
+            )?;
+            if worker && job_ids != expected {
+                return Err(WorkbenchError::Conflict(
+                    "One session keeps requests in submission order.".into(),
+                ));
+            }
             if job_ids.len() != expected.len()
                 || job_ids.iter().any(|j| !expected.contains(j))
                 || job_ids
@@ -856,6 +867,7 @@ impl Workbench {
 
 /// One editing submission for the durable queue.
 pub(in crate::agent) struct QueuedRequest<'a> {
+    pub intent: AgentActionIntent,
     pub conversation_id: &'a str,
     pub run_id: &'a str,
     pub message_version: i64,
