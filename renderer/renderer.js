@@ -1158,7 +1158,7 @@
   const pointerModes = new Set(["comment", "ask", "edit"]);
   const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
   const pointerObjectSelector = "pre, .diagram-source";
-  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .pointer-target-box, .discussion-pin-layer`;
+  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space`;
   const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const pointerModeKeys = new Map([["c", "comment"], ["a", "ask"], ["e", "edit"]]);
   const pointerSteppingKeys = new Set(["Escape", "Enter", "ArrowDown", "ArrowUp"]);
@@ -1399,10 +1399,8 @@
   // Capturing: in pointer mode a click chooses a target and never follows a link or selects a diagram.
   document.addEventListener("click", event => {
     if (pointerMode === null) return;
-    // The press captured the pointer on the document for selection autoscroll, so the click names the
-    // document itself; the target is what lies under the point.
-    const under = document.elementFromPoint(event.clientX, event.clientY) ?? event.target;
-    const element = under instanceof Element ? under : under?.parentElement;
+    // A press captures the pointer only once it drags (selection autoscroll), so a click names what it is on.
+    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
     if (!element || !documentRoot.contains(element) || element.closest(pointerExcludedSelector)) return;
     event.preventDefault();
     event.stopPropagation();
@@ -1537,9 +1535,12 @@
 
   // --- Discussion pins (SPEC-015 REQ-090.6) -----------------------------------------------------------------
   // A host that lists pins (peerSpecSetDiscussionPins) shows anchored discussions in the text instead of block
-  // markers: each passage is tinted and underlined through CSS highlights, which never change layout, and a pin
-  // sits at the passage's end in an absolutely positioned layer, so pins never reflow the text. The layer is
-  // laid out again whenever the reader's geometry changes, at most once per animation frame. Pins are valid for
+  // markers: each passage is tinted and underlined through CSS highlights, which never change layout. The pin
+  // itself is a button in an absolutely positioned layer (in document order, for keyboard focus), drawn over an
+  // empty inline space at the passage's end that reserves its room in the line, so a pin never covers text. The
+  // space holds no text, so source offsets, selections and find are unchanged; it takes no pointer or selection.
+  // A diagram's pin sits on its top right corner. The layer is laid out again whenever the reader's geometry
+  // changes, at most once per animation frame; a new list changes only the pins that differ. Pins are valid for
   // the source generation they were set for; a render of a new generation drops them until the host lists them
   // again.
   const discussionPinStates = ["needsYou", "review", "draft", "open"];
@@ -1548,8 +1549,10 @@
   const discussionPinSize = 20;
   let discussionPinsShown = false;
   let discussionPins = [];
-  // Each placed pin: { pins, button, target }, where target is a DOM Range or an anchored diagram block.
+  // Each placed pin, in document order: { key, signature, end, pins, button, target, space }, where target is a
+  // DOM Range or an anchored diagram block and space the inline space at a passage's end (null for a diagram).
   let discussionPinGroups = [];
+  let discussionPinLayer = null;
   let discussionPinLayoutFrame = null;
 
   function isDiscussionPin(pin) {
@@ -1618,60 +1621,121 @@
     return `Discussion: ${pins[0].label}${more}`;
   }
 
-  function installDiscussionPins() {
-    documentRoot.querySelectorAll(":scope > .discussion-pin-layer").forEach(layer => layer.remove());
-    discussionPinGroups = [];
-    if (!discussionPinsShown) return;
-    const groups = new Map();
-    discussionPins.forEach(pin => {
-      const key = `${pin.range.endSpan}:${pin.range.endOffset}`;
-      if (!groups.has(key)) groups.set(key, { pins: [], target: discussionPinTarget(pin.range), end: pin.range });
-      groups.get(key).pins.push(pin);
+  // Reserves the pin's room in the line at a passage's end: an empty inline element after the end boundary.
+  function insertDiscussionPinSpace(range) {
+    const end = discussionPinBoundary(range.endSpan, range.endOffset);
+    if (!end) return null;
+    const space = document.createElement("span");
+    space.className = "discussion-pin-space";
+    space.setAttribute("aria-hidden", "true");
+    if (end.offset === end.node.length) end.node.after(space);
+    else if (end.offset === 0) end.node.before(space);
+    // Splitting keeps live ranges (the passages' highlights, find matches) on the same characters.
+    else end.node.splitText(end.offset).before(space);
+    return space;
+  }
+
+  function removeDiscussionPinGroup(group) {
+    group.button.remove();
+    const parent = group.space?.parentNode;
+    if (!parent) return;
+    group.space.remove();
+    // Joins the text the space split; live ranges keep their characters.
+    parent.normalize();
+  }
+
+  function createDiscussionPinGroup(key, signature, pins) {
+    const target = discussionPinTarget(pins[0].range);
+    if (target === null) return null;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "discussion-pin";
+    button.dataset.state = discussionPinState(pins);
+    button.dataset.discussionMarkerId = pins[0].markerID;
+    const label = discussionPinLabel(pins);
+    button.setAttribute("aria-label", label);
+    button.title = label;
+    const initials = pins[0].initials;
+    if (initials === null) {
+      button.appendChild(discussionMarkerIcon());
+    } else {
+      const text = document.createElement("span");
+      text.setAttribute("aria-hidden", "true");
+      text.textContent = initials;
+      button.appendChild(text);
+    }
+    if (pins.length > 1) {
+      const count = document.createElement("span");
+      count.className = "discussion-pin-count";
+      count.setAttribute("aria-hidden", "true");
+      count.textContent = String(pins.length);
+      button.appendChild(count);
+    }
+    const markerIDs = pins.map(pin => pin.markerID);
+    // A button: Enter and Space choose it as a click does.
+    button.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      sendDiscussionMarker(markerIDs[0], normalizedGeometry(button.getBoundingClientRect()), markerIDs);
     });
-    const layer = document.createElement("div");
-    layer.className = "discussion-pin-layer";
-    // Document order, so keyboard focus moves through the pins as through the text.
-    Array.from(groups.values())
-      .filter(group => group.target !== null)
-      .sort((a, b) => a.end.endSpan - b.end.endSpan || a.end.endOffset - b.end.endOffset)
-      .forEach(group => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "discussion-pin";
-        button.dataset.state = discussionPinState(group.pins);
-        button.dataset.discussionMarkerId = group.pins[0].markerID;
-        const label = discussionPinLabel(group.pins);
-        button.setAttribute("aria-label", label);
-        button.title = label;
-        const initials = group.pins[0].initials;
-        if (initials === null) {
-          button.appendChild(discussionMarkerIcon());
-        } else {
-          const text = document.createElement("span");
-          text.setAttribute("aria-hidden", "true");
-          text.textContent = initials;
-          button.appendChild(text);
-        }
-        if (group.pins.length > 1) {
-          const count = document.createElement("span");
-          count.className = "discussion-pin-count";
-          count.setAttribute("aria-hidden", "true");
-          count.textContent = String(group.pins.length);
-          button.appendChild(count);
-        }
-        const markerIDs = group.pins.map(pin => pin.markerID);
-        // A button: Enter and Space choose it as a click does.
-        button.addEventListener("click", event => {
-          event.preventDefault();
-          event.stopPropagation();
-          sendDiscussionMarker(markerIDs[0], normalizedGeometry(button.getBoundingClientRect()), markerIDs);
-        });
-        layer.appendChild(button);
-        discussionPinGroups.push({ pins: group.pins, button, target: group.target });
+    const space = target instanceof Range ? insertDiscussionPinSpace(pins[0].range) : null;
+    return { key, signature, end: pins[0].range, pins, button, target, space };
+  }
+
+  // Brings the placed pins to the listed ones: a pin whose discussions did not change keeps its button (and
+  // focus) and its space; the others are replaced. A render replaced the document, and with it every pin.
+  function installDiscussionPins() {
+    if (!discussionPinLayer?.isConnected) {
+      discussionPinGroups = [];
+      discussionPinLayer = null;
+    }
+    const wanted = new Map();
+    if (discussionPinsShown) {
+      discussionPins.forEach(pin => {
+        const key = `${pin.range.endSpan}:${pin.range.endOffset}`;
+        if (!wanted.has(key)) wanted.set(key, []);
+        wanted.get(key).push(pin);
       });
-    documentRoot.appendChild(layer);
+    }
+    const kept = new Map();
+    let spacesChanged = false;
+    discussionPinGroups.forEach(group => {
+      const pins = wanted.get(group.key);
+      if (pins && JSON.stringify(pins) === group.signature) {
+        kept.set(group.key, group);
+      } else {
+        spacesChanged ||= group.space !== null;
+        removeDiscussionPinGroup(group);
+      }
+    });
+    discussionPinGroups = Array.from(wanted, ([key, pins]) => {
+      const group = kept.get(key);
+      if (group) return group;
+      const created = createDiscussionPinGroup(key, JSON.stringify(pins), pins);
+      spacesChanged ||= Boolean(created?.space);
+      return created;
+    })
+      .filter(group => group !== null)
+      .sort((a, b) => a.end.endSpan - b.end.endSpan || a.end.endOffset - b.end.endOffset);
+    if (!discussionPinsShown) {
+      discussionPinLayer?.remove();
+      discussionPinLayer = null;
+    } else {
+      if (discussionPinLayer === null) {
+        discussionPinLayer = document.createElement("div");
+        discussionPinLayer.className = "discussion-pin-layer";
+        documentRoot.appendChild(discussionPinLayer);
+      }
+      // Document order, so keyboard focus moves through the pins as through the text; a kept pin is not moved.
+      discussionPinGroups.forEach((group, index) => {
+        const at = discussionPinLayer.children[index] ?? null;
+        if (at !== group.button) discussionPinLayer.insertBefore(group.button, at);
+      });
+    }
     emphasizeOpenDiscussionPin();
     positionDiscussionPins();
+    // The spaces moved text, which may move what is laid out around it without resizing the document.
+    if (spacesChanged) scheduleReaderGeometry(true);
   }
 
   // The open thread's passage is tinted strongly and its pin ringed; every other passage quietly.
@@ -1708,7 +1772,7 @@
     });
   }
 
-  // Each pin is centred on the last line of its passage, just after its end; a diagram's on its top right corner.
+  // Each pin is centred on the space reserved at its passage's end; a diagram's on its top right corner.
   function positionDiscussionPins() {
     if (discussionPinGroups.length === 0) return;
     const rootRect = documentRoot.getBoundingClientRect();
@@ -1719,9 +1783,10 @@
         const rect = group.target.getBoundingClientRect();
         return { left: rect.right - discussionPinSize / 2, top: rect.top - discussionPinSize / 2 };
       }
-      const last = Array.from(group.target.getClientRects()).filter(rect => rect.width > 0 || rect.height > 0).at(-1);
-      if (!last) return null;
-      return { left: last.right + 2, top: last.top + (last.height - discussionPinSize) / 2 };
+      if (!group.space?.isConnected) return null;
+      const rect = group.space.getBoundingClientRect();
+      return { left: rect.left + (rect.width - discussionPinSize) / 2,
+        top: rect.top + (rect.height - discussionPinSize) / 2 };
     });
     discussionPinGroups.forEach((group, index) => {
       const place = places[index];
@@ -1940,6 +2005,8 @@
   // The pointer's y is kept in reader-viewport coordinates, so it stays at the edge while the content moves.
   let selectionDrag = null;
   let selectionScrollFrame = null;
+  // How far a press moves, in CSS pixels, before it is a drag.
+  const selectionDragThreshold = 4;
   function stopSelectionScroll() {
     if (selectionScrollFrame !== null) cancelAnimationFrame(selectionScrollFrame);
     selectionScrollFrame = null;
@@ -1983,13 +2050,20 @@
       || !target?.closest("[data-ps-source]")
       || target.closest("button, a, .mermaid-container, .peer-spec-inline-slot")) return;
     selectionDrag = { pointerID: event.pointerId, x: event.clientX, y: viewportY(event.clientY),
+      pressX: event.clientX, pressY: event.clientY, captured: false,
       started: performance.now(), previous: performance.now(), generation: sourceGeneration };
-    // Capture only an actual pressed pointer; synthetic fixtures don't have an active capture target.
-    if (event.isTrusted) documentRoot.setPointerCapture(event.pointerId);
   });
   document.addEventListener("pointermove", event => {
     if (!selectionDrag || event.pointerId !== selectionDrag.pointerID) return;
     if (!(event.buttons & 1)) { stopSelectionScroll(); return; }
+    // The document captures the pointer once the press becomes a drag, so the selection keeps scrolling when the
+    // pointer leaves the frame; a press that does not move keeps its click on its own target. Only an actual
+    // pressed pointer is captured: synthetic fixtures have no active capture target.
+    if (!selectionDrag.captured && event.isTrusted
+        && Math.hypot(event.clientX - selectionDrag.pressX, event.clientY - selectionDrag.pressY) >= selectionDragThreshold) {
+      documentRoot.setPointerCapture(event.pointerId);
+      selectionDrag.captured = true;
+    }
     const oldDirection = Math.sign(selectionScrollDirection(selectionDrag.y));
     selectionDrag.x = event.clientX;
     selectionDrag.y = viewportY(event.clientY);
@@ -2054,10 +2128,14 @@
   let readerViewportWidth = null;
   let resizeBlocks = [];
   let resizePosition = null;
+  let resizePositionSettle = null;
+  // How long scrolling rests before the resize position is measured precisely.
+  const resizePositionSettleMilliseconds = 120;
 
   // Cache block bounds only after layout. Ordinary scrolling finds its visible block without
-  // remeasuring source nodes; a text range keeps the same line visible when width changes.
-  function captureResizePosition() {
+  // remeasuring source nodes; a text range keeps the same line visible when width changes. Only a
+  // `precise` capture measures that range; otherwise the block's cached bounds place it.
+  function captureResizePosition(precise) {
     if (!overviewScrollingEnabled || !resizeBlocks.length) return null;
     const position = { generation: sourceGeneration, x: window.scrollX, y: window.scrollY };
     if (window.scrollY <= 1) return { ...position, edge: "top" };
@@ -2074,7 +2152,7 @@
     const block = resizeBlocks[first];
     if (!block) return position;
     const top = block.top - window.scrollY;
-    const range = document.caretRangeFromPoint(block.left + 2, Math.max(1, top + 2));
+    const range = precise ? document.caretRangeFromPoint(block.left + 2, Math.max(1, top + 2)) : null;
     if (range && block.node.contains(range.startContainer)
         && range.startContainer.nodeType === Node.TEXT_NODE && range.startContainer.length > 0) {
       const offset = Math.min(range.startOffset, range.startContainer.length - 1);
@@ -2194,7 +2272,19 @@
         return { node, left: rect.left, top: rect.top + window.scrollY, bottom: rect.bottom + window.scrollY };
       });
     }
-    resizePosition = captureResizePosition();
+    // A scroll frame keeps a cheap position from the cached blocks and measures the line once scrolling rests,
+    // so that a later resize keeps that line; a layout change measures it at once.
+    if (resizePositionSettle !== null) window.clearTimeout(resizePositionSettle);
+    resizePositionSettle = null;
+    resizePosition = captureResizePosition(layoutChanged);
+    if (!layoutChanged && resizePosition !== null) {
+      const width = window.innerWidth;
+      resizePositionSettle = window.setTimeout(() => {
+        resizePositionSettle = null;
+        // A resize since then is restored from the position taken before it.
+        if (width === window.innerWidth) resizePosition = captureResizePosition(true);
+      }, resizePositionSettleMilliseconds);
+    }
   }
 
   new ResizeObserver(() => {
