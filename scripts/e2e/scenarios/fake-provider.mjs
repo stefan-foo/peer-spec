@@ -10,10 +10,10 @@ export const invoke = (window, command, args = {}) => window.evaluate(
 );
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText) {
+function providerScript(finalText, { workSteps = false, releaseFile = null } = {}) {
   const boundary = {
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
-    approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "peer-ask", extends: null },
+    approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "${/params/permissions}", extends: null },
     cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}", instructionSources: [],
     thread: { id: "fixture-thread", ephemeral: false, cwd: "${/params/cwd}", environments: [{
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
@@ -46,6 +46,11 @@ function providerScript(finalText) {
       { method: "thread/resume", steps: [{ respond: boundary }] },
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
+        ...(workSteps ? [{ emit: { method: "item/started", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
+          item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command"}}}}] : []),
+        ...(releaseFile === null ? [] : [{wait_file: releaseFile}]),
+        ...(workSteps ? [{sleep_ms: 1200}, { emit: { method: "item/completed", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
+          item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command", exitCode: 0}}}}] : []),
         { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
           item: { id: "fixture-answer", type: "agentMessage", phase: "final_answer", text: finalText } } } },
         { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "fixture-turn", status: "completed" } } } },
@@ -58,12 +63,12 @@ function providerScript(finalText) {
  * Copies the fake into the run directory with a script whose turns all answer `finalText` (the
  * provider's final JSON), and saves it as the app's Codex with the fixture model.
  */
-export async function installFakeProvider(app, finalText) {
+export async function installFakeProvider(app, finalText, options = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, "provider.exe");
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText)));
+  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText, options)));
   await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
     model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", mcp_servers_enabled: false,
     plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });

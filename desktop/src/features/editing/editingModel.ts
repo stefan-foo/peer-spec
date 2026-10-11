@@ -14,12 +14,12 @@ import type {
  */
 
 /**
- * The agent modes the desktop app offers, in sentence case (DESIGN.md 60). Single worker stays a
- * core mode that another app can select; this app shows it read-only and offers these two.
+ * The specification's three agent modes; One session preserves the core's SingleWorker wire value.
  */
 export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string }> = [
   { value: "ParallelSessions", label: "At the same time" },
   { value: "SequentialSessions", label: "One at a time" },
+  { value: "SingleWorker", label: "One session" },
 ];
 
 /** The short name of a mode. */
@@ -30,7 +30,7 @@ export function modeName(mode: EditingMode): string {
     case "SequentialSessions":
       return "One at a time";
     case "SingleWorker":
-      return "Single worker";
+      return "One session";
   }
 }
 
@@ -42,7 +42,7 @@ export function modeDescription(mode: EditingMode): string {
     case "SequentialSessions":
       return "Agent edits run one at a time, in order";
     case "SingleWorker":
-      return "A single worker runs submitted requests";
+      return "Ask and Edit run in order in one session";
   }
 }
 
@@ -50,12 +50,8 @@ export function modeDescription(mode: EditingMode): string {
 export const agentModeInfo = {
   title: "About agent modes",
   details:
-    "Applies to this specification. At the same time lets each discussion’s agent edit independently. One at a time queues Agent requests and runs them in order, each after the previous result is reviewed; a failed or rejected request pauses the queue until you retry it or resume. Ask always runs at once. Existing work keeps its submitted choices.",
+    "Applies to this specification. At the same time lets each discussion’s agent edit independently. One at a time queues edits in separate sessions; Ask runs at once. One session queues Ask and Edit in one context, with replies in their origin discussions. Existing work keeps its submitted choices.",
 };
-
-/** Why a specification in Single worker mode shows that mode read-only. */
-export const singleWorkerNote =
-  "Single worker was chosen in another app and is not offered here. Choose At the same time or One at a time to switch.";
 
 /** The state of a request as a person reads it. */
 export function jobStateLabel(state: EditingJobState): string {

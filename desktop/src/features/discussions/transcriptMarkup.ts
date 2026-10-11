@@ -1,6 +1,7 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
 import type { Message, MessageSync } from "../../generated/bindings";
 import { authorLabel } from "./discussionModel";
+import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
 /**
  * The markup of a discussion transcript for the content surface (design §7.3: all messages of a
@@ -66,19 +67,50 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
   return messages.filter((message) => message.sync === "Rejected" && message.person.is_self);
 }
 
-function messageMarkup(message: Message, now: Date): string {
+function workMarkup(model: WorkLineModel): string {
+  return `<details class="discussion-work-line"><summary title="Duration of reported work, from provider step observation times">${escapeText(model.summary)}</summary><ol>${model.steps
+    .map(
+      (step) =>
+        `<li><span>${escapeText(step.label)}</span>${step.detail === null ? "" : `<p>${escapeText(step.detail)}</p>`}${step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`}</li>`,
+    )
+    .join("")}</ol></details>`;
+}
+
+function ownerMark(person: Message["person"]): { initials: string; colour: number } {
+  const name = person.is_self ? "You" : person.label;
+  const initials = name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((part) => part.charAt(0))
+    .join("")
+    .toUpperCase();
+  const colour = Array.from(person.id).reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 3, 0);
+  return { initials, colour };
+}
+
+function messageMarkup(
+  message: Message,
+  now: Date,
+  shared: boolean,
+  work: ReadonlyMap<string, WorkLineModel>,
+): string {
   const author = authorLabel(message.author, message.person);
+  const agent = message.author !== "LocalHuman";
+  const mark = ownerMark(message.person);
+  const owner = message.person.is_self ? "you" : message.person.label;
   const model = message.author === "LocalHuman" ? "" : ` (${message.author.Provider.model})`;
+  const avatarTitle = agent ? `${author}${model} · for ${owner}` : author;
   const times = messageTimes(message.recorded_at, now);
   const sync = syncText(message.sync);
   const shownTime = sync === null ? times.short : `${times.short} · ${sync.text}`;
   const timeTitle = sync === null ? times.full : `${sync.title}. ${times.full}`;
   return (
     `<article class="discussion-message"><header>` +
-    `<span class="discussion-avatar" title="${escapeText(author + model)}">${escapeText(author.charAt(0))}</span>` +
-    `<strong>${escapeText(author)}</strong>` +
+    `<span class="discussion-avatar discussion-owner-${String(mark.colour)}" title="${escapeText(avatarTitle)}">${escapeText(mark.initials)}</span>` +
+    `<strong>${escapeText(author)}</strong>${agent && shared ? `<span class="discussion-agent-owner">for ${escapeText(owner)}</span>` : ""}` +
     `<span class="discussion-message-time" title="${escapeText(timeTitle)}">${escapeText(shownTime)}</span>` +
-    `</header><div class="discussion-message-body">${message.html}</div></article>`
+    `</header><div class="discussion-message-body">${agent ? workMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime())) : ""}${message.html}</div></article>`
   );
 }
 
@@ -86,7 +118,12 @@ function messageMarkup(message: Message, now: Date): string {
  * The transcript of `messages` in their given (submission) order; `now` decides which messages are
  * from today or yesterday (see {@link messageTimes}).
  */
-export function transcriptMarkup(messages: ReadonlyArray<Message>, now: Date = new Date()): string {
-  const articles = messages.map((message) => messageMarkup(message, now)).join("");
+export function transcriptMarkup(
+  messages: ReadonlyArray<Message>,
+  now: Date = new Date(),
+  work: ReadonlyMap<string, WorkLineModel> = new Map(),
+): string {
+  const shared = new Set(messages.map((message) => message.person.id)).size > 1;
+  const articles = messages.map((message) => messageMarkup(message, now, shared, work)).join("");
   return `<section class="discussion-transcript">${articles}</section>`;
 }

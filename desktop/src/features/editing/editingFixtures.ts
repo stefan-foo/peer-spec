@@ -32,6 +32,7 @@ export function job(id: string, overrides: Partial<EditingJob> = {}): EditingJob
     run,
     proposal_id: null,
     queue_position: null,
+    session_position: null,
     needs_attention: false,
     can_run_now: false,
     can_move_earlier: false,

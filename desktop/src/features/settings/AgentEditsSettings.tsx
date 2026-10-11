@@ -2,7 +2,7 @@ import { type ReactElement, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InlineNotice, PopUpButton, Switch } from "../../components";
-import type { ConflictPolicy } from "../../generated/bindings";
+import type { ConflictPolicy, EditingMode } from "../../generated/bindings";
 import {
   agentEditPreferences,
   editingOptions,
@@ -11,6 +11,7 @@ import {
 } from "../../ipc/editing";
 import { describeFailure, hasHost } from "../../ipc/host";
 import { SpecificationAgentMode } from "../editing/SpecificationAgentMode";
+import { modeChoices } from "../editing/editingModel";
 import type { SelectedEntry } from "../projects/ProjectSidebar";
 import { conflictChoices, conflictInfo } from "./agentEdits";
 import { useSavedChoice } from "./savedChoice";
@@ -23,13 +24,18 @@ const approvalInfo = {
     "Agent requests apply completed edits to existing specification files without an Accept step. This switch saves immediately as the default for new requests. Each session can choose its own approval beside the model selector. Ask stays read-only. Changed target files require review unless the request separately opted into clean merging or bounded reconciliation; source history and recovery evidence are retained.",
 };
 
+const defaultModeInfo = {
+  title: "About the default agent mode",
+  details:
+    "New specifications start in this mode. Separate sessions can edit at the same time or in order; One session queues Ask and Edit in one context. A specification can choose its own mode.",
+};
+
 /**
  * The Agent edits page: how agent edits are approved and how specifications run them by default.
  * Every control is a choice that saves when it changes. The approval default is its own file; every
  * other control is one field of the core's `EditingOptions`, which the core replaces as a whole, so
  * each change reads the saved options, changes its field and saves the result (re-read at each
- * change, and when the page opens). The Single worker defaults are not offered in the desktop app
- * (decision 4, DESIGN.md 60); the core keeps them. The specification shown in the window has its
+ * change, and when the page opens). The specification shown in the window has its
  * own agent mode on top, the control the Activity popover shares.
  */
 export function AgentEditsSettings({ selected }: { selected: SelectedEntry | null }): ReactElement {
@@ -46,6 +52,10 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
   });
   const loadApproval = approval.load;
   const loadConflict = conflict.load;
+  const mode = useSavedChoice<EditingMode>(async (defaultMode) => {
+    await updateEditingOptions((saved) => ({ ...saved, default_mode: defaultMode }));
+  });
+  const loadMode = mode.load;
 
   useEffect(() => {
     if (!hasHost()) return;
@@ -56,6 +66,7 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
         setLoadFailure(null);
         loadApproval(preferences.automatically_apply);
         loadConflict(options.conflict_policy);
+        loadMode(options.default_mode);
       })
       .catch((error: unknown) => {
         if (current) setLoadFailure(describeFailure(error));
@@ -63,7 +74,7 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
     return () => {
       current = false;
     };
-  }, [settingsRevision, retries, loadApproval, loadConflict]);
+  }, [settingsRevision, retries, loadApproval, loadConflict, loadMode]);
 
   return (
     <SettingsPage title="Agent edits">
@@ -97,6 +108,22 @@ export function AgentEditsSettings({ selected }: { selected: SelectedEntry | nul
             checked={approval.value}
             disabled={approval.busy}
             onChange={approval.choose}
+          />
+        </SettingsRow>
+      )}
+      {mode.value !== null && (
+        <SettingsRow
+          label="Agent mode for new specifications"
+          info={defaultModeInfo}
+          status={mode.status}
+          onRetry={mode.retry}
+        >
+          <PopUpButton<EditingMode>
+            label="Agent mode for new specifications"
+            options={modeChoices}
+            value={mode.value}
+            disabled={mode.busy}
+            onChange={mode.choose}
           />
         </SettingsRow>
       )}

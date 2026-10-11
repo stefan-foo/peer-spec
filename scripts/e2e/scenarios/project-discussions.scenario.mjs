@@ -4,6 +4,7 @@
 
 import { StepFailure } from "../window.mjs";
 import { FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
+import {installFakeProvider} from "./fake-provider.mjs";
 
 export const name = "project-discussions";
 export const description =
@@ -53,6 +54,7 @@ async function appearance(window, choice) {
 
 export async function run(app) {
   let { window } = app;
+  await installFakeProvider(app, JSON.stringify({answer: "Begin with the reading specification.", proposal: null}));
   // A new window with no project: Home's composer has none chosen.
   await window.waitForText("No projects", { timeout: 20_000 });
   await window.waitForSelector(PROJECT_BUTTON);
@@ -90,8 +92,8 @@ export async function run(app) {
   );
   const modes = await offeredModes(window);
   // Agent proposes a new specification in a project discussion (SPEC-014 T8).
-  if (JSON.stringify(modes) !== JSON.stringify(["comment", "ask", "agent"])) {
-    throw new StepFailure(`A project discussion offers the modes ${JSON.stringify(modes)}; expected Comment, Ask and Agent.`);
+  if (JSON.stringify(modes) !== JSON.stringify(["ask", "agent"])) {
+    throw new StepFailure(`A project discussion offers the modes ${JSON.stringify(modes)}; expected Ask and Edit.`);
   }
   await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
   await window.screenshot("02-project-page-text-moved");
@@ -123,7 +125,7 @@ export async function run(app) {
   const cut = await window.truncatedTexts(`${PROJECT_BUTTON} span, .home-title`);
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
 
-  // Posting a Comment opens the new project discussion on the project's page.
+  // Every Home/project-page message addresses the sender's agent (REQ-091.6).
   await window.click(`${START} textarea`);
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });
