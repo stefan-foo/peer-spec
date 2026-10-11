@@ -7,6 +7,11 @@ impl Workbench {
     /// Saves defaults for future jobs/specifications without changing captured or effective selections.
     pub fn save_editing_options(&self, value: EditingOptions) -> Result<(), WorkbenchError> {
         value.validate()?;
+        if value.automatically_apply_edits.is_some() {
+            return Err(WorkbenchError::InvalidInput(
+                "App edit approval is saved through agent edit preferences.".into(),
+            ));
+        }
         let state = self.writer()?;
         state.store.connection.execute(
             "UPDATE editing_defaults SET options=?1 WHERE id=1",

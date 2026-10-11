@@ -34,8 +34,8 @@ pub(crate) use state::{
 };
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{
-    claim_parallel_dispatch, generation, options, options_at, origin_job_receipts,
-    require_available, require_dispatch, require_editing_admission,
+    automatically_apply_edits, claim_parallel_dispatch, generation, options, options_at,
+    origin_job_receipts, require_available, require_dispatch, require_editing_admission,
 };
 pub use types::*;
 fn encoded<T: Serialize>(value: &T) -> Result<String, WorkbenchError> {
