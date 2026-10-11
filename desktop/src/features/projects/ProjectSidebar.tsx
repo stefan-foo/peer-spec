@@ -123,7 +123,7 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
  * and the project tree with each row's actions. Ordering, search, archive membership and every
  * rule come from the core.
  *
- * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+N adds a specification, Ctrl+Alt+F searches, Ctrl+R
+ * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+N adds a specification, Ctrl+Shift+F searches, Ctrl+R
  * refreshes the selected project, Ctrl+Shift+R renames it and Ctrl+Shift+Delete closes it (Cmd on
  * macOS).
  */
@@ -610,7 +610,7 @@ export function ProjectSidebar({
     setSearchVisible(false);
   };
 
-  // The keymap (Ctrl+Shift+O, Ctrl+Alt+F, Ctrl+R; Cmd on macOS) and the host menu run these.
+  // The keymap (Ctrl+Shift+O, Ctrl+Shift+F, Ctrl+R; Cmd on macOS) and the host menu run these.
   // A command that cannot act now is not registered, so the palette does not offer it.
   const projectToChange =
     ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)

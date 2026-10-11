@@ -63,7 +63,7 @@ One window: a full-height sidebar and the content column under one unified title
   ejection for the beside-the-reader pane is gone). `src/app/windowLayout.ts` keeps the widths.
 
 - **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_,
-  resizable with the split view divider, hidden with the toolbar toggle (Ctrl+Alt+S, Cmd+Option+S)
+  resizable with the split view divider, hidden with the toolbar toggle (Ctrl+B, Cmd+B)
   while staying mounted. Header: "Projects" as an 11 px semibold secondary section title, then
   search, the projects menu and add, as 24 px toolbar items with 15 px glyphs. Source-list rows
   inset 8 px with a radius 6 selection: projects 28 tall, specifications 36 with the title and the

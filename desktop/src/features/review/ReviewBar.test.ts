@@ -28,6 +28,7 @@ describe("reader review controls", () => {
       busy: false,
       source: false,
       canShowRead: true,
+      position: { index: 2, total: 6 },
       canPrevious: false,
       canNext: true,
       onPrevious: vi.fn(),
@@ -43,6 +44,7 @@ describe("reader review controls", () => {
     expect(query(view.container, '[role="toolbar"]').getAttribute("aria-label")).toBe("Review suggestions");
     expect(view.container.textContent).toContain("4 changes in requirements.md · 2 changes in design.md");
     expect(view.container.textContent).toContain("1 suggestion cannot be shown in place");
+    expect(query(view.container, ".reader-review-position").textContent).toBe("2 of 6");
     click(query(view.container, '[aria-label="Accept all 6 changes in 2 files in this specification"]'));
     expect(onDecide).toHaveBeenCalledWith("acceptAll");
     click(query(view.container, '[aria-label="Review exact source for suggestion 1"]'));

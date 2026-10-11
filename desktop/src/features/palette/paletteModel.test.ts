@@ -43,7 +43,7 @@ function rankedIds(entries: readonly PaletteEntry[], query: string): string[] {
 describe("ranking", () => {
   const entries = [
     command("show_activity", "Show activity", "Ctrl+Shift+A"),
-    command("toggle_sidebar", "Show or hide sidebar", "Ctrl+Alt+S"),
+    command("toggle_sidebar", "Show or hide sidebar", "Ctrl+B"),
     command("read_mode", "Read", "Ctrl+1"),
     specification("a", "Reading list", "Notes"),
     specification("b", "Sidebar redesign", "Peer Spec"),
