@@ -75,7 +75,11 @@ describe("row details", () => {
     );
     expect(
       rowSecondLine(
-        summary({ resolved: true, is_unread: true, preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Thanks" } }),
+        summary({
+          resolved: true,
+          is_unread: true,
+          preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Thanks" },
+        }),
         attachmentOf(anchorWith(attachedAt(0, 1))),
         null,
       ),
@@ -97,7 +101,10 @@ describe("row details", () => {
     // The location sits between what is unusual and the newest message.
     expect(
       rowSecondLine(
-        summary({ resolved: true, preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Why?" } }),
+        summary({
+          resolved: true,
+          preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Why?" },
+        }),
         attachmentOf(located),
         location(located),
       ),
