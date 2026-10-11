@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useDiscussions } from "./DiscussionsContext";
+import { useDiscussionActions, useDiscussionAnchors, useDiscussionScope } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
 
 interface Request {
@@ -16,7 +16,9 @@ interface Request {
  * specification. Showing another specification meanwhile abandons the request.
  */
 export function useOpenAtPassage(): (specificationId: string, id: string) => void {
-  const { specificationId, anchors, selectAtPassage, openDiscussion } = useDiscussions();
+  const { specificationId } = useDiscussionScope();
+  const anchors = useDiscussionAnchors();
+  const { selectAtPassage, openDiscussion } = useDiscussionActions();
   const [request, setRequest] = useState<Request | null>(null);
   const handled = useRef<Request | null>(null);
   const { loaded, anchors: located } = anchors;

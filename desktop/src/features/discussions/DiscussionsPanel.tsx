@@ -7,7 +7,13 @@ import { modeChoices } from "../editing/editingModel";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { tokenMilliseconds } from "../../app/panelMotion";
 import { DiscussionList } from "./DiscussionList";
-import { useDiscussions } from "./DiscussionsContext";
+import {
+  useDiscussionActions,
+  useDiscussionAnchors,
+  useDiscussionScope,
+  useDiscussionSelection,
+  useUnpostedDrafts,
+} from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
 import type { PlaceFilter } from "./discussionsViewModel";
 import { DiscussionThread } from "./DiscussionThread";
@@ -76,8 +82,11 @@ export function DiscussionsPanel({
   placement: PanelPlacement;
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
-  const discussions = useDiscussions();
-  const { selectedId, selectedDraftId, drafts, anchors, threadOpen, specificationId } = discussions;
+  const discussions = useDiscussionActions();
+  const { specificationId } = useDiscussionScope();
+  const { selectedId, selectedDraftId, threadOpen } = useDiscussionSelection();
+  const anchors = useDiscussionAnchors();
+  const unpostedDrafts = useUnpostedDrafts();
   const root = useRef<HTMLElement>(null);
   const listRows = useRef<HTMLDivElement>(null);
   const threadArea = useRef<HTMLDivElement>(null);
@@ -87,9 +96,7 @@ export function DiscussionsPanel({
   const editing = useSpecificationEditing(specificationId);
   const after = useRef<"focusList" | "focusComposer" | null>(null);
 
-  const unposted = drafts.drafts.find(
-    (draft) => draft.id === selectedDraftId && draft.conversation_id === null,
-  );
+  const unposted = unpostedDrafts.find((draft) => draft.id === selectedDraftId);
   const showsThread = threadOpen && (unposted !== undefined || selectedId !== null);
   const { onExpandedChange } = placement;
 
