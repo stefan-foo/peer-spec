@@ -12,10 +12,11 @@ import {
 } from "./editingModel";
 
 describe("agent modes", () => {
-  it("offers only the two modes the desktop app supports, in sentence case", () => {
+  it("offers the three modes of a specification, in sentence case", () => {
     expect(modeChoices.map((choice) => [choice.value, choice.label])).toEqual([
-      ["ParallelSessions", "At the same time"],
-      ["SequentialSessions", "One at a time"],
+      ["ParallelSessions", "Separate sessions, edits at the same time"],
+      ["SequentialSessions", "Separate sessions, edits in order"],
+      ["SingleWorker", "One session"],
     ]);
   });
 });
