@@ -23,7 +23,8 @@
   flex: 0 0 auto;
   gap: var(--space-1);
   align-items: center;
-  padding: var(--space-1) var(--space-3) var(--space-2) var(--space-5);
+  min-height: 36px;
+  padding: 0 var(--space-3) 0 var(--space-4-5);
 }
 
 .sidebar-heading {
@@ -170,13 +171,16 @@
   color: var(--color-text-secondary);
 }
 
-/* Footer: one row under the tree, behind a hairline: Settings (Windows, Linux) and the Git control. */
+/* Footer: one 36 px row under the tree, behind a hairline: the Git control, then Settings (Windows, Linux) at the end. */
 .sidebar-footer {
   display: flex;
   flex: 0 0 auto;
   gap: var(--space-1);
   align-items: center;
-  padding: var(--space-1) var(--space-2);
+  justify-content: flex-end;
+  box-sizing: border-box;
+  min-height: 36px;
+  padding: 0 var(--space-2-5) 0 var(--space-2);
   border-top: 1px solid var(--color-separator);
 }
 
@@ -277,6 +281,15 @@
   user-select: none;
 }
 
+/* Rows are one pixel apart; a specification sits 14 px inside its project's name. */
+.catalog-tree li + li > .tree-row-specification {
+  margin-top: 1px;
+}
+
+.tree-row-specification {
+  padding-left: calc(var(--space-3) + var(--space-4-5));
+}
+
 .tree-row:hover:not(.tree-row-selected, .tree-row-section) {
   background: var(--color-row-hover);
 }
@@ -318,7 +331,7 @@
 /* A project header: the name in a quiet caption weight, the count of a collapsed project, the caret. */
 .tree-row-project {
   min-height: 24px;
-  margin-top: var(--space-3);
+  margin-top: var(--space-3-5);
   font-size: var(--font-size-caption);
   font-weight: var(--font-weight-semibold);
   color: var(--color-text-secondary);

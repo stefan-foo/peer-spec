@@ -99,8 +99,8 @@ interface ProjectSidebarProps {
   onOpenSpecificationDocument: (selection: CatalogSelection) => void;
   /** Reports the selected row as the latest presentation shows it, or `null` when it is not shown. */
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
-  /** Shown at the start of the footer row, before the Git control (the shell's Settings button). */
-  footerLeading?: ReactNode;
+  /** Shown at the end of the footer row, after the Git control (the shell's Settings button). */
+  footerTrailing?: ReactNode;
   /** Receives the project menu’s builder, so the project page offers the same menu. */
   projectActionsRef?: RefObject<ProjectActions | null>;
 }
@@ -143,7 +143,7 @@ export function ProjectSidebar({
   onSelectionChange,
   onOpenSpecificationDocument,
   onSelectedEntryChange,
-  footerLeading,
+  footerTrailing,
   projectActionsRef,
 }: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
@@ -970,10 +970,9 @@ export function ProjectSidebar({
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
       <div className="sidebar-content">{content}</div>
-      {(footerLeading !== undefined ||
+      {(footerTrailing !== undefined ||
         (selectedProject !== undefined && selectedRepository !== undefined)) && (
         <div className="sidebar-footer">
-          {footerLeading}
           <LinkedCheckoutFooter specificationId={activeSpecification} />
           {selectedProject !== undefined && selectedRepository !== undefined && (
             <RepositoryFooter
@@ -984,6 +983,7 @@ export function ProjectSidebar({
               }}
             />
           )}
+          {footerTrailing}
         </div>
       )}
       {dialog?.kind === "add" && (

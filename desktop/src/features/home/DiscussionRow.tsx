@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import type { DiscussionLine } from "./homeModel";
 
 /**
- * One single-line row of a list of discussions (Needs you, Working, a project's discussions): what
+ * One two-line row of a list of discussions (Needs you, Working, a project's discussions): what
  * it needs in a word, its title, where it is and when, and the one control that resolves it.
  * Choosing the row opens the discussion where it lives; `trailing` is that control, and `below`
  * the content it reveals in place (the question form).

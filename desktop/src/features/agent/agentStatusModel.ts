@@ -2,21 +2,23 @@ import type { BellPage, DiscussionInboxPage, DiscussionInboxRow, ReadTarget } fr
 
 /**
  * Toolbar presentation of core counts; attention takes precedence over working. `text` is the
- * status in words and `count` the number alone, which the button shows when the title bar is short.
+ * status in words (the accessible name), `needsYou` and `running` the two segments the button shows
+ * (as words or, when the title bar is short, as their numbers alone).
  */
 export function agentStatusModel(attentionCount: number, workingCount: number) {
   const text = [
     ...(attentionCount > 0 ? [`${String(attentionCount)} need you`] : []),
     ...(workingCount > 0 ? [`${String(workingCount)} running`] : []),
   ].join(" · ");
-  if (attentionCount > 0) return { kind: "needs-you", text, count: attentionCount } as const;
-  if (workingCount > 0)
+  if (attentionCount > 0)
     return {
-      kind: "working",
+      kind: "needs-you",
       text,
-      count: workingCount,
+      needsYou: attentionCount,
+      running: workingCount,
     } as const;
-  return { kind: "idle", text: null, count: null } as const;
+  if (workingCount > 0) return { kind: "working", text, needsYou: 0, running: workingCount } as const;
+  return { kind: "idle", text: null, needsYou: 0, running: 0 } as const;
 }
 
 /** Sections preserve the core's row order and exclusive groups; no attention is derived here. */
