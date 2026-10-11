@@ -625,6 +625,7 @@ export function DocumentReader({
         </InlineNotice>
       )}
       <div className="reader-views">
+        {result === null && <span className="reader-progress" aria-hidden="true" />}
         {result === null && <LoadingStatus>Loading document…</LoadingStatus>}
         {showsSurface && (
           <ContentSurface
