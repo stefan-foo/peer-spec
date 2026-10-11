@@ -31,7 +31,7 @@ use super::{
     scheduling::{Enqueued, QueuedRequest},
     steering::{self, PreparedSteering, SteeringAdmission},
 };
-use crate::{Workbench, WorkbenchError, WriterSection};
+use crate::{Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +49,7 @@ END;";
 
 /// What a submission does after posting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SubmitMode {
     /// Post the message only.
     Post,
@@ -62,7 +63,12 @@ pub enum SubmitMode {
 }
 
 /// One submission of a saved draft revision; see the module documentation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+///
+/// On the interface wire every field is required and unknown fields are refused; `null` is how an
+/// interface says none (see `crate::wire`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SubmitRequest {
     pub draft_id: String,
     pub draft_revision: i64,
@@ -70,15 +76,22 @@ pub struct SubmitRequest {
     pub content_digest: String,
     pub mode: SubmitMode,
     /// The run to steer; required for `Steer`, refused otherwise.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub target_run: Option<String>,
     /// The provider choice of a started or queued turn; refused for `Post`.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
     pub choice: Option<AgentChoice>,
     /// The proposal an `Agent` submission refines; refused for other modes.
+    #[serde(deserialize_with = "required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub refinement_id: Option<String>,
 }
 
 /// Why a submission started a turn other than the one it asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum TurnStartReason {
     /// The steering target had ended and the request allowed a new turn.
     SteeringTargetEnded,
@@ -88,6 +101,7 @@ pub enum TurnStartReason {
 /// submission identity, except `Steered::run_id`, which is the steered run (the steering request
 /// is identified by the submission identity).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SubmitAction {
     None,
     TurnStarted {
@@ -115,6 +129,7 @@ pub enum SubmitAction {
 
 /// The durable outcome of one submission, returned again for an identical retry.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SubmitReceipt {
     pub submission_id: String,
     pub draft_id: String,
@@ -125,7 +140,7 @@ pub struct SubmitReceipt {
 }
 
 impl SubmitRequest {
-    fn validate(&self) -> Result<(), WorkbenchError> {
+    pub(super) fn validate(&self) -> Result<(), WorkbenchError> {
         crate::conversations::valid_id(&self.draft_id)?;
         crate::conversations::valid_id(&self.submission_id)?;
         if self.content_digest.is_empty()
@@ -178,7 +193,7 @@ enum Committed {
 }
 
 /// What must happen after the commit.
-enum Effect {
+pub(super) enum Effect {
     None,
     Started(Box<PendingStart>),
     Queued(Box<Enqueued>),
@@ -186,7 +201,7 @@ enum Effect {
 }
 
 /// A turn admitted or queued inside the submission's transaction.
-enum Acted {
+pub(super) enum Acted {
     Started(Box<PendingStart>),
     Queued(Box<Enqueued>),
 }
@@ -205,9 +220,10 @@ impl Workbench {
             return Ok(receipt);
         }
         let _in_flight = self.agents.begin_submission(&request.submission_id);
-        let specification_id = {
+        // Project turns run from the repository root; their admission selects creation authority.
+        let owner = {
             let reads = self.core.reads()?;
-            crate::conversations::required_draft(&reads, &request.draft_id)?.specification_id
+            crate::conversations::required_draft(&reads, &request.draft_id)?.owner()?
         };
         let mut needs_turn = match request.mode {
             SubmitMode::Post => false,
@@ -222,10 +238,7 @@ impl Workbench {
             let turn = needs_turn.then(|| {
                 TurnPreparation::prepare(
                     &self.core,
-                    capture::AdmissionContext::prepare_for_specification(
-                        &self.core,
-                        &specification_id,
-                    ),
+                    capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
                     request.choice.clone(),
                 )
             });
@@ -298,7 +311,8 @@ impl Workbench {
             return Ok(Committed::Done(receipt));
         }
         let reused: bool = transaction.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)",
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)
+                 OR EXISTS(SELECT 1 FROM discussion_follow_up_receipts WHERE submission_id=?1)",
             [&request.submission_id],
             |row| row.get(0),
         )?;
@@ -409,6 +423,18 @@ impl Workbench {
         )?;
         transaction.commit()?;
         crate::conversations::publish_changed(&state, &posted.conversation_id)?;
+        self.apply_effect(state, effect)?;
+        Ok(Committed::Done(receipt))
+    }
+
+    /// Publishes and starts what a committed submission admitted: launches a started turn, wakes
+    /// the editing queue of a queued job, or wakes the worker of a steered run. Takes the writer
+    /// section of the commit and releases it before anything starts.
+    pub(super) fn apply_effect(
+        &self,
+        state: WriterSection<'_>,
+        effect: Effect,
+    ) -> Result<(), WorkbenchError> {
         match effect {
             Effect::None => {}
             Effect::Started(pending) => {
@@ -421,7 +447,7 @@ impl Workbench {
                 }
                 persistence::publish_run(&state, &enqueued.run.run_id)?;
                 drop(state);
-                self.wake_editing_queue(&enqueued.run.specification_id)?;
+                self.wake_editing_queue(enqueued.run.require_specification()?)?;
             }
             Effect::Steered(target) => {
                 persistence::publish_run(&state, &target)?;
@@ -429,14 +455,14 @@ impl Workbench {
                 self.wake_steering(&target);
             }
         }
-        Ok(Committed::Done(receipt))
+        Ok(())
     }
 
     /// Admits the turn of a posted message inside the submission's transaction: a queued editing
     /// job when the intent is Request edit and the effective mode is not Parallel sessions,
     /// otherwise a provider turn. The run (or job) identity is `run_id`.
     #[allow(clippy::too_many_arguments)]
-    fn act(
+    pub(super) fn act(
         &self,
         state: &WriterSection<'_>,
         transaction: &Connection,
@@ -449,7 +475,11 @@ impl Workbench {
         let turn = turn.ok_or_else(|| {
             WorkbenchError::RecoveryRequired("The agent turn was not prepared.".into())
         })?;
-        if intent == AgentActionIntent::RequestEdit {
+        // A project discussion's turn is never queued (SPEC-014 §2); its admission decides.
+        let in_project = crate::conversations::required_conversation(transaction, conversation_id)?
+            .project_id
+            .is_some();
+        if intent == AgentActionIntent::RequestEdit && !in_project {
             let parallel: bool = transaction.query_row(
                 "SELECT e.effective_mode='ParallelSessions' FROM editing_specs e JOIN conversations c ON c.specification_id=e.specification_id WHERE c.id=?1",
                 [conversation_id],
@@ -496,7 +526,10 @@ impl Workbench {
 }
 
 /// Maps an admitted turn or job to its receipt action and post-commit effect.
-fn started_or_queued(acted: Acted, reason: Option<TurnStartReason>) -> (SubmitAction, Effect) {
+pub(super) fn started_or_queued(
+    acted: Acted,
+    reason: Option<TurnStartReason>,
+) -> (SubmitAction, Effect) {
     match acted {
         Acted::Started(pending) => {
             let run_id = pending.run().run_id.clone();
@@ -527,7 +560,7 @@ fn identity_in_use() -> WorkbenchError {
 }
 
 /// The stored receipt of `request`'s identity, refusing a reuse with other content.
-fn stored_receipt(
+pub(super) fn stored_receipt(
     connection: &Connection,
     request: &SubmitRequest,
 ) -> Result<Option<SubmitReceipt>, WorkbenchError> {

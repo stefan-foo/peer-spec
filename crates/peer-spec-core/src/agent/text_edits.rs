@@ -1,4 +1,5 @@
 //! Materializes compact provider edits against immutable captures, without executing code or writing source.
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, WorkbenchError, files};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -39,8 +40,8 @@ pub(super) fn read_staged(
     run_id: &str,
     staged: &StagedFile,
 ) -> Result<String, WorkbenchError> {
-    let relative = files::relative_path(&staged.relative_path)?;
-    if !relative.starts_with("proposals") || relative.components().count() < 2 {
+    let relative = SpecPath::parse(&staged.relative_path)?;
+    if relative.names().next() != Some("proposals") || relative.depth() < 2 {
         return Err(WorkbenchError::InvalidInput(
             "Staged results must be inside this run's scratch/proposals directory.".into(),
         ));
@@ -82,7 +83,7 @@ pub(super) fn materialize(
     )?;
     let bytes = files::read_verified_with_cancellation(
         &capture,
-        &files::relative_path(relative_path)?,
+        &SpecPath::parse(relative_path)?,
         files::TEXT_LIMIT,
         &Cancellation::new(),
     )?;

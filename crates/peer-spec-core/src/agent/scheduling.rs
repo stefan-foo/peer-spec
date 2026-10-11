@@ -2,9 +2,13 @@
 //! Mode selections preserve existing work; presentation never infers approval or replays uncertain turns.
 use super::{
     AgentActionIntent, AgentCaptureState, AgentChoice, AgentConfiguration, AgentRun,
-    AgentRunStatus, CapturedRequest, TurnPreparation, capture, continuity, ownership, persistence,
+    AgentRunStatus, Capability, CapturedRequest, ModelRef, TurnPreparation, capture, continuity,
+    ownership, persistence,
 };
-use crate::{Cancellation, ChangeKind, Workbench, WorkbenchError, WriterSection, storage::Store};
+use crate::{
+    Cancellation, ChangeKind, SettingsArea, Workbench, WorkbenchError, WriterSection,
+    storage::Store,
+};
 pub(super) use commands::{Enqueued, QueuedRequest};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
@@ -16,14 +20,17 @@ mod commands;
 mod context;
 mod dispatch;
 mod presentation;
-pub(super) mod session_controls;
+mod session_controls;
 mod state;
 mod types;
 pub(super) use context::worker_context;
 pub(crate) use dispatch::{QueueWakeups, SchedulingRuntime};
-pub use presentation::{QueueBlocker, QueueBlockerKind};
+pub(crate) use presentation::{HOLDS_PAUSED_QUEUE, PAUSED_DURING_SHUTDOWN, WORKING_JOB};
+pub use presentation::{QueueBlocker, QueueBlockerKind, QueuePauseReason};
+pub(super) use session_controls::require_ask_available;
 pub(crate) use state::{
     SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
+    upgrade_to_14, upgrade_to_18,
 };
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{
@@ -50,15 +57,44 @@ fn bump_revision(connection: &rusqlite::Connection, id: &str) -> Result<(), Work
     )?;
     Ok(())
 }
-/// Pauses the specification's queue with a visible reason and advances its revision.
+/// Withdraws a waiting job before it started: the job becomes `Skipped` with `diagnostic` and
+/// its queued run `Stopped`, and the queue revision advances. A withdrawn job never holds the
+/// queue. Refuses (as stale) a job that is no longer waiting. The caller commits and publishes.
+fn withdraw_waiting_job(
+    tx: &rusqlite::Connection,
+    job_id: &str,
+    diagnostic: &str,
+) -> Result<String, WorkbenchError> {
+    let specification_id: String = tx
+        .query_row(
+            "UPDATE editing_jobs SET state='Skipped',diagnostic=?2,version=version+1 WHERE id=?1 AND state IN('Queued','NeedsResubmission') RETURNING specification_id",
+            params![job_id, diagnostic],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(stale)?;
+    let mut run = persistence::load(tx, job_id)?.ok_or_else(stale)?;
+    if run.status == AgentRunStatus::Queued {
+        run.status = AgentRunStatus::Stopped;
+        run.error = Some(format!("{diagnostic}."));
+        persistence::save(tx, &run)?;
+    }
+    bump_revision(tx, &specification_id)?;
+    Ok(specification_id)
+}
+/// Pauses the specification's queue with the stored text of `reason` and advances its revision.
+/// A failed dispatch, whose text is its diagnostic, is recorded by the dispatcher itself.
 fn pause_queue(
     connection: &rusqlite::Connection,
     id: &str,
-    reason: &str,
+    reason: QueuePauseReason,
 ) -> Result<(), WorkbenchError> {
+    let text = reason.stored_text().ok_or_else(|| {
+        WorkbenchError::InvalidInput("A dispatch failure is paused with its diagnostic.".into())
+    })?;
     connection.execute(
         "UPDATE editing_specs SET paused=1,reason=?2,revision=revision+1 WHERE specification_id=?1",
-        params![id, reason],
+        params![id, text],
     )?;
     Ok(())
 }

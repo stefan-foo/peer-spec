@@ -1,12 +1,9 @@
 //! Durable per-project sidebar selections. Relative paths select presentation only; verified
 //! folder identities still own discussions and source authority, including after a branch merge.
+use crate::spec_path::SpecPath;
 use crate::{Workbench, WorkbenchError, project, storage};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeMap,
-    io::Read,
-    path::{Component, Path},
-};
+use std::{collections::BTreeMap, io::Read, path::Path};
 
 const FILENAME: &str = "project-specifications.json";
 const FILE_LIMIT: u64 = 1024 * 1024;
@@ -14,6 +11,7 @@ const FILE_LIMIT: u64 = 1024 * 1024;
 /// An explicit subset for one registered project; no record means all discovered specifications.
 /// An empty subset intentionally shows no specifications. Missing selected paths stay retained.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProjectSpecificationSelection {
     pub project_id: String,
     pub relative_paths: Vec<String>,
@@ -66,6 +64,8 @@ impl Workbench {
                 "Specification selections exceeded 1 MiB.".into(),
             ));
         }
+        // Written inside the open transaction, so no settings notice is published: a notice may
+        // be appended only once the transaction committed. This file has never had a notice.
         storage::write_personal_settings(&state.store.directory, FILENAME, &bytes)?;
         transaction.commit()?;
         Ok(())
@@ -104,15 +104,7 @@ pub(super) fn validate(id: &str, paths: &[String]) -> Result<(), WorkbenchError>
     }
     let mut unique = std::collections::HashSet::new();
     for path in paths {
-        if path.is_empty()
-            || path.len() > 4096
-            || Path::new(path).is_absolute()
-            || path.contains('\0')
-            || Path::new(path)
-                .components()
-                .any(|p| !matches!(p, Component::Normal(_)))
-            || !unique.insert(path)
-        {
+        if path.len() > 4096 || SpecPath::parse(path).is_err() || !unique.insert(path) {
             return Err(WorkbenchError::InvalidInput(
                 "Select unique project-relative specification paths.".into(),
             ));

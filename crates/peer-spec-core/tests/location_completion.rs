@@ -6,6 +6,16 @@ struct Fixture {
     root: PathBuf,
     app: Workbench,
     project_id: String,
+    /// Declared last: fields drop in order, so the workbench closes its files before the folder
+    /// is removed (Windows cannot remove files that are still open).
+    _cleanup: RemoveOnDrop,
+}
+
+struct RemoveOnDrop(PathBuf);
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        std::fs::remove_dir_all(&self.0).unwrap();
+    }
 }
 
 impl Fixture {
@@ -25,14 +35,18 @@ impl Fixture {
         }
         std::fs::write(root.join("project/docs/team.txt"), b"not a folder").unwrap();
         std::fs::create_dir(root.join("outside")).unwrap();
-        std::os::unix::fs::symlink(root.join("outside"), root.join("project/docs/team-link"))
-            .unwrap();
+        symlink(root.join("outside"), root.join("project/docs/team-link"));
         let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
         let project_id = app
-            .add_project(root.join("project").to_str().unwrap(), "Completion")
+            .add_project(
+                root.join("project").to_str().unwrap(),
+                "Completion",
+                peer_spec_core::ProjectTrust::Trusted,
+            )
             .unwrap()
             .project_id;
         Self {
+            _cleanup: RemoveOnDrop(root.clone()),
             root,
             app,
             project_id,
@@ -42,12 +56,6 @@ impl Fixture {
     fn complete(&self, prefix: &str) -> Result<Vec<String>, WorkbenchError> {
         self.app
             .complete_project_location(&self.project_id, prefix, &Cancellation::new())
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.root).unwrap();
     }
 }
 
@@ -83,7 +91,17 @@ fn location_completion_lists_only_matching_directories_without_saving() {
 #[test]
 fn location_completion_rejects_escape_links_missing_parents_and_replaced_projects() {
     let fixture = Fixture::new();
-    for prefix in ["/tmp/", "../", "docs/../../", "..", "docs/\0", ".git/"] {
+    // A backslash is refused on every OS (one rule for specification paths, SPEC-008 REQ-048.3).
+    for prefix in [
+        "/tmp/",
+        "../",
+        "docs/../../",
+        "..",
+        "docs/\0",
+        ".git/",
+        r"docs\tea",
+        r"docs\team one\",
+    ] {
         assert!(
             matches!(
                 fixture.complete(prefix),
@@ -111,4 +129,17 @@ fn location_completion_rejects_escape_links_missing_parents_and_replaced_project
         fixture.complete(""),
         Err(WorkbenchError::Conflict(_))
     ));
+}
+
+/// Creates a symbolic link at `link` to `target` (a directory link on Windows when the target
+/// is a directory; Windows needs Developer Mode or the symbolic-link privilege).
+fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
 }

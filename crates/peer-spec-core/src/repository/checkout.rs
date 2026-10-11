@@ -1,0 +1,148 @@
+//! A checkout's code context for collaboration (SPEC-009 D16): the repository identity (its root
+//! commit) and the branch, HEAD and uncommitted changes outside the specification roots.
+//!
+//! Passive inspection only ([`GitAccess::Inspection`]): no optional locks, no network, no hooks,
+//! each command bounded by Git's inspection time limit and by the caller's cancellation. Callers
+//! run it off the execution lanes.
+use super::policy::GitAccess;
+use super::process::Git;
+use super::{Cancellation, WorkbenchError, enclosing_root, files};
+use std::path::{Path, PathBuf};
+
+/// One checkout's code context, read from the repository enclosing a folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CheckoutState {
+    /// The canonical repository root (the worktree's top folder).
+    pub root: PathBuf,
+    /// The checked-out branch; `None` when HEAD is detached.
+    pub branch: Option<String>,
+    /// The full HEAD commit; `None` before the first commit.
+    pub head: Option<String>,
+    /// Uncommitted changes, untracked files included, outside every specification root.
+    pub outside_spec_changes: bool,
+}
+
+/// Reads the code context of the repository enclosing `path`; `None` outside a Git repository.
+/// Changes inside `specification_roots` (absolute folders; those outside the repository are
+/// ignored) never count as outside changes.
+pub(crate) fn checkout_state(
+    data_directory: &Path,
+    path: &Path,
+    specification_roots: &[PathBuf],
+    cancellation: &Cancellation,
+) -> Result<Option<CheckoutState>, WorkbenchError> {
+    let (directory, _) = files::canonical_directory(path)?;
+    let Some(root) = enclosing_root(&directory)? else {
+        return Ok(None);
+    };
+    let git = Git::open(data_directory)?;
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    let branch = repository.optional_text(
+        &["symbolic-ref", "--quiet", "--short", "HEAD"],
+        cancellation,
+    )?;
+    let head =
+        repository.optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)?;
+    let status = repository.run(
+        &[
+            "status".into(),
+            "--porcelain=v1".into(),
+            "-z".into(),
+            "--untracked-files=all".into(),
+        ],
+        cancellation,
+    )?;
+    let excluded = relative_roots(&root, specification_roots);
+    let outside_spec_changes = changed_paths(&status)?
+        .iter()
+        .any(|path| !excluded.iter().any(|root| within(path, root)));
+    Ok(Some(CheckoutState {
+        root,
+        branch,
+        head,
+        outside_spec_changes,
+    }))
+}
+
+/// The repository enclosing `path` and its identity: the lexicographically smallest root commit
+/// reachable from HEAD (D16; never a remote URL or path). `None` outside a Git repository or
+/// before the first commit.
+pub(crate) fn repository_identity(
+    data_directory: &Path,
+    path: &Path,
+    cancellation: &Cancellation,
+) -> Result<Option<(PathBuf, String)>, WorkbenchError> {
+    let (directory, _) = files::canonical_directory(path)?;
+    let Some(root) = enclosing_root(&directory)? else {
+        return Ok(None);
+    };
+    let git = Git::open(data_directory)?;
+    let repository = git.at(&root, GitAccess::Inspection, cancellation)?;
+    if repository
+        .optional_text(&["rev-parse", "--verify", "--quiet", "HEAD"], cancellation)?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let roots = repository.text(&["rev-list", "--max-parents=0", "HEAD"], cancellation)?;
+    Ok(roots
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .min()
+        .map(|identity| (root, identity.to_owned())))
+}
+
+/// The specification roots inside `root`, as `/`-separated repository-relative prefixes (the
+/// spelling of Git's porcelain paths). The repository root itself is the empty prefix.
+fn relative_roots(root: &Path, specification_roots: &[PathBuf]) -> Vec<String> {
+    specification_roots
+        .iter()
+        .filter_map(|folder| {
+            let folder = crate::platform::canonicalize(folder).unwrap_or_else(|_| folder.clone());
+            let relative = folder.strip_prefix(root).ok()?;
+            let parts: Vec<String> = relative
+                .components()
+                .map(|part| part.as_os_str().to_string_lossy().into_owned())
+                .collect();
+            Some(parts.join("/"))
+        })
+        .collect()
+}
+
+/// Whether the repository-relative `path` is `root` or lies below it.
+fn within(path: &str, root: &str) -> bool {
+    root.is_empty()
+        || path == root
+        || path
+            .strip_prefix(root)
+            .is_some_and(|rest| rest.starts_with('/'))
+}
+
+/// Every path named by `git status --porcelain=v1 -z`: each entry is `XY path`, and a rename or
+/// copy is followed by its source path, which counts as changed too. A path that is not UTF-8 is
+/// kept lossily: it can only count as an outside change.
+fn changed_paths(status: &[u8]) -> Result<Vec<String>, WorkbenchError> {
+    let invalid =
+        || WorkbenchError::InvalidEncoding("Git returned an invalid status entry.".into());
+    let mut fields = status
+        .split(|byte| *byte == 0)
+        .filter(|field| !field.is_empty());
+    let mut paths = Vec::new();
+    while let Some(entry) = fields.next() {
+        if entry.len() < 4 || entry[2] != b' ' {
+            return Err(invalid());
+        }
+        let (code, path) = (&entry[..2], &entry[3..]);
+        paths.push(String::from_utf8_lossy(path).into_owned());
+        if code.iter().any(|byte| matches!(byte, b'R' | b'C')) {
+            let source = fields.next().ok_or_else(invalid)?;
+            paths.push(String::from_utf8_lossy(source).into_owned());
+        }
+    }
+    Ok(paths)
+}
+
+#[cfg(test)]
+#[path = "checkout_tests.rs"]
+mod tests;

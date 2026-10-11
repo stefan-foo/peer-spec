@@ -8,6 +8,8 @@ User-facing behavior of the current macOS build, grouped by area. Each section n
 - [Agent and proposals](agent-and-proposals.md) — Codex integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
 - [Repositories](repositories.md) — Git branches and worktrees.
 - [Settings and storage](settings-and-storage.md) — Appearance, the Settings window, per-discussion choices and storage maintenance.
+- [Collaboration](collaboration.md) — The provider-independent capability switch and lifecycle, sharing a specification, joining one, people and roles, and attributed discussions.
+- [Installation and upgrade](installation-and-upgrade.md) — The Windows installer, installing a newer release over an existing one, and what uninstalling keeps.
 
 ## Validation commands
 

@@ -1,0 +1,98 @@
+# End-to-end harness (Windows)
+
+Drives the real Peer Spec desktop window through the Chrome DevTools protocol (CDP): real mouse
+and keyboard input, script evaluation in the window and the reader frame, PNG screenshots and the
+console errors of every frame. Plain Node 24 ESM with the built-in `WebSocket` and `fetch`; no npm
+dependencies.
+
+## Build the debug app
+
+```powershell
+pwsh scripts/run-desktop.ps1 -BuildOnly
+```
+
+This builds `%LOCALAPPDATA%\peerspec-target\debug\peer-spec-desktop.exe` (shared Cargo target).
+Add `-SkipFrontend` to reuse an existing `desktop\dist` (and to avoid `npm ci` when
+`desktop\node_modules` is a junction to another checkout: `npm ci` deletes it first).
+
+## Run
+
+```powershell
+node scripts/e2e/run.mjs              # every scenario
+node scripts/e2e/run.mjs reader       # one or more by name
+```
+
+Each scenario launches its own app with a fresh data directory and a copy of
+`fixtures/reading-project` committed into a new Git repository, both under
+`%LOCALAPPDATA%\peerspec-e2e\<scenario>-<time>`, outside the repository.
+Screenshots and the app's log go to `.build/e2e/<scenario>/`. The run directory is removed after a
+passing scenario and kept after a failing one. `PEER_SPEC_E2E_APP` selects another executable.
+
+Keyboard shortcuts are handled by the application page, not by the sandboxed reader frame: a key
+pressed with focus inside the frame stays there. A scenario that sends a shortcut after focus may
+have moved into the frame (Show in document, a click in the document) calls
+`window.focusApplicationPage()` first; `app.quit()` does so before Ctrl+Q.
+
+A launch returns once the interface has mounted (its startup gate exists): a key pressed before
+the page's script runs reaches no handler. `app.quit()` does nothing when the app already exited,
+so a scenario can quit itself to time it.
+
+`app.restart()` quits and starts the app again on the same data directory (the catalog persists,
+the window state starts over). Every protocol command has a 30 s limit and a failure names the
+command that went unanswered.
+
+A scenario fails on a missing element, a timeout, an app that does not quit within 20 s of Ctrl+Q,
+or any console error, uncaught exception or error log entry that `known-console-errors.mjs` does
+not list. Listed errors are printed with their recorded cause; remove an entry once it is fixed.
+
+An app that does not quit, or a launch that never reaches the interface, is ended gracefully first
+(`taskkill` without `/F` asks its windows to close, 5 s), then by killing its process tree. After a
+kill the harness also ends any `git.exe` whose command line names that run's own Git hooks folder
+(`<data directory>\empty-git-hooks`), so a Git the app was starting cannot be left behind
+suspended; the failure message lists the ended PIDs. The app's own job (see
+`docs/features/repositories.md`) already ends such processes; this covers older builds.
+
+| Scenario | What it does |
+|---|---|
+| `reader` | Adds the fixture project through Add project (path typed), opens `requirements.md` and `design.md` (table and Mermaid checks in the reader frame; the file strip selects each) |
+| `settings` | Ctrl+, then every Settings page |
+| `appearance` | The reader with Light and then Dark chosen in Settings > General |
+| `home` | Adds the project, restarts the app (Home with its Home row selected, the start composer with no project chosen, no document tools in the title bar), expands the project and shows the specification, restarts again (the window reopens on that specification, its project expanded), then chooses the Home row |
+| `discussions` | Posts a block comment (from the reader's start control) and a specification-wide one (the start field), then checks Document and Discussions: no discussion column beside the reader, one list with both kinds (Needs you first when present), the block thread's passage and Show in document opening its card, the reading position after Ctrl+Shift+D twice, and the layout at 1500 x 1000 and 900 x 700 (emulated viewport; one column with Back) |
+| `toolbar` | The title bar: the whole specification title, the file strip (Design, Requirements, Tasks, none cut, the shown one selected, arrow keys, Enter, Ctrl+Tab), the open View menu (zoom value, zoom in and out, Open in editor, Reveal; screenshot), at the default size and maximized, one agent status item (no bell, no Activity button) and its open popover (screenshot), then Home's bare title bar; the bar at 1200, 1000 and 900 px (emulated), dark and light, checked for overflow and overlap |
+| `repository` | Sixteen linked worktrees under `.claude/worktrees`, then the Git dialog's Worktrees list: every row keeps its own height (no overlap), the list scrolls, a linked worktree's location starts at the main folder's name; screenshots |
+| `review` | Posts a block comment, publishes two changes through the scripted fake provider; checks inline slots, the reader's overview marks (a discussion bar and a suggestion diamond, their accessible summary, a wheel over the track scrolling the reader, the discussion mark opening its card) and the file strip's change dots, Previous/Next across documents, block acceptance, Accept all, exact saved source, the dots gone and no reader diagnostics |
+| `creation-review` | Adds the project; its start composer in Agent mode posts a request and the scripted fake provider proposes a three-file specification (with `adrs/`). Rejects the first proposal (nothing written, the review read-only, the card reading Rejected with Show), asks again in the same discussion, checks the new card (title, revision, file count, Waiting for review) and that nothing exists on disk, then the review: the file list grouped like the document switcher, Read and Source, a subfolder file, an existing folder re-checked by the core as a conflict with Create specification unavailable and the proposed folder available again, light and dark; Create specification writes the exact files, selects the new specification at Requirements, and the moved discussion is first in its list with its card Created |
+| `quit` | Saves a scripted fake provider whose model listing then never answers (it also keeps a descendant holding its output), restarts, waits until the launch's model discovery asks it, then quits: the app must exit within 12 s |
+| `project-discussions` | On a fresh Home: Send disabled with "Choose a project to send" while the composer has no project (text can be written), the project menu (the project, Open project…; screenshot), choosing the project on Home (stays on Home, the text moves in, no Agent mode), posting a Comment (opens the project discussion's thread on the project page, the project row selected), Back to the project page (the discussion listed from the project's inbox; light and dark screenshots), opening it from that list, Home keeping the composer's project, and an unsent draft back on the project page after a restart |
+| `project-discussion-window` | Posts a project discussion, opens it in its own window (another page of the app, read through the browser's targets), closes the project from its Actions menu and checks that the window closes |
+
+`review`, `creation-review` and `quit` additionally require the existing `fake-codex.exe` binary target of `peer-spec-core`,
+built with the Windows MSVC/reviewed SQLite environment. Set `PEER_SPEC_E2E_FAKE_CODEX` if it is
+not in `%LOCALAPPDATA%\peerspec-target\debug`. A focused core test invocation without `--lib`,
+such as `pwsh scripts/test-core.ps1 -p peer-spec-core provider_cache`, builds that binary. The
+scenario copies it and its scripted JSON next to the disposable app state; it never calls a real
+model service or writes proposal rows directly. Its probe response is simulated exactly as in
+the core provider tests and does not validate containment.
+
+## How it reaches the window
+
+Debug builds alone read `PEER_SPEC_E2E_CDP_PORT` (`crates/peer-spec-desktop/src/web_engine.rs`)
+and open CEF's DevTools server on 127.0.0.1 at that port. It is a test-only listener: release
+builds have no code path to it, and debug builds without the variable keep it off. The protocol has
+no authentication, so any local process can drive the app while a harness run is in progress.
+
+With the port open, the debug host also keeps the window visible to Chromium
+(`CalculateNativeWinOcclusion` off, no occluded-window or renderer backgrounding). Without that a
+run with the display asleep, the session locked or the window covered hung: Chromium marked the
+page `hidden`, painted no frames, and dispatched input and `Page.captureScreenshot` waited for
+one. After attaching, the harness fails at once if the page is still hidden.
+
+Modules: `cdp.mjs` (protocol connection), `window.mjs` (the window API: `evaluate`,
+`evaluateInFrame`, `waitForSelector`, `waitForName`, `waitForText`, `click`, `clickByName`,
+`type`, `press`, `screenshot`, `consoleErrors`), `app.mjs` (fixture, launch, quit), `run.mjs`
+(runner), `scenarios/*.scenario.mjs` (scenarios; `scenarios/fixture-project.mjs` holds their shared
+fixture steps). A new scenario exports `name`, `description` and `run(app)`.
+
+Not covered: Linux (CEF too, untested) and macOS (system WebKit, no CDP), CI, the native folder
+dialog (paths are typed instead).

@@ -1,7 +1,7 @@
 //! Native skill discovery and draft validation run as cancellable core operations; a native owner
 //! cancels them with `cancel_operation` when its composer closes or its request becomes stale.
 use crate::{Workbench, WorkbenchError};
-use peer_spec_core::{Lane, agent::skills as core};
+use peer_spec_core::{Lane, agent::skills as core, conversations::DiscussionOwner};
 
 /// One selectable skill preserves its origin, exact path and core-produced draft mention.
 #[derive(uniffi::Record)]
@@ -41,7 +41,7 @@ impl Workbench {
         let inner = self.inner.clone();
         Ok(self
             .run_operation(Lane::External, operation_id, move |signal| {
-                inner.discover_skills(&specification_id, &signal)
+                inner.discover_skills(&DiscussionOwner::specification(specification_id), &signal)
             })
             .await?
             .into())
@@ -56,7 +56,11 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
         self.run_operation(Lane::External, operation_id, move |signal| {
-            inner.validate_skill_mentions(&specification_id, &body, &signal)
+            inner.validate_skill_mentions(
+                &DiscussionOwner::specification(specification_id),
+                &body,
+                &signal,
+            )
         })
         .await
     }

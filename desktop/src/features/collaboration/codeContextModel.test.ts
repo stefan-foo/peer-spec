@@ -1,0 +1,94 @@
+import { describe, expect, it } from "vitest";
+
+import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
+import { avatarTooltip } from "./collaborationModel";
+import { checkoutLabel, codeNote, divergenceText, personFor } from "./codeContextModel";
+
+function person(overrides: Partial<PersonContext>): PersonContext {
+  return {
+    person: "Ana",
+    pin: "a".repeat(64),
+    is_self: false,
+    is_host: false,
+    branch: "main",
+    head_short: "abc1234",
+    outside_spec_changes: false,
+    state: "Matches",
+    ...overrides,
+  };
+}
+
+function status(people: PersonContext[], aligned: boolean): CodeContextStatus {
+  const you = people.find((entry) => entry.is_self);
+  if (you === undefined) throw new Error("a status names its own person");
+  return { you, people, aligned };
+}
+
+describe("code context wording", () => {
+  it("names the host's checkout and yours when your commit differs", () => {
+    const host = person({ is_host: true, branch: "feature/x" });
+    const you = person({
+      person: "",
+      is_self: true,
+      head_short: "def5678",
+      state: "DifferentCommit",
+    });
+    expect(divergenceText(status([host, you], false))).toBe(
+      "Different code: Ana is on feature/x @abc1234 · you are on main @def5678",
+    );
+  });
+
+  it("names whoever differs from the host, then you", () => {
+    const host = person({ person: "Alex", is_host: true, is_self: true });
+    const bo = person({ person: "Bo", outside_spec_changes: true, state: "UncommittedCode" });
+    const cy = person({ person: "Cy", branch: null, head_short: "0123456", state: "DifferentCommit" });
+    expect(divergenceText(status([host, bo, cy], false))).toBe(
+      "Different code: Bo is on main @abc1234 with uncommitted code changes · Cy is on a detached HEAD @0123456 · you are on main @abc1234",
+    );
+  });
+
+  it("says nothing while everyone's code matches", () => {
+    const host = person({ is_host: true });
+    const you = person({ person: "", is_self: true, state: "NoCodeContext", head_short: null, branch: null });
+    expect(divergenceText(status([host, you], true))).toBeNull();
+  });
+
+  it("adds the checkout to the avatar tooltip", () => {
+    const ana = person({ outside_spec_changes: true });
+    expect(codeNote(ana)).toBe("main @abc1234 · uncommitted code changes");
+    expect(codeNote(person({ head_short: null, branch: null }))).toBeNull();
+    const context = status([ana, person({ person: "", pin: null, is_self: true })], true);
+    const avatar = {
+      key: "a",
+      pin: "a".repeat(64),
+      name: "Ana",
+      isSelf: false,
+      connected: true,
+      openFile: "design.md",
+    };
+    const found = personFor(context, avatar);
+    expect(found).toBe(ana);
+    expect(avatarTooltip({ ...avatar, code: codeNote(ana) })).toBe(
+      "Ana · viewing design.md · main @abc1234 · uncommitted code changes",
+    );
+    expect(personFor(context, { pin: null, isSelf: true })?.is_self).toBe(true);
+    expect(personFor(null, avatar)).toBeNull();
+  });
+
+  it("gives two people with the same name each their own checkout", () => {
+    const first = person({ pin: "1".repeat(64), branch: "main" });
+    const second = person({ pin: "2".repeat(64), branch: "feature/x", head_short: "def5678" });
+    const context = status([first, second, person({ person: "", pin: null, is_self: true })], true);
+    expect(personFor(context, { pin: "2".repeat(64), isSelf: false })).toBe(second);
+    expect(personFor(context, { pin: "1".repeat(64), isSelf: false })).toBe(first);
+    // A person whose device is not recorded matches nobody rather than a namesake.
+    expect(personFor(context, { pin: null, isSelf: false })).toBeNull();
+  });
+
+  it("labels the joined specification's checkout in the sidebar", () => {
+    expect(checkoutLabel(null, null)).toBe("Link your checkout…");
+    expect(checkoutLabel("C:/work/repo", null)).toBe("Linked checkout");
+    expect(checkoutLabel("C:/work/repo", person({ branch: "dev" }))).toBe("dev");
+    expect(checkoutLabel("C:/work/repo", person({ branch: null }))).toBe("Detached · abc1234");
+  });
+});

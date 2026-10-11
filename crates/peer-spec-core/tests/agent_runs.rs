@@ -1,13 +1,19 @@
 //! Provider durability and explicit real-account acceptance through the production command boundary.
 use peer_spec_core::{
     Workbench,
-    agent::{AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus},
+    agent::{
+        AgentActionIntent, AgentCaptureState, AgentConfiguration, AgentRun, AgentRunStatus,
+        ModelRef,
+    },
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 struct Fixture {
+    /// The specification (and, for repository acceptance, its repository) under test.
     root: PathBuf,
+    /// The data directory, in the temporary folder.
+    state: PathBuf,
     /// Absent only while `restart` releases the data directory.
     app: Option<Workbench>,
     specification_id: String,
@@ -23,13 +29,15 @@ impl Fixture {
             "# Captured specification\n\nThe fixture sentinel is APRICOT-791.\n",
         )
         .unwrap();
-        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let state = temporary_state();
+        let app = Workbench::new(state.to_str().unwrap()).unwrap();
         let specification_id = app
             .open_specification(root.join("spec").to_str().unwrap())
             .unwrap()
             .id;
         Self {
             root,
+            state,
             app: Some(app),
             specification_id,
         }
@@ -41,14 +49,19 @@ impl Fixture {
     /// admits one workbench at a time.
     fn restart(&mut self) {
         self.app = None;
-        self.app = Some(Workbench::new(self.root.join("state").to_str().unwrap()).unwrap());
+        self.app = Some(Workbench::new(self.state.to_str().unwrap()).unwrap());
     }
     fn submit(&self, conversation: Option<&str>, body: &str) -> String {
         let draft = match conversation {
             Some(c) => self.app().start_reply_draft(c, &id()).unwrap(),
             None => self
                 .app()
-                .start_chat_draft(&self.specification_id, &id())
+                .start_chat_draft(
+                    &peer_spec_core::conversations::DiscussionOwner::specification(
+                        &self.specification_id,
+                    ),
+                    &id(),
+                )
                 .unwrap(),
         };
         let draft = self
@@ -61,12 +74,12 @@ impl Fixture {
             .conversation_id
     }
     fn inject_configuration(&self) {
-        let db = rusqlite::Connection::open(self.root.join("state/workbench.sqlite")).unwrap();
+        let db = rusqlite::Connection::open(self.state.join("workbench.sqlite")).unwrap();
         db.execute(
             "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
             [serde_json::to_string(&AgentConfiguration {
                 executable_path: "/missing/codex".into(),
-                model: "gpt-6-astra".into(),
+                model: ModelRef::codex("gpt-6-astra"),
                 reasoning_effort: "low".into(),
                 mcp_servers_enabled: true,
                 plugins_enabled: true,
@@ -115,8 +128,15 @@ impl Drop for Fixture {
         if let Some(app) = &self.app {
             let _ = app.stop_all_agents();
         }
+        // The workbench closes its files first: Windows cannot remove open files.
+        self.app = None;
         let _ = std::fs::remove_dir_all(&self.root);
+        let _ = std::fs::remove_dir_all(&self.state);
     }
+}
+/// A fresh data directory path in the temporary folder.
+fn temporary_state() -> PathBuf {
+    std::env::temp_dir().join(format!("peer-agent-state-{}", id()))
 }
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
@@ -136,8 +156,8 @@ fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answ
     assert_eq!(f.app().list_messages(&conversation, 0).unwrap().len(), 1);
     assert!(
         std::fs::read_to_string(
-            f.root
-                .join("state/agent-runs")
+            f.state
+                .join("agent-runs")
                 .join(&run_id)
                 .join("capture/specification/README.md")
         )
@@ -159,7 +179,7 @@ fn restart_marks_unfinished_run_interrupted_without_starting_provider() {
     f.begin_answer(&conversation, &run_id, 1).unwrap();
     let mut run = f.await_run(&run_id);
     run.status = AgentRunStatus::Running;
-    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(f.state.join("workbench.sqlite")).unwrap();
     db.execute(
         "UPDATE agent_runs SET snapshot=?2 WHERE id=?1",
         rusqlite::params![run_id, serde_json::to_string(&run).unwrap()],
@@ -196,7 +216,7 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     assert_eq!(failed.status, AgentRunStatus::Failed);
     assert_eq!(failed.capture, AgentCaptureState::Pending);
     assert!(failed.effective_model.is_none());
-    let run_root = f.root.join("state/agent-runs").join(&run_id);
+    let run_root = f.state.join("agent-runs").join(&run_id);
     assert!(!run_root.exists(), "partial captures must be removed");
     std::fs::remove_file(oversized_path).unwrap();
     std::fs::write(f.root.join("spec/README.md"), "# Repaired source\n").unwrap();
@@ -210,7 +230,7 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     let fresh = f.await_run(&new_id);
     assert_eq!(fresh.status, AgentRunStatus::Failed);
     assert!(matches!(fresh.capture, AgentCaptureState::Ready { .. }));
-    let run_root = f.root.join("state/agent-runs").join(new_id);
+    let run_root = f.state.join("agent-runs").join(new_id);
     assert_eq!(
         std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
         "# Repaired source\n"
@@ -225,7 +245,7 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
     f.inject_configuration();
     let conversation = f.submit(None, "Inspect after storage recovers");
     let run_id = id();
-    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(f.state.join("workbench.sqlite")).unwrap();
     db.execute_batch(
         "CREATE TRIGGER reject_agent_run BEFORE INSERT ON agent_runs
          BEGIN SELECT RAISE(ABORT, 'injected run admission failure'); END;",
@@ -247,7 +267,7 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
             "{table} must commit only with the admitted run"
         );
     }
-    let run_root = f.root.join("state/agent-runs").join(&run_id);
+    let run_root = f.state.join("agent-runs").join(&run_id);
     assert!(
         !run_root.exists(),
         "source copying follows committed admission"
@@ -295,7 +315,7 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -320,12 +340,12 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
         .unwrap();
     let run = f.await_run(&first);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    assert_eq!(run.effective_model.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(run.effective_model, Some(ModelRef::codex("gpt-6-astra")));
     let messages = f.app().list_messages(&conversation, 0).unwrap();
     assert_eq!(messages.len(), 2);
     assert_eq!(messages[1].actor, "codex:gpt-6-astra");
     assert!(messages[1].body.contains("APRICOT-791"));
-    let db = rusqlite::Connection::open(f.root.join("state/workbench.sqlite")).unwrap();
+    let db = rusqlite::Connection::open(f.state.join("workbench.sqlite")).unwrap();
     let provider: String = db
         .query_row(
             "SELECT provider_thread_id FROM agent_contexts WHERE conversation_id=?1",
@@ -378,8 +398,8 @@ fn real_codex_ask_and_followup_keep_conversation_capture_and_authorship() {
     assert_eq!(resumed, provider);
     let input: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
-            f.root
-                .join("state/agent-runs")
+            f.state
+                .join("agent-runs")
                 .join(&second)
                 .join("capture/turn-context.json"),
         )
@@ -407,7 +427,7 @@ fn real_luna_max_ask_completes_after_provider_setup() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-5.6-luna".into(),
+            model: ModelRef::codex("gpt-5.6-luna"),
             reasoning_effort: "max".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -421,7 +441,7 @@ fn real_luna_max_ask_completes_after_provider_setup() {
     f.begin_answer(&conversation, &run_id, 1).unwrap();
     let run = f.await_run(&run_id);
     assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
-    assert_eq!(run.effective_model.as_deref(), Some("gpt-5.6-luna"));
+    assert_eq!(run.effective_model, Some(ModelRef::codex("gpt-5.6-luna")));
     assert_eq!(run.effective_reasoning_effort.as_deref(), Some("max"));
     let messages = f.app().list_messages(&conversation, 0).unwrap();
     assert_eq!(messages.len(), 2);
@@ -451,7 +471,11 @@ fn oversized_capture_and_closed_project_refuse_provider_start() {
     std::fs::write(project_path.join("specs/Review/README.md"), "# Review\n").unwrap();
     let added = f
         .app()
-        .add_project(project_path.to_str().unwrap(), "Project")
+        .add_project(
+            project_path.to_str().unwrap(),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let project = added
         .catalog
@@ -461,7 +485,12 @@ fn oversized_capture_and_closed_project_refuse_provider_start() {
         .unwrap();
     let draft = f
         .app()
-        .start_chat_draft(&project.specifications[0].id, &id())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(
+                &project.specifications[0].id,
+            ),
+            &id(),
+        )
         .unwrap();
     let draft = f
         .app()
@@ -500,7 +529,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -563,7 +592,10 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
         "{:?}",
         first_run.error
     );
-    assert_eq!(first_run.effective_model.as_deref(), Some("gpt-6-astra"));
+    assert_eq!(
+        first_run.effective_model,
+        Some(ModelRef::codex("gpt-6-astra"))
+    );
     let proposals = f.app().list_proposals(&conversation, 0).unwrap();
     assert_eq!(
         proposals.len(),
@@ -573,7 +605,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     let first = f.app().read_proposal(&proposals[0].proposal_id).unwrap();
     assert_eq!(first.summary.conversation_id, conversation);
     assert_eq!(first.summary.specification_id, f.specification_id);
-    assert_eq!(first.summary.run_id, first_run_id);
+    assert_eq!(first.summary.origin.run_id(), Some(first_run_id.as_str()));
     assert_eq!(first.summary.status, ProposalStatus::Pending);
     assert!(first.summary.predecessor_id.is_none());
     assert_eq!(first.summary.affected_paths, ["README.md"]);
@@ -661,7 +693,10 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
         Some(first.summary.proposal_id.as_str())
     );
     assert_eq!(revised.summary.conversation_id, conversation);
-    assert_eq!(revised.summary.run_id, second_run_id);
+    assert_eq!(
+        revised.summary.origin.run_id(),
+        Some(second_run_id.as_str())
+    );
     assert_eq!(revised.summary.status, ProposalStatus::Pending);
     assert_eq!(revised.files.len(), 1);
     assert_eq!(revised.files[0].relative_path, "README.md");
@@ -723,7 +758,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
 fn real_codex_reads_repository_and_loads_nested_instructions() {
     let f = Fixture::new();
     assert!(
-        std::process::Command::new("/usr/bin/git")
+        std::process::Command::new("git")
             .args(["init", "-q"])
             .arg(&f.root)
             .status()
@@ -742,7 +777,7 @@ fn real_codex_reads_repository_and_loads_nested_instructions() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -785,7 +820,7 @@ fn real_codex_questions_and_explicit_steering() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: "gpt-6-astra".into(),
+            model: ModelRef::codex("gpt-6-astra"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -936,13 +971,15 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
     let before = "# Specification\n\nThe colour is blue.\n";
     std::fs::write(root.join("spec/README.md"), before).unwrap();
     std::fs::write(root.join("spec/rules.yaml"), "enabled: false\n").unwrap();
-    let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+    let state = temporary_state();
+    let app = Workbench::new(state.to_str().unwrap()).unwrap();
     let specification_id = app
         .open_specification(root.join("spec").to_str().unwrap())
         .unwrap()
         .id;
     let f = Fixture {
         root,
+        state,
         app: Some(app),
         specification_id,
     };
@@ -951,7 +988,9 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
     f.app()
         .configure_agent(AgentConfiguration {
             executable_path: setup.executable_path,
-            model: std::env::var("PEER_SPEC_TEST_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
+            model: ModelRef::codex(
+                std::env::var("PEER_SPEC_TEST_MODEL").unwrap_or_else(|_| "gpt-5.6-sol".into()),
+            ),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: true,
             plugins_enabled: true,
@@ -988,7 +1027,10 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
         .unwrap();
     let private_draft = f
         .app()
-        .start_chat_draft(&f.specification_id, &id())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&f.specification_id),
+            &id(),
+        )
         .unwrap();
     f.app()
         .save_draft(
@@ -1064,11 +1106,7 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
     }
     assert_eq!(f.app().read_conversation(&note).unwrap().message_version, 2);
     assert!(f.app().read_conversation(&resolved).unwrap().resolved);
-    let capture = f
-        .root
-        .join("state/agent-runs")
-        .join(&run_id)
-        .join("capture");
+    let capture = f.state.join("agent-runs").join(&run_id).join("capture");
     let context = std::fs::read_to_string(capture.join("turn-context.json")).unwrap();
     assert!(!context.contains("replace the word blue"));
     assert!(!context.contains("change enabled: false"));

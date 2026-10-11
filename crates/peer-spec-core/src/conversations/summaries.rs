@@ -4,7 +4,8 @@
 //! `ConversationWorkspace.reorderDiscussions` (latest activity first), the unread dot
 //! (`messageVersion > readMessageVersion`) and the fixed page size of 50 with its "More
 //! discussions" restart. [`Workbench::discussion_summaries`] now returns one page of posted
-//! discussions for a specification and scope, already ordered and filtered:
+//! discussions for a specification and a scope or both scopes (`None`, the
+//! desktop's single list), already ordered and filtered:
 //!
 //! - **Ordering.** [`DiscussionSort::LatestActivity`] is the app's order: the newest committed
 //!   message first, discussions without a message after those with one, newer creation first on
@@ -13,6 +14,10 @@
 //!   the acknowledged one (`is_unread`); Unattached is an inline discussion whose original
 //!   passage has no verified current location, including an unavailable source. Global
 //!   discussions are never unattached.
+//! - **Row details.** Each row carries the newest message's first commit time, a bounded one-line
+//!   preview with its author, and the [`DiscussionAttention`] derived from runs, questions,
+//!   proposals and the editing queue; NeedsAttention filters on it in SQL. A change of attention
+//!   that is not a discussion change is announced by [`publish_groups`].
 //! - **Cursors.** A [`DiscussionCursor`] is opaque and encodes the sort key and identity of the
 //!   last item, not a position. Pages stay correct while discussions change: an item whose key
 //!   moved past the cursor (a new message moved it to the front) is not repeated and none behind
@@ -26,13 +31,65 @@ use super::*;
 use crate::anchors::AnchorResolution;
 use crate::discussions::DiscussionAttachment;
 
+/// Exclusive placement of an open discussion in the inbox, in priority order (REQ-077.2).
+/// Resolved discussions have no group. Derived from committed state, never persisted or timed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionGroup {
+    NeedsInput,
+    ReadyForReview,
+    Working,
+    Unread,
+    Recent,
+}
+
+impl DiscussionGroup {
+    pub(super) fn rank(self) -> i64 {
+        match self {
+            Self::NeedsInput => 0,
+            Self::ReadyForReview => 1,
+            Self::Working => 2,
+            Self::Unread => 3,
+            Self::Recent => 4,
+        }
+    }
+}
+
+impl rusqlite::types::FromSql for DiscussionGroup {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Ok(match value.as_i64()? {
+            0 => Self::NeedsInput,
+            1 => Self::ReadyForReview,
+            2 => Self::Working,
+            3 => Self::Unread,
+            4 => Self::Recent,
+            _ => {
+                return Err(rusqlite::types::FromSqlError::Other(
+                    "Invalid discussion group".into(),
+                ));
+            }
+        })
+    }
+}
+
 /// Discussions per page; interfaces never hard-code it.
 pub const DISCUSSION_PAGE_SIZE: usize = 50;
 
+/// Characters of the newest message a [`DiscussionPreview`] keeps at most, before its ellipsis.
+pub const DISCUSSION_PREVIEW_CHARACTERS: usize = 120;
+
+/// Characters of a message body read for a preview. Whitespace collapses, so more than the
+/// preview is read; a body whose first characters are mostly whitespace yields a shorter preview.
+const PREVIEW_SCAN_CHARACTERS: usize = 2048;
+
 /// Which discussions of a scope a page contains.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionFilter {
     All,
+    /// Discussions with an [`DiscussionAttention`]: something the person must act on.
+    NeedsAttention,
     /// Not resolved.
     Open,
     /// Messages beyond the acknowledged read version.
@@ -42,8 +99,121 @@ pub enum DiscussionFilter {
     Resolved,
 }
 
+/// What a discussion needs from the person, derived from durable state on every read. Only one
+/// is reported: the first that applies in declaration order. The rules belong to their modules
+/// (questions, review, run summaries, the editing queue); this module only orders them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionAttention {
+    /// A question of a turn in progress waits for the person's answer (a live, unanswered
+    /// clarification request of any of the discussion's runs).
+    Question,
+    /// A suggestion waits for review: pending or conflicted, and not revised by a later version.
+    Review,
+    /// The discussion's newest own run failed, or its owner stopped before a confirmed outcome
+    /// (`AgentRunStatus::ended_without_result`). A run the person stopped is not reported.
+    RunFailed,
+    /// The specification's ordered queue is paused and one of this discussion's requests holds
+    /// it (failed, rejected, needs clarification, recovery or resubmission). A pause the person
+    /// chose while none of its requests holds the queue is not reported.
+    QueuePaused,
+}
+
+impl DiscussionAttention {
+    fn from_stored(text: &str) -> Option<Self> {
+        Some(match text {
+            "Question" => Self::Question,
+            "Review" => Self::Review,
+            "RunFailed" => Self::RunFailed,
+            "QueuePaused" => Self::QueuePaused,
+            _ => return None,
+        })
+    }
+}
+
+impl rusqlite::types::FromSql for DiscussionAttention {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        Self::from_stored(value.as_str()?).ok_or_else(|| {
+            rusqlite::types::FromSqlError::Other("Invalid discussion attention".into())
+        })
+    }
+}
+
+/// SQL predicates for a discussion `c`: question, review, personal failure, paused hold, working.
+/// Each condition comes from the module owning that state; attention and group only order them.
+static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(|| {
+    use crate::agent::{
+        ACTIVE_RUN, AWAITING_ANSWER, ENDED_WITHOUT_RESULT, WAITING_FOLLOW_UP,
+        latest_personal_run_status,
+        scheduling::{HOLDS_PAUSED_QUEUE, WORKING_JOB},
+    };
+    use crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL;
+    [
+        format!("EXISTS(SELECT 1 FROM agent_runs r JOIN agent_question_drafts d ON d.run_id=r.id
+                 WHERE r.conversation_id=c.id AND {ACTIVE_RUN} AND {AWAITING_ANSWER})"),
+        format!("(EXISTS(SELECT 1 FROM proposals p WHERE p.conversation_id=c.id AND {CURRENT_OUTSTANDING_PROPOSAL}) OR {})", crate::review::creation::PENDING_CREATION_PROPOSAL),
+        format!("{} IN {ENDED_WITHOUT_RESULT}", latest_personal_run_status()),
+        format!("EXISTS(SELECT 1 FROM editing_jobs j JOIN editing_specs e ON e.specification_id=j.specification_id
+                 WHERE j.specification_id=c.specification_id AND j.conversation_id=c.id AND {HOLDS_PAUSED_QUEUE})"),
+        format!("(EXISTS(SELECT 1 FROM agent_runs r WHERE r.conversation_id=c.id AND {ACTIVE_RUN})
+                 OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=c.specification_id
+                           AND j.conversation_id=c.id AND {WORKING_JOB})
+                 OR EXISTS(SELECT 1 FROM discussion_follow_ups f WHERE f.conversation_id=c.id AND {WAITING_FOLLOW_UP}))"),
+    ]
+});
+
+/// Attention keeps its existing priority, independently of the exclusive inbox group.
+static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let [question, review, failed, paused, _] = &*STATE_RULES;
+    format!(
+        "CASE WHEN {question} THEN 'Question' WHEN {review} THEN 'Review'
+             WHEN {failed} THEN 'RunFailed' WHEN {paused} THEN 'QueuePaused' END"
+    )
+});
+
+/// Rank of the exclusive group, or NULL for a resolved/deleted discussion. Needs input checks
+/// its causes independently: attention retains its existing Review-before-RunFailed precedence.
+static GROUP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let [question, review, failed, paused, working] = &*STATE_RULES;
+    format!("CASE WHEN c.resolved=1 OR EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) THEN NULL
+             WHEN {question} OR {failed} OR {paused} THEN 0
+             WHEN {review} THEN 1 WHEN {working} THEN 2
+             WHEN c.message_version>c.read_message_version THEN 3 ELSE 4 END")
+});
+
+/// The newest message of a discussion as one bounded line: whitespace collapsed, Markdown left
+/// as written, at most [`DISCUSSION_PREVIEW_CHARACTERS`] characters and then `…`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DiscussionPreview {
+    /// What wrote the message's current version: a person or an agent.
+    pub author: Actor,
+    /// Who wrote it, or whose agent did.
+    pub person: crate::people::PersonRef,
+    pub text: String,
+}
+
+/// `body` as one line of at most `limit` characters: whitespace runs become one space and a cut
+/// line ends with `…`. The cut is on a character boundary and never ends the kept text with a
+/// zero-width joiner or variation selector.
+fn preview_text(body: &str, limit: usize) -> String {
+    let collapsed = body.split_whitespace().collect::<Vec<_>>().join(" ");
+    if collapsed.chars().count() <= limit {
+        return collapsed;
+    }
+    let mut kept: String = collapsed.chars().take(limit).collect();
+    // A trailing joiner or variation selector would render as a broken cluster.
+    while kept.ends_with(['\u{200d}', '\u{fe0f}', '\u{fe0e}']) {
+        kept.pop();
+    }
+    format!("{}…", kept.trim_end())
+}
+
 /// How discussions are ordered; every order is total and stable across pages.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionSort {
     /// Newest committed message first; discussions without messages last.
     LatestActivity,
@@ -53,7 +223,8 @@ pub enum DiscussionSort {
 
 /// Opaque continuation of a [`DiscussionPage`]. Interfaces store and return it unchanged; it is
 /// only valid with the sort that produced it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionCursor(String);
 
 impl DiscussionCursor {
@@ -69,9 +240,13 @@ impl DiscussionCursor {
 
 /// The persisted state a discussion list row shows.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionSummary {
     pub id: String,
-    pub specification_id: String,
+    /// The discussion's owner columns: exactly one is set ([`DiscussionSummary::owner`]).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub scope: DiscussionScope,
     pub title: String,
     /// Creation order of the discussion.
@@ -84,15 +259,47 @@ pub struct DiscussionSummary {
     pub latest_message_ordinal: Option<i64>,
     /// Messages exist beyond the version the person last read.
     pub is_unread: bool,
+    /// Unread messages exist and the newest message's current author is an agent.
+    pub has_unread_agent_reply: bool,
+    /// When the newest message was first committed (its first version's `recorded_at`, UTC
+    /// `YYYY-MM-DDTHH:MM:SS.sssZ`); corrections do not move it, as they do not move the order.
+    /// Absent without a message: the store keeps no creation time for a discussion.
+    pub last_activity_at: Option<String>,
+    /// The newest message's current version as one line; absent without a message.
+    pub preview: Option<DiscussionPreview>,
+    /// What the discussion needs from the person now, if anything.
+    pub attention: Option<DiscussionAttention>,
+    /// The same exclusive group used by the cross-specification inbox; absent when resolved.
+    pub group: Option<DiscussionGroup>,
+}
+
+impl DiscussionSummary {
+    /// The specification or project this discussion belongs to.
+    pub fn owner(&self) -> Result<DiscussionOwner, WorkbenchError> {
+        DiscussionOwner::from_columns(self.specification_id.as_deref(), self.project_id.as_deref())
+    }
 }
 
 /// One page of discussions in the requested order.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionPage {
     pub items: Vec<DiscussionSummary>,
     /// Present exactly when `has_more` is true; pass it back to continue.
     pub next_cursor: Option<DiscussionCursor>,
     pub has_more: bool,
+}
+
+/// Durable attention and unread agent replies across the open catalog. Items are bounded,
+/// while `attention_count` covers every NeedsInput and ReadyForReview discussion.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct BellPage {
+    pub items: Vec<DiscussionInboxRow>,
+    pub attention_count: u64,
 }
 
 /// The sort key of one row: activity (a constant 0 outside `LatestActivity`) and creation order.
@@ -168,10 +375,12 @@ impl DiscussionSort {
 }
 
 impl DiscussionFilter {
-    /// The SQL part of the filter. Unattached is decided afterwards from current source.
+    /// The SQL part of the filter over the listed columns. Unattached is decided afterwards from
+    /// current source.
     fn predicate(self) -> &'static str {
         match self {
             Self::All | Self::Unattached => "1=1",
+            Self::NeedsAttention => "attention IS NOT NULL",
             Self::Open => "resolved=0",
             Self::Unread => "message_version>read_message_version",
             Self::Resolved => "resolved=1",
@@ -180,12 +389,51 @@ impl DiscussionFilter {
 }
 
 impl Workbench {
+    /// Reads attention groups first (NeedsInput, ReadyForReview), then unread agent replies,
+    /// newest activity first within each section, over the inbox's catalog membership
+    /// (specification, block and project discussions). Resolved/deleted discussions never appear.
+    /// Count and items share one read transaction; no files or providers are read. A zero limit
+    /// returns just the count. Reading the bell never acknowledges replies.
+    pub fn bell(&self, limit: u32) -> Result<BellPage, WorkbenchError> {
+        let membership = super::inbox::catalog_membership(self)?;
+        let reads = self.core.reads()?;
+        let transaction = reads.unchecked_transaction()?;
+        let scoped = format!(
+            "SELECT * FROM ({}) WHERE resolved=0 AND {}",
+            *SUMMARY_ROWS,
+            super::inbox::IN_CATALOG
+        );
+        let attention_count = transaction.query_row(
+            &format!(
+                "SELECT COUNT(*) AS attention_count FROM ({scoped}) WHERE inbox_group IN (0,1)"
+            ),
+            [&membership],
+            |row| super::inbox::count(row, "attention_count"),
+        )?;
+        let items = {
+            let mut query = transaction.prepare(&format!(
+                "SELECT * FROM ({scoped}) WHERE inbox_group IN (0,1) OR has_unread_agent_reply=1
+                 ORDER BY CASE WHEN inbox_group IN (0,1) THEN inbox_group ELSE 2 END,
+                          activity DESC,ordinal DESC LIMIT ?2"
+            ))?;
+            query
+                .query_map(params![membership, limit], super::inbox::inbox_row)?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        transaction.commit()?;
+        Ok(BellPage {
+            items,
+            attention_count,
+        })
+    }
+
     /// One page of the posted discussions of `specification_id` in `scope`, filtered and ordered.
-    /// Pass the previous page's `next_cursor` to continue; a cursor from another sort is invalid.
+    /// With `None` global and inline discussions share one order. Pass the
+    /// previous page's `next_cursor` to continue; a cursor from another sort is invalid.
     pub fn discussion_summaries(
         &self,
         specification_id: &str,
-        scope: DiscussionScope,
+        scope: Option<DiscussionScope>,
         filter: DiscussionFilter,
         sort: DiscussionSort,
         cursor: Option<&DiscussionCursor>,
@@ -195,11 +443,16 @@ impl Workbench {
         let mut items = Vec::new();
         // Global discussions have no passage, so none can be unattached.
         let mut exhausted =
-            filter == DiscussionFilter::Unattached && scope == DiscussionScope::Global;
+            filter == DiscussionFilter::Unattached && scope == Some(DiscussionScope::Global);
+        let stored_scope = if filter == DiscussionFilter::Unattached {
+            Some(DiscussionScope::Inline.as_str())
+        } else {
+            scope.map(DiscussionScope::as_str)
+        };
         while !exhausted && items.len() <= DISCUSSION_PAGE_SIZE {
             let batch = {
                 let reads = self.core.reads()?;
-                batch(&reads, specification_id, scope, filter, sort, after)?
+                batch(&reads, specification_id, stored_scope, filter, sort, after)?
             };
             exhausted = batch.len() <= DISCUSSION_PAGE_SIZE;
             after = batch.last().map(|summary| sort.key_of(summary)).or(after);
@@ -240,50 +493,162 @@ impl Workbench {
     }
 }
 
+/// Shared row projection for specification lists and the inbox. Conversation columns stay first
+/// for `conversation_row`; all derived fields come from the same owning-module predicates.
+/// The discussion's own `project_id` (set only for a project discussion) is `owner_project_id`;
+/// `project_id` is where the row lives: the owning project of a project discussion, else the
+/// project of its specification (none for a standalone specification). A project discussion has
+/// no specification, so its `specification_title` is NULL (SPEC-014 design §5.1).
+pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT c.id,c.specification_id,c.project_id AS owner_project_id,c.title,c.ordinal,c.message_version,
+                c.resolution_version,c.resolved,c.scope,c.read_message_version,
+                m.ordinal AS latest,origin.recorded_at AS activity_at,
+                substr(head.body,1,{PREVIEW_SCAN_CHARACTERS}) AS preview_body,
+                head.actor AS preview_author,{attention} AS attention,{group} AS inbox_group,
+                COALESCE(m.ordinal,-1) AS activity,s.title AS specification_title,
+                COALESCE(c.project_id,s.project_id) AS project_id,p.label AS project_title,
+                CASE WHEN c.message_version>c.read_message_version AND head.actor!='{local_human}'
+                     THEN 1 ELSE 0 END AS has_unread_agent_reply,
+                hp.id AS preview_person_id,hp.label AS preview_person_label,
+                hp.is_self AS preview_person_is_self
+         FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
+         LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
+         LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
+         LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
+         LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
+         LEFT JOIN people hp ON hp.id=head.person_id
+         WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+        attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
+    )
+});
+
+/// Maps a persisted summary without reading source, anchors or provider state.
+pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<DiscussionSummary> {
+    let preview = match (
+        row.get::<_, Option<String>>(12)?,
+        row.get::<_, Option<Actor>>(13)?,
+    ) {
+        (Some(body), Some(author)) => Some(DiscussionPreview {
+            author,
+            person: crate::people::PersonRef {
+                id: row.get("preview_person_id")?,
+                label: row.get("preview_person_label")?,
+                is_self: row.get("preview_person_is_self")?,
+            },
+            text: preview_text(&body, DISCUSSION_PREVIEW_CHARACTERS),
+        }),
+        _ => None,
+    };
+    Ok(summary(
+        conversation_row(row)?,
+        row.get(11)?,
+        preview,
+        row.get(14)?,
+        row.get(15)?,
+        row.get("has_unread_agent_reply")?,
+    ))
+}
+
 /// Up to one page plus one more row after `after` that satisfy the SQL part of the filter.
 fn batch(
     connection: &Connection,
     specification_id: &str,
-    scope: DiscussionScope,
+    stored_scope: Option<&str>,
     filter: DiscussionFilter,
     sort: DiscussionSort,
     after: Option<Key>,
 ) -> Result<Vec<DiscussionSummary>, WorkbenchError> {
     let (order, keyset) = sort.clauses();
     let mut query = connection.prepare(&format!(
-        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,
-                scope,read_message_version,latest
-         FROM (
-             SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,
-                    scope,read_message_version,
-                    (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) AS latest,
-                    COALESCE((SELECT MAX(ordinal) FROM messages
-                              WHERE conversation_id=conversations.id),-1) AS activity
-             FROM conversations
-             WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions
-                              WHERE conversation_id=conversations.id)
-               AND specification_id=?1 AND scope=?2 AND {}
-         ) WHERE {keyset} ORDER BY {order} LIMIT ?3",
-        filter.predicate()
+        "SELECT * FROM ({rows}) WHERE specification_id=?1 AND (?2 IS NULL OR scope=?2)
+         AND {} AND {keyset} ORDER BY {order} LIMIT ?3",
+        filter.predicate(),
+        rows = *SUMMARY_ROWS,
     ))?;
     let rows = query.query_map(
         params![
             specification_id,
-            scope.as_str(),
+            stored_scope,
             DISCUSSION_PAGE_SIZE as i64 + 1,
             after.map(|key| key.activity),
             after.map(|key| key.ordinal)
         ],
-        conversation_row,
+        summary_row,
     )?;
-    rows.map(|row| Ok(summary(row?))).collect()
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
-fn summary(conversation: Conversation) -> DiscussionSummary {
+/// Announces a change of the derived group or attention of `conversation_id`, or with `None` of
+/// every discussion of `owner`. Call after a commit that can change a discussion, run, question,
+/// proposal, follow-up or queued request, inside the committing writer section; it reads
+/// committed rows and publishes only what differs from the last notice.
+///
+/// The notice names where the discussions live: a specification and its project (none for a
+/// standalone specification), or for a project discussion the owning project and no
+/// specification.
+pub(crate) fn publish_groups(
+    state: &crate::WriterSection<'_>,
+    owner: &DiscussionOwner,
+    conversation_id: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    // One owner column per statement, so each owner is read through its own index.
+    let (owner_column, owner_id) = match owner {
+        DiscussionOwner::Specification { specification_id } => {
+            ("specification_id", specification_id)
+        }
+        DiscussionOwner::Project { project_id } => ("project_id", project_id),
+    };
+    let mut query = state.store.connection.prepare(&format!(
+        "SELECT c.id,{attention},{group} FROM conversations c
+         WHERE c.{owner_column}=?1 AND (?2 IS NULL OR c.id=?2)",
+        attention = *ATTENTION,
+        group = *GROUP,
+    ))?;
+    let observed = query
+        .query_map(params![owner_id, conversation_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(query);
+    let project_id = match owner {
+        DiscussionOwner::Specification { specification_id } => state.store.connection.query_row(
+            "SELECT project_id FROM specifications WHERE id=?1",
+            [specification_id],
+            |row| row.get(0),
+        )?,
+        DiscussionOwner::Project { project_id } => Some(project_id.clone()),
+    };
+    state.publish_groups(project_id, owner.columns().0, observed)?;
+    Ok(())
+}
+
+#[cfg(test)]
+#[path = "summaries_tests.rs"]
+mod tests;
+
+#[cfg(test)]
+#[path = "bell_tests.rs"]
+mod bell_tests;
+
+fn summary(
+    conversation: Conversation,
+    last_activity_at: Option<String>,
+    preview: Option<DiscussionPreview>,
+    attention: Option<DiscussionAttention>,
+    group: Option<DiscussionGroup>,
+    has_unread_agent_reply: bool,
+) -> DiscussionSummary {
     DiscussionSummary {
+        last_activity_at,
+        preview,
+        attention,
+        group,
+        has_unread_agent_reply,
         is_unread: conversation.message_version > conversation.read_message_version,
         id: conversation.id,
         specification_id: conversation.specification_id,
+        project_id: conversation.project_id,
         scope: conversation.scope,
         title: conversation.title,
         ordinal: conversation.ordinal,

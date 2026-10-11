@@ -52,7 +52,7 @@ struct AgentComposer: View {
                         Text(run.status.label).font(.caption)
                         Spacer()
                     }
-                    .help("\(run.effectiveModel ?? run.requestedModel) · \(run.effectiveReasoningEffort ?? run.requestedReasoningEffort)")
+                    .help("\((run.effectiveModel ?? run.requestedModel).modelId) · \(run.effectiveReasoningEffort ?? run.requestedReasoningEffort)")
                 }
                 if !run.provisionalText.isEmpty && run.status != .completed {
                     ScrollView { Text(run.provisionalText).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }

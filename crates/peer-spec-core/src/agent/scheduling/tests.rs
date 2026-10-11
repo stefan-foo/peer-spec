@@ -3,793 +3,207 @@ use super::*;
 use crate::agent::output::{self, action_tests};
 use crate::review::test_support::ProposalFixture;
 
-#[test]
-fn scheduling_startup_releases_legacy_pauses_and_dispatches_retained_input_once() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        for reason in [
-            None,
-            Some("Queue paused"),
-            Some("Queue restored paused"),
-            Some("Queue paused after restart"),
-            Some("Queue paused during shutdown"),
-        ] {
-            let fixture = ProposalFixture::new();
-            let app = restart_in_mode(&fixture, mode);
-            let first = enqueue(&app, &fixture.conversation_id, None);
-            let other = new_conversation(&app, &fixture.specification_id, "Waiting successor");
-            let second = enqueue(&app, &other, None);
-            drop(app);
-            fixture
-                .database()
-                .execute(
-                    "UPDATE editing_specs SET paused=1,reason=?2 WHERE specification_id=?1",
-                    params![fixture.specification_id, reason],
-                )
-                .unwrap();
-
-            let app = fixture.app();
-            let active = app.editing_activity(&fixture.specification_id).unwrap();
-            assert!(!active.paused);
-            assert!(active.reason.is_none());
-            assert_eq!(
-                app.agent_run(&first.run_id).unwrap().status,
-                AgentRunStatus::Queued
-            );
-            assert_eq!(active.jobs[0].instruction, "Suggest exact changes");
-            app.start_editing_queues().unwrap();
-            app.start_editing_queues().unwrap();
-            assert_eq!(
-                await_queue_attempt(&app, &first.run_id).status,
-                AgentRunStatus::Failed
-            );
-            // Wait for the dispatcher to retain the failure before checking successor exclusion.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            while !app
-                .editing_activity(&fixture.specification_id)
-                .unwrap()
-                .paused
-            {
-                assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            app.scheduling.stop_and_join().unwrap();
-            app.start_editing_queues().unwrap();
-            app.scheduling.stop_and_join().unwrap();
-            assert_eq!(
-                app.agent_run(&second.run_id).unwrap().status,
-                AgentRunStatus::Queued
-            );
-            let runs = app.list_agent_runs(&fixture.conversation_id).unwrap();
-            assert_eq!(
-                runs.iter().filter(|run| run.run_id == first.run_id).count(),
-                1
-            );
-            assert_eq!(
-                std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-                "# Original\r\nCafé 🚀\r\n"
-            );
-            app.stop_all_agents().unwrap();
-            let held = app.editing_activity(&fixture.specification_id).unwrap();
-            drop(app);
-            let app = fixture.app();
-            let restored = app.editing_activity(&fixture.specification_id).unwrap();
-            assert!(restored.paused);
-            assert_eq!(restored.reason, held.reason);
-        }
-    }
-}
-
-#[test]
-fn scheduling_startup_preserves_error_holds_and_never_replays_interrupted_work() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        for interrupted in [false, true] {
-            let fixture = ProposalFixture::new();
-            let app = restart_in_mode(&fixture, mode);
-            let mut first = enqueue(&app, &fixture.conversation_id, None);
-            let other = new_conversation(&app, &fixture.specification_id, "Waiting after recovery");
-            let second = enqueue(&app, &other, None);
-            app.scheduling.stop_and_join().unwrap();
-            if interrupted {
-                first.status = AgentRunStatus::Running;
-                persistence::save(&fixture.database(), &first).unwrap();
-                fixture
-                    .database()
-                    .execute(
-                        "UPDATE editing_jobs SET state='Running' WHERE id=?1",
-                        [&first.run_id],
-                    )
-                    .unwrap();
-                fixture.database().execute("UPDATE editing_specs SET reason='Queue paused after restart' WHERE specification_id=?1", [&fixture.specification_id]).unwrap();
-            } else {
-                fixture.database().execute("UPDATE editing_specs SET reason='Source recovery requires manual intervention' WHERE specification_id=?1", [&fixture.specification_id]).unwrap();
-            }
-            drop(app);
-            let app = fixture.app();
-            app.start_editing_queues().unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                let view = app.editing_activity(&fixture.specification_id).unwrap();
-                if view.paused {
-                    break;
-                }
-                assert!(std::time::Instant::now() < deadline);
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            app.scheduling.stop_and_join().unwrap();
-            assert_eq!(
-                app.agent_run(&first.run_id).unwrap().status,
-                if interrupted {
-                    AgentRunStatus::Interrupted
-                } else {
-                    AgentRunStatus::Queued
-                }
-            );
-            assert_eq!(
-                app.agent_run(&second.run_id).unwrap().status,
-                AgentRunStatus::Queued
-            );
-            assert!(!!app.prepare_shutdown().unwrap().running_turns.is_empty());
-            if interrupted {
-                assert_eq!(
-                    app.editing_activity(&fixture.specification_id)
-                        .unwrap()
-                        .jobs[0]
-                        .state,
-                    EditingJobState::RecoveryRequired
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn scheduling_startup_settles_expired_session_stop_and_shutdown_keeps_queue_active() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, mode);
-        let mut first = enqueue(&app, &fixture.conversation_id, None);
-        let other = new_conversation(
-            &app,
-            &fixture.specification_id,
-            "Independent work after restart",
-        );
-        let second = enqueue(&app, &other, None);
-        app.scheduling.stop_and_join().unwrap();
-        first.status = AgentRunStatus::Stopped;
-        persistence::save(&fixture.database(), &first).unwrap();
-        fixture.database().execute("UPDATE editing_jobs SET state='Cancelled',session_stop_until=julianday('now')-1 WHERE id=?1", [&first.run_id]).unwrap();
-        unpause_without_dispatch(&app, &fixture.specification_id);
-        app.stop_all_agents().unwrap();
-        assert!(
-            !app.editing_activity(&fixture.specification_id)
-                .unwrap()
-                .paused
-        );
-        drop(app);
-        let app = fixture.app();
-        app.start_editing_queues().unwrap();
-        await_queue_attempt(&app, &second.run_id);
-        app.scheduling.stop_and_join().unwrap();
-        assert_eq!(
-            app.agent_run(&first.run_id).unwrap().status,
-            AgentRunStatus::Stopped
-        );
-        assert_eq!(
-            app.editing_activity(&fixture.specification_id)
-                .unwrap()
-                .jobs[0]
-                .state,
-            EditingJobState::Skipped
-        );
-    }
-}
-
-#[test]
-fn scheduling_cancelled_waiting_job_advances_automatically_and_preserves_dependencies() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        for dependent in [false, true] {
-            let fixture = ProposalFixture::new();
-            let app = restart_in_mode(&fixture, mode);
-            let first = enqueue(&app, &fixture.conversation_id, None);
-            let other = new_conversation(&app, &fixture.specification_id, "Next queued work");
-            let second = enqueue(&app, &other, dependent.then_some(first.run_id.as_str()));
-            unpause_without_dispatch(&app, &fixture.specification_id);
-            let job = app
-                .editing_activity(&fixture.specification_id)
-                .unwrap()
-                .jobs[0]
-                .clone();
-            assert!(
-                app.cancel_queued_edit(&job.job_id, job.version + 1)
-                    .is_err()
-            );
-            assert_eq!(
-                app.agent_run(&first.run_id).unwrap().status,
-                AgentRunStatus::Queued
-            );
-            app.cancel_queued_edit(&job.job_id, job.version).unwrap();
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-            loop {
-                let view = app.editing_activity(&fixture.specification_id).unwrap();
-                if dependent
-                    && view.reason.as_deref()
-                        == Some("A required predecessor result is not fulfilled")
-                {
-                    break;
-                }
-                if !dependent
-                    && app.agent_run(&second.run_id).unwrap().status != AgentRunStatus::Queued
-                {
-                    break;
-                }
-                assert!(
-                    std::time::Instant::now() < deadline,
-                    "Cancellation failed to wake the dispatcher"
-                );
-                std::thread::sleep(std::time::Duration::from_millis(10));
-            }
-            app.scheduling.stop_and_join().unwrap();
-            let view = app.editing_activity(&fixture.specification_id).unwrap();
-            assert_eq!(view.jobs[0].state, EditingJobState::Cancelled);
-            assert_eq!(
-                app.agent_run(&first.run_id).unwrap().status,
-                AgentRunStatus::Stopped
-            );
-            if dependent {
-                assert_eq!(
-                    app.agent_run(&second.run_id).unwrap().status,
-                    AgentRunStatus::Queued
-                );
-            }
-            assert_eq!(
-                std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-                "# Original\r\nCafé 🚀\r\n"
-            );
-        }
-    }
-}
-
-#[test]
-fn scheduling_confirmed_cancellation_releases_queue_only_after_owner_exit() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, mode);
-        let mut first = enqueue(&app, &fixture.conversation_id, None);
-        let other = new_conversation(
-            &app,
-            &fixture.specification_id,
-            "Independent work after stop",
-        );
-        let second = enqueue(&app, &other, None);
-        unpause_without_dispatch(&app, &fixture.specification_id);
-        let lease = ownership::RunLease::acquire(&fixture.root.join("state"), &first.run_id)
-            .unwrap()
-            .unwrap();
-        first.status = AgentRunStatus::Stopped;
-        persistence::save(&fixture.database(), &first).unwrap();
-        fixture
-            .database()
-            .execute(
-                "UPDATE editing_jobs SET state='Running' WHERE id=?1",
-                [&first.run_id],
-            )
-            .unwrap();
-        assert!(
-            app.dispatch_editing_head(&fixture.specification_id)
-                .unwrap()
-        );
-        assert_eq!(
-            app.agent_run(&second.run_id).unwrap().status,
-            AgentRunStatus::Queued
-        );
-        drop(lease);
-        assert!(
-            app.dispatch_editing_head(&fixture.specification_id)
-                .unwrap()
-        );
-        let view = app.editing_activity(&fixture.specification_id).unwrap();
-        assert!(!view.paused);
-        assert_eq!(view.jobs[0].state, EditingJobState::Cancelled);
-        action_tests::await_terminal(&app, &second.run_id);
-        let receipt: String = fixture
-            .database()
-            .query_row(
-                "SELECT receipt FROM editing_worker_receipts WHERE job_id=?1",
-                [&first.run_id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&receipt).unwrap()["source_outcome"],
-            "Cancelled"
-        );
-    }
-}
-
-#[test]
-fn scheduling_legacy_cancellation_pause_repairs_only_confirmed_cancelled_blockers() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        for reason in [
-            "Predecessor needs attention: Cancelled",
-            "Predecessor needs attention",
-            "Queue paused",
-            "Queue restored paused",
-        ] {
-            let fixture = ProposalFixture::new();
-            let app = restart_in_mode(&fixture, mode);
-            let mut first = enqueue(&app, &fixture.conversation_id, None);
-            let other = new_conversation(&app, &fixture.specification_id, "Next queued request");
-            let second = enqueue(&app, &other, None);
-            app.scheduling.stop_and_join().unwrap();
-            first.status = AgentRunStatus::Stopped;
-            persistence::save(&fixture.database(), &first).unwrap();
-            fixture
-                .database()
-                .execute(
-                    "UPDATE editing_jobs SET state='Cancelled' WHERE id=?1",
-                    [&first.run_id],
-                )
-                .unwrap();
-            fixture
-                .database()
-                .execute(
-                    "UPDATE editing_specs SET paused=1,reason=?2 WHERE specification_id=?1",
-                    params![fixture.specification_id, reason],
-                )
-                .unwrap();
-            let automatic = reason.starts_with("Predecessor");
-            if automatic {
-                let lease =
-                    ownership::RunLease::acquire(&fixture.root.join("state"), &first.run_id)
-                        .unwrap()
-                        .unwrap();
-                assert!(
-                    app.dispatch_editing_head(&fixture.specification_id)
-                        .unwrap()
-                );
-                assert_eq!(
-                    app.agent_run(&second.run_id).unwrap().status,
-                    AgentRunStatus::Queued
-                );
-                drop(lease);
-            }
-            assert_eq!(
-                app.dispatch_editing_head(&fixture.specification_id)
-                    .unwrap(),
-                automatic
-            );
-            if automatic {
-                assert!(
-                    !app.editing_activity(&fixture.specification_id)
-                        .unwrap()
-                        .paused
-                );
-                action_tests::await_terminal(&app, &second.run_id);
-            } else {
-                assert_eq!(
-                    app.agent_run(&second.run_id).unwrap().status,
-                    AgentRunStatus::Queued
-                );
-                assert!(
-                    app.editing_activity(&fixture.specification_id)
-                        .unwrap()
-                        .paused
-                );
-            }
-        }
-    }
-}
-
-#[test]
-fn scheduling_legacy_cancelled_history_does_not_release_other_failure_or_source_recovery() {
-    for barrier in ["failure", "source"] {
-        let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
-        let mut first = enqueue(&app, &fixture.conversation_id, None);
-        let other = new_conversation(&app, &fixture.specification_id, "Still waiting work");
-        let second = enqueue(&app, &other, None);
-        app.scheduling.stop_and_join().unwrap();
-        let db = fixture.database();
-        first.status = AgentRunStatus::Stopped;
-        persistence::save(&db, &first).unwrap();
-        db.execute(
-            "UPDATE editing_jobs SET state='Cancelled' WHERE id=?1",
-            [&first.run_id],
-        )
+/// Queue evidence retains the acknowledged bytes in editing_jobs; agent_admissions records
+/// the input that actually ran, including the session context authorized for dispatch.
+fn assert_retained_queue_authority(db: &rusqlite::Connection, id: &str, original: &str) {
+    let retained: String = db
+        .query_row("SELECT input FROM editing_jobs WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
         .unwrap();
-        db.execute("UPDATE editing_specs SET paused=1,reason='Predecessor needs attention' WHERE specification_id=?1", [&fixture.specification_id]).unwrap();
-        if barrier == "failure" {
-            let mut failed = second.clone();
-            failed.status = AgentRunStatus::Failed;
-            persistence::save(&db, &failed).unwrap();
-            db.execute(
-                "UPDATE editing_jobs SET state='Failed' WHERE id=?1",
-                [&second.run_id],
-            )
-            .unwrap();
-        } else {
-            let proposal = fixture.propose(&app);
-            fixture.accept(&app, &proposal).unwrap();
-            let operation: String = db
-                .query_row("SELECT id FROM source_operations", [], |r| r.get(0))
-                .unwrap();
-            db.execute(
-                "INSERT INTO source_reservations VALUES(?1,?2)",
-                params![fixture.specification_id, operation],
-            )
-            .unwrap();
-        }
-        assert!(
-            !app.dispatch_editing_head(&fixture.specification_id)
-                .unwrap()
-        );
-        assert!(
-            app.editing_activity(&fixture.specification_id)
-                .unwrap()
-                .paused
-        );
-        assert_eq!(
-            app.agent_run(&second.run_id).unwrap().status,
-            if barrier == "failure" {
-                AgentRunStatus::Failed
-            } else {
-                AgentRunStatus::Queued
-            }
-        );
-    }
-}
-
-#[test]
-fn scheduling_session_controls_owned_stop_cancels_capture_before_provider_and_holds_prerequisite() {
-    let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
-    let run = enqueue(&app, &fixture.conversation_id, None);
-    let other = new_conversation(
-        &app,
-        &fixture.specification_id,
-        "Requires the stopped result",
-    );
-    let dependent = enqueue(&app, &other, Some(&run.run_id));
-    unpause_without_dispatch(&app, &fixture.specification_id);
-    let (arrived, capture_paused) = std::sync::mpsc::channel();
-    let (release, capture_release) = std::sync::mpsc::channel();
-    capture::AFTER_SOURCE_COPY.with(|hook| {
-        *hook.borrow_mut() = Some(Box::new(move || {
-            arrived.send(()).unwrap();
-            capture_release
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap();
-        }))
-    });
-    app.dispatch_editing_head(&fixture.specification_id)
-        .unwrap();
-    capture_paused
-        .recv_timeout(std::time::Duration::from_secs(5))
-        .unwrap();
-    let view = app.editing_activity(&fixture.specification_id).unwrap();
-    let version = view
-        .jobs
-        .iter()
-        .find(|j| j.job_id == run.run_id)
-        .unwrap()
-        .version;
-    std::thread::scope(|scope| {
-        let stop = scope.spawn(|| app.stop_editing_session(&run.run_id, version));
-        let db = fixture.database();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-        while !db
-            .query_row(
-                "SELECT cancel_requested FROM agent_reservations WHERE run_id=?1",
-                [&run.run_id],
-                |r| r.get::<_, bool>(0),
-            )
-            .unwrap()
-        {
-            assert!(std::time::Instant::now() < deadline);
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        release.send(()).unwrap();
-        stop.join().unwrap().unwrap();
-        await_session_condition(|| {
-            app.editing_activity(&fixture.specification_id)
-                .unwrap()
-                .jobs
-                .iter()
-                .any(|j| j.job_id == run.run_id && j.resume_available)
-        });
-        let stopped = app.editing_activity(&fixture.specification_id).unwrap();
-        assert!(
-            stopped
-                .jobs
-                .iter()
-                .find(|j| j.job_id == run.run_id)
-                .unwrap()
-                .resume_available
-        );
-    });
-    app.scheduling.stop_and_join().unwrap();
-    assert_eq!(
-        app.agent_run(&run.run_id).unwrap().status,
-        AgentRunStatus::Stopped
-    );
-    fixture
-        .database()
-        .execute(
-            "UPDATE editing_jobs SET session_stop_until=julianday('now')-1 WHERE id=?1",
-            [&run.run_id],
-        )
-        .unwrap();
-    assert!(
-        !app.dispatch_editing_head(&fixture.specification_id)
-            .unwrap()
-    );
-    let view = app.editing_activity(&fixture.specification_id).unwrap();
-    assert_eq!(view.jobs[0].state, EditingJobState::Skipped);
-    assert!(view.paused);
-    assert_eq!(
-        app.agent_run(&dependent.run_id).unwrap().status,
-        AgentRunStatus::Queued
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-        "# Original\r\nCafé 🚀\r\n"
-    );
-}
-
-#[test]
-fn scheduling_session_controls_dequeue_ask_is_atomic_and_preserves_siblings() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, mode);
-        let first = enqueue(&app, &fixture.conversation_id, None);
-        let other = new_conversation(&app, &fixture.specification_id, "Independent work");
-        let second = enqueue(&app, &other, None);
-        app.scheduling.stop_and_join().unwrap();
-        let view = app.editing_activity(&fixture.specification_id).unwrap();
-        let trigger = app
-            .latest_human_message(&fixture.conversation_id)
-            .unwrap()
-            .unwrap();
-        let ask_id = uuid::Uuid::new_v4().to_string();
-        if mode == EditingMode::SequentialSessions {
-            assert!(
-                app.begin_agent_action(
-                    &fixture.conversation_id,
-                    &ask_id,
-                    first.captured_message_version,
-                    &trigger.id,
-                    AgentActionIntent::Answer,
-                    None
-                )
-                .is_err()
-            );
-            assert!(app.find_agent_run(&ask_id).unwrap().is_none());
-        } else {
-            let ask = app
-                .begin_agent_action(
-                    &fixture.conversation_id,
-                    &ask_id,
-                    first.captured_message_version,
-                    &trigger.id,
-                    AgentActionIntent::Answer,
-                    None,
-                )
-                .unwrap();
-            action_tests::await_terminal(&app, &ask.run_id);
-            assert_eq!(
-                app.agent_run(&first.run_id).unwrap().status,
-                AgentRunStatus::Queued
-            );
-        }
-        assert!(
-            app.dequeue_editing_session(&fixture.conversation_id, view.revision - 1)
-                .is_err()
-        );
-        assert_eq!(
-            app.agent_run(&first.run_id).unwrap().status,
-            AgentRunStatus::Queued
-        );
-        let updated = app
-            .dequeue_editing_session(&fixture.conversation_id, view.revision)
-            .unwrap();
-        assert_eq!(
-            updated
-                .jobs
-                .iter()
-                .find(|j| j.job_id == first.run_id)
-                .unwrap()
-                .state,
-            EditingJobState::Skipped
-        );
-        assert_eq!(
-            app.agent_run(&second.run_id).unwrap().status,
-            AgentRunStatus::Queued
-        );
-        let ask = app
-            .begin_agent_action(
-                &fixture.conversation_id,
-                &ask_id,
-                first.captured_message_version,
-                &trigger.id,
-                AgentActionIntent::Answer,
-                None,
-            )
-            .unwrap();
-        action_tests::await_terminal(&app, &ask.run_id);
-    }
-}
-
-#[test]
-fn scheduling_session_controls_stop_waits_for_owner_then_resumes_or_skips() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
-        for resume in [false, true] {
-            let fixture = ProposalFixture::new();
-            let app = restart_in_mode(&fixture, mode);
-            let mut first = enqueue(&app, &fixture.conversation_id, None);
-            let other = new_conversation(&app, &fixture.specification_id, "Next independent job");
-            let second = enqueue(&app, &other, None);
-            app.scheduling.stop_and_join().unwrap();
-            let db = fixture.database();
-            let original: String = db
-                .query_row(
-                    "SELECT input FROM agent_admissions WHERE run_id=?1",
-                    [&first.run_id],
-                    |r| r.get(0),
-                )
-                .unwrap();
-            let lease = ownership::RunLease::acquire(&fixture.root.join("state"), &first.run_id)
-                .unwrap()
-                .unwrap();
-            first.status = AgentRunStatus::Running;
-            persistence::save(&db, &first).unwrap();
-            db.execute(
-                "UPDATE editing_jobs SET state='Running' WHERE id=?1",
-                [&first.run_id],
-            )
-            .unwrap();
-            db.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,'fixture',?4)", params![first.run_id,first.conversation_id,first.specification_id,mode==EditingMode::SingleWorker]).unwrap();
-            assert!(app.stop_editing_session(&first.run_id, 99).is_err());
-            let view = app.stop_editing_session(&first.run_id, 0).unwrap();
-            assert!(!view.jobs[0].resume_available);
-            assert!(
-                app.dequeue_editing_session(&fixture.conversation_id, view.revision)
-                    .is_err()
-            );
-            app.scheduling.stop_and_join().unwrap();
-            assert!(
-                db.query_row(
-                    "SELECT cancel_requested FROM agent_reservations WHERE run_id=?1",
-                    [&first.run_id],
-                    |r| r.get::<_, bool>(0)
-                )
-                .unwrap()
-            );
-            assert!(
-                session_controls::settle_stops(&app.writer().unwrap(), &fixture.specification_id)
-                    .unwrap()
-            );
-            first.status = AgentRunStatus::Stopped;
-            persistence::save(&db, &first).unwrap();
-            db.execute(
-                "DELETE FROM agent_reservations WHERE run_id=?1",
-                [&first.run_id],
-            )
-            .unwrap();
-            drop(lease);
-            assert!(
-                session_controls::settle_stops(&app.writer().unwrap(), &fixture.specification_id)
-                    .unwrap()
-            );
-            let view = app.editing_activity(&fixture.specification_id).unwrap();
-            let stopped = view.jobs.iter().find(|j| j.job_id == first.run_id).unwrap();
-            assert!(stopped.resume_available);
-            if resume {
-                let new_id = uuid::Uuid::new_v4().to_string();
-                let resumed = app
-                    .resume_editing_session(&first.run_id, stopped.version, &new_id)
-                    .unwrap();
-                assert_eq!(
-                    resumed
-                        .jobs
-                        .iter()
-                        .filter(|j| j.state == EditingJobState::Queued)
-                        .map(|j| j.job_id.as_str())
-                        .collect::<Vec<_>>(),
-                    vec![new_id.as_str(), second.run_id.as_str()]
-                );
-                assert_eq!(
-                    db.query_row(
-                        "SELECT input FROM agent_admissions WHERE run_id=?1",
-                        [&new_id],
-                        |r| r.get::<_, String>(0)
-                    )
-                    .unwrap(),
-                    original
-                );
-                assert_eq!(
-                    app.agent_run(&first.run_id).unwrap().status,
-                    AgentRunStatus::Stopped
-                );
-                assert!(resumed.paused);
-            } else {
-                db.execute(
-                    "UPDATE editing_jobs SET session_stop_until=julianday('now')-1 WHERE id=?1",
-                    [&first.run_id],
-                )
-                .unwrap();
-                assert!(
-                    app.resume_editing_session(
-                        &first.run_id,
-                        stopped.version,
-                        &uuid::Uuid::new_v4().to_string()
-                    )
-                    .is_err()
-                );
-                assert!(
-                    !session_controls::settle_stops(
-                        &app.writer().unwrap(),
-                        &fixture.specification_id
-                    )
-                    .unwrap()
-                );
-                assert_eq!(
-                    app.editing_activity(&fixture.specification_id)
-                        .unwrap()
-                        .jobs[0]
-                        .state,
-                    EditingJobState::Skipped
-                );
-                unpause_without_dispatch(&app, &fixture.specification_id);
-                app.dispatch_editing_head(&fixture.specification_id)
-                    .unwrap();
-                assert_ne!(
-                    app.agent_run(&second.run_id).unwrap().status,
-                    AgentRunStatus::Queued
-                );
-                action_tests::await_terminal(&app, &second.run_id);
-            }
-        }
-    }
-}
-
-#[test]
-fn scheduling_session_controls_baseline_eleven_upgrades_without_changing_admissions() {
-    let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
-    let run = enqueue(&app, &fixture.conversation_id, None);
-    drop(app);
-    let db = fixture.database();
-    let input: String = db
+    assert_eq!(retained, original);
+    let executed: String = db
         .query_row(
             "SELECT input FROM agent_admissions WHERE run_id=?1",
-            [&run.run_id],
-            |r| r.get(0),
+            [id],
+            |row| row.get(0),
         )
         .unwrap();
-    db.execute_batch(
-        "ALTER TABLE editing_jobs DROP COLUMN session_stop_until; PRAGMA user_version=11;",
-    )
-    .unwrap();
-    let app = fixture.app();
-    assert_eq!(
-        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-            .unwrap(),
-        12
-    );
-    assert_eq!(
-        db.query_row(
-            "SELECT input FROM agent_admissions WHERE run_id=?1",
-            [&run.run_id],
-            |r| r.get::<_, String>(0)
-        )
-        .unwrap(),
-        input
-    );
-    assert!(
-        app.editing_activity(&fixture.specification_id)
+    let original: serde_json::Value = serde_json::from_str(original).unwrap();
+    let executed: serde_json::Value = serde_json::from_str(&executed).unwrap();
+    for field in [
+        "configuration",
+        "source_path",
+        "source_identity",
+        "submitted_at",
+        "refinement",
+        "review_comments",
+    ] {
+        assert_eq!(
+            executed[field], original[field],
+            "immutable input field {field}"
+        );
+    }
+    for field in [
+        "repository",
+        "action",
+        "submitted_instruction",
+        "automatically_apply_edits",
+        "conflict_policy",
+        "selected_refinement_proposal_id",
+        "reconciliation",
+    ] {
+        assert_eq!(
+            executed["manifest"][field], original["manifest"][field],
+            "immutable authority field {field}"
+        );
+    }
+}
+
+/// SCN-251: kill an owner at the durable Applying boundary while it holds the dispatcher and
+/// run leases. Restart must recover the run, pause the queue and leave the next request untouched.
+#[test]
+fn scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay() {
+    const CHILD: &str = "PEER_SPEC_APPLYING_LEASE_CHILD";
+    const RUN: &str = "PEER_SPEC_APPLYING_LEASE_RUN";
+    const SPEC: &str = "PEER_SPEC_APPLYING_LEASE_SPEC";
+    use std::time::Duration;
+    if let Some(root) = std::env::var_os(CHILD) {
+        let root = std::path::PathBuf::from(root);
+        let directory = root.join("state");
+        let run_id = std::env::var(RUN).unwrap();
+        let specification_id = std::env::var(SPEC).unwrap();
+        let dispatcher = crate::agent::RunLease::acquire(&directory, &specification_id)
             .unwrap()
-            .paused
+            .unwrap();
+        let owner = crate::agent::RunLease::acquire(&directory, &run_id)
+            .unwrap()
+            .unwrap();
+        let app = Workbench::new(directory.to_str().unwrap()).unwrap();
+        let frozen =
+            persistence::admission(&app.writer().unwrap().store.connection, &run_id).unwrap();
+        let capture = capture::build(
+            &directory,
+            &run_id,
+            frozen,
+            &Cancellation::new(),
+            &|| Ok(()),
+        )
+        .unwrap();
+        {
+            let state = app.writer().unwrap();
+            let tx = state.store.connection.unchecked_transaction().unwrap();
+            let mut run = persistence::load(&tx, &run_id).unwrap().unwrap();
+            run.capture = AgentCaptureState::Ready {
+                digest: capture.digest.clone(),
+            };
+            run.status = AgentRunStatus::Applying;
+            persistence::save(&tx, &run).unwrap();
+            tx.execute(
+                "INSERT INTO agent_captures(run_id,manifest,digest) VALUES(?1,?2,?3)",
+                params![run_id, capture.manifest, capture.digest],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE editing_jobs SET state='Running' WHERE id=?1",
+                [&run_id],
+            )
+            .unwrap();
+            tx.execute(
+                "UPDATE editing_specs SET paused=0,reason=NULL WHERE specification_id=?1",
+                [&specification_id],
+            )
+            .unwrap();
+            tx.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,?4)", params![run_id,run.conversation_id,specification_id,owner.token]).unwrap();
+            tx.commit().unwrap();
+        }
+        std::fs::write(root.join("applying-ready"), "Applying").unwrap();
+        let mut release = String::new();
+        std::io::stdin().read_line(&mut release).unwrap();
+        drop((app, dispatcher, owner));
+        return;
+    }
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let applying = enqueue(&app, &fixture.conversation_id, None);
+    let next_conversation = new_conversation(&app, &fixture.specification_id, "Must stay queued");
+    let next = enqueue(&app, &next_conversation, None);
+    let before = std::fs::read(fixture.root.join("spec/README.md")).unwrap();
+    drop(app);
+    let mut child = crate::test_support::TestChild(std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "agent::scheduling::tests::scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay", "--nocapture"])
+        .env(CHILD, &fixture.root).env(RUN, &applying.run_id).env(SPEC, &fixture.specification_id)
+        .stdin(std::process::Stdio::piped()).spawn().unwrap());
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(10),
+        || {
+            assert!(
+                child.0.try_wait().unwrap().is_none(),
+                "the lease owner exited before Applying"
+            );
+            fixture.root.join("applying-ready").exists()
+        }
+    ));
+    let directory = fixture.root.join("state");
+    for id in [&fixture.specification_id, &applying.run_id] {
+        assert!(
+            crate::agent::RunLease::acquire(&directory, id)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        persistence::load(&fixture.database(), &applying.run_id)
+            .unwrap()
+            .unwrap()
+            .status,
+        AgentRunStatus::Applying
     );
+    child.0.kill().unwrap();
+    child.0.wait().unwrap();
+    for id in [&fixture.specification_id, &applying.run_id] {
+        assert!(
+            crate::agent::RunLease::acquire(&directory, id)
+                .unwrap()
+                .is_some()
+        );
+    }
+    for _restart in 0..2 {
+        let app = fixture.app();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(activity.paused);
+        assert_eq!(activity.pause_reason, Some(QueuePauseReason::Restart));
+        let recovered = activity
+            .jobs
+            .iter()
+            .find(|job| job.job_id == applying.run_id)
+            .unwrap();
+        assert_eq!(recovered.run.status, AgentRunStatus::Interrupted);
+        assert_eq!(recovered.state, EditingJobState::RecoveryRequired);
+        assert!(matches!(
+            recovered.run.capture,
+            AgentCaptureState::Ready { .. }
+        ));
+        assert_eq!(
+            activity
+                .jobs
+                .iter()
+                .find(|job| job.job_id == next.run_id)
+                .unwrap()
+                .state,
+            EditingJobState::Queued
+        );
+        assert_eq!(
+            app.agent_run(&next.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        assert_eq!(
+            std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+            before
+        );
+        assert_eq!(
+            fixture
+                .database()
+                .query_row(
+                    "SELECT COUNT(*) FROM agent_result_receipts WHERE run_id IN(?1,?2)",
+                    params![applying.run_id, next.run_id],
+                    |row| row.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+        assert!(!directory.join("agent-runs").join(&next.run_id).exists());
+    }
 }
 
 pub(super) fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> Workbench {
@@ -799,31 +213,10 @@ pub(super) fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> W
     let activity = app
         .select_editing_mode(&fixture.specification_id, mode, activity.revision)
         .unwrap();
-    hold_queue(&app, &fixture.specification_id, activity.revision);
+    app.pause_editing_queue(&fixture.specification_id, activity.revision)
+        .unwrap();
     drop(app);
     fixture.app()
-}
-fn await_queue_attempt(app: &Workbench, id: &str) -> AgentRun {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        let run = app.agent_run(id).unwrap();
-        if run.status != AgentRunStatus::Queued && !run.status.is_active() {
-            return run;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "Retained queue did not dispatch"
-        );
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-}
-
-// Hold disposable admissions without exposing a user pause command in the product.
-fn hold_queue(app: &Workbench, id: &str, revision: i64) {
-    assert_eq!(app.writer().unwrap().store.connection.execute(
-        "UPDATE editing_specs SET paused=1,reason='Test requires manual intervention',revision=revision+1 WHERE specification_id=?1 AND revision=?2",
-        params![id, revision],
-    ).unwrap(), 1);
 }
 pub(super) fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&str>) -> AgentRun {
     let message = app.latest_human_message(conversation).unwrap().unwrap();
@@ -839,7 +232,10 @@ pub(super) fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&s
 }
 pub(super) fn new_conversation(app: &Workbench, spec: &str, text: &str) -> String {
     let draft = app
-        .start_chat_draft(spec, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(spec),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Queued request", text)
@@ -1570,7 +966,7 @@ fn scheduling_clean_merge_preserves_current_changes_and_identical_results_make_n
 #[test]
 fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict() {
     use crate::journal::{Phase, StepKind, faults};
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::{self, AccessMode};
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let proposal = fixture.propose(&app);
@@ -1582,7 +978,7 @@ fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict(
         StepKind::StagingIntent,
         Phase::AfterRecord,
         1,
-        move || std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o500)).unwrap(),
+        move || platform::set_access_mode(&locked, AccessMode::OWNER_READ_EXECUTE).unwrap(),
     );
     let outcome = crate::review::apply_agent_proposal_with_policy(
         &app.core,
@@ -1590,7 +986,7 @@ fn automatic_application_reports_a_filesystem_fault_apart_from_an_edit_conflict(
         None,
         ConflictPolicy::CleanMerge,
     );
-    std::fs::set_permissions(&specification, std::fs::Permissions::from_mode(0o700)).unwrap();
+    platform::set_access_mode(&specification, AccessMode::OWNER_ONLY_DIRECTORY).unwrap();
     assert!(fault.fired());
     assert!(
         matches!(
@@ -1663,7 +1059,7 @@ fn scheduling_uncertain_worker_context_requires_explicit_fresh_request() {
             params![context, job.run_id],
         )
         .unwrap();
-    input.configuration.model = "different model".into();
+    input.configuration.model = crate::agent::ModelRef::codex("different model");
     assert!(worker_context(&state, &job.run_id, &input.configuration).is_err());
     drop(state);
     let view = app.editing_activity(&fixture.specification_id).unwrap();
@@ -1857,13 +1253,22 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
     let receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
     assert_eq!(receipt["source_operations"].as_array().unwrap().len(), 1);
     let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(view.pause_reason, Some(QueuePauseReason::ResultRejected));
+    let after = app.latest_change_sequence();
     app.resume_editing_queue(&fixture.specification_id, view.revision, true)
         .unwrap();
-    std::thread::sleep(std::time::Duration::from_millis(250));
+    // Explicit continuation cannot fulfill a required source result: the dependent fails
+    // visibly and pauses the queue for Retry or Resume instead of holding it with no action.
+    assert!(await_notice(&app, after, run_changed(&second.run_id)));
     assert_eq!(
         app.agent_run(&second.run_id).unwrap().status,
-        AgentRunStatus::Queued,
-        "explicit continuation cannot fulfill a required source result"
+        AgentRunStatus::Failed
+    );
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(view.pause_reason, Some(QueuePauseReason::RequestFailed));
+    assert_eq!(
+        view.blocker.map(|blocker| blocker.job_ids),
+        Some(vec![second.run_id.clone()])
     );
 }
 
@@ -1944,13 +1349,14 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
         .recv_timeout(std::time::Duration::from_secs(5))
         .unwrap();
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
-    hold_queue(&app, &fixture.specification_id, activity.revision);
+    app.pause_editing_queue(&fixture.specification_id, activity.revision)
+        .unwrap();
     action_tests::reply(
         &app,
         &other,
         "Later text must not replace the frozen instruction",
     );
-    fixture.database().execute("UPDATE agent_settings SET configuration=json_set(configuration,'$.model','changed-after-queueing')",[]).unwrap();
+    fixture.database().execute("UPDATE agent_settings SET configuration=json_set(configuration,'$.model.model_id','changed-after-queueing')",[]).unwrap();
     assert!(app.run_queued_edit_now(&second.run_id, 1).is_err());
     let admitted = app.run_queued_edit_now(&second.run_id, 0).unwrap();
     assert_eq!(admitted.run_id, second.run_id);
@@ -1971,7 +1377,7 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
         "Run this frozen instruction now"
     );
     let db = fixture.database();
-    assert_retained_dispatch_authority(&db, &second.run_id, &frozen);
+    assert_retained_queue_authority(&db, &second.run_id, &frozen);
     assert_eq!(db.query_row("SELECT COUNT(*) FROM editing_context_events WHERE run_id=?1 AND kind LIKE 'Queued request explicitly started in parallel%'",[&second.run_id],|r|r.get::<_,i64>(0)).unwrap(),1);
     assert_eq!(
         db.query_row(
@@ -2167,9 +1573,15 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
             [&independent.run_id],
         )
         .unwrap();
+    // The prerequisite's review is still open: the dependent waits for it without pausing.
     assert!(
-        !app.dispatch_editing_head(&fixture.specification_id)
+        app.dispatch_editing_head(&fixture.specification_id)
             .unwrap()
+    );
+    assert!(
+        !app.editing_activity(&fixture.specification_id)
+            .unwrap()
+            .paused
     );
     assert_eq!(
         app.agent_run(&dependent.run_id).unwrap().status,
@@ -2535,7 +1947,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         assert_eq!(manifest["automatically_apply_edits"], false);
         assert!(text.contains("Ask answer: cancellation keeps verified history"));
         assert!(text.contains("Comment: keep the original title"));
-        assert_retained_dispatch_authority(&db, &job.run_id, &original);
+        assert_retained_queue_authority(&db, &job.run_id, &original);
         // Worker reuse includes unseen Ask answers, retaining the exact admission's authority.
         let mut input = persistence::admission(&db, &job.run_id).unwrap();
         input
@@ -2819,7 +2231,7 @@ fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authori
         app.run_queued_edit_now(&updated.run_id, 0).unwrap().run_id,
         final_run.run_id
     );
-    assert_retained_dispatch_authority(&db, &updated.run_id, &frozen);
+    assert_retained_queue_authority(&db, &updated.run_id, &frozen);
     assert!(
         db.query_row(
             "SELECT manifest FROM agent_captures WHERE run_id=?1",
@@ -2895,17 +2307,7 @@ fn scheduling_session_legacy_admissions_keep_frozen_scope_until_explicit_update(
             captured.contains("Later session context explicitly authorized only by update"),
             update
         );
-        let stored: String = db
-            .query_row(
-                "SELECT input FROM agent_admissions WHERE run_id=?1",
-                [&old.run_id],
-                |r| r.get(0),
-            )
-            .unwrap();
-        assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&stored).unwrap(),
-            legacy
-        );
+        assert_retained_queue_authority(&db, &old.run_id, &bytes);
     }
 }
 
@@ -3181,6 +2583,9 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
     let first = enqueue(&app, &fixture.conversation_id, None);
     let second_chat = new_conversation(&app, &fixture.specification_id, "The next request");
     let second = enqueue(&app, &second_chat, None);
+    let owner = crate::agent::RunLease::acquire(&fixture.root.join("state"), &first.run_id)
+        .unwrap()
+        .unwrap();
     unpause_without_dispatch(&app, &fixture.specification_id);
     // The first job was dispatched and its provider turn is still running.
     let mut running = first.clone();
@@ -3197,9 +2602,6 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
             .unwrap();
         persistence::save(&state.store.connection, &running).unwrap();
     }
-    let lease = ownership::RunLease::acquire(&fixture.root.join("state"), &first.run_id)
-        .unwrap()
-        .unwrap();
     app.wake_editing_queue(&fixture.specification_id).unwrap();
     assert!(
         app.core
@@ -3213,8 +2615,11 @@ fn scheduling_dispatcher_starts_the_next_job_when_the_running_one_settles() {
     let after = app.latest_change_sequence();
     // The run worker's terminal save: committed, then published under the same writer section.
     running.status = AgentRunStatus::Completed;
-    persistence::save_published(&app.writer().unwrap(), &running).unwrap();
-    drop(lease);
+    {
+        let state = app.writer().unwrap();
+        drop(owner);
+        persistence::save_published(&state, &running).unwrap();
+    }
     assert!(
         await_notice(&app, after, run_changed(&second.run_id)),
         "the next job was not started after the running job settled"
@@ -3250,14 +2655,16 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
     let other = app.open_specification(other.to_str().unwrap()).unwrap().id;
     // Personal turns of the other specification hold all four provider reservations.
     let mut holders = Vec::new();
-    let mut leases = Vec::new();
     for index in 0..4 {
         let conversation = new_conversation(&app, &other, &format!("Personal ask {index}"));
         let mut holder = job.clone();
         holder.run_id = uuid::Uuid::new_v4().to_string();
         holder.conversation_id = conversation;
-        holder.specification_id = other.clone();
+        holder.specification_id = Some(other.clone());
         holder.status = AgentRunStatus::Running;
+        let owner = crate::agent::RunLease::acquire(&fixture.root.join("state"), &holder.run_id)
+            .unwrap()
+            .unwrap();
         let state = app.writer().unwrap();
         state
             .store
@@ -3272,15 +2679,10 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
             )
             .unwrap();
         state.store.connection.execute(
-            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'capacity-test')",
-            params![holder.run_id, holder.conversation_id, other],
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,?4)",
+            params![holder.run_id, holder.conversation_id, other, owner.token],
         ).unwrap();
-        leases.push(
-            ownership::RunLease::acquire(&fixture.root.join("state"), &holder.run_id)
-                .unwrap()
-                .unwrap(),
-        );
-        holders.push(holder);
+        holders.push((holder, owner));
     }
     app.wake_editing_queue(&fixture.specification_id).unwrap();
     assert!(
@@ -3293,10 +2695,13 @@ fn scheduling_dispatcher_wakes_when_another_specification_releases_capacity() {
         AgentRunStatus::Queued
     );
     let after = app.latest_change_sequence();
-    let mut finished = holders.pop().unwrap();
+    let (mut finished, owner) = holders.pop().unwrap();
     finished.status = AgentRunStatus::Completed;
-    drop(leases.pop().unwrap());
-    persistence::save_published(&app.writer().unwrap(), &finished).unwrap();
+    {
+        let state = app.writer().unwrap();
+        drop(owner);
+        persistence::save_published(&state, &finished).unwrap();
+    }
     assert!(
         await_notice(&app, after, run_changed(&job.run_id)),
         "the queued job was not started after capacity was released"
@@ -3350,17 +2755,17 @@ fn scheduling_failed_pause_write_is_reported_as_recovery_changed() {
     enqueue(&app, &fixture.conversation_id, None);
     unpause_without_dispatch(&app, &fixture.specification_id);
     {
-        // The head can no longer be dispatched: its specification became unavailable.
-        let mut state = app.writer().unwrap();
+        // The claim itself fails: the head's stored state cannot be read. (An unavailable
+        // specification no longer fails a dispatch; the head waits for it.)
+        let state = app.writer().unwrap();
         state
             .store
             .connection
             .execute(
-                "UPDATE specifications SET available=0 WHERE id=?1",
+                "UPDATE editing_jobs SET state='Unreadable' WHERE specification_id=?1",
                 [&fixture.specification_id],
             )
             .unwrap();
-        state.publish_catalog().unwrap();
         state
             .store
             .connection
@@ -3384,33 +2789,534 @@ fn scheduling_failed_pause_write_is_reported_as_recovery_changed() {
         "{diagnostic}"
     );
     assert!(
-        !app.editing_activity(&fixture.specification_id)
+        !fixture
+            .database()
+            .query_row(
+                "SELECT paused FROM editing_specs WHERE specification_id=?1",
+                [&fixture.specification_id],
+                |row| row.get::<_, bool>(0),
+            )
             .unwrap()
-            .paused
     );
 }
 
-/// Execution may refresh conversation context; retained input and all other authority stay immutable.
-fn assert_retained_dispatch_authority(db: &rusqlite::Connection, run_id: &str, original: &str) {
-    let record = |sql| {
-        db.query_row(sql, [run_id], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
-        .unwrap()
-    };
-    let (retained, digest) = record("SELECT input,digest FROM editing_jobs WHERE id=?1");
-    assert_eq!(retained, original);
-    assert_eq!(digest, crate::files::digest(retained.as_bytes()));
-    let (executed, digest) = record("SELECT input,digest FROM agent_admissions WHERE run_id=?1");
-    assert_eq!(digest, crate::files::digest(executed.as_bytes()));
-    let mut executed: serde_json::Value = serde_json::from_str(&executed).unwrap();
-    let mut submitted: serde_json::Value = serde_json::from_str(original).unwrap();
-    for value in [&mut executed, &mut submitted] {
-        let manifest = value["manifest"].as_object_mut().unwrap();
-        manifest.remove("messages");
-        manifest.remove("message_version");
+/// Sets the stored state of `job` and the status of its run, as a dispatched job that ended.
+fn ended(app: &Workbench, job: &AgentRun, state: &str, status: AgentRunStatus) {
+    let writer = app.writer().unwrap();
+    writer
+        .store
+        .connection
+        .execute(
+            "UPDATE editing_jobs SET state=?2 WHERE id=?1",
+            params![job.run_id, state],
+        )
+        .unwrap();
+    let mut run = job.clone();
+    run.status = status;
+    persistence::save(&writer.store.connection, &run).unwrap();
+}
+
+/// Takes one claim on the queue head without admitting a provider.
+fn claim(app: &Workbench, id: &str) -> dispatch::HeadClaim {
+    dispatch::claim_head(&app.writer().unwrap(), id).unwrap()
+}
+
+/// Makes the specification unavailable, so a dispatcher only ever waits.
+fn make_unavailable(app: &Workbench, id: &str) {
+    let mut state = app.writer().unwrap();
+    state
+        .store
+        .connection
+        .execute("UPDATE specifications SET available=0 WHERE id=?1", [id])
+        .unwrap();
+    state.publish_catalog().unwrap();
+}
+
+fn job_of<'a>(activity: &'a EditingActivity, id: &str) -> &'a EditingJob {
+    activity.jobs.iter().find(|job| job.job_id == id).unwrap()
+}
+
+/// Decision 3 of the queue simplification (SPEC-008 D41): a request stopped by Stop or Quit ends
+/// as Cancelled without pausing, and the next request is claimed at once; the stopped one offers
+/// Retry.
+#[test]
+fn scheduling_stopped_request_lets_the_next_one_start() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let chat = new_conversation(&app, &fixture.specification_id, "The next request");
+    let second = enqueue(&app, &chat, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    ended(&app, &first, "Running", AgentRunStatus::Stopped);
+    match claim(&app, &fixture.specification_id) {
+        dispatch::HeadClaim::Dispatch(claimed) => assert_eq!(claimed.0.job_id, second.run_id),
+        _ => panic!("the request after a stopped one was not claimed"),
     }
-    assert_eq!(executed, submitted);
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!activity.paused);
+    assert_eq!(activity.blocker, None);
+    let stopped = job_of(&activity, &first.run_id);
+    assert_eq!(stopped.state, EditingJobState::Cancelled);
+    assert!(stopped.can_retry);
+}
+
+/// A failure pauses the queue with a typed reason; Retry queues the same input again at the same
+/// position and resumes the queue. The specification is unavailable meanwhile, so the woken
+/// dispatcher waits instead of pausing (a temporary refusal).
+#[test]
+fn scheduling_failure_pauses_with_its_reason_and_retry_resumes() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let chat = new_conversation(&app, &fixture.specification_id, "The next request");
+    let second = enqueue(&app, &chat, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    ended(&app, &first, "Running", AgentRunStatus::Failed);
+    assert!(matches!(
+        claim(&app, &fixture.specification_id),
+        dispatch::HeadClaim::Idle
+    ));
+    let paused = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(paused.paused && paused.needs_attention);
+    assert_eq!(paused.pause_reason, Some(QueuePauseReason::RequestFailed));
+    assert_eq!(
+        paused.blocker.as_ref().map(|blocker| &blocker.job_ids),
+        Some(&vec![first.run_id.clone()])
+    );
+    let failed = job_of(&paused, &first.run_id);
+    assert!(failed.can_retry);
+    // A stale version is refused and changes nothing.
+    let retry_id = uuid::Uuid::new_v4().to_string();
+    assert!(
+        app.retry_editing_job(&first.run_id, failed.version + 1, &retry_id)
+            .is_err()
+    );
+
+    make_unavailable(&app, &fixture.specification_id);
+    let retried = app
+        .retry_editing_job(&first.run_id, failed.version, &retry_id)
+        .unwrap();
+    assert!(!retried.paused);
+    assert_eq!(retried.pause_reason, None);
+    assert_eq!(retried.blocker, None);
+    let old = job_of(&retried, &first.run_id);
+    assert_eq!(old.state, EditingJobState::Skipped);
+    assert_eq!(old.diagnostic.as_deref(), Some("Retried as a new request"));
+    let again = job_of(&retried, &retry_id);
+    assert_eq!(again.instruction, failed.instruction);
+    assert_eq!(again.queue_position, Some(1));
+    assert_eq!(job_of(&retried, &second.run_id).queue_position, Some(2));
+
+    // The woken dispatcher waits for the specification and neither pauses nor fails anything.
+    assert!(
+        app.core
+            .queue_wakeups()
+            .await_waiting(&fixture.specification_id, WAKE_BOUND)
+    );
+    let waiting = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!waiting.paused);
+    assert_eq!(job_of(&waiting, &retry_id).state, EditingJobState::Queued);
+    assert_eq!(
+        app.agent_run(&retry_id).unwrap().status,
+        AgentRunStatus::Queued
+    );
+}
+
+/// A request whose required result was removed fails visibly when it reaches the head instead of
+/// holding the queue with no action; Retry drops the prerequisite that can no longer arrive.
+#[test]
+fn scheduling_removed_prerequisite_fails_its_dependent_for_retry() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let first = enqueue(&app, &fixture.conversation_id, None);
+    let chat = new_conversation(&app, &fixture.specification_id, "Depends on the first");
+    let dependent = enqueue(&app, &chat, Some(&first.run_id));
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    app.cancel_queued_edit(&first.run_id, job_of(&activity, &first.run_id).version)
+        .unwrap();
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    assert!(matches!(
+        claim(&app, &fixture.specification_id),
+        dispatch::HeadClaim::Idle
+    ));
+    let paused = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(paused.pause_reason, Some(QueuePauseReason::RequestFailed));
+    let failed = job_of(&paused, &dependent.run_id);
+    assert_eq!(failed.state, EditingJobState::Failed);
+    assert!(failed.can_retry);
+    assert_eq!(
+        app.agent_run(&dependent.run_id).unwrap().status,
+        AgentRunStatus::Failed
+    );
+    make_unavailable(&app, &fixture.specification_id);
+    let retry_id = uuid::Uuid::new_v4().to_string();
+    let retried = app
+        .retry_editing_job(&dependent.run_id, failed.version, &retry_id)
+        .unwrap();
+    assert!(!retried.paused);
+    assert_eq!(job_of(&retried, &retry_id).requires_job_id, None);
+}
+
+/// A temporary refusal (an unavailable specification) leaves the head waiting: no pause, no
+/// failure, nothing claimed.
+#[test]
+fn scheduling_temporary_refusal_waits_without_pausing() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+    let job = enqueue(&app, &fixture.conversation_id, None);
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    make_unavailable(&app, &fixture.specification_id);
+    assert!(matches!(
+        claim(&app, &fixture.specification_id),
+        dispatch::HeadClaim::Wait
+    ));
+    let activity = app.editing_activity(&fixture.specification_id).unwrap();
+    assert!(!activity.paused);
+    assert_eq!(
+        job_of(&activity, &job.run_id).state,
+        EditingJobState::Queued
+    );
+}
+
+/// Resume clears the session's "queue could not be restored" blocker of its specification.
+#[test]
+fn scheduling_resume_clears_the_restart_notice() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let spec = fixture.specification_id.clone();
+    drop(app);
+    // An unreadable mode makes the next activation fail for this specification.
+    fixture
+        .database()
+        .execute(
+            "UPDATE editing_specs SET selected_mode='Unreadable' WHERE specification_id=?1",
+            [&spec],
+        )
+        .unwrap();
+    let app = fixture.app();
+    let is_activation = |blocker: &crate::RecoveryBlocker| {
+        blocker.kind == crate::recovery::RecoveryBlockerKind::QueueActivation
+            && blocker.scope
+                == crate::recovery::RecoveryScope::Specification {
+                    specification_id: spec.clone(),
+                }
+    };
+    assert!(app.recovery_blockers().unwrap().iter().any(is_activation));
+    fixture
+        .database()
+        .execute(
+            "UPDATE editing_specs SET selected_mode=effective_mode WHERE specification_id=?1",
+            [&spec],
+        )
+        .unwrap();
+    let activity = app.editing_activity(&spec).unwrap();
+    assert_eq!(activity.pause_reason, Some(QueuePauseReason::RestoreFailed));
+    app.resume_editing_queue(&spec, activity.revision, false)
+        .unwrap();
+    assert!(!app.recovery_blockers().unwrap().iter().any(is_activation));
+}
+
+#[test]
+fn scheduling_session_controls_owned_stop_cancels_capture_before_provider_and_holds_prerequisite() {
+    let fixture = ProposalFixture::new();
+    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let run = enqueue(&app, &fixture.conversation_id, None);
+    let other = new_conversation(
+        &app,
+        &fixture.specification_id,
+        "Requires the stopped result",
+    );
+    let dependent = enqueue(&app, &other, Some(&run.run_id));
+    unpause_without_dispatch(&app, &fixture.specification_id);
+    let (arrived, capture_paused) = std::sync::mpsc::channel();
+    let (release, capture_release) = std::sync::mpsc::channel();
+    capture::AFTER_SOURCE_COPY.with(|hook| {
+        *hook.borrow_mut() = Some(Box::new(move || {
+            arrived.send(()).unwrap();
+            capture_release
+                .recv_timeout(std::time::Duration::from_secs(5))
+                .unwrap();
+        }))
+    });
+    app.dispatch_editing_head(&fixture.specification_id)
+        .unwrap();
+    capture_paused
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .unwrap();
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    let version = view
+        .jobs
+        .iter()
+        .find(|j| j.job_id == run.run_id)
+        .unwrap()
+        .version;
+    std::thread::scope(|scope| {
+        let stop = scope.spawn(|| app.stop_editing_session(&run.run_id, version));
+        let db = fixture.database();
+        await_session_condition(|| {
+            db.query_row(
+                "SELECT cancel_requested FROM agent_reservations WHERE run_id=?1",
+                [&run.run_id],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap()
+        });
+        release.send(()).unwrap();
+        stop.join().unwrap().unwrap();
+        await_session_condition(|| {
+            app.editing_activity(&fixture.specification_id)
+                .unwrap()
+                .jobs
+                .iter()
+                .any(|j| j.job_id == run.run_id && j.can_resume)
+        });
+    });
+    app.scheduling.stop_and_join().unwrap();
+    assert_eq!(
+        app.agent_run(&run.run_id).unwrap().status,
+        AgentRunStatus::Stopped
+    );
+    expire_session_stop(&fixture.database(), &run.run_id);
+    assert!(
+        !app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap()
+    );
+    let view = app.editing_activity(&fixture.specification_id).unwrap();
+    assert_eq!(view.jobs[0].state, EditingJobState::Skipped);
+    // A skipped prerequisite fails its dependent visibly, offering Retry without it.
+    assert!(view.paused);
+    assert_eq!(view.pause_reason, Some(QueuePauseReason::RequestFailed));
+    assert!(job_of(&view, &dependent.run_id).can_retry);
+    assert_eq!(
+        app.agent_run(&dependent.run_id).unwrap().status,
+        AgentRunStatus::Failed
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+        "# Original\r\nCafé 🚀\r\n"
+    );
+}
+
+#[test]
+fn scheduling_session_controls_dequeue_ask_is_atomic_and_preserves_siblings() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, mode);
+        let first = enqueue(&app, &fixture.conversation_id, None);
+        let other = new_conversation(&app, &fixture.specification_id, "Independent work");
+        let second = enqueue(&app, &other, None);
+        app.scheduling.stop_and_join().unwrap();
+        let view = app.editing_activity(&fixture.specification_id).unwrap();
+        let trigger = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let ask_id = uuid::Uuid::new_v4().to_string();
+        if mode == EditingMode::SequentialSessions {
+            assert!(
+                app.begin_agent_action(
+                    &fixture.conversation_id,
+                    &ask_id,
+                    first.captured_message_version,
+                    &trigger.id,
+                    AgentActionIntent::Answer,
+                    None
+                )
+                .is_err()
+            );
+            assert!(app.find_agent_run(&ask_id).unwrap().is_none());
+        } else {
+            let ask = app
+                .begin_agent_action(
+                    &fixture.conversation_id,
+                    &ask_id,
+                    first.captured_message_version,
+                    &trigger.id,
+                    AgentActionIntent::Answer,
+                    None,
+                )
+                .unwrap();
+            action_tests::await_terminal(&app, &ask.run_id);
+            assert_eq!(
+                app.agent_run(&first.run_id).unwrap().status,
+                AgentRunStatus::Queued
+            );
+        }
+        assert!(
+            app.dequeue_editing_session(&fixture.conversation_id, view.revision - 1)
+                .is_err()
+        );
+        assert_eq!(
+            app.agent_run(&first.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        let updated = app
+            .dequeue_editing_session(&fixture.conversation_id, view.revision)
+            .unwrap();
+        // A Single worker job runs in its own context, so Ask leaves it queued.
+        let withdrawn = if mode == EditingMode::SequentialSessions {
+            EditingJobState::Skipped
+        } else {
+            EditingJobState::Queued
+        };
+        assert_eq!(job_of(&updated, &first.run_id).state, withdrawn);
+        assert_eq!(
+            app.agent_run(&second.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        let ask = app
+            .begin_agent_action(
+                &fixture.conversation_id,
+                &ask_id,
+                first.captured_message_version,
+                &trigger.id,
+                AgentActionIntent::Answer,
+                None,
+            )
+            .unwrap();
+        action_tests::await_terminal(&app, &ask.run_id);
+    }
+}
+
+#[test]
+fn scheduling_session_controls_stop_waits_for_owner_then_resumes_or_skips() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        for resume in [false, true] {
+            let fixture = ProposalFixture::new();
+            let app = restart_in_mode(&fixture, mode);
+            let mut first = enqueue(&app, &fixture.conversation_id, None);
+            let other = new_conversation(&app, &fixture.specification_id, "Next independent job");
+            let second = enqueue(&app, &other, None);
+            app.scheduling.stop_and_join().unwrap();
+            let db = fixture.database();
+            let original: String = db
+                .query_row(
+                    "SELECT input FROM agent_admissions WHERE run_id=?1",
+                    [&first.run_id],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            let lease = ownership::RunLease::acquire(&fixture.root.join("state"), &first.run_id)
+                .unwrap()
+                .unwrap();
+            first.status = AgentRunStatus::Running;
+            persistence::save(&db, &first).unwrap();
+            db.execute(
+                "UPDATE editing_jobs SET state='Running' WHERE id=?1",
+                [&first.run_id],
+            )
+            .unwrap();
+            db.execute("INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,editing_worker) VALUES(?1,?2,?3,'fixture',?4)", params![first.run_id,first.conversation_id,first.specification_id,mode==EditingMode::SingleWorker]).unwrap();
+            assert!(app.stop_editing_session(&first.run_id, 99).is_err());
+            let view = app.stop_editing_session(&first.run_id, 0).unwrap();
+            assert!(!view.jobs[0].can_resume);
+            // Ask shares only a Sequential chat's context; Single worker jobs never block it.
+            if mode == EditingMode::SequentialSessions {
+                assert!(
+                    app.dequeue_editing_session(&fixture.conversation_id, view.revision)
+                        .is_err()
+                );
+            }
+            app.scheduling.stop_and_join().unwrap();
+            assert!(
+                db.query_row(
+                    "SELECT cancel_requested FROM agent_reservations WHERE run_id=?1",
+                    [&first.run_id],
+                    |r| r.get::<_, bool>(0)
+                )
+                .unwrap()
+            );
+            assert!(
+                session_controls::settle_stops(&app.writer().unwrap(), &fixture.specification_id)
+                    .unwrap()
+            );
+            first.status = AgentRunStatus::Stopped;
+            persistence::save(&db, &first).unwrap();
+            db.execute(
+                "DELETE FROM agent_reservations WHERE run_id=?1",
+                [&first.run_id],
+            )
+            .unwrap();
+            drop(lease);
+            assert!(
+                session_controls::settle_stops(&app.writer().unwrap(), &fixture.specification_id)
+                    .unwrap()
+            );
+            let view = app.editing_activity(&fixture.specification_id).unwrap();
+            let stopped = view.jobs.iter().find(|j| j.job_id == first.run_id).unwrap();
+            assert!(stopped.can_resume);
+            if resume {
+                let new_id = uuid::Uuid::new_v4().to_string();
+                let resumed = app
+                    .resume_editing_session(&first.run_id, stopped.version, &new_id)
+                    .unwrap();
+                assert_eq!(
+                    resumed
+                        .jobs
+                        .iter()
+                        .filter(|j| j.state == EditingJobState::Queued)
+                        .map(|j| j.job_id.as_str())
+                        .collect::<Vec<_>>(),
+                    vec![new_id.as_str(), second.run_id.as_str()]
+                );
+                assert_eq!(
+                    db.query_row(
+                        "SELECT input FROM agent_admissions WHERE run_id=?1",
+                        [&new_id],
+                        |r| r.get::<_, String>(0)
+                    )
+                    .unwrap(),
+                    original
+                );
+                assert_eq!(
+                    app.agent_run(&first.run_id).unwrap().status,
+                    AgentRunStatus::Stopped
+                );
+                assert!(resumed.paused);
+            } else {
+                expire_session_stop(&db, &first.run_id);
+                assert!(
+                    app.resume_editing_session(
+                        &first.run_id,
+                        stopped.version,
+                        &uuid::Uuid::new_v4().to_string()
+                    )
+                    .is_err()
+                );
+                assert!(
+                    !session_controls::settle_stops(
+                        &app.writer().unwrap(),
+                        &fixture.specification_id
+                    )
+                    .unwrap()
+                );
+                assert_eq!(
+                    app.editing_activity(&fixture.specification_id)
+                        .unwrap()
+                        .jobs[0]
+                        .state,
+                    EditingJobState::Skipped
+                );
+                unpause_without_dispatch(&app, &fixture.specification_id);
+                app.dispatch_editing_head(&fixture.specification_id)
+                    .unwrap();
+                assert_ne!(
+                    app.agent_run(&second.run_id).unwrap().status,
+                    AgentRunStatus::Queued
+                );
+                action_tests::await_terminal(&app, &second.run_id);
+            }
+        }
+    }
+}
+
+/// Moves a job's session-stop deadline into the past, as if its continuation window elapsed.
+fn expire_session_stop(db: &rusqlite::Connection, job_id: &str) {
+    db.execute(
+        "UPDATE editing_jobs SET session_stop_until=julianday('now')-1 WHERE id=?1",
+        [job_id],
+    )
+    .unwrap();
 }
 
 /// Waits for asynchronously published session settlement without changing provider state.

@@ -1,0 +1,435 @@
+/*
+ * Agent runs in a discussion's composer (T3.3, agent.md section 5, conversations-review.md
+ * sections 6 and 8): the status line, the streamed answer, the question form, the retained agent
+ * action, the steering lines and the run's details. Spacing and type follow the composer's: a
+ * caption is 11 px (10 in Swift, raised for legibility), a notice keeps its own padding.
+ */
+.agent-run-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+  /* A tall run line, answer and form scroll here instead of pushing the text input out of the pane. */
+  max-height: min(55vh, 460px);
+  padding: 2px;
+  margin: -2px;
+  overflow-y: auto;
+}
+
+.composer[data-presentation="inline"] .agent-run-area {
+  gap: var(--space-2-5);
+}
+
+/* The status line: a spinner while the turn is active, the state, then the containment label. */
+.agent-run-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.agent-run-status {
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+}
+
+.agent-run-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* A clipped line box is shorter than the font's ascent plus descent, which cuts descenders in Segoe UI. */
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.agent-run-containment {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.agent-run-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* The label of an enforcement level: always text, tinted by how strong it is. */
+.agent-enforcement {
+  --agent-enforcement-tint: var(--color-text-secondary);
+
+  display: inline-block;
+  padding: 0 var(--space-2-5);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  line-height: var(--line-height-body);
+  color: var(--color-text);
+  white-space: nowrap;
+  background: color-mix(in srgb, var(--agent-enforcement-tint) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--agent-enforcement-tint) 45%, transparent);
+  border-radius: var(--radius-small);
+}
+
+.agent-enforcement[data-enforcement="ProviderEnforced"] {
+  --agent-enforcement-tint: var(--color-information);
+}
+
+.agent-enforcement[data-enforcement="Unverified"],
+.agent-enforcement[data-enforcement="NotSandboxed"] {
+  --agent-enforcement-tint: var(--color-warning);
+}
+
+/* The run's details: the model, the matrix and what the labels mean. */
+.agent-run-details {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  max-height: 260px;
+  padding: var(--space-3-5);
+  overflow-y: auto;
+  font-size: var(--font-size-callout);
+  line-height: var(--line-height-body);
+  user-select: text;
+  background: var(--color-notice-fill);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
+}
+
+.agent-run-details p,
+.agent-run-details ul {
+  margin: 0;
+}
+
+.agent-run-details-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: baseline;
+}
+
+.agent-run-details-term {
+  font-weight: var(--font-weight-semibold);
+}
+
+.agent-run-details-term::after {
+  content: " ";
+}
+
+.agent-run-details-caption {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.agent-run-matrix {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 0;
+  list-style: none;
+}
+
+.agent-run-matrix-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  align-items: center;
+}
+
+.agent-run-matrix-name {
+  flex: 1 1 14em;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.agent-run-matrix-class {
+  display: block;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.agent-run-matrix-probe {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.agent-run-meanings ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-inline-start: var(--space-5);
+}
+
+/* The streamed provisional answer: a scroll box of at most 150, selectable, wrapped. */
+.agent-run-provisional {
+  box-sizing: border-box;
+  padding: var(--space-3) var(--space-3-5);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  white-space: pre-wrap;
+  user-select: text;
+  background: var(--color-field);
+  border: 1px solid color-mix(in srgb, var(--color-separator) 75%, transparent);
+  border-radius: var(--radius-field);
+}
+
+.agent-run-provisional:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.agent-run-caption {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* The retained agent action and the steering lines. */
+.agent-pending,
+.agent-steering {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.agent-pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.agent-steering p {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.agent-steering-comment {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  /* The clamp clips the line boxes: keep Segoe UI's descenders. */
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed)) !important;
+}
+
+/* The question form: a card of 10 padding and radius 8 on a faint fill (agent.md section 5). */
+.agent-question {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-width: 0;
+  padding: var(--space-3-5);
+  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  border-radius: var(--radius-field);
+}
+
+.agent-question-title {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: center;
+  margin: 0;
+  font-size: var(--font-size-subheadline);
+  font-weight: var(--font-weight-medium);
+}
+
+.agent-question-nav {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.agent-question-position {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.agent-question-arrow {
+  display: inline-flex;
+}
+
+.agent-question-arrow[data-direction="previous"] {
+  transform: scaleX(-1);
+}
+
+/* Ordinary questions show whole; a tall one scrolls inside the form (320 in Swift, less in a short window). */
+.agent-question-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-height: min(320px, 40vh);
+  padding: var(--space-1);
+  margin: calc(-1 * var(--space-1));
+  overflow-y: auto;
+  user-select: text;
+}
+
+.agent-question-content:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.agent-question-header {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.agent-question-text {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.agent-question-option {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  width: 100%;
+  padding: var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.agent-question-option:hover:not(:disabled) {
+  background: var(--color-row-hover);
+}
+
+.agent-question-option:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.agent-question-option:disabled {
+  color: var(--color-text-disabled);
+}
+
+.agent-question-option-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  padding-top: 2px;
+}
+
+.agent-question-option[aria-pressed="true"] .agent-question-option-mark {
+  color: var(--color-link);
+}
+
+.agent-question-option-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.agent-question-option-label {
+  font-weight: var(--font-weight-medium);
+  overflow-wrap: anywhere;
+}
+
+.agent-question-option-description {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.agent-question-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--size-control-height);
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.agent-question-field:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.agent-question-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2-5) var(--space-3);
+  align-items: center;
+}
+
+.agent-question-delivery {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.agent-question-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* Stop and Continue conversation: a small square and a small triangle, drawn in the button's own color. */
+.agent-stop-glyph,
+.agent-play-glyph {
+  display: inline-block;
+  flex: 0 0 auto;
+  background: currentcolor;
+}
+
+.agent-stop-glyph {
+  width: 9px;
+  height: 9px;
+  border-radius: 1.5px;
+}
+
+.agent-play-glyph {
+  width: 9px;
+  height: 11px;
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+
+@media (forced-colors: active) {
+  .agent-enforcement {
+    border-color: CanvasText;
+  }
+
+  .agent-run-provisional,
+  .agent-run-details,
+  .agent-question {
+    border: 1px solid CanvasText;
+  }
+
+  .agent-question-option[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+
+  .agent-stop-glyph,
+  .agent-play-glyph {
+    forced-color-adjust: none;
+    background: ButtonText;
+  }
+
+  .ps-button:disabled .agent-stop-glyph,
+  .ps-button:disabled .agent-play-glyph {
+    background: GrayText;
+  }
+}

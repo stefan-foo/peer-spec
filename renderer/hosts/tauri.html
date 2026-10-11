@@ -1,0 +1,61 @@
+<!doctype html>
+<!--
+  The renderer document of the Tauri desktop app (SPEC-008 design §7.3), served from the app's renderer
+  protocol into a sandboxed, opaque-origin iframe. It loads index.html's stylesheets and scripts in the same
+  order (a host test checks this), after the app-generated host-definitions.js and the hosts/tauri.js shim.
+  It has no CSP meta element: the protocol response carries the policy as a header naming explicit origins.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Peer Spec Reader</title>
+  <link rel="stylesheet" href="vendor/highlight.css">
+  <link rel="stylesheet" href="reader.css">
+  <style>
+    /* The host's theme (peerSpecSetPresentation). reader.css names the macOS system font and monospace stack,
+       which no other engine knows, so without these the text falls back to the engine's serif default. */
+    :root { font: 13px/1.55 var(--host-font-family, system-ui, sans-serif); }
+    code, pre { font-family: var(--host-monospace-family, ui-monospace, Consolas, monospace); }
+    /* The host owns vertical scrolling and sizes this frame to the document (hosts/tauri.js): the frame never
+       scrolls vertically, so wheel scrolling passes to the host, and the document takes its own height, not
+       the frame's, which would otherwise keep the frame from ever getting shorter. */
+    html { overflow-y: hidden; }
+    /* reader.css hides the frame's scroll bars while overview reporting is on, for a host whose overview
+       replaces the vertical one. Here the host's scroller keeps its own vertical bar beside the overview track
+       and this frame has no vertical bar, so the only one left, the horizontal bar of a document wider than
+       the frame, stays visible. A width other than auto also keeps reader.css's zero-width
+       ::-webkit-scrollbar from applying. */
+    html.reader-overview-scrolling { scrollbar-width: thin; }
+    #document { min-height: 0; }
+    /* The prose column is at most 720 px wide (desktop/design/discussions-layout-2026-10-08.md); the
+       document's own padding (64 px at the left for the block markers, 24 to 64 px at the right) comes on top. */
+    #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) {
+      width: min(100%, calc(720px + 64px + clamp(24px, 5vw, 64px)));
+    }
+    /* A discussion's transcript is at most 720 px wide too, centred like the rest of the thread column
+       (discussions.css, --thread-gutter). */
+    #document:has(> .discussion-transcript) { width: min(100%, 720px); }
+    /* A find match, and the selected one (the colours of the native discussion find). */
+    ::highlight(peer-spec-find) { background-color: #ffd65a; color: #151515; }
+    ::highlight(peer-spec-find-current) { background-color: #ff9632; color: #151515; }
+    .image-unavailable {
+      display: inline-block; margin-block: 1em; padding: 0.5em 0.8em; border-radius: 6px; font-size: 0.92em;
+      color: color-mix(in srgb, CanvasText 72%, transparent);
+      border: 1px solid color-mix(in srgb, CanvasText 24%, transparent);
+      background: color-mix(in srgb, CanvasText 3.5%, Canvas);
+    }
+  </style>
+  <script src="host-definitions.js"></script>
+  <script src="hosts/tauri.js"></script>
+</head>
+<body>
+  <main id="document" aria-live="polite"></main>
+  <script src="vendor/dompurify.js"></script>
+  <script src="vendor/highlight.swift.bundle.js"></script>
+  <script src="host-bridge.js"></script>
+  <script src="diagram-viewport.js"></script>
+  <script src="renderer.js"></script>
+  <script src="discussion-find.js"></script>
+</body>
+</html>

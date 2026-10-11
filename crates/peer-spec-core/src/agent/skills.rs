@@ -1,23 +1,31 @@
-//! Codex owns discovery; this module binds explicit Markdown selections to verified package bytes.
+//! Codex owns discovery (`providers::codex::skills`); this module binds explicit Markdown
+//! selections to verified package bytes.
 use super::{
-    AgentConfiguration, persistence, policy, repository::RepositoryContext, transport::Transport,
+    AgentConfiguration, AgentSwitches, persistence,
+    providers::codex::{
+        policy,
+        skills::{ProviderSkill, SkillEntry, discover_at},
+    },
+    repository::RepositoryContext,
 };
+use crate::conversations::DiscussionOwner;
+use crate::platform::{self, AccessMode, FileCreation};
 use crate::skill_mentions::{self, SkillMention};
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, Workbench, WorkbenchError, files};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashSet;
-use std::fs::{self, OpenOptions};
+use std::fs;
 use std::io::Write;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const PACKAGE_FILES: usize = 256;
 const PACKAGE_BYTES: u64 = 8 * 1024 * 1024;
-const CATALOG_LIMIT: usize = 2_000;
 
 /// A selectable provider skill retains its exact path; names need not be unique.
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentSkill {
     pub name: String,
     pub description: String,
@@ -30,6 +38,7 @@ pub struct AgentSkill {
 
 /// Metadata discovery reports unavailable packages individually rather than hiding failed work.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SkillCatalog {
     pub skills: Vec<AgentSkill>,
     pub diagnostics: Vec<String>,
@@ -41,42 +50,9 @@ pub(super) struct PreparedSkills {
     pub inputs: Vec<Value>,
 }
 
-/// Required provider metadata is decoded explicitly; malformed entries cannot become selections.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ProviderSkill {
-    name: String,
-    description: String,
-    path: String,
-    scope: String,
-    enabled: bool,
-    plugin_id: Option<String>,
-}
-
-/// Discovery is partitioned by cwd, including parse failures surfaced by Codex.
-#[derive(Deserialize)]
-struct SkillEntry {
-    cwd: String,
-    skills: Vec<ProviderSkill>,
-    errors: Vec<SkillError>,
-}
-
-/// A path-qualified provider parsing error is displayed without interpreting it as an instruction.
-#[derive(Deserialize)]
-struct SkillError {
-    path: String,
-    message: String,
-}
-
-/// One exact provider response can contain multiple requested working directories.
-#[derive(Deserialize)]
-struct SkillResponse {
-    data: Vec<SkillEntry>,
-}
-
 /// Regular package files retain executable bits because scripts must preserve their meaning.
 struct PackageFile {
-    relative: PathBuf,
+    relative: SpecPath,
     bytes: Vec<u8>,
     executable: bool,
 }
@@ -89,62 +65,83 @@ struct Package {
 
 impl Workbench {
     /// Global refinement settings can select personal skills without an open specification.
-    /// A selected specification also supplies its project catalog; neither path starts a model turn.
+    /// A selected discussion owner (a specification, or a project) also supplies its project
+    /// catalog; neither path starts a model turn.
     pub fn discover_refinement_skills(
         &self,
-        specification_id: Option<&str>,
+        owner: Option<&DiscussionOwner>,
         cancellation: &Cancellation,
     ) -> Result<SkillCatalog, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
-        if let Some(id) = specification_id {
-            return self.discover_skills(id, cancellation);
+        if let Some(owner) = owner {
+            return self.discover_skills(owner, cancellation);
         }
         cancellation.check()?;
-        let (configuration, scratch) = {
+        let (settings, scratch) = {
             let state = self.writer()?;
             (
-                persistence::configuration(&state.store)?,
+                persistence::settings(&state.store)?,
                 state.store.directory.join("skill-discovery/global"),
             )
         };
+        if !settings.codex.enabled {
+            return Ok(codex_off_catalog());
+        }
         fs::create_dir_all(&scratch)?;
         let (cwd, identity) = files::canonical_directory(&scratch)?;
-        let mut response = discover_at(configuration.as_ref(), &cwd, &cwd, cancellation)?;
+        let executable = persistence::codex_executable(&settings.codex)?;
+        let mut response = discover_at(
+            Some(&executable),
+            &settings.switches,
+            &cwd,
+            &cwd,
+            cancellation,
+        )?;
         files::open_root(&cwd, Some(&identity))?;
         // The app-owned metadata cwd must not make ancestor project skills globally selectable.
         response.skills.retain(|skill| skill.scope != "repo");
-        let roots = policy::skill_read_roots(configuration.as_ref(), &cwd)?
+        let roots = policy::skill_read_roots(&settings.switches, &cwd)?
             .into_iter()
             .filter(|root| root != &cwd)
             .collect::<Vec<_>>();
         catalog(response, "", &roots, cancellation)
     }
 
-    /// Starts only Codex metadata discovery for this specification, then verifies selectable packages.
-    /// Cancellation terminates the metadata child and stops bounded filesystem reads.
+    /// Starts only Codex metadata discovery for this discussion owner, then verifies selectable
+    /// packages. A specification discovers from its folder; a project discussion from the
+    /// project's repository root (SPEC-014 §4.4), so Codex reports that repository's skills and
+    /// the personal ones. Cancellation terminates the metadata child and stops bounded filesystem
+    /// reads. An untrusted project (or a specification of one) is refused with
+    /// `ProjectNotTrusted` before Codex starts (D39), as is [`Self::validate_skill_mentions`].
     pub fn discover_skills(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         cancellation: &Cancellation,
     ) -> Result<SkillCatalog, WorkbenchError> {
         let _temporary_files = self.temporary_files_lease()?;
         cancellation.check()?;
-        let (configuration, repository, scratch, project_name) =
-            self.skill_context(specification_id)?;
-        if configuration
-            .as_ref()
-            .is_some_and(|value| !value.skills_enabled)
-        {
+        let (settings, repository, scratch, project_name) = self.skill_context(owner)?;
+        if !settings.codex.enabled {
+            return Ok(codex_off_catalog());
+        }
+        if !settings.switches.skills_enabled {
             return Ok(SkillCatalog {
                 skills: Vec::new(),
                 diagnostics: vec!["Skills are disabled in Provider Settings.".into()],
             });
         }
-        let response = discover(configuration.as_ref(), &repository, &scratch, cancellation)?;
+        let executable = persistence::codex_executable(&settings.codex)?;
+        let response = discover(
+            Some(&executable),
+            &settings.switches,
+            &repository,
+            &scratch,
+            cancellation,
+        )?;
         catalog(
             response,
             &project_name,
-            &policy::skill_read_roots(configuration.as_ref(), &repository.root)?,
+            &policy::skill_read_roots(&settings.switches, &repository.root)?,
             cancellation,
         )
     }
@@ -153,7 +150,7 @@ impl Workbench {
     /// Plain text and quoted/code examples do not start a provider or read skill files.
     pub fn validate_skill_mentions(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         body: &str,
         cancellation: &Cancellation,
     ) -> Result<(), WorkbenchError> {
@@ -163,12 +160,20 @@ impl Workbench {
         if selections.is_empty() {
             return Ok(());
         }
-        let (configuration, repository, scratch, _) = self.skill_context(specification_id)?;
-        let response = discover(configuration.as_ref(), &repository, &scratch, cancellation)?;
+        let (settings, repository, scratch, _) = self.skill_context(owner)?;
+        super::providers::codex::executable::require_enabled(&settings.codex)?;
+        let executable = persistence::codex_executable(&settings.codex)?;
+        let response = discover(
+            Some(&executable),
+            &settings.switches,
+            &repository,
+            &scratch,
+            cancellation,
+        )?;
         resolve(
             &selections,
             &response.skills,
-            &policy::skill_read_roots(configuration.as_ref(), &repository.root)?,
+            &policy::skill_read_roots(&settings.switches, &repository.root)?,
             cancellation,
         )?;
         Ok(())
@@ -176,10 +181,10 @@ impl Workbench {
 
     fn skill_context(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
     ) -> Result<
         (
-            Option<AgentConfiguration>,
+            persistence::ProviderSettings,
             RepositoryContext,
             PathBuf,
             String,
@@ -189,20 +194,23 @@ impl Workbench {
         // Rows come from the published catalog and the read pool; the folder checks and the
         // repository walk run with no lock or connection held.
         let catalog = self.core.catalog();
-        let specification = crate::specification(&catalog, specification_id)?;
-        let (identity, project) = {
+        let project_id = {
             let reads = self.core.reads()?;
-            (
-                crate::storage::spec_identity(&reads, specification_id)?,
-                RepositoryContext::registered_project(&reads, specification_id)?,
-            )
+            // Discovery starts Codex in the project, so an untrusted one refuses it first (D39).
+            match owner {
+                DiscussionOwner::Specification { specification_id } => {
+                    crate::projects::require_trusted_specification(&reads, specification_id)?;
+                    crate::specification(&catalog, specification_id)?.project_id
+                }
+                DiscussionOwner::Project { project_id } => {
+                    crate::projects::require_trusted_project(&reads, project_id)?;
+                    Some(project_id.clone())
+                }
+            }
         };
-        let configuration =
-            persistence::configuration_at(self.core.directory(), || self.core.reads())?;
-        files::open_root(Path::new(&specification.path), Some(&identity))?;
-        let repository = RepositoryContext::resolve(project, Path::new(&specification.path))?;
-        let project_name = specification
-            .project_id
+        let settings = persistence::settings_at(self.core.directory(), || self.core.reads())?;
+        let repository = RepositoryContext::resolve_owner(&self.core, owner)?;
+        let project_name = project_id
             .as_ref()
             .and_then(|id| catalog.projects.iter().find(|project| &project.id == id))
             .map(|project| project.label.clone())
@@ -214,7 +222,7 @@ impl Workbench {
                     .unwrap_or_else(|| "Project".into())
             });
         Ok((
-            configuration,
+            settings,
             repository,
             self.core.directory().join("skill-discovery"),
             project_name,
@@ -222,76 +230,31 @@ impl Workbench {
     }
 }
 
+/// The skill catalog of a turned-off Codex: empty, with the reason, and nothing started.
+fn codex_off_catalog() -> SkillCatalog {
+    SkillCatalog {
+        skills: Vec::new(),
+        diagnostics: vec!["Skills come from Codex, which is turned off in Settings.".into()],
+    }
+}
+
 fn discover(
-    configuration: Option<&AgentConfiguration>,
+    executable: Option<&Path>,
+    switches: &AgentSwitches,
     repository: &RepositoryContext,
     scratch: &Path,
     cancellation: &Cancellation,
 ) -> Result<SkillEntry, WorkbenchError> {
     repository.verify()?;
     let result = discover_at(
-        configuration,
+        executable,
+        switches,
         &repository.working_directory,
         scratch,
         cancellation,
     )?;
     repository.verify()?;
     Ok(result)
-}
-
-/// Metadata discovery owns only its child process and scratch directory, independent of execution grants.
-fn discover_at(
-    configuration: Option<&AgentConfiguration>,
-    working_directory: &Path,
-    scratch: &Path,
-    cancellation: &Cancellation,
-) -> Result<SkillEntry, WorkbenchError> {
-    cancellation.check()?;
-    if configuration.is_some_and(|value| !value.skills_enabled) {
-        return Err(WorkbenchError::Unavailable(
-            "Skills are disabled in Provider Settings.".into(),
-        ));
-    }
-    fs::create_dir_all(scratch)?;
-    let scratch = scratch.canonicalize()?;
-    let executable = configuration
-        .map(|value| PathBuf::from(&value.executable_path))
-        .unwrap_or_else(policy::default_executable);
-    policy::verify_binary(&executable)?;
-    let mut overrides = policy::base_overrides();
-    if configuration.is_some_and(|value| !value.plugins_enabled) {
-        overrides.push(("features.plugins".into(), "false".into()));
-    }
-    let mut transport = Transport::spawn(
-        &executable,
-        working_directory,
-        &scratch,
-        &overrides,
-        &cancellation.into(),
-        configuration.is_some_and(|value| value.debug_diagnostics),
-    )?;
-    let response: SkillResponse = serde_json::from_value(transport.request(
-        "skills/list",
-        json!({"cwds":[working_directory],"forceReload":true}),
-    )?)?;
-    let mut entries = response.data.into_iter();
-    let entry = entries.next().ok_or_else(|| {
-        WorkbenchError::Unavailable(
-            "Codex returned no skill catalog for the requested directory.".into(),
-        )
-    })?;
-    if entries.next().is_some() || Path::new(&entry.cwd) != working_directory {
-        return Err(WorkbenchError::Unavailable(
-            "Codex returned a skill catalog for a different working directory.".into(),
-        ));
-    }
-    if entry.skills.len() > CATALOG_LIMIT {
-        return Err(WorkbenchError::Limit(
-            "The Codex skill catalog exceeds 2,000 entries.".into(),
-        ));
-    }
-    cancellation.check()?;
-    Ok(entry)
 }
 
 fn catalog(
@@ -403,10 +366,9 @@ pub(super) fn rewrite_mentions(
 
 /// Canonical package resources must fit the same roots granted to provider commands.
 fn readable_package(path: &str, roots: &[PathBuf]) -> Result<PathBuf, WorkbenchError> {
-    let directory = Path::new(path)
-        .parent()
-        .ok_or_else(|| WorkbenchError::InvalidInput("The skill has no package directory.".into()))?
-        .canonicalize()?;
+    let directory = platform::canonicalize(Path::new(path).parent().ok_or_else(|| {
+        WorkbenchError::InvalidInput("The skill has no package directory.".into())
+    })?)?;
     if !roots.iter().any(|root| directory.starts_with(root)) {
         return Err(WorkbenchError::Unavailable(
             "This skill's resources are outside the permitted filesystem read roots.".into(),
@@ -449,11 +411,17 @@ pub(super) fn validate_mentions(
     if selections.is_empty() {
         return Ok(());
     }
-    let response = discover(Some(configuration), repository, scratch, cancellation)?;
+    let response = discover(
+        Some(Path::new(&configuration.executable_path)),
+        &configuration.switches(),
+        repository,
+        scratch,
+        cancellation,
+    )?;
     resolve(
         &selections,
         &response.skills,
-        &policy::skill_read_roots(Some(configuration), &repository.root)?,
+        &policy::skill_read_roots(&configuration.switches(), &repository.root)?,
         cancellation,
     )?;
     Ok(())
@@ -477,7 +445,8 @@ pub(super) fn capture_mentions(
         });
     }
     let response = discover(
-        Some(configuration),
+        Some(Path::new(&configuration.executable_path)),
+        &configuration.switches(),
         repository,
         &destination.join("skill-discovery"),
         cancellation,
@@ -485,7 +454,7 @@ pub(super) fn capture_mentions(
     let packages = resolve(
         &selections,
         &response.skills,
-        &policy::skill_read_roots(Some(configuration), &repository.root)?,
+        &policy::skill_read_roots(&configuration.switches(), &repository.root)?,
         cancellation,
     )?;
     let mut text = body.to_owned();
@@ -500,15 +469,19 @@ pub(super) fn capture_mentions(
             fs::create_dir_all(&path)?;
             for file in &package.files {
                 cancellation.check()?;
-                let target = path.join(&file.relative);
+                let target = files::os_path(&path, &file.relative);
                 if let Some(parent) = target.parent() {
                     fs::create_dir_all(parent)?;
                 }
-                let mut output = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(if file.executable { 0o500 } else { 0o400 })
-                    .open(&target)?;
+                let mut output = platform::create_file(
+                    &target,
+                    FileCreation::New,
+                    if file.executable {
+                        AccessMode::OWNER_READ_EXECUTE
+                    } else {
+                        AccessMode::OWNER_READ
+                    },
+                )?;
                 output.write_all(&file.bytes)?;
                 output.sync_all()?;
             }
@@ -592,15 +565,14 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
     let (directory, identity) = files::canonical_directory(parent)?;
     let root = files::open_root(&directory, Some(&identity))?;
     let mut entries = Vec::new();
-    let mut pending = vec![PathBuf::new()];
+    let mut pending: Vec<Option<SpecPath>> = vec![None];
     let mut total = 0u64;
     let mut visited = 0usize;
     while let Some(relative) = pending.pop() {
         cancellation.check()?;
-        let folder = if relative.as_os_str().is_empty() {
-            root.try_clone()?
-        } else {
-            files::open_relative(&root, &relative, true)?
+        let folder = match &relative {
+            None => root.try_clone()?,
+            Some(relative) => files::open_relative(&root, relative, true)?,
         };
         for name in files::names_with_cancellation(&folder, cancellation)? {
             cancellation.check()?;
@@ -610,22 +582,24 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
                     "A skill package has too many entries (512 maximum).".into(),
                 ));
             }
-            let child_relative = relative.join(&name);
+            let child_relative = match &relative {
+                None => SpecPath::name(&name)?,
+                Some(relative) => relative.join(&name)?,
+            };
             let child = files::open_child(&folder, &name, false)?;
             let metadata = child.metadata()?;
             if metadata.is_dir() {
-                if child_relative.components().count() > 32 {
+                if child_relative.depth() > 32 {
                     return Err(WorkbenchError::Limit(
                         "A skill package exceeds 32 directory levels.".into(),
                     ));
                 }
-                pending.push(child_relative);
+                pending.push(Some(child_relative));
                 continue;
             }
             if !metadata.is_file() {
                 return Err(WorkbenchError::InvalidInput(format!(
-                    "Skill resource {} is not a regular file.",
-                    child_relative.display()
+                    "Skill resource {child_relative} is not a regular file."
                 )));
             }
             if entries.len() >= PACKAGE_FILES {
@@ -648,20 +622,21 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
             entries.push(PackageFile {
                 relative: child_relative,
                 bytes,
-                executable: metadata.permissions().mode() & 0o111 != 0,
+                executable: platform::is_executable(&metadata),
             });
         }
     }
-    entries.sort_by(|left, right| left.relative.cmp(&right.relative));
+    // Name by name, as the package digest has always been ordered.
+    entries.sort_by(|left, right| left.relative.names().cmp(right.relative.names()));
     let instructions = entries
         .iter()
-        .find(|entry| entry.relative == Path::new("SKILL.md"))
+        .find(|entry| entry.relative.as_str() == "SKILL.md")
         .ok_or_else(|| WorkbenchError::NotFound("The skill package has no SKILL.md.".into()))?;
     std::str::from_utf8(&instructions.bytes)
         .map_err(|_| WorkbenchError::InvalidEncoding("SKILL.md must contain UTF-8 text.".into()))?;
     let mut digest_input = Vec::new();
     for entry in &entries {
-        let name = files::path_string(&entry.relative)?;
+        let name = entry.relative.as_str();
         digest_input.extend_from_slice(&(name.len() as u64).to_le_bytes());
         digest_input.extend_from_slice(name.as_bytes());
         digest_input.push(u8::from(entry.executable));
@@ -669,7 +644,7 @@ fn read_package(path: &Path, cancellation: &Cancellation) -> Result<Package, Wor
         digest_input.extend_from_slice(&entry.bytes);
     }
     files::open_root(&directory, Some(&identity))?;
-    if parent.canonicalize()? != directory {
+    if platform::canonicalize(parent)? != directory {
         return Err(WorkbenchError::Conflict(
             "The skill package location changed while being read.".into(),
         ));
@@ -694,7 +669,7 @@ mod tests {
             let root = std::env::temp_dir().join(format!("peer-skills-{}", uuid::Uuid::new_v4()));
             fs::create_dir(&root).unwrap();
             Self {
-                root: root.canonicalize().unwrap(),
+                root: crate::platform::canonicalize(&root).unwrap(),
             }
         }
         fn skill(&self, directory: &str, name: &str, scope: &str) -> ProviderSkill {
@@ -823,7 +798,7 @@ mod tests {
         let fixture = Fixture::new();
         let skill = fixture.skill("source", "test", "user");
         fs::write(fixture.root.join("outside"), "private").unwrap();
-        std::os::unix::fs::symlink(
+        crate::platform::symlink(
             fixture.root.join("outside"),
             fixture.root.join("source/escape"),
         )
@@ -841,11 +816,10 @@ mod tests {
     }
 
     #[test]
-    fn symlinked_package_root_is_supported_but_resource_mode_changes_affect_digest() {
+    fn symlinked_package_root_preserves_resources_and_digest() {
         let fixture = Fixture::new();
         let skill = fixture.skill("source", "test", "user");
-        std::os::unix::fs::symlink(fixture.root.join("source"), fixture.root.join("alias"))
-            .unwrap();
+        crate::platform::symlink(fixture.root.join("source"), fixture.root.join("alias")).unwrap();
         let original = read_package(Path::new(&skill.path), &Cancellation::new())
             .unwrap()
             .digest;
@@ -855,11 +829,23 @@ mod tests {
                 .unwrap()
                 .digest
         );
-        fs::set_permissions(
-            fixture.root.join("source/references/rules.md"),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        assert_eq!(
+            fs::read(fixture.root.join("alias/references/rules.md")).unwrap(),
+            b"Exact rules"
+        );
+    }
+
+    #[cfg_attr(not(unix), ignore = "no executable bit on Windows (T1.2)")]
+    #[test]
+    fn resource_executable_mode_changes_affect_digest() {
+        let fixture = Fixture::new();
+        let skill = fixture.skill("source", "test", "user");
+        let original = read_package(Path::new(&skill.path), &Cancellation::new())
+            .unwrap()
+            .digest;
+        crate::platform::fixtures::make_executable(
+            &fixture.root.join("source/references/rules.md"),
+        );
         assert_ne!(
             original,
             read_package(Path::new(&skill.path), &Cancellation::new())
@@ -884,13 +870,18 @@ mod tests {
             &spec,
         )
         .unwrap();
-        let response = json!({"id":2,"result":{"data":[{"cwd":spec,"skills":[{"name":skill.name,"description":skill.description,"path":skill.path,"scope":skill.scope,"enabled":true}],"errors":[]}]}});
-        let executable = fixture.root.join("provider");
-        fs::write(&executable, format!("#!/bin/sh\nread -r first\nprintf '%s\\n' '{{\"id\":1,\"result\":{{}}}}'\nread -r initialized\nread -r request\nprintf '%s\\n' '{}'\nread -r eof\n", response)).unwrap();
-        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let result = json!({"data":[{"cwd":spec,"skills":[{"name":skill.name,"description":skill.description,"path":skill.path,"scope":skill.scope,"enabled":true}],"errors":[]}]});
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "provider",
+            &json!({
+                "rules": [{"method": "initialize", "steps": [{"respond": {}}]}],
+                "default": [{"respond": result}]
+            }),
+        );
         let configuration = AgentConfiguration {
             executable_path: executable.to_string_lossy().into_owned(),
-            model: "unused".into(),
+            model: crate::agent::ModelRef::codex("unused"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: false,
             plugins_enabled: false,
@@ -1023,6 +1014,7 @@ mod tests {
         assert!(rewrite_mentions(&source, "No selected comment").is_err());
     }
 
+    #[cfg_attr(not(unix), ignore = "read root / has no Windows meaning yet (T1.23)")]
     #[test]
     fn catalog_and_submission_follow_runtime_read_roots() {
         let fixture = Fixture::new();
@@ -1045,7 +1037,7 @@ mod tests {
             ),
             Err(WorkbenchError::Unavailable(_))
         ));
-        std::os::unix::fs::symlink(
+        crate::platform::symlink(
             fixture.root.join("plugin/external"),
             fixture.root.join("project/linked"),
         )
@@ -1062,7 +1054,7 @@ mod tests {
             .is_err()
         );
         assert!(readable_package(&local.path, &roots).is_ok());
-        let account_roots = policy::skill_read_roots(None, &roots[0]).unwrap();
+        let account_roots = policy::skill_read_roots(&AgentSwitches::default(), &roots[0]).unwrap();
         let resolved = resolve(
             &selected,
             std::slice::from_ref(&external),
@@ -1100,8 +1092,8 @@ mod tests {
         fs::write(project.join("spec/README.md"), "# Test specification").unwrap();
         let project_skill = fixture.skill("repo/.agents/skills/shared", "shared-test", "repo");
         let personal_skill = fixture.skill("home/.codex/skills/shared", "shared-test", "user");
-        let executable = policy::default_executable();
-        policy::verify_binary(&executable).unwrap();
+        let executable = crate::agent::providers::codex::executable::default_executable().unwrap();
+        crate::agent::providers::codex::executable::verify_binary(&executable).unwrap();
         let wrapper = fixture.root.join("provider");
         let quote = |path: &Path| format!("'{}'", path.to_string_lossy().replace('\'', "'\\''"));
         fs::write(
@@ -1114,7 +1106,7 @@ mod tests {
             ),
         )
         .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+        crate::platform::fixtures::make_executable(&wrapper);
         let app = Workbench::new(fixture.root.join("state").to_str().unwrap()).unwrap();
         let specification = app
             .open_specification(project.join("spec").to_str().unwrap())
@@ -1127,7 +1119,7 @@ mod tests {
         .unwrap();
         let configuration = AgentConfiguration {
             executable_path: wrapper.to_string_lossy().into_owned(),
-            model: "unused".into(),
+            model: crate::agent::ModelRef::codex("unused"),
             reasoning_effort: "low".into(),
             mcp_servers_enabled: false,
             plugins_enabled: false,
@@ -1135,7 +1127,8 @@ mod tests {
             debug_diagnostics: false,
         };
         let response = discover(
-            Some(&configuration),
+            Some(Path::new(&configuration.executable_path)),
+            &configuration.switches(),
             &repository,
             &fixture.root.join("scratch"),
             &Cancellation::new(),

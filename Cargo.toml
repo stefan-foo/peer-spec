@@ -1,24 +1,63 @@
 [workspace]
 members = [
     "crates/peer-spec-core",
+    "crates/peer-spec-desktop",
     "crates/peer-spec-ffi",
+    "crates/peer-spec-probe",
 ]
 resolver = "2"
 
 [workspace.package]
 edition = "2024"
 license-file = "LICENSE"
+publish = false
 rust-version = "1.98.0"
 
 [workspace.dependencies]
+# CEF binding used by tauri-runtime-cef; the CEF binary distribution it builds against is pinned in
+# tools/cef-fetch/cef-archives.json (CEF 152.0.6, the build metadata of 152.3.0+152.0.6).
+cef-dll-sys = { version = "=152.3.0", default-features = false }
 libc = "=0.2.189"
+# Local-network discovery: DNS-SD advertise and browse of _peerspec._tcp (SPEC-009 D6, D7). Runs its own
+# std thread, no async runtime; default features (async, logging) off.
+mdns-sd = { version = "=0.21.4", default-features = false }
+# Core-owned file-event source (SPEC-008 T1.16, D25): inotify, FSEvents and ReadDirectoryChangesW
+# behind one API. Used only by the core's watch module.
+notify = "=8.2.0"
 pulldown-cmark = "=0.13.4"
+# LAN collaboration identity (SPEC-009 D6, D7): the device key pair and its self-signed certificate,
+# generated once per installation. The ring backend only; zeroize wipes the generated key pair.
+rcgen = { version = "=0.14.10", default-features = false, features = ["crypto", "ring", "zeroize"] }
+# Native folder dialog for the desktop host. On Linux it uses the XDG desktop portal only, so the
+# host links no GTK 3 (D29).
+rfd = { version = "=0.17.2", default-features = false, features = ["xdg-portal"] }
+# Crypto provider of the LAN TLS stack (SPEC-009 D7) and the source of HMAC-SHA-256, SHA-256 and
+# system randomness for pairing; no separate hmac or rand crate.
+ring = "=0.17.14"
 rusqlite = { version = "=0.40.2", features = ["bundled"] }
+# LAN collaboration transport (SPEC-009 D6, D7): TLS 1.3 only (no `tls12`), the ring provider,
+# blocking std I/O and no async runtime; no aws-lc-rs and no logging.
+rustls = { version = "=0.23.45", default-features = false, features = ["ring", "std"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.151"
 sha2 = "=0.11.0"
 similar = { version = "=3.2.0", default-features = false, features = ["std", "text"] }
+# TypeScript types for the desktop interface (D27, D28). tauri-specta is not used: no release
+# supports Tauri 3 (tauri-specta 2.0.0-rc.25 requires tauri ^2), so the host exports types with
+# specta and specta-typescript and the interface's command wrappers are written by hand.
+specta = { version = "=2.0.0-rc.25", features = ["derive"] }
+specta-serde = "=0.0.12"
+specta-typescript = "=0.0.12"
+# Tauri 3 is alpha (D29): pinned exactly, upgraded deliberately.
+tauri = "=3.0.0-alpha.4"
+tauri-build = "=3.0.0-alpha.3"
+tauri-plugin-opener = "=3.0.0-alpha.2"
+tauri-plugin-single-instance = "=3.0.0-alpha.2"
+tauri-runtime-cef = "=3.0.0-alpha.5"
+tauri-runtime-wry = { version = "=3.0.0-alpha.4", default-features = false }
 unicode-casefold = "=0.2.0"
 unicode-normalization = "=0.1.25"
 uniffi = { version = "=0.32.1" }
 uuid = { version = "=1.26.1", features = ["v4", "serde"] }
+# Wipes device-key bytes after use (SPEC-009 ADR-002); already locked through rustls-pki-types.
+zeroize = { version = "=1.9.0", default-features = false, features = ["alloc"] }

@@ -20,12 +20,30 @@ pub(crate) const WORKER_RUN: &str = "EXISTS(SELECT 1 FROM editing_jobs j WHERE j
 pub(crate) const ACTIVE_RUN: &str =
     "json_extract(r.snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying')";
 
+/// The SQL list of [`AgentRunStatus::ended_without_result`](super::AgentRunStatus::ended_without_result)
+/// statuses, for `json_extract(r.snapshot,'$.status') IN ...`; the two change together.
+pub(crate) const ENDED_WITHOUT_RESULT: &str = "('Failed','Interrupted')";
+
+/// SQL expression, for a `conversations` row aliased `c`, of the status of the discussion's newest
+/// personal run (the run [`personal_run_ids`] names as latest); NULL without one.
+pub(crate) fn latest_personal_run_status() -> String {
+    format!(
+        "(SELECT json_extract(r.snapshot,'$.status') FROM agent_runs r
+          WHERE r.conversation_id=c.id AND NOT {WORKER_RUN} ORDER BY r.ordinal DESC LIMIT 1)"
+    )
+}
+
 /// A run snapshot with the classification the interface needs.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentRunSummary {
     pub run: AgentRun,
     /// A specification's Single worker executes this run; it is not one of the discussion's own.
     pub is_worker_run: bool,
+    /// Edit evidence committed with the answer, absent for creation or answer-only results.
+    pub proposal_id: Option<String>,
+    /// Creation evidence committed with a project RequestEdit answer.
+    pub creation_proposal_id: Option<String>,
 }
 
 /// The newest personal run of the conversation that satisfies `extra`, a condition on `r`.
@@ -66,18 +84,25 @@ impl Workbench {
         let reads = self.core.reads()?;
         crate::conversations::required_conversation(&reads, conversation_id)?;
         let mut query = reads.prepare(&format!(
-            "SELECT r.snapshot,{WORKER_RUN} FROM agent_runs r WHERE r.conversation_id=?1
+            "SELECT r.snapshot,{WORKER_RUN},a.proposal_id,a.creation_proposal_id FROM agent_runs r LEFT JOIN agent_result_receipts a ON a.run_id=r.id WHERE r.conversation_id=?1
              ORDER BY r.ordinal DESC LIMIT 100"
         ))?;
         query
             .query_map([conversation_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, bool>(1)?))
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, bool>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                    row.get::<_, Option<String>>(3)?,
+                ))
             })?
             .map(|item| {
-                let (snapshot, is_worker_run) = item?;
+                let (snapshot, is_worker_run, proposal_id, creation_proposal_id) = item?;
                 Ok(AgentRunSummary {
                     run: serde_json::from_str(&snapshot)?,
                     is_worker_run,
+                    proposal_id,
+                    creation_proposal_id,
                 })
             })
             .collect()

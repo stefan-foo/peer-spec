@@ -1,0 +1,178 @@
+/*
+ * Design tokens (SPEC-008 T2.6, D36, design §7.2). The native macOS app is the visual reference;
+ * desktop/DESIGN.md records where every value comes from. Components use only these tokens.
+ *
+ * Appearance: `color-scheme: light dark` follows the system, and each color is one `light-dark()`
+ * pair, so there is a single definition per token. `data-theme="light"` or `"dark"` on the root
+ * element (set by appearance.ts) forces one appearance; without it the system preference applies.
+ * Per-OS conventions (font stack, focus ring width) are in platform.css and select on
+ * `data-platform` (platform.ts).
+ */
+@import "./platform.css";
+
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces (macOS: windowBackground, sidebar material, controlBackground, textBackground) */
+  --color-window: light-dark(#ececec, #323232);
+  --color-sidebar: light-dark(#f0f0f0, #282828);
+  --color-toolbar: light-dark(#fbfbfb, #232323);
+  --color-content: light-dark(#ffffff, #1e1e1e);
+  --color-list: light-dark(#fcfcfc, #262626);
+  --color-field: light-dark(#ffffff, rgba(255, 255, 255, 0.06));
+  --color-popover: light-dark(#f6f6f6, #3a3a3a);
+
+  /* Lines */
+  --color-separator: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
+  --color-divider: light-dark(#dcdcdc, #0d0d0d);
+  --color-field-border: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.14));
+
+  /* Text: macOS label colors; secondary is darker than the system value for 4.5:1 contrast */
+  --color-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85));
+  --color-text-secondary: light-dark(rgba(0, 0, 0, 0.6), rgba(255, 255, 255, 0.65));
+  --color-text-tertiary: light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.3));
+  --color-text-disabled: light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.3));
+
+  /* Accent and selection */
+  --color-accent: light-dark(#007aff, #0a84ff);
+  --color-accent-text: #ffffff;
+  /* Accent as small text on the sidebar and window colors: 4.5:1, which --color-accent is not */
+  --color-link: light-dark(#0062cc, #5aaaff);
+  --color-selection-inactive: light-dark(#dcdcdc, #464646);
+  --color-selection-active: light-dark(#bcc6da, #3f4a5e);
+  --color-focus-ring: light-dark(#007aff, #0a84ff);
+
+  /* Bordered controls: buttons, pop-up buttons, icon buttons */
+  --color-control: light-dark(#ffffff, rgba(255, 255, 255, 0.25));
+  --color-control-hover: light-dark(#f5f5f5, rgba(255, 255, 255, 0.32));
+  --color-control-pressed: light-dark(#e4e4e4, rgba(255, 255, 255, 0.4));
+  --color-control-border: light-dark(rgba(0, 0, 0, 0.1), transparent);
+  --shadow-control: 0 0.5px 1.5px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.35));
+  --color-borderless-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
+  --color-borderless-pressed: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.16));
+  --color-row-hover: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.05));
+
+  /* Menus (macOS menu, Windows 11 context menu): popover fill, accent highlight */
+  --color-menu: light-dark(rgba(246, 246, 246, 0.98), rgba(44, 44, 44, 0.98));
+  --shadow-menu:
+    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
+    0 8px 24px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.45));
+
+  /* Windows caption buttons (Windows 11 title bar) */
+  --color-caption-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+  --color-caption-pressed: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.05));
+  --color-caption-close: #c42b1c;
+  --color-caption-close-pressed: #c84031;
+
+  /* Segmented control */
+  --color-segment-track: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
+  --color-segment-selected: light-dark(#ffffff, rgba(255, 255, 255, 0.3));
+
+  /* Notices (InlineNotice.swift): severity color, 3.5 percent fill, 24 percent border */
+  --color-error: light-dark(#9e403d, #e0918c);
+  --color-warning: light-dark(#885e29, #d9b06e);
+  --color-information: var(--color-text-secondary);
+  /* Destructive buttons: macOS systemRed, darkened for 4.5:1 on a white control, lightened on a dark one */
+  --color-destructive: light-dark(#d70015, #ff8a80);
+  --color-notice-fill: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.035));
+
+  /* Type: SwiftUI text styles at macOS point sizes, in rem so text scaling follows the root size */
+  --font-size-mini: 0.625rem; /* 10px; mini controls only */
+  --font-size-caption: 0.6875rem; /* 11px; SwiftUI caption is 10, raised for legibility */
+  --font-size-subheadline: 0.6875rem; /* 11px */
+  --font-size-callout: 0.75rem; /* 12px */
+  --font-size-body: 0.8125rem; /* 13px; body, headline and controls */
+  --font-size-title3: 0.9375rem; /* 15px */
+  --font-size-title2: 1.0625rem; /* 17px */
+  --font-size-title1: 1.375rem; /* 22px */
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --line-height-body: 1.3;
+  --line-height-tight: 1.15;
+  --line-height-prose: 1.45;
+  /*
+   * Room above and below a single line of text that is clipped on its own line (overflow hidden
+   * with an ellipsis). The clip edge is the padding box, and a tight line box is shorter than the
+   * font's ascent plus descent, so descenders (g, p, y) and accents were cut off. The rule adds
+   * this as block padding and takes it back with a negative block margin, which keeps the layout
+   * the same: `padding-block: var(--clip-bleed); margin-block: calc(-1 * var(--clip-bleed));`.
+   * It is in em so it follows the element's font size.
+   */
+  --clip-bleed: 0.2em;
+
+  /* Spacing in px; the half steps are the 6, 10 and 14 the Swift app uses often */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-2-5: 6px;
+  --space-3: 8px;
+  --space-3-5: 10px;
+  --space-4: 12px;
+  --space-4-5: 14px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+
+  /* Radii */
+  --radius-small: 4px;
+  --radius-medium: 6px;
+  --radius-field: 8px;
+  --radius-large: 10px;
+  --radius-sheet: 12px;
+
+  /* Layout */
+  --size-toolbar-height: 40px; /* the unified title bar */
+  --size-toolbar-item: 28px; /* icon button hit area; small 24 */
+  --size-toolbar-item-small: 24px;
+  --size-traffic-lights: 76px; /* room the macOS window buttons need at the start */
+  --size-caption-button: 46px; /* Windows caption button width */
+  --size-sidebar-width: 310px;
+  --size-sidebar-min: 250px;
+  --size-sidebar-max: 440px;
+  --size-inspector-width: 420px;
+  --size-inspector-min: 340px;
+  --size-inspector-max: 600px;
+  --size-request-list-width: 290px;
+  --size-request-list-min: 240px;
+  --size-request-list-max: 320px;
+  --size-detail-min: 300px;
+  --size-control-height: 22px;
+  --size-control-height-small: 19px;
+  --size-control-height-mini: 16px;
+  --size-row-height: 28px;
+  --size-row-height-two-line: 36px;
+  --size-popover-width: 280px;
+  --size-divider-hit: 9px;
+
+  /* Motion */
+  --motion-duration-short: 120ms;
+  --motion-duration-medium: 180ms;
+  --motion-duration-long: 220ms;
+  --motion-easing-standard: ease-in-out;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-short: 0ms;
+    --motion-duration-medium: 0ms;
+    --motion-duration-long: 0ms;
+  }
+}
+
+@media (forced-colors: active) {
+  :root {
+    --color-focus-ring: Highlight;
+    --color-link: LinkText;
+    --color-selection-inactive: Highlight;
+    --color-selection-active: Highlight;
+  }
+}

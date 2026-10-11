@@ -11,7 +11,7 @@ extension Workbench {
     @MainActor
     func perform<Value>(
         operationID: String = UUID().uuidString,
-        _ request: (String) async throws -> Value
+        _ request: @MainActor (String) async throws -> Value
     ) async throws -> Value {
         try await withTaskCancellationHandler {
             try await request(operationID)

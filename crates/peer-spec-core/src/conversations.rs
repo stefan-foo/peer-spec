@@ -1,23 +1,74 @@
 //! Durable human conversations. SQLite commits own acknowledgements and ordering;
 //! neither message text nor opening a draft can start a provider or change source.
+use crate::people::{PersonId, PersonRef};
 use crate::{ChangeKind, Workbench, WorkbenchError, WriterSection};
 use rusqlite::{Connection, OptionalExtension, params};
 mod actor;
 pub(crate) mod deletion;
 mod drafts;
 mod export;
+mod inbox;
 pub(crate) mod preferences;
+pub(crate) mod shared;
 mod snapshot;
 mod summaries;
 pub use actor::Actor;
 pub use deletion::{DiscussionDeletionPreview, DraftDeletionPreview};
-pub(crate) use drafts::{TransientDraft, TransientInlineAnchor};
+pub(crate) use drafts::{TransientDraft, TransientInlineAnchor, append_to_reply};
+pub use inbox::{
+    DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
+    DiscussionInboxRow,
+};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
+pub(crate) use summaries::publish_groups;
+
+/// Moves a project discussion exactly once during its own specification registration.
+/// The caller owns the registration transaction; immutable messages and run evidence stay put.
+pub(crate) fn move_to_specification(
+    connection: &Connection,
+    conversation: &str,
+    project: &str,
+    specification: &str,
+) -> Result<(), WorkbenchError> {
+    deletion::require_live(connection, conversation)?;
+    if connection.execute("UPDATE conversations SET specification_id=?3,project_id=NULL WHERE id=?1 AND project_id=?2 AND specification_id IS NULL", params![conversation,project,specification])? != 1 {
+        return Err(WorkbenchError::RecoveryRequired("The originating discussion is no longer owned by this project; the published folder is retained.".into()));
+    }
+    connection.execute(
+        "UPDATE drafts SET specification_id=?2,project_id=NULL WHERE conversation_id=?1",
+        params![conversation, specification],
+    )?;
+    connection.execute("UPDATE specifications SET last_activity_at=(SELECT MAX(v.recorded_at) FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version WHERE m.conversation_id=?1) WHERE id=?2", params![conversation,specification])?;
+    Ok(())
+}
+
+/// Updates unsaved reply ownership and publishes both sides of a committed move.
+pub(crate) fn publish_move(
+    state: &mut WriterSection<'_>,
+    conversation: &str,
+    project: &str,
+    specification: &str,
+) -> Result<(), WorkbenchError> {
+    for draft in state
+        .transient_drafts
+        .values_mut()
+        .filter(|d| d.draft.conversation_id.as_deref() == Some(conversation))
+    {
+        draft.draft.specification_id = Some(specification.into());
+        draft.draft.project_id = None;
+    }
+    state.publish(ChangeKind::DiscussionGroupChanged {
+        project_id: Some(project.into()),
+        specification_id: None,
+    })?;
+    publish_changed(state, conversation)
+}
 pub use summaries::{
-    DISCUSSION_PAGE_SIZE, DiscussionCursor, DiscussionFilter, DiscussionPage, DiscussionSort,
-    DiscussionSummary,
+    BellPage, DISCUSSION_PAGE_SIZE, DISCUSSION_PREVIEW_CHARACTERS, DiscussionAttention,
+    DiscussionCursor, DiscussionFilter, DiscussionGroup, DiscussionPage, DiscussionPreview,
+    DiscussionSort, DiscussionSummary,
 };
 
 pub(crate) const SCHEMA: &str = "
@@ -94,8 +145,164 @@ CREATE TABLE resolution_events (
 );
 ";
 
+/// Schema 14 → 15, the discussion part (SPEC-014 DD-01): `conversations` and `drafts` are owned
+/// by exactly one specification or project, and a project discussion has scope `global`. Both
+/// tables are rebuilt inside the store's upgrade transaction ([`crate::storage::rebuild_table`]);
+/// conversations keep their ordinals and drafts their rowids (the order of `list_drafts`). The
+/// `conversation_version` trigger and every index of both tables are recreated, and the partial
+/// indexes `conversations_project` and `drafts_project` added.
+pub(crate) fn upgrade_to_15(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE conversations_v15 (
+            ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            specification_id TEXT REFERENCES specifications(id),
+            project_id TEXT REFERENCES projects(id),
+            title TEXT NOT NULL,
+            composer_preferences TEXT NOT NULL DEFAULT '{\"mode\":\"comment\",\"model\":null}',
+            title_origin TEXT NOT NULL DEFAULT 'user' CHECK(title_origin IN ('fallback','provider','user')),
+            message_version INTEGER NOT NULL DEFAULT 0,
+            resolution_version INTEGER NOT NULL DEFAULT 0,
+            resolved INTEGER NOT NULL DEFAULT 0 CHECK(resolved IN (0,1)),
+            scope TEXT NOT NULL CHECK(scope IN ('global','inline')),
+            read_message_version INTEGER NOT NULL DEFAULT 0 CHECK(read_message_version>=0 AND read_message_version<=message_version),
+            version INTEGER NOT NULL DEFAULT 0 CHECK(version>=0),
+            CHECK((specification_id IS NULL) <> (project_id IS NULL)),
+            CHECK(project_id IS NULL OR scope='global')
+        );
+        INSERT INTO conversations_v15(ordinal,id,specification_id,project_id,title,
+            composer_preferences,title_origin,message_version,resolution_version,resolved,scope,
+            read_message_version,version)
+        SELECT ordinal,id,specification_id,NULL,title,composer_preferences,title_origin,
+            message_version,resolution_version,resolved,scope,read_message_version,version
+        FROM conversations;",
+    )?;
+    crate::storage::rebuild_table(connection, "conversations", "conversations_v15")?;
+    connection.execute_batch(
+        "CREATE INDEX conversations_specification ON conversations(specification_id,ordinal);
+        CREATE INDEX conversations_project ON conversations(project_id,ordinal) WHERE project_id IS NOT NULL;
+        CREATE TRIGGER conversation_version AFTER UPDATE ON conversations WHEN NEW.version=OLD.version BEGIN
+            UPDATE conversations SET version=OLD.version+1 WHERE ordinal=NEW.ordinal;
+        END;
+        CREATE TABLE drafts_v15 (
+            id TEXT PRIMARY KEY,
+            specification_id TEXT REFERENCES specifications(id),
+            project_id TEXT REFERENCES projects(id),
+            conversation_id TEXT REFERENCES conversations(id),
+            revision INTEGER NOT NULL CHECK(revision>0),
+            composer_preferences TEXT NOT NULL DEFAULT '{\"mode\":\"comment\",\"model\":null}',
+            scope TEXT NOT NULL CHECK(scope IN ('global','inline')),
+            CHECK((specification_id IS NULL) <> (project_id IS NULL)),
+            CHECK(project_id IS NULL OR scope='global')
+        );
+        INSERT INTO drafts_v15(rowid,id,specification_id,project_id,conversation_id,revision,
+            composer_preferences,scope)
+        SELECT rowid,id,specification_id,NULL,conversation_id,revision,composer_preferences,scope
+        FROM drafts;",
+    )?;
+    crate::storage::rebuild_table(connection, "drafts", "drafts_v15")?;
+    connection.execute_batch(
+        "CREATE INDEX drafts_specification ON drafts(specification_id);
+        CREATE INDEX drafts_conversation ON drafts(conversation_id);
+        CREATE INDEX drafts_project ON drafts(project_id) WHERE project_id IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
+/// Who a discussion and its drafts belong to: exactly one specification or one project
+/// (SPEC-014 DD-01). A project discussion has scope [`DiscussionScope::Global`] and no anchor.
+/// DTOs mirror the store's two owner columns; [`Conversation::owner`] and [`Draft::owner`] give
+/// this value. As a command input it refuses unknown fields.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum DiscussionOwner {
+    Specification { specification_id: String },
+    Project { project_id: String },
+}
+
+impl DiscussionOwner {
+    /// The owner of a specification or block discussion of `specification_id`.
+    pub fn specification(specification_id: impl Into<String>) -> Self {
+        Self::Specification {
+            specification_id: specification_id.into(),
+        }
+    }
+
+    /// The owner of a project discussion of `project_id`.
+    pub fn project(project_id: impl Into<String>) -> Self {
+        Self::Project {
+            project_id: project_id.into(),
+        }
+    }
+
+    /// The owner the two stored columns name. Neither or both is a damaged record, refused with
+    /// `RecoveryRequired` (the store's checks make it impossible for stored rows).
+    pub(crate) fn from_columns(
+        specification_id: Option<&str>,
+        project_id: Option<&str>,
+    ) -> Result<Self, WorkbenchError> {
+        match (specification_id, project_id) {
+            (Some(specification_id), None) => Ok(Self::Specification {
+                specification_id: specification_id.to_owned(),
+            }),
+            (None, Some(project_id)) => Ok(Self::Project {
+                project_id: project_id.to_owned(),
+            }),
+            _ => Err(WorkbenchError::RecoveryRequired(
+                "A discussion record names neither or both of a specification and a project."
+                    .into(),
+            )),
+        }
+    }
+
+    /// The `(specification_id, project_id)` column values of this owner.
+    pub(crate) fn columns(&self) -> (Option<&str>, Option<&str>) {
+        match self {
+            Self::Specification { specification_id } => (Some(specification_id), None),
+            Self::Project { project_id } => (None, Some(project_id)),
+        }
+    }
+
+    /// Refuses an owner that no longer exists or is hidden: a specification must be registered;
+    /// a project must be registered and opened (a removed project hides its discussions until it
+    /// is added again).
+    pub(crate) fn require_available(&self, connection: &Connection) -> Result<(), WorkbenchError> {
+        match self {
+            Self::Specification { specification_id } => {
+                crate::storage::spec_identity(connection, specification_id).map(|_| ())
+            }
+            Self::Project { project_id } => {
+                let opened: Option<bool> = connection
+                    .query_row(
+                        "SELECT opened FROM projects WHERE id=?1",
+                        [project_id],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                match opened {
+                    Some(true) => Ok(()),
+                    Some(false) => Err(WorkbenchError::Unavailable(
+                        "This project was removed. Add it again to continue its discussions."
+                            .into(),
+                    )),
+                    None => Err(WorkbenchError::Unavailable(
+                        "The project is no longer registered.".into(),
+                    )),
+                }
+            }
+        }
+    }
+}
+
+/// The typed refusal of a specification-only action in a project discussion.
+pub(crate) fn specification_required() -> WorkbenchError {
+    WorkbenchError::Conflict("This action needs a specification discussion.".into())
+}
+
 /// A thread belongs either to the entire specification or to retained inline evidence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionScope {
     Global,
     Inline,
@@ -122,24 +329,44 @@ impl rusqlite::types::FromSql for DiscussionScope {
 
 /// A shared persisted composer identity. The revision is a compare-and-set token.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Draft {
     pub composer_preferences: ComposerPreferences,
     pub scope: DiscussionScope,
     pub id: String,
-    pub specification_id: String,
+    /// Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub conversation_id: Option<String>,
     pub revision: i64,
     pub title: String,
     pub body: String,
 }
 
+impl Draft {
+    /// The specification or project this draft (and its discussion) belongs to.
+    pub fn owner(&self) -> Result<DiscussionOwner, WorkbenchError> {
+        DiscussionOwner::from_columns(self.specification_id.as_deref(), self.project_id.as_deref())
+    }
+
+    /// The owning specification; a project draft is refused with [`specification_required`].
+    pub(crate) fn require_specification(&self) -> Result<&str, WorkbenchError> {
+        self.specification_id
+            .as_deref()
+            .ok_or_else(specification_required)
+    }
+}
+
 /// Stable conversation identity and independent message/resolution concurrency tokens.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Conversation {
     pub scope: DiscussionScope,
     pub read_message_version: i64,
     pub id: String,
-    pub specification_id: String,
+    /// Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub title: String,
     pub ordinal: i64,
     pub message_version: i64,
@@ -149,16 +376,44 @@ pub struct Conversation {
     pub latest_message_ordinal: Option<i64>,
 }
 
+impl Conversation {
+    /// The specification or project this discussion belongs to.
+    pub fn owner(&self) -> Result<DiscussionOwner, WorkbenchError> {
+        DiscussionOwner::from_columns(self.specification_id.as_deref(), self.project_id.as_deref())
+    }
+
+    /// The owning specification of a specification or block discussion; a project discussion is
+    /// refused with [`specification_required`]. Specification-only paths call this instead of
+    /// assuming a specification.
+    pub(crate) fn require_specification(&self) -> Result<&str, WorkbenchError> {
+        self.specification_id
+            .as_deref()
+            .ok_or_else(specification_required)
+    }
+}
+
 /// Observed message and resolution versions authorizing one target in a bulk resolution.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ResolutionTarget {
     pub conversation_id: String,
     pub message_version: i64,
     pub resolution_version: i64,
 }
 
+/// Observed message version to acknowledge in an atomic cross-discussion read operation.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReadTarget {
+    pub conversation_id: String,
+    pub message_version: i64,
+}
+
 /// One attributed message version. Corrections retain earlier versions unchanged.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Message {
     pub id: String,
     pub conversation_id: String,
@@ -170,7 +425,92 @@ pub struct Message {
     pub actor: String,
     /// The same author as a typed value derived from `actor`; no stored format changes.
     pub author: Actor,
+    /// The person who wrote this version, or whose agent did for a provider message.
+    pub person: PersonRef,
+    /// Whether the message is confirmed by a shared specification's host. Local messages, and
+    /// every message outside a shared specification, are `Committed`.
+    pub sync: MessageSync,
     pub recorded_at: String,
+}
+
+impl Message {
+    /// Whether this is a message the person using this device wrote ([`is_own_human_message`]).
+    pub fn is_own(&self) -> bool {
+        is_own_human_message(&self.author, self.person.is_self)
+    }
+}
+
+/// Whether a message is the own person's human message: the precondition of correcting it.
+/// A remote person's message and any agent message, including one's own agent's, are not.
+pub fn is_own_human_message(author: &Actor, by_self: bool) -> bool {
+    author.is_local_human() && by_self
+}
+
+/// The replication state of a message (`messages.sync`). Transitions are owned by
+/// [`shared::set_message_sync`]: a local post queued for a shared specification's host becomes
+/// `Pending`; the host's receipt makes it `Committed` or `Rejected`; a retry of a rejected
+/// message makes it `Pending` again. A committed message never becomes rejected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum MessageSync {
+    Committed,
+    Pending,
+    Rejected,
+}
+
+impl MessageSync {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Committed => "committed",
+            Self::Pending => "pending",
+            Self::Rejected => "rejected",
+        }
+    }
+}
+
+impl rusqlite::types::FromSql for MessageSync {
+    fn column_result(value: rusqlite::types::ValueRef<'_>) -> rusqlite::types::FromSqlResult<Self> {
+        match value.as_str()? {
+            "committed" => Ok(Self::Committed),
+            "pending" => Ok(Self::Pending),
+            "rejected" => Ok(Self::Rejected),
+            _ => Err(rusqlite::types::FromSqlError::Other(
+                "Invalid message sync state".into(),
+            )),
+        }
+    }
+}
+
+/// When a new message version or resolution was recorded: now on this device, or at the shared
+/// specification host's commit time (milliseconds since the Unix epoch), which replicated rows
+/// keep. Stored as the store's UTC text form `YYYY-MM-DDTHH:MM:SS.sssZ`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RecordedAt {
+    Now,
+    UnixMillis(u64),
+}
+
+impl RecordedAt {
+    /// The SQL expression of the time with its milliseconds bound as `?{parameter}`
+    /// ([`Self::millis`]); NULL milliseconds mean now.
+    fn sql(parameter: usize) -> String {
+        format!(
+            "COALESCE(strftime('%Y-%m-%dT%H:%M:%S',?{parameter}/1000,'unixepoch')||printf('.%03dZ',?{parameter}%1000),strftime('%Y-%m-%dT%H:%M:%fZ','now'))"
+        )
+    }
+
+    /// The milliseconds to bind for [`Self::sql`], NULL for now; refuses a time beyond the
+    /// wire's 2^53 bound.
+    fn millis(self) -> Result<Option<i64>, WorkbenchError> {
+        match self {
+            Self::Now => Ok(None),
+            Self::UnixMillis(ms) if ms < (1 << 53) => Ok(Some(ms as i64)),
+            Self::UnixMillis(_) => Err(WorkbenchError::InvalidInput(
+                "A recorded time is out of range.".into(),
+            )),
+        }
+    }
 }
 
 /// A committed submission receipt; retries return this same identity after restart.
@@ -184,44 +524,46 @@ pub struct Submission {
 }
 
 impl Workbench {
-    /// Opens an empty global composer without creating durable conversation data.
-    /// Caller-generated UUIDs let an uncertain creation retry retrieve the same
-    /// live composer while this workbench remains open.
+    /// Opens an empty global composer of `owner` without creating durable conversation data:
+    /// a specification discussion, or a project discussion (SPEC-014 REQ-079), whose project
+    /// must be registered and opened. Caller-generated UUIDs let an uncertain creation retry
+    /// retrieve the same live composer while this workbench remains open.
     pub fn start_chat_draft(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         draft_id: &str,
     ) -> Result<Draft, WorkbenchError> {
         valid_id(draft_id)?;
         let mut state = self.writer()?;
-        state.store.spec_identity(specification_id)?;
+        owner.require_available(&state.store.connection)?;
         deletion::require_draft_identity(&state.store.connection, draft_id)?;
+        let belongs = |draft: &Draft| -> Result<bool, WorkbenchError> {
+            Ok(&draft.owner()? == owner && draft.scope == DiscussionScope::Global)
+        };
         if let Some(existing) = load_draft(&state.store.connection, draft_id)? {
-            if existing.specification_id != specification_id
-                || existing.scope != DiscussionScope::Global
-            {
+            if !belongs(&existing)? {
                 return Err(conflict(
-                    "This draft identity belongs to another specification.",
+                    "This draft identity belongs to another specification or project.",
                 ));
             }
             state.transient_drafts.remove(draft_id);
             return Ok(existing);
         }
         if let Some(existing) = state.transient_drafts.get(draft_id) {
-            if existing.draft.specification_id != specification_id
-                || existing.draft.scope != DiscussionScope::Global
-            {
+            if !belongs(&existing.draft)? {
                 return Err(conflict(
-                    "This draft identity belongs to another specification.",
+                    "This draft identity belongs to another specification or project.",
                 ));
             }
             return Ok(existing.draft.clone());
         }
+        let (specification_id, project_id) = owner.columns();
         let draft = Draft {
             composer_preferences: ComposerPreferences::default(),
             scope: DiscussionScope::Global,
             id: draft_id.to_owned(),
-            specification_id: specification_id.to_owned(),
+            specification_id: specification_id.map(str::to_owned),
+            project_id: project_id.map(str::to_owned),
             conversation_id: None,
             revision: 1,
             title: String::new(),
@@ -287,6 +629,7 @@ impl Workbench {
             scope: conversation.scope,
             id: draft_id.to_owned(),
             specification_id: conversation.specification_id,
+            project_id: conversation.project_id,
             conversation_id: Some(conversation_id.to_owned()),
             revision: 1,
             title: conversation.title,
@@ -326,21 +669,25 @@ impl Workbench {
         required_draft(&state.store.connection, draft_id)
     }
 
-    /// Pages at most 50 saved composers: unposted drafts first, then discussions
+    /// Pages at most 50 saved composers of `owner`: unposted drafts first, then discussions
     /// by their latest committed human or agent message. Creation order breaks ties.
     /// `after_id` locates the preceding page's last draft in the current order;
-    /// callers must restart paging when activity may have moved that boundary.
+    /// callers must restart paging when activity may have moved that boundary. A removed
+    /// project's drafts are hidden (refused) until the project is added again.
     pub fn list_drafts(
         &self,
-        specification_id: &str,
+        owner: &DiscussionOwner,
         after_id: &str,
     ) -> Result<Vec<Draft>, WorkbenchError> {
         let state = self.writer()?;
-        state.store.spec_identity(specification_id)?;
+        owner.require_available(&state.store.connection)?;
+        let (specification_id, project_id) = owner.columns();
+        // Exactly one owner column is bound; `IS` matches the bound one and ignores the NULL one.
+        let owned = "specification_id IS ?1 AND project_id IS ?2";
         if !after_id.is_empty()
             && !state.store.connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM drafts WHERE specification_id=?1 AND id=?2)",
-                params![specification_id, after_id],
+                &format!("SELECT EXISTS(SELECT 1 FROM drafts WHERE {owned} AND id=?3)"),
+                params![specification_id, project_id, after_id],
                 |row| row.get::<_, bool>(0),
             )?
         {
@@ -348,18 +695,18 @@ impl Workbench {
                 "The discussion page changed. Reload discussions before continuing.",
             ));
         }
-        let mut query = state.store.connection.prepare(
+        let mut query = state.store.connection.prepare(&format!(
             "WITH ordered AS (
                 SELECT id,ROW_NUMBER() OVER (ORDER BY conversation_id IS NULL DESC,
                     (SELECT MAX(ordinal) FROM messages WHERE conversation_id=drafts.conversation_id) DESC,
                     rowid DESC) AS position
-                FROM drafts WHERE specification_id=?1
+                FROM drafts WHERE {owned}
              ) SELECT id FROM ordered
-               WHERE position>COALESCE((SELECT position FROM ordered WHERE id=?2),0)
-               ORDER BY position LIMIT 50",
-        )?;
+               WHERE position>COALESCE((SELECT position FROM ordered WHERE id=?3),0)
+               ORDER BY position LIMIT 50"
+        ))?;
         let ids = query
-            .query_map(params![specification_id, after_id], |r| {
+            .query_map(params![specification_id, project_id, after_id], |r| {
                 r.get::<_, String>(0)
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -552,9 +899,11 @@ pub(crate) fn post_submission(
         Some(id) => id,
         None => {
             let id = uuid::Uuid::new_v4().to_string();
+            // The discussion takes the draft's owner; the store's checks refuse a project
+            // discussion with an inline scope.
             transaction.execute(
-                    "INSERT INTO conversations(id,specification_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,'fallback',?4,?5)",
-                    params![id, draft.specification_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
+                    "INSERT INTO conversations(id,specification_id,project_id,title,title_origin,scope,composer_preferences) VALUES(?1,?2,?3,?4,'fallback',?5,?6)",
+                    params![id, draft.specification_id, draft.project_id, title, draft.scope.as_str(), serde_json::to_string(&draft.composer_preferences)?],
                 )?;
             transaction.execute(
                 "UPDATE drafts SET conversation_id=?2 WHERE id=?1",
@@ -581,15 +930,7 @@ pub(crate) fn post_submission(
         params![submission_id, draft_id, draft_revision, message_id],
     )?;
     if draft.revision == draft_revision {
-        let revision = next_version(draft_revision)?;
-        transaction.execute(
-            "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,'')",
-            params![draft_id, revision, title],
-        )?;
-        transaction.execute(
-            "UPDATE drafts SET revision=?2 WHERE id=?1",
-            params![draft_id, revision],
-        )?;
+        clear_taken_draft(transaction, draft_id, draft_revision, &title)?;
     }
     Ok(Submission {
         id: submission_id.to_owned(),
@@ -598,6 +939,50 @@ pub(crate) fn post_submission(
         message_id,
         conversation_id,
     })
+}
+
+/// Empties a draft whose current revision `draft_revision` was taken (posted, or kept as a
+/// discussion's follow-up), inside the caller's open transaction: its next revision has no text
+/// and keeps `title`.
+pub(crate) fn clear_taken_draft(
+    transaction: &Connection,
+    draft_id: &str,
+    draft_revision: i64,
+    title: &str,
+) -> Result<(), WorkbenchError> {
+    let revision = next_version(draft_revision)?;
+    transaction.execute(
+        "INSERT INTO draft_versions(draft_id,revision,title,body) VALUES(?1,?2,?3,'')",
+        params![draft_id, revision, title],
+    )?;
+    transaction.execute(
+        "UPDATE drafts SET revision=?2 WHERE id=?1",
+        params![draft_id, revision],
+    )?;
+    Ok(())
+}
+
+/// The saved text of revision `draft_revision` of a posted discussion's reply draft, validated
+/// as a message a person may post: its discussion, title and body.
+pub(crate) fn reply_text(
+    connection: &Connection,
+    draft_id: &str,
+    draft_revision: i64,
+) -> Result<(String, String, String), WorkbenchError> {
+    let draft = required_draft(connection, draft_id)?;
+    let conversation_id = draft.conversation_id.ok_or_else(|| {
+        WorkbenchError::InvalidInput("Only a reply in a posted discussion can wait.".into())
+    })?;
+    let (title, body): (String, String) = connection
+        .query_row(
+            "SELECT title,body FROM draft_versions WHERE draft_id=?1 AND revision=?2",
+            params![draft_id, draft_revision],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| conflict("The submitted draft version does not exist."))?;
+    valid_text(&title, &body, true)?;
+    Ok((conversation_id, title, body))
 }
 
 impl Workbench {
@@ -610,7 +995,7 @@ impl Workbench {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
              (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
              FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND ordinal>?2 ORDER BY ordinal LIMIT 50",
         )?;
@@ -629,7 +1014,7 @@ impl Workbench {
         let state = self.writer()?;
         state.store.spec_identity(specification_id)?;
         let mut query = state.store.connection.prepare(
-            "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+            "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
              (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id)
              FROM conversations WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=conversations.id) AND specification_id=?1 AND scope=?2 AND ordinal>?3 ORDER BY ordinal LIMIT 50")?;
         Ok(query
@@ -665,6 +1050,47 @@ impl Workbench {
         required_conversation(&self.writer()?.store.connection, conversation_id)
     }
 
+    /// Acknowledges only the observed versions in one writer transaction. Newer messages stay
+    /// unread. Unknown/deleted targets, duplicates and invalid versions refuse the whole call;
+    /// acknowledgements never move backwards. Publishes notices only for changed discussions.
+    pub fn mark_discussions_read(&self, targets: Vec<ReadTarget>) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let mut identities = std::collections::HashSet::new();
+        let mut changed = Vec::new();
+        for target in targets {
+            if !identities.insert(target.conversation_id.clone()) {
+                return Err(conflict("A discussion was included more than once."));
+            }
+            let (message_version, read_message_version): (i64, i64) = transaction
+                .query_row(
+                    "SELECT message_version,read_message_version FROM conversations c WHERE id=?1
+                 AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
+                    [&target.conversation_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?
+                .ok_or_else(|| WorkbenchError::NotFound("The discussion does not exist.".into()))?;
+            if target.message_version < 0 || target.message_version > message_version {
+                return Err(conflict(
+                    "The read acknowledgement does not identify an observed message version.",
+                ));
+            }
+            if target.message_version > read_message_version {
+                transaction.execute(
+                    "UPDATE conversations SET read_message_version=?2 WHERE id=?1",
+                    params![target.conversation_id, target.message_version],
+                )?;
+                changed.push(target.conversation_id);
+            }
+        }
+        transaction.commit()?;
+        for id in changed {
+            publish_changed(&state, &id)?;
+        }
+        Ok(())
+    }
+
     /// Pages current message versions by original submission order, never wall-clock time.
     pub fn list_messages(
         &self,
@@ -673,11 +1099,11 @@ impl Workbench {
     ) -> Result<Vec<Message>, WorkbenchError> {
         let state = self.writer()?;
         required_conversation(&state.store.connection, conversation_id)?;
-        let mut query = state.store.connection.prepare(
-            "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
-             WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT 50",
-        )?;
+             {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.ordinal>?2 ORDER BY m.ordinal LIMIT 50"
+        ))?;
         Ok(query
             .query_map(params![conversation_id, after], message_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -695,9 +1121,12 @@ impl Workbench {
             .store
             .connection
             .query_row(
-                "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+                &format!(
+                    "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
-             WHERE m.conversation_id=?1 AND m.actor='local-human' ORDER BY m.ordinal DESC LIMIT 1",
+             {PERSON_JOIN} WHERE m.conversation_id=?1 AND m.actor='local-human'
+             ORDER BY m.ordinal DESC LIMIT 1"
+                ),
                 [conversation_id],
                 message_row,
             )
@@ -715,19 +1144,16 @@ impl Workbench {
         valid_text("Correction", body, true)?;
         let state = self.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
-        let (conversation_id, version, actor): (String, i64, String) = transaction
-            .query_row(
-                "SELECT conversation_id,version,actor FROM messages WHERE id=?1",
-                [message_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?
+        let target = message_authorship(&transaction, message_id)?
             .ok_or_else(|| WorkbenchError::Unavailable("The message does not exist.".into()))?;
-        if actor != "local-human" || version != expected_version {
+        if !is_own_human_message(&target.author, target.person.is_self())
+            || target.version != expected_version
+        {
             return Err(conflict(
                 "Only the observed version of your own message can be corrected.",
             ));
         }
+        let conversation_id = target.conversation_id.clone();
         let captured: bool = transaction.query_row(
             "SELECT EXISTS (
                 SELECT 1 FROM agent_runs r JOIN agent_captures c ON c.run_id=r.id,
@@ -749,23 +1175,15 @@ impl Workbench {
                 "This message has already been sent to an agent. Post a new message to correct it.",
             ));
         }
-        let version = next_version(version)?;
-        transaction.execute(
-            "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,?2,?3,'local-human')",
-            params![message_id,version,body],
-        )?;
-        transaction.execute(
-            "UPDATE messages SET version=?2 WHERE id=?1",
-            params![message_id, version],
-        )?;
-        transaction.execute(
-            "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
-            [&conversation_id],
-        )?;
+        record_correction(&transaction, message_id, &target, body, RecordedAt::Now)?;
         let result = transaction.query_row(
-            "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
-             FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version WHERE m.id=?1",
-            [message_id], message_row,
+            &format!(
+                "SELECT {MESSAGE_COLUMNS} FROM messages m
+                 JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+                 {PERSON_JOIN} WHERE m.id=?1"
+            ),
+            [message_id],
+            message_row,
         )?;
         transaction.commit()?;
         publish_changed(&state, &conversation_id)?;
@@ -789,11 +1207,11 @@ impl Workbench {
                 "The message does not exist.".into(),
             ));
         }
-        let mut query = state.store.connection.prepare(
-            "SELECT m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at
+        let mut query = state.store.connection.prepare(&format!(
+            "SELECT {MESSAGE_COLUMNS}
              FROM messages m JOIN message_versions v ON v.message_id=m.id
-             WHERE m.id=?1 AND v.version>?2 ORDER BY v.version LIMIT 50",
-        )?;
+             {PERSON_JOIN} WHERE m.id=?1 AND v.version>?2 ORDER BY v.version LIMIT 50"
+        ))?;
         Ok(query
             .query_map(params![message_id, after_version], message_row)?
             .collect::<Result<Vec<_>, _>>()?)
@@ -818,20 +1236,21 @@ impl Workbench {
                 "This conversation changed. Review its latest messages and resolution before retrying.",
             ));
         }
-        record_resolution(&transaction, &conversation, resolved)?;
+        record_resolution(&transaction, &conversation, resolved, RecordedAt::Now)?;
         let result = required_conversation(&transaction, conversation_id)?;
         transaction.commit()?;
         publish_changed(&state, conversation_id)?;
         Ok(result)
     }
 
-    /// Resolves an observed set in one specification and scope, with no partial commits.
-    /// Changed, deleted, duplicate or out-of-scope targets refuse the whole operation.
-    /// Unposted drafts, source, proposals and provider lifecycles remain independent.
+    /// Resolves an observed set in one specification and scope (or both scopes), with no partial
+    /// commits. `None` selects both scopes. Changed, deleted, duplicate or out-of-scope targets
+    /// refuse the whole operation. Unposted drafts, source, proposals and provider lifecycles
+    /// remain independent.
     pub fn resolve_discussions(
         &self,
         specification_id: &str,
-        scope: DiscussionScope,
+        scope: Option<DiscussionScope>,
         targets: &[ResolutionTarget],
     ) -> Result<Vec<Conversation>, WorkbenchError> {
         let state = self.writer()?;
@@ -844,7 +1263,9 @@ impl Workbench {
                 return Err(conflict("A discussion was included more than once."));
             }
             let conversation = required_conversation(&transaction, &target.conversation_id)?;
-            if conversation.specification_id != specification_id || conversation.scope != scope {
+            if conversation.specification_id.as_deref() != Some(specification_id)
+                || scope.is_some_and(|scope| scope != conversation.scope)
+            {
                 return Err(conflict(
                     "A discussion does not belong to the selected specification and scope.",
                 ));
@@ -861,7 +1282,7 @@ impl Workbench {
         }
         let mut resolved = Vec::with_capacity(conversations.len());
         for conversation in conversations {
-            record_resolution(&transaction, &conversation, true)?;
+            record_resolution(&transaction, &conversation, true, RecordedAt::Now)?;
             resolved.push(required_conversation(&transaction, &conversation.id)?);
         }
         transaction.commit()?;
@@ -899,15 +1320,28 @@ impl Workbench {
     }
 }
 
+/// Records a resolve or reopen of `conversation` at its observed message version, inside the
+/// caller's transaction. The event's actor is the person kind; resolution events name no person.
 fn record_resolution(
     connection: &Connection,
     conversation: &Conversation,
     resolved: bool,
+    recorded_at: RecordedAt,
 ) -> Result<(), WorkbenchError> {
     let version = next_version(conversation.resolution_version)?;
     connection.execute(
-        "INSERT INTO resolution_events(conversation_id,version,message_version,resolved,actor) VALUES(?1,?2,?3,?4,'local-human')",
-        params![conversation.id,version,conversation.message_version,resolved],
+        &format!(
+            "INSERT INTO resolution_events(conversation_id,version,message_version,resolved,actor,recorded_at)
+             VALUES(?1,?2,?3,?4,'local-human',{})",
+            RecordedAt::sql(5)
+        ),
+        params![
+            conversation.id,
+            version,
+            conversation.message_version,
+            resolved,
+            recorded_at.millis()?
+        ],
     )?;
     connection.execute(
         "UPDATE conversations SET resolution_version=?2,resolved=?3 WHERE id=?1",
@@ -918,9 +1352,9 @@ fn record_resolution(
 
 fn load_draft(connection: &Connection, id: &str) -> Result<Option<Draft>, WorkbenchError> {
     Ok(connection.query_row(
-        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences)
+        "SELECT d.id,d.specification_id,d.conversation_id,d.revision,COALESCE(c.title,v.title),v.body,d.scope,COALESCE(c.composer_preferences,d.composer_preferences),d.project_id
          FROM drafts d JOIN draft_versions v ON v.draft_id=d.id AND v.revision=d.revision LEFT JOIN conversations c ON c.id=d.conversation_id WHERE d.id=?1", [id],
-        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
+        |r| Ok(Draft { id:r.get(0)?,specification_id:r.get(1)?,project_id:r.get(8)?,conversation_id:r.get(2)?,revision:r.get(3)?,title:r.get(4)?,body:r.get(5)?,scope:r.get(6)?,composer_preferences:r.get(7)? }),
     ).optional()?)
 }
 pub(crate) fn required_draft(connection: &Connection, id: &str) -> Result<Draft, WorkbenchError> {
@@ -934,29 +1368,41 @@ pub(crate) fn required_conversation(
 ) -> Result<Conversation, WorkbenchError> {
     deletion::require_live(connection, id)?;
     connection.query_row(
-        "SELECT id,specification_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
+        "SELECT id,specification_id,project_id,title,ordinal,message_version,resolution_version,resolved,scope,read_message_version,
          (SELECT MAX(ordinal) FROM messages WHERE conversation_id=conversations.id) FROM conversations WHERE id=?1", [id], conversation_row,
     ).optional()?.ok_or_else(|| WorkbenchError::Unavailable("The conversation does not exist.".into()))
 }
 
 /// Publishes `ConversationChanged` with the discussion's committed change version. Call inside
-/// the writer section whose transaction changed it, after the commit.
+/// the writer section whose transaction changed it, after the commit. Also derives group changes;
+/// an unreadable committed row announces Resync, preserving the feed's recovery contract.
 pub(crate) fn publish_changed(
     state: &WriterSection<'_>,
     conversation_id: &str,
 ) -> Result<(), WorkbenchError> {
-    let version = state.store.connection.query_row(
-        "SELECT version FROM conversations WHERE id=?1",
+    let row = state.store.connection.query_row(
+        "SELECT version,specification_id,project_id FROM conversations WHERE id=?1",
         [conversation_id],
-        |row| row.get(0),
+        |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        },
     );
-    state.publish(ChangeKind::committed(version, |version| {
+    let Ok((version, specification_id, project_id)) = row else {
+        state.publish(ChangeKind::Resync)?;
+        return Ok(());
+    };
+    state.publish(ChangeKind::committed(Ok(version), |version| {
         ChangeKind::ConversationChanged {
             conversation_id: conversation_id.to_owned(),
             version,
         }
     }))?;
-    Ok(())
+    let owner = DiscussionOwner::from_columns(specification_id.as_deref(), project_id.as_deref())?;
+    publish_groups(state, &owner, Some(conversation_id))
 }
 
 /// Uses the opening sentence (or its first 80 Unicode characters) as the provisional name.
@@ -1024,20 +1470,30 @@ pub(crate) fn adopt_provider_title(
     }
     Ok(Some(required_conversation(connection, conversation_id)?))
 }
+/// Maps the conversation columns `id, specification_id, project_id, title, ordinal,
+/// message_version, resolution_version, resolved, scope, read_message_version` and the latest
+/// message ordinal, in that order.
 fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
     Ok(Conversation {
         id: r.get(0)?,
         specification_id: r.get(1)?,
-        title: r.get(2)?,
-        ordinal: r.get(3)?,
-        message_version: r.get(4)?,
-        resolution_version: r.get(5)?,
-        resolved: r.get(6)?,
-        scope: r.get(7)?,
-        read_message_version: r.get(8)?,
-        latest_message_ordinal: r.get(9)?,
+        project_id: r.get(2)?,
+        title: r.get(3)?,
+        ordinal: r.get(4)?,
+        message_version: r.get(5)?,
+        resolution_version: r.get(6)?,
+        resolved: r.get(7)?,
+        scope: r.get(8)?,
+        read_message_version: r.get(9)?,
+        latest_message_ordinal: r.get(10)?,
     })
 }
+/// The columns [`message_row`] maps, over `messages m`, one of its versions `v` and that
+/// version's person `p` ([`PERSON_JOIN`]).
+pub(super) const MESSAGE_COLUMNS: &str = "m.id,m.conversation_id,m.ordinal,v.version,v.body,v.actor,v.recorded_at,p.id,p.label,p.is_self,m.sync";
+/// Joins the person of message version `v` as `p`.
+pub(super) const PERSON_JOIN: &str = "JOIN people p ON p.id=v.person_id";
+
 fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
     let body: String = r.get(4)?;
     Ok(Message {
@@ -1050,6 +1506,8 @@ fn message_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         actor: r.get(5)?,
         author: r.get(5)?,
         recorded_at: r.get(6)?,
+        person: crate::people::person_ref(r, 7)?,
+        sync: r.get(10)?,
     })
 }
 fn submission_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Submission> {
@@ -1106,7 +1564,8 @@ fn conflict(message: &str) -> WorkbenchError {
 }
 
 /// Appends one provider-owned message inside the caller's transaction; a retry must match all evidence.
-/// This does not resolve/reopen the discussion or execute a provider.
+/// This does not resolve/reopen the discussion or execute a provider. The message is the own
+/// person's agent's.
 pub(crate) fn append_agent_message(
     connection: &Connection,
     conversation_id: &str,
@@ -1115,16 +1574,15 @@ pub(crate) fn append_agent_message(
     actor: &str,
 ) -> Result<(), WorkbenchError> {
     valid_id(message_id)?;
-    if !actor.starts_with("codex:") || actor.len() <= "codex:".len() {
-        return Err(WorkbenchError::InvalidInput(
-            "Agent attribution requires a Codex model identity.".into(),
-        ));
-    }
-    if body.trim().is_empty() || body.len() > 4 * 1024 * 1024 {
-        return Err(WorkbenchError::Limit(
-            "Agent message must contain text within 4 MiB.".into(),
-        ));
-    }
+    let author = match Actor::from_stored(actor) {
+        Ok(author @ Actor::Provider { .. }) => author,
+        _ => {
+            return Err(WorkbenchError::InvalidInput(
+                "Agent attribution requires a registered provider's model identity.".into(),
+            ));
+        }
+    };
+    valid_agent_body(body)?;
     let existing = connection.query_row("SELECT m.conversation_id,v.body,v.actor FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=1 WHERE m.id=?1",[message_id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional()?;
     if let Some((thread, text, author)) = existing {
         if thread != conversation_id || text != body || author != actor {
@@ -1135,19 +1593,26 @@ pub(crate) fn append_agent_message(
         return Ok(());
     }
     let conversation = required_conversation(connection, conversation_id)?;
-    let version = next_version(conversation.message_version)?;
-    connection.execute(
-        "INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,?3)",
-        params![message_id, conversation_id, actor],
-    )?;
-    connection.execute(
-        "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,?3)",
-        params![message_id, body, actor],
-    )?;
-    connection.execute(
-        "UPDATE conversations SET message_version=?2 WHERE id=?1",
-        params![conversation_id, version],
-    )?;
+    record_posted_message(
+        connection,
+        &conversation,
+        &NewMessage {
+            id: message_id,
+            body,
+            author: &author,
+            person: &PersonId::own(),
+            recorded_at: RecordedAt::Now,
+            sync: MessageSync::Committed,
+        },
+    )
+}
+
+fn valid_agent_body(body: &str) -> Result<(), WorkbenchError> {
+    if body.trim().is_empty() || body.len() > 4 * 1024 * 1024 {
+        return Err(WorkbenchError::Limit(
+            "Agent message must contain text within 4 MiB.".into(),
+        ));
+    }
     Ok(())
 }
 
@@ -1162,18 +1627,87 @@ pub(crate) fn post_question_answer(
     valid_id(message_id)?;
     let conversation = required_conversation(connection, conversation_id)?;
     valid_text(&conversation.title, body, true)?;
+    record_posted_message(
+        connection,
+        &conversation,
+        &NewMessage {
+            id: message_id,
+            body,
+            author: &Actor::LocalHuman,
+            person: &PersonId::own(),
+            recorded_at: RecordedAt::Now,
+            sync: MessageSync::Committed,
+        },
+    )
+}
+
+/// A message about to be posted by [`record_posted_message`]; the caller validated its text.
+struct NewMessage<'a> {
+    id: &'a str,
+    body: &'a str,
+    author: &'a Actor,
+    person: &'a PersonId,
+    recorded_at: RecordedAt,
+    sync: MessageSync,
+}
+
+/// Inserts a new message as version 1 and applies every posting side effect, inside the caller's
+/// transaction. The one place these effects exist, for local posting (submissions, question
+/// answers, agent output) and for shared posting ([`shared::post_shared_message`]):
+///
+/// - the discussion's message version advances; the own person's post keeps a fully read
+///   discussion read (they saw their text), any other post leaves it unread;
+/// - a person's post (of any device) declines the discussion's outstanding suggestions, except
+///   one whose source operation is already prepared, and reopens a resolved discussion;
+/// - a discussion created without a title ([`shared::insert_shared_conversation`]) takes its provisional
+///   name from its first message.
+///
+/// `conversation` is the discussion as read in this transaction before the post.
+fn record_posted_message(
+    connection: &Connection,
+    conversation: &Conversation,
+    message: &NewMessage<'_>,
+) -> Result<(), WorkbenchError> {
+    let actor = message.author.to_stored();
     connection.execute(
-        "INSERT INTO messages(id,conversation_id,version,actor) VALUES(?1,?2,1,'local-human')",
-        params![message_id, conversation_id],
+        "INSERT INTO messages(id,conversation_id,version,actor,person_id,sync) VALUES(?1,?2,1,?3,?4,?5)",
+        params![
+            message.id,
+            conversation.id,
+            actor,
+            message.person.as_str(),
+            message.sync.as_str()
+        ],
     )?;
     connection.execute(
-        "INSERT INTO message_versions(message_id,version,body,actor) VALUES(?1,1,?2,'local-human')",
-        params![message_id, body],
+        &format!(
+            "INSERT INTO message_versions(message_id,version,body,actor,person_id,recorded_at)
+             VALUES(?1,1,?2,?3,?4,{})",
+            RecordedAt::sql(5)
+        ),
+        params![
+            message.id,
+            message.body,
+            actor,
+            message.person.as_str(),
+            message.recorded_at.millis()?
+        ],
     )?;
-    connection.execute(
-        "UPDATE conversations SET message_version=message_version+1 WHERE id=?1",
-        [conversation_id],
+    let by_person = message.author.is_local_human();
+    record_message_version(
+        connection,
+        &conversation.id,
+        is_own_human_message(message.author, message.person.is_self()),
     )?;
+    if conversation.title.is_empty() && conversation.latest_message_ordinal.is_none() {
+        connection.execute(
+            "UPDATE conversations SET title=?2 WHERE id=?1 AND title_origin='fallback' AND title=''",
+            params![conversation.id, initial_title(message.body)],
+        )?;
+    }
+    if !by_person {
+        return Ok(());
+    }
     // Continuing the discussion declines its outstanding suggestions in the same transaction.
     // An already prepared source operation retains its recovery authority and evidence.
     connection.execute(
@@ -1181,10 +1715,98 @@ pub(crate) fn post_question_answer(
          WHERE conversation_id=?1 AND status IN ('\"Pending\"','\"Conflicted\"')
          AND NOT EXISTS(SELECT 1 FROM source_operations o WHERE o.proposal_id=proposals.id
              AND json_extract(o.journal,'$.status') IN ('Preparing','RecoveryRequired'))",
-        [conversation_id],
+        [&conversation.id],
     )?;
     if conversation.resolved {
-        record_resolution(connection, &conversation, false)?;
+        record_resolution(connection, conversation, false, message.recorded_at)?;
     }
     Ok(())
+}
+
+/// Advances the message version for a new message or correction, inside the caller's
+/// transaction. With `read_by_author` (the own person's post) a discussion that was fully read
+/// stays read; one with unread replies keeps its acknowledgement, so the post cannot hide them.
+fn record_message_version(
+    connection: &Connection,
+    conversation_id: &str,
+    read_by_author: bool,
+) -> Result<(), WorkbenchError> {
+    let current: i64 = connection.query_row(
+        "SELECT message_version FROM conversations WHERE id=?1",
+        [conversation_id],
+        |row| row.get(0),
+    )?;
+    let version = next_version(current)?;
+    connection.execute(
+        "UPDATE conversations SET message_version=?2,
+            read_message_version=CASE WHEN ?3 AND read_message_version=message_version
+                THEN ?2 ELSE read_message_version END
+         WHERE id=?1",
+        params![conversation_id, version, read_by_author],
+    )?;
+    Ok(())
+}
+
+/// Who wrote a message's current version and in which discussion.
+struct MessageAuthorship {
+    conversation_id: String,
+    version: i64,
+    author: Actor,
+    person: PersonId,
+}
+
+fn message_authorship(
+    connection: &Connection,
+    message_id: &str,
+) -> Result<Option<MessageAuthorship>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT conversation_id,version,actor,person_id FROM messages WHERE id=?1",
+            [message_id],
+            |r| {
+                Ok(MessageAuthorship {
+                    conversation_id: r.get(0)?,
+                    version: r.get(1)?,
+                    author: r.get(2)?,
+                    person: r.get(3)?,
+                })
+            },
+        )
+        .optional()?)
+}
+
+/// Records `body` as the next version of a person's message, by its author, inside the caller's
+/// transaction; earlier versions stay unchanged. The caller checked who may correct it.
+fn record_correction(
+    connection: &Connection,
+    message_id: &str,
+    target: &MessageAuthorship,
+    body: &str,
+    recorded_at: RecordedAt,
+) -> Result<(), WorkbenchError> {
+    let version = next_version(target.version)?;
+    connection.execute(
+        &format!(
+            "INSERT INTO message_versions(message_id,version,body,actor,person_id,recorded_at)
+             VALUES(?1,?2,?3,?4,?5,{})",
+            RecordedAt::sql(6)
+        ),
+        params![
+            message_id,
+            version,
+            body,
+            target.author.to_stored(),
+            target.person.as_str(),
+            recorded_at.millis()?
+        ],
+    )?;
+    connection.execute(
+        "UPDATE messages SET version=?2 WHERE id=?1",
+        params![message_id, version],
+    )?;
+    record_message_version(
+        connection,
+        &target.conversation_id,
+        is_own_human_message(&target.author, target.person.is_self()),
+    )
 }

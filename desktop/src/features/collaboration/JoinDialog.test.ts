@@ -1,0 +1,161 @@
+// @vitest-environment happy-dom
+import { act, createElement as h } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { click, fire, mount, query, queryOf } from "../../components/mountForTest";
+import {
+  beginJoin,
+  cancelJoin,
+  collaborationProfile,
+  collaborationState,
+  joinStatus,
+  nearbyShares,
+  saveCollaborationProfile,
+  startNearbyBrowse,
+  stopNearbyBrowse,
+  suggestedDisplayName,
+} from "../../ipc/collaboration";
+import { JoinDialog } from "./JoinDialog";
+
+vi.mock("../../app/useEntityRevision", () => ({ useEntityRevision: () => 0 }));
+vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
+vi.mock("../../ipc/host", () => ({
+  hasHost: () => true,
+  describeFailure: (error: unknown) => String(error),
+}));
+vi.mock("../../ipc/collaboration", () => ({
+  beginJoin: vi.fn(),
+  cancelJoin: vi.fn(),
+  collaborationProfile: vi.fn(),
+  collaborationState: vi.fn(),
+  joinStatus: vi.fn(),
+  nearbyShares: vi.fn(),
+  saveCollaborationProfile: vi.fn(),
+  startNearbyBrowse: vi.fn(),
+  stopNearbyBrowse: vi.fn(),
+  suggestedDisplayName: vi.fn(),
+}));
+
+async function advance(milliseconds: number): Promise<void> {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(milliseconds);
+  });
+}
+
+function buttonNamed(container: HTMLElement, text: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll("button")].find((button) => button.textContent === text);
+  if (found === undefined) throw new Error(`No button "${text}"`);
+  return found;
+}
+
+const listing = {
+  session: "session-1",
+  title: "Checkout flow",
+  host_name: "Alex",
+  join_mode: "Secured" as const,
+  known_host: false,
+};
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.resetAllMocks();
+  vi.mocked(collaborationState).mockResolvedValue({ phase: "EnabledIdle", generation: 1 });
+  vi.mocked(collaborationProfile).mockResolvedValue({ display_name: "Anna" });
+  vi.mocked(suggestedDisplayName).mockResolvedValue(null);
+  vi.mocked(startNearbyBrowse).mockResolvedValue(null);
+  vi.mocked(stopNearbyBrowse).mockResolvedValue(null);
+  vi.mocked(nearbyShares).mockResolvedValue([listing]);
+  vi.mocked(saveCollaborationProfile).mockResolvedValue(null);
+  vi.mocked(cancelJoin).mockResolvedValue(null);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("the Join dialog", () => {
+  it("searches nearby only while it is open", async () => {
+    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined: vi.fn() }));
+    await advance(0);
+    expect(startNearbyBrowse).toHaveBeenCalledOnce();
+    expect(nearbyShares).toHaveBeenCalledTimes(1);
+    expect(view.container.textContent).toContain("Checkout flow");
+    expect(view.container.textContent).toContain("Shared by Alex");
+    await advance(2000);
+    expect(vi.mocked(nearbyShares).mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(stopNearbyBrowse).not.toHaveBeenCalled();
+
+    view.unmount();
+    expect(stopNearbyBrowse).toHaveBeenCalledOnce();
+    const polls = vi.mocked(nearbyShares).mock.calls.length;
+    await advance(3000);
+    expect(nearbyShares).toHaveBeenCalledTimes(polls);
+  });
+
+  it("does not search while Collaboration is off", async () => {
+    vi.mocked(collaborationState).mockResolvedValue({ phase: "Disabled", generation: 0 });
+    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined: vi.fn() }));
+    await advance(0);
+    expect(startNearbyBrowse).not.toHaveBeenCalled();
+    expect(view.container.textContent).toContain("Collaboration is off");
+    view.unmount();
+  });
+
+  it("joins with a pasted link, shows the code to compare, and opens the specification when joined", async () => {
+    vi.mocked(beginJoin).mockResolvedValue("join-1");
+    vi.mocked(joinStatus)
+      .mockResolvedValueOnce("Connecting")
+      .mockResolvedValueOnce({ CompareCode: { code: "123 456" } })
+      .mockResolvedValueOnce("WaitingForHost")
+      .mockResolvedValue({ Joined: { specification_id: "s9" } });
+    const onJoined = vi.fn();
+    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined }));
+    await advance(0);
+
+    const field = queryOf(view.container, "#join-link-field", HTMLInputElement);
+    act(() => {
+      // The native setter, so React sees a typed value rather than its own tracked assignment.
+      Reflect.set(HTMLInputElement.prototype, "value", " psl1:invite ", field);
+      fire(field, "input");
+    });
+    click(query(view.container, "form button[type=submit]"));
+    await advance(0);
+    expect(beginJoin).toHaveBeenCalledExactlyOnceWith({ Invitation: { link: "psl1:invite" } }, "Anna");
+
+    expect(view.container.textContent).toContain("Connecting to the host");
+    await advance(500);
+    expect(view.container.textContent).toContain("Check that the host sees the same code:");
+    expect(view.container.textContent).toContain("123 456");
+    expect(buttonNamed(view.container, "Codes differ")).toBeDefined();
+    await advance(500);
+    expect(view.container.textContent).toContain("Waiting for the host to admit you");
+    await advance(500);
+    expect(onJoined).toHaveBeenCalledExactlyOnceWith("s9");
+
+    // A settled join is never asked about again.
+    const asked = vi.mocked(joinStatus).mock.calls.length;
+    await advance(3000);
+    expect(joinStatus).toHaveBeenCalledTimes(asked);
+    view.unmount();
+  });
+
+  it("cancels a join whose codes differ and shows why it ended", async () => {
+    vi.mocked(beginJoin).mockResolvedValue("join-1");
+    vi.mocked(joinStatus)
+      .mockResolvedValueOnce({ CompareCode: { code: "123 456" } })
+      .mockResolvedValue({ Failed: { reason: "Cancelled" } });
+    const view = mount(h(JoinDialog, { onClose: vi.fn(), onJoined: vi.fn() }));
+    await advance(0);
+    click(buttonNamed(view.container, "Join"));
+    await advance(0);
+    expect(beginJoin).toHaveBeenCalledExactlyOnceWith({ Nearby: { session: "session-1" } }, "Anna");
+    expect(view.container.textContent).toContain("Check that Alex sees the same code:");
+
+    click(buttonNamed(view.container, "Codes differ"));
+    expect(cancelJoin).toHaveBeenCalledExactlyOnceWith("join-1");
+    await advance(500);
+    expect(view.container.textContent).toContain("Joining was cancelled.");
+    expect(buttonNamed(view.container, "Back")).toBeDefined();
+    view.unmount();
+  });
+});

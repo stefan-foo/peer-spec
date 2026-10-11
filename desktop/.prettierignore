@@ -1,0 +1,6 @@
+dist/
+node_modules/
+package-lock.json
+src/generated/
+# Reference material copied from the Swift app inventory; kept as written.
+design/

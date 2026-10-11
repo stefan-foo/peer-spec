@@ -11,7 +11,7 @@ pub struct AgentEditPreferences {
 /// Saved initial inline-chat selection, independent of current-session choices.
 #[derive(uniffi::Record)]
 pub struct InlineChatDefaults {
-    pub model: String,
+    pub model: crate::agent::ModelRef,
     pub reasoning_effort: String,
 }
 
@@ -61,7 +61,7 @@ impl Workbench {
             Ok(inner
                 .diagram_repair_defaults()?
                 .map(|value| InlineChatDefaults {
-                    model: value.model,
+                    model: value.model.into(),
                     reasoning_effort: value.reasoning_effort,
                 }))
         })
@@ -75,7 +75,7 @@ impl Workbench {
         let inner = self.inner.clone();
         run(Lane::Mutation, move |_| {
             inner.save_diagram_repair_defaults(core::InlineChatDefaults {
-                model: defaults.model,
+                model: defaults.model.into(),
                 reasoning_effort: defaults.reasoning_effort,
             })
         })
@@ -88,7 +88,7 @@ impl Workbench {
             Ok(inner
                 .inline_chat_defaults()?
                 .map(|value| InlineChatDefaults {
-                    model: value.model,
+                    model: value.model.into(),
                     reasoning_effort: value.reasoning_effort,
                 }))
         })
@@ -102,7 +102,7 @@ impl Workbench {
         let inner = self.inner.clone();
         run(Lane::Mutation, move |_| {
             inner.save_inline_chat_defaults(core::InlineChatDefaults {
-                model: defaults.model,
+                model: defaults.model.into(),
                 reasoning_effort: defaults.reasoning_effort,
             })
         })

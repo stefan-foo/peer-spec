@@ -1,0 +1,406 @@
+//! Shared-specification contracts (SPEC-009 revision 2026-10-10) between the transport
+//! ([`super::host`], [`super::guest`]), the host's share domain and the guest's replica.
+//!
+//! One shared specification is one hosted session (D10). The transport authenticates members,
+//! carries frames and fans records out; it holds no domain rule. The host's share domain
+//! implements [`SessionAuthority`]: it authorizes and executes commands in one writer
+//! transaction with their events, and serves committed records and authorized objects. The
+//! guest's replica implements [`ReplicaSink`]: it applies verified records, stores fetched
+//! objects and owns the outbox of explicitly submitted commands.
+//!
+//! The event bodies and command inputs below are the JSON carried in
+//! [`EventRecord::body`](super::protocol::events::EventRecord) and
+//! [`CommandEnvelope::input`](super::protocol::command::CommandEnvelope). Both sides are the same
+//! application; field names are provisional until the protocol freeze and change only together.
+//! Pins are lowercase-hex key pins as text ([`KeyPin`](super::identity::KeyPin) `Display`/`parse`);
+//! every integer stays below 2^53.
+use super::identity::KeyPin;
+use super::protocol::command::{CommandEnvelope, Receipt};
+use super::protocol::control::ErrorCategory;
+use super::protocol::events::EventRecord;
+use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
+use super::trust::MemberRole;
+use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
+
+/// A member as the transport authenticated it for one command or request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberIdentity {
+    pub member: WireUuid,
+    pub pin: KeyPin,
+    pub label: String,
+    pub role: MemberRole,
+}
+
+/// The host's domain side of one shared specification. Implemented by the share domain and
+/// called by [`super::host::HostSession`] from its connection workers, never on an execution
+/// lane. Every method is bounded and must not wait on a peer.
+pub trait SessionAuthority: Send + Sync {
+    /// The device's current role for this specification, or `None` without access. Used for
+    /// admission (known people join directly only with access) and rechecked per command.
+    fn role(&self, pin: &KeyPin) -> Option<MemberRole>;
+    /// Executes one authenticated command. The domain change, its events and the receipt commit
+    /// in one transaction; an identical retry returns the stored receipt and a changed input
+    /// under the same operation fails with `OperationConflict`. After a commit (of a command or
+    /// of a host-local change) the authority wakes delivery through
+    /// [`super::host::HostSession::notify_committed`] or its
+    /// [`super::host::CommitNotifier`]; each member's control writer then pulls the new records
+    /// through [`Self::events_after`].
+    fn command(&self, member: &MemberIdentity, command: &CommandEnvelope) -> Receipt;
+    /// Committed records with `seq > after` (every record from genesis when `after` is `None`),
+    /// in order, at most `limit`. Each record must re-encode ([`EventRecord::encode`]) to the
+    /// exact bytes its successor's `prev_hash` covers.
+    fn events_after(
+        &self,
+        after: Option<Sequence>,
+        limit: usize,
+    ) -> Result<Vec<EventRecord>, ErrorCategory>;
+    /// The bytes of an object referenced by a committed source manifest of this session; `None`
+    /// when unknown or not part of this session (no existence disclosure).
+    fn object(&self, digest: &Sha256Digest) -> Option<Vec<u8>>;
+}
+
+/// Where a guest replica reconnects: everything the link needs after an app restart.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkTarget {
+    pub session: WireUuid,
+    pub epoch: WireUuid,
+    pub member: WireUuid,
+    /// The host's key pin, lowercase hex.
+    pub host_pin: String,
+    pub host_name: String,
+    pub data_address: SocketAddr,
+    /// The role at admission (wire name); the host's current role is authoritative.
+    pub role: String,
+}
+
+/// The replica link's connection state, reported to the [`ReplicaSink`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LinkState {
+    Connecting,
+    Connected,
+    /// Disconnected; the link retries with backoff.
+    Reconnecting {
+        attempt: u32,
+    },
+    /// The host ended the session or removed this member; the link stopped.
+    Ended {
+        reason: ErrorCategory,
+    },
+}
+
+/// One person's presence in a shared specification: transient, never stored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PresenceEntry {
+    /// `None` for the host.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<WireUuid>,
+    /// The specification-relative path of the open file, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// The person's code context (D16); `None` when they have none (a guest without a linked
+    /// checkout, or a specification outside a Git repository).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository: Option<RepositoryState>,
+}
+
+/// One person's code context (D16): their checkout's branch and HEAD and whether it has
+/// uncommitted changes outside the project's specification roots. Transient presence only.
+/// `code_context::context_state` owns the rule that compares them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryState {
+    /// The checked-out branch; `None` when HEAD is detached. Informational only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// The full lowercase-hex HEAD commit; `None` before the first commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
+    /// Uncommitted changes (untracked files included) outside the specification roots.
+    pub outside_spec_changes: bool,
+}
+
+/// Why a replica refused received data. The link resynchronizes on `Diverged`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ReplicaFailure {
+    /// The record does not continue the applied chain.
+    Diverged,
+    /// A body or object failed validation.
+    Invalid,
+    Storage,
+}
+
+/// The guest's domain side of one replica. Implemented by the replica and called by the guest
+/// link worker thread; every method is bounded.
+pub trait ReplicaSink: Send + Sync {
+    /// The last applied record's sequence and digest; `None` before any record.
+    fn last_applied(&self) -> Option<(Sequence, Sha256Digest)>;
+    /// Verifies the chain and applies records in one transaction.
+    fn apply(&self, records: &[EventRecord]) -> Result<(), ReplicaFailure>;
+    /// Object digests referenced by applied records and not yet stored.
+    fn missing_objects(&self) -> Vec<Sha256Digest>;
+    /// Stores one fetched object after checking its digest; materializes files when complete.
+    fn store_object(&self, digest: &Sha256Digest, bytes: Vec<u8>) -> Result<(), ReplicaFailure>;
+    /// Explicitly submitted commands not yet answered, oldest first.
+    fn outgoing(&self) -> Vec<CommandEnvelope>;
+    /// The host's answer to an outgoing command.
+    fn receipt(&self, receipt: &Receipt);
+    /// The link stopped sending an outgoing command the host kept answering with a transient
+    /// failure; `receipt` is its last answer. The command settles as definitively refused, so
+    /// the person sees it as not sent and may retry it.
+    fn resends_exhausted(&self, receipt: &Receipt);
+    fn link_state(&self, state: LinkState);
+    fn presence(&self, entries: Vec<PresenceEntry>);
+}
+
+// ---- Event bodies (host → guests) ----
+
+/// Which discussion space a conversation belongs to (REQ-085).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Space {
+    Specification,
+    Project,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Scope {
+    Global,
+    Inline,
+}
+
+/// An inline discussion's anchor: the stored source revision and the exact original evidence
+/// text of `discussion_anchors`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedAnchor {
+    pub source_revision: String,
+    pub evidence: String,
+}
+
+/// The agent that wrote a message or edit, run on the author's own device (D13).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AgentAuthor {
+    /// Stored provider id, for example `codex`.
+    pub provider: String,
+    pub model: String,
+}
+
+/// `Genesis`: what is shared and who hosts it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GenesisBody {
+    pub specification_title: String,
+    /// The specification folder's name, for the replica folder.
+    pub specification_folder: String,
+    pub project_label: String,
+    pub host_pin: String,
+    pub host_label: String,
+    /// The host's repository identity (D16): the lexicographically smallest root commit of its
+    /// HEAD, lowercase hex; never a remote URL or path. `None` outside a Git repository or before
+    /// its first commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_identity: Option<String>,
+}
+
+/// `MemberAdmitted`: maps the member ID in event actors to a person.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberAdmittedBody {
+    pub member: WireUuid,
+    pub pin: String,
+    pub label: String,
+    /// Wire role name.
+    pub role: String,
+}
+
+/// `MemberRoleChanged`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberRoleChangedBody {
+    pub member: WireUuid,
+    pub role: String,
+}
+
+/// `MemberRevoked`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MemberRevokedBody {
+    pub member: WireUuid,
+}
+
+/// `DiscussionCreated`. The record's actor is its creator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscussionCreatedBody {
+    pub conversation: WireUuid,
+    pub space: Space,
+    pub scope: Scope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<SharedAnchor>,
+    pub resolved: bool,
+}
+
+/// `MessagePosted`: a human message, or an agent's message when `agent` is present. The record's
+/// actor is the person (the agent's owner for agent messages).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessagePostedBody {
+    pub conversation: WireUuid,
+    pub message: WireUuid,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentAuthor>,
+}
+
+/// `MessageCorrected`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MessageCorrectedBody {
+    pub message: WireUuid,
+    pub version: u32,
+    pub body: String,
+}
+
+/// `DiscussionRenamed`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscussionRenamedBody {
+    pub conversation: WireUuid,
+    pub title: String,
+}
+
+/// `DiscussionResolved`, `DiscussionReopened` and `DiscussionDeleted`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiscussionRef {
+    pub conversation: WireUuid,
+}
+
+/// One file of a source manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ManifestFile {
+    /// Canonical specification-relative path (`SpecPath`).
+    pub relative_path: String,
+    /// Lowercase-hex SHA-256 of the exact bytes (`files::digest`).
+    pub digest: String,
+    pub size: u64,
+}
+
+/// `SourceRevisionPublished`: the complete file set after a change. The record's actor caused
+/// it; `agent` and `proposal` name the agent edit that produced it, if any.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceRevisionBody {
+    pub files: Vec<ManifestFile>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proposal: Option<WireUuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentAuthor>,
+}
+
+/// `ProposalPublished`: an Editor's agent edit waiting for the host's review (automatic
+/// application off).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalPublishedBody {
+    pub proposal: WireUuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<WireUuid>,
+    pub rationale: String,
+    pub files: Vec<String>,
+    pub agent: AgentAuthor,
+}
+
+/// `ProposalRejected`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProposalRejectedBody {
+    pub proposal: WireUuid,
+    pub reason: String,
+}
+
+// ---- Command inputs (guest → host) ----
+// Conversation and message IDs are chosen by the submitting guest and kept by the host, so a
+// pending local row and its committed row share one identity.
+
+/// `CreateDiscussion` (Commenter): a discussion with its first message.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreateDiscussionInput {
+    pub conversation: WireUuid,
+    pub space: Space,
+    pub scope: Scope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub anchor: Option<SharedAnchor>,
+    pub message: WireUuid,
+    pub body: String,
+}
+
+/// `PostMessage` (Commenter): a human message, or the author's own agent's answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PostMessageInput {
+    pub conversation: WireUuid,
+    pub message: WireUuid,
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<AgentAuthor>,
+}
+
+/// `CorrectOwnMessage` (Commenter, own human messages only).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CorrectMessageInput {
+    pub message: WireUuid,
+    pub body: String,
+}
+
+/// `RenameDiscussion`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RenameDiscussionInput {
+    pub conversation: WireUuid,
+    pub title: String,
+}
+
+// `ResolveDiscussion` and `ReopenDiscussion` take a [`DiscussionRef`].
+
+/// One file of an agent edit: the base it was made from and the complete new text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteEdit {
+    pub relative_path: String,
+    /// Lowercase-hex digest of the file the agent read; the host refuses the edit as
+    /// `StaleReview` when the current file differs (D12).
+    pub base_digest: String,
+    pub after_source: String,
+}
+
+/// The key of a committed `PublishProposal` receipt's `result` that names what became of the edit.
+pub const PROPOSAL_OUTCOME: &str = "outcome";
+/// [`PROPOSAL_OUTCOME`]: the edit was applied to the host's files.
+pub const PROPOSAL_APPLIED: &str = "applied";
+/// [`PROPOSAL_OUTCOME`]: the edit waits for the host's review.
+pub const PROPOSAL_AWAITING_REVIEW: &str = "awaiting_review";
+
+/// `PublishProposal` (Editor): an agent edit. With automatic application on, the host applies it
+/// at once when every base is current; otherwise it waits for the host's review. The receipt's
+/// `result` carries `{"outcome": "applied" | "awaiting_review"}` ([`PROPOSAL_OUTCOME`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishProposalInput {
+    pub proposal: WireUuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<WireUuid>,
+    pub rationale: String,
+    pub agent: AgentAuthor,
+    pub edits: Vec<RemoteEdit>,
+}
