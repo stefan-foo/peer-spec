@@ -735,7 +735,6 @@ export type CreationProposalSummary = {
 	predecessor_id: string | null,
 	conversation_id: string,
 	project_id: string,
-	run_id: string,
 	rationale: string,
 	title: string,
 	root: string,
@@ -745,7 +744,7 @@ export type CreationProposalSummary = {
 	status: CreationProposalStatus,
 	specification_id: string | null,
 	decided_at: string | null,
-};
+} & ProposalOrigin;
 
 /**
  *  The process recorded beside a data directory's lock. It is informational only: the lock, not
@@ -1686,8 +1685,17 @@ export type PeerPublication = {
 
 /**  One person's code context in a shared specification. */
 export type PersonContext = {
-	/**  The person's name; empty for this device's own person on a guest, who is "you". */
+	/**
+	 *  The person's name; empty for this device's own person on a guest, who is "you". Display
+	 *  only: two people may share a name, so interfaces match a person by `pin`.
+	 */
 	person: string,
+	/**
+	 *  The device key pin (lowercase hex) the host authenticated for this person: the identity
+	 *  interfaces match people on. `None` for this device's own person (matched by `is_self`)
+	 *  and for a member whose device is not recorded yet.
+	 */
+	pin: string | null,
 	is_self: boolean,
 	is_host: boolean,
 	/**  The checked-out branch, for information; `None` when detached or without code context. */
@@ -2161,6 +2169,11 @@ export type ReplicaLinkStatus = "Connecting" | "Connected" | { Reconnecting: {
 /**  One person in a shared specification. */
 export type ReplicaPerson = {
 	person: PersonRef,
+	/**
+	 *  The device key pin (lowercase hex) of a remote person, the identity interfaces match
+	 *  presence and code context on; `None` for this device's own person.
+	 */
+	pin: string | null,
 	role: ReplicaRole,
 	/**  Connected now (has a presence entry). */
 	present: boolean,
@@ -2591,9 +2604,8 @@ export type SourceSpanKind = "Text" | "Diagram";
 export type SpecificationOrigin = {
 	creation_proposal_id: string,
 	conversation_id: string,
-	run_id: string,
 	files: ([string, string])[],
-};
+} & ProposalOrigin;
 
 /**  A catalog identity that survives temporary source unavailability. */
 export type SpecificationRow = {

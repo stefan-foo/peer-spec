@@ -69,6 +69,9 @@ export function initials(name: string): string {
 /** One person in the avatar row. */
 export interface AvatarEntry {
   key: string;
+  /** The person's device key pin, which presence and code context match on; `null` for this device's person. */
+  pin: string | null;
+  /** Display only: two people may share a name. */
   name: string;
   isSelf: boolean;
   connected: boolean;
@@ -100,6 +103,7 @@ export function hostAvatars(share: ShareStatus, selfName: string | null): Avatar
     return [
       {
         key: "self",
+        pin: null,
         name: selfName ?? "You",
         isSelf: true,
         connected: true,
@@ -109,6 +113,7 @@ export function hostAvatars(share: ShareStatus, selfName: string | null): Avatar
   }
   return share.people.map((person) => ({
     key: person.pin,
+    pin: person.pin,
     name: person.label,
     isSelf: false,
     connected: person.connected,
@@ -120,6 +125,7 @@ export function hostAvatars(share: ShareStatus, selfName: string | null): Avatar
 export function guestAvatars(replica: ReplicaStatus): AvatarEntry[] {
   return replica.people.map((entry) => ({
     key: entry.person.id,
+    pin: entry.pin,
     name: entry.person.is_self ? "You" : entry.person.label,
     isSelf: entry.person.is_self,
     connected: entry.present,

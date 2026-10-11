@@ -85,14 +85,6 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
-/* The keyboard hints while the discussion's own turn runs, quiet like Claude Code's footer. */
-.composer-hints {
-  margin: calc(-1 * var(--space-1)) 0 0;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-  overflow-wrap: anywhere;
-}
-
 /* The control row: Refine at the start, the agent controls, the mode and Send at the end. */
 .composer-controls {
   display: flex;

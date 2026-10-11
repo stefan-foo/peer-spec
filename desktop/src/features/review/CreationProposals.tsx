@@ -2,7 +2,7 @@ import { type ReactElement, useEffect, useState } from "react";
 
 import { Button, Icon, InlineNotice } from "../../components";
 import type { CreationProposalSummary } from "../../generated/bindings";
-import { creationStatusLabels, isDecidable, revisionNumbers } from "./creationModel";
+import { creationProposer, creationStatusLabels, isDecidable, revisionNumbers } from "./creationModel";
 import { CreationReviewDialog } from "./CreationReviewDialog";
 import { type DiscussionCreations, useDiscussionCreations } from "./creationStore";
 import { fileCount } from "./reviewModel";
@@ -84,7 +84,13 @@ function CreationCard({
     store.want(id);
   }, [store, id]);
   const status = creationStatusLabels[row.status];
-  const facts = [`Revision ${String(revision)}`, ...(files === null ? [] : [fileCount(files)]), status];
+  const proposer = creationProposer(row);
+  const facts = [
+    ...(proposer === null ? [] : [proposer]),
+    `Revision ${String(revision)}`,
+    ...(files === null ? [] : [fileCount(files)]),
+    status,
+  ];
   return (
     <section
       className="proposal-card creation-card"

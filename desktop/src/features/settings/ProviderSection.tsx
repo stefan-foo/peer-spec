@@ -61,6 +61,7 @@ export function ProviderSection({
   const name = providerNames[provider];
   const [failure, setFailure] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [findAsked, setFindAsked] = useState(false);
 
   const save = useCallback(
     async (next: ProviderSettingsValue): Promise<void> => {
@@ -93,6 +94,10 @@ export function ProviderSection({
   const chosenPath = settings?.executable_path ?? null;
   const shownPath = chosenPath ?? status?.executable_path ?? null;
   const busy = saving || settings === null;
+  const found = shownPath !== null && shownPath !== "";
+
+  // Find asks every provider to be checked again; a check that ends without a program says so.
+  const findFailed = findAsked && !checking && !found && enabled;
 
   return (
     <section className="agent-provider" aria-label={name}>
@@ -124,7 +129,7 @@ export function ProviderSection({
           <div className="agent-provider-detail" data-stacked="true">
             <span className="agent-provider-label">Program</span>
             <span className="agent-provider-value">
-              {shownPath !== null && shownPath !== "" ? (
+              {found ? (
                 <PathText path={shownPath} />
               ) : (
                 <span className="settings-caption">{checking ? "Looking…" : "Not found"}</span>
@@ -142,8 +147,15 @@ export function ProviderSection({
                   Reset to automatic
                 </Button>
               ) : (
-                <Button size="small" disabled={busy || checking} onClick={onCheck}>
-                  Find automatically
+                <Button
+                  size="small"
+                  disabled={busy || checking}
+                  onClick={() => {
+                    setFindAsked(true);
+                    onCheck();
+                  }}
+                >
+                  Find
                 </Button>
               )}
               <Button size="small" disabled={busy} onClick={() => void choose()}>
@@ -168,6 +180,12 @@ export function ProviderSection({
               />
             </span>
           </div>
+          {findFailed && (
+            <InlineNotice title={`${name} program not found`}>
+              Peer Spec could not find the {name} program on this computer. Install {name}, or choose the path
+              of its program with Choose….
+            </InlineNotice>
+          )}
           {view?.guidance != null && (
             <InlineNotice severity="warning" title={`${name}: ${view.label.toLowerCase()}`}>
               {view.guidance}

@@ -460,3 +460,26 @@ fn a_transient_answer_is_sent_again_after_a_growing_delay_until_it_leaves_the_ou
             .is_empty()
     );
 }
+
+#[test]
+fn a_command_answered_transiently_too_often_is_no_longer_sent_again() {
+    let op = WireUuid(uuid::Uuid::new_v4());
+    let mut now = Instant::now();
+    let mut resends = TransientResends::default();
+    for _ in 1..MAX_TRANSIENT_ANSWERS {
+        assert_eq!(resends.failed(op, now), TransientAnswer::Resend);
+        now += Duration::from_secs(15);
+        assert_eq!(resends.take_due(now), vec![op]);
+    }
+    // The last answer settles the command; it is never due again.
+    assert_eq!(resends.failed(op, now), TransientAnswer::Exhausted);
+    assert!(resends.take_due(now + Duration::from_secs(60)).is_empty());
+
+    // Retry queues the message under a new operation, which gets its own resends.
+    let retried = WireUuid(uuid::Uuid::new_v4());
+    assert_eq!(resends.failed(retried, now), TransientAnswer::Resend);
+    assert_eq!(
+        resends.take_due(now + Duration::from_secs(1)),
+        vec![retried]
+    );
+}

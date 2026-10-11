@@ -301,6 +301,10 @@ impl ReplicaSink for FakeSink {
         self.receipts.lock().unwrap().push(receipt.clone());
     }
 
+    fn resends_exhausted(&self, receipt: &Receipt) {
+        self.receipt(receipt);
+    }
+
     fn link_state(&self, state: LinkState) {
         self.states.lock().unwrap().push(state);
     }

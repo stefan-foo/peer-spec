@@ -462,3 +462,73 @@ fn exact_creation_receipt_replay_reconciles_and_different_result_is_refused() {
         2
     );
 }
+
+/// Schema 25 tags creation evidence like change proposals: a local run's summary keeps its
+/// original `run_id` field and `creation-proposal-group` digest; a peer publication has its own
+/// digest domain, is stored with its origin columns and loads only while they state it.
+#[test]
+fn creation_origin_keeps_local_evidence_and_verifies_peer_publications() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let detail = fixture.propose();
+    let summary = serde_json::to_value(&detail.summary).unwrap();
+    assert_eq!(summary["run_id"].as_str(), detail.summary.origin.run_id());
+    assert!(summary.get("publication").is_none());
+    app.reject_creation_proposal(&detail.summary.proposal_id)
+        .unwrap();
+    let state = app.writer().unwrap();
+    let db = &state.store.connection;
+    let local = load(db, &detail.summary.proposal_id).unwrap();
+    let s = &local.summary;
+    let mut encoder = crate::digest::DigestEncoder::new("creation-proposal-group");
+    encoder
+        .text(&s.proposal_id)
+        .optional_text(s.predecessor_id.as_deref())
+        .text(s.origin.run_id().unwrap())
+        .text(&s.conversation_id)
+        .text(&s.project_id)
+        .text(&local.project_identity)
+        .text(&s.title)
+        .text(&s.rationale)
+        .text(&s.root)
+        .text(&s.folder)
+        .list(&local.files, |encoder, file| {
+            encoder.text(&file.relative_path).text(&file.digest);
+        });
+    assert_eq!(encoder.finish(), s.group_digest);
+
+    db.execute(
+        "INSERT INTO people(id,pin,label,is_self) VALUES('ana',?1,'Ana',0)",
+        ["a".repeat(64)],
+    )
+    .unwrap();
+    let mut peer = local.clone();
+    peer.summary.proposal_id = uuid::Uuid::new_v4().to_string();
+    peer.summary.status = CreationProposalStatus::Pending;
+    peer.summary.decided_at = None;
+    peer.summary.origin = ProposalOrigin::PeerPublication {
+        publication: crate::review::PeerPublication {
+            person_id: "ana".into(),
+            person_label: "Ana".into(),
+            agent_provider: "codex".into(),
+            agent_model: "gpt-5".into(),
+            session: uuid::Uuid::nil().to_string(),
+            operation: uuid::Uuid::nil().to_string(),
+        },
+    };
+    peer.summary.group_digest = group_digest(&peer);
+    assert_ne!(peer.summary.group_digest, local.summary.group_digest);
+    insert(db, &peer).unwrap();
+    let id = peer.summary.proposal_id.clone();
+    assert_eq!(load(db, &id).unwrap().summary.origin, peer.summary.origin);
+    // A column that no longer states the evidence's origin is refused.
+    db.execute(
+        "UPDATE creation_proposals SET agent_model='other' WHERE id=?1",
+        [&id],
+    )
+    .unwrap();
+    assert!(matches!(
+        load(db, &id),
+        Err(WorkbenchError::RecoveryRequired(_))
+    ));
+}

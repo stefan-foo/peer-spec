@@ -14,7 +14,7 @@ import { HomeProvider, useHome } from "../features/home/HomeState";
 import { HomeSidebarRow } from "../features/home/HomeSidebarRow";
 import { HomeView, ProjectPage } from "../features/home/HomeView";
 import { composerProjectAfterSelection } from "../features/home/startComposerModel";
-import { type CatalogSelection } from "../features/projects/treeModel";
+import { type CatalogSelection, specificationShownInDocument } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
@@ -131,7 +131,7 @@ function Workbench({
   const [joinOpen, setJoinOpen] = useState(false);
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
-  const { specificationId, openDiscussionIn, openProjectDiscussion } = useDiscussions();
+  const { specificationId, showViewOf, openDiscussionIn, openProjectDiscussion } = useDiscussions();
   const { chooseComposerProject } = useHome();
   const openDiscussionAtPassageIn = useOpenAtPassage();
   // One reading of what needs the person in the shown specification, for the Discussions tab's count
@@ -173,6 +173,18 @@ function Workbench({
     const chosen = composerProjectAfterSelection(null, selection);
     if (chosen !== null) chooseComposerProject(chosen);
   }, [selection, chooseComposerProject]);
+
+  // Choosing something in the sidebar shows it: a specification other than the selected one, or a
+  // file, opens in Document even where its Discussions view was shown. Selections that open a
+  // discussion (below) are not sidebar choices and keep the view they ask for.
+  const selectFromSidebar = useCallback(
+    (target: CatalogSelection | null) => {
+      const document = specificationShownInDocument(selection, target);
+      if (document !== null) showViewOf(document, "document");
+      onSelectionChange(target);
+    },
+    [selection, showViewOf, onSelectionChange],
+  );
 
   // A project discussion opens on its project page with its thread shown.
   const showProjectDiscussion = useCallback(
@@ -238,7 +250,8 @@ function Workbench({
                 />
                 <ProjectSidebar
                   selection={selection}
-                  onSelectionChange={onSelectionChange}
+                  onSelectionChange={selectFromSidebar}
+                  onOpenSpecificationDocument={onSelectionChange}
                   onSelectedEntryChange={onSelectedEntryChange}
                   footerLeading={
                     // macOS opens Settings from the app menu.

@@ -36,6 +36,8 @@
   min-width: 0;
   height: 100%;
   padding: 0 var(--space-3) 0 var(--space-5);
+  /* The bar never paints into the window controls after it, whatever the tools and tabs need. */
+  overflow: clip;
 }
 
 /* Only when the sidebar is hidden: its toggle, after the macOS window buttons. */
@@ -67,11 +69,21 @@
 /* That room between the title and the tools, holding the file strip (nothing on Home). */
 .toolbar-middle {
   display: flex;
-  /* The tabs stay whole while the title can still give room (see FileStrip.css for narrower). */
-  flex: 1 0 auto;
+  /*
+   * The tabs stay whole while the title can still give room: the title shrinks 1000 times as eagerly
+   * (it ends in an ellipsis), so the tabs lose nothing visible until the title is at its minimum or
+   * hidden. Then the tabs are what gives and the tools after them keep their place (FileStrip.css
+   * clips the document tabs and keeps Discussions).
+   */
+  flex: 1 1 auto;
   align-items: center;
-  min-width: var(--space-3);
+  min-width: 0;
   height: 100%;
+}
+
+/* The tools after the tabs never shrink, so they cannot be pushed under the window controls. */
+.toolbar > :not(.toolbar-middle, .toolbar-title) {
+  flex-shrink: 0;
 }
 
 .toolbar-group {
@@ -95,7 +107,7 @@
  * words whole up to 15rem and only then ends in an ellipsis; the file strip takes what is left.
  */
 .toolbar-title {
-  flex: 0 8 auto;
+  flex: 0 1000 auto;
   min-width: 5rem;
   max-width: 15rem;
   padding-block: var(--clip-bleed);
@@ -106,15 +118,6 @@
   color: var(--color-text);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/*
- * While the switcher names a document, the tabs need room for the quick tabs, that name and
- * Discussions; the title gives way (it ends in an ellipsis, its folder stays the tooltip) rather
- * than the name. With a quick tab shown the switcher is an icon and the title stays whole.
- */
-.toolbar-middle:has(.file-strip-switcher .file-strip-label) {
-  min-width: 24rem;
 }
 
 /* The files could not be listed; the sidebar says why. */
@@ -174,12 +177,6 @@
   .toolbar:has(.agent-status-button[data-state="needs-you"], .agent-status-button[data-state="working"])
     .toolbar-group-presentation {
     display: none;
-  }
-}
-
-@container content (width < 720px) {
-  .toolbar-middle {
-    flex-shrink: 1;
   }
 }
 

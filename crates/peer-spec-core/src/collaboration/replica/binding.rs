@@ -158,12 +158,14 @@ pub(crate) fn set_state(
     Ok(())
 }
 
-/// The guest's own checkout linked to a replica (D16): the canonical repository root and its
-/// folder identity.
+/// The guest's own checkout linked to a replica (D16): the canonical repository root, its
+/// folder identity and the registered local project whose trust (D39) the link goes through;
+/// `None` only for a checkout linked before schema 26.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LinkedCheckout {
     pub path: String,
     pub identity: String,
+    pub project_id: Option<String>,
 }
 
 /// The checkout linked to `specification_id`, if any.
@@ -173,12 +175,13 @@ pub(crate) fn linked_checkout(
 ) -> Result<Option<LinkedCheckout>, WorkbenchError> {
     Ok(connection
         .query_row(
-            "SELECT path,identity FROM replica_checkouts WHERE specification_id=?1",
+            "SELECT path,identity,project_id FROM replica_checkouts WHERE specification_id=?1",
             [specification_id],
             |row| {
                 Ok(LinkedCheckout {
                     path: row.get(0)?,
                     identity: row.get(1)?,
+                    project_id: row.get(2)?,
                 })
             },
         )
@@ -193,10 +196,16 @@ pub(crate) fn set_linked_checkout(
 ) -> Result<(), WorkbenchError> {
     match checkout {
         Some(checkout) => connection.execute(
-            "INSERT INTO replica_checkouts(specification_id,path,identity) VALUES(?1,?2,?3)
+            "INSERT INTO replica_checkouts(specification_id,path,identity,project_id)
+             VALUES(?1,?2,?3,?4)
              ON CONFLICT(specification_id) DO UPDATE SET path=excluded.path,
-                identity=excluded.identity",
-            params![specification_id, checkout.path, checkout.identity],
+                identity=excluded.identity,project_id=excluded.project_id",
+            params![
+                specification_id,
+                checkout.path,
+                checkout.identity,
+                checkout.project_id
+            ],
         )?,
         None => connection.execute(
             "DELETE FROM replica_checkouts WHERE specification_id=?1",
