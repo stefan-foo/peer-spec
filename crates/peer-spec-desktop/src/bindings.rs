@@ -31,9 +31,10 @@ use peer_spec_core::conversations::{
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage, DiscussionOwner,
 };
-use peer_spec_core::discussions::DiscussionAnchor;
+use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
 use peer_spec_core::preferences::{
-    AgentEditPreferences, InlineChatDefaults, PresentationPreferences,
+    AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelVisibility,
+    PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -93,6 +94,8 @@ fn types() -> Types {
         .register::<AddProjectResult>()
         .register::<ProjectTrust>()
         .register::<PresentationPreferences>()
+        .register::<ReadingHistory>()
+        .register::<DocumentReading>()
         .register::<ChosenFolder>()
         .register::<FreshStarted>()
         .register::<ChangeFeedEvent>()
@@ -133,6 +136,7 @@ fn types() -> Types {
         .register::<ResolutionTarget>()
         .register::<DiscussionDeletionPreview>()
         .register::<DiscussionAnchor>()
+        .register::<SpecificationDiscussionAnchor>()
         .register::<AnchorKind>()
         .register::<AnchorResolution>()
         .register::<AttachmentBasis>()
@@ -151,6 +155,7 @@ fn types() -> Types {
         .register::<AgentConfiguration>()
         .register::<AgentSetup>()
         .register::<AgentSwitches>()
+        .register::<ModelVisibility>()
         .register::<ContainmentStatusView>()
         .register::<ClaudeCodeSettings>()
         .register::<CodexSettings>()

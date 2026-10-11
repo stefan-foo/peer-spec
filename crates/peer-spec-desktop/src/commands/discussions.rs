@@ -13,7 +13,9 @@ use peer_spec_core::conversations::{
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
 };
-use peer_spec_core::discussions::{DiscussionAnchor, ReattachmentRequest};
+use peer_spec_core::discussions::{
+    DiscussionAnchor, ReattachmentRequest, SpecificationDiscussionAnchor,
+};
 use peer_spec_core::{
     DocumentSelection, Lane, RenderedSelection, WorkbenchError, WorkbenchFailure,
 };
@@ -119,6 +121,20 @@ pub async fn read_conversation_anchor(
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.read_conversation_anchor(&conversation_id, None)
+    })
+    .await
+}
+
+/// Every posted inline discussion of a specification with its anchor, oldest first, in one core
+/// read; a discussion whose anchor cannot be read carries its failure.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn discussion_anchors(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+) -> Result<Vec<SpecificationDiscussionAnchor>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.discussion_anchors(&specification_id)
     })
     .await
 }
