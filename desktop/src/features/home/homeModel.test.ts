@@ -146,7 +146,7 @@ describe("Needs you, Working and project discussions", () => {
   it("splits an inbox page into what waits for the person and what runs, in the core's order", () => {
     const groups = ["NeedsInput", "Working", "ReadyForReview", "Unread", "Recent"] as const;
     const page = groups.map((group) => waiting(group, { group }));
-    expect(needsYouRows(page).map((row) => row.discussion.id)).toEqual(["NeedsInput", "ReadyForReview"]);
+    expect(needsYouRows(page).map((row) => row.discussion.id)).toEqual(["NeedsInput"]);
     expect(workingRows(page).map((row) => row.discussion.id)).toEqual(["Working"]);
   });
 

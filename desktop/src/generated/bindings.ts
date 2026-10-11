@@ -279,7 +279,7 @@ export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
 
 /**
  *  Durable attention and unread agent replies across the open catalog. Items are bounded,
- *  while `attention_count` covers every NeedsInput ("needs you") and ReadyForReview discussion.
+ *  while `attention_count` covers every NeedsInput ("needs you") discussion (REQ-091.1).
  */
 export type BellPage = {
 	items: DiscussionInboxRow[],
@@ -880,7 +880,7 @@ export type DiscussionGroup =
 
 /**
  *  Counts of all open discussions in the requested catalog/project scope, independent of paging
- *  and of the visibility filter. Waiting for you is `needs_input + ready_for_review` (REQ-078.1).
+ *  and of the visibility filter. Waiting for you counts NeedsInput only (REQ-078.1, REQ-091.1).
  */
 export type DiscussionGroupCounts = {
 	needs_input: number,
@@ -1128,6 +1128,8 @@ export type EditingJob = {
 	 *  order, including a paused queue; absent for any other job.
 	 */
 	queue_position: number | null,
+	/**  One-based place in One session, counting an active request before waiting requests. */
+	session_position: number | null,
 	/**  The job's state needs the person's attention ([`EditingJobState::needs_attention`]). */
 	needs_attention: boolean,
 	/**
@@ -1168,7 +1170,9 @@ export type EditingJob = {
 export type EditingJobState = "Queued" | "Running" | "WaitingForReview" | "Applied" | "AlreadySatisfied" | "NoChanges" | "Failed" | "Cancelled" | "Rejected" | "RecoveryRequired" | "NeedsResubmission" | "Skipped" | "NeedsClarification";
 
 /**  Per-specification execution policy; changes activate after existing editing work settles. */
-export type EditingMode = "ParallelSessions" | "SequentialSessions" | "SingleWorker";
+export type EditingMode = "ParallelSessions" | "SequentialSessions" | 
+/**  One persistent specification session for every Ask and Edit, in submission order. */
+"SingleWorker";
 
 /**  Defaults for subsequently submitted jobs; specification overrides replace this explicit snapshot. */
 export type EditingOptions = {
@@ -2383,6 +2387,20 @@ export type RunContainmentView = {
 	/**  `null` only for an empty record. */
 	weakest_label: Enforcement | null,
 } & RunContainment;
+
+/**  Provider-reported work metadata; no raw reasoning, tool output or file contents are retained. */
+export type RunWorkStep = {
+	kind: RunWorkStepKind,
+	label: string,
+	detail: string | null,
+	/**  UTC observation time of a reported start; absent for completion-only evidence. */
+	started_at: string | null,
+	/**  UTC observation time of a reported completion; Stop never infers completion. */
+	ended_at: string | null,
+};
+
+/**  A provider's reported activity class. Truncated is a retention notice, never agent activity. */
+export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Command" | "FileEdit" | "ToolCall" | "Truncated";
 
 /**
  *  Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never

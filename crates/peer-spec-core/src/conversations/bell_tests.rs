@@ -46,7 +46,7 @@ fn scn_271_bell_survives_reopen_from_same_data_directory_and_empties_after_revie
     let conversation = post(&app, &fixture.specification_id, "Another discussion");
     reply(&app, &conversation);
     let before = app.bell(20).unwrap();
-    assert_eq!(before.attention_count, 1);
+    assert_eq!(before.attention_count, 0);
     assert_eq!(before.items.len(), 2);
     assert_eq!(
         before.items[0].discussion.group,
@@ -111,9 +111,9 @@ fn bell_orders_needs_input_review_then_replies_without_duplicates_and_counts_bey
             first.as_str()
         ]
     );
-    assert_eq!(app.bell(1).unwrap().attention_count, 2);
+    assert_eq!(app.bell(1).unwrap().attention_count, 1);
     assert!(app.bell(0).unwrap().items.is_empty());
-    assert_eq!(app.bell(0).unwrap().attention_count, 2);
+    assert_eq!(app.bell(0).unwrap().attention_count, 1);
 }
 
 #[test]

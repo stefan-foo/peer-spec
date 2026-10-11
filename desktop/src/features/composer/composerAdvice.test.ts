@@ -218,17 +218,17 @@ describe("wording", () => {
       "The agent is unavailable: missing",
     );
     expect(sendUnavailableMessage({ ModeChangePending: { selected_mode: "SingleWorker" } })).toContain(
-      "Switching to Single worker.",
+      "Switching to One session.",
     );
     expect(sendUnavailableMessage({ EffortUnsupported: { model: "m", effort: "x" } })).toBe(
       "Choose a supported reasoning effort for this model.",
     );
   });
 
-  it("calls the agent mode Submit work when the worker takes the draft", () => {
-    expect(modeLabel("agent", { ...readyState, editing_action: "SubmitWork" })).toBe("Submit work");
-    expect(modeLabel("agent", readyState)).toBe("Agent");
-    expect(modeLabel("ask", null)).toBe("Ask");
+  it("keeps Ask/Edit names independent of the session destination", () => {
+    expect(modeLabel("agent")).toBe("Edit");
+    expect(modeLabel("comment")).toBe("Comment");
+    expect(modeLabel("ask")).toBe("Ask");
   });
 
   it("asks for a specification in a project discussion's Agent mode", () => {

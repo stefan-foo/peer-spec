@@ -1,0 +1,58 @@
+import { useEffect, useState } from "react";
+import { InlineNotice } from "../../components";
+import type { AgentRun } from "../../generated/bindings";
+import { isActiveStatus } from "./runPresentation";
+import { useRunWork } from "./useRunWork";
+import { workLineModel } from "./workLineModel";
+import "./workLine.css";
+
+/** Live work evidence, expanded during work and folded when the provider turn settles. */
+export function WorkLine({ run }: { run: AgentRun }) {
+  const evidence = useRunWork(run);
+  const active = isActiveStatus(run.status);
+  const [disclosure, setDisclosure] = useState({ runId: run.run_id, active, open: active });
+  const [now, setNow] = useState(Date.now);
+  if (disclosure.runId !== run.run_id || disclosure.active !== active) {
+    setDisclosure({ runId: run.run_id, active, open: active });
+  }
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => {
+      setNow(Date.now());
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [active]);
+  const model = workLineModel(run.status, evidence?.steps ?? null, now);
+  return (
+    <div className="agent-work-line">
+      <details
+        open={disclosure.open}
+        onToggle={(event) => {
+          setDisclosure({ ...disclosure, open: event.currentTarget.open });
+        }}
+      >
+        <summary title="Duration of reported work, from provider step observation times">
+          {model.summary}
+        </summary>
+        {evidence === null ? (
+          <p>Loading work steps…</p>
+        ) : (
+          <ol>
+            {model.steps.map((step, index) => (
+              <li key={index}>
+                <span>{step.label}</span>
+                {step.detail !== null && <p>{step.detail}</p>}
+                {step.completion !== null && <small>{step.completion}</small>}
+              </li>
+            ))}
+          </ol>
+        )}
+      </details>
+      {evidence?.failure !== null && evidence?.failure !== undefined && (
+        <InlineNotice title="Couldn’t read work steps">{evidence.failure}</InlineNotice>
+      )}
+    </div>
+  );
+}

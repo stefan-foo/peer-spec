@@ -19,6 +19,7 @@ import {
 import { useRunContainment, useRunOutcome } from "./useRunData";
 
 import "./agent.css";
+import { WorkLine } from "./WorkLine";
 
 /** The tallest the streamed provisional answer grows before it scrolls (`agent.md` §5). */
 const provisionalMaximumHeight = 150;
@@ -69,6 +70,7 @@ export function AgentRunArea({
       {readFailure !== null && <InlineNotice title="Couldn’t read the agent run">{readFailure}</InlineNotice>}
       {shown !== null && (
         <>
+          <WorkLine run={shown} />
           <div className="agent-run-line" title={modelAndEffort(shown)}>
             {active && <span className="composer-progress" aria-hidden="true" />}
             {/* A run of another discussion is another element, so a switch is not announced as a change. */}
