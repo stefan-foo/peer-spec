@@ -228,6 +228,10 @@
   background: var(--color-toolbar);
   font-size: var(--font-size-caption);
 }
+/* The bar takes the focus only to keep it when a stepped control is disabled; it draws no ring. */
+.reader-review-bar:focus {
+  outline: none;
+}
 .reader-review-row,
 .reader-review-unplaced,
 .proposal-record {
