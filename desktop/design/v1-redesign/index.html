@@ -117,7 +117,11 @@ p { margin: 0; }
 .pill, .crumb .proj { white-space: nowrap; }
 .crumb { flex: 0 1 auto; }
 .pill { height: 26px; display: inline-flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 13px; border: 0; cursor: pointer; font-weight: 500; flex: none; }
-.pill.att { background: var(--att-soft); color: var(--att); }
+.pill.agents { padding: 0; gap: 0; background: transparent; border: 1px solid var(--line); overflow: hidden; }
+.pill.agents > span { display: inline-flex; align-items: center; gap: 6px; height: 100%; padding: 0 10px; }
+.pill.agents .need { background: var(--att-soft); color: var(--att); }
+.pill.agents .work { color: var(--t2); }
+.pill.agents:hover .work { background: var(--hover); }
 .pill .dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .pill.work { background: transparent; color: var(--t2); }
 .spin { width: 12px; height: 12px; border-radius: 50%; border: 1.6px solid currentColor; border-right-color: transparent; animation: spin 1s linear infinite; flex: none; }
@@ -292,7 +296,7 @@ p { margin: 0; }
 .irow .a { grid-row: 1 / span 2; grid-column: 3; }
 .irow .k { grid-row: 1 / span 2; width: 64px; }
 .recent { display: grid; gap: 2px; }
-.rrow { display: grid; grid-template-columns: 1fr auto; padding: 8px; border-radius: 8px; cursor: pointer; }
+.rrow { display: grid; grid-template-columns: 1fr; padding: 8px; border-radius: 8px; cursor: pointer; }
 .rrow:hover { background: var(--hover); }
 .rrow .t { font-weight: 500; }
 .rrow .m { color: var(--t3); font-size: 12px; }
@@ -364,6 +368,61 @@ p { margin: 0; }
 .mact { display: flex; flex-wrap: wrap; gap: 4px 14px; }
 .mact span { color: var(--t2); cursor: pointer; }
 .mact span:hover { color: var(--t1); }
+.ptabs { display: inline-flex; gap: 2px; }
+.pnl-head .ttl { overflow: hidden; }
+.ptabs span { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; color: var(--t2); cursor: pointer; font-weight: 500; white-space: nowrap; }
+.ptabs span:hover { background: var(--hover); }
+.ptabs span.on { background: var(--selected); color: var(--t1); }
+.ptabs i { font-style: normal; color: var(--t3); font-weight: 400; font-size: 12px; }
+.av { width: 22px; height: 22px; border-radius: 50%; background: #7b61c9; color: #fff; display: inline-grid; place-items: center; font: 600 9.5px/1 var(--f-app); flex: none; }
+.av.p2 { background: #2f8f7a; } .av.p3 { background: #c2554d; } .av.p4 { background: #5b7fb5; }
+.faces { display: flex; flex: none; }
+.faces .av { box-shadow: 0 0 0 2px var(--chrome); }
+.faces .av + .av { margin-left: -3px; }
+.btn.share { height: 26px; flex: none; }
+.agentpane { overflow: auto; padding: 4px 6px 10px; }
+.ag-now { margin: 6px 6px 4px; padding: 8px 10px; border-radius: 8px; background: var(--acc-soft); display: grid; gap: 6px; }
+.ag-h { display: flex; align-items: center; gap: 8px; color: var(--acc); }
+.ag-h .grow { flex: 1; }
+.ag-item { display: flex; gap: 10px; align-items: flex-start; padding: 8px; border-radius: 7px; }
+.ag-item:hover { background: var(--hover); }
+.ag-item > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ag-item .m, .sharepop .m { color: var(--t3); font-size: 12px; }
+.ag-item .acts { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.ag-item.done { opacity: .7; }
+.ag-now .ag-item { padding: 0; }
+.ag-now .ag-item:hover { background: none; }
+.grip { color: var(--t3); cursor: grab; letter-spacing: -2px; }
+.ag-foot { margin: 10px 8px 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--t3); font-size: 12px; line-height: 1.5; }
+.ag-foot a { color: var(--acc); }
+.starter { gap: 8px; }
+.starter .vis { color: var(--t2); font-size: 12px; display: inline-flex; gap: 2px; align-items: center; }
+.starter .vis svg { width: 12px; height: 12px; }
+.sharepop { position: absolute; top: 44px; right: 230px; left: auto; bottom: auto; width: 380px; z-index: 40; padding: 8px 0; }
+.sp-h { padding: 4px 14px 8px; display: grid; gap: 2px; border-bottom: 1px solid var(--line); }
+.sp-req { margin: 8px 10px 2px; padding: 8px 10px; border-radius: 8px; background: var(--att-soft); display: flex; gap: 10px; align-items: center; }
+.sp-p, .sp-row { display: flex; align-items: center; gap: 10px; padding: 6px 14px; }
+.sp-p .grow, .sp-row .grow { flex: 1; min-width: 0; }
+.role { color: var(--t2); display: inline-flex; gap: 2px; align-items: center; cursor: pointer; }
+.role svg { width: 12px; height: 12px; }
+.pres-host { position: relative; }
+.presence { position: absolute; left: -22px; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: #2f8f7a; cursor: pointer; }
+.presence b { position: absolute; left: -2px; top: -16px; font: 600 10px/14px var(--f-app); color: #fff; background: #2f8f7a; padding: 0 5px; border-radius: 4px 4px 4px 0; white-space: nowrap; }
+.cite { color: var(--acc); font: 13px var(--f-mono); text-decoration: none; border-bottom: 1px dotted var(--acc); cursor: pointer; }
+.diagram { margin: 4px 0 14px; border: 1px solid var(--line); border-radius: 8px; padding: 10px; }
+.diagram svg { width: 100%; height: auto; display: block; }
+.dg rect { fill: var(--paper); stroke: var(--t3); stroke-width: 1.2; }
+.dg text { fill: var(--t1); font: 12px var(--f-app); text-anchor: middle; }
+.dg text.lb { fill: var(--t3); font-size: 11px; }
+.dg path { stroke: var(--t2); stroke-width: 1.4; fill: none; }
+.diagram figcaption { color: var(--t3); font-size: 11.5px; margin-top: 4px; }
+.codepeek { overflow: auto; padding: 10px 0; }
+.codepeek pre { margin: 6px 0; font: 12px/18px var(--f-mono); color: var(--t1); }
+.codepeek .ln { display: block; padding: 0 12px 0 0; white-space: pre; }
+.codepeek .ln i { display: inline-block; width: 40px; padding-right: 12px; text-align: right; color: var(--t3); font-style: normal; user-select: none; }
+.codepeek .ln.cited { background: var(--anchor-quiet); }
+.c-kw { color: #b0408a; } .c-ty { color: var(--acc); } .c-cm { color: var(--t3); font-style: italic; }
+.cp-meta { padding: 0 12px; color: var(--t3); font-size: 12px; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -421,11 +480,11 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 .shots figcaption { padding: 10px 12px; font-size: 13px; line-height: 1.45; color: var(--pg-muted); }
 .shots figcaption b { color: var(--pg-fg); font-weight: 600; display: block; }
 .three { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-.card { background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 10px; padding: 14px 16px; display: grid; gap: 8px; align-content: start; font-size: 14px; line-height: 1.5; }
+.card { padding: 12px 0 0; border-top: 1px solid var(--pg-line); display: grid; gap: 8px; align-content: start; font-size: 14px; line-height: 1.5; }
 .card h4 { font-size: 15px; font-weight: 600; }
 .card ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
 .card .k { font: 500 12px var(--f-mono); color: var(--pg-muted); }
-.opt { position: relative; }
+.opt { position: relative; background: var(--pg-card); border: 1px solid var(--pg-line); border-radius: 10px; padding: 14px 16px; }
 .opt.rec { border-color: var(--pg-accent); box-shadow: 0 0 0 1px var(--pg-accent); }
 .opt .badge { font: 600 11px/18px var(--f-mono); color: var(--pg-accent); }
 .wire { height: 92px; border-radius: 6px; border: 1px solid var(--pg-line); background: var(--pg-bg); display: grid; gap: 3px; padding: 4px; }
@@ -456,6 +515,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 .typescale div:last-child { border: 0; }
 .typescale code { font-size: 11.5px; background: none; color: var(--pg-muted); padding: 0; }
 .phase { display: grid; gap: 10px; }
+.three { gap: 20px 28px; }
 .phase h3 { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .phase h3 small { font: 500 12.5px var(--f-mono); color: var(--pg-muted); }
 .agent-flow { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0; border: 1px solid var(--pg-line); border-radius: 10px; overflow: hidden; background: var(--pg-card); }
@@ -479,20 +539,14 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
     <div class="status"><span>Peer Spec desktop · Tauri</span><span>Proposal · 11 Oct 2026</span><b>Not authorized for implementation</b></div>
     <h1>Peer Spec V1 redesign</h1>
     <p class="lede">An audit of the current desktop app and a proposal for a calmer, faster V1 built around one loop: read a specification, question or change part of it with an agent, review what comes back, accept it into the file.</p>
-    <ul class="moves">
-      <li><b>One navigator, discussions on the right</b>The macOS pinnable rail returns as a Discussions panel beside the document. No second column on the left.</li>
-      <li><b>A quieter navigator</b>Single-line rows, no repeated icons or paths, no document rows. Pinned, or sliding over on demand.</li>
-      <li><b>Bars with one job each</b>The title bar holds context and search; a document bar holds tabs and Read/Source.</li>
-      <li><b>Agents as collaborators, not chat</b>Work is delegated, tracked, and returned as reviewable changes, with one "needs you" meaning everywhere.</li>
-      <li><b>Motion and memory</b>Panels move with the content, and every layout choice survives a restart. Settings becomes a page.</li>
-    </ul>
+    <p class="lede" style="color:var(--pg-fg)">The main changes: discussions move to a pinnable panel on the right of the document; the left navigator gets quieter; agent work gets one place to see what runs, what waits and what needs you; comments can target a word, a selection or any element; Settings becomes a page; sharing a specification with people on the network gets a visible home in the title bar.</p>
   </header>
 
   <!-- ===================== PROTOTYPE ===================== -->
   <section class="stage" id="prototype" aria-label="Interactive prototype">
     <div class="controls">
       <div class="ctl"><span>Screen</span><div class="seg" data-ctl="scene">
-        <button data-v="read" aria-pressed="true">Reading</button><button data-v="thread">Thread</button><button data-v="review">Review</button><button data-v="home">Home</button><button data-v="project">Project</button><button data-v="settings">Settings</button><button data-v="agents">Agent work</button>
+        <button data-v="read" aria-pressed="true">Reading</button><button data-v="thread">Thread</button><button data-v="review">Review</button><button data-v="home">Home</button><button data-v="project">Project</button><button data-v="settings">Settings</button><button data-v="agent">Agent tab</button><button data-v="agents">Agent work</button>
       </div></div>
       <div class="ctl"><span>Navigator</span><div class="seg" data-ctl="nav"><button data-v="pinned" aria-pressed="true">Pinned</button><button data-v="unpinned">Unpinned</button></div></div>
       <div class="ctl"><span>Discussions</span><div class="seg" data-ctl="pnl"><button data-v="pinned" aria-pressed="true">Pinned</button><button data-v="floating">Floating</button><button data-v="closed">Closed</button></div></div>
@@ -510,13 +564,14 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <a href="#audit">1 · Current state</a>
       <a href="#recs">2 · Recommendations</a>
       <a href="#agents">3 · Working with agents</a>
-      <a href="#navigation">4 · Navigation options</a>
-      <a href="#settings">5 · Settings</a>
-      <a href="#motion">6 · Interaction spec</a>
-      <a href="#language">7 · Design language</a>
-      <a href="#perf">8 · Performance</a>
-      <a href="#plan">9 · V1 plan</a>
-      <a href="#decide">10 · Decisions</a>
+      <a href="#collab">4 · Sharing and code</a>
+      <a href="#navigation">5 · Navigation options</a>
+      <a href="#settings">6 · Settings</a>
+      <a href="#motion">7 · Interaction spec</a>
+      <a href="#language">8 · Design language</a>
+      <a href="#perf">9 · Performance</a>
+      <a href="#plan">10 · V1 plan</a>
+      <a href="#decide">11 · Decisions</a>
     </nav>
     <main>
 
@@ -587,7 +642,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <li>Resume where you left off (last document and position).</li>
       <li>Review triage keys: J/K, A/R, undo.</li>
       <li>Comment anywhere: a word, a selection or any element, with avatar pins in the text instead of the gutter "+".</li>
-      <li>An agent work view: every delegated task, its state, and what it returned (section 3).</li>
+      <li>An Agent work tab and popover: what runs, what waits, what needs you (section 3).</li><li>Sharing in the title bar: invite, admit, roles, presence (section 4).</li><li>Code citations open a read-only code peek; diagrams pan and zoom.</li>
       <li>Outline from the breadcrumb, Settings search.</li>
     </ul></div>
   </div>
@@ -597,15 +652,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 <section class="s" id="agents">
   <h2><small>3</small>Working with agents</h2>
   <div class="prose">
-    <p>Agent tools changed shape in the last year. People no longer only chat with an assistant; they <b>delegate</b> work that runs in the background, often several tasks at once, and comes back as a <b>reviewable change</b>. The person's role moves from typing to directing and reviewing. The tools converge on a few patterns, and Peer Spec already has most of the parts. What it lacks is presenting them as one model of delegated work rather than as chat with scattered status.</p>
-  </div>
-  <div class="agent-flow" aria-label="Lifecycle of a delegated task">
-    <div><span class="k">1 · Delegate</span><b>Ask or Edit</b>From a passage, a thread, Home or a project. The request names its scope.</div>
-    <div><span class="k">2 · Plan</span><b>Optional gate</b>For multi-file or whole-spec work the agent proposes a plan to approve or edit first.</div>
-    <div><span class="k">3 · Working</span><b>Steer, queue, stop</b>Follow-ups queue and can be taken back until read; steer now; stop.</div>
-    <div><span class="k">4 · Needs you</span><b>Questions are a state</b>Answered inline with choices, from anywhere the task is listed.</div>
-    <div><span class="k">5 · Ready for review</span><b>Changes, not chat</b>Inline diffs with accept, reject, and "revise this" back to the agent.</div>
-    <div><span class="k">6 · Done</span><b>Provenance</b>Every applied change records who asked, which agent and run, and who accepted it.</div>
+    <p>Current agent tools let people hand off work that runs in the background, often several requests at once, and comes back as changes to review. Peer Spec already has most of the parts: discussions, questions, follow-ups, steering, proposals and edit history. Their state is spread over a badge, a pill, a popover and the composer, so it is hard to see what runs and what waits. The table compares common patterns with what Peer Spec does today.</p>
   </div>
   <div class="tw"><table class="t">
     <thead><tr><th>Pattern in current tools</th><th>Where it is used</th><th>Peer Spec today</th><th>V1 proposal</th></tr></thead>
@@ -635,9 +682,36 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
   <div class="prose"><p>Sources: Claude Code documentation (agent view, permission modes, checkpointing, cloud sessions), GitHub Spec Kit repository, Linux Foundation AAIF announcement, Zed external agents documentation; OpenAI Codex, Copilot, Cursor, Jules, Kiro and Devin pages were read only through search summaries and need a check before anything is copied. Peer Spec's differentiator stays the document: the agents' work is judged where the text lives, with people and agents in the same thread.</p></div>
 </section>
 
+<!-- ===================== COLLAB ===================== -->
+<section class="s" id="collab">
+  <h2><small>4</small>Sharing, presence and code</h2>
+  <div class="prose">
+    <p>SPEC-009 defines sharing on the local network: a host shares one specification and its project's discussions; others join by finding it nearby or through an invitation link; a first pairing compares a 6-digit code; known people rejoin in one click. Roles are host, contributor and viewer, and only the host accepts changes. Each person sees where the others are reading and can follow them. Private conversations stay private until their owner publishes them. None of this has a place in the current window. Open the prototype's <b>Reading</b> screen and press <b>Shared</b> in the title bar.</p>
+  </div>
+  <div class="tw"><table class="t">
+    <thead><tr><th>SPEC-009 feature</th><th>Where it lives in V1</th></tr></thead>
+    <tbody>
+      <tr><td>Share, stop sharing, visible nearby, invitation link, Secured or Open join</td><td>The <b>Share</b> button in the title bar (shown only when Collaboration is on in Settings) opens one popover. It reads "Shared" while a session runs.</td></tr>
+      <tr><td>Join requests and the pairing code</td><td>Shown at the top of the same popover with Admit and Decline, and as a "needs you" item in Agent work so a request is never missed.</td></tr>
+      <tr><td>People and roles</td><td>Listed in the popover with a role menu (contributor, viewer); avatars of present people sit in the title bar.</td></tr>
+      <tr><td>Presence and Follow</td><td>A coloured bar with the person's name beside the block they read; clicking it or their avatar follows them, and scrolling stops following.</td></tr>
+      <tr><td>Private conversations</td><td>The start field has a Shared / Private choice; private rows carry a "Private" label; Make public opens the disclosure preview.</td></tr>
+      <tr><td>Join a session (guest side)</td><td>Nearby sessions appear on Home under "Shared with you" with Join; an invitation link opens the same join flow.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Agent requests from several people</h3>
+  <div class="prose">
+    <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. The proposal keeps both modes (at the same time, one at a time) and adds one routing rule, which works in either mode: <b>every request belongs to the thread and person it came from</b>. Answers and clarifying questions go back to that thread, so Avery's question reaches Avery, not the host. Only what needs host authority reaches the host: allowing a guest's request to run on the host's agent (setting: ask me first, allow, off) and accepting changes.</p>
+  </div>
+  <h3>Code and diagrams</h3>
+  <div class="prose">
+    <p>Specifications describe architecture, so they cite code and draw diagrams. A citation such as <code>discussions/owner.rs:41</code> opens a read-only <b>code peek</b> in the panel, highlighted, with the cited lines marked and "Open in editor"; the agent reads the same file when it answers. Mermaid diagrams render in place with pan and zoom (already built). Source view stays for the raw Markdown. Code blocks keep syntax highlighting. Try the citation under REQ-079 in the prototype.</p>
+  </div>
+</section>
+
 <!-- ===================== NAVIGATION ===================== -->
 <section class="s" id="navigation">
-  <h2><small>4</small>Navigation options</h2>
+  <h2><small>5</small>Navigation options</h2>
   <div class="prose"><p>The main decision is where discussions live relative to the document and the project navigator. Four shapes were considered; the schematic shows the window at 1280 px with the regions to scale.</p></div>
   <div class="three">
     <div class="card opt rec"><span class="badge">Recommended</span><h4>A · Navigator left, pinnable panel right</h4>
@@ -670,7 +744,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 
 <!-- ===================== SETTINGS ===================== -->
 <section class="s" id="settings">
-  <h2><small>5</small>Settings</h2>
+  <h2><small>6</small>Settings</h2>
   <div class="prose">
     <p>Today Settings is a 720×560 dialog opened from a gear in the sidebar footer. It has seven pages; four of them are about the agent. It shows the open specification's agent mode, which changes with whatever is behind the dialog, and it asks for a model in three places on one page. Most rows carry an info button, and controls sit at different horizontal positions.</p>
     <p>The proposal keeps every setting and the existing save rules (choices save at once, text has Revert and Save). It changes where Settings lives and how it is organised. Open the <b>Settings</b> screen in the prototype to see it.</p>
@@ -695,7 +769,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 
 <!-- ===================== MOTION / INTERACTION ===================== -->
 <section class="s" id="motion">
-  <h2><small>6</small>Interaction specification</h2>
+  <h2><small>7</small>Interaction specification</h2>
   <div class="prose"><p>Panels move with the content. The technique is FLIP: apply the final layout once, then animate only <code>transform</code> from the old positions to the new ones. The document is laid out a single time, at its final width, so a 2 MB specification animates as smoothly as an empty one. Try both:</p></div>
   <div class="flipdemo">
     <div class="fd"><div class="head">Today: <code>display: none</code><button data-demo="jump">Toggle sidebar</button></div><div class="box" id="demo-jump"><div class="sb"><i></i><i></i><i></i><i></i></div><div class="ct"><i></i><i></i><i></i><i></i><i></i></div></div></div>
@@ -743,8 +817,8 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 
 <!-- ===================== LANGUAGE ===================== -->
 <section class="s" id="language">
-  <h2><small>7</small>Design language</h2>
-  <div class="prose"><p>Internal name: <b>Margin</b>. The document is the paper, the chrome is the desk around it, and discussion lives in the margin. Chrome is one step off the paper and separated by 1 px lines, never shadows. Shadows belong only to things that float. One accent (the platform blue) for focus, the active item and the primary action. Amber means "needs you" and nothing else. Green and red appear only inside changes. The app keeps the system UI face on every platform; no web fonts.</p></div>
+  <h2><small>8</small>Design language</h2>
+  <div class="prose"><p>The document is the brightest surface. Chrome is one step off the paper and separated by 1 px lines, never shadows. Shadows belong only to things that float. One accent (the platform blue) for focus, the active item and the primary action. Amber means "needs you" and nothing else. Green and red appear only inside changes. The app keeps the system UI face on every platform; no web fonts.</p></div>
   <div class="swatches" id="swatches"></div>
   <div class="typescale">
     <div><code>title · 20/26 600</code><span style="font-size:20px;font-weight:600">Chat-first discussions</span></div>
@@ -774,7 +848,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 
 <!-- ===================== PERFORMANCE ===================== -->
 <section class="s" id="perf">
-  <h2><small>8</small>Performance</h2>
+  <h2><small>9</small>Performance</h2>
   <div class="tw"><table class="t">
     <thead><tr><th>ID</th><th>Requirement</th><th>Measure</th></tr></thead>
     <tbody>
@@ -792,7 +866,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 
 <!-- ===================== PLAN ===================== -->
 <section class="s" id="plan">
-  <h2><small>9</small>V1 implementation plan</h2>
+  <h2><small>10</small>V1 implementation plan</h2>
   <div class="prose"><p>Each phase ships on its own and can be demonstrated. Requirement IDs, acceptance criteria and files are in <code>desktop/design/v1-redesign/proposal.md</code>, written for coding agents. Validation on Windows: <code>npm run typecheck</code>, <code>npm run lint</code>, <code>npm test</code>, focused core tests through <code>scripts/test-core.ps1</code>, and <code>node scripts/e2e/run.mjs</code> with new scenarios. Every visual claim needs a capture of the real window at 1200×800 and 1440×900 in both appearances.</p></div>
   <div class="phase card"><h3>Phase 0 · Foundations <small>no layout change</small></h3><ul>
     <li><b>V1-VIS-01</b> Tokens of section 7; no raw colours, radii or z-index outside the theme files; contrast ≥ 4.5:1.</li>
@@ -809,7 +883,11 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
     <li><b>V1-PNL-02</b> Margin markers and passage highlight; marker opens the thread.</li>
     <li><b>V1-PNL-03</b> Retire the inline card and the two views; add Expand thread; keep Open in window.</li>
     <li><b>V1-PNL-04</b> Thread header and composer at 24 px targets. <b>V1-PNL-05</b> Agent mode in the panel menu.</li>
-    <li><b>V1-AGT-01</b> Agents popover becomes the agent work view (section 3).</li></ul></div>
+    <li><b>V1-AGT-01</b> Agents popover becomes the agent work view, and the panel gets an Agent work tab for this specification in either agent mode (section 3).</li></ul></div>
+  <div class="phase card"><h3>Phase 2b · Sharing and code <small>after SPEC-009 P0–P6 land</small></h3><ul>
+    <li><b>V1-COL-01</b> Share popover (invite, admit with code, roles, visible nearby, stop sharing), presence avatars and Follow, Shared/Private choice on new discussions, "Shared with you" on Home.</li>
+    <li><b>V1-COL-02</b> Request routing: answers and questions return to the requester's thread; guest requests to the host's agent behind the host's setting (decision Q13).</li>
+    <li><b>V1-CODE-01</b> Code peek for repository citations, read-only, with Open in editor (decision Q14).</li></ul></div>
   <div class="phase card"><h3>Phase 3 · Home, review, Settings</h3><ul>
     <li><b>V1-HOME-01</b> Home with Needs you (inline action), Working (Stop) and Continue.</li>
     <li><b>V1-REV-01</b> Review triage keys with Undo. <b>V1-NEW-01</b> Comment or Ask on selection.</li>
@@ -820,7 +898,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
 
 <!-- ===================== DECISIONS ===================== -->
 <section class="s" id="decide">
-  <h2><small>10</small>Decisions needed</h2>
+  <h2><small>11</small>Decisions needed</h2>
   <div class="tw"><table class="t">
     <thead><tr><th>#</th><th>Question</th><th>Recommendation</th></tr></thead>
     <tbody>
@@ -835,6 +913,8 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <tr><td class="id">Q9</td><td>Reader prose 15 px by default?</td><td>Yes, with a setting.</td></tr>
       <tr><td class="id">Q11</td><td>Adopt the agent-work model of section 3 (Agent work view, inline answers, plan first, provenance, Check specification)?</td><td>Yes; the view, inline answers, usage and notifications in V1; plan first and provenance designed in V1 and built after, since they need core contracts.</td></tr>
       <tr><td class="id">Q12</td><td>Evaluate the Agent Client Protocol as the provider layer before SPEC-010 builds a Claude Code adapter?</td><td>Yes, as a short core investigation.</td></tr>
+      <tr><td class="id">Q13</td><td>May a guest's agent request run on the host's agent (with the host's permission per session), with answers routed to the requester's thread? This changes SPEC-009, which keeps agents local.</td><td>Yes, with "Ask me first" as the default; guests keep their own local agents for private questions.</td></tr>
+      <tr><td class="id">Q14</td><td>Add a read-only code peek for citations to repository files?</td><td>Yes; needs a bounded core read of project files, the same containment as agent reads.</td></tr>
       <tr><td class="id">Q10</td><td>Which specification carries this work?</td><td>A new SPEC-015; SPEC-014 stays background.</td></tr>
     </tbody>
   </table></div>
@@ -866,10 +946,10 @@ const I = {
 };
 const ic = (n) => `<svg viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`;
 const mock = $("#mock");
-const MODELS = [["gpt-5.5-codex", "GPT-5.5 Codex", "Best for specification work"], ["gpt-5.5-codex-mini", "GPT-5.5 Codex mini", "Faster, cheaper"]];
+const MODELS = [["gpt-5.5-codex", "GPT-5.5 Codex", ""], ["gpt-5.5-codex-mini", "GPT-5.5 Codex mini", ""]];
 function modelChip(key) {
   const m = S.model || "gpt-5.5-codex", eff = S.effort || "medium";
-  const menu = S.modelMenu === key ? `<div class="mmenu" role="menu"><div class="mh">Model</div>${MODELS.map(([id, name, d]) => `<div class="mi${id === m ? " on" : ""}" data-act="pick-model" data-v="${id}" role="menuitemradio" aria-checked="${id === m}"><span>${name}<small>${d}</small></span>${id === m ? ic("check") : ""}</div>`).join("")}
+  const menu = S.modelMenu === key ? `<div class="mmenu" role="menu"><div class="mh">Model</div>${MODELS.map(([id, name, d]) => `<div class="mi${id === m ? " on" : ""}" data-act="pick-model" data-v="${id}" role="menuitemradio" aria-checked="${id === m}"><span>${name}${d ? `<small>${d}</small>` : ""}</span>${id === m ? ic("check") : ""}</div>`).join("")}
     <div class="mh">Reasoning</div><div class="mode" style="margin:0 8px 6px">${["low", "medium", "high"].map((e) => `<span class="${e === eff ? "on" : ""}" data-act="pick-effort" data-v="${e}">${e[0].toUpperCase() + e.slice(1)}</span>`).join("")}</div>
     <div class="mf">Applies to this discussion. Defaults for new ones are in Settings › Agent.</div></div>` : "";
   return `<span class="mwrap"><span class="model" data-act="model" data-k="${key}" title="Model and reasoning">${m} · ${eff} ${ic("down")}</span>${menu}</span>`;
@@ -885,7 +965,7 @@ const discussions = [
   { id: "d2", t: "Tighten REQ-077 group wording", who: "Codex", age: "18m", pre: "3 changes in requirements.md", st: "r", grp: "need", anchor: "a2" },
   { id: "d3", t: "Keyset paging for the inbox", who: "Codex", age: "26m", pre: "Working · 0:42", st: "w", grp: "open", anchor: "a3" },
   { id: "d4", t: "Creation proposal folder naming", who: "You", age: "55m", pre: "Use the skill's proposal; Peer Spec has no numbering rule.", grp: "open" },
-  { id: "d5", t: "Home composer project chooser", who: "You", age: "1d", pre: "Restored per D11 with Open project… at the end.", grp: "open" },
+  { id: "d5", t: "Home composer project chooser", who: "You", age: "1d", pre: "Restored per D11 with Open project… at the end.", grp: "open", priv: true },
 ];
 
 /* ---------- pieces ---------- */
@@ -902,8 +982,8 @@ function titlebar() {
     <div class="crumb">${crumb}</div>
     <div class="grow"></div>
     <div class="search" data-act="palette">${ic("search")}<span>${S.width < 1200 ? "Search" : "Search or run a command"}</span><kbd>Ctrl K</kbd></div>
-    <button class="pill att" data-act="agents" title="Agent work · Ctrl+Shift+A"><span class="dot"></span>2 need you</button>
-    <button class="pill work" data-act="agents" title="2 agents working"><span class="spin"></span>${S.width < 1200 ? "2" : "2 working"}</button>
+    ${["read", "thread", "review"].includes(S.scene) ? `<div class="faces" title="In this session: Milo (contributor), Avery (viewer)"><span class="av p2">MK</span><span class="av p3">AP</span></div><button class="btn share${S.share ? " on" : ""}" data-act="share">Shared</button>` : ""}
+    <button class="pill agents" data-act="agents" title="Agent work: 2 need you, 2 working · Ctrl+Shift+A"><span class="need"><span class="dot"></span>${S.width < 1200 ? "2" : "2 need you"}</span><span class="work"><span class="spin"></span>${S.width < 1200 ? "2" : "2 working"}</span></button>
     ${inSpec ? `<button class="ib panel-toggle" data-act="pnl" aria-label="Toggle discussions (Ctrl+Shift+D)" title="Discussions · Ctrl+Shift+D" aria-pressed="${S.effPnl !== "closed"}">${ic("panel")}<span class="count">2</span></button>` : ""}
     <div class="caps" aria-hidden="true"><i>${ic("min")}</i><i>${ic("max")}</i><i>${ic("x")}</i></div>
   </div>`;
@@ -957,7 +1037,7 @@ function documentView() {
       <h2>Outcome and scope</h2>
       <div class="blk"><p>A spec author can start from an idea before a specification exists, talk it through with an agent in a project discussion, and turn that discussion into a new specification on disk through one reviewed creation proposal. Home becomes the place to start work and to see, across all specifications, which discussions wait for the user.</p></div>
       <h2>Requirements</h2>
-      <h3>REQ-076: Start from Home</h3>
+      <h3 class="pres-host">REQ-076: Start from Home<span class="presence" title="Milo is reading here · click to follow"><b>Milo</b></span></h3>
       <div class="blk"><p>Home SHALL show a start composer with a project selector that lists every loaded project and ends with <code>Open project…</code>. Send stays disabled until a project is chosen.</p></div>
       <h3>REQ-077: See what needs me across specifications</h3>
       <div class="blk"><ol><li>The core SHALL list discussions across every specification and the project discussions of the open projects, <span class="hl${on("a1")}">optionally limited to one project, with keyset paging</span>${pin("d1", "AE", "att")}.</li></ol></div>
@@ -971,7 +1051,8 @@ function documentView() {
       ${review ? chg(2, `The bell SHALL show <span class="del">the same groups</span><span class="ins">the Needs input and Ready for review groups of REQ-077</span>, newest first, and SHALL count only discussions that need the user.`, "requirements.md")
         : `<div class="blk"><p class="anc-el${on("a3")}">The bell SHALL show the same groups, newest first, and SHALL count only discussions that need the user.${pin("d3", "MK", "")}</p></div>`}
       <h3>REQ-079: Discuss a project before a specification exists</h3>
-      <div class="blk"><p>A project discussion SHALL belong to a project and to no specification. Its agent runs in the project's working directory with the project's containment and skills.</p></div>
+      <div class="blk"><p>A project discussion SHALL belong to a project and to no specification (<a class="cite" data-act="code" title="Peek at the code">discussions/owner.rs:41</a>). Its agent runs in the project's working directory with the project's containment and skills.</p></div>
+      <div class="blk"><figure class="diagram" aria-label="Diagram: discussion to specification"><svg viewBox="0 0 560 120" role="img"><g class="dg"><rect x="8" y="38" width="128" height="44" rx="8"/><text x="72" y="64">Project discussion</text><rect x="216" y="38" width="128" height="44" rx="8"/><text x="280" y="64">Creation proposal</text><rect x="424" y="38" width="128" height="44" rx="8"/><text x="488" y="64">New specification</text><path d="M136 60h76M344 60h76"/><path class="ah" d="M206 55l8 5-8 5M414 55l8 5-8 5"/><text class="lb" x="176" y="50">agent drafts</text><text class="lb" x="384" y="50">you review</text></g></svg><figcaption>Mermaid · drag to pan, Ctrl+scroll to zoom</figcaption></figure></div>
     </article></div>
     ${review ? reviewBar() : ""}
     ${S.toast ? `<div class="toast">${S.toast}<button data-act="undo">Undo</button></div>` : ""}`;
@@ -992,10 +1073,10 @@ function panel(overlay) {
   const row = (x) => `<div class="drow${S.thread === x.id ? " sel" : ""}" data-act="open-thread" data-d="${x.id}" tabindex="0">
       <div class="l1"><span class="t${x.unread ? "" : " read"}">${x.t}</span><span class="age">${x.age}</span>${x.unread ? '<span class="unread" title="Unread"></span>' : ""}</div>
       <div class="l2">${x.who}: ${x.pre}</div>
-      <div class="l3">${x.st === "q" ? '<span class="st q">Question</span>' : x.st === "r" ? '<span class="st r">3 changes to review</span>' : x.st === "w" ? '<span class="st w"><span class="spin"></span>Working</span>' : ""}<span class="loc${x.anchor || x.mine ? "" : " whole"}">${x.anchor ? "requirements.md · REQ-07" + (x.id === "d3" ? "8" : "7") : x.mine ? "requirements.md · " + x.quote.slice(0, 24) : "Whole specification"}</span></div>
+      <div class="l3">${x.st === "q" ? '<span class="st q">Question</span>' : x.st === "r" ? '<span class="st r">3 changes to review</span>' : x.st === "w" ? '<span class="st w"><span class="spin"></span>Working</span>' : ""}${x.priv ? '<span class="st w" title="Only you can see this conversation">Private</span>' : ""}<span class="loc${x.anchor || x.mine ? "" : " whole"}">${x.anchor ? "requirements.md · REQ-07" + (x.id === "d3" ? "8" : "7") : x.mine ? "requirements.md · " + x.quote.slice(0, 24) : "Whole specification"}</span></div>
     </div>`;
   const list = `<div class="pane list">
-      <div class="starter">Start a discussion about this specification…</div>
+      <div class="starter"><span style="flex:1">Start a discussion about this specification…</span><span class="vis" title="Shared with the session · switch to a private conversation">Shared ${ic("down")}</span></div>
       <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span><span>Sort: activity</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
@@ -1015,16 +1096,35 @@ function panel(overlay) {
       <div class="composer"><div class="ta${d.id === "d1" ? "" : ""}">${d.id === "d3" ? "Add a follow-up or steer the run…" : "Reply, or ask Codex to change the document…"}</div>
         <div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}${d.id === "d3" ? '<button class="btn">Stop</button>' : ""}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>` : "";
+  if (S.code) {
+    const lines = [["pub enum DiscussionOwner {", 1], ["    Specification { specification_id: SpecificationId },", 0], ["    Project { project_id: ProjectId },", 0], ["}", 0], ["", 0], ["impl DiscussionOwner {", 1], ["    /// The project whose working directory and containment an agent run uses.", 2], ["    pub fn project_id(&self, catalog: &Catalog) -> Option<ProjectId> {", 1], ["        match self {", 1], ["            Self::Project { project_id } => Some(*project_id),", 0], ["            Self::Specification { specification_id } => catalog.project_of(*specification_id),", 0], ["        }", 0], ["    }", 0], ["}", 0]];
+    const hl = (t, k) => k === 2 ? `<span class="c-cm">${t}</span>` : t.replace(/\b(pub|enum|impl|fn|match|Self|self|Some)\b/g, '<span class="c-kw">$1</span>').replace(/\b([A-Z][A-Za-z]+)\b/g, '<span class="c-ty">$1</span>');
+    return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Code"><div class="pnl-head"><button class="ib" data-act="code-back" title="Back · Esc">${ic("back")}</button><div class="ttl"><span class="mono" style="font-weight:500">discussions/owner.rs</span><span style="color:var(--t3);font-weight:400">:41</span></div><button class="btn quiet">Open in editor</button></div>
+      <div class="pnl-body"><div class="pane"><div class="codepeek"><div class="cp-meta">crates/peer-spec-core/src/discussions/owner.rs · main · read-only</div><pre>${lines.map(([t, k], i) => `<span class="ln${i < 4 ? " cited" : ""}"><i>${41 + i}</i>${hl(t.replace(/&/g, "&amp;").replace(/</g, "&lt;"), k)}</span>`).join("")}</pre>
+        <div class="cp-meta">Cited in requirements.md · REQ-079. The agent reads the same file when it answers.</div></div></div></div></aside>`;
+  }
+  const agentPane = `<div class="pane agentpane">
+      <div class="lgrp">Running <span class="n">2</span><span class="grow"></span><span style="font-weight:400;color:var(--t3)">at the same time</span></div>
+      <div class="ag-item"><span class="av">AE</span><div><div style="display:flex;gap:6px;align-items:center"><span class="spin" style="color:var(--acc)"></span>Tighten REQ-077 group wording</div><div class="m">Edit · comment on REQ-077 · 0:42 · editing requirements.md</div></div><button class="btn quiet">Stop</button></div>
+      <div class="ag-item"><span class="av p3">AP</span><div><div style="display:flex;gap:6px;align-items:center"><span class="spin" style="color:var(--acc)"></span>Is keyset paging needed with 500 discussions?</div><div class="m">Ask · Avery · REQ-077 · answers go to Avery's thread</div></div></div>
+      <div class="lgrp">Waiting <span class="n">2</span></div>
+      <div class="ag-item"><span class="av">AE</span><div><div>Should this also list archived projects?</div><div class="m">Edit · waits for REQ-077 edit (same passage)</div></div></div>
+      <div class="ag-item"><span class="av p2">MK</span><div><div>Add a sequence diagram for creation proposals</div><div class="m">Edit · Milo · whole specification</div><div class="acts"><button class="btn primary">Allow</button><button class="btn quiet">Decline</button><span class="m">Guest request: runs on your agent once you allow it</span></div></div></div>
+      <div class="lgrp">Done today</div>
+      <div class="ag-item done"><span class="av">AE</span><div><div>Clarify the trust prompt wording</div><div class="m">2 changes accepted by you · run 7f3c</div></div></div>
+      <div class="ag-foot"><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="flex:1;color:var(--t2)">Agent mode for this specification</span><span class="mode"><span class="on">At the same time</span><span>One at a time</span></span></div>Each request runs in its own session; edits to the same passage wait for each other. Answers and questions go back to the thread and the person each request came from.</div>
+    </div>`;
+  const tabs = `<div class="ptabs" role="tablist"><span role="tab" class="${S.ptab !== "agent" ? "on" : ""}" data-act="ptab" data-v="discussions">Discussions <i>5</i></span><span role="tab" class="${S.ptab === "agent" ? "on" : ""}" data-act="ptab" data-v="agent">Agent work <i>2</i></span></div>`;
   const head = d
     ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
-    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">5</span></div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" title="This specification: agent mode, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
-  return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${list}${thread}</div></aside>`;
+    : `<div class="ttl">${tabs}</div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" title="This specification: agent mode, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
+  return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${S.ptab === "agent" && !d ? agentPane : list}${thread}</div></aside>`;
 }
 
 function homePage() {
   const ir = (k, t, m, a) => `<div class="irow"><span class="k">${k}</span><span class="t">${t}</span><span class="m">${m}</span><span class="a">${a}</span></div>`;
   return `<div class="pagewrap"><div class="pg">
-    <div><h2>Home</h2><div class="sub">2 need you · 2 working · across 3 projects</div></div>
+    <div><h2>Home</h2><div class="sub">2 need you · 2 working</div></div>
     <div class="startc"><div class="ta">Start a discussion… describe an idea, a change, or a question</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("home")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     <div class="cols">
       <div style="display:grid;gap:20px;align-content:start">
@@ -1037,10 +1137,12 @@ function homePage() {
           ${ir('<span class="st w"><span class="spin"></span>3:10</span>', "Draft stock rules for canceled orders", "example specification · catalog-service · writing design.md", '<button class="btn quiet">Stop</button>')}
         </div>
       </div>
+      <div style="display:grid;gap:20px;align-content:start"><div class="sect"><h3>Shared with you</h3>
+        <div class="irow"><span class="k"><span class="av p2">MK</span></span><span class="t">DEMO-111-stock-limits</span><span class="m">Milo's laptop · nearby · Secured</span><span class="a"><button class="btn">Join</button></span></div></div>
       <div class="sect"><h3>Continue</h3><div class="recent">
         ${[["SPEC-014-chat-first-discussions", "requirements.md · peer-spec", 62], ["example specification-inventory-reconciliation", "design.md · catalog-service", 30], ["SPEC-010-claude-code-provider", "tasks.md · peer-spec", 88], ["SPEC-009-lan-collaboration", "design.md · peer-spec", 12], ["example specification-catalog-suggestions", "requirements.md · catalog-service", 100]]
-          .map(([t, m, p]) => `<div class="rrow" data-act="open-spec"><span class="t">${t}</span><span class="m">${m}</span><span class="rprog" title="Read ${p}%"><i style="width:${p}%"></i></span></div>`).join("")}
-      </div></div>
+          .map(([t, m, p]) => `<div class="rrow" data-act="open-spec"><span class="t">${t}</span><span class="m">${m}</span></div>`).join("")}
+      </div></div></div>
     </div></div></div>`;
 }
 
@@ -1193,6 +1295,22 @@ mock.addEventListener("click", (e) => {
   else startDraft({ idx: targets().indexOf(el), kind: "el", tag: { H1: "heading", H2: "heading", H3: "heading", P: "paragraph", LI: "list item", TD: "cell", TH: "cell", PRE: "code block", BLOCKQUOTE: "quote" }[el.tagName], text: el.textContent.trim() });
 }, true);
 
+function sharePop() {
+  return `<div class="mmenu sharepop" role="dialog" aria-label="Share">
+    <div class="sp-h"><b>Sharing SPEC-014 on this network</b><span class="m">You host. The files stay on your machine; guests get verified copies.</span></div>
+    <div class="sp-req"><span class="av p4">IV</span><div style="flex:1"><div><b>Ira's laptop</b> asks to join</div><div class="m">Compare code with Ira: <b class="mono">482 913</b></div></div><button class="btn quiet">Decline</button><button class="btn primary">Admit</button></div>
+    <div class="mh">People</div>
+    <div class="sp-p"><span class="av">AE</span><span class="grow">You</span><span class="m">Host</span></div>
+    <div class="sp-p"><span class="av p2">MK</span><span class="grow">Milo K. <span class="m">· reading requirements.md</span></span><span class="role">Contributor ${ic("down")}</span></div>
+    <div class="sp-p"><span class="av p3">AP</span><span class="grow">Avery P. <span class="m">· idle</span></span><span class="role">Viewer ${ic("down")}</span></div>
+    <div class="mh">Invite</div>
+    <div class="sp-row"><span class="grow">Visible to people nearby</span><span class="sw on"></span></div>
+    <div class="sp-row"><span class="grow">Join mode</span><span class="mode"><span class="on">Secured</span><span>Open</span></span></div>
+    <div class="sp-row"><button class="btn">Copy invitation link</button><span class="m">For other networks or VPNs. Expires in 24 h.</span></div>
+    <div class="sp-row"><span class="grow m">Guests' agent requests</span><span class="mode"><span class="on">Ask me first</span><span>Allow</span><span>Off</span></span></div>
+    <div class="mf mact"><span style="color:var(--del-t)">Stop sharing</span><span>Known people…</span></div>
+  </div>`;
+}
 function crumbMenu() {
   const r = (n, meta, cls = "", on = false) => `<div class="mi${on ? " on" : ""}" data-act="open-spec"><span>${n}${meta ? `<small>${meta}</small>` : ""}</span>${cls}${on ? ic("check") : ""}</div>`;
   return `<div class="mmenu crumbmenu" role="menu" aria-label="Switch specification">
@@ -1244,6 +1362,7 @@ function render() {
   }
   if (S.agents) mock.insertAdjacentHTML("beforeend", agentWork());
   if (S.crumb && inSpec) mock.insertAdjacentHTML("beforeend", crumbMenu());
+  if (S.share && inSpec) mock.insertAdjacentHTML("beforeend", sharePop());
   if (S.expanded && inSpec) {
     const p = $("#pnl", mock);
     if (p) { p.style.cssText = "position:absolute;top:0;bottom:0;right:0;z-index:12;width:auto;left:" + navCol + ";border-radius:0;box-shadow:none"; }
@@ -1324,6 +1443,7 @@ function moveChange(d) { S.change = (S.change + d + 3) % 3; render(); const e = 
 /* ---------- events ---------- */
 mock.addEventListener("click", (e) => {
   const t = e.target.closest("[data-act]");
+  if (S.share && !e.target.closest(".sharepop") && !(t && t.dataset.act === "share")) { S.share = false; if (!t) { render(); return; } }
   if (S.crumb && !e.target.closest(".crumbmenu") && !(t && t.dataset.act === "crumb")) { S.crumb = false; if (!t) { render(); return; } }
   if (S.modelMenu && !e.target.closest(".mwrap")) { S.modelMenu = null; keepDraft(render); return; }
   if (!t) { if (S.navPeek && !e.target.closest("#nav")) peekNav(false); return; }
@@ -1335,6 +1455,10 @@ mock.addEventListener("click", (e) => {
   else if (a === "float-pnl") { flip(() => { S.pnl = "floating"; S.pnlPeek = true; }); syncSeg(); }
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
+  else if (a === "share") { S.share = !S.share; render(); return; }
+  else if (a === "ptab") { S.ptab = t.dataset.v; render(); return; }
+  else if (a === "code") { S.code = true; if (S.effPnl === "closed") S.pnl = "pinned"; render(); if (S.effPnl === "floating") { S.pnlPeek = false; peekPnl(true); } return; }
+  else if (a === "code-back") { S.code = false; render(); return; }
   else if (a === "crumb") { S.crumb = !S.crumb; render(); const m = $(".crumbmenu", mock); if (m && !reduce) m.animate([{ opacity: 0, transform: "scale(.98)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE }); return; }
   else if (a === "model") { S.modelMenu = S.modelMenu === t.dataset.k ? null : t.dataset.k; keepDraft(render); }
   else if (a === "pick-model") { S.model = t.dataset.v; S.modelMenu = null; keepDraft(render); }
@@ -1369,6 +1493,8 @@ mock.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (e.target.tagName === "TEXTAREA") { if (k === "enter" && !e.shiftKey) { e.preventDefault(); sendDraft(); } else if (k === "escape") { if (S.modelMenu) { S.modelMenu = null; keepDraft(render); } else { S.draft = null; render(); } } return; }
   if (k === "c" && !e.ctrlKey && !e.metaKey && !e.altKey && ["read", "thread"].includes(S.scene)) { S.cmode = !S.cmode; S.draft = null; render(); return; }
+  if (k === "escape" && S.share) { S.share = false; render(); return; }
+  if (k === "escape" && S.code) { S.code = false; render(); return; }
   if (k === "escape" && S.crumb) { S.crumb = false; render(); return; }
   if (k === "escape" && S.modelMenu) { S.modelMenu = null; keepDraft(render); return; }
   if (k === "escape" && (S.draft || S.cmode)) { if (S.draft) S.draft = null; else S.cmode = false; render(); return; }
@@ -1386,7 +1512,7 @@ mock.addEventListener("keydown", (e) => {
 // Escape also works when focus has left the window mock (for example after a control re-rendered).
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || mock.contains(document.activeElement)) return;
-  if (!(S.cmode || S.draft || S.crumb || S.modelMenu || S.agents || S.navPeek || S.thread)) return;
+  if (!(S.cmode || S.draft || S.crumb || S.share || S.code || S.modelMenu || S.agents || S.navPeek || S.thread)) return;
   mock.focus({ preventScroll: true });
   mock.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 });
@@ -1397,9 +1523,9 @@ function syncSeg() {
 }
 document.querySelectorAll(".seg[data-ctl]").forEach((g) => g.addEventListener("click", (e) => {
   const b = e.target.closest("button"); if (!b) return;
-  const c = g.dataset.ctl, v = b.dataset.v;
+  const c = g.dataset.ctl; let v = b.dataset.v;
   if (c === "scene" && v === "agents") { S.agents = true; if (!["read","thread","review","home","project"].includes(S.scene)) S.scene = "read"; render(); syncSeg(); g.querySelector('[data-v="agents"]').setAttribute("aria-pressed","true"); return; }
-  if (c === "scene") { S.agents = false; S.toast = null; S.cmode = false; S.draft = null; S.scene = v; S.expanded = false; S.thread = v === "thread" ? "d1" : v === "review" ? "d2" : null; if (v === "review") { S.decided = {}; S.change = 0; } S.navPeek = false; S.pnlPeek = S.pnl === "floating" && !!S.thread; render(); }
+  if (c === "scene") { S.agents = false; S.toast = null; S.cmode = false; S.draft = null; S.share = false; S.code = false; S.ptab = v === "agent" ? "agent" : "discussions"; if (v === "agent") v = "read"; S.scene = v; S.expanded = false; S.thread = v === "thread" ? "d1" : v === "review" ? "d2" : null; if (v === "review") { S.decided = {}; S.change = 0; } S.navPeek = false; S.pnlPeek = S.pnl === "floating" && !!S.thread; render(); }
   else if (c === "nav") flip(() => { S.nav = v; S.navPeek = false; });
   else if (c === "pnl") flip(() => { S.pnl = v; S.pnlPeek = v === "floating"; });
   else if (c === "width") { S.width = +v; S.navPeek = false; S.pnlPeek = S.pnl === "floating"; render(); }
