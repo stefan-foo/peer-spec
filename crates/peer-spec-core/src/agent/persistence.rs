@@ -616,7 +616,7 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
         )?;
     }
     connection.execute(
-        "UPDATE agent_runs SET snapshot=?2 WHERE id=?1",
+        "UPDATE agent_runs SET snapshot=CASE WHEN json_type(snapshot,'$.work_steps') IS NULL THEN ?2 ELSE json_set(?2,'$.work_steps',json_extract(snapshot,'$.work_steps')) END WHERE id=?1",
         params![run.run_id, serde_json::to_string(run)?],
     )?;
     if !run.status.is_active() {
