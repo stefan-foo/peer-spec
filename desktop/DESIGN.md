@@ -577,7 +577,7 @@ Each is a deliberate departure, with its reason:
     is not flushed first, and an open reader is not paused while Git rewrites files. Closing a
     project already works the same way. Needs `repository_membership` in the host and a
     window-level checkout state.
-_Superseded for the inline card by improvement 85 (SPEC-015): the card is retired, and the reader still scrolls, not its frame._
+    _Superseded for the inline card by improvement 85 (SPEC-015): the card is retired, and the reader still scrolls, not its frame._
 
 56. **The reader, not its frame, scrolls, so the inline card is locked to its block** (2026-10-06,
     user report; conversations-review.md §4, T2.4, T3.2). _Problem:_ the inline discussion card
@@ -794,7 +794,7 @@ _Superseded for the inline card by improvement 85 (SPEC-015): the card is retire
       _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
       session that continues where it stopped. Native app: an empty reader and no Home row; it starts
       with nothing selected.
-_Partly superseded by improvement 85 (SPEC-015): the title bar keeps the breadcrumb, search and status; the file strip and View menu moved to the document bar._
+      _Partly superseded by improvement 85 (SPEC-015): the title bar keeps the breadcrumb, search and status; the file strip and View menu moved to the document bar._
 
 66. **Title bar: a file strip and a View menu** (2026-10-08, `design/experience-direction-2026-10-08.md`
     Direction D, increment 1). The breadcrumb is replaced by what the person needs to know and use:
@@ -844,7 +844,7 @@ _Partly superseded by improvement 85 (SPEC-015): the title bar keeps the breadcr
       when one is absent. No label prettifying and no overflow measuring remain (the pop-up ends a
       long path in an ellipsis). Ctrl+Tab and Ctrl+Shift+Tab step through the pop-up's order. The
       sidebar still lists the files.
-_Superseded by improvement 85 (SPEC-015, D1): there is no Document | Discussions switch; discussions are a panel on the right._
+      _Superseded by improvement 85 (SPEC-015, D1): there is no Document | Discussions switch; discussions are a panel on the right._
 
 67. **Document and Discussions: two whole views of a specification** (2026-10-08,
     `design/discussions-layout-2026-10-08.md` Option 1, increment 1; SPEC-014 D8, D9 and T2.2).
@@ -951,7 +951,7 @@ _Superseded by improvement 85 (SPEC-015, D1): there is no Document | Discussions
     and job details are retained in a dialog, and Settings retains mode and pause controls.
     Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
     Seen on screen only empty (toolbar e2e).
-_Superseded by improvement 85 (SPEC-015): the in-document rail is retired; anchored discussions are pins in the text and the overview track marks them._
+    _Superseded by improvement 85 (SPEC-015): the in-document rail is retired; anchored discussions are pins in the text and the overview track marks them._
 
 71. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
     take much space on macOS, and it clearly shows where discussions are and gives easy access to
@@ -981,7 +981,7 @@ _Superseded by improvement 85 (SPEC-015): the in-document rail is retired; ancho
     Focused validation, from `desktop/`:
     `npx vitest run src/features/reader src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
-_Superseded by improvement 85 (SPEC-015) as item 71; the overview track at the scroll bar's place remains, restyled._
+    _Superseded by improvement 85 (SPEC-015) as item 71; the overview track at the scroll bar's place remains, restyled._
 
 72. **The discussion rail as cards beside their passages, and the overview left of the scroll bar**
     (2026-10-08, user: the rail was inferior to the native one, and "the discussion mark is right of
@@ -1187,7 +1187,7 @@ src/features/collaboration src/features/discussions src/features/settings`; on s
     nothing is shared or the host shares no repository. The core decides what matches; the
     interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
 run src/features/collaboration`.
-_Part (b), the one-icon Read and Source toggle, is superseded by improvement 85: the document bar has the Read | Source control again._
+    _Part (b), the one-icon Read and Source toggle, is superseded by improvement 85: the document bar has the Read | Source control again._
 
 84. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
     SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
@@ -1243,8 +1243,8 @@ _Part (b), the one-icon Read and Source toggle, is superseded by improvement 85:
     - _Verification._ Real-window scenarios `navigator`, `toolbar`, `discussions-panel`, `discussions`,
       `comment-anywhere`, `review`, `reader`, `settings-page`, `settings`, `home`, `one-session` and
       `project-discussions` (`node scripts/e2e/run.mjs <scenario>` after `pwsh scripts/run-desktop.ps1
-      -BuildOnly`); from `desktop/` `npx vitest run src/app src/features/discussions
-      src/features/reader src/features/review src/features/home src/features/settings`.
+-BuildOnly`); from `desktop/` `npx vitest run src/app src/features/discussions
+src/features/reader src/features/review src/features/home src/features/settings`.
       Documentation was written from the merged code and the requirements; screenshots of every state
       were not re-captured for this entry.
 
@@ -1258,7 +1258,7 @@ _Part (b), the one-icon Read and Source toggle, is superseded by improvement 85:
 | `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, Switch, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
 | `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
 | `src/components/localTime.ts`                 | Local calendar days, "Yesterday" and short dates for every relative time, with formatters built once; `useMinuteClock.ts`, the window's one minute clock   |
-| `src/app/`                                    | Shell: `App`, `TitleBar`, `DocumentBar`, `SpecificationSwitcher`, `windowLayout`, `useWorkspaceLayout`, `RegionDivider`, `WindowControls`, `windowChrome`     |
+| `src/app/`                                    | Shell: `App`, `TitleBar`, `DocumentBar`, `SpecificationSwitcher`, `windowLayout`, `useWorkspaceLayout`, `RegionDivider`, `WindowControls`, `windowChrome`  |
 | `src/features/discussions/`                   | The Discussions panel (list and thread), thread, transcript markup, row agent status, dialogs, anchors (improvement 85)                                    |
 
 | `src/features/composer/` | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |
