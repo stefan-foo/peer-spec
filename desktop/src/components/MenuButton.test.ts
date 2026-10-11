@@ -206,3 +206,26 @@ describe("besidePosition", () => {
     expect(place.top).toBe(292);
   });
 });
+
+describe("MenuButton keyboard", () => {
+  it("keeps its own keys from the row around it but passes application shortcuts on", () => {
+    const view = mount(
+      h(MenuButton, {
+        label: "Project actions",
+        icon: h("span", null, "…"),
+        open: false,
+        onOpenChange: vi.fn(),
+        actions: [{ label: "Archive…", onSelect: () => undefined }],
+      }),
+    );
+    const button = view.container.querySelector("button") as HTMLButtonElement;
+    const reachedWindow = vi.fn();
+    window.addEventListener("keydown", reachedWindow);
+    pressKey(button, "Enter");
+    expect(reachedWindow).not.toHaveBeenCalled();
+    pressKey(button, "b", { ctrlKey: true });
+    expect(reachedWindow).toHaveBeenCalledTimes(1);
+    window.removeEventListener("keydown", reachedWindow);
+    view.unmount();
+  });
+});
