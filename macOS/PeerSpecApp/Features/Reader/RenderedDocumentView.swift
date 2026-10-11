@@ -28,6 +28,7 @@ struct RenderedDocumentView: View {
 
     var sourceSnapshot: DocumentSnapshot? = nil
     var discussionSessions: [ConversationSession] = []
+    var outstandingProposals: [ProposalSummary]? = nil
 
     var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)? = nil
     var repairDiagram: (@MainActor (UInt32, String, UInt64) -> Void)? = nil
@@ -68,6 +69,7 @@ struct RenderedDocumentView: View {
                     onFailure: { rendererFailure = $0 },
                     sourceSnapshot: sourceSnapshot,
                     discussionSessions: discussionSessions,
+                    outstandingProposals: outstandingProposals,
                     startDiscussion: startDiscussion,
                     repairDiagram: repairDiagram,
                     contentHeightChanged: contentHeightChanged,
@@ -271,6 +273,7 @@ private struct ContainedWebReader: NSViewRepresentable {
 
     let sourceSnapshot: DocumentSnapshot?
     let discussionSessions: [ConversationSession]
+    var outstandingProposals: [ProposalSummary]? = nil
 
     let startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
     let repairDiagram: (@MainActor (UInt32, String, UInt64) -> Void)?
@@ -300,6 +303,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         coordinator.showsFocusedDiscussionCard = showsFocusedDiscussionCard
         coordinator.sourceSnapshot = sourceSnapshot
         coordinator.discussionSessions = discussionSessions
+        coordinator.outstandingProposals = outstandingProposals
         coordinator.tabLayout = tabLayout
         coordinator.startDiscussion = startDiscussion
         coordinator.repairDiagram = repairDiagram
@@ -390,6 +394,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         context.coordinator.onFailure = onFailure
         context.coordinator.sourceSnapshot = sourceSnapshot
         context.coordinator.discussionSessions = discussionSessions
+        context.coordinator.outstandingProposals = outstandingProposals
         context.coordinator.tabLayout = tabLayout
         context.coordinator.startDiscussion = startDiscussion
         context.coordinator.repairDiagram = repairDiagram
@@ -454,6 +459,7 @@ private struct ContainedWebReader: NSViewRepresentable {
         var onFailure: @MainActor (String?) -> Void
         var sourceSnapshot: DocumentSnapshot?
         var discussionSessions: [ConversationSession] = []
+        var outstandingProposals: [ProposalSummary]? = nil
         var startDiscussion: (@MainActor (RenderedSelection, RenderedDiscussionGeometry?, UInt64) -> Void)?
         var repairDiagram: (@MainActor (UInt32, String, UInt64) -> Void)?
         private var creationCapability: (generation: UInt64, enabled: Bool)?
@@ -1136,6 +1142,7 @@ private struct ContainedWebReader: NSViewRepresentable {
             inlineFlow.update(
                 snapshot: sourceSnapshot,
                 discussionSessions: discussionSessions,
+                outstandingProposals: outstandingProposals,
                 generation: generation,
                 ready: didLoadShell,
                 failure: onFailure

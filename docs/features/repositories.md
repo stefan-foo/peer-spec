@@ -19,3 +19,11 @@ The Git dialog of the desktop app (sidebar Git row, or the project menu's **Git 
 - **After a command** the dialog reads the repository again and the sidebar reads the catalog again; a refused command (changed branch, agent running, local changes, a locked worktree) shows the core's reason.
 - **Ending the app (Windows).** Every Git and agent process the app starts ends with it, even when the app crashes or is ended from Task Manager, so no suspended `git.exe` is left behind. Files and folders opened from the app (default application, show in Explorer) are started outside that group and stay open after the app quits. If the app cannot set this up, it logs a warning and runs as before. Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core platform::windows::process`.
 - Validation: `cargo test -p peer-spec-desktop` and, in `desktop/`, `npm test` (`src/features/repositories/`). On macOS the native flows are covered by `scripts/test-native-repositories.sh`.
+
+## Native progress
+
+Fetch, switch and worktree operations show the core's current phase, with determinate progress
+when the core provides a total. Only the active operation identity can update the bar; late or
+unrelated notices are ignored. Cancel keeps the core's interruption and leftover-lock diagnostic.
+Focused check: `scripts/test-native-adaptation.sh` (local Git fixture, no network) and
+`scripts/test-native-repositories.sh`.

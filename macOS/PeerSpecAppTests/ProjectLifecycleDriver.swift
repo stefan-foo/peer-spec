@@ -8,6 +8,10 @@ struct ProjectLifecycleDriver {
     @MainActor
     static func main() async throws {
         _ = NSApplication.shared
+        if CommandLine.arguments.contains("--trust-only") {
+            try await checkProjectTrust()
+            return
+        }
         if CommandLine.arguments.contains("--location-completion-only") {
             try await LocationCompletionChecks.run()
             return
@@ -214,24 +218,24 @@ struct ProjectLifecycleDriver {
         let messages = try await core.listMessages(conversationId: conversationID, after: 0)
         guard messages.count == 1, messages[0].id == original.id,
               try String(contentsOf: openFile, encoding: .utf8) == refreshedSource else { fatalError("project actions changed history/source") }
-        // The file-event source forwards every changed path below the directories it is told to watch; the core
-        // decides what a path means.
-        var observedPaths: [String] = []
-        let stream = FileEventStream { observedPaths += $0 }
-        let watchedRoot = alpha.appendingPathComponent(".specs").path
-        guard stream.replacePaths([watchedRoot]) else { fatalError("the file-event stream did not start") }
-        let watchedFile = alpha.appendingPathComponent(".specs/watch-probe.txt")
-        try Data("before removal".utf8).write(to: watchedFile)
-        try await waitUntil("watch event") { observedPaths.contains { $0.hasSuffix("watch-probe.txt") } }
-        stream.replacePaths([])
-        observedPaths = []
-        try Data("after removal".utf8).write(to: watchedFile)
-        try await Task.sleep(for: .seconds(1))
-        guard observedPaths.isEmpty else { fatalError("a stopped file-event stream delivered a later event") }
-        stream.replacePaths([watchedRoot])
-        try Data("after reopening".utf8).write(to: watchedFile)
-        try await waitUntil("watch event") { observedPaths.contains { $0.hasSuffix("watch-probe.txt") } }
-        stream.replacePaths([])
+        // The core owns the file-event source and publishes document/catalog notices. Starting it
+        // again is idempotent; reopening the project must have re-armed its approved roots.
+        try await core.startFileEvents()
+        let watchedSource = refreshedSource + "\nCore watcher probe.\n"
+        try Data(watchedSource.utf8).write(to: openFile)
+        try await waitUntil("core document notice after project reopen") {
+            model.documentChangedOnDisk
+        }
+        precondition(model.documentSnapshot?.source == refreshedSource,
+                     "Core events must retain captured source until explicit Reload")
+        model.reloadOpenDocument()
+        try await waitUntil("core watcher explicit reload") { model.documentSnapshot?.source == watchedSource }
+        try Data(refreshedSource.utf8).write(to: openFile)
+        try await waitUntil("restored source through core file events") {
+            model.documentChangedOnDisk
+        }
+        model.reloadOpenDocument()
+        try await waitUntil("restored source explicit reload") { model.documentSnapshot?.source == refreshedSource }
         model.alert = nil
         let sourceRoot = alpha.appendingPathComponent(".specs")
         let parkedRoot = fixture.appendingPathComponent("parked-specs")
@@ -284,4 +288,49 @@ struct ProjectLifecycleDriver {
             try await Task.sleep(for: .milliseconds(10))
         }
     }
+
+    /// Covers the native draft's deny-by-default choice and persistent trust changes through FFI.
+    @MainActor private static func checkProjectTrust() async throws {
+        let fixture = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("peer-spec-native-trust-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: fixture) }
+        let project = fixture.appendingPathComponent("project")
+        let specification = project.appendingPathComponent(".specs/trust")
+        try FileManager.default.createDirectory(at: specification, withIntermediateDirectories: true)
+        try Data("# Readable while untrusted\n".utf8).write(to: specification.appendingPathComponent("README.md"))
+        let model = WorkbenchViewModel(arguments: ["trust-check", "--data-directory", fixture.appendingPathComponent("state").path])
+        await model.start()
+        guard let core = model.workbench else { fatalError("trust fixture did not open") }
+        precondition(model.addProjectDraft.trust == .untrusted, "Adding a project must not silently grant trust")
+        model.addProjectDraft.path = project.path
+        model.addProjectDraft.label = "Untrusted fixture"
+        await model.addProject()
+        guard let added = model.catalog?.projects.first, let spec = added.specifications.first else {
+            fatalError("native add project failed: \(String(describing: model.addProjectFailure))")
+        }
+        precondition(added.trust == .untrusted)
+        model.select(.document(specificationID: spec.id, relativePath: "README.md"))
+        try await waitUntil("untrusted project document") { model.documentSnapshot != nil }
+        await model.setProjectTrust(projectID: added.id, trust: .trusted)
+        precondition(model.catalog?.projects.first?.trust == .trusted)
+        let trusted = try await core.listCatalog()
+        precondition(trusted.projects.first?.trust == .trusted, "Trust must be persisted by the core")
+        await model.setProjectTrust(projectID: added.id, trust: .untrusted)
+        precondition(model.catalog?.projects.first?.trust == .untrusted)
+        precondition(model.documentSnapshot != nil, "Revoking trust must keep reading available")
+        let untrusted = try await core.listCatalog()
+        precondition(untrusted.projects.first?.trust == .untrusted)
+        precondition(model.addProjectDraft.trust == .untrusted, "Successful addition must reset the trust draft")
+        let explicitlyTrusted = fixture.appendingPathComponent("trusted-project")
+        try FileManager.default.createDirectory(at: explicitlyTrusted, withIntermediateDirectories: true)
+        model.addProjectDraft.path = explicitlyTrusted.path
+        model.addProjectDraft.label = "Explicitly trusted fixture"
+        model.addProjectDraft.trust = .trusted
+        await model.addProject()
+        guard model.selectedProject?.label == "Explicitly trusted fixture", model.selectedProject?.trust == .trusted else {
+            fatalError("Explicit trust did not reach catalog: \(model.addProjectFailure ?? "no failure"); expected \(explicitlyTrusted.path); catalog \(model.catalog?.projects.map { "\($0.path) \($0.trust)" } ?? [])")
+        }
+        print("NATIVE_PROJECT_TRUST=PASS")
+    }
+
 }

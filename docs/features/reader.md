@@ -71,7 +71,7 @@ Files that Peer Spec cannot preview offer **Open in browser** for HTML or **Open
 
 ## Open in external applications
 
-The reader toolbar’s Open split button opens the selected file in the last chosen external application, or its macOS default initially. Its menu offers installed editors (including IntelliJ IDEA and VS Code), other registered applications, an application chooser and Finder. Selecting a destination saves it immediately across sessions without opening the file. Only the main Open button launches the selected application (or reveals the file in Finder); external launch errors remain visible.
+The native View popover’s Open split button opens the selected file in the last chosen external application, or its macOS default initially. Its menu offers installed editors (including IntelliJ IDEA and VS Code), other registered applications, an application chooser and Finder. Selecting a destination saves it immediately across sessions without opening the file. Only the main Open button launches the selected application (or reveals the file in Finder); external launch errors remain visible.
 
 ## Find, selection scrolling and copy
 
@@ -106,3 +106,36 @@ Mermaid diagrams render in the document. A diagram that carries its own Mermaid 
 ## Large documents
 
 Long specifications (up to the 2 MB text limit, with many tables, code blocks and diagrams) open, refresh and resize without stalling: the reader positions its discussion markers and block controls in a few passes, sizes all diagrams together, and copies diagrams it rendered before when a document is refreshed or opened again instead of drawing them anew. Every block stays in the page, so find, selection, heading links and reading positions work as in a short document. A document still waits for its diagrams to finish before it replaces the one shown (about 0.1 s a diagram, at most 20). Run `npx vitest run src/features/reader/sharedRenderer.test.ts` in `desktop/` for the focused checks, and `node .specs/SPEC-008-tauri-desktop/evidence/reader-performance/drive.mjs renderer vendor/renderer/vendor large 3` (an installed Chrome, Windows path by default, `CHROME` to override) for the timings.
+
+## Native macOS adaptation
+
+The native title bar names the selected specification. Existing Requirements, Design and Tasks
+files get quick buttons; All documents lists the real inventory in conventional/top-level,
+folder and other-file groups, with a filter above eight files. Control–Tab and Control–Shift–Tab
+wrap in that order. Choosing a file returns from Discussions. Home has no document tools.
+
+The View popover holds Read/Source, zoom controls, external editor selection and Reveal in Finder.
+Read/Source also remain in the native Reader menu. Bounded title/file labels and separate toolbar
+items keep All documents and View usable at the 900-point minimum window width. Nonconventional
+document names collapse to the All documents icon in compact windows; the selected path remains
+in its tooltip and accessibility value. External opening uses the core's click-time identity and
+inventory checks; executable/launcher files only
+reveal. The current core refuses unsupported binary formats such as PDF/ZIP through this API, so
+those files report a visible refusal from the checked Open/Reveal actions.
+
+Skipped inventory entries have a warning popover. Outstanding-change dots and inline suggestions
+come from the core's specification-wide outstanding proposal read, including resolved discussions.
+Native per-file discussion rails and exact-source/full review remain available; the Tauri unified
+scope list, specification-wide bulk review bar and suggestion overview marks are separate native
+UI follow-ups.
+
+Core-owned filesystem events update reader/catalog state. Detached inline editors register their
+source documents independently of the main reader and release only their own registration when
+closed. Focused checks after building: `scripts/test-native-reader.sh`,
+`scripts/test-native-reader-rail.sh`, `scripts/test-diagram-zoom.sh`,
+`scripts/test-native-external-files.sh`, and
+`scripts/test-native-conversations.sh --open-document-views-only`. `scripts/test-native-adaptation.sh`
+checks Home, palette, inventory and compact-window document controls.
+The default mode requires foreground keyboard focus. Hosted CI uses
+`scripts/test-native-adaptation.sh --without-palette-focus`, which explicitly skips
+the palette check and runs the remaining checks.

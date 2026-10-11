@@ -24,7 +24,9 @@ struct WorkbenchDetail: View {
                         .zIndex(1)
                 } else {
                     Group {
-                        if let project = model.selectedProject {
+                        if model.selection == nil {
+                            WorkbenchHome(model: model)
+                        } else if let project = model.selectedProject {
                             ProjectOverview(model: model, project: project)
                         } else if let specification = model.selectedSpecification,
                                   !specification.available {
@@ -349,6 +351,7 @@ struct ReaderDetail: View {
                         sourceSnapshot: snapshot,
                         discussionSessions: (model.conversations?.draftIDs[snapshot.specificationId] ?? [])
                             .compactMap { model.conversations?.sessions[$0] },
+                        outstandingProposals: model.outstandingProposals,
                         startDiscussion: { selection, geometry, generation in
                             model.startRenderedDiscussion(snapshot: snapshot, selection: selection,
                                                           geometry: geometry, generation: generation)

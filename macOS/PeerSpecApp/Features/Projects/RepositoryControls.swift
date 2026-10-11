@@ -111,8 +111,18 @@ private struct RepositoryBrowserSheet: View {
                     .disabled(workspace.isWorking).accessibilityIdentifier("fetch-repository-branches")
                 Spacer()
                 if workspace.loadingIDs.contains(project.id) || workspace.isWorking {
-                    ProgressView().controlSize(.small)
-                    Text(workspace.isWorking ? "Updating Git…" : "Refreshing…").font(.caption).foregroundStyle(.secondary)
+                    if let progress = workspace.operationProgress {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(progress.phase).font(.caption).lineLimit(1)
+                            if let total = progress.total, total > 0 {
+                                ProgressView(value: Double(progress.completed), total: Double(total))
+                            } else { ProgressView().controlSize(.small) }
+                        }.frame(maxWidth: 220)
+                        .accessibilityIdentifier("repository-operation-progress")
+                    } else {
+                        ProgressView().controlSize(.small)
+                        Text(workspace.isWorking ? "Updating Git…" : "Refreshing…").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
                 if workspace.runningOperationID != nil {
                     Button("Cancel") { workspace.cancelRunningOperation() }

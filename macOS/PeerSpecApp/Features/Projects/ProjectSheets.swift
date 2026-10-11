@@ -11,7 +11,7 @@ struct AddProjectSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("Add Project")
+            Text("Add project")
                 .font(.title2.bold())
 
             Form {
@@ -25,6 +25,13 @@ struct AddProjectSheet: View {
                     Button("Choose…") { model.chooseProjectDirectory() }
                         .buttonStyle(.bordered)
                 }
+                Picker("Do you trust the files in this folder?", selection: $model.addProjectDraft.trust) {
+                    Text("Keep untrusted").tag(ProjectTrust.untrusted)
+                    Text("Trust project").tag(ProjectTrust.trusted)
+                }
+                .pickerStyle(.radioGroup)
+                .accessibilityIdentifier("add-project-trust")
+                InfoHelp("Project trust", details: "Untrusted projects remain readable. Trust allows agent work and Git fetch, branch switching and worktree creation. You can change trust from the project menu; stopping trust does not stop work already running.")
             }
             .formStyle(.grouped)
 

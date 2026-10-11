@@ -45,6 +45,8 @@ final class ConversationWorkspace: ObservableObject {
     @Published private(set) var sessions: [String: ConversationSession] = [:]
     @Published private(set) var draftIDs: [String: [String]] = [:]
     @Published private(set) var discussionSummaries: [String: Conversation] = [:]
+    /// Core-owned group labels retained alongside loaded navigator snapshots.
+    @Published private(set) var discussionGroups: [String: DiscussionGroup] = [:]
     /// The core's lists of posted discussions, by specification, scope and filter. A list holds only the pages
     /// shown so far.
     @Published private(set) var discussionListings: [DiscussionListKey: DiscussionListing] = [:]
@@ -82,11 +84,31 @@ final class ConversationWorkspace: ObservableObject {
         self.didDelete = didDelete
         agentSettings = AgentSettings(workbench: workbench, changes: changes)
         agentSettings.sourceDidChange = sourceDidChange
+        changes.observe(owner: self, ChangeHandlers(
+            discussionGroup: { [weak self] _, specificationID in
+                guard let self else { return }
+                for id in self.loadedSpecifications where specificationID == nil || specificationID == id {
+                    self.requestListingRefresh(specificationID: id)
+                }
+            },
+            resync: { [weak self] in
+                guard let self else { return }
+                for id in self.loadedSpecifications { self.requestListingRefresh(specificationID: id) }
+            }
+        ))
         agentSettings.openEditingOrigin = { [weak self] id in guard let self else { throw WorkbenchError.unavailable("Originating workspace is closed.") }; try await self.showEditingOrigin(conversationID: id) }
     }
 
     /// Opens the originating shared chat in its own native window without moving the document reader.
-    private func showEditingOrigin(conversationID: String) async throws {
+    func showEditingOrigin(conversationID: String) async throws {
+        let session = try await retainDiscussion(conversationID: conversationID)
+        if let navigateToEditingOrigin { try await navigateToEditingOrigin(session) }
+        else { detach(session) }
+    }
+
+    /// Retains a posted discussion and its current agent, proposal and anchor evidence without navigation
+    /// or a read receipt. Resolved discussions remain available for outstanding proposal review.
+    func retainDiscussion(conversationID: String) async throws -> ConversationSession {
         let conversation = try await workbench.readConversation(conversationId: conversationID)
         let session: ConversationSession
         if let existing = sessions.values.first(where: { $0.saved.conversationId == conversationID }) { session = existing }
@@ -97,8 +119,7 @@ final class ConversationWorkspace: ObservableObject {
             draftIDs[conversation.specificationId, default: []].append(draft.id)
         }
         await session.loadMessages(after: session.pageAfter)
-        if let navigateToEditingOrigin { try await navigateToEditingOrigin(session) }
-        else { detach(session) }
+        return session
     }
 
     var unreadNotificationCount: Int { notifications.count }
@@ -315,6 +336,7 @@ final class ConversationWorkspace: ObservableObject {
         guard isCurrent(specificationID, generation), listingGenerations[key] == listingGeneration else { return }
         for summary in items {
             discussionSummaries[summary.id] = Conversation(summary)
+            discussionGroups[summary.id] = summary.group
             if summary.isUnread { unreadConversationIDs.insert(summary.id) } else { unreadConversationIDs.remove(summary.id) }
         }
         try await retainSessions(forConversations: items.map { $0.id }, specificationID: specificationID,

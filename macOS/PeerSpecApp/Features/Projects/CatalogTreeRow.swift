@@ -14,6 +14,13 @@ struct CatalogTreeRow: View {
                 HStack(spacing: 6) {
                     Label(project.label, systemImage: "folder").lineLimit(1)
                     Spacer(minLength: 4)
+                    if project.trust == .untrusted {
+                        Image(systemName: "shield.slash")
+                            .foregroundStyle(.secondary)
+                            .help("Untrusted project")
+                            .accessibilityLabel("Untrusted project")
+                            .accessibilityIdentifier("untrusted-project-\(project.id)")
+                    }
                     if let recovery = model.recoveryBlockers {
                         RecoveryBlockerBadge(recovery: recovery, scope: .project(project.id))
                     }

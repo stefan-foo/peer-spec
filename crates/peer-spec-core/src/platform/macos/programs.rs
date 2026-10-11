@@ -11,6 +11,10 @@ const CODEX_BUNDLE: &str = "/Applications/Codex.app/Contents/Resources/codex";
 const CHATGPT_BUNDLE: &str = "/Applications/ChatGPT.app/Contents/Resources/codex";
 const CODEX_PACKAGE: &str = "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex";
 const CHATGPT_PACKAGE: &str = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin/codex";
+const CODEX_NATIVE_PACKAGE: &str =
+    "/Applications/Codex.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
+const CHATGPT_NATIVE_PACKAGE: &str =
+    "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
 
 /// The target triple naming the native binary's directory in the Codex npm package.
 #[cfg(target_arch = "aarch64")]
@@ -24,8 +28,19 @@ pub(crate) fn codex_locations() -> io::Result<CodexLocations> {
         .map(|home| home.join(".local/bin/codex"))
         .into_iter()
         .collect();
-    official
-        .extend([CODEX_PACKAGE, CODEX_BUNDLE, CHATGPT_PACKAGE, CHATGPT_BUNDLE].map(PathBuf::from));
+    // Current bundles retain a launcher at bin/codex. Prefer their native executable in place,
+    // while keeping older bundle layouts usable after an application update or downgrade.
+    official.extend(
+        [
+            CODEX_NATIVE_PACKAGE,
+            CODEX_PACKAGE,
+            CODEX_BUNDLE,
+            CHATGPT_NATIVE_PACKAGE,
+            CHATGPT_PACKAGE,
+            CHATGPT_BUNDLE,
+        ]
+        .map(PathBuf::from),
+    );
     Ok(CodexLocations {
         official,
         packages: ["/opt/homebrew/bin/codex", "/usr/local/bin/codex"]
@@ -47,6 +62,8 @@ pub(crate) fn codex_relocation(saved: &Path) -> Option<CodexRelocation> {
         CHATGPT_BUNDLE => CHATGPT_PACKAGE,
         CODEX_PACKAGE => CODEX_BUNDLE,
         CHATGPT_PACKAGE => CHATGPT_BUNDLE,
+        CODEX_NATIVE_PACKAGE => CODEX_PACKAGE,
+        CHATGPT_NATIVE_PACKAGE => CHATGPT_PACKAGE,
         _ => return None,
     };
     Some(CodexRelocation::To(PathBuf::from(relocated)))
@@ -58,4 +75,31 @@ pub(crate) fn codex_relocation(saved: &Path) -> Option<CodexRelocation> {
 pub(crate) fn native_program_refusal(path: &Path) -> io::Result<Option<ProgramRefusal>> {
     let metadata = std::fs::metadata(path)?;
     Ok((!crate::platform::is_executable(&metadata)).then_some(ProgramRefusal::NotExecutable))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn current_bundle_native_program_precedes_its_launcher_and_can_relocate() {
+        let locations = codex_locations().unwrap();
+        for (native, launcher) in [
+            (CODEX_NATIVE_PACKAGE, CODEX_PACKAGE),
+            (CHATGPT_NATIVE_PACKAGE, CHATGPT_PACKAGE),
+        ] {
+            let position = |path| {
+                locations
+                    .official
+                    .iter()
+                    .position(|candidate| candidate == Path::new(path))
+                    .unwrap()
+            };
+            assert!(position(native) < position(launcher));
+            assert_eq!(
+                codex_relocation(Path::new(native)),
+                Some(CodexRelocation::To(PathBuf::from(launcher)))
+            );
+        }
+    }
 }

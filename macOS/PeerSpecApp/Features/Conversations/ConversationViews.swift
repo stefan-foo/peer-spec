@@ -45,6 +45,7 @@ struct DiscussionWindowMenu: View {
 struct ConversationEditor: View {
     @ObservedObject var session: ConversationSession
     @StateObject private var find = ConversationFind()
+    @State private var sourceViewID = "native-discussion-\(UUID().uuidString)"
     var revealAnchor: (@MainActor (DiscussionAnchor) -> Void)? = nil
     var requestReattachment: (@MainActor (ConversationSession) -> Void)? = nil
     var presentation: ConversationEditorPresentation = .standard
@@ -194,8 +195,8 @@ struct ConversationEditor: View {
             )
         }
         .textSelection(.enabled)
-        .onAppear { session.editorAppeared() }
-        .onDisappear { find.close(); session.editorDisappeared() }
+        .onAppear { session.retainAnchorSource(viewID: sourceViewID); session.editorAppeared() }
+        .onDisappear { find.close(); session.releaseAnchorSource(viewID: sourceViewID); session.editorDisappeared() }
         .onChange(of: session.id) { _, _ in find.close() }
         .onChange(of: session.showSource) { _, _ in find.refresh() }
         .onChange(of: session.conversation?.messageVersion) { _, _ in find.refresh() }
@@ -312,6 +313,9 @@ struct HumanMessageComposer: NSViewRepresentable {
     var focusRequest: UUID? = nil
     var submitsOnReturn = true
     let send: @MainActor () -> Void
+    var steerNow: (@MainActor () -> Void)? = nil
+    var emptyUp: (@MainActor () -> Bool)? = nil
+    var emptyEscape: (@MainActor () -> Bool)? = nil
     var skills: SkillCompletionSource? = nil
     let completion: SkillCompletionController
 
@@ -337,6 +341,9 @@ struct HumanMessageComposer: NSViewRepresentable {
         defer { context.coordinator.isUpdatingView = false }
         context.coordinator.text = $text
         context.coordinator.send = send
+        context.coordinator.steerNow = steerNow
+        context.coordinator.emptyUp = emptyUp
+        context.coordinator.emptyEscape = emptyEscape
         context.coordinator.submitsOnReturn = submitsOnReturn
         context.coordinator.skills.source = skills
         if !isEnabled, context.coordinator.skills.isVisible {
@@ -386,6 +393,9 @@ struct HumanMessageComposer: NSViewRepresentable {
         var isUpdatingView = false
         var text: Binding<String>
         var send: @MainActor () -> Void
+        var steerNow: (@MainActor () -> Void)?
+        var emptyUp: (@MainActor () -> Bool)?
+        var emptyEscape: (@MainActor () -> Bool)?
         var submitsOnReturn = true
         var focusRequest: UUID?
         var dismissDiscussion: (@MainActor @Sendable () -> Void)?
@@ -407,15 +417,22 @@ struct HumanMessageComposer: NSViewRepresentable {
         func textDidEndEditing(_ notification: Notification) { skills.dismiss() }
         func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
             if skills.handle(commandSelector, editor: textView) { return true }
+            if !textView.hasMarkedText(), textView.string.isEmpty {
+                if commandSelector == #selector(NSResponder.moveUp(_:)), emptyUp?() == true { return true }
+                if commandSelector == #selector(NSResponder.cancelOperation(_:)), emptyEscape?() == true { return true }
+            }
             if commandSelector == #selector(NSResponder.cancelOperation(_:)),
                !textView.hasMarkedText(), let dismissDiscussion {
                 dismissDiscussion()
                 return true
             }
-            guard submitsOnReturn, commandSelector == #selector(NSResponder.insertNewline(_:)),
+            let isReturn = commandSelector == #selector(NSResponder.insertNewline(_:))
+                || commandSelector == #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:))
+            guard submitsOnReturn, isReturn,
                   !textView.hasMarkedText(),
                   NSApp.currentEvent?.modifierFlags.contains(.shift) != true else { return false }
-            send()
+            if NSApp.currentEvent?.modifierFlags.contains(.command) == true, let steerNow { steerNow() }
+            else { send() }
             return true
         }
     }
@@ -459,10 +476,21 @@ struct NewAgentContextButton: View {
 
     var body: some View {
         if let conversationID = session.saved.conversationId {
-            Button("Start new agent context") { agent.resetContext(conversationID: conversationID) }
-                .help("Keep posted history for the next Ask in a new Codex conversation. No agent starts now.")
-                .disabled(agent.hasActiveRun || agent.isStarting || session.isAdmittingAgentAction || session.isClosing)
-                .accessibilityIdentifier("new-agent-context")
+            VStack(alignment: .leading, spacing: 6) {
+                Button("Start new agent context") {
+                    agent.resetContext(conversationID: conversationID) {
+                        await session.loadMessages(after: session.pageAfter)
+                    }
+                }
+                    .help("Keep posted history for the next Ask in a new Codex conversation. No agent starts now.")
+                    .disabled(agent.hasActiveRun || agent.isStarting || session.isAdmittingAgentAction || session.isClosing)
+                    .accessibilityIdentifier("new-agent-context")
+                if let notice = session.newerContainmentPolicy {
+                    Label("This context uses containment policy \(notice.contextVersion). Start a new context to use policy \(notice.currentVersion).", systemImage: "info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("newer-containment-policy")
+                }
+            }
         }
     }
 }

@@ -1,5 +1,5 @@
 # Cross-platform gate and core jobs (SPEC-008 REQ-060.1, design §9.4, task T0.3).
-# The macOS job in macos.yml is unchanged. Jobs marked non-blocking become required when the task
+# The native macOS job in macos.yml builds Swift/WKWebView without the Tauri host. Jobs marked non-blocking become required when the task
 # named beside them lands: the core does not build on Windows or Linux until increment 1.
 name: Cross-platform
 
@@ -59,6 +59,7 @@ jobs:
       - name: Gate self-tests
         run: |
           python scripts/test-dependency-gate.py
+          python scripts/test-check-platform-boundary.py
           python scripts/test-release-inventory.py
 
       # ADR-006: OS calls stay inside crates/peer-spec-core/src/platform/.
@@ -71,7 +72,7 @@ jobs:
           python scripts/dependency-gate.py cargo --manifest-path tools/uniffi-cli/Cargo.toml
           python scripts/dependency-gate.py cargo --manifest-path tools/sqlite-build/Cargo.toml
 
-      # T1.3: hashes, option-list consistency with scripts/compile-sqlite.sh, digest vectors.
+      # T1.3: hashes, shared reviewed compile options, digest vectors.
       - name: Reviewed SQLite tool self-tests
         run: |
           cargo clippy --locked --all-targets --manifest-path tools/sqlite-build/Cargo.toml -- -D warnings
@@ -117,8 +118,8 @@ jobs:
         include:
           # The macOS target is type-checked on Linux; a type-check never links SQLite.
           # The desktop crate's Apple dependencies compile C, which needs an Apple toolchain, so
-          # the cross type-check covers the core and FFI only; the macOS job builds everything.
-          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true, packages: "-p peer-spec-core -p peer-spec-ffi" }
+          # the cross type-check covers core, FFI and probe; macos.yml builds the native app.
+          - { os: ubuntu-24.04, target: aarch64-apple-darwin, stub_sqlite: true, packages: "-p peer-spec-core -p peer-spec-ffi -p peer-spec-probe" }
           - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, stub_sqlite: false, packages: "--workspace" }
           - { os: windows-2025, target: x86_64-pc-windows-msvc, stub_sqlite: false, packages: "--workspace" }
     steps:

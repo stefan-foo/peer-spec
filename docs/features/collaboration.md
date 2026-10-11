@@ -30,3 +30,13 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- storage colla
 wire`; `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store`; in `desktop/`,
 `npx vitest run src/features/settings`, `npm run typecheck`, `npm run lint`. Native Swift Settings
 adoption and real app visual checks are tracked in SPEC-008's mac-session record, section 35.
+
+## Native macOS settings
+
+Native Settings → Collaboration exposes the existing core capability independently of provider
+configuration. The switch, typed status, visible failures and info popover work without Codex;
+enabling only saves the capability and starts no listener, discovery or session. Restart retains
+the choice and stays idle. Share/Join UI remains unavailable in the native app.
+
+Focused native check: `scripts/test-native-storage.sh --collaboration-only` after
+`scripts/build-app.sh`.

@@ -619,7 +619,7 @@ struct ConversationSessionDriver {
         guard let conversation = session.conversation, let trigger = session.messages.first else { fatalError("Missing quit fixture origin") }
         let runID = UUID().uuidString
         let snapshot = """
-        {"run_id":"\(runID)","conversation_id":"\(conversation.id)","specification_id":"\(spec.id)","captured_message_version":\(conversation.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"No provider was launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(trigger.id)","refinement_proposal_id":null}}
+        {"run_id":"\(runID)","conversation_id":"\(conversation.id)","specification_id":"\(spec.id)","captured_message_version":\(conversation.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":{"provider":"Codex","model_id":"fixture-no-provider"},"requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"No provider was launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(trigger.id)","refinement_proposal_id":null}}
         """
         let database = state.appendingPathComponent("workbench.sqlite").path
         try runSQLite(database: database, statement:
@@ -960,7 +960,7 @@ struct ConversationSessionDriver {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
                 }
                 let personalSnapshot = """
-                {"run_id":"\(personalRunID)","conversation_id":"\(conversation.id)","specification_id":"\(specification.id)","captured_message_version":\(conversation.messageVersion),"context_id":"\(UUID().uuidString)","status":"Running","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Synthetic personal Ask; no provider launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(trigger.id)","refinement_proposal_id":null}}
+                {"run_id":"\(personalRunID)","conversation_id":"\(conversation.id)","specification_id":"\(specification.id)","captured_message_version":\(conversation.messageVersion),"context_id":"\(UUID().uuidString)","status":"Running","requested_model":{"provider":"Codex","model_id":"fixture-no-provider"},"requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Synthetic personal Ask; no provider launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(trigger.id)","refinement_proposal_id":null}}
                 """
                 let database = root.appendingPathComponent("state/workbench.sqlite").path
                 try runSQLite(database: database, statement:
@@ -1174,7 +1174,7 @@ struct ConversationSessionDriver {
         print("NATIVE_AGENT_SEND_MODES=PASS ONE_STEP_WORKER_SUBMIT=PASS WORKER_OVERRIDE_RESOLVED_BY_CORE=PASS NO_IMPLICIT_DELEGATION=PASS PENDING_EDIT_BLOCK=PASS PERSONAL_ASK_PRESERVED=PASS")
     }
 
-    /// Holds disposable work with an intervention reason; the product exposes no manual Pause command.
+    /// Holds disposable work with an intervention reason independently of the native Pause control.
     @MainActor
     private static func holdEditingQueue(workbench: Workbench, root: URL, specificationID: String, revision: Int64) async throws {
         try runSQLite(database: root.appendingPathComponent("state/workbench.sqlite").path, statement:
@@ -1323,7 +1323,7 @@ struct ConversationSessionDriver {
                 } else {
                     try await waitUntil {
                         let stopped = activity.snapshot?.jobs.first { $0.jobId == job.jobId }
-                        return stopped?.state == EditingJobState.skipped
+                        return stopped?.state == EditingJobState.cancelled && stopped?.canRetry == true
                     }
                     guard session.stoppedEditingJob == nil, !session.hasComposerActiveRun else { fatalError("Elapsed stop must remove Continue and Stop") }
                 }
@@ -1331,7 +1331,7 @@ struct ConversationSessionDriver {
             }
             guard await session.prepareToClose() else { fatalError("Session control draft must save") }
         }
-        print("NATIVE_ASK_SELECTION_RETAINS_QUEUE=PASS ASK_NOTICE_AGENT_HIDE=PASS ASK_SEND_DEQUEUE_CANCEL_CONFIRM=PASS SESSION_STOP_BOTH_MODES=PASS SESSION_CONTINUE=PASS FIVE_SECOND_SKIP=PASS STOP_DRAFT_PRESERVED=PASS")
+        print("NATIVE_ASK_SELECTION_RETAINS_QUEUE=PASS ASK_NOTICE_AGENT_HIDE=PASS ASK_SEND_DEQUEUE_CANCEL_CONFIRM=PASS SESSION_STOP_BOTH_MODES=PASS SESSION_CONTINUE=PASS FIVE_SECOND_STOP_RETRY=PASS STOP_DRAFT_PRESERVED=PASS")
     }
 
     /// Queued inputs share one chat position in both ordered modes; Ask requires explicit withdrawal.
@@ -1753,8 +1753,152 @@ struct ConversationSessionDriver {
         print("NATIVE_BULK_RESOLUTION=PASS")
     }
 
+    /// Exercises queue transfer, batching, stale versions and draft return through the native session/FFI.
+    /// A live leased synthetic run stands in for the discussion's turn; no provider is launched.
+    @MainActor
+    private static func checkOpenDocumentViews() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-document-views-\(UUID().uuidString)")
+        let spec = root.appendingPathComponent("spec")
+        try FileManager.default.createDirectory(at: spec, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("# Source\n\nThe attached passage.\n".utf8).write(to: spec.appendingPathComponent("README.md"))
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
+        let settings = AgentSettings(workbench: workbench, changes: changes)
+        let specification = try await workbench.openSpecification(path: spec.path)
+        let source = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specification.id, relativePath: "README.md")
+        let draft = try await workbench.startInlineDiscussionDraft(request: InlineDiscussionDraftRequest(
+            specificationId: specification.id, draftId: UUID().uuidString, relativePath: "README.md",
+            expectedRevision: source.revision, startUtf16: 10, endUtf16: 31, kind: .passage))
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+        await session.loadAnchor()
+        session.retainAnchorSource(viewID: "inline-view")
+        session.retainAnchorSource(viewID: "detached-view")
+        session.retainAnchorSource(viewID: "detached-view")
+        guard session.failure == nil else { fatalError("Inline source registrations failed") }
+        try workbench.setOpenDocuments(documents: [OpenDocument(specificationId: specification.id, relativePath: "README.md", revision: source.revision)])
+        // Reader navigation and one editor closing must leave the detached source registered.
+        try workbench.setOpenDocuments(documents: [])
+        session.releaseAnchorSource(viewID: "inline-view")
+        let fillers = (0..<64).map { OpenDocument(specificationId: specification.id, relativePath: "fixture-\($0).md", revision: source.revision) }
+        do {
+            try workbench.setOpenDocumentsForView(viewId: "capacity-check", documents: fillers)
+            fatalError("Detached source registration was lost during reader navigation")
+        } catch let error as WorkbenchError {
+            guard case .Limit = error else { throw error }
+        }
+        try workbench.setOpenDocumentsForView(viewId: "capacity-check", documents: Array(fillers.prefix(63)))
+        session.releaseAnchorSource(viewID: "detached-view")
+        session.releaseAnchorSource(viewID: "detached-view")
+        try workbench.setOpenDocumentsForView(viewId: "capacity-check", documents: fillers)
+        try workbench.setOpenDocumentsForView(viewId: "capacity-check", documents: [])
+        guard session.failure == nil else { fatalError("Closing must release the detached source exactly once") }
+        print("NATIVE_OPEN_DOCUMENT_VIEWS=PASS READER_NAVIGATION_RETAINS_DETACHED=PASS INDEPENDENT_CLOSE=PASS NO_DUPLICATE_REGISTRATION=PASS")
+    }
+
+    @MainActor
+    private static func checkFollowUps() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("peer-follow-ups-\(UUID().uuidString)")
+        let spec = root.appendingPathComponent("spec")
+        try FileManager.default.createDirectory(at: spec, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try Data("# Follow-ups\n".utf8).write(to: spec.appendingPathComponent("README.md"))
+        let workbench = try await Workbench(dataDirectory: root.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
+        let changes = WorkbenchChanges(workbench: workbench)
+        defer { changes.stop() }
+        let settings = AgentSettings(workbench: workbench, changes: changes)
+        let specification = try await workbench.openSpecification(path: spec.path)
+        let initial = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
+        let posted = try await workbench.saveDraft(draftId: initial.id, expectedRevision: initial.revision, title: "Follow-ups", body: "Initial message")
+        let receipt = try await workbench.submitAndAct(request: SubmitRequest(
+            draftId: posted.id, draftRevision: posted.revision, submissionId: UUID().uuidString,
+            contentDigest: SubmissionDigest.hex(body: posted.body, mode: .post, targetRun: nil),
+            mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+        let draft = try await workbench.startReplyDraft(conversationId: receipt.conversationId, draftId: UUID().uuidString)
+        let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
+        let runID = UUID().uuidString
+        let leases = root.appendingPathComponent("state/agent-leases")
+        try FileManager.default.createDirectory(at: leases, withIntermediateDirectories: true)
+        let descriptor = Darwin.open(leases.appendingPathComponent("\(runID).lock").path,
+                                     O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, mode_t(0o600))
+        guard descriptor >= 0, lockFixtureDescriptor(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            fatalError("Follow-up fixture must own its synthetic turn")
+        }
+        defer { Darwin.close(descriptor) }
+        let snapshot = """
+        {"run_id":"\(runID)","conversation_id":"\(receipt.conversationId)","specification_id":"\(specification.id)","captured_message_version":1,"context_id":"\(UUID().uuidString)","status":"Running","requested_model":{"provider":"Codex","model_id":"fixture-no-provider"},"requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Synthetic follow-up turn","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(receipt.messageId)","refinement_proposal_id":null}}
+        """
+        let database = root.appendingPathComponent("state/workbench.sqlite").path
+        try runSQLite(database: database, statement: "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('\(runID)','\(receipt.conversationId)','\(snapshot)');")
+        await session.loadMessages(after: 0)
+        session.composerMode = .discuss
+        session.body = "First follow-up"
+        try await settleComposer(session)
+        guard session.queuesFollowUp, session.canSubmitComposerMessage else { fatalError("The native composer must queue during its own turn") }
+        session.submitComposerMessage()
+        try await waitUntil { !session.isPosting && session.body.isEmpty }
+        await session.followUps.refresh()
+        guard let first = session.followUps.snapshot?.followUps.first,
+              first.body == "First follow-up", first.mode == .ask,
+              session.messages.count == 1, !session.hasPendingMessageSubmission else {
+            fatalError("Queueing must transfer the draft without posting or leaving a retry identity")
+        }
+        session.body = "Second follow-up"
+        try await settleComposer(session)
+        session.submitComposerMessage()
+        try await waitUntil { !session.isPosting && session.body.isEmpty }
+        await session.followUps.refresh()
+        guard let appended = session.followUps.snapshot?.followUps.first,
+              session.followUps.snapshot?.followUps.count == 1,
+              appended.body == "First follow-up\n\nSecond follow-up", appended.version > first.version else {
+            fatalError("Same-choice follow-ups must append in delivery order")
+        }
+        do {
+            try await workbench.removeFollowUp(followUpId: first.id, expectedVersion: first.version)
+            fatalError("Stale follow-up removal must refuse")
+        } catch let error as WorkbenchError {
+            guard case .Conflict = error else { throw error }
+        }
+        // Draft text typed meanwhile precedes the follow-up when Edit returns it.
+        session.body = "Keep my draft"
+        session.editFollowUp(appended)
+        try await waitUntil { !session.isPosting }
+        guard session.body == "Keep my draft\n\nFirst follow-up\n\nSecond follow-up",
+              session.followUps.snapshot?.followUps.isEmpty == true,
+              session.messages.count == 1 else { fatalError("Edit must retain existing draft text and remove only its follow-up") }
+        session.submitComposerMessage()
+        try await waitUntil { !session.isPosting && session.body.isEmpty }
+        await session.followUps.refresh()
+        guard let waiting = session.followUps.snapshot?.followUps.first else { fatalError("Missing retained follow-up") }
+        try runSQLite(database: database, statement: "UPDATE discussion_follow_ups SET hold_reason='TurnFailed',version=version+1 WHERE id='\(waiting.id)';")
+        await session.followUps.refresh()
+        guard let held = session.followUps.snapshot?.followUps.first, case .held(.turnFailed, _) = held.state else {
+            fatalError("The core's held reason must remain explicit")
+        }
+        guard session.editNewestFollowUpFromEmptyComposer() else { fatalError("Empty-composer Up must take the newest retained follow-up back") }
+        try await waitUntil { !session.isPosting }
+        guard session.body == waiting.body, session.followUps.snapshot?.followUps.isEmpty == true else { fatalError("Up lost the retained message") }
+        // Pin validation is still mandatory for the follow-up path.
+        session.body = "[$missing](</missing/SKILL.md#peer-skill=invalid>)"
+        session.submitComposerMessage()
+        try await waitUntil { !session.isPosting }
+        guard session.failure?.contains("Skill selection could not be validated") == true,
+              session.followUps.snapshot?.followUps.isEmpty == true,
+              session.body.contains("$missing") else { fatalError("Follow-up queueing bypassed skill validation") }
+        print("NATIVE_FOLLOW_UP_QUEUE=PASS BATCHING=PASS NO_IMPLICIT_POST=PASS STALE_VERSION=PASS EDIT_RETAINS_DRAFT=PASS HELD_REASON=PASS EMPTY_UP=PASS SKILL_VALIDATION=PASS")
+    }
+
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--open-document-views-only") {
+            try await checkOpenDocumentViews()
+            return
+        }
+        if CommandLine.arguments.contains("--follow-ups-only") {
+            try await checkFollowUps()
+            return
+        }
         if CommandLine.arguments.contains("--catalog-refresh-only") {
             try await checkAwaitedCatalogRefresh()
             return
@@ -1936,8 +2080,8 @@ struct ConversationSessionDriver {
         let globalSummaries = try await workbench.discussionSummaries(
             specificationId: specification.id, scope: .global, filter: .all, sort: .latestActivity, cursor: nil
         ).items
-        guard globalSummaries.map(\.id) == [globalConversation.id], globalSummaries[0].isUnread else {
-            fatalError("global discussion listing must retain scope and unread state")
+        guard globalSummaries.map(\.id) == [globalConversation.id], !globalSummaries[0].isUnread else {
+            fatalError("A local author's own post must retain scope and remain read")
         }
         let markedGlobal = try await workbench.markConversationRead(
             conversationId: globalConversation.id, observedMessageVersion: globalConversation.messageVersion
@@ -2017,7 +2161,7 @@ struct ConversationSessionDriver {
         let preparingRunID = UUID().uuidString
         let beforeActivePost = try await workbench.readConversation(conversationId: globalConversation.id)
         let runSnapshot = """
-        {"run_id":"\(preparingRunID)","conversation_id":"\(globalConversation.id)","specification_id":"\(specification.id)","captured_message_version":\(beforeActivePost.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":"fixture-no-provider","requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Test fixture: no provider was launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-no-provider-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(newestHuman.id)","refinement_proposal_id":null}}
+        {"run_id":"\(preparingRunID)","conversation_id":"\(globalConversation.id)","specification_id":"\(specification.id)","captured_message_version":\(beforeActivePost.messageVersion),"context_id":"\(UUID().uuidString)","status":"Preparing","requested_model":{"provider":"Codex","model_id":"fixture-no-provider"},"requested_reasoning_effort":"high","effective_model":null,"effective_reasoning_effort":null,"provisional_text":"Test fixture: no provider was launched","error":null,"question_request":null,"capture":{"Ready":{"digest":"fixture-no-provider-capture"}},"action":{"intent":"Answer","trigger_message_id":"\(newestHuman.id)","refinement_proposal_id":null}}
         """
         try runSQLite(
             database: fixture.appendingPathComponent("state/workbench.sqlite").path,

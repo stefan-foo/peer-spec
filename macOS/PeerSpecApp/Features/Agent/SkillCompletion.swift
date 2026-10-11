@@ -221,13 +221,17 @@ struct SkillMessageInput: View {
     var focusRequest: UUID? = nil
     var submitsOnReturn = true
     let send: @MainActor () -> Void
+    var steerNow: (@MainActor () -> Void)? = nil
+    var emptyUp: (@MainActor () -> Bool)? = nil
+    var emptyEscape: (@MainActor () -> Bool)? = nil
     var skills: SkillCompletionSource? = nil
     @StateObject private var completion = SkillCompletionController()
 
     var body: some View {
         HumanMessageComposer(text: $text, isEnabled: isEnabled, focusRequest: focusRequest,
                              submitsOnReturn: submitsOnReturn,
-                             send: send, skills: skills, completion: completion)
+                             send: send, steerNow: steerNow, emptyUp: emptyUp, emptyEscape: emptyEscape,
+                             skills: skills, completion: completion)
             .fixedSize(horizontal: false, vertical: true)
             .background(Color(nsColor: .textBackgroundColor),
                         in: RoundedRectangle(cornerRadius: 8, style: .continuous))

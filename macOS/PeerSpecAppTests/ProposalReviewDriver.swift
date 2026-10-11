@@ -68,9 +68,37 @@ struct ProposalReviewDriver {
         print("NATIVE_RECOVERY_BLOCKER_PRESENTATION=PASS")
     }
 
+    /// An unverified property and an unsandboxed integration must remain explicit in the mounted matrix.
+    private static func checkContainmentPresentation() async throws {
+        let record = RunContainment(
+            provider: .codex, operatingSystem: .macos, policyVersion: 2, probeVersion: 1,
+            weakestLabel: .notSandboxed,
+            properties: [
+                PropertyRecord(toolClass: .fileTools, property: .deniedReads, enforcement: .unverified, residualRisk: nil, probed: false),
+                PropertyRecord(toolClass: .shellCommands, property: .noNetwork, enforcement: .partial, residualRisk: .loopbackReachable, probed: true)
+            ],
+            integrations: [IntegrationRecord(integration: .mcpServers, state: .enabled, enforcement: .notSandboxed)])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 400),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: AgentContainmentMatrix(containment: record).padding())
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        try await waitUntil { labels(window).contains("File tools · Denied reads: Unverified") }
+        guard labels(window).contains("Not checked by the enforcement probe"),
+              labels(window).contains("Shell commands · No network: Partial"),
+              labels(window).contains("Residual risk: loopback network connections remain reachable."),
+              labels(window).contains("MCP servers: Enabled · Not sandboxed"),
+              !labels(window).contains(where: { $0.contains("OS enforced") }) else {
+            fatalError("Containment presentation promoted unverified evidence or hid residual risk")
+        }
+        print("NATIVE_CONTAINMENT_MATRIX=PASS UNVERIFIED_REMAINS_EXPLICIT=PASS INTEGRATIONS_NOT_SANDBOXED=PASS")
+    }
+
     static func runChecks() async throws {
         // SwiftUI creates its Accessibility nodes only when a client requests the enhanced UI.
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
+        try await checkContainmentPresentation()
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--settings-feedback-only" {
             try await checkSettingsSaveFeedback(root: URL(fileURLWithPath: CommandLine.arguments[2]))
             return
@@ -291,8 +319,8 @@ struct ProposalReviewDriver {
         try await waitUntil { !configuration.isVisible }
     }
 
-    /// Exercises production startup against legacy paused work with an intentionally missing provider.
-    /// The mounted production workbench verifies active and intervention states without a model turn.
+    /// Exercises restored restart pauses with an intentionally missing provider. Only explicit Resume dispatches;
+    /// the mounted production workbench then verifies the failed request and the retained Pause control.
     private static func checkActivityStartup(root: URL) async throws {
         let database = root.appendingPathComponent("state/workbench.sqlite")
         try sql(database, "UPDATE editing_specs SET paused=1,reason='Queue paused after restart';")
@@ -304,14 +332,10 @@ struct ProposalReviewDriver {
         guard let spec = model.selectedSpecification else { fatalError("Missing startup specification") }
         let activity = workspace.agentSettings.editingActivity(for: spec.id)
         try await waitUntil { model.documentSnapshot != nil && !model.isLoadingDocument }
-        for _ in 0..<100 {
-            await activity.refresh()
-            if activity.snapshot?.paused == true && activity.snapshot?.jobs.first?.state == .failed { break }
-            try await Task.sleep(for: .milliseconds(50))
-        }
-        guard let held = activity.snapshot, held.paused, held.jobs.first?.state == .failed,
-              held.jobs.last?.state == .queued, held.reason != "Queue paused after restart" else {
-            fatalError("Startup did not dispatch legacy work and retain its provider error")
+        await activity.refresh()
+        guard let held = activity.snapshot, held.paused, held.pauseReason == .restart,
+              held.needsAttention, held.jobs.allSatisfy({ $0.state == .queued && !$0.run.status.isActive }) else {
+            fatalError("Startup did not preserve the restart pause and waiting input")
         }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 820), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         window.toolbar = NSToolbar(identifier: "editing-workbench")
@@ -325,16 +349,20 @@ struct ProposalReviewDriver {
         try await waitUntil { nativeButton(window, identifier: "agent-activity") != nil }
         let blocked = try await openActivityPopover(window, activity: activity)
         guard let resume = element(blocked, identifier: "toggle-editing-queue"), label(resume) == "Resume",
-              element(blocked, identifier: "skip-blocked-requests") != nil,
-              !labels(blocked).contains("Pause") else { fatalError("Error Activity lacks intervention controls or exposes Pause") }
+              element(blocked, identifier: "skip-blocked-requests") == nil,
+              labels(blocked).contains("Queue paused after restart") else { fatalError("Restart Activity lacks its explicit Resume and reason") }
+        activity.resume()
+        try await waitUntil { !activity.isSaving && activity.snapshot?.paused == true && activity.snapshot?.jobs.first?.state == .failed }
+        guard activity.snapshot?.pauseReason == .requestFailed,
+              activity.snapshot?.jobs.first?.canRetry == true else { fatalError("Failed startup request lacks typed pause and Retry") }
         try snapshot(window, name: "activity-startup-error-workbench")
         try snapshotPopover(blocked, name: "activity-startup-error-light")
         activity.resume(continueAfterFailure: true)
         try await waitUntil { !activity.isSaving && activity.snapshot?.paused == true && activity.snapshot?.jobs.last?.state == .failed }
         activity.resume(continueAfterFailure: true)
         try await waitUntil { !activity.isSaving && activity.snapshot?.paused == false && activity.snapshot?.jobs.allSatisfy({ $0.state == .skipped }) == true }
-        guard element(blocked, identifier: "toggle-editing-queue") == nil,
-              !labels(blocked).contains("Pause") else { fatalError("Recovered worker Activity exposes manual Pause") }
+        try await waitUntil { label(element(blocked, identifier: "toggle-editing-queue") ?? NSObject()) == "Pause" }
+        guard activity.snapshot?.needsAttention == false else { fatalError("Settled queue retains its attention warning") }
         try snapshotPopover(blocked, name: "activity-startup-worker-active-light")
         try await closeActivityPopover(activity)
         await model.openSpecification(path: root.appendingPathComponent("another-spec").path)
@@ -347,19 +375,18 @@ struct ProposalReviewDriver {
         window.setContentSize(NSSize(width: 900, height: 600))
         window.appearance = NSAppearance(named: .darkAqua)
         let active = try await openActivityPopover(window, activity: idle)
-        guard element(active, identifier: "toggle-editing-queue") == nil,
+        guard let pause = element(active, identifier: "toggle-editing-queue"), label(pause) == "Pause",
               nativeButton(active, identifier: "configure-activity-settings") != nil,
-              labels(active).contains("Agent sessions run in sequence"),
-              !labels(active).contains("Pause") else {
+              labels(active).contains("Agent sessions run in sequence") else {
             try snapshotPopover(active, name: "activity-startup-active-failure")
-            fatalError("Active Activity exposes Pause or loses adjacent settings: \(labels(active))")
+            fatalError("Active Activity loses Pause or adjacent settings: \(labels(active))")
         }
         try snapshot(window, name: "activity-startup-active-workbench-narrow")
         try snapshotPopover(active, name: "activity-startup-active-dark-narrow")
         try await closeActivityPopover(idle)
         guard try String(contentsOf: root.appendingPathComponent("spec/README.md"), encoding: .utf8) == "# Original\r\nCafé 🚀\r\n" else { fatalError("Startup error changed source") }
         try await workbench.stopAllAgents()
-        print("NATIVE_ACTIVITY_STARTUP=PASS LEGACY_QUEUE_DISPATCH=PASS ERROR_HOLD=PASS NO_MANUAL_PAUSE=PASS SOURCE_UNCHANGED=PASS")
+        print("NATIVE_ACTIVITY_STARTUP=PASS RESTART_HOLD=PASS EXPLICIT_RESUME=PASS ERROR_HOLD=PASS MANUAL_PAUSE=PASS SOURCE_UNCHANGED=PASS")
     }
 
     private static func checkEditingCoordination(root: URL) async throws {
@@ -652,7 +679,7 @@ struct ProposalReviewDriver {
         try await closeActivityPopover(activity)
         while let queued = activity.snapshot?.jobs.first(where: { $0.state == .queued }) {
             activity.remove(queued)
-            try await waitUntil { !activity.isSaving && activity.snapshot?.jobs.first(where: { $0.jobId == queued.jobId })?.state == .cancelled }
+            try await waitUntil { !activity.isSaving && activity.snapshot?.jobs.first(where: { $0.jobId == queued.jobId })?.state == .skipped }
         }
         guard let cancelledView = activity.snapshot, cancelledView.paused,
               !cancelledView.jobs.contains(where: { $0.run.status.isActive }) else { fatalError("Cancelling queued requests must preserve an intervention hold") }
@@ -663,9 +690,22 @@ struct ProposalReviewDriver {
         try snapshotPopover(inspector, name: "editing-activity-cancelled-history")
         try await closeActivityPopover(activity)
         // Failure still requires an explicit decision; it is distinct from user cancellation.
-        guard let failed = cancelledView.jobs.first(where: { $0.state == .cancelled }) else { fatalError("Missing retained cancellation history") }
+        guard let failed = cancelledView.jobs.first(where: { $0.state == .skipped }) else { fatalError("Missing retained removal history") }
         try sql(database, "BEGIN; UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Failed') WHERE id='\(failed.jobId)'; UPDATE editing_jobs SET state='Failed',version=version+1 WHERE id='\(failed.jobId)'; UPDATE editing_specs SET reason='Predecessor needs attention: Failed',revision=revision+1 WHERE specification_id='\(spec.id)'; COMMIT;")
         await activity.refresh()
+        inspector = try await openActivityPopover(window, activity: activity)
+        try await selectActivityRow(failed, inspector: inspector, activity: activity)
+        try await waitUntil { element(inspector, identifier: "activity-retry") != nil }
+        let jobsBeforeRetry = Set(activity.snapshot?.jobs.map(\.jobId) ?? [])
+        _ = element(inspector, identifier: "activity-retry")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+        try await waitUntil {
+            !activity.isSaving && activity.snapshot?.jobs.contains(where: { !jobsBeforeRetry.contains($0.jobId) && $0.state == .failed }) == true
+        }
+        guard let retried = activity.snapshot?.jobs.first(where: { !jobsBeforeRetry.contains($0.jobId) }),
+              retried.instruction == failed.instruction,
+              activity.snapshot?.jobs.first(where: { $0.jobId == failed.jobId })?.state == .skipped,
+              activity.snapshot?.pauseReason == .requestFailed else { fatalError("Retry lost captured input or did not settle as a new admission") }
+        try await closeActivityPopover(activity)
         guard let blockedView = activity.snapshot else { fatalError("Missing failed queue snapshot") }
         let blockers = blockedView.jobs.filter { $0.mode != .parallelSessions && [.failed, .rejected, .needsClarification].contains($0.state) }
         guard let firstBlocker = blockers.first else { fatalError("Missing failed queue blocker") }
@@ -1274,6 +1314,11 @@ struct ProposalReviewDriver {
         // stands in for that notice and runs the same completion path while no editor is open.
         guard let conversationID = session.saved.conversationId else { fatalError("Missing completion conversation") }
         await session.agent.load(conversationID: conversationID)
+        // Specification-wide discovery now follows committed core notices, including resolved
+        // discussions. Publish one after the fixture's direct SQL commit, as real completion does.
+        let completedConversation = try await workbench.readConversation(conversationId: conversationID)
+        _ = try await workbench.renameConversation(conversationId: conversationID,
+            expectedTitle: completedConversation.title, title: completedConversation.title + " ready")
         try await waitUntil { session.review.latestProposal != nil && !session.messages.isEmpty }
         try await waitUntil { labels(window).contains("Accept") && labels(window).contains("Accept all") && labels(window).contains("Resolve") }
         guard session.visibleEditorCount == 0, workspace.unreadNotificationCount == 1 else { fatalError("Completion required opening its conversation") }

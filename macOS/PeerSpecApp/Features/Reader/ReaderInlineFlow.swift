@@ -190,9 +190,10 @@ final class ReaderInlineFlow {
 
     func update(snapshot: DocumentSnapshot?,
                 discussionSessions: [ConversationSession],
+                outstandingProposals: [ProposalSummary]? = nil,
                 generation: UInt64, ready: Bool,
                 failure: @escaping @MainActor (String?) -> Void) {
-        proposals.update(snapshot: snapshot, sessions: discussionSessions)
+        proposals.update(snapshot: snapshot, sessions: discussionSessions, outstanding: outstandingProposals)
         self.failure = failure
         if self.generation != generation || !self.ready {
             lastDescriptors = nil

@@ -2,6 +2,32 @@
 use crate::{Workbench, WorkbenchError, run};
 use peer_spec_core::{Lane, review as core};
 
+/// Current outstanding versions and remaining affected files, including resolved discussions.
+#[derive(uniffi::Record)]
+pub struct OutstandingProposals {
+    pub proposals: Vec<ProposalSummary>,
+    pub affected_paths: Vec<String>,
+}
+
+#[uniffi::export]
+impl Workbench {
+    /// Reads retained evidence only; source placement and decisions are separate core operations.
+    pub async fn outstanding_proposals(
+        &self,
+        specification_id: String,
+    ) -> Result<OutstandingProposals, WorkbenchError> {
+        let inner = self.inner.clone();
+        let result = run(Lane::Interactive, move |_| {
+            inner.outstanding_proposals(&specification_id)
+        })
+        .await?;
+        Ok(OutstandingProposals {
+            proposals: result.proposals.into_iter().map(Into::into).collect(),
+            affected_paths: result.affected_paths,
+        })
+    }
+}
+
 /// A proposal decision is independent of conversation resolution and source recovery.
 #[derive(uniffi::Enum)]
 pub enum ProposalStatus {

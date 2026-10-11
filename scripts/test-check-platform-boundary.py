@@ -174,9 +174,56 @@ class BoundaryTests(unittest.TestCase):
         self.assertEqual([], violations)
         self.assertEqual([key], sorted(set({key: 1}) - used))
 
-    def test_real_allowlist_contains_only_test_files(self) -> None:
-        for relative, _ in boundary.ALLOWLIST:
-            self.assertTrue(boundary.is_test_file(relative), relative)
+    def test_exact_exception_inside_inline_test_module_does_not_cover_production(self) -> None:
+        key = ("src/lib.rs", "cfg!(windows),")
+        self.write("src/lib.rs", '#[cfg(test)]\nmod tests {\n'
+                   '    #[test]\n    fn relocation() {\n        assert_eq!(\n'
+                   '            cfg!(windows),\n            expected);\n    }\n}\n'
+                   'fn production() {\n    assert_eq!(\n        cfg!(windows),\n        expected);\n}\n')
+        violations, used = self.run_check({key: "Windows relocation assertion"})
+        self.assertEqual({key}, used)
+        self.assertEqual(1, len(violations))
+        self.assertIn("src/lib.rs:12:", violations[0])
+
+    def test_inline_test_scope_ignores_braces_in_literals_and_comments(self) -> None:
+        key = ("src/lib.rs", "cfg!(windows),")
+        self.write("src/lib.rs", '#[cfg(test)]\nmod tests {\n'
+                   '    const BRACES: &str = "}"; // }\n'
+                   '    /* } */\n    fn fixture() {\n        assert_eq!(\n'
+                   '            cfg!(windows),\n            expected);\n    }\n}\n')
+        violations, used = self.run_check({key: "Windows fixture"})
+        self.assertEqual([], violations)
+        self.assertEqual({key}, used)
+
+    def test_test_module_name_without_cfg_test_does_not_allow_fixture(self) -> None:
+        key = ("src/lib.rs", "cfg!(windows),")
+        self.write("src/lib.rs", 'mod tests {\n    fn fixture() {\n        assert_eq!(\n'
+                   '            cfg!(windows),\n            expected);\n    }\n}\n')
+        violations, used = self.run_check({key: "misplaced fixture"})
+        self.assertEqual(1, len(violations))
+        self.assertEqual(set(), used)
+
+    def test_exact_windows_fixture_gate_accepts_multiline_test_only(self) -> None:
+        gate = '#[cfg_attr(\n    not(windows),\n    ignore = "Windows share-mode fixture"\n)]'
+        key = ("src/tests.rs", boundary.collapse(gate))
+        self.write("src/tests.rs", gate + '\n#[test]\nfn held_file() {}\n')
+        violations, used = self.run_check({key: "Windows fixture"})
+        self.assertEqual([], violations)
+        self.assertEqual({key}, used)
+        self.write("src/lib.rs", gate + '\nfn production() {}\n')
+        violations, _ = self.run_check({key: "Windows fixture",
+                                        ("src/lib.rs", key[1]): "misplaced fixture"})
+        self.assertEqual(1, len(violations))
+
+    def test_real_allowlist_entries_are_scoped_to_test_code(self) -> None:
+        core = SCRIPT.parent.parent / 'crates/peer-spec-core'
+        for relative, key_text in boundary.ALLOWLIST:
+            if boundary.is_test_file(relative):
+                continue
+            text = (core / relative).read_text()
+            test_lines = boundary.inline_test_lines(text)
+            self.assertTrue(any(number in test_lines and finding == key_text
+                                for number, finding in boundary.scan_file(text)), relative)
 
 
 if __name__ == "__main__":

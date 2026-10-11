@@ -5,8 +5,8 @@ use crate::{ProjectRow, SpecificationRow, Workbench, WorkbenchError, run};
 use peer_spec_core as core;
 use peer_spec_core::Lane;
 
-/// The one view the native app registers its open documents under; the app has a single window
-/// scope, so it needs no per-window identity (the desktop host uses window labels).
+/// Legacy default registration used by the main native reader. Detached editors use explicit
+/// view identities through `set_open_documents_for_view` and release only their own documents.
 const NATIVE_VIEW: &str = "native";
 
 /// How projects are ordered. Named `...Key` so it does not clash with the native app's own
@@ -233,6 +233,13 @@ impl Workbench {
         .into())
     }
 
+    /// Starts the core-owned file-event source. The core updates its roots as the catalog changes
+    /// and stops the source before releasing storage; repeated calls are harmless.
+    pub async fn start_file_events(&self) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        run(Lane::External, move |_| inner.start_file_events()).await
+    }
+
     /// Reports changed absolute paths from the app's own file-event source. Records them and arms
     /// the core timer without scanning or waiting, so it is safe in an event callback; the refresh
     /// follows as `CatalogChanged` and `DocumentChanged` notices.
@@ -254,6 +261,19 @@ impl Workbench {
     pub fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
         Ok(self.inner.set_open_documents_for_view(
             NATIVE_VIEW,
+            documents.into_iter().map(Into::into).collect(),
+        )?)
+    }
+
+    /// Replaces one native view's saved source registrations. An empty list releases only that
+    /// view; reader and other discussion windows retain their independent registrations.
+    pub fn set_open_documents_for_view(
+        &self,
+        view_id: String,
+        documents: Vec<OpenDocument>,
+    ) -> Result<(), WorkbenchError> {
+        Ok(self.inner.set_open_documents_for_view(
+            &view_id,
             documents.into_iter().map(Into::into).collect(),
         )?)
     }

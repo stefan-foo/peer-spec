@@ -17,6 +17,11 @@ struct AppSettingsView: View {
                             set: { model.savePreferences(appearance: $0) }
                         ))
                         .disabled(!model.preferencesLoaded || model.isSavingPreferences)
+                        if let workbench = model.workbench {
+                            Divider()
+                            Text("Collaboration").font(.title3.weight(.semibold))
+                            CollaborationSettingsView(workbench: workbench, changes: model.changes)
+                        }
                         if let failure = model.catalogFailure {
                             InlineNotice(message: failure)
                         } else {
@@ -53,6 +58,7 @@ struct ProviderSettingsView: View {
         case diagramRepair = "Diagram repair"
         case diagnostics = "Diagnostics"
         case agentEdits = "Agent edits"
+        case collaboration = "Collaboration"
         case storage = "Storage"
 
         var icon: String {
@@ -65,6 +71,7 @@ struct ProviderSettingsView: View {
             case .diagramRepair: "wrench.and.screwdriver"
             case .diagnostics: "ladybug"
             case .agentEdits: "pencil.and.outline"
+            case .collaboration: "person.2"
             case .storage: "internaldrive"
             }
         }
@@ -105,7 +112,7 @@ struct ProviderSettingsView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         Text(section.rawValue).font(.title3.weight(.semibold))
                         sectionContent
-                        if let failure = settings.failure {
+                        if section != .collaboration, let failure = settings.failure {
                             InlineNotice(message: failure)
                         }
                     }
@@ -172,6 +179,10 @@ struct ProviderSettingsView: View {
     @ViewBuilder
     private var sectionContent: some View {
         switch section {
+        case .collaboration:
+            if let workbench = model.workbench {
+                CollaborationSettingsView(workbench: workbench, changes: model.changes)
+            }
         case .storage:
             if let workbench = model.workbench {
                 StorageSettingsView(workbench: workbench)
@@ -272,6 +283,9 @@ struct ProviderSettingsView: View {
                              }))
             Text("Toggles save immediately and apply to new agent contexts. Running contexts keep their existing capabilities.")
                 .font(.caption).foregroundStyle(.secondary)
+            if let workbench = model.workbench {
+                AgentContainmentSettings(workbench: workbench, revision: settings.providerRevision)
+            }
         case .prompts:
             Text("Customize the instructions sent with comments for discussion, proposed changes, and steering.")
                 .foregroundStyle(.secondary)
@@ -320,6 +334,8 @@ struct ProviderSettingsView: View {
             Button(settings.isDiscovering ? "Loading models…" : "Refresh models") { settings.discover() }
                 .disabled(settings.isDiscovering || settings.isConfiguring)
         case .diagnostics:
+            if let workbench = model.workbench { DiagnosticsExportView(workbench: workbench) }
+            Divider()
             capabilityToggle("Debug diagnostics",
                              description: "Save startup logs and prompt copies for new runs. Off by default; existing diagnostic files are retained.",
                              systemImage: "ladybug", isOn: Binding(get: { settings.debugDiagnostics }, set: { value in
