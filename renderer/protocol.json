@@ -141,21 +141,6 @@
       "function": "peerSpecFocusDiscussion",
       "purpose": "Focuses a discussion marker (null clears it), optionally revealing its block."
     },
-    "focusDiscussionMarker": {
-      "arguments": [
-        {
-          "limit": "maximumIdentifierBytes",
-          "name": "markerID",
-          "type": "string"
-        },
-        {
-          "name": "generationID",
-          "type": "string"
-        }
-      ],
-      "function": "peerSpecFocusDiscussionMarker",
-      "purpose": "Moves keyboard focus to a discussion's marker without scrolling; the host's card returns focus there when it closes."
-    },
     "highlightDiscussionFind": {
       "arguments": [
         {
