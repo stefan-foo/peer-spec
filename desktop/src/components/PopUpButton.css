@@ -1,9 +1,9 @@
 /*
- * Pop-up button: the macOS pop-up, a raised rounded field with an accent pill of up and down
- * chevrons at the end. 22 px regular, 19 small, 16 mini.
+ * Pop-up button in the prototype's combo look (`.combo`): a raised field with a 1 px line border,
+ * radius 6 and a quiet chevron at the end. 28 px regular, 24 small, 16 mini.
  */
 .ps-popup {
-  --ps-popup-pill: 16px;
+  --ps-popup-chevron: 16px;
 
   position: relative;
   display: inline-flex;
@@ -12,39 +12,31 @@
   max-width: 100%;
 }
 
-.ps-popup[data-size="small"] {
-  --ps-popup-pill: 14px;
-}
-
-.ps-popup[data-size="mini"] {
-  --ps-popup-pill: 12px;
-}
-
 .ps-popup-select {
   box-sizing: border-box;
   flex: 1 1 auto;
   min-width: 0;
-  height: var(--size-control-height);
+  height: var(--size-combo-height);
   margin: 0;
-  padding: 0 calc(var(--ps-popup-pill) + 8px) 0 var(--space-3);
+  padding: 0 calc(var(--ps-popup-chevron) + 10px) 0 10px;
   font: inherit;
   font-size: var(--font-size-body);
   /* The select has a fixed height; a one-em line box would cut descenders. */
   line-height: normal;
   color: var(--color-text);
-  background: var(--color-control);
-  border: 0.5px solid var(--color-control-border);
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
   border-radius: var(--radius-medium);
-  box-shadow: var(--shadow-control);
+  box-shadow: none;
   cursor: default;
   appearance: none;
   text-overflow: ellipsis;
-  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+  transition: border-color var(--motion-duration-short) var(--motion-easing-standard);
 }
 
 /*
- * The options list is drawn by the system from the select's own colors. In dark the control fill
- * is translucent, so the options would take a see-through background; give them an opaque one.
+ * The options list is drawn by the system from the select's own colors; give them an opaque
+ * background so a translucent fill does not show through.
  */
 .ps-popup-select option {
   color: var(--color-text);
@@ -55,7 +47,6 @@
   height: var(--size-control-height-small);
   padding-left: var(--space-2-5);
   font-size: var(--font-size-caption);
-  border-radius: var(--radius-small);
 }
 
 .ps-popup[data-size="mini"] .ps-popup-select {
@@ -66,7 +57,7 @@
 }
 
 .ps-popup-select:hover:not(:disabled) {
-  background: var(--color-control-hover);
+  border-color: var(--text-3);
 }
 
 .ps-popup-select:focus-visible {
@@ -76,43 +67,35 @@
 
 .ps-popup-select:disabled {
   color: var(--color-text-disabled);
-  box-shadow: none;
 }
 
 .ps-popup-chevrons {
   position: absolute;
-  top: 2.5px;
-  right: 2.5px;
-  bottom: 2.5px;
+  top: 0;
+  right: 8px;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: var(--ps-popup-pill);
-  color: var(--color-accent-text);
+  width: var(--ps-popup-chevron);
+  color: var(--text-3);
   pointer-events: none;
-  background: var(--color-accent);
-  border-radius: var(--radius-small);
 }
 
 .ps-popup[data-size="mini"] .ps-popup-chevrons {
-  top: 2px;
   right: 2px;
-  bottom: 2px;
-  border-radius: var(--radius-small);
 }
 
 .ps-popup[data-disabled="true"] .ps-popup-chevrons {
   color: var(--color-text-disabled);
-  background: transparent;
 }
 
 @media (forced-colors: active) {
   .ps-popup-select {
-    border: 1px solid ButtonText;
+    border-color: ButtonText;
   }
 
   .ps-popup-chevrons {
     color: ButtonText;
-    background: transparent;
   }
 }

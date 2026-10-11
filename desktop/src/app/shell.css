@@ -35,6 +35,11 @@ body {
   flex: 0 0 auto;
 }
 
+/* A glyph drawn for the opposite side, like the Discussions panel toggle. */
+.ps-icon[data-mirrored] {
+  transform: scaleX(-1);
+}
+
 /*
  * The window's regions (SPEC-015 DD-01): the navigator, the main column (title bar, document bar,
  * document) and, inside the main column under the title bar, the Discussions panel. A pinned, open
@@ -79,6 +84,7 @@ body {
 
 .shell-navigator[data-state="overlay"] {
   box-shadow: var(--elevation-panel);
+  border-radius: 0 var(--radius-popover) var(--radius-popover) 0;
 }
 
 .shell-navigator[data-state="hidden"] {
@@ -159,7 +165,7 @@ body {
   max-width: calc(100% - 2 * var(--space-3));
   overflow: hidden;
   background: var(--color-popover);
-  border-radius: var(--radius-sheet);
+  border-radius: var(--radius-popover);
   box-shadow: var(--elevation-panel);
 }
 

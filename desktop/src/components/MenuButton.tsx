@@ -19,7 +19,7 @@ import "./MenuButton.css";
 const menuGap = 4;
 
 /** Padding of a menu panel (MenuButton.css): a submenu rises by it so its first entry lines up. */
-const menuPadding = 5;
+const menuPadding = 6;
 
 /** Distance from a parent entry to its submenu: the submenu overlaps the parent panel by 3 px. */
 const submenuGap = menuPadding - 3;
@@ -35,6 +35,8 @@ interface MenuEntry {
   disabled?: boolean;
   /** Draws a separator above this entry. */
   separated?: boolean;
+  /** A quiet second line under the label. */
+  description?: string;
 }
 
 /** An entry that does something when chosen. */
@@ -50,6 +52,18 @@ export interface MenuItemAction extends MenuEntry {
   trailing?: ReactNode;
   /** The menu stays open after the entry is chosen (a step that is repeated, like Zoom in). */
   keepOpen?: boolean;
+  destructive?: boolean;
+}
+
+/** A non-interactive section title, excluded from keyboard navigation. */
+export interface MenuHeader extends MenuEntry {
+  kind: "header";
+}
+
+/** An inline control, such as reasoning segments, inside the shared menu. */
+export interface MenuControl extends MenuEntry {
+  kind: "control";
+  content: ReactNode;
 }
 
 /** An entry that opens a submenu beside it, for example "Sort projects" with its orders. */
@@ -58,7 +72,11 @@ export interface MenuSubmenu extends MenuEntry {
 }
 
 /** One entry of a {@link MenuButton}. */
-export type MenuAction = MenuItemAction | MenuSubmenu;
+export type MenuAction = MenuItemAction | MenuSubmenu | MenuHeader | MenuControl;
+
+function isContent(action: MenuAction): action is MenuHeader | MenuControl {
+  return "kind" in action;
+}
 
 function isSubmenu(action: MenuAction): action is MenuSubmenu {
   return "submenu" in action;
@@ -158,10 +176,14 @@ export function MenuButton({
  * in the menu goes into the field.
  */
 export interface MenuFilter {
-  /** Accessible name and placeholder of the field, for example "Filter documents". */
+  /** Accessible name of the field, for example "Filter documents"; also its placeholder unless one is given. */
   label: string;
+  /** Placeholder text when it differs from the accessible name, for example "Switch specification…". */
+  placeholder?: string;
   query: string;
   onQueryChange: (query: string) => void;
+  /** The shortcut that opens the menu, shown as a key cap at the end of the field. */
+  shortcut?: string;
 }
 
 /** Props of {@link MenuPopup}. */
@@ -281,8 +303,10 @@ function MenuPanel({
     const menu = menuRef.current;
     // A long, filterable menu opens on its current choice, which also scrolls it into view.
     const first =
-      (filter === undefined ? null : menu?.querySelector<HTMLButtonElement>('button[aria-checked="true"]')) ??
-      menu?.querySelector<HTMLButtonElement>("button:not(:disabled)");
+      (filter === undefined
+        ? null
+        : menu?.querySelector<HTMLButtonElement>('.ps-menu-item[aria-checked="true"]')) ??
+      menu?.querySelector<HTMLButtonElement>(".ps-menu-item:not(:disabled)");
     first?.focus();
     // Only when the menu opens, not when the filtered entries change under the typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -334,7 +358,12 @@ function MenuPanel({
   const onKeyDown = (event: KeyboardEvent) => {
     // The menu owns the keyboard while open; a row or tree around it must not act on these keys.
     event.stopPropagation();
-    const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
+    // The entries, and the tab stop of each inline control (reasoning segments) in their order.
+    const items = [
+      ...(menuRef.current?.querySelectorAll<HTMLButtonElement>(
+        '.ps-menu-item:not(:disabled), .ps-menu-control [tabindex="0"]:not(:disabled)',
+      ) ?? []),
+    ];
     const index = items.indexOf(document.activeElement as HTMLButtonElement);
     const focusAt = (next: number) => items[(next + items.length) % items.length]?.focus();
     const inFilter = filter !== undefined && event.target === filterRef.current;
@@ -422,6 +451,18 @@ function MenuPanel({
         role="menu"
         aria-label={label}
         onKeyDown={onKeyDown}
+        // Up and Down leave an inline control for the entries around it; its Left and Right still
+        // move between its segments. Handled before the control so it does not take them too.
+        onKeyDownCapture={(event) => {
+          if (
+            (event.key === "ArrowDown" || event.key === "ArrowUp") &&
+            event.target instanceof Element &&
+            event.target.closest(".ps-menu-control") !== null
+          ) {
+            event.preventDefault();
+            onKeyDown(event);
+          }
+        }}
         onPointerEnter={onPointerEnterPanel}
         onPointerLeave={() => {
           setPointerEntry(null);
@@ -434,7 +475,7 @@ function MenuPanel({
               type="text"
               className="ps-menu-filter-field"
               aria-label={filter.label}
-              placeholder={filter.label}
+              placeholder={filter.placeholder ?? filter.label}
               value={filter.query}
               autoComplete="off"
               spellCheck={false}
@@ -442,9 +483,28 @@ function MenuPanel({
                 filter.onQueryChange(event.target.value);
               }}
             />
+            {filter.shortcut !== undefined && <kbd>{filter.shortcut}</kbd>}
           </li>
         )}
-        {actions.map((action) => {
+        {actions.map((action, index) => {
+          // Headers and inline controls are not entries: arrow keys skip them.
+          if (isContent(action)) {
+            return (
+              <li
+                key={entryId(action)}
+                role="none"
+                className={action.separated ? "ps-menu-separated" : undefined}
+              >
+                {action.kind === "header" ? (
+                  <div className="ps-menu-header">{action.label}</div>
+                ) : (
+                  <div className="ps-menu-control" role="group" aria-label={action.label}>
+                    {action.content}
+                  </div>
+                )}
+              </li>
+            );
+          }
           const submenu = isSubmenu(action);
           return (
             <li
@@ -462,6 +522,12 @@ function MenuPanel({
                 }}
                 type="button"
                 className="ps-menu-item"
+                data-destructive={(!submenu && action.destructive === true) || undefined}
+                // An entry with a second line is named by its label and described by that line.
+                aria-label={action.description === undefined ? undefined : action.label}
+                aria-describedby={
+                  action.description === undefined ? undefined : `${submenuId}-description-${String(index)}`
+                }
                 role={submenu || action.checked === undefined ? "menuitem" : "menuitemradio"}
                 aria-checked={submenu ? undefined : action.checked}
                 aria-haspopup={submenu ? "menu" : undefined}
@@ -497,10 +563,12 @@ function MenuPanel({
                   }
                 }}
               >
-                <span className="ps-menu-check" aria-hidden="true">
-                  {!submenu && action.checked === true ? <Icon name="check" size={12} /> : null}
+                <span className="ps-menu-label">
+                  {action.label}
+                  {action.description !== undefined && (
+                    <small id={`${submenuId}-description-${String(index)}`}>{action.description}</small>
+                  )}
                 </span>
-                <span className="ps-menu-label">{action.label}</span>
                 {submenu ? (
                   <span className="ps-menu-submenu-indicator" aria-hidden="true">
                     <Icon name="disclosure" size={10} />
@@ -513,6 +581,11 @@ function MenuPanel({
                     {action.trailing}
                     {action.shortcut === undefined ? null : (
                       <span className="ps-menu-shortcut">{action.shortcut}</span>
+                    )}
+                    {action.checked === true && (
+                      <span className="ps-menu-check" aria-hidden="true">
+                        <Icon name="check" size={16} />
+                      </span>
                     )}
                   </>
                 )}
