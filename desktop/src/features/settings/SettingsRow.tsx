@@ -36,9 +36,9 @@ function RowStatusView({ status }: { status: RowStatus }): ReactElement {
 }
 
 /**
- * One setting: its label at the start, the control at the end, an info column and a status column
- * of fixed width (so a status appearing never moves the control). A failed write shows its notice
- * and Retry under the row. A row whose label the Settings search does not match is not rendered (`Searchable`).
+ * One setting: its label at the start with its info icon and save status after it, and the control
+ * flush with the end of the row, so a status appearing never moves the control. A failed write
+ * shows its notice and Retry under the row. A row whose label the Settings search does not match is not rendered (`Searchable`).
  */
 export function SettingsRow({
   label,
@@ -51,15 +51,15 @@ export function SettingsRow({
   return (
     <Searchable terms={[label]}>
       <div className="settings-row">
-        <span className="settings-row-label">
-          {label}
-          {tag !== undefined && <span className="settings-tag">{tag}</span>}
-        </span>
-        <div className="settings-row-control">{children}</div>
-        <span className="settings-row-info">
+        <div className="settings-row-heading">
+          <span className="settings-row-label">
+            {label}
+            {tag !== undefined && <span className="settings-tag">{tag}</span>}
+          </span>
           {info !== undefined && <InfoButton title={info.title} details={info.details} />}
-        </span>
-        <RowStatusView status={status} />
+          <RowStatusView status={status} />
+        </div>
+        <div className="settings-row-control">{children}</div>
         {status.kind === "failed" && (
           <div className="settings-row-notice">
             <InlineNotice>{status.message}</InlineNotice>
