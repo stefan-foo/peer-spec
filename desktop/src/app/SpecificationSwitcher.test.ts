@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { click, fire, mount, query } from "../components/mountForTest";
 import type { ProjectRow, SpecificationRow } from "../generated/bindings";
-import { SpecificationSwitcher } from "./SpecificationSwitcher";
+import { SpecificationSwitcher, specificationSubline } from "./SpecificationSwitcher";
 
 vi.mock("../ipc/appCommands", () => ({ listenAppCommands: () => Promise.resolve(() => undefined) }));
 
@@ -70,19 +70,24 @@ describe("SpecificationSwitcher", () => {
     expect(query(document.body, ".ps-menu-filter-field").getAttribute("aria-label")).toBe(
       "Filter specifications",
     );
-    expect(entries()).toEqual([
+    expect(query(document.body, ".ps-menu-filter-field").getAttribute("placeholder")).toBe(
+      "Switch specification…",
+    );
+    expect([...document.querySelectorAll(".ps-menu-header")].map((header) => header.textContent)).toEqual([
       "peer-spec",
+      "Recent in other projects",
+    ]);
+    expect(entries()).toEqual([
       "SPEC-014-chat-first",
       "SPEC-013-updater",
       "SPEC-012-gone",
-      "Recent in other projects",
       "example specification-inventorycatalog-service",
       "Open project page",
       "Add specification…",
       "Refresh project",
     ]);
     typeInto(query(document.body, ".ps-menu-filter-field") as HTMLInputElement, "updater");
-    expect(entries().slice(0, 2)).toEqual(["peer-spec", "SPEC-013-updater"]);
+    expect(entries().slice(0, 1)).toEqual(["SPEC-013-updater"]);
     click(
       [...document.querySelectorAll<HTMLElement>(".ps-menu-item")].find(
         (item) => item.textContent === "SPEC-013-updater",
@@ -90,6 +95,20 @@ describe("SpecificationSwitcher", () => {
     );
     expect(onSelectSpecification).toHaveBeenCalledWith("s2");
     view.unmount();
+  });
+
+  it("describes a row by its last activity and its marks", () => {
+    const now = new Date("2026-10-11T12:00:00Z");
+    const active = { ...shown, last_activity_at: "2026-10-11T10:00:00Z" };
+    expect(
+      specificationSubline(
+        active,
+        { specification_id: "s1", mark: "ChangesToReview", needs_you: 0, changes_to_review: 2, working: 0 },
+        now,
+      ),
+    ).toBe("2h · 2 discussions have changes to review");
+    expect(specificationSubline(active, undefined, now)).toBe("2h");
+    expect(specificationSubline(shown, undefined, now)).toBeUndefined();
   });
 
   it("offers only the shown specification, without project actions, for an opened specification", () => {

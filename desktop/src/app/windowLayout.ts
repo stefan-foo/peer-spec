@@ -18,10 +18,10 @@ export interface WidthLimits {
 }
 
 /** The navigator's width limits and default, as the core keeps them (`NAVIGATOR_WIDTH`). */
-export const navigatorWidth: WidthLimits = { minimum: 200, maximum: 480, default: 248 };
+export const navigatorWidth: WidthLimits = { minimum: 200, maximum: 360, default: 248 };
 
 /** The Discussions panel's width limits and default, as the core keeps them (`DISCUSSIONS_PANEL_WIDTH`). */
-export const panelWidth: WidthLimits = { minimum: 300, maximum: 720, default: 360 };
+export const panelWidth: WidthLimits = { minimum: 300, maximum: 520, default: 360 };
 
 /** What the person chose for one side region. */
 export interface SideRegionChoice {

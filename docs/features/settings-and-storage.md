@@ -27,8 +27,8 @@ The desktop app (Windows and Linux) opens Settings (Ctrl+,, the app menu or the 
 Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core renderer_protocol` (the reading presentation the renderer receives), in `desktop/` `npm run typecheck`, `npm run lint` and `npx vitest run`, and on the real window `node scripts/e2e/run.mjs settings settings-page`.
 
 Settings suspends workspace commands while keeping Quit available; Back restores the mounted
-workspace and its focus. The Windows app menu stays at the far left with the navigator shown or
-hidden. Form controls share a 240 px column. Model visibility cannot hide the last supported
+workspace and its focus. On Windows the title bar starts with the navigator toggle, then the app
+menu (⋯), with the navigator shown or hidden. Form controls share a 240 px column. Model visibility cannot hide the last supported
 reasoning level of a shown model. A composer with one model and one level shows a noninteractive
 text label; hidden saved choices are not offered again in its menu. Focused frontend checks:
 `npx vitest run src/features/settings src/features/composer/ComposerOptions.test.ts src/app/appCommands.test.ts`.

@@ -29,7 +29,7 @@ export async function addFixtureProject(app) {
 }
 
 /** The title bar's document tabs: the conventional documents' quick tabs, then the switcher (an icon, so no text, while a quick tab is shown). */
-export const FIXTURE_FILE_TABS = ["Requirements", "Design", "Tasks", ""];
+export const FIXTURE_FILE_TABS = ["Requirements", "Design", "Tasks", "More"];
 
 /** The label of the document tabs' selected tab, or null while none is selected. */
 export function selectedFileTab(window) {
