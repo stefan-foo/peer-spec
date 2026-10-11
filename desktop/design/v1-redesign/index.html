@@ -346,10 +346,20 @@ p { margin: 0; }
 .mmenu .mh { font-size: 11.5px; font-weight: 600; color: var(--t3); padding: 6px 12px 4px; }
 .mmenu .mi { display: flex; align-items: center; gap: 8px; padding: 6px 12px; cursor: pointer; }
 .mmenu .mi:hover { background: var(--hover); }
-.mmenu .mi span { flex: 1; display: grid; }
+.mmenu .mi > span:first-child { flex: 1; display: grid; min-width: 0; }
+.mmenu .mi > span:not(:first-child) { flex: none; }
+.mmenu .mi small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mmenu .mi small { color: var(--t3); font-size: 11.5px; }
 .mmenu .mi svg { color: var(--acc); }
 .mmenu .mf { border-top: 1px solid var(--line); margin-top: 4px; padding: 8px 12px 4px; color: var(--t3); font-size: 11.5px; }
+.crumbmenu { position: absolute; top: 38px; left: 130px; bottom: auto; right: auto; width: 360px; z-index: 40; }
+.crumbmenu .mi .att-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--att); }
+.crumbmenu .mi .chg { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 8px; background: var(--acc-soft); color: var(--acc); font-weight: 600; }
+.cm-search { margin: 2px 8px 4px; height: 28px; border: 1px solid var(--acc); border-radius: 7px; display: flex; align-items: center; gap: 6px; padding: 0 8px; color: var(--t3); }
+.cm-search span { flex: 1; }
+.mact { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.mact span { color: var(--t2); cursor: pointer; }
+.mact span:hover { color: var(--t1); }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -881,7 +891,7 @@ function titlebar() {
   const crumb = S.scene === "home" ? `<span class="spec"><span>Home</span></span>`
     : S.scene === "project" ? `<span class="spec"><span>peer-spec</span>${ic("down")}</span>`
     : settings ? `<span class="spec"><span>Settings</span></span>`
-    : `<span class="proj">peer-spec</span><span class="sep">›</span><span class="spec" title="Switch specification"><span>SPEC-014-chat-first-discussions</span>${ic("down")}</span>`;
+    : `<span class="proj">peer-spec</span><span class="sep">›</span><span class="spec" data-act="crumb" title="Switch specification"><span>SPEC-014-chat-first-discussions</span>${ic("down")}</span>`;
   const inSpec = ["read", "thread", "review"].includes(S.scene);
   return `<div class="tb" data-tauri-drag-region>
     <button class="ib" data-act="nav" aria-label="Toggle navigator (Ctrl+B)" title="Toggle navigator · Ctrl+B" aria-pressed="${S.effNav === "pinned"}">${ic("sidebar")}</button>
@@ -1179,6 +1189,22 @@ mock.addEventListener("click", (e) => {
   if (w) { const [a, b] = offsetsIn(el, w); startDraft({ idx: targets().indexOf(el), kind: "word", s: a, e: b, text: w.toString() }); }
   else startDraft({ idx: targets().indexOf(el), kind: "el", tag: { H1: "heading", H2: "heading", H3: "heading", P: "paragraph", LI: "list item", TD: "cell", TH: "cell", PRE: "code block", BLOCKQUOTE: "quote" }[el.tagName], text: el.textContent.trim() });
 }, true);
+
+function crumbMenu() {
+  const r = (n, meta, cls = "", on = false) => `<div class="mi${on ? " on" : ""}" data-act="open-spec"><span>${n}${meta ? `<small>${meta}</small>` : ""}</span>${cls}${on ? ic("check") : ""}</div>`;
+  return `<div class="mmenu crumbmenu" role="menu" aria-label="Switch specification">
+    <div class="cm-search">${ic("search")}<span>Switch specification…</span><kbd>Ctrl P</kbd></div>
+    <div class="mh">peer-spec</div>
+    ${r("SPEC-014-chat-first-discussions", "requirements.md · 12 min ago", '<span class="att-dot" title="Needs you"></span>', true)}
+    ${r("SPEC-013-desktop-updater", "5 h ago")}
+    ${r("SPEC-010-claude-code-provider", "2 d ago", '<span class="chg" title="2 changes to review">2</span>')}
+    ${r("SPEC-009-lan-collaboration", "3 d ago")}
+    <div class="mh">Recent in other projects</div>
+    ${r("example specification-inventory-reconciliation", "catalog-service · design.md", '<span class="chg">1</span>')}
+    ${r("example specification-catalog-suggestions", "catalog-service · working", '<span class="spin" style="color:var(--t3)"></span>')}
+    <div class="mf mact"><span data-act="project">Open project page</span><span>New specification…</span><span>Reveal in Explorer</span><span>Copy path</span></div>
+  </div>`;
+}
 /* ---------- layout and render ---------- */
 function effective() {
   // Width priority (proposal 6.3): keep the document at least DOC_MIN wide; temporary states never change S.nav/S.pnl.
@@ -1214,6 +1240,7 @@ function render() {
     </div>`;
   }
   if (S.agents) mock.insertAdjacentHTML("beforeend", agentWork());
+  if (S.crumb && inSpec) mock.insertAdjacentHTML("beforeend", crumbMenu());
   if (S.expanded && inSpec) {
     const p = $("#pnl", mock);
     if (p) { p.style.cssText = "position:absolute;top:0;bottom:0;right:0;z-index:12;width:auto;left:" + navCol + ";border-radius:0;box-shadow:none"; }
@@ -1294,6 +1321,7 @@ function moveChange(d) { S.change = (S.change + d + 3) % 3; render(); const e = 
 /* ---------- events ---------- */
 mock.addEventListener("click", (e) => {
   const t = e.target.closest("[data-act]");
+  if (S.crumb && !e.target.closest(".crumbmenu") && !(t && t.dataset.act === "crumb")) { S.crumb = false; if (!t) { render(); return; } }
   if (S.modelMenu && !e.target.closest(".mwrap")) { S.modelMenu = null; keepDraft(render); return; }
   if (!t) { if (S.navPeek && !e.target.closest("#nav")) peekNav(false); return; }
   const a = t.dataset.act;
@@ -1304,6 +1332,7 @@ mock.addEventListener("click", (e) => {
   else if (a === "float-pnl") { flip(() => { S.pnl = "floating"; S.pnlPeek = true; }); syncSeg(); }
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
+  else if (a === "crumb") { S.crumb = !S.crumb; render(); const m = $(".crumbmenu", mock); if (m && !reduce) m.animate([{ opacity: 0, transform: "scale(.98)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE }); return; }
   else if (a === "model") { S.modelMenu = S.modelMenu === t.dataset.k ? null : t.dataset.k; keepDraft(render); }
   else if (a === "pick-model") { S.model = t.dataset.v; S.modelMenu = null; keepDraft(render); }
   else if (a === "pick-effort") { S.effort = t.dataset.v; S.modelMenu = null; keepDraft(render); }
@@ -1337,6 +1366,7 @@ mock.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
   if (e.target.tagName === "TEXTAREA") { if (k === "enter" && !e.shiftKey) { e.preventDefault(); sendDraft(); } else if (k === "escape") { if (S.modelMenu) { S.modelMenu = null; keepDraft(render); } else { S.draft = null; render(); } } return; }
   if (k === "c" && !e.ctrlKey && !e.metaKey && !e.altKey && ["read", "thread"].includes(S.scene)) { S.cmode = !S.cmode; S.draft = null; render(); return; }
+  if (k === "escape" && S.crumb) { S.crumb = false; render(); return; }
   if (k === "escape" && S.modelMenu) { S.modelMenu = null; keepDraft(render); return; }
   if (k === "escape" && (S.draft || S.cmode)) { if (S.draft) S.draft = null; else S.cmode = false; render(); return; }
   if (e.ctrlKey && !e.shiftKey && k === "b") { e.preventDefault(); mock.querySelector('[data-act="nav"]').click(); }
