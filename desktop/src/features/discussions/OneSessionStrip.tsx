@@ -4,7 +4,7 @@ import { Icon, InlineNotice, type MenuItemAction, MenuButton } from "../../compo
 import type { DiscussionSummary } from "../../generated/bindings";
 import type { EditingState } from "../editing/useEditing";
 import { agentModeActions } from "./agentModeMenu";
-import { oneSessionLine, oneSessionStatus, requestLabel } from "./oneSessionModel";
+import { oneSessionLine, oneSessionStatus, requestLabel } from "./oneSessionStripModel";
 
 type OpenMenu = "queue" | "context" | "mode";
 
