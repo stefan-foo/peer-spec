@@ -52,7 +52,7 @@
   box-sizing: border-box;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   animation: agent-status-spin 1.2s linear infinite;
 }
 .agent-status-working-glyph svg {
@@ -74,7 +74,7 @@
 }
 .agent-status-popover {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   box-sizing: border-box;
   width: min(480px, calc(100vw - 16px));
   max-height: calc(100vh - 56px);
@@ -85,7 +85,7 @@
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-large);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--elevation-popover);
 }
 .agent-status-popover h2 {
   margin: 0 0 var(--space-4);

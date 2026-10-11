@@ -275,7 +275,7 @@
   color: var(--color-text);
   background: transparent;
   border: 0;
-  border-radius: 0;
+  border-radius: var(--radius-none);
   cursor: default;
   transition: background-color var(--motion-duration-short) linear;
 }
@@ -289,12 +289,12 @@
 }
 
 .window-control-close:hover {
-  color: #ffffff;
+  color: var(--color-caption-close-text);
   background: var(--color-caption-close);
 }
 
 .window-control-close:active {
-  color: #ffffff;
+  color: var(--color-caption-close-text);
   background: var(--color-caption-close-pressed);
 }
 

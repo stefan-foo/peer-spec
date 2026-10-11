@@ -13,7 +13,7 @@
   width: 5px;
   height: 5px;
   background: var(--color-warning);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .tree-badge {

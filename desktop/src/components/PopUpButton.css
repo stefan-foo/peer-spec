@@ -55,7 +55,7 @@
   height: var(--size-control-height-small);
   padding-left: var(--space-2-5);
   font-size: var(--font-size-caption);
-  border-radius: 5px;
+  border-radius: var(--radius-small);
 }
 
 .ps-popup[data-size="mini"] .ps-popup-select {
@@ -98,7 +98,7 @@
   top: 2px;
   right: 2px;
   bottom: 2px;
-  border-radius: 3px;
+  border-radius: var(--radius-small);
 }
 
 .ps-popup[data-disabled="true"] .ps-popup-chevrons {

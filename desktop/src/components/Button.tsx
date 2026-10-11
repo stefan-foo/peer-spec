@@ -1,4 +1,6 @@
-import type { ComponentProps, ReactElement, ReactNode } from "react";
+import { type ComponentProps, type ReactElement, type ReactNode, type Ref, useCallback, useRef } from "react";
+
+import { useTooltip } from "./Tooltip";
 
 import "./Button.css";
 
@@ -62,27 +64,54 @@ export type IconButtonProps = ButtonOwnProps &
     shortcut?: string;
   };
 
-/** A square button that shows only an icon; `label` names it for assistive technology and hover. */
+/**
+ * A square button that shows only an icon; `label` names it for assistive technology and for its
+ * tooltip (see {@link useTooltip}), which replaces the native `title` and adds the `shortcut`.
+ */
 export function IconButton({
   label,
   icon,
   shortcut,
   variant = "bordered",
   size = "regular",
+  ref,
+  "aria-describedby": ariaDescribedBy,
   ...rest
 }: IconButtonProps): ReactElement {
-  return (
-    <button
-      type="button"
-      className="ps-button"
-      data-variant={variant}
-      data-size={size}
-      data-icon-only="true"
-      aria-label={label}
-      title={shortcut === undefined ? label : `${label} (${shortcut})`}
-      {...rest}
-    >
-      {icon}
-    </button>
+  const ownRef = useRef<HTMLButtonElement | null>(null);
+  const { describedBy, bubble } = useTooltip(ownRef, { label, shortcut });
+  const attachRef = useCallback(
+    (node: HTMLButtonElement | null): void => {
+      ownRef.current = node;
+      assignRef(ref, node);
+    },
+    [ref],
   );
+  const description = [ariaDescribedBy, describedBy].filter((id) => id !== undefined).join(" ");
+  return (
+    <>
+      <button
+        ref={attachRef}
+        type="button"
+        className="ps-button"
+        data-variant={variant}
+        data-size={size}
+        data-icon-only="true"
+        aria-label={label}
+        aria-describedby={description === "" ? undefined : description}
+        {...rest}
+      >
+        {icon}
+      </button>
+      {bubble}
+    </>
+  );
+}
+
+function assignRef(ref: Ref<HTMLButtonElement> | undefined, node: HTMLButtonElement | null): void {
+  if (typeof ref === "function") {
+    ref(node);
+  } else if (ref !== undefined && ref !== null) {
+    ref.current = node;
+  }
 }
