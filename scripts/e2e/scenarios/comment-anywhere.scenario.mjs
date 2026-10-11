@@ -106,13 +106,18 @@ export async function run(app) {
     async () => (await framePointerMode(window)) === null,
   );
 
-  // With text selected outside pointer mode, the bar offers Comment, Ask and Edit.
+  // With text selected outside pointer mode, the bar offers Comment, Ask and Edit. The selection runs
+  // from the paragraph's first to its last character, as a drag does (text endpoints, not the element).
   await window.evaluateInFrame(
     READER_FRAME,
     `(() => {
     const paragraph = document.querySelector("#document p");
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    const texts = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) texts.push(node);
     const range = document.createRange();
-    range.selectNodeContents(paragraph);
+    range.setStart(texts[0], 0);
+    range.setEnd(texts.at(-1), texts.at(-1).length);
     getSelection().removeAllRanges();
     getSelection().addRange(range);
   })()`,
