@@ -121,12 +121,12 @@ export async function run(app) {
   );
   if (!/^requirements\.md · Lines? /.test(location)) throw new StepFailure(`The passage location reads ${JSON.stringify(location)}.`);
   await transcriptShows(window, "E2E block comment");
-  // The frame is as tall as its document and the surface scrolls it, so the marker's place in the
+  // The frame is as tall as its document and the surface scrolls it, so the pin's place in the
   // frame is compared with the part of the frame the scroller shows.
-  await window.waitUntil("the reader to show the passage's marker", async () => {
+  await window.waitUntil("the reader to show the passage's pin", async () => {
     const markerTop = await window.evaluateInFrame(
       READER_FRAME,
-      `document.querySelector("button.discussion-marker")?.getBoundingClientRect().top ?? null`,
+      `document.querySelector("button.discussion-pin")?.getBoundingClientRect().top ?? null`,
     );
     if (markerTop === null) return false;
     return window.evaluate(`(() => {
