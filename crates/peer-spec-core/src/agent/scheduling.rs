@@ -100,4 +100,6 @@ fn pause_queue(
 }
 
 #[cfg(test)]
+mod one_session_tests;
+#[cfg(test)]
 mod tests;

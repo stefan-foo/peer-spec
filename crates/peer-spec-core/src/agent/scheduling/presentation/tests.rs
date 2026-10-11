@@ -39,6 +39,7 @@ fn job(id: &str, mode: EditingMode, state: EditingJobState, requires: Option<&st
         run: run(id),
         proposal_id: None,
         queue_position: None,
+        session_position: None,
         needs_attention: false,
         can_run_now: false,
         can_move_earlier: false,
