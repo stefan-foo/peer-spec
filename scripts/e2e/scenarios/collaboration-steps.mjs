@@ -10,7 +10,7 @@ import { StepFailure } from "../window.mjs";
  */
 export async function enableCollaboration(window, personName) {
   await window.press(",", { ctrl: true });
-  await window.waitForSelector("dialog.settings-dialog");
+  await window.waitForSelector(".settings-view");
   // The switch is disabled until the core's state was read; a click before that is lost.
   await window.waitForSelector('[role=switch][aria-label="Enable collaboration"]:not(:disabled)');
   await window.clickByName("Enable collaboration", { role: "switch" });
@@ -29,7 +29,7 @@ export async function enableCollaboration(window, personName) {
     })()`),
   );
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
 }
 
 /** The Share dialog's title for a specification. */

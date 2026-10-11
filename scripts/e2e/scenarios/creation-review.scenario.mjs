@@ -37,7 +37,7 @@ const FILES = [
 /** Chooses the Light or Dark appearance in Settings > General, as the appearance scenario does. */
 async function appearance(window, choice) {
   await window.press(",", { ctrl: true });
-  await window.waitForSelector("dialog.settings-dialog");
+  await window.waitForSelector(".settings-view");
   await window.clickByName("General", { role: "option" });
   await window.clickByName(choice, { role: "radio" });
   const theme = choice.toLowerCase();
@@ -45,7 +45,7 @@ async function appearance(window, choice) {
     window.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
   );
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
 }
 
 const previewText = (window) => window.evaluate(`document.querySelector(${JSON.stringify(PREVIEW)})?.innerText ?? ""`);

@@ -2,7 +2,6 @@ import type { ReactElement } from "react";
 
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { ProtectionStatus } from "./ProtectionStatus";
-import { SettingsPage } from "./SettingsPage";
 import { SettingsRow } from "./SettingsRow";
 
 /** Every switch applies to new agent contexts; a running context keeps what it started with. */
@@ -28,7 +27,7 @@ const webSearchInfo = {
 };
 
 /**
- * The Agent safety page: what the agent may use beyond reading and proposing, and the protection
+ * The Safety section of the Agent page: what the agent may use beyond reading and proposing, and the protection
  * new agent contexts get. The integrations are the saved provider switches, which need no default
  * model; web search follows the person's Codex configuration (D19). The protection is the core's
  * `containment_status`, read when the person asks (REQ-057.5), so this page shows no protection
@@ -36,9 +35,9 @@ const webSearchInfo = {
  */
 export function AgentSafetySettings(): ReactElement {
   return (
-    <SettingsPage title="Agent safety">
+    <>
       <div className="settings-heading">
-        <h3>Integrations</h3>
+        <h3>Safety</h3>
       </div>
       <IntegrationSwitchRow
         label="MCP servers"
@@ -53,6 +52,6 @@ export function AgentSafetySettings(): ReactElement {
       </SettingsRow>
       <hr className="settings-rule" />
       <ProtectionStatus />
-    </SettingsPage>
+    </>
   );
 }

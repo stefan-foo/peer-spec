@@ -2,7 +2,12 @@ import { type ReactElement, useCallback, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice } from "../../components";
-import type { ClaudeCodeSettings, CodexSettings, ProviderKind } from "../../generated/bindings";
+import type {
+  ClaudeCodeSettings,
+  CodexSettings,
+  ModelVisibility,
+  ProviderKind,
+} from "../../generated/bindings";
 import {
   claudeCodeSettings,
   codexSettings,
@@ -20,7 +25,8 @@ import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
 import { ProviderSection } from "./ProviderSection";
-import { SettingsPage } from "./SettingsPage";
+import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
+import { applyVisibility, defaultAfterHiding } from "./modelVisibility";
 
 /** The providers in selector order. */
 const providerKinds: readonly ProviderKind[] = ["Codex", "ClaudeCode"];
@@ -85,8 +91,10 @@ function useProviderSettings<T>(
 }
 
 /**
- * The Agent page: each provider's state, program and models (Codex and Claude Code, presented the
- * same way, each optional), one Refresh models for the whole app, and the default models (discussions, prompt refiner, diagram repair). Opening the page reads saved files only; the
+ * The provider and model sections of the Agent page: each provider's state, program and models
+ * (Codex and Claude Code, presented the same way, each optional), one Refresh models for the whole
+ * app, the default models (discussions, prompt refiner, diagram repair) and, collapsed, which
+ * models and levels the pickers show. Opening the page reads saved files only; the
  * models are the launch's discovery (SPEC-014 D12) until the person presses Refresh models, and the
  * page rendering never asks Codex. A model pair saves as soon as either pop-up changes.
  */
@@ -166,9 +174,25 @@ export function AgentSettings(): ReactElement {
 
   const available = setup?.available;
   const loaded = setup?.models ?? null;
+  // The default pickers offer what the composers' pickers do.
+  const shownModels = models.pickable?.models ?? null;
+
+  // A default whose model or level was just hidden moves to the first shown choice (proposal 6.6).
+  const moveHiddenDefaults = async (visibility: ModelVisibility): Promise<void> => {
+    const { models: shown } = applyVisibility(loaded ?? [], visibility);
+    const moves: Array<[ModelPair | null | undefined, (pair: ModelPair) => Promise<void>]> = [
+      [discussionPair, writeDiscussion],
+      [refiner, writeRefiner],
+      [diagram, writeDiagram],
+    ];
+    for (const [saved, write] of moves) {
+      const moved = saved === undefined || saved === null ? null : defaultAfterHiding(saved, shown);
+      if (moved !== null) await write(moved);
+    }
+  };
 
   return (
-    <SettingsPage title="Agent">
+    <>
       <div className="settings-heading">
         <h3>Providers</h3>
         <InfoButton title="About providers" details={providersInfo} />
@@ -221,7 +245,7 @@ export function AgentSettings(): ReactElement {
         label="Discussions"
         info={discussionInfo}
         saved={discussionPair}
-        models={loaded}
+        models={shownModels}
         discovering={models.discovering}
         write={writeDiscussion}
       />
@@ -229,7 +253,7 @@ export function AgentSettings(): ReactElement {
         label="Prompt refiner"
         info={refinerInfo}
         saved={refiner}
-        models={loaded}
+        models={shownModels}
         discovering={models.discovering}
         write={writeRefiner}
         copyFrom={discussionPair ?? null}
@@ -238,13 +262,13 @@ export function AgentSettings(): ReactElement {
         label="Diagram repair"
         info={diagramInfo}
         saved={diagram}
-        models={loaded}
+        models={shownModels}
         discovering={models.discovering}
         write={writeDiagram}
         copyFrom={discussionPair ?? null}
       />
-      <p className="settings-caption">The Single worker model is set on the Agent edits page.</p>
+      <ModelVisibilitySettings models={loaded} visibility={models.visibility} onSaved={moveHiddenDefaults} />
       {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
-    </SettingsPage>
+    </>
   );
 }

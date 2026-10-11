@@ -10,7 +10,7 @@ export const invoke = (window, command, args = {}) => window.evaluate(
 );
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText) {
+function providerScript(finalText, models) {
   const boundary = {
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
     approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "peer-ask", extends: null },
@@ -38,8 +38,8 @@ function providerScript(finalText) {
       },
     } } },
     rules: [
-      { method: "model/list", steps: [{ respond: { data: [{ model: "fixture", displayName: "Fixture", description: "",
-        supportedReasoningEfforts: [{ reasoningEffort: "high" }], defaultReasoningEffort: "high", hidden: false }], nextCursor: null } }] },
+      { method: "model/list", steps: [{ respond: { data: models.map((model) => ({ model: model.id, displayName: model.displayName, description: "",
+        supportedReasoningEfforts: model.efforts.map((reasoningEffort) => ({ reasoningEffort })), defaultReasoningEffort: model.defaultEffort, hidden: false })), nextCursor: null } }] },
       { method: "config/read", steps: [{ respond: { config: { windows: { sandbox: "elevated" }, web_search: "disabled", features: {} } } }] },
       ...probeRules,
       { method: "thread/start", steps: [{ respond: boundary }] },
@@ -54,17 +54,21 @@ function providerScript(finalText) {
   };
 }
 
+/** The models the fake provider advertises unless a scenario names others. */
+const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high"], defaultEffort: "high" }];
+
 /**
  * Copies the fake into the run directory with a script whose turns all answer `finalText` (the
- * provider's final JSON), and saves it as the app's Codex with the fixture model.
+ * provider's final JSON), and saves it as the app's Codex with its first model. `models` lists
+ * what `model/list` reports: `{ id, displayName, efforts, defaultEffort }` each.
  */
-export async function installFakeProvider(app, finalText) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, "provider.exe");
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText)));
+  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText, models)));
   await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
-    model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", mcp_servers_enabled: false,
+    model: { provider: "Codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort, mcp_servers_enabled: false,
     plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
 }
