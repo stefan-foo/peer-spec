@@ -138,7 +138,7 @@ export function AgentStatus({
               <section aria-label="Needs you">
                 <h3>Needs you</h3>
                 {sections.needsYou.length === 0 ? (
-                  <p>Nothing needs you</p>
+                  <p>Nothing needs your attention</p>
                 ) : (
                   <ul className="home-waiting-list">
                     {sections.needsYou.map((item) => (

@@ -66,7 +66,9 @@ export function HomeView({ onOpen, onStarted, onOpenSpecification, onOpenDocumen
         {failure !== null && <InlineNotice title="Couldn’t load what needs you">{failure}</InlineNotice>}
         <div className="home-lanes">
           <div className="home-lane">
-            {inbox !== null && needsYou.length === 0 && <p className="home-empty">Nothing needs you</p>}
+            {inbox !== null && needsYou.length === 0 && (
+              <p className="home-empty">Nothing needs your attention</p>
+            )}
             <NeedsYouSection items={needsYou} onOpen={onOpen} />
             <WorkingSection items={working} onOpen={onOpen} />
             {more && (
