@@ -250,13 +250,11 @@ mod tests {
                 json!({"item":{"id":"web","type":"webSearch","query":"agent protocol"}}),
             ),
         ];
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
         for (method, params) in events {
-            crate::agent::work_steps::record(
-                &app.core,
-                &fixture.run_id,
-                notification(method, &params),
-            )
-            .unwrap();
+            capture
+                .record(&app.core, &fixture.run_id, notification(method, &params))
+                .unwrap();
         }
         let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
         assert_eq!(
