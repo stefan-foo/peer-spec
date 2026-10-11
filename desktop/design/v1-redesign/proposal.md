@@ -227,6 +227,18 @@ filter row; it governs edits only, and questions (Ask) always run right away. St
 for the two states that need the person, never filled pills; the title bar shows "3 need you · 3 running" as one quiet
 button that opens Agent work across projects.
 
+**Mentions.** Typing @ lists agents, then people in the session. `@codex` sends the message as Ask and `@codex edit`
+as an edit request; without an agent mention the mode control decides. A person mention notifies that person and adds
+the thread to their "needs you". Example with Avery (viewer) and you (host) in one thread:
+
+| Message | What happens |
+|---|---|
+| Avery: "Is keyset paging needed with 500 discussions?" (Comment) | No agent runs; thread participants see it unread. |
+| You: "@Avery activity order changes while you scroll… @codex how much does the inbox query cost?" | Avery is notified; the question runs on your agent; the answer is labelled "Codex · for you". |
+| Codex (for you) asks whether to add a scale assumption | The question goes to you, the asker, not to Avery. |
+| Avery: "@codex does the Swift app page the same way?" | Runs on Avery's own agent (SPEC-009: agents stay local); labelled "for Avery"; follow-ups go to her. |
+| Milo: "@codex edit add a sequence diagram" | Guest edit request: waits on the host's Allow (setting "Ask me first"), then runs on the host's agent; changes need host acceptance; its questions go to Milo (Q13). |
+
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
 same containment as agent reads (Q14). Mermaid diagrams keep pan and zoom; Source view and highlighted code blocks stay.
@@ -390,6 +402,10 @@ in the renderer and the interface.
 - **Highlights**: anchored ranges are tinted quietly; the open thread's range is tinted strongly. Element anchors tint
   the element.
 - **Exit**: Esc cancels the draft, a second Esc leaves comment mode. Comment mode never activates on its own.
+- **Mode before opening**: with text selected, a small bar offers Comment (C), Ask (A), Edit (E); in comment mode the
+  same keys act on the hovered word or element. The composer opens in that mode and its send button names the action
+  (Comment, Ask Codex, Request edit). Inside any composer, Alt+1/2/3 switch mode. In review, A and R keep accept and
+  reject because focus is on a change.
 - **Keyboard**: in comment mode, arrow keys move the target between elements, Shift+arrows extend to words; Enter
   opens the composer.
 - **Multiple people (SPEC-009)**: avatars carry presence and authorship without extra UI.
