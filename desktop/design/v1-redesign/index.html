@@ -488,6 +488,28 @@ p { margin: 0; }
 .ckb.on::after { content: ""; width: 8px; height: 4px; border: 2px solid #fff; border-top: 0; border-right: 0; transform: rotate(-45deg) translate(1px, -1px); }
 .model.static { cursor: default; }
 .model.static:hover { background: none; }
+.group .gm { width: 22px; height: 22px; opacity: 0; }
+.group:hover .gm, .group:focus-within .gm { opacity: 1; }
+.pmenu { position: absolute; width: 270px; bottom: auto; right: auto; z-index: 45; }
+.smenu { position: absolute; top: 80px; right: 50px; left: auto; bottom: auto; width: 290px; z-index: 45; }
+.mmenu .sep { height: 1px; background: var(--line); margin: 4px 0; }
+.mmenu .mi small { margin-left: auto; color: var(--t3); }
+.smenu .mi > span:first-child small { margin-left: 0; }
+.qform { border: 1px solid var(--att); border-radius: 8px; padding: 8px; display: grid; gap: 4px; background: var(--paper); margin-top: 4px; }
+.qh { display: flex; justify-content: space-between; color: var(--att); font-weight: 600; font-size: 12.5px; padding: 0 4px; }
+.qn { color: var(--t3); font-weight: 400; }
+.qq { padding: 2px 4px 4px; }
+.qo { display: flex; gap: 10px; align-items: flex-start; padding: 7px 8px; border-radius: 7px; border: 1px solid var(--line); cursor: pointer; }
+.qo:hover { background: var(--hover); }
+.qo.on { border-color: var(--acc); background: var(--acc-soft); }
+.qo > span:last-child { display: grid; gap: 1px; }
+.qo small { color: var(--t3); font-size: 12px; }
+.qk { width: 18px; height: 18px; border-radius: 5px; border: 1px solid var(--line); display: grid; place-items: center; font-size: 11px; color: var(--t3); flex: none; }
+.qo.on .qk { border-color: var(--acc); color: var(--acc); }
+.qi { color: var(--t3); }
+.qf { display: flex; gap: 6px; padding-top: 4px; }
+.qf .grow { flex: 1; }
+.qopts { display: grid; gap: 2px; font-size: 12.5px; color: var(--t2); }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -702,7 +724,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <li>One home per thread: the panel. Margin markers open it; the inline card retires.</li>
       <li>Single-line navigator rows; no document rows; pin or unpin.</li>
       <li>Title bar for context and search; document bar for tabs and Read/Source.</li>
-      <li>Agent mode moves to the specification; Settings becomes a page.</li>
+      <li>Agent mode and auto-approval for a specification live in the Discussions panel's ⋯ menu; Settings becomes a page.</li><li>The interface says "agent"; the provider is named only in Settings › Agent.</li>
       <li>"Needs you" means one thing everywhere.</li>
     </ul></div>
     <div class="card"><span class="k">New · V1 additions</span><h4>Close the loop faster</h4><ul>
@@ -771,15 +793,15 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
     <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. The proposal keeps both modes (at the same time, one at a time) and adds one routing rule, which works in either mode: <b>every request belongs to the thread and person it came from</b>. The agent mode (at the same time, one at a time) governs edits only; questions (Ask) never wait for edits or for each other, in either mode. Answers and clarifying questions go back to that thread, so Avery's question reaches Avery, not the host. Only what needs host authority reaches the host: allowing a guest's request to run on the host's agent (setting: ask me first, allow, off) and accepting changes.</p>
   </div>
   <h3>Mentions when several people share a thread</h3>
-  <div class="prose"><p>Typing <b>@</b> lists the agent first, then the people in the session. Each control in the composer answers one question. <code>@codex</code> says <b>who</b> should respond. The mode control says <b>how</b>: Ask for an answer, Edit for changes; mentioning the agent while the mode is Comment switches it to Ask. The model chip says <b>which model</b>. The menu only lists agents that are set up and shown in Settings. A person mention notifies that person and puts the thread in their "needs you". Open the "Keyset paging" thread in the prototype for the example below.</p></div>
+  <div class="prose"><p>Typing <b>@</b> lists the agent first, then the people in the session. Each control in the composer answers one question. <code>@agent</code> says <b>who</b> should respond. The mode control says <b>how</b>: Ask for an answer, Edit for changes; mentioning the agent while the mode is Comment switches it to Ask. The model chip says <b>which model</b>. The menu only lists agents that are set up and shown in Settings. A person mention notifies that person and puts the thread in their "needs you". Open the "Keyset paging" thread in the prototype for the example below.</p></div>
   <div class="tw"><table class="t">
     <thead><tr><th>Message</th><th>What happens</th></tr></thead>
     <tbody>
       <tr><td>Avery: "Is keyset paging needed with 500 discussions?" (Comment)</td><td>A comment. No agent runs. You and other thread participants see it as unread.</td></tr>
-      <tr><td>You: "@Avery activity order changes while you scroll… @codex how much does the inbox query cost?"</td><td>Avery is notified. The question runs on <b>your</b> agent; the answer is labelled "Codex · for you".</td></tr>
+      <tr><td>You: "@Avery activity order changes while you scroll… @agent how much does the inbox query cost?"</td><td>Avery is notified. The question runs on <b>your</b> agent; the answer is labelled "Agent · for you".</td></tr>
       <tr><td>Codex (for you): "…Do you want me to add the scale assumption to REQ-077?"</td><td>The clarifying question goes to <b>you</b>, the person who asked; it counts in your "needs you", not Avery's.</td></tr>
-      <tr><td>Avery: "@codex does the Swift app page the same way?"</td><td>Runs on <b>Avery's</b> agent, on her machine; the answer is labelled "for Avery" and only she is asked follow-up questions.</td></tr>
-      <tr><td>Milo, with the mode set to Edit: "@codex add a sequence diagram"</td><td>An edit request from a guest. With the host setting "Ask me first", it waits on your Allow; then it runs on your agent, and its changes need your acceptance. Questions it raises go to Milo.</td></tr>
+      <tr><td>Avery: "@agent does the Swift app page the same way?"</td><td>Runs on <b>Avery's</b> agent, on her machine; the answer is labelled "for Avery" and only she is asked follow-up questions.</td></tr>
+      <tr><td>Milo, with the mode set to Edit: "@agent add a sequence diagram"</td><td>An edit request from a guest. With the host setting "Ask me first", it waits on your Allow; then it runs on your agent, and its changes need your acceptance. Questions it raises go to Milo.</td></tr>
     </tbody>
   </table></div>
   <h3>Code and diagrams</h3>
@@ -1049,8 +1071,8 @@ const S = { scene: "read", nav: "pinned", pnl: "pinned", width: 1440, theme: "li
 const NAV_W = 248, PNL_W = 360, DOC_MIN = 560;
 
 const discussions = [
-  { id: "d1", t: "Should the inbox group by project or by attention?", who: "Codex", age: "4m", pre: "I'd keep attention first: Needs you, then Working.", st: "q", unread: true, grp: "need", anchor: "a1" },
-  { id: "d2", t: "Tighten REQ-077 group wording", who: "Codex", age: "18m", pre: "3 changes in requirements.md", st: "r", grp: "need", anchor: "a2" },
+  { id: "d1", t: "Should the inbox group by project or by attention?", who: "Agent", age: "4m", pre: "I'd keep attention first: Needs you, then Working.", st: "q", unread: true, grp: "need", anchor: "a1" },
+  { id: "d2", t: "Tighten REQ-077 group wording", who: "Agent", age: "18m", pre: "3 changes in requirements.md", st: "r", grp: "need", anchor: "a2" },
   { id: "d7", t: "Add a sequence diagram for creation proposals", who: "Milo", age: "2m", pre: "Can the agent draw the flow from discussion to new specification?", st: "guest", grp: "need" },
   { id: "d6", t: "Mention archived projects in REQ-076", who: "You", age: "1m", pre: "Should this also list archived projects?", st: "edit", grp: "open" },
   { id: "d8", t: "Align REQ-078 bell wording with REQ-077", who: "You", age: "3m", pre: "Use the same group names in the bell.", st: "editq", grp: "open" },
@@ -1091,10 +1113,10 @@ function navigator(overlay) {
     <div class="nav-head"><span class="lbl">Projects</span><button class="ib" title="Search projects · Ctrl+Shift+F">${ic("search")}</button><button class="ib" title="Add project">${ic("plus")}</button>${overlay ? `<button class="ib" data-act="pin-nav" title="Pin navigator">${ic("pin")}</button>` : `<button class="ib" data-act="unpin-nav" title="Unpin navigator" aria-pressed="true">${ic("pin")}</button>`}</div>
     <div class="nav-scroll">
       <div class="row${S.scene === "home" ? " sel" : ""}" data-act="home">${ic("home")}<span class="lbl">Home</span><span class="meta" style="color:var(--att);font-weight:600">2</span></div>
-      <div class="group" data-act="project" title="Open project page · click the caret to collapse"><span class="lbl">peer-spec</span><span class="cr">${ic("down")}</span></div>
+      <div class="group" data-act="project" title="Open project page · click the caret to collapse"><span class="lbl">peer-spec</span><button class="ib gm" data-act="projmenu" data-p="peer-spec" title="Project actions" aria-label="Actions for peer-spec">${ic("more")}</button><span class="cr">${ic("down")}</span></div>
       ${rowsA.map(r).join("")}
       <div class="row indent more">Show 4 more</div>
-      <div class="group"><span class="lbl">catalog-service</span><span class="cr">${ic("down")}</span></div>
+      <div class="group"><span class="lbl">catalog-service</span><button class="ib gm" data-act="projmenu" data-p="catalog-service" title="Project actions" aria-label="Actions for catalog-service">${ic("more")}</button><span class="cr">${ic("down")}</span></div>
       ${rowsB.map(r).join("")}
       <div class="group collapsed"><span class="lbl">example-storefront</span><span class="n">8</span><span class="cr">${ic("down")}</span></div>
     </div>
@@ -1110,7 +1132,7 @@ function documentView() {
     const dec = S.decided[i];
     if (dec === "accept") return `<div class="blk chgblk done"><p style="margin:0">${html.replace(/<span class="del">.*?<\/span>/g, "").replace(/<span class="ins">(.*?)<\/span>/g, "$1")}</p><div class="who">${ic("check")} Accepted · ${file}</div></div>`;
     if (dec === "reject") return `<div class="blk chgblk done"><p style="margin:0">${html.replace(/<span class="ins">.*?<\/span>/g, "").replace(/<span class="del">(.*?)<\/span>/g, "$1")}</p><div class="who">Rejected · ${file}</div></div>`;
-    return `<div class="blk chgblk${S.change === i ? " focus" : ""}" data-chg="${i}"><p style="margin:0">${html}</p><div class="who"><span>Codex · from "Tighten REQ-077 group wording"</span><span class="grow"></span><button class="btn quiet" data-act="reject" data-i="${i}">Reject</button><button class="btn" data-act="accept" data-i="${i}">Accept</button></div></div>`;
+    return `<div class="blk chgblk${S.change === i ? " focus" : ""}" data-chg="${i}"><p style="margin:0">${html}</p><div class="who"><span>Agent · from "Tighten REQ-077 group wording"</span><span class="grow"></span><button class="btn quiet" data-act="reject" data-i="${i}">Reject</button><button class="btn" data-act="accept" data-i="${i}">Accept</button></div></div>`;
   };
   const tabs = ["README", "Requirements", "Design", "Tasks"];
   const pin = (id, who, cls) => `<span class="pin ${cls}${open === id ? " on" : ""}${who === "MK" ? " p2" : ""}" data-act="marker" data-d="${id}" title="${discussions.find((x) => x.id === id)?.t ?? ""}">${who}</span>`;
@@ -1182,35 +1204,39 @@ function panel(overlay) {
     </div>`;
   const list = `<div class="pane list">
       <div class="starter"><span style="flex:1">Start a discussion about this specification…</span><span class="vis" title="Shared with the session · switch to a private conversation">Shared ${ic("down")}</span></div>
-      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span><span class="chip-sel emode" data-act="emode-toggle" title="How edits run in this specification. Questions always run right away.">Edits: ${S.editMode === "seq" ? "in order" : "parallel"} ${ic("down")}</span></div>
+      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
   const shared3 = `<div class="pane thread" id="threadpane">
       <div class="th-scroll">
         <div class="quote" data-act="marker" data-d="d3"><b>requirements.md · REQ-078</b>The bell SHALL show the same groups…</div>
         <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:02 · comment</div><p>Is keyset paging needed with 500 discussions? Offset paging would be simpler.</p></div>
-        <div class="msg"><div class="who"><span class="av" style="width:18px;height:18px;font-size:8px">AE</span><b>You</b>9:05 · ask</div><p><span class="mention">@Avery</span> activity order changes while you scroll, so offsets skip rows. <span class="mention agent">@codex</span> how much does the inbox query cost at 500 and at 5,000 discussions?</p></div>
-        <div class="msg"><div class="who"><b>Codex</b><span class="for">for you · gpt-5.5-codex · 9:06</span></div><p>At 500 rows both are under 2 ms. At 5,000, offset paging re-sorts the whole inbox per page; keyset stays constant. Do you want me to add the scale assumption to REQ-077?</p><div class="acts" style="display:flex;gap:6px"><button class="btn">Yes, add it</button><button class="btn quiet">No</button></div></div>
-        <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:08 · ask</div><p><span class="mention agent">@codex</span> does the Swift app page the same way?</p></div>
-        <div class="run"><span class="spin"></span>Codex is answering Avery · on Avery's machine · 0:12</div>
+        <div class="msg"><div class="who"><span class="av" style="width:18px;height:18px;font-size:8px">AE</span><b>You</b>9:05 · ask</div><p><span class="mention">@Avery</span> activity order changes while you scroll, so offsets skip rows. <span class="mention agent">@agent</span> how much does the inbox query cost at 500 and at 5,000 discussions?</p></div>
+        <div class="msg"><div class="who"><b>Agent</b><span class="for">for you · gpt-5.5-codex · 9:06</span></div><p>At 500 rows both are under 2 ms. At 5,000, offset paging re-sorts the whole inbox per page; keyset stays constant. Do you want me to add the scale assumption to REQ-077?</p><div class="acts" style="display:flex;gap:6px"><button class="btn">Yes, add it</button><button class="btn quiet">No</button></div></div>
+        <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:08 · ask</div><p><span class="mention agent">@agent</span> does the Swift app page the same way?</p></div>
+        <div class="run"><span class="spin"></span>The agent is answering Avery · on Avery's machine · 0:12</div>
       </div>
-      <div class="composer"><div class="mpop"><div class="mi on"><b>@codex</b><small>replies using the model below</small></div><div class="mh">People in this session</div><div class="mi"><span class="av p2" style="width:18px;height:18px;font-size:8px">MK</span>Milo<small>contributor · reading</small></div><div class="mi"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span>Avery<small>viewer · in this thread</small></div></div>
-        <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode" title="@codex turned Comment into Ask"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+      <div class="composer"><div class="mpop"><div class="mi on"><b>@agent</b><small>replies using the model below</small></div><div class="mh">People in this session</div><div class="mi"><span class="av p2" style="width:18px;height:18px;font-size:8px">MK</span>Milo<small>contributor · reading</small></div><div class="mi"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span>Avery<small>viewer · in this thread</small></div></div>
+        <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode" title="@agent turned Comment into Ask"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>`;
   const thread = d && d.id === "d3" ? shared3 : d && d.mine ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll"><div class="quote"><b>requirements.md · your selection</b>${d.quote.slice(0, 160)}</div>
         <div class="msg"><div class="who"><b>You</b>now</div><p>${d.pre}</p></div>
-        ${d.mode === "edit" ? '<div class="run"><span class="spin"></span>Codex is preparing an edit · requirements.md</div>' : d.ask ? '<div class="run"><span class="spin"></span>Codex is working · reading requirements.md</div>' : '<div class="run" style="color:var(--t3)">Comment saved. Ask Codex from the composer when you want an answer.</div>'}</div>
-      <div class="composer"><div class="ta">Reply, or ask Codex to change the document…</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+        ${d.mode === "edit" ? '<div class="run"><span class="spin"></span>The agent is preparing an edit · requirements.md</div>' : d.ask ? '<div class="run"><span class="spin"></span>The agent is working · reading requirements.md</div>' : '<div class="run" style="color:var(--t3)">Comment saved. Ask the agent from the composer when you want an answer.</div>'}</div>
+      <div class="composer"><div class="ta">Reply, or ask the agent to change the document…</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>` : d ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll">
         ${d.anchor ? `<div class="quote" data-act="marker" data-d="${d.id}"><b>requirements.md · REQ-07${d.id === "d3" ? "8" : "7"}</b>${d.id === "d2" ? "the first that applies" : d.id === "d3" ? "The bell SHALL show the same groups…" : "optionally limited to one project, with keyset paging"}</div>` : ""}
         <div class="msg"><div class="who"><b>You</b>7:07</div><p>${d.id === "d2" ? "REQ-077.2 says \"the first that applies\" but doesn't say in which order the rules are checked. Can you make it unambiguous, and align REQ-078?" : "The inbox groups by attention today. Should project be the first grouping instead, since most people work in one project at a time?"}</p></div>
-        <div class="msg"><div class="who"><b>Codex</b>gpt-5.5-codex · 7:17</div>${d.id === "d2" ? `<p>The order matters when a discussion has both a question and a pending proposal. I made the order explicit and aligned the bell with it.</p><div class="sugg"><div class="h">3 changes<span class="grow"></span><span class="st r">Pending</span></div><div class="f">requirements.md · REQ-077.2, REQ-077.2b, REQ-078</div><div class="acts"><button class="btn primary" data-act="go-review">Review in document</button><button class="btn quiet">Reject all</button></div></div>` : `<p>I'd keep attention first. The inbox answers <i>what needs me now</i>; a project grouping would split one question across sections.</p><ul><li><b>Needs you</b>: questions and suggestions</li><li><b>Working</b>: runs in progress</li><li><b>Recent</b>: everything else</li></ul><p>Project stays visible as a row caption, and the project page already filters to one project.</p><p>Before I change REQ-077, which should win when a discussion has both a question and a pending proposal?</p>`}</div>
-        ${d.id === "d1" ? `<div class="sugg" style="border-color:var(--att)"><div class="h" style="color:var(--att)">Codex is waiting for your answer</div><div class="acts"><button class="btn">Question first</button><button class="btn">Proposal first</button><button class="btn quiet">Type an answer</button></div></div>` : ""}
-        ${d.id === "d3" ? `<div class="run"><span class="spin"></span>Codex is working · 0:42 · reading storage.rs</div>` : ""}
+        <div class="msg"><div class="who"><b>Agent</b>gpt-5.5-codex · 7:17</div>${d.id === "d2" ? `<p>The order matters when a discussion has both a question and a pending proposal. I made the order explicit and aligned the bell with it.</p><div class="sugg"><div class="h">3 changes<span class="grow"></span><span class="st r">Pending</span></div><div class="f">requirements.md · REQ-077.2, REQ-077.2b, REQ-078</div><div class="acts"><button class="btn primary" data-act="go-review">Review in document</button><button class="btn quiet">Reject all</button></div></div>` : `<p>I'd keep attention first. The inbox answers <i>what needs me now</i>; a project grouping would split one question across sections.</p><ul><li><b>Needs you</b>: questions and suggestions</li><li><b>Working</b>: runs in progress</li><li><b>Recent</b>: everything else</li></ul><p>Project stays visible as a row caption, and the project page already filters to one project.</p>`}</div>
+        ${d.id === "d1" ? `<div class="qform"><div class="qh"><span>The agent is waiting for your answer</span><span class="qn">1 of 2</span></div>
+          <div class="qq">Which should win when a discussion has both a question and a pending proposal?</div>
+          ${[["Question first", "Needs input outranks Ready for review"], ["Proposal first", "Ready for review outranks Needs input"]].map(([o, h], i) => `<label class="qo${S.qpick === i ? " on" : ""}" data-act="qpick" data-i="${i}"><span class="qk">${i + 1}</span><span><b>${o}</b><small>${h}</small></span></label>`).join("")}
+          <label class="qo other${S.qpick === 2 ? " on" : ""}" data-act="qpick" data-i="2"><span class="qk">3</span><span class="qi">Something else…</span></label>
+          <div class="qf"><button class="btn quiet" disabled>Previous</button><span class="grow"></span><button class="btn primary">Next</button></div></div>` : ""}
+        ${d.id === "d3" ? `<div class="run"><span class="spin"></span>The agent is working · 0:42 · reading storage.rs</div>` : ""}
       </div>
-      <div class="composer"><div class="ta${d.id === "d1" ? "" : ""}">${d.id === "d3" ? "Add a follow-up or steer the run…" : "Reply, or ask Codex to change the document…"}</div>
+      <div class="composer"><div class="ta${d.id === "d1" ? "" : ""}">${d.id === "d3" ? "Add a follow-up or steer the run…" : "Reply, or ask the agent to change the document…"}</div>
         <div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}${d.id === "d3" ? '<button class="btn">Stop</button>' : ""}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>` : "";
   if (S.code) {
@@ -1222,7 +1248,7 @@ function panel(overlay) {
   }
   const head = d
     ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
-    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">${discussions.length}</span></div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" title="This specification: agent mode, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
+    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">${discussions.length}</span></div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" data-act="specmenu" title="This specification: edits, auto-approval, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
   return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${list}${thread}</div></aside>`;
 }
 
@@ -1230,7 +1256,7 @@ function homePage() {
   const ir = (k, t, m, a) => `<div class="irow"><span class="k">${k}</span><span class="t">${t}</span><span class="m">${m}</span><span class="a">${a}</span></div>`;
   return `<div class="pagewrap"><div class="pg">
     <div><h2>Home</h2><div class="sub">2 need you · 2 working</div></div>
-    <div class="startc"><div class="ta">Tell Codex what you need, e.g. "Draft a spec for cash-out limits" or "Which specs still use offset paging?"</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="grow"></span>${modelChip("home")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="startc"><div class="ta">Tell the agent what you need, e.g. "Draft a spec for cash-out limits" or "Which specs still use offset paging?"</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="grow"></span>${modelChip("home")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     <div class="cols">
       <div style="display:grid;gap:20px;align-content:start">
         <div class="sect"><h3>Needs you <span class="n">2</span></h3>
@@ -1254,13 +1280,13 @@ function homePage() {
 function projectPage() {
   const rows = [["SPEC-014-chat-first-discussions", "12 min ago", "2", "3"], ["SPEC-013-desktop-updater", "5 h ago", "", ""], ["SPEC-012-session-context-provider-usage", "15 h ago", "", ""], ["SPEC-010-claude-code-provider", "2 d ago", "", "2"], ["SPEC-009-lan-collaboration", "3 d ago", "", ""], ["SPEC-008-tauri-desktop", "6 d ago", "", ""]];
   return `<div class="pagewrap"><div class="pg">
-    <div class="phead"><div><h2>peer-spec</h2><div class="sub mono" style="font-size:12px">C:\\dev\\peer-spec · .specs</div></div><span class="grow"></span><span class="chip">${ic("branch")} main · uncommitted changes</span><button class="btn">Branches and worktrees…</button><button class="btn">Locations…</button><button class="btn primary">New specification</button></div>
-    <div class="startc"><div class="ta">Tell Codex what you need in peer-spec, e.g. "Draft a spec for usage limits"</div><div class="rowc"><span class="grow"></span>${modelChip("project")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="phead"><div><h2>peer-spec</h2><div class="sub mono" style="font-size:12px">C:\\dev\\peer-spec · .specs</div></div><span class="grow"></span><button class="ib" data-act="projmenu" data-p="peer-spec" data-at="page" title="Project actions">${ic("more")}</button></div>
+    <div class="startc"><div class="ta">Tell the agent what you need in peer-spec, e.g. "Draft a spec for usage limits"</div><div class="rowc"><span class="grow"></span>${modelChip("project")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     <div class="sect"><h3>Specifications <span class="n">10</span></h3><table class="ptable"><thead><tr><th>Name</th><th>Last activity</th><th>Needs you</th><th>Changes to review</th></tr></thead><tbody>
       ${rows.map(([n, a, q, c]) => `<tr data-act="open-spec" style="cursor:pointer"><td class="n">${n}</td><td style="color:var(--t3)">${a}</td><td>${q ? `<span class="st q">${q}</span>` : ""}</td><td>${c ? `<span class="st r">${c}</span>` : ""}</td></tr>`).join("")}
     </tbody></table></div>
     <div class="sect"><h3>Project discussions <span class="n">2</span></h3>
-      <div class="irow"><span class="k"><span class="st r">Proposal</span></span><span class="t">Spec for Claude Code usage limits in the composer</span><span class="m">Codex proposes a new specification with 3 files · 2 h</span><span class="a"><button class="btn">Review proposal</button></span></div>
+      <div class="irow"><span class="k"><span class="st r">Proposal</span></span><span class="t">Spec for Claude Code usage limits in the composer</span><span class="m">The agent proposes a new specification with 3 files · 2 h</span><span class="a"><button class="btn">Review proposal</button></span></div>
       <div class="irow"><span class="k"><span class="st w" style="background:none;padding:0"></span></span><span class="t">Should worktrees be per discussion?</span><span class="m">You · 1 d</span><span class="a"></span></div>
     </div>
   </div></div>`;
@@ -1274,8 +1300,8 @@ function settingsPage() {
     <nav class="s-nav"><div class="s-search">${ic("search")} Search settings</div>
       ${secs.map((s) => `<div class="row${s === "Agent" ? " sel" : ""}"><span class="lbl">${s}</span></div>`).join("")}</nav>
     <div class="s-main"><div style="max-width:720px">
-      <h2>Agent</h2><div style="color:var(--t2)">How Peer Spec runs Codex for discussions, edits and helpers.</div>
-      <div class="prov"><span class="ok"></span><div class="grow"><div><b style="font-weight:600">Codex</b> · ready · 4 models</div><div class="m">/Users/example\\AppData\\Roaming\\npm\\codex.cmd</div></div><button class="btn">Refresh models</button></div>
+      <h2>Agent</h2><div style="color:var(--t2)">How Peer Spec runs the agent for discussions, edits and helpers.</div>
+      <div class="prov"><span class="ok"></span><div class="grow"><div>Provider <b style="font-weight:600">Codex</b> · ready · 4 models</div><div class="m">/Users/example\\AppData\\Roaming\\npm\\codex.cmd</div></div><button class="btn">Refresh models</button></div>
       <div class="s-sec"><h3>Models</h3>
         ${fr("Discussions", "Default for new discussions. Each discussion can change it in its composer.", combo(shownName("gpt-5.5-codex")) + combo(shownEff("gpt-5.5-codex", "medium"), 1))}
         ${fr("Prompt refiner", "Rewrites a request before it is sent.", combo("Same as Discussions") + combo("—", 1))}
@@ -1291,10 +1317,10 @@ function settingsPage() {
         ${fr("Default for new specifications", "Each specification can change this in its Discussions menu.", combo("Run at the same time"))}
       </div>
       <div class="s-sec"><h3>Safety</h3>
-        ${fr("MCP servers", "Let Codex use the MCP servers in your Codex configuration.", '<span class="sw"></span>')}
+        ${fr("MCP servers", "Let the agent use the MCP servers in its configuration.", '<span class="sw"></span>')}
         ${fr("Plugins", "", '<span class="sw"></span>')}
         ${fr("Skills", "Use $skills from the project and your personal skill folders.", '<span class="sw on"></span>')}
-        ${fr("Web search", "Follows your Codex configuration.", '<span style="color:var(--t3)">From Codex config</span>')}
+        ${fr("Web search", "Follows the provider configuration.", '<span style="color:var(--t3)">From provider config</span>')}
         ${fr("Protection", "Checks which limits the operating system enforces for agent runs.", '<button class="btn">Check protection</button>')}
       </div>
     </div></div></div>`;
@@ -1305,17 +1331,17 @@ function agentWork() {
   return `<div class="awv" id="awv" role="dialog" aria-label="Agent work">
     <div class="h"><b>Agent work</b><span style="color:var(--t3);font-size:12px">all projects</span><button class="ib" data-act="agents" title="Close · Esc">${ic("x")}</button></div>
     <div class="g">Needs you · 2</div>
-    <div class="it"><span class="t">Should the inbox group by project or by attention?</span><span class="m">SPEC-014 · Codex asks · 4m</span>
+    <div class="it"><span class="t">Should the inbox group by project or by attention?</span><span class="m">SPEC-014 · Agent asks · 4m</span>
       <div class="q">Which should win when a discussion has both a question and a pending proposal?</div>
-      <div class="acts"><button class="btn">Question first</button><button class="btn">Proposal first</button><button class="btn quiet" data-act="go-thread">Open thread</button></div></div>
+      <div class="qopts"><span>1 · Question first</span><span>2 · Proposal first</span><span class="m">or open the thread to type an answer</span></div><div class="acts"><button class="btn quiet" data-act="go-thread">Open thread</button></div></div>
     <div class="it"><span class="t">Tighten REQ-077 group wording</span><span class="m">SPEC-014 · 3 changes in requirements.md · 18m</span>
       <div class="acts"><button class="btn primary" data-act="go-review">Review changes</button></div></div>
     <div class="g">Working · 2</div>
     <div class="it"><span class="t" style="display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--t3)"></span>Keyset paging for the inbox</span><span class="m">SPEC-014 · 0:42 · reading storage.rs · 18k tokens</span>
-      <div class="acts"><span class="fu">Queued: also cover the Swift FFI <button class="ib" style="width:18px;height:18px" title="Remove before Codex reads it">${ic("x")}</button></span><button class="btn quiet">Stop</button></div></div>
+      <div class="acts"><span class="fu">Queued: also cover the Swift FFI <button class="ib" style="width:18px;height:18px" title="Remove before the agent reads it">${ic("x")}</button></span><button class="btn quiet">Stop</button></div></div>
     <div class="it"><span class="t" style="display:flex;gap:8px;align-items:center"><span class="spin" style="color:var(--t3)"></span>Draft stock rules for canceled orders</span><span class="m">example specification · 3:10 · plan approved · writing design.md</span></div>
     <div class="g">Done today</div>
-    <div class="it"><span class="t">Clarify trust prompt wording</span><span class="m">SPEC-008 · 2 changes accepted by you · Codex gpt-5.5-codex · run 7f3c</span></div>
+    <div class="it"><span class="t">Clarify trust prompt wording</span><span class="m">SPEC-008 · 2 changes accepted by you · gpt-5.5-codex · run 7f3c</span></div>
     <div class="f"><span>2 running · limit 4</span><span style="flex:1"></span><span>Notify when something needs you</span></div>
   </div>`;
 }
@@ -1358,7 +1384,7 @@ function applyAnchors() {
     const what = S.draft.kind === "el" ? `whole ${S.draft.tag}` : S.draft.kind === "word" ? "word" : "selection";
     doc.insertAdjacentHTML("beforeend", `<div class="fc" id="fc" style="top:${box.bottom + 8}px;left:${Math.max(0, Math.min(box.left, docW - 430))}px">
       <div class="q"><b>${what}</b> · ${S.draft.text.slice(0, 80)}</div>
-      <textarea id="fc-ta" aria-label="Comment" placeholder="Comment, or ask Codex about this ${what.replace("whole ", "")}…"></textarea>
+      <textarea id="fc-ta" aria-label="Comment" placeholder="Comment, or ask the agent about this ${what.replace("whole ", "")}…"></textarea>
       <div class="rowc"><span class="mode">${[["comment", "Comment", "1"], ["ask", "Ask", "2"], ["edit", "Edit", "3"]].map(([m, l, k]) => `<span class="${S.draftMode === m ? "on" : ""}" data-act="fc-mode" data-m="${m}" title="${l} · Alt+${k}">${l}</span>`).join("")}</span><span class="grow"></span>${S.draftMode === "comment" ? "" : modelChip("fc")}<button class="send" data-act="fc-send" aria-label="Send" title="Send · Enter · Esc cancels">${ic("send")}</button></div></div>`);
     if (!reduce) $("#fc", mock).animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE });
     setTimeout(() => $("#fc-ta", mock)?.focus(), 0);
@@ -1427,6 +1453,37 @@ mock.addEventListener("click", (e) => {
   else startDraft({ idx: targets().indexOf(el), kind: "el", tag: targetTag(el), text: el.textContent.trim() }, S.cmode);
 }, true);
 
+
+function projMenu() {
+  const at = S.projMenu.at === "page";
+  return `<div class="mmenu pmenu${at ? " atpage" : ""}" role="menu" aria-label="Actions for ${S.projMenu.p}">
+    <div class="mi">New specification…<small>Ctrl+N</small></div>
+    <div class="mi">Open project page</div>
+    <div class="sep"></div>
+    <div class="mi">Branches and worktrees…<small>main ●</small></div>
+    <div class="mi">Specification locations…<small>.specs</small></div>
+    <div class="mi">Visible specifications…</div>
+    <div class="sep"></div>
+    <div class="mi">Rename…</div>
+    <div class="mi">Stop trusting this project</div>
+    <div class="mi">Reveal in Explorer</div>
+    <div class="sep"></div>
+    <div class="mi" style="color:var(--del-t)">Close project</div>
+  </div>`;
+}
+function specMenu() {
+  const seq = S.editMode === "seq", auto = !!S.autoApply;
+  return `<div class="mmenu smenu" role="menu" aria-label="This specification">
+    <div class="mh">Edits in this specification</div>
+    <div class="mi" data-act="emode" data-v="par">At the same time${!seq ? ic("check") : ""}</div>
+    <div class="mi" data-act="emode" data-v="seq">One at a time${seq ? ic("check") : ""}</div>
+    <div class="mi" data-act="auto-apply"><span>Apply edits without review<small>${S.autoApply === undefined ? "App default: off" : "Overrides the app default"}</small></span><span class="sw${auto ? " on" : ""}"></span></div>
+    <div class="mf" style="margin-top:2px">Questions always run right away. The app default is in Settings › Agent › Edits.</div>
+    <div class="sep"></div>
+    <div class="mi">Resolve all…</div>
+    <div class="mi">Edit history…</div>
+  </div>`;
+}
 function sharePop() {
   return `<div class="mmenu sharepop" role="dialog" aria-label="Share">
     <div class="sp-h"><b>Sharing SPEC-014 on this network</b><span class="m">You host. The files stay on your machine; guests get verified copies.</span></div>
@@ -1517,6 +1574,8 @@ function render() {
   if (S.agents) mock.insertAdjacentHTML("beforeend", agentWork());
   if (S.crumb && inSpec) mock.insertAdjacentHTML("beforeend", crumbMenu());
   if (S.share && inSpec) mock.insertAdjacentHTML("beforeend", sharePop());
+  if (S.projMenu) { mock.insertAdjacentHTML("beforeend", projMenu()); const m = $(".pmenu", mock), src = mock.querySelector(`[data-act=projmenu][data-p="${S.projMenu.p}"]${S.projMenu.at ? '[data-at="page"]' : ":not([data-at])"}`); if (m && src) { const k = currentScale(), r = src.getBoundingClientRect(), mr = mock.getBoundingClientRect(); m.style.top = (r.bottom - mr.top) / k + 4 + "px"; m.style.left = Math.min((r.left - mr.left) / k, S.width - 280) + "px"; } }
+  if (S.specMenu && inSpec) mock.insertAdjacentHTML("beforeend", specMenu());
   if (S.expanded && inSpec) {
     const p = $("#pnl", mock);
     if (p) { p.style.cssText = "position:absolute;top:0;bottom:0;right:0;z-index:12;width:auto;left:" + navCol + ";border-radius:0;box-shadow:none"; }
@@ -1598,6 +1657,8 @@ function moveChange(d) { S.change = (S.change + d + 3) % 3; render(); const e = 
 /* ---------- events ---------- */
 mock.addEventListener("click", (e) => {
   const t = e.target.closest("[data-act]");
+  if (S.projMenu && !e.target.closest(".pmenu") && !(t && t.dataset.act === "projmenu")) { S.projMenu = null; if (!t) { render(); return; } }
+  if (S.specMenu && !e.target.closest(".smenu") && !(t && t.dataset.act === "specmenu")) { S.specMenu = false; if (!t) { render(); return; } }
   if (S.share && !e.target.closest(".sharepop") && !(t && t.dataset.act === "share")) { S.share = false; if (!t) { render(); return; } }
   if (S.crumb && !e.target.closest(".crumbmenu") && !(t && t.dataset.act === "crumb")) { S.crumb = false; if (!t) { render(); return; } }
   if (S.modelMenu && !e.target.closest(".mwrap")) { S.modelMenu = null; keepDraft(render); return; }
@@ -1610,6 +1671,10 @@ mock.addEventListener("click", (e) => {
   else if (a === "float-pnl") { flip(() => { S.pnl = "floating"; S.pnlPeek = true; }); syncSeg(); }
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
+  else if (a === "qpick") { S.qpick = +t.dataset.i; render(); return; }
+  else if (a === "projmenu") { e.stopPropagation(); S.projMenu = S.projMenu && S.projMenu.p === t.dataset.p && !!S.projMenu.at === !!t.dataset.at ? null : { p: t.dataset.p, at: t.dataset.at }; render(); return; }
+  else if (a === "specmenu") { S.specMenu = !S.specMenu; render(); return; }
+  else if (a === "auto-apply") { S.autoApply = !S.autoApply; render(); return; }
   else if (a === "share") { S.share = !S.share; render(); return; }
   else if (a === "adv") { e.preventDefault(); S.advOpen = !S.advOpen; render(); return; }
   else if (a === "vis-model") { const v2 = VIS[t.dataset.id]; if (v2.shown && shownModels().length === 1) return; v2.shown = !v2.shown; render(); return; }
@@ -1658,6 +1723,7 @@ mock.addEventListener("keydown", (e) => {
   if (modeKey && !e.ctrlKey && !e.metaKey && !e.altKey && S.sel) { const t2 = S.sel; getSelection().removeAllRanges(); startDraft(t2, modeKey); return; }
   // Without a selection, C / A / E choose the pointer mode (pressing the current one again leaves it).
   if (modeKey && !e.ctrlKey && !e.metaKey && !e.altKey && !S.draft && ["read", "thread"].includes(S.scene)) { S.cmode = S.cmode === modeKey ? false : modeKey; render(); return; }
+  if (k === "escape" && (S.projMenu || S.specMenu)) { S.projMenu = null; S.specMenu = false; render(); return; }
   if (k === "escape" && S.share) { S.share = false; render(); return; }
   if (k === "escape" && S.code) { S.code = false; render(); return; }
   if (k === "escape" && S.crumb) { S.crumb = false; render(); return; }
@@ -1677,7 +1743,7 @@ mock.addEventListener("keydown", (e) => {
 // Escape also works when focus has left the window mock (for example after a control re-rendered).
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape" || mock.contains(document.activeElement)) return;
-  if (!(S.cmode || S.draft || S.crumb || S.share || S.code || S.modelMenu || S.agents || S.navPeek || S.thread)) return;
+  if (!(S.projMenu || S.specMenu || S.cmode || S.draft || S.crumb || S.share || S.code || S.modelMenu || S.agents || S.navPeek || S.thread)) return;
   mock.focus({ preventScroll: true });
   mock.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 });
