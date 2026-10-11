@@ -7,7 +7,6 @@ import type {
   DiscussionScope,
   DiscussionSummary,
   PersonRef,
-  SourceSpan,
   UnattachedReason,
 } from "../../generated/bindings";
 import type { IconName } from "../../components";
@@ -16,8 +15,8 @@ import { calendarDaysBetween, shortDate } from "../../components/localTime";
 /**
  * Presentation of discussions (SPEC-008 T3.1). Ordering, filtering, unread state, paging, the
  * preview, the attention state and the location of an inline discussion in the current source are
- * the core's; this file only words what the core reported, formats times and maps a verified
- * location to the renderer's source spans.
+ * the core's; this file only words what the core reported and formats times. The reader maps a
+ * verified location to the renderer's source spans (`reader/anchoredSpans`).
  */
 
 /** Where the core found an inline discussion’s passage in the current source of its file. */
@@ -265,39 +264,4 @@ export function authorLabel(author: Actor, person: PersonRef): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
   const agent = agentName(author.Provider.provider);
   return person.is_self ? agent : `${agent} · ${person.label}'s agent`;
-}
-
-/** What a marker needs to find its source span: the shown document and its source map. */
-export interface MarkerDocument {
-  relativePath: string;
-  revision: string;
-  spans: ReadonlyArray<Pick<SourceSpan, "start_utf8" | "end_utf8">>;
-}
-
-/**
- * The renderer's discussion markers for the shown document: each inline discussion whose
- * current, core-verified attachment lies in this exact revision of this file, mapped to the first
- * source span its range touches. An unattached or stale discussion has no marker.
- */
-export function discussionMarkers(
-  anchors: Iterable<readonly [string, DiscussionAnchor]>,
-  document: MarkerDocument,
-): Record<string, number> {
-  const markers: Record<string, number> = {};
-  for (const [id, anchor] of anchors) {
-    const attachment = attachmentOf(anchor);
-    if (
-      attachment.kind !== "attached" ||
-      attachment.path !== document.relativePath ||
-      attachment.revision !== document.revision ||
-      attachment.start >= attachment.end
-    ) {
-      continue;
-    }
-    const index = document.spans.findIndex(
-      (span) => span.start_utf8 < attachment.end && attachment.start < span.end_utf8,
-    );
-    if (index >= 0) markers[id] = index;
-  }
-  return markers;
 }

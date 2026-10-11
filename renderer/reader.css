@@ -409,6 +409,17 @@ html.discussion-pins .discussion-source-focused { outline: none; background: non
   box-shadow: 0 0 0 4px var(--anchor);
 }
 
+/* The room a pin takes at its passage's end (renderer.js, "Discussion pins"): wider than the pin and its ring, so
+   the pin covers no text. It holds no text and takes no pointer or selection. */
+.discussion-pin-space {
+  display: inline-block;
+  width: 28px;
+  height: 20px;
+  vertical-align: middle;
+  pointer-events: none;
+  user-select: none;
+}
+
 .discussion-pin-layer {
   position: absolute;
   inset: 0;
