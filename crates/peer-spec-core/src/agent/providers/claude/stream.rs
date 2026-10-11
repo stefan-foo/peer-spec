@@ -521,6 +521,7 @@ mod tests {
     fn claude_work_steps_capture_named_tools_and_explicit_results_without_thinking_or_contents() {
         let fixture = crate::review::test_support::ProposalFixture::new();
         let app = fixture.app();
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
         let mut stream = Stream::default();
         let assistant = json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
             {"type":"thinking","thinking":"PRIVATE RAW THINKING","signature":"PRIVATE SIGNATURE"},
@@ -534,12 +535,12 @@ mod tests {
         let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
             panic!("tools not reported");
         };
-        crate::agent::work_steps::record(&app.core, &fixture.run_id, steps).unwrap();
+        capture.record(&app.core, &fixture.run_id, steps).unwrap();
         let result = json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"bash","content":"PRIVATE OUTPUT","is_error":true}]},"tool_use_result":{"exit_code":2}});
         let Line::WorkSteps(steps) = stream.line(&result, &expected()).unwrap() else {
             panic!("result not reported");
         };
-        crate::agent::work_steps::record(&app.core, &fixture.run_id, steps).unwrap();
+        capture.record(&app.core, &fixture.run_id, steps).unwrap();
         let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
         assert_eq!(
             steps.iter().map(|step| step.kind).collect::<Vec<_>>(),
