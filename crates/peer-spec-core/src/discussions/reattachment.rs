@@ -1,9 +1,13 @@
 //! Explicit thread reattachment appends attributed evidence without rewriting its original anchor.
-use super::{DiscussionAnchor, retained_source};
+use super::{CurrentAnchorSource, DiscussionAnchor, attach_discussion, retained_source};
 use crate::{
     Cancellation, Workbench, WorkbenchError,
     anchors::{AnchorKind, SourceAnchor, Utf16Range},
-    conversations::{DiscussionScope, required_conversation, valid_id},
+    conversations::{
+        DiscussionCursor, DiscussionFilter, DiscussionScope, DiscussionSort, DiscussionSummary,
+        required_conversation, valid_id,
+    },
+    domain::WorkbenchFailure,
     storage::Store,
 };
 use rusqlite::{OptionalExtension, params};
@@ -17,6 +21,58 @@ pub struct DiscussionReattachment {
     pub anchor: SourceAnchor,
     pub actor: String,
     pub recorded_at: String,
+}
+
+/// One posted inline discussion of a specification with its anchor, as
+/// [`Workbench::discussion_anchors`] lists it.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct SpecificationDiscussionAnchor {
+    /// The discussion as a list row shows it (title, resolved, unread).
+    pub summary: DiscussionSummary,
+    pub anchor: InlineAnchorRead,
+}
+
+/// The anchor of one inline discussion, or why it could not be read; one unreadable anchor does
+/// not hide the others of its specification.
+#[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum InlineAnchorRead {
+    Read(DiscussionAnchor),
+    Failed(WorkbenchFailure),
+}
+
+/// What the store keeps of an inline discussion's anchor: the original evidence, the latest
+/// explicit attachment with its version, and the retained source that attachment was taken from.
+struct StoredAttachment {
+    specification_id: String,
+    original: SourceAnchor,
+    active: SourceAnchor,
+    source: Vec<u8>,
+    version: i64,
+}
+
+/// The stored anchor of `conversation_id`; `None` for a global discussion.
+fn stored_attachment(
+    store: &Store,
+    conversation_id: &str,
+) -> Result<Option<StoredAttachment>, WorkbenchError> {
+    let conversation = required_conversation(&store.connection, conversation_id)?;
+    if conversation.scope == DiscussionScope::Global {
+        return Ok(None);
+    }
+    let original = original_anchor(&store.connection, &store.directory, conversation_id)?;
+    let (active, version) = latest_reattachment(store, conversation_id)?
+        .map(|event| (event.anchor, event.version))
+        .unwrap_or((original.clone(), 1));
+    let source = retained_source(&store.directory, active.original_revision())?;
+    Ok(Some(StoredAttachment {
+        specification_id: conversation.require_specification()?.to_owned(),
+        original,
+        active,
+        source,
+        version,
+    }))
 }
 
 /// Immutable source evidence supplied when an inline discussion is reattached.
@@ -35,39 +91,89 @@ impl Workbench {
         conversation_id: &str,
         current_path: Option<&str>,
     ) -> Result<Option<DiscussionAnchor>, WorkbenchError> {
-        let (specification_id, original, active, source, version) = {
-            let state = self.writer()?;
-            let conversation = required_conversation(&state.store.connection, conversation_id)?;
-            if conversation.scope == DiscussionScope::Global {
-                return Ok(None);
-            }
-            let original = original_anchor(
-                &state.store.connection,
-                &state.store.directory,
-                conversation_id,
-            )?;
-            let latest = latest_reattachment(&state.store, conversation_id)?;
-            let (active, version) = latest
-                .map(|event| (event.anchor, event.version))
-                .unwrap_or((original.clone(), 1));
-            let source = retained_source(&state.store.directory, active.original_revision())?;
-            (
-                conversation.require_specification()?.to_owned(),
-                original,
-                active,
-                source,
-                version,
-            )
+        let Some(stored) = stored_attachment(&self.writer()?.store, conversation_id)? else {
+            return Ok(None);
         };
         self.locate_discussion(
-            &specification_id,
-            original,
-            &active,
-            &source,
-            version,
+            &stored.specification_id,
+            stored.original,
+            &stored.active,
+            &stored.source,
+            stored.version,
             current_path,
         )
         .map(Some)
+    }
+
+    /// Every posted inline discussion of `specification_id`, oldest first, with its original
+    /// evidence and where its latest attachment is in current source (REQ-098.2): what a reader
+    /// needs for its markers, in one read. Each current file is read once for all of its
+    /// anchors. A discussion whose anchor cannot be read carries its failure and the others are
+    /// still returned; an unknown specification is an error.
+    pub fn discussion_anchors(
+        &self,
+        specification_id: &str,
+    ) -> Result<Vec<SpecificationDiscussionAnchor>, WorkbenchError> {
+        let mut summaries = Vec::new();
+        let mut cursor: Option<DiscussionCursor> = None;
+        loop {
+            let page = self.discussion_summaries(
+                specification_id,
+                Some(DiscussionScope::Inline),
+                DiscussionFilter::All,
+                DiscussionSort::OldestCreated,
+                cursor.as_ref(),
+            )?;
+            summaries.extend(page.items);
+            match page.next_cursor {
+                Some(next) => cursor = Some(next),
+                None => break,
+            }
+        }
+        let mut sources: std::collections::HashMap<
+            String,
+            Result<CurrentAnchorSource, WorkbenchFailure>,
+        > = std::collections::HashMap::new();
+        let mut anchors = Vec::with_capacity(summaries.len());
+        for summary in summaries {
+            // The writer is taken per discussion so that a long list does not hold it throughout.
+            let stored = stored_attachment(&self.writer()?.store, &summary.id).and_then(|stored| {
+                stored.ok_or_else(|| {
+                    WorkbenchError::RecoveryRequired("Inline anchor is missing.".into())
+                })
+            });
+            let anchor = match stored.and_then(|stored| {
+                crate::files::identity::RecordedIdentity::require_stable(
+                    stored.active.original_file_identity(),
+                )
+                .map(|_| stored)
+            }) {
+                Err(error) => InlineAnchorRead::Failed(WorkbenchFailure::from(&error)),
+                Ok(stored) => {
+                    let current = sources
+                        .entry(stored.active.relative_path().to_owned())
+                        .or_insert_with(|| {
+                            self.current_anchor_source(
+                                specification_id,
+                                stored.active.relative_path(),
+                            )
+                            .map_err(|error| WorkbenchFailure::from(&error))
+                        });
+                    match current {
+                        Ok(current) => InlineAnchorRead::Read(attach_discussion(
+                            stored.original,
+                            &stored.active,
+                            &stored.source,
+                            stored.version,
+                            current,
+                        )),
+                        Err(failure) => InlineAnchorRead::Failed(failure.clone()),
+                    }
+                }
+            };
+            anchors.push(SpecificationDiscussionAnchor { summary, anchor });
+        }
+        Ok(anchors)
     }
 
     /// Replays a request only for identical captured input; stale anchor versions conflict.
@@ -238,3 +344,7 @@ fn read_event(
     )
     .transpose()
 }
+
+#[cfg(test)]
+#[path = "reattachment_tests.rs"]
+mod tests;

@@ -8,7 +8,7 @@ use peer_spec_core::agent::{
     AgentConfiguration, AgentSwitches, ClaudeCodeSettings, CodexSettings, ContainmentStatus,
     ProviderState,
 };
-use peer_spec_core::preferences::InlineChatDefaults;
+use peer_spec_core::preferences::{InlineChatDefaults, ModelVisibility};
 use peer_spec_core::{Lane, WorkbenchFailure};
 use serde::Serialize;
 use tauri::State;
@@ -54,6 +54,28 @@ pub async fn save_agent_switches(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_agent_switches(switches)
+    })
+    .await
+}
+
+/// Which models and reasoning levels the pickers offer; nothing is discovered.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn model_visibility(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<ModelVisibility, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.model_visibility()).await
+}
+
+/// Saves which models and reasoning levels the pickers offer; the core refuses hiding every one.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_model_visibility(
+    launched: State<'_, LaunchedWorkbench>,
+    visibility: ModelVisibility,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_model_visibility(visibility)
     })
     .await
 }

@@ -2,6 +2,7 @@ import type {
   AgentConfiguration,
   AgentSwitches,
   ClaudeCodeSettings,
+  ModelVisibility,
   CodexSettings,
   ContainmentStatusView,
   InlineChatDefaults,
@@ -29,6 +30,19 @@ export function agentSwitches(): Promise<AgentSwitches> {
  */
 export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
   return call("save_agent_switches", { switches });
+}
+
+/**
+ * `model_visibility`: which models and reasoning levels the pickers offer; `null` lists offer
+ * every discovered choice.
+ */
+export function modelVisibility(): Promise<ModelVisibility> {
+  return call("model_visibility");
+}
+
+/** `save_model_visibility`: saves the picker choices; the core refuses hiding every model or level. */
+export function saveModelVisibility(visibility: ModelVisibility): Promise<null> {
+  return call("save_model_visibility", { visibility });
 }
 
 /**
