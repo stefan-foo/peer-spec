@@ -7,7 +7,16 @@ import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
-import { addFixtureProject, FIXTURE_PROJECT_NAME, READER_FRAME, selectedFileTab } from "./fixture-project.mjs";
+import {
+  addFixtureProject,
+  FIXTURE_PROJECT_NAME,
+  PANEL_LIST,
+  PANEL_THREAD,
+  READER_FRAME,
+  selectedFileTab,
+  showDiscussionsPanel,
+  showPanelList,
+} from "./fixture-project.mjs";
 
 export const name = "creation-review";
 export const description =
@@ -197,20 +206,21 @@ export async function run(app) {
     }
   }
   await window.waitUntil("the new specification's requirements in the reader", () =>
-    window.evaluateInFrame(`.content-view:has(main.reader) ${READER_FRAME}`, `document.querySelector("h1")?.textContent.includes("E2E-002 Exports") ?? false`),
+    window.evaluateInFrame(`main.reader ${READER_FRAME}`, `document.querySelector("h1")?.textContent.includes("E2E-002 Exports") ?? false`),
     { timeout: 30_000 });
   const tab = await selectedFileTab(window);
   if (tab !== "Requirements") throw new StepFailure(`The file strip selects ${JSON.stringify(tab)}; expected Requirements.`);
   await window.screenshot("07-created-requirements");
 
-  // The discussion moved into the specification: first in its list, selected, its card Created.
-  await window.focusApplicationPage();
-  await window.press("d", { ctrl: true, shift: true });
-  await window.waitForSelector(".discussions-view .discussion-row");
-  const first = await window.evaluate(`document.querySelector(".discussions-view .discussion-row-title")?.textContent ?? ""`);
+  // The discussion moved into the specification: open in the Discussions panel with its card
+  // Created, and first in the specification's list.
+  await showDiscussionsPanel(window);
+  await window.waitForSelector(`${PANEL_THREAD} ${CARD}[data-status="Created"]`, { timeout: 20_000 });
+  await window.screenshot("08-moved-discussion");
+  await showPanelList(window);
+  await window.waitForSelector(`${PANEL_LIST} .discussion-row`);
+  const first = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_LIST} .discussion-row-title`)})?.textContent ?? ""`);
   if (!REQUEST.startsWith(first.replace(/…$/, ""))) {
     throw new StepFailure(`The specification's first discussion is ${JSON.stringify(first)}; expected the moved one.`);
   }
-  await window.waitForSelector(`.discussions-view-thread ${CARD}[data-status="Created"]`, { timeout: 20_000 });
-  await window.screenshot("08-moved-discussion");
 }

@@ -1,0 +1,151 @@
+// The Discussions panel and the window's regions (SPEC-015 DD-01, REQ-086, REQ-089): the document
+// stays beside an open thread (SCN-296), Expand gives the thread the document area, Escape restores
+// it and then returns to the list with the thread's row focused, the navigator unpins only while
+// the window is too narrow and returns when it widens (SCN-297), and the panel floats in a narrow
+// window.
+
+import { StepFailure } from "../window.mjs";
+import {
+  addFixtureProject,
+  openFixtureDocument,
+  PANEL,
+  PANEL_LIST,
+  PANEL_THREAD,
+  panelState,
+  showDiscussionsPanel,
+} from "./fixture-project.mjs";
+
+export const name = "discussions-panel";
+export const description =
+  "open a thread beside the document, expand it and restore it, return to the list with Escape, narrow and widen the window (the navigator unpins and returns), and float the panel in a narrow window";
+
+/** Emulates a window of `width` x `height` CSS pixels, so the layout responds as at that size. */
+async function viewport(window, width, height) {
+  await window.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
+  await window.waitUntil(`the window to lay out at ${String(width)} px`, async () => (await window.evaluate("innerWidth")) === width);
+}
+
+/** Where each region is drawn and how wide the document is. */
+const regions = (window) =>
+  window.evaluate(`({
+    navigator: document.getElementById("shell-navigator")?.dataset.state ?? null,
+    navigatorWidth: document.getElementById("shell-navigator")?.getBoundingClientRect().width ?? 0,
+    panel: document.querySelector(${JSON.stringify(PANEL)})?.dataset.state ?? null,
+    panelWidth: document.querySelector(${JSON.stringify(PANEL)})?.getBoundingClientRect().width ?? 0,
+    content: document.querySelector(".shell-content")?.getBoundingClientRect().width ?? 0,
+    expanded: document.querySelector(".shell")?.hasAttribute("data-expanded") ?? false,
+  })`);
+
+/** Waits for the moves of the last layout change to finish, so measures and screenshots see the end state. */
+const settled = (window) =>
+  window.waitUntil("the layout motion to finish", () =>
+    window.evaluate(`document.getAnimations().every((animation) => animation.playState !== "running")`),
+  );
+
+/** Posts a specification-wide comment from the panel's start field, so the list has a thread to open. */
+async function postSpecificationComment(window, text) {
+  await window.click(`${PANEL} .discussion-start-field`);
+  await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
+  const set = await window.evaluate(`(() => {
+    const select = document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Message mode"]`)});
+    if (select === null) return false;
+    select.value = "comment";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    return true;
+  })()`);
+  if (!set) throw new StepFailure("No Message mode pop-up in the panel's composer.");
+  await window.click(`${PANEL_THREAD} .composer textarea`);
+  await window.type(text);
+  await window.press("Enter");
+  await window.waitUntil(`the thread to show ${JSON.stringify(text)}`, () =>
+    window.evaluateInFrame(`${PANEL_THREAD} iframe.content-surface-frame`, `document.body.innerText.includes(${JSON.stringify(text)})`),
+  );
+}
+
+export async function run(app) {
+  const { window } = app;
+  await addFixtureProject(app);
+  await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
+
+  try {
+    // SCN-296: at 1200 x 800 with both side regions pinned, an open thread leaves the document
+    // visible beside the panel at 560 px or more.
+    await viewport(window, 1200, 800);
+    await showDiscussionsPanel(window);
+    await postSpecificationComment(window, "E2E panel comment");
+    await settled(window);
+    const beside = await regions(window);
+    if (beside.navigator !== "column" || beside.panel !== "column") {
+      throw new StepFailure(`At 1200 px the navigator is ${String(beside.navigator)} and the panel ${String(beside.panel)}; expected both columns.`);
+    }
+    if (beside.content < 560) throw new StepFailure(`The document is ${String(beside.content)} px wide beside the thread; expected at least 560.`);
+    await window.screenshot("01-thread-beside-document");
+
+    // Expand: the thread takes the document area, which is inert; Escape restores it.
+    await window.clickByName("Expand", { role: "button" });
+    await window.waitUntil("the thread to expand", async () => (await regions(window)).expanded);
+    await settled(window);
+    const expanded = await window.evaluate(`({
+      panel: document.querySelector(${JSON.stringify(PANEL)}).getBoundingClientRect().width,
+      body: document.querySelector(".shell-body").getBoundingClientRect().width,
+      inert: document.querySelector(".shell-content").inert,
+    })`);
+    if (Math.abs(expanded.panel - expanded.body) > 1) {
+      throw new StepFailure(`The expanded thread is ${String(expanded.panel)} px wide in a ${String(expanded.body)} px area.`);
+    }
+    if (!expanded.inert) throw new StepFailure("The document stays interactive under the expanded thread.");
+    await window.screenshot("02-thread-expanded");
+    await window.press("Escape");
+    await window.waitUntil("the thread to restore", async () => !(await regions(window)).expanded);
+    await settled(window);
+
+    // Escape again returns to the list with the thread's row focused.
+    await window.press("Escape");
+    await window.waitUntil("the panel's list", () =>
+      window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) === null`),
+    );
+    const focus = await window.evaluate(`(() => {
+      const active = document.activeElement;
+      const list = active?.closest(${JSON.stringify(PANEL_LIST)}) ?? null;
+      const row = active?.getAttribute("aria-activedescendant");
+      const option = row ? document.getElementById(row) : null;
+      return {
+        inList: list !== null && active.getAttribute("role") === "listbox",
+        row: option?.querySelector(".discussion-row-title")?.textContent ?? null,
+      };
+    })()`);
+    if (!focus.inList) throw new StepFailure("Escape from the thread did not focus the discussion list.");
+    if (focus.row === null) throw new StepFailure("No row of the list is selected after Escape.");
+    await window.screenshot("03-list-row-focused");
+
+    // SCN-297: a narrower window takes room from the panel, then the navigator, then unpins the
+    // navigator; widening restores it, and the saved pin never changes. REQ-086.3's order keeps both
+    // pinned at 1100 px (narrowed); the navigator unpins once 200 + 300 + 560 px no longer fit.
+    await viewport(window, 1100, 800);
+    const narrowed = await regions(window);
+    if (narrowed.navigator !== "column" || narrowed.panel !== "column" || narrowed.panelWidth > 301) {
+      throw new StepFailure(`At 1100 px: navigator ${String(narrowed.navigator)}, panel ${String(narrowed.panel)} at ${String(narrowed.panelWidth)} px; expected both columns, the panel at 300.`);
+    }
+    if (narrowed.content < 560) throw new StepFailure(`At 1100 px the document is ${String(narrowed.content)} px wide.`);
+    await viewport(window, 1000, 800);
+    const unpinned = await regions(window);
+    if (unpinned.navigator !== "hidden" || unpinned.panel !== "column") {
+      throw new StepFailure(`At 1000 px the navigator is ${String(unpinned.navigator)} and the panel ${String(unpinned.panel)}; expected hidden and column.`);
+    }
+    await window.waitForName("Show sidebar", { role: "button" });
+    await window.screenshot("04-navigator-unpinned-1000");
+    await viewport(window, 1200, 800);
+    await window.waitUntil("the navigator to return", async () => (await regions(window)).navigator === "column");
+    await window.waitForName("Unpin sidebar", { role: "button" });
+    await window.screenshot("05-navigator-restored");
+
+    // A narrow window floats the panel over the document, with Close.
+    await viewport(window, 800, 700);
+    await window.waitUntil("the panel to float", async () => (await panelState(window)) === "overlay");
+    await window.waitForName("Close panel", { role: "button" });
+    await settled(window);
+    await window.screenshot("06-panel-floating-800");
+  } finally {
+    await window.send("Emulation.clearDeviceMetricsOverride");
+  }
+}
