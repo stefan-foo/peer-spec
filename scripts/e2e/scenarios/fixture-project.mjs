@@ -130,3 +130,32 @@ export async function pointAtWord(window, key, word) {
   await window.clickAt(frame.x + box.x, frame.y + box.y);
   await window.waitForSelector(`${POINTED_COMPOSER} .composer textarea`);
 }
+
+/** The Discussions panel (SPEC-015 DD-01) and its toggle in the title bar. */
+export const PANEL = "#shell-panel";
+export const PANEL_TOGGLE = ".titlebar-content .titlebar-panel-toggle button";
+/** The panel's list, laid out (hidden) under an open thread. */
+export const PANEL_LIST = `${PANEL} .discussions-panel-list`;
+/** The thread the panel drilled into. */
+export const PANEL_THREAD = `${PANEL} .discussions-panel-thread`;
+
+/** How the panel is drawn: `column`, `overlay` or `hidden`. */
+export function panelState(window) {
+  return window.evaluate(`document.querySelector(${JSON.stringify(PANEL)})?.dataset.state ?? null`);
+}
+
+/** Shows the Discussions panel (its saved state may already show it) and waits for its header. */
+export async function showDiscussionsPanel(window) {
+  if ((await panelState(window)) === "hidden") await window.click(PANEL_TOGGLE);
+  await window.waitUntil("the Discussions panel to be shown", async () => (await panelState(window)) !== "hidden");
+  await window.waitForSelector(`${PANEL} .discussions-panel-header`);
+}
+
+/** Returns the panel to its list when it shows a thread. */
+export async function showPanelList(window) {
+  const inThread = await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) !== null`);
+  if (inThread) await window.clickByName("Back to list", { role: "button" });
+  await window.waitUntil("the panel's list", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) === null`),
+  );
+}
