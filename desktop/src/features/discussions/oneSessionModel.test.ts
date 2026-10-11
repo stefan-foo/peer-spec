@@ -18,9 +18,9 @@ describe("the One session strip", () => {
     const status = oneSessionStatus(
       activity(
         [
-          job("later", { mode: "SingleWorker", state: "Queued", queue_position: 2, conversation_id: "c3" }),
+          job("later", { mode: "SingleWorker", state: "Queued", session_position: 3, conversation_id: "c3" }),
           job("running", { mode: "SingleWorker", state: "Running", conversation_id: "c1" }),
-          job("next", { mode: "SingleWorker", state: "Queued", queue_position: 1, conversation_id: "c2" }),
+          job("next", { mode: "SingleWorker", state: "Queued", session_position: 2, conversation_id: "c2" }),
           job("earlier mode", { mode: "SequentialSessions", state: "Queued", queue_position: 3 }),
           job("done", { mode: "SingleWorker", state: "Applied" }),
         ],

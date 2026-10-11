@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { DiscussionSummary } from "../../generated/bindings";
 import { job } from "../editing/editingFixtures";
-import { ordinal, rowAgentStatus } from "./rowAgentStatus";
+import { ordinal } from "../editing/oneSessionModel";
+import { rowAgentStatus } from "./rowAgentStatus";
 
 const summary = (overrides: Partial<DiscussionSummary> = {}): DiscussionSummary => ({
   id: "c1",
@@ -57,10 +58,10 @@ describe("a row's agent status in words", () => {
 
   it("words one session: the request in progress and each request's place in line", () => {
     const jobs = [
-      job("running", { conversation_id: "c1", state: "Running", mode: "SingleWorker" }),
-      job("second", { conversation_id: "c2", state: "Queued", queue_position: 2, mode: "SingleWorker" }),
+      job("running", { conversation_id: "c1", state: "Running", session_position: 1, mode: "SingleWorker" }),
+      job("second", { conversation_id: "c2", state: "Queued", session_position: 2, mode: "SingleWorker" }),
     ];
-    expect(rowAgentStatus(summary({ id: "c1" }), jobs)?.text).toBe("In session · editing");
+    expect(rowAgentStatus(summary({ id: "c1" }), jobs)?.text).toBe("In session · working");
     expect(rowAgentStatus(summary({ id: "c2" }), jobs)?.text).toBe("In session · 2nd in line");
   });
 
