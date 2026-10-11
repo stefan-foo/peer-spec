@@ -479,17 +479,18 @@ impl Workbench {
         let in_project = crate::conversations::required_conversation(transaction, conversation_id)?
             .project_id
             .is_some();
-        if intent == AgentActionIntent::RequestEdit && !in_project {
-            let parallel: bool = transaction.query_row(
-                "SELECT e.effective_mode='ParallelSessions' FROM editing_specs e JOIN conversations c ON c.specification_id=e.specification_id WHERE c.id=?1",
-                [conversation_id],
+        if !in_project {
+            let queued: bool = transaction.query_row(
+                "SELECT e.effective_mode='SingleWorker' OR (?2='RequestEdit' AND e.effective_mode!='ParallelSessions') FROM editing_specs e JOIN conversations c ON c.specification_id=e.specification_id WHERE c.id=?1",
+                params![conversation_id, if intent == AgentActionIntent::RequestEdit { "RequestEdit" } else { "Answer" }],
                 |row| row.get(0),
             )?;
-            if !parallel {
+            if queued {
                 let enqueued = Self::enqueue_queued(
                     state,
                     transaction,
                     QueuedRequest {
+                        intent,
                         conversation_id,
                         run_id,
                         message_version,

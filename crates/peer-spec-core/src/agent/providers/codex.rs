@@ -28,3 +28,4 @@ mod skill_steering;
 pub(in crate::agent) mod skills;
 pub(in crate::agent) mod thread;
 pub(in crate::agent) mod transport;
+mod work_steps;
