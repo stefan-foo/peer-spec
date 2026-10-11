@@ -255,9 +255,9 @@ collapses to the summary. Steps come from the provider's event stream; nothing i
 less. Reduced motion: no slide or shimmer.
 
 **Context meter.** A small pie beside the model chip in every agent composer shows the last reported context
-footprint of this discussion's agent session (SPEC-012). Clicking it opens: tokens used of the window and approximate
-percentage with model and report time; Compact now; and Account limits as the provider reports them (each bucket with
-its percentage and reset time, never summed), with Refresh limits. Unknown values show as unavailable, never as zero.
+footprint of this discussion's agent session (SPEC-012). Clicking it opens a compact card of numbers only: context
+percentage with "65k / 272k" and Compact; one row per account-limit bucket with its percentage and reset time; a refresh
+icon. Model and report time are in tooltips; no explanatory text. Unknown values show as unavailable, never as zero.
 
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the

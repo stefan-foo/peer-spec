@@ -561,7 +561,7 @@ p { margin: 0; }
 .pie { width: 14px; height: 14px; border-radius: 50%; background: conic-gradient(var(--t2) var(--p), var(--line) 0); box-shadow: inset 0 0 0 1px var(--line); }
 .ctxring .bg { fill: none; stroke: var(--line); stroke-width: 2.2; }
 .ctxring .fg { fill: none; stroke: var(--t2); stroke-width: 2.2; stroke-linecap: round; }
-.ctxpop { position: absolute; right: -120px; bottom: calc(100% + 8px); width: 300px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 12px 14px; z-index: 30; display: grid; gap: 6px; font-size: 12.5px; }
+.ctxpop { position: absolute; right: -120px; bottom: calc(100% + 8px); width: 250px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 12px 14px; z-index: 30; display: grid; gap: 6px; font-size: 12.5px; }
 .cx-h { display: flex; justify-content: space-between; align-items: baseline; }
 .cx-h .m, .ctxpop .m { color: var(--t3); font-size: 11.5px; }
 .cx-bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; }
@@ -569,7 +569,10 @@ p { margin: 0; }
 .cx-row { display: flex; justify-content: space-between; }
 .cx-note { color: var(--t3); font-size: 11.5px; line-height: 1.45; }
 .cx-act { display: flex; gap: 8px; align-items: center; }
-.cx-lim { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px; align-items: center; }
+.cx-lim { display: grid; grid-template-columns: 64px 1fr 34px; gap: 8px; align-items: center; font-variant-numeric: tabular-nums; }
+.cx-lim > span:last-child { text-align: right; }
+.cx-sub { display: flex; justify-content: space-between; align-items: center; padding-left: 72px; margin-top: -2px; }
+.cx-sub .btn { height: 22px; font-size: 12px; }
 .cx-mini { height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
@@ -1110,7 +1113,7 @@ const I = {
   branch: '<circle cx="4.5" cy="3.5" r="1.5"/><circle cx="4.5" cy="12.5" r="1.5"/><circle cx="11.5" cy="5.5" r="1.5"/><path d="M4.5 5v6M11.5 7c0 3-7 2-7 4"/>',
   gear: '<circle cx="8" cy="8" r="2"/><path d="M8 1.8v1.6M8 12.6v1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M1.8 8h1.6M12.6 8h1.6M3.6 12.4l1.1-1.1M11.3 4.7l1.1-1.1"/>',
   send: '<path d="M8 13V3.5M4 7.5 8 3.5l4 4"/>', chat: '<path d="M2.5 3.5h11v7.5H7l-3 2.5V11H2.5z"/>', home: '<path d="M2.5 7.5 8 3l5.5 4.5V13H9.8V9.6H6.2V13H2.5z"/>',
-  min: '<path d="M3 8h10"/>', collapseAll: '<path d="M5 2.5 8 5.5l3-3M5 13.5l3-3 3 3"/>', expandAll: '<path d="M5 5.5 8 2.5l3 3M5 10.5l3 3 3-3"/>', max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>', check: '<path d="m3.5 8.5 3 3 6-7"/>'
+  min: '<path d="M3 8h10"/>', refresh: '<path d="M13 8a5 5 0 1 1-1.5-3.5M13 2.5v3h-3"/>', collapseAll: '<path d="M5 2.5 8 5.5l3-3M5 13.5l3-3 3 3"/>', expandAll: '<path d="M5 5.5 8 2.5l3 3M5 10.5l3 3 3-3"/>', max: '<rect x="3.5" y="3.5" width="9" height="9" rx="1"/>', check: '<path d="m3.5 8.5 3 3 6-7"/>'
 };
 const ic = (n) => `<svg viewBox="0 0 16 16" aria-hidden="true">${I[n]}</svg>`;
 const mock = $("#mock");
@@ -1646,15 +1649,11 @@ function workBlock(key, steps, { running = false, secs = 0 } = {}) {
 function ctxRing(key) {
   const pct = 24, r = 7, c = 2 * Math.PI * r;
   const pop = S.ctxOpen === key ? `<div class="ctxpop" role="dialog" aria-label="Context and usage">
-      <div class="cx-h"><b>Context</b><span class="m">gpt-5.5-codex · reported 9:06</span></div>
-      <div class="cx-bar"><i style="width:${pct}%"></i></div>
-      <div class="cx-row"><span>65k of 272k tokens</span><span class="m">about ${pct}% used</span></div>
-      <div class="cx-note">The agent's context for this discussion, as the provider last reported it. It grows with each turn and is separate from your account limits.</div>
-      <div class="cx-act"><button class="btn">Compact now</button><span class="m">Summarises older turns; history stays.</span></div>
-      <div class="cx-h" style="margin-top:6px"><b>Account limits</b><span class="m">whole account · 9:02</span></div>
-      <div class="cx-lim"><span>5-hour window</span><span class="cx-mini"><i style="width:34%"></i></span><span class="m">34% · resets 13:40</span></div>
-      <div class="cx-lim"><span>Weekly</span><span class="cx-mini"><i style="width:61%"></i></span><span class="m">61% · resets Mon 09:00</span></div>
-      <div class="cx-act"><button class="btn quiet">Refresh limits</button><span class="m">Asks the provider; no model turn.</span></div>
+      <div class="cx-lim" title="gpt-5.5-codex · reported 9:06"><b>Context</b><span class="cx-mini"><i style="width:${pct}%"></i></span><span>${pct}%</span></div>
+      <div class="cx-sub"><span class="m">65k / 272k</span><button class="btn">Compact</button></div>
+      <div class="cx-lim" title="Account limit · resets 13:40"><span>5-hour</span><span class="cx-mini"><i style="width:34%"></i></span><span>34%</span></div>
+      <div class="cx-lim" title="Account limit · resets Mon 09:00"><span>Weekly</span><span class="cx-mini"><i style="width:61%"></i></span><span>61%</span></div>
+      <div class="cx-sub"><span class="m" style="white-space:nowrap">Resets 13:40 · Mon</span><button class="ib" title="Refresh limits">${ic("refresh")}</button></div>
     </div>` : "";
   return `<span class="ctxwrap"><button class="ctxring" data-act="ctx" data-k="${key}" title="Context ${pct}% used · click for usage" aria-label="Context ${pct}% used"><span class="pie" style="--p:${pct}%"></span></button>${pop}</span>`;
 }
