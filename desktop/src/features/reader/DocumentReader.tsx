@@ -15,8 +15,9 @@ import { readDraftAnchor, saveComposerPreferences, startInlineDiscussionDraft } 
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { discussionMarkers, waitsForPerson } from "../discussions/discussionModel";
+import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
+import { anchoredSpans, SourceSpanMap } from "./anchoredSpans";
 import { CommentComposer } from "./CommentComposer";
 import {
   type CommentTarget,
@@ -41,7 +42,6 @@ import { imageMarkup } from "./imageMarkup";
 import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
 import { SourceView } from "./SourceView";
-import { discussionEndSpans } from "./scrollOverview";
 import { useDocumentDiscussions } from "./useDocumentDiscussions";
 
 /** The window’s recorded readings as the content surface restores and updates them. */
@@ -227,50 +227,46 @@ export function DocumentReader({
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
   const review = useReaderReview(specification.id, path, shownRevision, document.title, onOpenDocument);
   const shownSpans = result?.kind === "text" ? result.snapshot.source_spans : null;
-  const markers = useMemo(
+  // The source map of the shown revision, built once per reading.
+  const sourceMap = useMemo(
     () =>
       shownRevision === null || shownSpans === null
-        ? {}
-        : discussionMarkers([...anchors.anchors, ...draftAnchors], {
-            relativePath: path,
-            revision: shownRevision,
-            spans: shownSpans,
-          }),
-    [anchors.anchors, draftAnchors, path, shownRevision, shownSpans],
+        ? null
+        : new SourceSpanMap(path, shownRevision, shownSpans),
+    [path, shownRevision, shownSpans],
   );
+  // The passages of posted and unposted discussions in the shown revision, mapped once; markers,
+  // passage ends and pins all derive from them.
+  const postedPassages = useMemo(
+    () => (sourceMap === null ? [] : anchoredSpans(anchors.anchors, sourceMap)),
+    [anchors.anchors, sourceMap],
+  );
+  const draftPassages = useMemo(
+    () => (sourceMap === null ? [] : anchoredSpans(draftAnchors, sourceMap)),
+    [draftAnchors, sourceMap],
+  );
+  const { markers, endSpans } = useMemo(() => {
+    const starts: Record<string, number> = {};
+    const ends: Record<string, number> = {};
+    for (const passage of [...postedPassages, ...draftPassages]) {
+      starts[passage.id] = passage.startSpan;
+      ends[passage.id] = passage.endSpan;
+    }
+    return { markers: starts, endSpans: ends };
+  }, [postedPassages, draftPassages]);
   // The anchored discussions in the text (SPEC-015 REQ-090.6): a pin at the end of each passage.
   const pins = useMemo(
     () =>
-      result?.kind !== "text"
-        ? []
-        : discussionPins(
-            [
-              ...[...anchors.anchors].flatMap(([id, anchor]) => {
-                const summary = anchors.summaries.get(id);
-                return summary === undefined ? [] : [{ id, anchor, summary }];
-              }),
-              ...[...draftAnchors].map(([id, anchor]) => ({ id, anchor, summary: null })),
-            ],
-            {
-              relativePath: path,
-              revision: result.snapshot.revision,
-              spans: result.snapshot.source_spans,
-            },
-          ),
-    [anchors.anchors, anchors.summaries, draftAnchors, path, result],
+      discussionPins([
+        ...postedPassages.flatMap((anchored) => {
+          const summary = anchors.summaries.get(anchored.id);
+          return summary === undefined ? [] : [{ anchored, summary }];
+        }),
+        ...draftPassages.map((anchored) => ({ anchored, summary: null })),
+      ]),
+    [postedPassages, draftPassages, anchors.summaries],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
-  const endSpans = useMemo(
-    () =>
-      shownRevision === null || shownSpans === null
-        ? {}
-        : discussionEndSpans([...anchors.anchors, ...draftAnchors], {
-            relativePath: path,
-            revision: shownRevision,
-            spans: shownSpans,
-          }),
-    [anchors.anchors, draftAnchors, path, shownRevision, shownSpans],
-  );
   const overviewMarkers = useMemo(
     () =>
       Object.keys(markers).flatMap((id) => {
