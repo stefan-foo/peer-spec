@@ -5,6 +5,7 @@ import {
   cancelQueuedEdit,
   editingActivity,
   editingDispatchFailure,
+  nextWorkerContext,
   pauseEditingQueue,
   retryEditingJob,
   reviseQueuedEdit,
@@ -32,6 +33,7 @@ export interface EditingApi {
     continueAfterFailure: boolean,
   ) => Promise<EditingActivity>;
   cancel: (jobId: string, version: number) => Promise<unknown>;
+  nextContext: (specificationId: string, revision: number, compact: boolean) => Promise<EditingActivity>;
   retry: (jobId: string, version: number, newId: string) => Promise<EditingActivity>;
   revise: (
     jobId: string,
@@ -52,6 +54,7 @@ const hostApi: EditingApi = {
   pause: pauseEditingQueue,
   resume: resumeEditingQueue,
   cancel: cancelQueuedEdit,
+  nextContext: nextWorkerContext,
   retry: retryEditingJob,
   revise: reviseQueuedEdit,
   stop: stopAgent,
@@ -188,6 +191,11 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
   /** Saves the specification's own options, or `null` to use the app defaults again. */
   saveOptions(options: EditingOptions | null): Promise<boolean> {
     return this.command((shown) => this.api.saveOptions(this.specificationId, options, shown.revision));
+  }
+
+  /** Chooses the context One session gives its next request: compacted, or fresh. */
+  chooseNextContext(compact: boolean): Promise<boolean> {
+    return this.command((shown) => this.api.nextContext(this.specificationId, shown.revision, compact));
   }
 
   /**
