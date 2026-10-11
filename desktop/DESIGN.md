@@ -24,32 +24,34 @@ Sources of the values below:
 
 ## Window layout
 
-One window: a full-height sidebar and the content column under one unified title-bar toolbar
-(Swift: `WorkbenchView`, `NavigationSplitView`, `.unified(showsTitle: false)`).
+One window with three regions under one title bar (SPEC-015, improvement 85): the **navigator** on the
+left, the **document** in the middle and the **Discussions panel** on the right. The earlier layout
+(a sidebar, and a Document | Discussions switch that replaced the reader) is retired in the Tauri
+app; the sizes of the Swift reference below it are kept as background.
 
 ```
-+-[toggle]-------------+-Peer Spec | repo > spec ---- [panels] [open v] [Read|Source] [zoom] [outline][...] [_][#][X]-+ 40
-| Projects    [Q][..][+]| (banners)                                                                             |
-| > project          ...|                                                                                       |
-|   spec title          |  Reader (document, discussion rail)                       | Outline / inspector       |
-|   .specs/path         |                                                           | 340-600, ideal 420        |
-|   Show more           |                                                                                       |
-| [branch] footer       |                                                                                       |
-+-----------------------+---------------------------------------------------------------------------------------+
++-[nav][menu] project > spec v  [ Search or run a command  Ctrl+K ]  2 need you · 1 running  [panel] [_][#][X]-+ 40
+| Home                    | requirements.md  design.md  tasks.md  Documents v   [C A E] [Read|Source] [-100%+] [...] | 36
+| Projects      [v][Q][..][+]|                                                           | Discussions   [...] [pin]|
+| > project             ...|  Document (overview track at its right edge)             | New discussion...        |
+|   spec title        (.) |                                                           | Needs you / Open          |
+|   spec title             |                                                           | rows or one thread        |
+| [branch] footer          |                                                           |                           |
++--------------------------+-----------------------------------------------------------+---------------------------+
 ```
 
 - **Title bar** (`src/app/TitleBar.tsx`, SPEC-015 REQ-088), 40 tall, one row that never wraps. The
-  sidebar column owns its part (the sidebar toggle, on the sidebar material), so the sidebar divider
-  runs the full window height as in the native window. The content part holds, from the start, the
-  navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux
-  (`AppMenu.tsx`: Settings, Git branches and worktrees, Add project, Quit), the breadcrumb
-  `project › specification` whose specification opens the switcher (`SpecificationSwitcher.tsx`,
-  Ctrl+P), the search field that opens the command palette, sharing, the agent status and the
-  Discussions toggle. Narrow bars shorten the search field to 120 px, then the agent status to its
-  count, then the specification name, by flex shrink weights in CSS.
+  content part holds, from the start, the navigator toggle (only while the navigator is hidden), the
+  app menu on Windows and Linux (`AppMenu.tsx`: Settings, Git branches and worktrees, Add project,
+  Quit), the breadcrumb `project › specification` whose specification opens the switcher
+  (`SpecificationSwitcher.tsx`, Ctrl+P), the search field that opens the command palette, sharing, the
+  agent status ("N need you · N running") and the Discussions toggle (Ctrl+Shift+D). Narrow bars
+  shorten the search field to 120 px, then the agent status to its count, then the specification
+  name, by flex shrink weights in CSS. The navigator's pin button is in the title bar too.
 - **Document bar** (`src/app/DocumentBar.tsx`), 36 tall, under the title bar while a specification
   is open: the document tabs and the Documents pop-up (`FileStrip.tsx`, improvement 66), then the
-  comment control, Read | Source, zoom and the View menu (`…`: zoom, Open in editor, Reveal).
+  comment control (pointer mode C, A, E), Read | Source, zoom and the View menu (`…`: zoom, Open in
+  editor, Reveal). Narrow columns drop the zoom buttons first, then shorten the tab labels.
 - A tool appears only when it works: the earlier rule that unbuilt tools stay as disabled
   placeholders "so the layout is final" is dropped (improvement 66).
 - **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
@@ -58,34 +60,39 @@ One window: a full-height sidebar and the content column under one unified title
   Segoe Fluent Icons glyphs, red close hover). macOS uses a transparent title bar with the native
   traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
   environment's title bar above the toolbar.
-- **Narrow windows**: the toolbar drops whole parts by container width instead of an overflow menu
-  hiding arbitrary items: the app name below 860 px, the title below 780, presentation below 660
-  (improvement 73). The document switcher ends a long file name in an ellipsis as it narrows
-  (improvement 66); the specification title shrinks first, to 5rem.
-- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The sidebar never gives
-  way to discussions: the Discussions view takes the content column's place, not a column beside
-  the reader, and is one column below 760 px of content (improvement 67; the earlier sidebar
-  ejection for the beside-the-reader pane is gone). `src/app/windowLayout.ts` keeps the widths.
-
-- **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_,
-  resizable with the split view divider, hidden with the toolbar toggle (Ctrl+B, Cmd+B)
-  while staying mounted. Header: "Projects" as an 11 px semibold secondary section title, then
-  search, the projects menu and add, as 24 px toolbar items with 15 px glyphs. Source-list rows
-  inset 8 px with a radius 6 selection: projects 28 tall, specifications 36 with the title and the
-  relative path in 11 px secondary; 16 px indentation per level; a rotating disclosure chevron.
-  "Show more" in accent after five specifications. Row `…` menus appear on hover, focus and
-  selection. Footer: the repository control (a disabled placeholder until the Git work).
-- **Reader**: min 360 wide, takes the remaining space; the Discussions view replaces it over the
-  whole content column (improvement 67). Reading modes Read and Source are a 150 wide
-  segmented control in the toolbar.
-- **Inspector / outline** (right): min 340, ideal 420, max 600, a list with 10 px indentation per
-  heading level. The discussions column sits between reader and inspector in the Swift app.
-- **Toolbar** (the Swift reference; ours is described above): Navigation group at the start (app title in headline weight, a 14 tall
-  divider, breadcrumb of repository, specification and document in subheadline secondary, the
-  document in medium weight, chevron separators in tertiary). Primary actions at the end:
-  discussions toggle, notification bell, activity button, open in editor, the presentation
-  segmented control, magnification, outline toggle. Icon buttons are 32x22 with the glyph centered;
-  the active toggle is tinted with the accent.
+- **Regions and width priority** (`src/app/windowLayout.ts`, `useWorkspaceLayout.ts`, `RegionDivider.tsx`):
+  each side region is pinned (it takes layout width) or unpinned (it floats over the content on
+  demand), and open or closed. The navigator is 200 to 480 px (248 by default); the panel 300 to 720 px
+  (360). The document keeps at least 560 px: while pinned regions would leave it less, the panel
+  narrows to its minimum, then the navigator to its minimum, then the navigator unpins, then the
+  panel floats; widening reverses the order. This is derived from the window width and the saved
+  choices every time, never saved. Pin, open state and widths are the core's presentation
+  preferences. Dividers write a CSS custom property while dragging and commit on release (no React
+  state per pointer move); a double-click restores the default width. Panel and navigator moves
+  animate the content with a transform (FLIP, 200 ms, `panelMotion.ts`) and are instant under
+  reduced motion.
+- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`).
+- **Navigator** (`ProjectSidebar.tsx`, Ctrl+B): Home row, then a header with collapse or expand all
+  projects, search, project actions and Add project, then the projects. A project row is its name with
+  a hover caret and a `…` menu; a specification row is one line with at most one state mark
+  (amber dot, blue dot or spinner) and shows no document rows. Unpinned, it opens over the content
+  from the shortcut, the toggle or a 300 ms hover at the window's left edge, and closes on Escape,
+  outside click or focus leaving. Footer: the repository control.
+- **Document**: takes the remaining space (at least 560 px); the overview track (14 px) at its right
+  edge replaces its scroll bar. Anchored discussions are avatar pins in the text; review changes are
+  inline with a review bar.
+- **Discussions panel** (`features/discussions/DiscussionsPanel.tsx`): a list (New discussion…, status
+  and place filters, Needs you / Open / Resolved) with a drill-in thread, back navigation with Escape,
+  Expand, the pin and, while it floats, Close; its `…` menu holds the agent mode, Resolve all and Edit
+  history. Settings is a full page that replaces the whole window (title bar included), not a region.
+- **Swift reference.** The native app's window, for comparison: a sidebar of min 250, ideal 310, max
+  440 _(Swift: `navigationSplitViewColumnWidth`)_, the reader (min 360) with its per-file discussion
+  rail, an optional outline/inspector of min 340, ideal 420, max 600 on the right, a title-bar toolbar
+  with the app title, a breadcrumb of repository, specification and document, and at the end
+  discussions toggle, notification bell, activity button, open in editor, the presentation segmented
+  control, magnification and outline toggle (icon buttons 32x22, the active toggle tinted with the
+  accent). Sidebar rows: projects 28 tall, specifications 36 with the relative path in 11 px
+  secondary; 16 px indentation per level; a rotating disclosure chevron.
 - **Agent activity panel** (own window, min 640x420): a header (title "Activity" in headline, status
   lines in caption secondary, controls at the end: pop-up menus, a play/pause icon button, a 32x22
   settings button), a blocker strip (caption with warning icon, small buttons), a 1 px divider,
@@ -95,7 +102,7 @@ One window: a full-height sidebar and the content column under one unified title
   metadata, "Submitted instruction" subheadline semibold, buttons). Request rows: caption
   semibold secondary state (with "Queue position N" at the end), body title up to two lines,
   caption secondary footer; vertical padding 7.
-- **Discussions column** (shot): "Discussions" headline, New and Resolve all bordered buttons, a
+- **Discussions column** (Swift, shot): "Discussions" headline, New and Resolve all bordered buttons, a
   Global/Inline segmented control, "Show" caption with a pop-up, then a list whose selected row is
   tinted. A composer at the bottom: rounded 8 field, "Refine" small button, "Comment" pop-up button
   and a round send button.
@@ -570,6 +577,8 @@ Each is a deliberate departure, with its reason:
     is not flushed first, and an open reader is not paused while Git rewrites files. Closing a
     project already works the same way. Needs `repository_membership` in the host and a
     window-level checkout state.
+_Superseded for the inline card by improvement 85 (SPEC-015): the card is retired, and the reader still scrolls, not its frame._
+
 56. **The reader, not its frame, scrolls, so the inline card is locked to its block** (2026-10-06,
     user report; conversations-review.md §4, T2.4, T3.2). _Problem:_ the inline discussion card
     wobbled while the document scrolled. The sandboxed content frame scrolled itself on the
@@ -785,6 +794,8 @@ Each is a deliberate departure, with its reason:
       _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
       session that continues where it stopped. Native app: an empty reader and no Home row; it starts
       with nothing selected.
+_Partly superseded by improvement 85 (SPEC-015): the title bar keeps the breadcrumb, search and status; the file strip and View menu moved to the document bar._
+
 66. **Title bar: a file strip and a View menu** (2026-10-08, `design/experience-direction-2026-10-08.md`
     Direction D, increment 1). The breadcrumb is replaced by what the person needs to know and use:
     - _Title and files._ The selected specification's title is one plain label (its folder is the
@@ -833,6 +844,8 @@ Each is a deliberate departure, with its reason:
       when one is absent. No label prettifying and no overflow measuring remain (the pop-up ends a
       long path in an ellipsis). Ctrl+Tab and Ctrl+Shift+Tab step through the pop-up's order. The
       sidebar still lists the files.
+_Superseded by improvement 85 (SPEC-015, D1): there is no Document | Discussions switch; discussions are a panel on the right._
+
 67. **Document and Discussions: two whole views of a specification** (2026-10-08,
     `design/discussions-layout-2026-10-08.md` Option 1, increment 1; SPEC-014 D8, D9 and T2.2).
     Replaces the Discussions pane beside the reader (items 26, 62 and the window minimum notes).
@@ -938,6 +951,8 @@ Each is a deliberate departure, with its reason:
     and job details are retained in a dialog, and Settings retains mode and pause controls.
     Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
     Seen on screen only empty (toolbar e2e).
+_Superseded by improvement 85 (SPEC-015): the in-document rail is retired; anchored discussions are pins in the text and the overview track marks them._
+
 71. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
     take much space on macOS, and it clearly shows where discussions are and gives easy access to
     them"). The shown file's block discussions sit in the margin right of the 720 px text column,
@@ -966,6 +981,8 @@ Each is a deliberate departure, with its reason:
     Focused validation, from `desktop/`:
     `npx vitest run src/features/reader src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
+_Superseded by improvement 85 (SPEC-015) as item 71; the overview track at the scroll bar's place remains, restyled._
+
 72. **The discussion rail as cards beside their passages, and the overview left of the scroll bar**
     (2026-10-08, user: the rail was inferior to the native one, and "the discussion mark is right of
     the scroll bar instead of left"; refines items 69 and 71). Compared with Swift's row (title, then
@@ -1170,6 +1187,8 @@ src/features/collaboration src/features/discussions src/features/settings`; on s
     nothing is shared or the host shares no repository. The core decides what matches; the
     interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
 run src/features/collaboration`.
+_Part (b), the one-icon Read and Source toggle, is superseded by improvement 85: the document bar has the Read | Source control again._
+
 84. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
     SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
     (Zed's and Cursor's per-provider layout): name, state with version, the on switch; while it
@@ -1189,6 +1208,46 @@ run src/features/collaboration`.
     from `desktop/` `npx vitest run src/features/settings src/features/composer src/app`; on
     screen `node scripts/e2e/run.mjs agent-providers`.
 
+85. **The redesign: one navigator, the document, a Discussions panel** (2026-10-11, SPEC-015,
+    `.specs/SPEC-015-desktop-app-redesign/`, prototype `design/v1-redesign/`). Replaces items 56
+    (inline card), 67 (two views), 71 and 72 (rail) and parts of 66 and 84. Windows and Linux; the
+    native macOS app adopts it later.
+    - _Layout._ See Window layout: navigator, document, panel; pin, hover-open, width priority
+      (document at least 560 px), saved pins and widths. Settings is a full page over the window.
+    - _Navigator._ Quiet rows, one state mark, no document rows, project `…` menu, collapse all.
+      Ctrl+B toggles it and Ctrl+Shift+F searches projects (the Ctrl+Alt shortcuts are gone, Q4).
+    - _Bars._ Title bar: navigator toggle, app menu, breadcrumb and switcher (Ctrl+P), search to the
+      palette (Ctrl+K), agent status, sharing, panel toggle (Ctrl+Shift+D). Document bar: tabs, the
+      Documents pop-up, pointer-mode control, Read | Source, zoom, View.
+    - _Discussions panel._ One list (Needs you, Open, Resolved; status and place filters), rows of at
+      most two lines with the agent state in words, a thread that slides in with Back (Escape) and
+      Expand, and a `…` menu with the three agent modes, Resolve all and Edit history. No separate
+      agent tab (D3). Status is coloured text and at most one dot per row; unread is a bolder title.
+    - _Comment anywhere._ Pointer mode with C, A, E (D9), a selection bar, a floating composer with
+      Alt+1/2/3 to switch mode, and avatar pins with a quiet tint and underline on the passage. No
+      gutter plus, no inline card.
+    - _Review._ J and K step through changes, A and R accept or reject the focused one; the decision
+      is held 5 seconds with Undo (Ctrl+Z) because the core has no revert.
+    - _Agent work._ Each reply starts with a collapsible work line (provider-reported steps only,
+      elapsed time while running), questions stack vertically with number keys, `@agent` always
+      means your own agent, and One session mode shows its place in line in rows and the composer.
+    - _Reader._ The overview track replaces the scroll bar; reading font, size, width and spacing
+      are settings (15 px, 1.6 by default); reading positions of the last 200 documents survive
+      restarts and feed Home's Continue.
+    - _Home._ The start composer always addresses the agent (D6), then Needs you, Working, Continue,
+      Shared with you.
+    - _Visual system._ Margin tokens, text roles at 4.5:1 or more, UI text at least 12 px, tooltips
+      after 500 ms, motion tokens (see Colors, Elevation and layers, Motion).
+    - _Not built yet:_ the context meter (REQ-095), the sharing interface (REQ-093) and auto-accept
+      per person, and the One session strip above the discussion list (REQ-099.4).
+    - _Verification._ Real-window scenarios `navigator`, `toolbar`, `discussions-panel`, `discussions`,
+      `comment-anywhere`, `review`, `reader`, `settings-page`, `settings`, `home`, `one-session` and
+      `project-discussions` (`node scripts/e2e/run.mjs <scenario>` after `pwsh scripts/run-desktop.ps1
+      -BuildOnly`); from `desktop/` `npx vitest run src/app src/features/discussions
+      src/features/reader src/features/review src/features/home src/features/settings`.
+      Documentation was written from the merged code and the requirements; screenshots of every state
+      were not re-captured for this entry.
+
 ## Implementation map
 
 | File                                          | Role                                                                                                                                                       |
@@ -1199,8 +1258,8 @@ run src/features/collaboration`.
 | `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, Switch, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
 | `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
 | `src/components/localTime.ts`                 | Local calendar days, "Yesterday" and short dates for every relative time, with formatters built once; `useMinuteClock.ts`, the window's one minute clock   |
-| `src/app/`                                    | Shell: `App` (split view), `TitleBar`, `DocumentBar`, `SpecificationSwitcher`, `WindowControls`, `windowChrome`                                            |
-| `src/features/discussions/`                   | The Discussions view (one list beside one thread), thread, inline card, transcript markup, dialogs, anchors and markers (T3.1, improvement 67)             |
+| `src/app/`                                    | Shell: `App`, `TitleBar`, `DocumentBar`, `SpecificationSwitcher`, `windowLayout`, `useWorkspaceLayout`, `RegionDivider`, `WindowControls`, `windowChrome`     |
+| `src/features/discussions/`                   | The Discussions panel (list and thread), thread, transcript markup, row agent status, dialogs, anchors (improvement 85)                                    |
 
 | `src/features/composer/` | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |
 | `src/features/home/` | Home: the specification chip, the window's Home composers, the view shown while nothing is selected (2026-10-08) |
