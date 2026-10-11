@@ -514,7 +514,7 @@ Order matters: each phase is shippable and demonstrable on its own.
 
 | ID | Requirement | Acceptance |
 |---|---|---|
-| V1-PNL-01 | Right-hand panel with list (groups Needs you / Open, Show menu for Resolved, start field) and thread (drill-in), pinned or floating, resizable 300–520. | e2e at 1200×800, 1440×900, 1920×1080: the document stays visible beside the panel; width rules of 6.3. |
+| V1-PNL-01 | Right-hand panel with **one list for global and anchored discussions** (SPEC-014 `All` scope; kind is a row property: anchored rows show their location, global rows say "Whole specification"; a Place filter offers All / This document / Whole specification), groups Needs you / Open, Show menu for Resolved, start field for a specification-wide discussion and thread (drill-in), pinned or floating, resizable 300–520. | e2e at 1200×800, 1440×900, 1920×1080: the document stays visible beside the panel; width rules of 6.3. |
 | V1-PNL-02 | Margin markers and passage highlight in the document; marker click opens the thread in the panel and scrolls the passage into view. | e2e: marker opens the right thread; Escape returns to the list with the row focused. |
 | V1-PNL-03 | Retire the inline card and the Document/Discussions mode; keep "Open in window"; add Expand thread. | No code path renders `InlineDiscussionCard`; the Discussions tab is removed from the strip; Ctrl+Shift+D toggles the panel. |
 | V1-PNL-04 | Thread header per 6.2 (labelled Resolve, one overflow menu) and composer row (mode, model, Send) at 24 px targets. | |

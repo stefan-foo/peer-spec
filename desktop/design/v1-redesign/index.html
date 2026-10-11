@@ -234,6 +234,7 @@ p { margin: 0; }
 .drow .t.read { font-weight: 400; }
 .drow .age { color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .drow .l2 { color: var(--t2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drow .loc { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drow .l3 { display: flex; gap: 6px; align-items: center; font-size: 11.5px; color: var(--t3); }
 .st { font-size: 11px; font-weight: 600; padding: 0 6px; border-radius: 8px; line-height: 16px; }
 .st.q { background: var(--att-soft); color: var(--att); }
@@ -989,11 +990,11 @@ function panel(overlay) {
   const row = (x) => `<div class="drow${S.thread === x.id ? " sel" : ""}" data-act="open-thread" data-d="${x.id}" tabindex="0">
       <div class="l1"><span class="t${x.unread ? "" : " read"}">${x.t}</span><span class="age">${x.age}</span>${x.unread ? '<span class="unread" title="Unread"></span>' : ""}</div>
       <div class="l2">${x.who}: ${x.pre}</div>
-      ${x.st ? `<div class="l3">${x.st === "q" ? '<span class="st q">Question</span>' : x.st === "r" ? '<span class="st r">3 changes to review</span>' : '<span class="st w"><span class="spin"></span>Working</span>'}${x.anchor ? "<span>REQ-07" + (x.id === "d3" ? "8" : "7") + "</span>" : ""}</div>` : ""}
+      <div class="l3">${x.st === "q" ? '<span class="st q">Question</span>' : x.st === "r" ? '<span class="st r">3 changes to review</span>' : x.st === "w" ? '<span class="st w"><span class="spin"></span>Working</span>' : ""}<span class="loc${x.anchor || x.mine ? "" : " whole"}">${x.anchor ? "requirements.md · REQ-07" + (x.id === "d3" ? "8" : "7") : x.mine ? "requirements.md · " + x.quote.slice(0, 24) : "Whole specification"}</span></div>
     </div>`;
   const list = `<div class="pane list">
       <div class="starter">Start a discussion about this specification…</div>
-      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="grow"></span><span>Sort: activity</span></div>
+      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span><span>Sort: activity</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
   const thread = d && d.mine ? `<div class="pane thread" id="threadpane">
