@@ -137,11 +137,12 @@ pub(in crate::agent) fn turn(
         }
     };
     run.status = AgentRunStatus::Running;
-    crate::agent::work_steps::begin(state, &run.run_id)?;
+    let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut live = Live {
         process,
         stream: Stream::default(),
+        work_steps,
         session,
         requested,
         policy: &policy,
@@ -156,6 +157,7 @@ pub(in crate::agent) fn turn(
         live.stream.preview().clone_into(&mut run.provisional_text);
     }
     live.process.terminate();
+    live.work_steps.flush(state, &run.run_id)?;
     result
 }
 
@@ -235,6 +237,7 @@ fn integrations() -> Vec<IntegrationRecord> {
 struct Live<'a> {
     process: ProviderProcess<Value>,
     stream: Stream,
+    work_steps: crate::agent::work_steps::TurnWorkSteps,
     session: Session,
     requested: Value,
     policy: &'a ContainmentPolicy,
@@ -259,6 +262,7 @@ impl Live<'_> {
         let started = Instant::now();
         let mut initialized = false;
         loop {
+            self.work_steps.flush_due(state, &run.run_id)?;
             // No question or steering reaches a Claude Code turn; wake-ups are dropped.
             while commands.try_recv().is_ok() {}
             if let Some((sent, _)) = &self.interrupt {
@@ -324,7 +328,7 @@ impl Live<'_> {
                             "Claude Code reported work before its session was verified.",
                         ));
                     }
-                    crate::agent::work_steps::record(state, &run.run_id, steps)?;
+                    self.work_steps.record(state, &run.run_id, steps)?;
                 }
                 Line::Finished(finished) => {
                     if self.interrupt.is_some() {
