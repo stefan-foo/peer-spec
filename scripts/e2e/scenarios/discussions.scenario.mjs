@@ -13,6 +13,7 @@ import {
   PANEL_THREAD,
   PANEL_TOGGLE,
   panelState,
+  pinDiscussionsPanel,
   pointAtWord,
   POINTED_COMPOSER,
   READER_FRAME,
@@ -63,6 +64,9 @@ export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
+  // The panel is checked as a column beside the document; a new data directory starts with it floating.
+  await showDiscussionsPanel(window);
+  await pinDiscussionsPanel(window);
 
   // 1. A block discussion: in comment pointer mode a word of the first paragraph opens a composer
   // there (SPEC-015 REQ-090; comment-anywhere covers the modes). Posting closes it and opens the new

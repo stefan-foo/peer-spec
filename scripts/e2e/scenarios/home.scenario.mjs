@@ -6,6 +6,7 @@ import { StepFailure } from "../window.mjs";
 import {
   addFixtureProject,
   assertHomeTitleBar,
+  FIXTURE_PROJECT_NAME,
   FIXTURE_SPECIFICATION,
   selectedFileTab,
   titleBarContents,
