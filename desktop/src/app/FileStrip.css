@@ -163,8 +163,8 @@
 
 /* The tabs keep their whole labels: the title bar drops the title, the app name and the
    presentation first (WindowToolbar.css). Only in a content column too narrow even for that do the
-   quick tabs shorten their labels, instead of overlapping the Discussions tab; the switcher never
-   shrinks, so every document stays one click away. (A label that shrinks by a fraction of a pixel
+   quick tabs and the switcher shorten their labels, instead of overlapping the Discussions tab or the
+   tools after the strip, which keep their place. (A label that shrinks by a fraction of a pixel
    would already lose letters to the ellipsis, so the shrinking is not enabled before it is needed.) */
 .file-strip {
   overflow: hidden;
@@ -175,7 +175,8 @@
 }
 
 @container content (width < 720px) {
-  .file-strip > .file-strip-tab {
+  .file-strip > .file-strip-tab,
+  .file-strip > .file-strip-menu {
     flex-shrink: 1;
     min-width: 0;
   }

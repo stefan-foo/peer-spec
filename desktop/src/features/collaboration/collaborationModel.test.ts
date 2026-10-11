@@ -58,13 +58,13 @@ describe("initials", () => {
 describe("the avatar row", () => {
   it("names the person and the file they have open, or says they are not connected", () => {
     const tooltip = (connected: boolean, openFile: string | null) =>
-      avatarTooltip({ key: "k", name: "Anna", isSelf: false, connected, openFile });
+      avatarTooltip({ key: "k", pin: "k", name: "Anna", isSelf: false, connected, openFile });
     expect(tooltip(true, "design.md")).toBe("Anna · viewing design.md");
     expect(tooltip(true, null)).toBe("Anna");
     expect(tooltip(false, "design.md")).toBe("Anna · not connected");
-    expect(avatarTooltip({ key: "s", name: "You", isSelf: true, connected: true, openFile: null })).toBe(
-      "You (you)",
-    );
+    expect(
+      avatarTooltip({ key: "s", pin: null, name: "You", isSelf: true, connected: true, openFile: null }),
+    ).toBe("You (you)");
   });
 
   it("shows the host alone as themselves, and otherwise only the people with access", () => {
@@ -96,11 +96,18 @@ describe("the avatar row", () => {
       people: [
         {
           person: { id: "h", label: "Alex", is_self: false },
+          pin: "h".repeat(64),
           role: "Owner",
           present: true,
           open_file: "design.md",
         },
-        { person: { id: "self", label: "", is_self: true }, role: "Editor", present: true, open_file: null },
+        {
+          person: { id: "self", label: "", is_self: true },
+          pin: null,
+          role: "Editor",
+          present: true,
+          open_file: null,
+        },
       ],
     } as ReplicaStatus;
     expect(guestAvatars(replica).map((entry) => [entry.name, entry.isSelf])).toEqual([

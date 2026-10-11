@@ -55,15 +55,18 @@ export function codeNote(person: PersonContext): string | null {
   return shown.length === 0 ? null : shown.join(" · ");
 }
 
-/** The code context of an avatar's person: this device's person, else the person of that name. */
+/**
+ * The code context of an avatar's person: this device's person, else the person with the same
+ * device key pin. Names are display only, so two people with the same name never share a context.
+ */
 export function personFor(
   context: CodeContextStatus | null,
-  avatar: { isSelf: boolean; name: string },
+  avatar: { isSelf: boolean; pin: string | null },
 ): PersonContext | null {
   if (context === null) return null;
   return (
     context.people.find((person) =>
-      avatar.isSelf ? person.is_self : !person.is_self && person.person === avatar.name,
+      avatar.isSelf ? person.is_self : !person.is_self && person.pin !== null && person.pin === avatar.pin,
     ) ?? null
   );
 }

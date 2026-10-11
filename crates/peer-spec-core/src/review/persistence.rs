@@ -116,15 +116,16 @@ pub(super) fn insert(connection: &Connection, proposal: &Proposal) -> Result<(),
     Ok(())
 }
 
-fn stored_origin(origin: &ProposalOrigin) -> &'static str {
+/// The `origin` column value of a proposal's tag, shared by change and creation proposals.
+pub(super) fn stored_origin(origin: &ProposalOrigin) -> &'static str {
     match origin {
         ProposalOrigin::LocalRun { .. } => "local_run",
         ProposalOrigin::PeerPublication { .. } => "peer_publication",
     }
 }
 
-/// The origin columns of a stored proposal row.
-struct StoredOrigin {
+/// The origin columns of a stored change or creation proposal row.
+pub(super) struct StoredOrigin {
     origin: String,
     run_id: Option<String>,
     person_id: Option<String>,
@@ -135,8 +136,25 @@ struct StoredOrigin {
 }
 
 impl StoredOrigin {
+    /// The origin columns in the order [`Self::read`] expects.
+    pub(super) const COLUMNS: &'static str =
+        "origin,run_id,person_id,agent_provider,agent_model,share_session,share_operation";
+
+    /// Reads [`Self::COLUMNS`] starting at column `first`.
+    pub(super) fn read(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            origin: row.get(first)?,
+            run_id: row.get(first + 1)?,
+            person_id: row.get(first + 2)?,
+            agent_provider: row.get(first + 3)?,
+            agent_model: row.get(first + 4)?,
+            share_session: row.get(first + 5)?,
+            share_operation: row.get(first + 6)?,
+        })
+    }
+
     /// Whether the row's queryable origin columns state the evidence's origin.
-    fn states(&self, origin: &ProposalOrigin) -> bool {
+    pub(super) fn states(&self, origin: &ProposalOrigin) -> bool {
         let publication = origin.publication();
         self.origin == stored_origin(origin)
             && self.run_id.as_deref() == origin.run_id()
@@ -161,15 +179,7 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
-                    StoredOrigin {
-                        origin: row.get(4)?,
-                        run_id: row.get(5)?,
-                        person_id: row.get(6)?,
-                        agent_provider: row.get(7)?,
-                        agent_model: row.get(8)?,
-                        share_session: row.get(9)?,
-                        share_operation: row.get(10)?,
-                    },
+                    StoredOrigin::read(row, 4)?,
                 ))
             },
         )

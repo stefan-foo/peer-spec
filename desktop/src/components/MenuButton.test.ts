@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { createElement as h } from "react";
+import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { besidePosition } from "./anchoredOverlay";
@@ -79,6 +80,73 @@ describe("MenuButton submenus", () => {
     expect(onSelect).toHaveBeenCalledOnce();
     expect(onOpenChange).toHaveBeenCalledWith(false);
     view.unmount();
+  });
+});
+
+function entry(container: HTMLElement, label: string): HTMLButtonElement {
+  const found = [...container.querySelectorAll<HTMLButtonElement>(".ps-menu-item")].find(
+    (button) => button.querySelector(".ps-menu-label")?.textContent === label,
+  );
+  if (found === undefined) throw new Error(`No entry ${label}`);
+  return found;
+}
+
+/** Moves the pointer onto an entry the way the browser does (React derives pointerenter from pointerover). */
+function hover(target: HTMLElement): void {
+  act(() => {
+    target.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+  });
+}
+
+function highlighted(container: HTMLElement): string[] {
+  return [...container.querySelectorAll<HTMLButtonElement>(".ps-menu-item")]
+    .filter((button) => button.hasAttribute("data-open") || button === document.activeElement)
+    .map((button) => button.querySelector(".ps-menu-label")?.textContent ?? "");
+}
+
+describe("MenuButton hover between submenu entries", () => {
+  function mountSorts() {
+    return mount(
+      h(MenuButton, {
+        label: "Project actions",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange: vi.fn(),
+        actions: [
+          { label: "Sort projects", submenu: [{ label: "By project", onSelect: () => undefined }] },
+          { label: "Sort specifications", submenu: [{ label: "By title", onSelect: () => undefined }] },
+        ],
+      }),
+    );
+  }
+
+  it("highlights only the hovered entry and switches the submenu cleanly", () => {
+    vi.useFakeTimers();
+    try {
+      const view = mountSorts();
+      hover(entry(view.container, "Sort projects"));
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      expect(menus(view.container)).toHaveLength(2);
+      expect(highlighted(view.container)).toEqual(["Sort projects"]);
+
+      // The pointer moves down: the open entry gives up its highlight at once, before the switch.
+      hover(entry(view.container, "Sort specifications"));
+      expect(highlighted(view.container)).toEqual(["Sort specifications"]);
+      expect(menus(view.container)).toHaveLength(2);
+
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+      const [, submenu] = menus(view.container);
+      expect(submenu?.textContent).toContain("By title");
+      expect(submenu?.textContent).not.toContain("By project");
+      expect(highlighted(view.container)).toEqual(["Sort specifications"]);
+      view.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

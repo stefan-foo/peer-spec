@@ -88,3 +88,18 @@ pub(crate) fn upgrade_to_24(connection: &Connection) -> Result<(), WorkbenchErro
     )?;
     Ok(())
 }
+
+/// Schema 25 → 26 (D16, known gap "linked checkout skips project trust"): a linked checkout
+/// names the registered project whose trust it goes through (`replica_checkouts.project_id`).
+/// The agents of a joined specification read the linked checkout, so the project trust gate
+/// (D39) applies to it as to a registered project: only a checkout whose repository root is that
+/// of an opened, trusted local project can be linked, and new agent turns are refused once that
+/// project is untrusted or closed. One added nullable column; no existing row changes. A
+/// checkout linked before schema 26 has no project and refuses agent turns until the person
+/// links it again. Builds before schema 26 refuse an upgraded store as newer.
+pub(crate) fn upgrade_to_26(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE replica_checkouts ADD COLUMN project_id TEXT REFERENCES projects(id);",
+    )?;
+    Ok(())
+}

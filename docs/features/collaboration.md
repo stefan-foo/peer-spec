@@ -95,8 +95,10 @@ blocked. Code matches when the commits are equal, whatever the branch names (a n
 project's specification roots, so editing specification files never warns. In a joined
 specification the sidebar footer shows **Link your checkout…** (your local projects of the same
 repository first, then **Choose folder…**); once linked it shows the checkout's branch, and its
-menu shows the path with **Unlink**. A different repository is refused. Your agents then read the
-linked checkout as their read-only code; without a link they read no code. The state is read off
+menu shows the path with **Unlink**. A different repository is refused, and so is a folder that is
+not the checkout of a local project you trust: add it as a project and trust it first. Your agents
+then read the linked checkout as their read-only code; without a link they read no code. They stop
+when that project is no longer trusted or is closed, as for the project itself. The state is read off
 the agent lanes, at most every 10 seconds and after file changes.
 
 The interface holds no sharing rules: roles, access, codes, presence, code context and message

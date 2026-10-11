@@ -39,7 +39,10 @@ const README: &str = "README.md";
 pub struct SpecificationOrigin {
     pub creation_proposal_id: String,
     pub conversation_id: String,
-    pub run_id: String,
+    /// Who proposed the specification, as on its creation proposal; a local run serializes as
+    /// the original `run_id` field.
+    #[serde(flatten)]
+    pub origin: crate::review::ProposalOrigin,
     pub files: Vec<(String, String)>,
 }
 
@@ -293,7 +296,7 @@ pub(crate) fn origin(
     Ok(SpecificationOrigin {
         creation_proposal_id: proposal.summary.proposal_id.clone(),
         conversation_id: proposal.summary.conversation_id.clone(),
-        run_id: proposal.summary.run_id.clone(),
+        origin: proposal.summary.origin.clone(),
         files: manifest
             .into_iter()
             .map(|f| (f.relative_path, f.digest))

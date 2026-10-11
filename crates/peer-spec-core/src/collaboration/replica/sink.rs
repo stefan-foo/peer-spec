@@ -677,6 +677,17 @@ impl ReplicaSink for Sink {
         }
     }
 
+    fn resends_exhausted(&self, receipt: &Receipt) {
+        match outbox::settle_exhausted_resends(&self.core, &self.target, receipt) {
+            Ok(()) => self.announce(),
+            // The command stays in the outbox and is sent again on the next connection.
+            Err(error) => crate::diagnostics_log::warning(
+                "replica",
+                format_args!("A command that kept failing could not be settled: {error}"),
+            ),
+        }
+    }
+
     fn link_state(&self, state: LinkState) {
         if let LinkState::Ended { reason } = &state {
             if matches!(

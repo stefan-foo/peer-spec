@@ -38,8 +38,8 @@ import {
   offeredModes,
   placeholderFor,
   queuesForNextTurn,
+  selectedProviderName,
   sendAdvice,
-  turnHints,
 } from "./composerAdvice";
 import { type ComposerSession, draftOwner } from "./composerSession";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
@@ -166,7 +166,11 @@ export function Composer({
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, runStatus);
   const queues = queuesForNextTurn(snapshot);
-  const hints = turnHints({ snapshot, steerable, followUps: followUps.followUps.length > 0, steerShortcut });
+  const providerName = selectedProviderName(
+    snapshot.model?.model,
+    snapshot.state?.selection?.model,
+    models.configuration?.model,
+  );
 
   const send = () => {
     if (!advice.canSend) return;
@@ -285,7 +289,7 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Comment"
-        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null)}
+        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null, providerName)}
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
@@ -305,7 +309,6 @@ export function Composer({
         }}
         onFailure={setPasteFailure}
       />
-      {hints.length > 0 && <p className="composer-hints">{hints.join(" · ")}</p>}
       <div className="composer-controls">
         {leading}
         <div className="composer-refine">
@@ -367,7 +370,7 @@ export function Composer({
           <Button
             size="small"
             variant="borderless"
-            title={`Send into the running Codex turn now (${steerShortcut})`}
+            title={`Send into the running ${providerName} turn now (${steerShortcut})`}
             disabled={!steerable}
             onClick={steer}
           >
@@ -392,8 +395,8 @@ export function Composer({
           <IconButton
             variant="prominent"
             size="small"
-            label="Stop Codex"
-            title="Stop the active Codex turn"
+            label={`Stop ${providerName}`}
+            title={`Stop the active ${providerName} turn (Esc)`}
             icon={<span className="agent-stop-glyph" />}
             disabled={snapshot.stopping}
             onClick={() => {

@@ -147,6 +147,10 @@ pub trait ReplicaSink: Send + Sync {
     fn outgoing(&self) -> Vec<CommandEnvelope>;
     /// The host's answer to an outgoing command.
     fn receipt(&self, receipt: &Receipt);
+    /// The link stopped sending an outgoing command the host kept answering with a transient
+    /// failure; `receipt` is its last answer. The command settles as definitively refused, so
+    /// the person sees it as not sent and may retry it.
+    fn resends_exhausted(&self, receipt: &Receipt);
     fn link_state(&self, state: LinkState);
     fn presence(&self, entries: Vec<PresenceEntry>);
 }

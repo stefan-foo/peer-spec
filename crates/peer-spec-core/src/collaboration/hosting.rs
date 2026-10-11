@@ -862,16 +862,17 @@ impl Workbench {
                 .presence()
                 .into_iter()
                 .map(|entry| {
-                    let label = match entry.member {
-                        None => share.host_label.clone(),
+                    let (label, pin) = match entry.member {
+                        None => (share.host_label.clone(), None),
                         Some(member) => members
                             .iter()
                             .find(|summary| summary.member == member)
-                            .map(|summary| summary.label.clone())
+                            .map(|summary| (summary.label.clone(), Some(summary.pin)))
                             .unwrap_or_default(),
                     };
                     PresentPerson {
                         label,
+                        pin,
                         is_self: entry.member.is_none(),
                         is_host: entry.member.is_none(),
                         repository: entry.repository,

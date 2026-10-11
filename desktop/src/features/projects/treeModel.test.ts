@@ -6,7 +6,7 @@ import type {
   ProjectRow,
   SpecificationRow,
 } from "../../generated/bindings";
-import { catalogTree, visibleRows } from "./treeModel";
+import { catalogTree, documentToOpen, specificationShownInDocument, visibleRows } from "./treeModel";
 
 function specification(id: string, projectId: string | null): SpecificationRow {
   return {
@@ -149,5 +149,58 @@ describe("visibleRows", () => {
       ["project:b", 1],
       ["specification:b-s0", 2],
     ]);
+  });
+});
+
+describe("specificationShownInDocument", () => {
+  const first = { kind: "specification", id: "s1" } as const;
+  const second = { kind: "specification", id: "s2" } as const;
+
+  it("shows Document for another specification and for any file, so Discussions gives way", () => {
+    expect(specificationShownInDocument(first, second)).toBe("s2");
+    expect(specificationShownInDocument(null, first)).toBe("s1");
+    expect(
+      specificationShownInDocument(first, { kind: "document", specificationId: "s1", path: "a.md" }),
+    ).toBe("s1");
+  });
+
+  it("leaves the view alone for the selected specification, a project and Home", () => {
+    expect(specificationShownInDocument(first, first)).toBeNull();
+    expect(specificationShownInDocument(first, { kind: "project", id: "p1" })).toBeNull();
+    expect(specificationShownInDocument(first, null)).toBeNull();
+  });
+});
+
+describe("documentToOpen", () => {
+  const entry = (relative_path: string): DocumentEntry => ({
+    relative_path,
+    title: relative_path,
+    kind: "Markdown",
+    size: 1,
+  });
+  const loaded = (specificationId: string, ...paths: string[]) => ({
+    specificationId,
+    documents: { kind: "loaded" as const, entries: paths.map(entry), warnings: [] },
+  });
+
+  it("opens the first document in the core's order for a specification not shown before", () => {
+    expect(documentToOpen(loaded("s1", "requirements.md", "design.md"), "s1", undefined)).toBe(
+      "requirements.md",
+    );
+  });
+
+  it("reopens the document last shown for the specification while it is still listed", () => {
+    const listing = loaded("s1", "requirements.md", "design.md");
+    expect(documentToOpen(listing, "s1", "design.md")).toBe("design.md");
+    expect(documentToOpen(listing, "s1", "removed.md")).toBe("requirements.md");
+  });
+
+  it("opens nothing until the specification's listing is loaded, or when it has no documents", () => {
+    expect(documentToOpen(null, "s1", undefined)).toBeNull();
+    expect(documentToOpen(loaded("s2", "a.md"), "s1", "a.md")).toBeNull();
+    expect(
+      documentToOpen({ specificationId: "s1", documents: { kind: "loading" } }, "s1", "a.md"),
+    ).toBeNull();
+    expect(documentToOpen(loaded("s1"), "s1", undefined)).toBeNull();
   });
 });

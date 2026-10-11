@@ -8,7 +8,7 @@ import type {
   CreationProposalSummary,
   DocumentEntry,
 } from "../../generated/bindings";
-import { createdSpecificationDocument, creationFileItems, revisionNumbers } from "./creationModel";
+import { createdSpecificationDocument, creationFileItems, creationProposer, revisionNumbers } from "./creationModel";
 import { type CreationApi, CreationStore } from "./creationStore";
 
 function summary(
@@ -143,5 +143,37 @@ describe("a discussion's creation proposals", () => {
       expect(store.getSnapshot().loadFailure).toBe("Storage is unavailable.");
     });
     release();
+  });
+});
+
+describe("creationProposer", () => {
+  it("names another person's agent and leaves this person's own run unnamed", () => {
+    expect(creationProposer(summary("a", null))).toBeNull();
+    const local = summary("b", null);
+    const published: CreationProposalSummary = {
+      ordinal: local.ordinal,
+      proposal_id: local.proposal_id,
+      predecessor_id: local.predecessor_id,
+      conversation_id: local.conversation_id,
+      project_id: local.project_id,
+      rationale: local.rationale,
+      title: local.title,
+      root: local.root,
+      folder: local.folder,
+      group_digest: local.group_digest,
+      after_message_id: local.after_message_id,
+      status: local.status,
+      specification_id: local.specification_id,
+      decided_at: local.decided_at,
+      publication: {
+        person_id: "ana",
+        person_label: "Ana",
+        agent_provider: "claude",
+        agent_model: "sonnet",
+        session: "session",
+        operation: "operation",
+      },
+    };
+    expect(creationProposer(published)).toBe("Claude Code · Ana's agent");
   });
 });

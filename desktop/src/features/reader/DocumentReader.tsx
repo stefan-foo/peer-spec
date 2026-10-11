@@ -480,14 +480,6 @@ export function DocumentReader({
       }}
     >
       {review.toolbar}
-      {find.open && canFind && (
-        <FindBar
-          target={mode === "source" ? sourceTarget : readTarget}
-          focusRequest={find.focusRequest}
-          stepRequest={find.step}
-          onClose={closeFind}
-        />
-      )}
       {result?.kind === "failed" && (
         <InlineNotice title="Couldn’t open the document">{result.message}</InlineNotice>
       )}
@@ -558,6 +550,14 @@ export function DocumentReader({
             zoom={zoom}
             positions={positions}
             onFindTarget={setSourceTarget}
+          />
+        )}
+        {find.open && canFind && (
+          <FindBar
+            target={mode === "source" ? sourceTarget : readTarget}
+            focusRequest={find.focusRequest}
+            stepRequest={find.step}
+            onClose={closeFind}
           />
         )}
       </div>

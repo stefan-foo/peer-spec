@@ -51,7 +51,7 @@ pub(crate) use binding::ReplicaState;
 pub use join::{JoinFailure, JoinId, JoinStatus, JoinTarget, NearbyJoinMode, NearbyShare};
 pub(crate) use outbox::{ReplicaEdit, submit_edit};
 pub(crate) use runtime::ReplicaRuntime;
-pub(crate) use schema::{upgrade_to_22, upgrade_to_24};
+pub(crate) use schema::{upgrade_to_22, upgrade_to_24, upgrade_to_26};
 
 /// Who may write a specification's source files.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -142,6 +142,10 @@ pub enum ReplicaLinkStatus {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ReplicaPerson {
     pub person: crate::people::PersonRef,
+    /// The device key pin (lowercase hex) of a remote person, the identity interfaces match
+    /// presence and code context on; `None` for this device's own person.
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
+    pub pin: Option<super::identity::KeyPin>,
     pub role: ReplicaRole,
     /// Connected now (has a presence entry).
     pub present: bool,
@@ -185,6 +189,13 @@ pub struct SuggestedCheckout {
     /// The repository root to pass to [`Workbench::link_replica_checkout`].
     pub path: String,
     pub project_label: String,
+}
+
+/// A local project's repository, a candidate for a linked checkout.
+struct LocalCheckout {
+    root: std::path::PathBuf,
+    identity: String,
+    project: crate::ProjectRow,
 }
 
 impl Workbench {
@@ -298,21 +309,23 @@ impl Workbench {
                 .map(|entry| entry.file.clone())
         };
         let mut people = Vec::new();
-        let host = super::identity::KeyPin::parse(&binding.target.host_pin).map_err(|_| {
+        let host_pin = super::identity::KeyPin::parse(&binding.target.host_pin).map_err(|_| {
             WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
         })?;
-        if let Some(host) = crate::people::by_pin(&reads, &host)? {
+        if let Some(host) = crate::people::by_pin(&reads, &host_pin)? {
             let present = presence_of(None);
             people.push(ReplicaPerson {
                 person: crate::people::person(&reads, &host)?,
+                pin: Some(host_pin),
                 role: ReplicaRole::Owner,
                 present: present.is_some(),
                 open_file: present.flatten(),
             });
         }
         let mut query = reads.prepare(
-            "SELECT member,person_id,role FROM replica_members
-             WHERE session=?1 AND role<>'revoked' ORDER BY rowid",
+            "SELECT m.member,m.person_id,m.role,p.pin FROM replica_members m
+             LEFT JOIN people p ON p.id=m.person_id
+             WHERE m.session=?1 AND m.role<>'revoked' ORDER BY m.rowid",
         )?;
         let members = query
             .query_map([session.to_string()], |row| {
@@ -320,19 +333,22 @@ impl Workbench {
                     row.get::<_, String>(0)?,
                     row.get::<_, crate::people::PersonId>(1)?,
                     row.get::<_, String>(2)?,
+                    row.get::<_, Option<String>>(3)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         drop(query);
-        for (member, person, role) in members {
+        for (member, person, role, pin) in members {
             let role = MemberRole::from_name(&role).ok_or_else(|| {
                 WorkbenchError::RecoveryRequired("A replica member has an invalid role.".into())
             })?;
+            let pin = pin.as_deref().map(parse_person_pin).transpose()?;
             let present = WireUuid::parse(&member)
                 .ok()
                 .and_then(|member| presence_of(Some(member)));
             people.push(ReplicaPerson {
                 person: crate::people::person(&reads, &person)?,
+                pin,
                 role: role.into(),
                 present: present.is_some(),
                 open_file: present.flatten(),
@@ -397,18 +413,25 @@ impl Workbench {
             return Ok(None);
         }
         let own = binding.target.member;
+        let host_pin = super::identity::KeyPin::parse(&binding.target.host_pin).map_err(|_| {
+            WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
+        })?;
         let mut people = Vec::new();
         for entry in live.presence() {
-            let (label, repository) = match entry.member {
-                None => (binding.host_label.clone(), entry.repository),
-                Some(member) if member == own => (String::new(), live.repository()),
+            let ((label, pin), repository) = match entry.member {
+                None => (
+                    (binding.host_label.clone(), Some(host_pin)),
+                    entry.repository,
+                ),
+                Some(member) if member == own => ((String::new(), None), live.repository()),
                 Some(member) => (
-                    member_label(&reads, binding.session(), member)?,
+                    member_person(&reads, binding.session(), member)?,
                     entry.repository,
                 ),
             };
             people.push(PresentPerson {
                 label,
+                pin,
                 is_self: entry.member == Some(own),
                 is_host: entry.member.is_none(),
                 repository,
@@ -424,26 +447,40 @@ impl Workbench {
         &self,
         specification_id: &str,
     ) -> Result<Vec<SuggestedCheckout>, WorkbenchError> {
-        let (host, replica_projects) = {
-            let reads = self.core.reads()?;
-            let binding =
-                binding::by_specification(&reads, specification_id)?.ok_or_else(not_shared)?;
-            let replica_projects: Vec<String> = reads
-                .prepare("SELECT project_id FROM replica_bindings")?
-                .query_map([], |row| row.get(0))?
-                .collect::<Result<_, _>>()?;
-            (binding.host_repository, replica_projects)
-        };
+        let host = binding::by_specification(&*self.core.reads()?, specification_id)?
+            .ok_or_else(not_shared)?
+            .host_repository;
         let Some(host) = host else {
             return Ok(Vec::new());
         };
-        let cancellation = Cancellation::new();
         let mut suggestions: Vec<SuggestedCheckout> = Vec::new();
+        for checkout in self.local_checkouts()? {
+            let path = files::path_string(&checkout.root)?;
+            if checkout.identity == host && !suggestions.iter().any(|known| known.path == path) {
+                suggestions.push(SuggestedCheckout {
+                    path,
+                    project_label: checkout.project.label,
+                });
+            }
+        }
+        Ok(suggestions)
+    }
+
+    /// The local projects (not replicas) inside a readable Git repository with commits, with
+    /// their repository root and identity. A project whose Git cannot be read is left out.
+    fn local_checkouts(&self) -> Result<Vec<LocalCheckout>, WorkbenchError> {
+        let replica_projects: Vec<String> = self
+            .core
+            .reads()?
+            .prepare("SELECT project_id FROM replica_bindings")?
+            .query_map([], |row| row.get(0))?
+            .collect::<Result<_, _>>()?;
+        let cancellation = Cancellation::new();
+        let mut checkouts = Vec::new();
         for project in &self.core.catalog().projects {
             if replica_projects.contains(&project.id) {
                 continue;
             }
-            // A project whose Git cannot be read is simply not suggested.
             let Ok(Some((root, identity))) = crate::repository::repository_identity(
                 self.core.directory(),
                 Path::new(&project.path),
@@ -451,23 +488,24 @@ impl Workbench {
             ) else {
                 continue;
             };
-            let path = files::path_string(&root)?;
-            if identity == host && !suggestions.iter().any(|known| known.path == path) {
-                suggestions.push(SuggestedCheckout {
-                    path,
-                    project_label: project.label.clone(),
-                });
-            }
+            checkouts.push(LocalCheckout {
+                root,
+                identity,
+                project: project.clone(),
+            });
         }
-        Ok(suggestions)
+        Ok(checkouts)
     }
 
     /// Links this person's own checkout of the host's repository to a joined specification
     /// (D16): its agents then read that checkout as their read-only code context, and its
     /// branch, HEAD and outside changes travel in presence. `path` is any folder in the
-    /// checkout; the repository root is recorded with its folder identity. Refused with
-    /// `Conflict` when the host shares no repository or the checkout is a different repository
-    /// (another root commit), and with `InvalidInput` outside a Git repository with commits.
+    /// checkout; the repository root is recorded with its folder identity and the local project
+    /// whose trust the link goes through. Refused with `Conflict` when the host shares no
+    /// repository or the checkout is a different repository (another root commit), with
+    /// `InvalidInput` outside a Git repository with commits, and with `ProjectNotTrusted` unless
+    /// an opened, trusted local project has the same repository root (the project trust gate,
+    /// D39, applies to a linked checkout as to a registered project).
     pub fn link_replica_checkout(
         &self,
         specification_id: &str,
@@ -494,9 +532,25 @@ impl Workbench {
             ));
         }
         let (root, folder_identity) = files::canonical_directory(&root)?;
+        // The project the checkout's files are trusted through: a trusted one when several local
+        // projects share the root; the writer section checks the recorded answer again.
+        let mut projects = Vec::new();
+        for checkout in self.local_checkouts()? {
+            // Another project's folder that cannot be opened now is not this checkout.
+            if files::canonical_directory(&checkout.root).is_ok_and(|(other, _)| other == root) {
+                projects.push(checkout.project);
+            }
+        }
+        projects.sort_by_key(|project| project.trust != crate::ProjectTrust::Trusted);
+        let project = projects.into_iter().next().ok_or_else(|| {
+            WorkbenchError::ProjectNotTrusted(
+                "Add this checkout as a project and trust it before linking it: your agents read its files.".into(),
+            )
+        })?;
         let checkout = binding::LinkedCheckout {
             path: files::path_string(&root)?,
             identity: folder_identity,
+            project_id: Some(project.id),
         };
         self.set_replica_checkout(&binding, Some(&checkout))
     }
@@ -516,6 +570,12 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         {
             let state = self.writer()?;
+            if let Some(checkout) = checkout {
+                crate::projects::require_trusted_checkout(
+                    &state.store.connection,
+                    checkout.project_id.as_deref(),
+                )?;
+            }
             binding::set_linked_checkout(
                 &state.store.connection,
                 &binding.specification_id,
@@ -543,12 +603,13 @@ impl Workbench {
     }
 }
 
-/// The name of a recorded session member; empty when the member is not recorded yet.
-fn member_label(
+/// The name and device key pin of a recorded session member; an empty name and no pin when the
+/// member is not recorded yet.
+fn member_person(
     connection: &Connection,
     session: WireUuid,
     member: WireUuid,
-) -> Result<String, WorkbenchError> {
+) -> Result<(String, Option<super::identity::KeyPin>), WorkbenchError> {
     use rusqlite::OptionalExtension;
     let person: Option<crate::people::PersonId> = connection
         .query_row(
@@ -557,9 +618,24 @@ fn member_label(
             |row| row.get(0),
         )
         .optional()?;
-    Ok(match person {
-        Some(person) => crate::people::person(connection, &person)?.label,
-        None => String::new(),
+    let Some(person) = person else {
+        return Ok((String::new(), None));
+    };
+    let (label, pin): (String, Option<String>) = connection
+        .query_row(
+            "SELECT label,pin FROM people WHERE id=?1",
+            [person.as_str()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::NotFound("The person is not recorded.".into()))?;
+    Ok((label, pin.as_deref().map(parse_person_pin).transpose()?))
+}
+
+/// A recorded person's device key pin; an unreadable one needs recovery.
+fn parse_person_pin(pin: &str) -> Result<super::identity::KeyPin, WorkbenchError> {
+    super::identity::KeyPin::parse(pin).map_err(|_| {
+        WorkbenchError::RecoveryRequired("A recorded person has an invalid device key.".into())
     })
 }
 

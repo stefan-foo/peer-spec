@@ -727,6 +727,11 @@ const TRANSIENT_RESEND_BACKOFF: [Duration; 4] = [
     Duration::from_secs(15),
 ];
 
+/// Transient answers to one command after which the link stops sending it while the group stays
+/// connected: after the 1, 2, 5 and 15 second delays and three more 15 second tries (about a
+/// minute), the eighth such answer settles the command like a definitive failure.
+const MAX_TRANSIENT_ANSWERS: u32 = 8;
+
 /// Shortest interval between two presence updates the link sends; the host drops updates
 /// closer than 200 ms, so every sent update counts and the latest value always follows.
 const PRESENCE_SEND_INTERVAL: Duration = Duration::from_millis(250);
@@ -786,7 +791,8 @@ impl From<CollaborationGateError> for LinkError {
 ///   [`ReplicaSink::outgoing`] are sent once per group, so every unanswered command is sent
 ///   again after a reconnect (the host deduplicates by operation); a command the host answered
 ///   with a transient failure ([`ErrorCategory::is_transient`]) stays in the outbox and is sent
-///   again under the same operation after 1, 2, 5 and then 15 seconds;
+///   again under the same operation after 1, 2, 5 and then 15 seconds, until the
+///   [`MAX_TRANSIENT_ANSWERS`]th such answer goes to [`ReplicaSink::resends_exhausted`];
 /// - objects: [`ReplicaSink::missing_objects`] are fetched, at most
 ///   [`MAX_OBJECT_REQUEST_DIGESTS`] per request, into [`ReplicaSink::store_object`];
 /// - presence: [`Self::set_presence`] is sent at most every 250 ms and the host's states go to
@@ -1040,23 +1046,38 @@ fn ends_link(category: ErrorCategory) -> bool {
 
 /// The commands of one connection group that the host answered with a transient failure: each
 /// is sent again under its operation once its delay ([`TRANSIENT_RESEND_BACKOFF`], growing with
-/// every such answer) has passed. Owned by the control loop; a new group starts empty and sends
-/// every queued command anyway.
+/// every such answer) has passed, at most until its [`MAX_TRANSIENT_ANSWERS`]th answer. Owned by
+/// the control loop; a new group starts empty and sends every queued command anyway.
 #[derive(Debug, Default)]
 struct TransientResends {
     /// Transient answers so far and, while waiting, when the command is sent again.
     commands: HashMap<WireUuid, (u32, Option<Instant>)>,
 }
 
+/// What follows a transient answer to a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TransientAnswer {
+    /// The command is sent again once its delay has passed.
+    Resend,
+    /// The command was answered transiently too often: it is not sent again and settles as
+    /// refused.
+    Exhausted,
+}
+
 impl TransientResends {
     /// Records a transient answer to `op` received at `now`.
-    fn failed(&mut self, op: WireUuid, now: Instant) {
+    fn failed(&mut self, op: WireUuid, now: Instant) -> TransientAnswer {
         let (answers, due) = self.commands.entry(op).or_insert((0, None));
         *answers = answers.saturating_add(1);
+        if *answers >= MAX_TRANSIENT_ANSWERS {
+            self.commands.remove(&op);
+            return TransientAnswer::Exhausted;
+        }
         let step = usize::try_from(*answers - 1)
             .unwrap_or(usize::MAX)
             .min(TRANSIENT_RESEND_BACKOFF.len() - 1);
         *due = Some(now + TRANSIENT_RESEND_BACKOFF[step]);
+        TransientAnswer::Resend
     }
 
     /// The operations whose delay has passed at `now`; each is returned once per answer.
@@ -1338,10 +1359,12 @@ impl LinkWorker {
                 let receipt: Receipt = frame.decode().map_err(|_| GroupEnd::Retry)?;
                 if receipt.state == super::protocol::command::ReceiptState::Failed
                     && receipt.failure.is_some_and(ErrorCategory::is_transient)
+                    && resends.failed(receipt.op, Instant::now()) == TransientAnswer::Exhausted
                 {
-                    resends.failed(receipt.op, Instant::now());
+                    self.sink.resends_exhausted(&receipt);
+                } else {
+                    self.sink.receipt(&receipt);
                 }
-                self.sink.receipt(&receipt);
                 Ok(())
             }
             FrameKind::Heartbeat => Ok(()),
