@@ -23,7 +23,7 @@ import {
   previewCreationProposal,
   rejectCreationProposal,
 } from "../../ipc/review";
-import { useDiscussions } from "../discussions/DiscussionsContext";
+import { useDiscussionActions } from "../discussions/DiscussionsContext";
 import { ContentSurface } from "../reader/ContentSurface";
 import { useReaderControls } from "../reader/ReaderControls";
 import { SourceView } from "../reader/SourceView";
@@ -86,7 +86,7 @@ export function CreationReviewDialog({
   useEffect(() => {
     store.want(id);
   }, [store, id]);
-  const { openCreatedSpecification } = useDiscussions();
+  const { openCreatedSpecification } = useDiscussionActions();
   const decidable = isDecidable(row.status);
 
   const [folder, setFolder] = useState(row.folder);

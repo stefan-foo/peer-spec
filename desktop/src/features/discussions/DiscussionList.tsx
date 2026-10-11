@@ -5,7 +5,16 @@ import type { Draft } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { PostedDiscussionRow } from "./DiscussionRow";
-import { useDiscussions } from "./DiscussionsContext";
+import {
+  useDiscussionActions,
+  useDiscussionAnchors,
+  useDiscussionListOptions,
+  useDiscussionScope,
+  useDiscussionSelection,
+  useDraftAnchors,
+  useDraftsFailure,
+  useUnpostedDrafts,
+} from "./DiscussionsContext";
 import { placePath, rowPlace } from "./discussionModel";
 import {
   type DiscussionEntry,
@@ -63,8 +72,14 @@ export function DiscussionList({
   /** A row was opened, by Enter or by a click. */
   onOpen: (via: "keyboard" | "pointer") => void;
 }) {
-  const discussions = useDiscussions();
-  const { specificationId, showResolved, selectedId, selectedDraftId, anchors, drafts } = discussions;
+  const discussions = useDiscussionActions();
+  const { specificationId, canComment } = useDiscussionScope();
+  const { showResolved, creationFailure } = useDiscussionListOptions();
+  const { selectedId, selectedDraftId } = useDiscussionSelection();
+  const anchors = useDiscussionAnchors();
+  const unposted = useUnpostedDrafts();
+  const draftAnchors = useDraftAnchors();
+  const draftsFailure = useDraftsFailure();
   const open = useDiscussionList(specificationId, "Open");
   const resolved = useDiscussionList(showResolved ? specificationId : null, "Resolved");
   const { activity } = useSpecificationEditing(specificationId);
@@ -75,10 +90,10 @@ export function DiscussionList({
     needsYou.items,
     open.items,
     showResolved ? resolved.items : null,
-    drafts.drafts,
+    unposted,
   ).filter((entry) =>
     entry.kind === "draft"
-      ? inPlace(place, entry.draft.scope, placePath(drafts.anchors.get(entry.draft.id)), shownPath)
+      ? inPlace(place, entry.draft.scope, placePath(draftAnchors.get(entry.draft.id)), shownPath)
       : inPlace(place, entry.summary.scope, placePath(anchors.anchors.get(entry.summary.id)), shownPath),
   );
   const selectedEntryId =
@@ -118,8 +133,8 @@ export function DiscussionList({
         <button
           type="button"
           className="discussion-start-field"
-          disabled={specificationId === null || !discussions.canComment}
-          title={discussions.canComment ? undefined : "Viewers read discussions"}
+          disabled={specificationId === null || !canComment}
+          title={canComment ? undefined : "Viewers read discussions"}
           onClick={discussions.newDiscussion}
         >
           <Icon name="newDiscussion" size={12} />
@@ -144,16 +159,14 @@ export function DiscussionList({
           />
         </div>
       </div>
-      {discussions.creationFailure !== null && (
+      {creationFailure !== null && (
         <div className="discussion-list-notice">
-          <InlineNotice onDismiss={discussions.dismissCreationFailure}>
-            {discussions.creationFailure}
-          </InlineNotice>
+          <InlineNotice onDismiss={discussions.dismissCreationFailure}>{creationFailure}</InlineNotice>
         </div>
       )}
-      {drafts.failure !== null && (
+      {draftsFailure !== null && (
         <div className="discussion-list-notice">
-          <InlineNotice severity="warning">{drafts.failure}</InlineNotice>
+          <InlineNotice severity="warning">{draftsFailure}</InlineNotice>
         </div>
       )}
       {failures.map((failure) => (
@@ -217,9 +230,8 @@ export function DiscussionList({
 
 /** The row of an unposted discussion: the first line of what is written so far, or "New discussion". */
 function DraftRow({ draft }: { draft: Draft }) {
-  const { drafts } = useDiscussions();
   const snapshot = useComposerSnapshot(useComposerSession(draft));
-  const place = rowPlace(draft.scope, drafts.anchors.get(draft.id));
+  const place = rowPlace(draft.scope, useDraftAnchors().get(draft.id));
   const firstLine = snapshot.projection.text
     .split("\n")
     .map((line) => line.trim())
