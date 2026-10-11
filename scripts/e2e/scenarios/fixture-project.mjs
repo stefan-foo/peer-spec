@@ -84,3 +84,51 @@ export async function openFixtureDocument(window, document, heading) {
     { timeout: 20_000 },
   );
 }
+
+/** The floating composer that pointing at a target opens (SPEC-015 REQ-090.4). */
+export const POINTED_COMPOSER = ".comment-composer";
+
+/**
+ * Comment anywhere (SPEC-015 REQ-090): with focus in the reader frame, presses `key` (c, a or e)
+ * to enter that pointer mode, moves the real mouse over `word` (its first whole occurrence in the
+ * first paragraph), waits for the target box to box it, and clicks it. Returns once the floating
+ * composer is open.
+ */
+export async function pointAtWord(window, key, word) {
+  const modes = { c: "comment", a: "ask", e: "edit" };
+  // A click on the first heading puts keyboard focus in the frame without choosing anything.
+  const heading = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(READER_FRAME)}).getBoundingClientRect();
+    return { x: rect.left + 80, y: rect.top + 40 };
+  })()`);
+  await window.clickAt(heading.x, heading.y);
+  await window.press(key);
+  await window.waitUntil(`the reader to enter ${modes[key]} pointer mode`, () =>
+    window.evaluateInFrame(READER_FRAME, `document.documentElement.dataset.pointerMode === ${JSON.stringify(modes[key])}`),
+  );
+  const box = await window.evaluateInFrame(READER_FRAME, `(() => {
+    const paragraph = document.querySelector("#document p");
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const match = [...node.data.matchAll(/[A-Za-z]+/g)].find((candidate) => candidate[0] === ${JSON.stringify(word)});
+      if (match === undefined) continue;
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + ${JSON.stringify(word)}.length);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+    return null;
+  })()`);
+  if (box === null) throw new StepFailure(`The first paragraph has no word ${JSON.stringify(word)}.`);
+  const frame = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(READER_FRAME)}).getBoundingClientRect();
+    return { x: rect.left, y: rect.top };
+  })()`);
+  await window.hoverAt(frame.x + box.x, frame.y + box.y);
+  await window.waitUntil(`the target box to box ${JSON.stringify(word)}`, () =>
+    window.evaluateInFrame(READER_FRAME, `document.querySelector(".pointer-target-box.pointer-target-visible")?.dataset.kind === "text"`),
+  );
+  await window.clickAt(frame.x + box.x, frame.y + box.y);
+  await window.waitForSelector(`${POINTED_COMPOSER} .composer textarea`);
+}

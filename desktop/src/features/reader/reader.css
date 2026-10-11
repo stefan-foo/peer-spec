@@ -181,6 +181,181 @@
   pointer-events: none;
 }
 
+/*
+ * Comment anywhere (SPEC-015 REQ-090): the floating composer under a target and the bar over a
+ * selection lie in the scroll content like the card, so they scroll with the text.
+ */
+.comment-target-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.comment-composer {
+  position: absolute;
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--space-2-5);
+  padding: var(--space-3-5);
+  pointer-events: auto;
+  background: var(--color-window);
+  border: 1px solid color-mix(in srgb, var(--color-separator) 70%, transparent);
+  border-radius: var(--radius-large);
+  box-shadow: var(--shadow-menu);
+  animation: comment-composer-open 120ms ease-out;
+}
+
+@keyframes comment-composer-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comment-composer {
+    animation: none;
+  }
+}
+
+.comment-composer-quote {
+  display: flex;
+  gap: var(--space-2-5);
+  min-width: 0;
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-accent);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.comment-composer-target {
+  flex: none;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.comment-composer-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.selection-comment-bar {
+  position: absolute;
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: 3px;
+  pointer-events: auto;
+  background: var(--color-menu);
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-menu);
+}
+
+.selection-comment-choice {
+  display: inline-flex;
+  gap: var(--space-2-5);
+  align-items: center;
+  height: var(--size-control-height);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.selection-comment-choice:hover {
+  background: var(--color-borderless-hover);
+}
+
+.selection-comment-choice:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.selection-comment-choice kbd,
+.pointer-mode-key {
+  font: var(--font-weight-semibold) var(--font-size-mini) / 1 var(--font-family-ui);
+}
+
+.selection-comment-choice kbd {
+  color: var(--color-text-secondary);
+}
+
+/* The pointer mode control in the document bar: the comment icon and the C, A and E key caps. */
+.pointer-mode-control {
+  display: inline-flex;
+  gap: 1px;
+  align-items: center;
+  padding: var(--space-1);
+  border-radius: var(--radius-field);
+}
+
+.pointer-mode-control[data-active] {
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
+.pointer-mode-icon {
+  display: grid;
+  place-items: center;
+  width: var(--size-toolbar-item-small);
+  height: var(--size-control-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.pointer-mode-icon:hover:not(:disabled) {
+  background: var(--color-borderless-hover);
+  color: var(--color-text);
+}
+
+.pointer-mode-control[data-active] .pointer-mode-icon {
+  color: var(--color-accent);
+}
+
+.pointer-mode-key {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--color-separator);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.pointer-mode-key:hover:not(:disabled) {
+  color: var(--color-text);
+  border-color: var(--color-text-tertiary);
+}
+
+.pointer-mode-key[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.pointer-mode-icon:disabled,
+.pointer-mode-key:disabled {
+  color: var(--color-text-disabled);
+}
+
+.pointer-mode-icon:focus-visible,
+.pointer-mode-key:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
 /* Diagram zoom controls (reader.md section 3): a small pill at the diagram's top-right. */
 .diagram-controls {
   position: absolute;
