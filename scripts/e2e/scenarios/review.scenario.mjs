@@ -7,6 +7,7 @@ import {
   addFixtureProject,
   openFixtureDocument,
   PANEL_THREAD,
+  pinDiscussionsPanel,
   pointAtWord,
   POINTED_COMPOSER,
   READER_FRAME,
@@ -38,6 +39,8 @@ export async function run(app) {
   await addFixtureProject(app);
   await openFixtureDocument(app.window, "requirements.md", "E2E-001 Reading fixture");
   await postBlockComment(app.window);
+  // Pinned beside the document (a new data directory floats it), so the document bar stays reachable.
+  await pinDiscussionsPanel(app.window);
   const catalog = await invoke(app.window, "catalog_view", {
     sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete",
   });
