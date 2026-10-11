@@ -1,0 +1,25 @@
+.agent-work-line {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+.agent-work-line summary {
+  cursor: pointer;
+  padding-block: var(--space-2);
+}
+.agent-work-line summary:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+}
+.agent-work-line ol {
+  display: grid;
+  gap: var(--space-3);
+  border-left: 1px solid var(--color-divider);
+  padding-left: var(--space-5);
+  margin-left: var(--space-3);
+}
+.agent-work-line li {
+  overflow-wrap: anywhere;
+}
+.agent-work-line li p {
+  margin-block: var(--space-1);
+  white-space: pre-wrap;
+}

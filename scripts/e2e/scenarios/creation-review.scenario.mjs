@@ -2,7 +2,7 @@
 // specification through the scripted fake provider; the review shows its files and destination,
 // re-checks an edited folder, and Create specification writes it and moves the discussion.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
@@ -73,7 +73,7 @@ async function openReview(window) {
 }
 
 /** From the project's page, its start composer in Agent mode posts `request` and starts the turn. */
-async function askForSpecification(window, request) {
+async function askForSpecification(window, request, onWorking = null) {
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
   const chosen = await window.evaluate(`(() => {
     const select = document.querySelector(${JSON.stringify(`${START} select[aria-label="Message mode"]`)});
@@ -89,6 +89,7 @@ async function askForSpecification(window, request) {
     window.evaluate(`document.querySelector(${JSON.stringify(SEND)})?.disabled === false`), { timeout: 30_000 });
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });
+  if (onWorking !== null) await onWorking();
   await waitForPendingCard(window);
 }
 
@@ -107,16 +108,39 @@ export async function run(app) {
   });
   const root = catalog.projects[0]?.roots[0];
   if (root === undefined) throw new Error("The fixture project has no specification location.");
+  const releaseFile = join(app.runDirectory, "release-work-steps");
   await installFakeProvider(app, JSON.stringify({ answer: "I propose an exports specification.", creation: {
     rationale: "Reviews need an export format before sharing.", predecessor_id: null, title: "Exports",
     root, folder: FOLDER, files: FILES,
-  } }));
+  } }), {workSteps: true, releaseFile});
 
   const destination = join(app.projectDirectory, root, FOLDER);
 
   // Adding a project shows its page. The first proposal is rejected: nothing is written, the
   // card stays as read-only history and the review offers no decision.
-  await askForSpecification(window, REQUEST);
+  await askForSpecification(window, REQUEST, async () => {
+    await window.waitUntil("SCN-301 live work steps and elapsed time", () => window.evaluate(`(() => {
+      const work = document.querySelector(${JSON.stringify(`${THREAD} .agent-work-line details`)});
+      const summary = work?.querySelector('summary')?.textContent ?? '';
+      return work?.open === true && summary.includes('Working for') && summary.includes('1 command');
+    })()`));
+    await window.screenshot("00-live-agent-work");
+    writeFileSync(releaseFile, "release");
+  });
+  // SCN-301: the committed answer starts with a collapsed summary of reported work only.
+  await window.waitUntil("the agent reply's work summary", () => window.evaluateInFrame(
+    `${THREAD} iframe.content-surface-frame`, `(() => {
+      const work = document.querySelector('.discussion-work-line');
+      return work !== null && !work.open && work.querySelector('summary').textContent.includes('1 command');
+    })()`));
+  const reportedWork = await window.evaluateInFrame(`${THREAD} iframe.content-surface-frame`, `(() => {
+    const work = document.querySelector('.discussion-work-line');
+    work.open = true;
+    return work.textContent;
+  })()`);
+  if (!reportedWork.includes("fixture reported command") || reportedWork.includes("1 edit")) {
+    throw new StepFailure(`SCN-301 reported work: ${JSON.stringify(reportedWork)}`);
+  }
   await openReview(window);
   await window.clickByName("Reject", { role: "button" });
   // The card sits under the modal, so it is read from the DOM rather than waited for as visible.

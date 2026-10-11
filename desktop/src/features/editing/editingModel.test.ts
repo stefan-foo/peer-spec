@@ -12,10 +12,11 @@ import {
 } from "./editingModel";
 
 describe("agent modes", () => {
-  it("offers only the two modes the desktop app supports, in sentence case", () => {
+  it("offers separate sessions and One session, preserving core wire names", () => {
     expect(modeChoices.map((choice) => [choice.value, choice.label])).toEqual([
       ["ParallelSessions", "At the same time"],
       ["SequentialSessions", "One at a time"],
+      ["SingleWorker", "One session"],
     ]);
   });
 });

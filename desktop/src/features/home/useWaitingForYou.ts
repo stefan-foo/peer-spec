@@ -12,7 +12,7 @@ import { stripRows } from "./homeModel";
 export interface WaitingForYou {
   /** The strip's rows: the inbox rows that need input, are ready for review or are unread, in the core's order. */
   items: ReadonlyArray<DiscussionInboxRow>;
-  /** The core's Waiting for you count (needs input plus ready for review) from the first inbox page. */
+  /** The core's NeedsInput count from the first inbox page; reviews stay a separate group. */
   count: number;
   inbox: DiscussionInboxPage | null;
   replies: BellPage | null;

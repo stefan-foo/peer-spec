@@ -25,6 +25,10 @@ import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { useAgentRun } from "../agent/useRunData";
+import { WorkerRunArea } from "../agent/WorkerRunArea";
+import { isActiveStatus } from "../agent/runPresentation";
+import { useSpecificationEditing } from "../editing/useEditing";
+import { sessionDestination } from "../editing/oneSessionModel";
 import { agentModelKey, modelKey } from "../settings/agentChoice";
 import { useAgentModels } from "./AgentModels";
 import { runAppCommand } from "../../app/appCommands";
@@ -102,6 +106,19 @@ export function Composer({
   const { cache } = useWorkbenchData();
   const [pasteFailure, setPasteFailure] = useState<string | null>(null);
   const conversationId = snapshot.draft.conversation_id;
+  const editing = useSpecificationEditing(specificationId);
+  const destination =
+    snapshot.mode === "comment"
+      ? null
+      : sessionDestination(editing.activity, conversationId, snapshot.projection.text.trim() !== "");
+  const worker = editing.activity?.jobs.find(
+    (job) =>
+      job.mode === "SingleWorker" && job.conversation_id === conversationId && isActiveStatus(job.run.status),
+  );
+  // Project-page messages always address the sender's agent (REQ-091.6).
+  useEffect(() => {
+    if (specificationId === null && snapshot.loaded && snapshot.mode === "comment") session.setMode("ask");
+  }, [specificationId, snapshot.loaded, snapshot.mode, session]);
   const activeRunId = snapshot.activeRunId;
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
@@ -168,7 +185,7 @@ export function Composer({
   useFocusAfterBusy(snapshot.stopping);
   const refining = snapshot.refinement.kind === "running";
   const showsAgentControls = snapshot.mode !== "comment" || activeRunId !== null;
-  const label = modeLabel(snapshot.mode, snapshot.state);
+  const label = modeLabel(snapshot.mode);
 
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, runStatus);
@@ -375,10 +392,12 @@ export function Composer({
         <PopUpButton<DiscussionComposerMode>
           label="Message mode"
           size="small"
-          options={offeredModes(snapshot.mode, snapshot.state).map((mode) => ({
-            value: mode.value,
-            label: mode.value === snapshot.mode ? label : mode.label,
-          }))}
+          options={offeredModes(snapshot.mode, snapshot.state)
+            .filter((mode) => specificationId !== null || mode.value !== "comment")
+            .map((mode) => ({
+              value: mode.value,
+              label: mode.value === snapshot.mode ? label : mode.label,
+            }))}
           value={snapshot.mode}
           disabled={modeLocked}
           onChange={(mode) => {
@@ -386,6 +405,11 @@ export function Composer({
           }}
         />
         {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
+        {destination !== null && (
+          <span className="composer-session-destination" role="status" title={destination}>
+            {destination}
+          </span>
+        )}
         {queues && (
           <Button
             size="small"
@@ -425,6 +449,7 @@ export function Composer({
           />
         )}
       </div>
+      {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>
   );
 }

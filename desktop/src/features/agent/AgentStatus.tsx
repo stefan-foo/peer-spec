@@ -18,6 +18,8 @@ import { useSpecificationEditing } from "../editing/useEditing";
 import { useHome } from "../home/HomeState";
 import { InboxRow } from "../home/InboxRow";
 import { agentStatusModel, agentStatusSections, replyReadTargets } from "./agentStatusModel";
+import { isActiveStatus } from "./runPresentation";
+import { useAgentRun } from "./useRunData";
 
 import "./agentStatus.css";
 
@@ -125,7 +127,7 @@ export function AgentStatus({
             }
           }}
         >
-          <h2 id={titleId}>Agent status</h2>
+          <h2 id={titleId}>Agent work across projects</h2>
           {waiting.failure !== null && (
             <InlineNotice title="Couldn’t read agent status">{waiting.failure}</InlineNotice>
           )}
@@ -140,6 +142,20 @@ export function AgentStatus({
                 ) : (
                   <ul className="home-waiting-list">
                     {sections.needsYou.map((item) => (
+                      <li key={item.discussion.id}>
+                        <InboxRow item={item} now={now} onOpen={openRow} />
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+              <section aria-label="Ready for review">
+                <h3>Ready for review</h3>
+                {sections.readyForReview.length === 0 ? (
+                  <p>No changes to review</p>
+                ) : (
+                  <ul className="home-waiting-list">
+                    {sections.readyForReview.map((item) => (
                       <li key={item.discussion.id}>
                         <InboxRow item={item} now={now} onOpen={openRow} />
                       </li>
@@ -246,7 +262,16 @@ function WorkingRow({
   onOpen: (item: DiscussionInboxRow) => void;
 }) {
   const { cache } = useWorkbenchData();
+  const editing = useSpecificationEditing(item.specification_id);
+  const worker = editing.activity?.jobs.find(
+    (job) =>
+      job.conversation_id === item.discussion.id &&
+      job.mode === "SingleWorker" &&
+      isActiveStatus(job.run.status),
+  );
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const { run: workerRun } = useAgentRun(worker?.run.run_id ?? null);
+  const stopRunId = workerRun !== null && isActiveStatus(workerRun.status) ? workerRun.run_id : activeRunId;
   const [failure, setFailure] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const refresh = useCoalescedRead(item.discussion.id, conversationKey, async (id, current) => {
@@ -280,12 +305,12 @@ function WorkingRow({
     <li>
       <div className="agent-status-working-row">
         <InboxRow item={item} now={now} onOpen={onOpen} />
-        {activeRunId !== null && (
+        {stopRunId !== null && (
           <Button
             size="small"
             disabled={stopping}
             onClick={() => {
-              void stop(activeRunId);
+              void stop(stopRunId);
             }}
           >
             Stop

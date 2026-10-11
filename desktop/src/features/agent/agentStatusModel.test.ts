@@ -35,7 +35,7 @@ const row = (
 const inbox = (items: DiscussionInboxRow[]): DiscussionInboxPage => ({
   items,
   counts: { needs_input: 3, ready_for_review: 4, working: 9, unread: 2, recent: 1 },
-  waiting_for_you_count: 7,
+  waiting_for_you_count: 3,
   has_more: true,
   next_cursor: "opaque",
 });
@@ -43,15 +43,15 @@ const inbox = (items: DiscussionInboxRow[]): DiscussionInboxPage => ({
 describe("one agent status from core fields", () => {
   it("is quiet when idle, words one or several working discussions, and gives attention precedence", () => {
     expect(agentStatusModel(0, 0)).toEqual({ kind: "idle", text: null, count: null });
-    expect(agentStatusModel(0, 1)).toEqual({ kind: "working", text: "Working", count: 1 });
-    expect(agentStatusModel(0, 9)).toEqual({ kind: "working", text: "Working (9)", count: 9 });
-    expect(agentStatusModel(7, 9)).toEqual({ kind: "needs-you", text: "7 need you", count: 7 });
+    expect(agentStatusModel(0, 1)).toEqual({ kind: "working", text: "1 running", count: 1 });
+    expect(agentStatusModel(0, 9)).toEqual({ kind: "working", text: "9 running", count: 9 });
+    expect(agentStatusModel(3, 9)).toEqual({ kind: "needs-you", text: "3 need you · 9 running", count: 3 });
   });
   it("uses whole-inbox core counts even when the shown page is empty", () => {
     const page = inbox([]);
-    const bell: BellPage = { items: [], attention_count: 7 };
-    expect(agentStatusModel(bell.attention_count, page.counts.working).text).toBe("7 need you");
-    expect(agentStatusModel(0, page.counts.working).text).toBe("Working (9)");
+    const bell: BellPage = { items: [], attention_count: 3 };
+    expect(agentStatusModel(bell.attention_count, page.counts.working).text).toBe("3 need you · 9 running");
+    expect(agentStatusModel(0, page.counts.working).text).toBe("9 running");
   });
   it("uses exclusive core groups and keeps row order, with attention not repeated as a reply", () => {
     const needs = row("question", "NeedsInput", true);
@@ -62,9 +62,14 @@ describe("one agent status from core fields", () => {
     human.discussion.is_unread = true;
     const sections = agentStatusSections(inbox([needs, review, working, reply, human]), {
       items: [needs, review, reply],
-      attention_count: 2,
+      attention_count: 1,
     });
-    expect(sections).toEqual({ needsYou: [needs, review], working: [working], replies: [reply] });
+    expect(sections).toEqual({
+      needsYou: [needs],
+      readyForReview: [review],
+      working: [working],
+      replies: [reply],
+    });
   });
   it("acknowledges displayed agent reply versions, including a question, never unread human messages", () => {
     expect(
