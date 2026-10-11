@@ -21,16 +21,20 @@ impl Project {
         std::fs::create_dir_all(root.join("project/specs/First")).unwrap();
         std::fs::write(root.join("project/specs/First/README.md"), "# First\n").unwrap();
         Self {
-            root: root.canonicalize().unwrap(),
+            root: crate::platform::canonicalize(&root).unwrap(),
         }
     }
     fn app(&self) -> Workbench {
         Workbench::new(self.root.join("state").to_str().unwrap()).unwrap()
     }
     fn add(&self, app: &Workbench) -> String {
-        app.add_project(self.root.join("project").to_str().unwrap(), "Project")
-            .unwrap()
-            .project_id
+        app.add_project(
+            self.root.join("project").to_str().unwrap(),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id
     }
     fn write_specification(&self, name: &str) {
         let folder = self.root.join("project/specs").join(name);

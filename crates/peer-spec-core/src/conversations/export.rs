@@ -11,14 +11,28 @@ impl Workbench {
         let transaction = reads.unchecked_transaction()?;
         let conversation = required_conversation(&transaction, conversation_id)?;
         deletion::require_live(&transaction, conversation_id)?;
-        let location: String = transaction.query_row(
-            "SELECT CASE WHEN relative_path='' THEN title ELSE relative_path END
-             FROM specifications WHERE id=?1",
-            [&conversation.specification_id],
-            |row| row.get(0),
-        )?;
+        // A specification discussion names its specification; a project discussion its project.
+        let (kind, location): (&str, String) = match conversation.owner()? {
+            DiscussionOwner::Specification { specification_id } => (
+                "Specification",
+                transaction.query_row(
+                    "SELECT CASE WHEN relative_path='' THEN title ELSE relative_path END
+                     FROM specifications WHERE id=?1",
+                    [&specification_id],
+                    |row| row.get(0),
+                )?,
+            ),
+            DiscussionOwner::Project { project_id } => (
+                "Project",
+                transaction.query_row(
+                    "SELECT label FROM projects WHERE id=?1",
+                    [&project_id],
+                    |row| row.get(0),
+                )?,
+            ),
+        };
         let mut output = format!(
-            "# {}\n\nSpecification: {}\n\n",
+            "# {}\n\n{kind}: {}\n\n",
             conversation.title.replace(['\r', '\n'], " "),
             location.replace(['\r', '\n'], " ")
         );
@@ -35,25 +49,31 @@ impl Workbench {
             output.push('\n');
         }
         let mut query = transaction.prepare(
-            "SELECT v.actor,v.body FROM messages m
+            "SELECT v.actor,v.body,p.label,p.is_self FROM messages m
             JOIN message_versions v ON v.message_id=m.id AND v.version=m.version
+            JOIN people p ON p.id=v.person_id
             WHERE m.conversation_id=?1 ORDER BY m.ordinal LIMIT 2001",
         )?;
         let mut rows = query.query([conversation_id])?;
         let mut count = 0;
         while let Some(row) = rows.next()? {
             count += 1;
-            let actor: String = row.get(0)?;
+            let author: Actor = row.get(0)?;
             let body: String = row.get(1)?;
+            let person: String = row.get(2)?;
+            let by_self: bool = row.get(3)?;
             if count > 2000 || output.len() + body.len() + 32 > 8 * 1024 * 1024 {
                 return Err(WorkbenchError::Limit(
                     "Discussion export exceeds 2,000 messages or 8 MiB. Nothing was copied.".into(),
                 ));
             }
-            let label = if actor == "local-human" {
-                "Comment"
-            } else {
-                "Agent"
+            // The own person's messages keep the unattributed headings; a remote person is named.
+            let person = person.replace(['\r', '\n'], " ");
+            let label = match (author.is_local_human(), by_self) {
+                (true, true) => "Comment".to_owned(),
+                (false, true) => "Agent".to_owned(),
+                (true, false) => format!("Comment · {person}"),
+                (false, false) => format!("Agent · {person}'s agent"),
             };
             writeln!(output, "## {label}\n\n{}\n", body.trim_end_matches('\n')).unwrap();
         }

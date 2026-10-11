@@ -1,0 +1,274 @@
+import { describe, expect, it } from "vitest";
+
+import type {
+  AgentRun,
+  ComposerState,
+  ConversationSnapshot,
+  Draft,
+  FollowUpRequest,
+  Message,
+  MessagePage,
+  SubmitReceipt,
+  SubmitRequest,
+} from "../../generated/bindings";
+import { CommandError } from "../../ipc/host";
+import { type ComposerApi, ComposerSession } from "./composerSession";
+
+const draft: Draft = {
+  composer_preferences: { mode: "ask", model: null, automatically_apply_edits: null },
+  scope: "Global",
+  id: "d1",
+  specification_id: "s1",
+  project_id: null,
+  conversation_id: "c1",
+  revision: 1,
+  title: "",
+  body: "",
+};
+
+const state: ComposerState = {
+  mode: "ask",
+  editing_action: "Agent",
+  next_submission_queued: false,
+  waiting_job_id: null,
+  selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
+  send_unavailable: null,
+  agent_mode_available: true,
+};
+
+const comment = {
+  id: "m1",
+  conversation_id: "c1",
+  ordinal: 4,
+  version: 1,
+  body: "Please look",
+  html: "",
+  actor: "local-human",
+  author: "LocalHuman",
+  person: { id: "self", label: "", is_self: true },
+  sync: "Committed",
+  recorded_at: "2026-10-06T10:00:00Z",
+} satisfies Message;
+
+const admittedRun = { run_id: "ignored", status: "Preparing" } as AgentRun;
+
+function failure(code: string, message: string): CommandError {
+  return new CommandError({ kind: "workbench", failure: { code, message, store_refusal: null } });
+}
+
+/** A host with a posted discussion whose agent action the test lets fail or succeed. */
+function fakeApi() {
+  const calls = { begin: [] as string[], find: 0 };
+  const behavior = {
+    begin: [] as Array<Error | null>,
+    found: null as AgentRun | null,
+    findFails: false,
+  };
+  const never = () => Promise.reject(new Error("not used in this test"));
+  const api: ComposerApi = {
+    submitAndAct: never,
+    submissionReceipt: () => Promise.resolve(null as SubmitReceipt | null),
+    queueFollowUp: never,
+    editFollowUp: never,
+    saveDraft: never,
+    readDraft: never,
+    saveComposerPreferences: never,
+    composerState: () => Promise.resolve(state),
+    composerStateForDraft: never,
+    conversationSnapshot: () =>
+      Promise.resolve({
+        conversation: { message_version: 7 },
+        active_run_id: null,
+        latest_run_id: null,
+      } as ConversationSnapshot),
+    latestHumanMessage: () => Promise.resolve(comment),
+    beginAgentAction: (_conversation, runId) => {
+      calls.begin.push(runId);
+      const next = behavior.begin.shift();
+      return next === undefined || next === null ? Promise.resolve(admittedRun) : Promise.reject(next);
+    },
+    findAgentRun: () => {
+      calls.find += 1;
+      return behavior.findFails ? Promise.reject(new Error("read failed")) : Promise.resolve(behavior.found);
+    },
+    stopAgent: never,
+    agentSteering: never,
+    messagePageContaining: never,
+    locateSkillMentions: () => Promise.resolve([]),
+    validateSkillMentions: never,
+    refinePrompt: never,
+    cancelOperation: never,
+  };
+  return { api, calls, behavior };
+}
+
+async function readySession(host: ReturnType<typeof fakeApi>) {
+  let counter = 0;
+  const session = new ComposerSession(
+    draft,
+    {
+      api: host.api,
+      newId: () => `id-${String((counter += 1))}`,
+      later: () => () => undefined,
+    },
+    { Specification: { specification_id: "s1" } },
+  );
+  await session.load();
+  // The state read that `load` started settles on later ticks.
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  return session;
+}
+
+describe("Continue conversation", () => {
+  it("captures the displayed discussion revision and the newest comment, and admits once", async () => {
+    const host = fakeApi();
+    const session = await readySession(host);
+    expect(session.getSnapshot().latestHuman?.id).toBe("m1");
+    expect(session.getSnapshot().messageVersion).toBe(7);
+
+    session.continueConversation();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.calls.begin).toEqual(["id-1"]);
+    expect(session.getSnapshot().pendingAction).toBeNull();
+  });
+
+  it("retries a call whose outcome is unknown under the same identity and never as a new run", async () => {
+    const host = fakeApi();
+    host.behavior.begin.push(failure("outcome_unknown", "The reply was lost."));
+    // The core has the run: the identity may be the exact admission.
+    host.behavior.found = admittedRun;
+    const session = await readySession(host);
+
+    session.continueConversation();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const held = session.getSnapshot().pendingAction;
+    expect(held?.mayRetire).toBe(false);
+    expect(held?.notice?.text).toContain("Agent action was not confirmed: The reply was lost.");
+
+    session.retireAgentAction();
+    expect(session.getSnapshot().pendingAction).not.toBeNull();
+    session.retryAgentAction();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(host.calls.begin).toEqual(["id-1", "id-1"]);
+    expect(session.getSnapshot().pendingAction).toBeNull();
+  });
+
+  it("lets an action the core confirmed it never saw be retired, then chosen again with a new identity", async () => {
+    const host = fakeApi();
+    host.behavior.begin.push(failure("provider_setup_required", "Codex needs its elevated sandbox."));
+    const session = await readySession(host);
+
+    session.continueConversation();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const held = session.getSnapshot().pendingAction;
+    expect(held?.mayRetire).toBe(true);
+    expect(held?.notice?.text).toContain("Codex needs its elevated sandbox.");
+    // A held action blocks another one until it is retired.
+    session.continueConversation();
+    expect(host.calls.begin).toEqual(["id-1"]);
+
+    session.retireAgentAction();
+    expect(session.getSnapshot().pendingAction).toBeNull();
+    session.continueConversation();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(host.calls.begin).toEqual(["id-1", "id-2"]);
+  });
+
+  it("treats an absence it could not confirm as uncertain, not refused", async () => {
+    const host = fakeApi();
+    host.behavior.begin.push(failure("unavailable", "The core is busy."));
+    host.behavior.findFails = true;
+    const session = await readySession(host);
+
+    session.continueConversation();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(session.getSnapshot().pendingAction?.mayRetire).toBe(false);
+  });
+});
+
+describe("Edit on a queued request", () => {
+  it("puts the withdrawn request's text into the draft, before anything already typed", async () => {
+    const session = await readySession(fakeApi());
+    await session.restoreQueued("Tighten the cancellation rules");
+    expect(session.getSnapshot().projection.text).toBe("Tighten the cancellation rules");
+
+    session.setProjection({ text: "And the retry wording", mentions: [] });
+    await session.restoreQueued("Queued earlier");
+    expect(session.getSnapshot().projection.text).toBe("Queued earlier\n\nAnd the retry wording");
+  });
+});
+
+describe("Sending while the discussion's turn runs", () => {
+  /** A discussion whose own turn `r1` is running; records what each send asked the core. */
+  async function runningSession() {
+    const host = fakeApi();
+    const queued: FollowUpRequest[] = [];
+    const submitted: SubmitRequest[] = [];
+    let saved = draft;
+    host.api.conversationSnapshot = () =>
+      Promise.resolve({
+        conversation: { message_version: 7 },
+        active_run_id: "r1",
+        latest_run_id: "r1",
+      } as ConversationSnapshot);
+    host.api.saveDraft = (_id, expected, title, body) => {
+      saved = { ...draft, revision: expected + 1, title, body };
+      return Promise.resolve(saved);
+    };
+    host.api.readDraft = () => Promise.resolve({ ...saved, revision: saved.revision + 1, body: "" });
+    host.api.queueFollowUp = (request) => {
+      queued.push(request);
+      return Promise.resolve({
+        Queued: {
+          submission_id: request.submission_id,
+          draft_id: request.draft_id,
+          draft_revision: request.draft_revision,
+          conversation_id: "c1",
+          follow_up_id: "f1",
+          appended: false,
+        },
+      });
+    };
+    host.api.submitAndAct = (request) => {
+      submitted.push(request);
+      return Promise.resolve({
+        submission_id: request.submission_id,
+        draft_id: request.draft_id,
+        draft_revision: request.draft_revision,
+        conversation_id: "c1",
+        message_id: "m2",
+        action: { Steered: { run_id: "r1" } },
+      });
+    };
+    host.api.agentSteering = () => Promise.resolve(null);
+    host.api.messagePageContaining = () => Promise.resolve({ messages: [] } as unknown as MessagePage);
+    const session = await readySession(host);
+    expect(session.getSnapshot().activeRunId).toBe("r1");
+    return { session, queued, submitted };
+  }
+
+  it("keeps the message for the next turn by default and clears the draft", async () => {
+    const { session, queued, submitted } = await runningSession();
+    session.setProjection({ text: "Then check the README", mentions: [] });
+    await session.submit();
+
+    expect(submitted).toEqual([]);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ mode: "Ask", draft_revision: 2, choice: null });
+    expect(session.getSnapshot().projection.text).toBe("");
+    expect(session.getSnapshot().submissionPending).toBe(false);
+  });
+
+  it("steers the running turn when asked, and a steer that arrives late starts the next turn", async () => {
+    const { session, queued, submitted } = await runningSession();
+    session.setProjection({ text: "Stop editing the rules", mentions: [] });
+    await session.submit("steer");
+
+    expect(queued).toEqual([]);
+    expect(submitted).toHaveLength(1);
+    expect(submitted[0]).toMatchObject({ mode: { Steer: { allow_new_turn: true } }, target_run: "r1" });
+  });
+});

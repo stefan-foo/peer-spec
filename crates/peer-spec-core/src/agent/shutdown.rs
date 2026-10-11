@@ -8,11 +8,15 @@ use crate::{Lane, Workbench, WorkbenchError};
 use std::collections::BTreeMap;
 
 /// A provider turn that holds a reservation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownRun {
     pub run_id: String,
     pub conversation_id: String,
-    pub specification_id: String,
+    /// The run's owner columns: exactly one is set (a project discussion's run has a project).
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub status: AgentRunStatus,
     /// The turn belongs to a specification's Single worker context.
     pub editing_worker: bool,
@@ -21,7 +25,9 @@ pub struct ShutdownRun {
 }
 
 /// One specification's editing queue with work that quitting would pause.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownQueue {
     pub specification_id: String,
     /// Jobs whose provider turn or source settlement is running, in queue order.
@@ -32,7 +38,9 @@ pub struct ShutdownQueue {
 }
 
 /// A source operation (proposal application) holding its specification's reservation.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownSourceOperation {
     pub specification_id: String,
     pub operation_id: String,
@@ -41,22 +49,30 @@ pub struct ShutdownSourceOperation {
 /// A live composer with unsaved text, which closing would lose. A composer with no content yet
 /// (including an inline composer holding only its captured selection) is not listed: quitting
 /// loses nothing the user typed.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownDraft {
     pub draft_id: String,
-    pub specification_id: String,
+    /// The composer's owner columns: exactly one is set.
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub conversation_id: Option<String>,
 }
 
 /// A long operation (scan, Git command, discovery, maintenance) running under an operation ID.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownOperation {
     pub operation_id: String,
     pub lane: Lane,
 }
 
 /// Everything in flight that quitting would stop or interrupt.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ShutdownPreparation {
     pub running_turns: Vec<ShutdownRun>,
     pub editing_queues: Vec<ShutdownQueue>,
@@ -110,25 +126,34 @@ impl Workbench {
         let connection = &state.store.connection;
         let running_turns = connection
             .prepare(
-                "SELECT r.run_id,r.conversation_id,r.specification_id,json_extract(a.snapshot,'$.status'),r.editing_worker,r.cancel_requested
+                "SELECT r.run_id,r.conversation_id,r.specification_id,r.project_id,json_extract(a.snapshot,'$.status'),r.editing_worker,r.cancel_requested
                  FROM agent_reservations r JOIN agent_runs a ON a.id=r.run_id ORDER BY a.ordinal",
             )?
             .query_map([], |row| {
                 Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, String>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, bool>(4)?,
+                    (row.get::<_, String>(0)?, row.get::<_, String>(1)?),
+                    (
+                        row.get::<_, Option<String>>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                    ),
+                    row.get::<_, String>(4)?,
                     row.get::<_, bool>(5)?,
+                    row.get::<_, bool>(6)?,
                 ))
             })?
             .map(|row| {
-                let (run_id, conversation_id, specification_id, status, editing_worker, stop) = row?;
+                let (
+                    (run_id, conversation_id),
+                    (specification_id, project_id),
+                    status,
+                    editing_worker,
+                    stop,
+                ) = row?;
                 Ok(ShutdownRun {
                     run_id,
                     conversation_id,
                     specification_id,
+                    project_id,
                     status: serde_json::from_value(serde_json::Value::String(status))?,
                     editing_worker,
                     stop_requested: stop,
@@ -189,6 +214,7 @@ impl Workbench {
             .map(|transient| ShutdownDraft {
                 draft_id: transient.draft.id.clone(),
                 specification_id: transient.draft.specification_id.clone(),
+                project_id: transient.draft.project_id.clone(),
                 conversation_id: transient.draft.conversation_id.clone(),
             })
             .collect();

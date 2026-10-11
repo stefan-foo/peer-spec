@@ -16,6 +16,11 @@ pub struct ChangeNotice {
 /// least.
 #[derive(uniffi::Enum)]
 pub enum ChangeKind {
+    /// Creation review is desktop-only until native adoption; re-read a visible transcript.
+    CreationProposalChanged {
+        conversation_id: String,
+        proposal_id: String,
+    },
     CatalogChanged {
         generation: u64,
     },
@@ -36,6 +41,12 @@ pub enum ChangeKind {
         run_id: String,
         version: u64,
     },
+    /// A discussion's follow-ups changed. The native app does not show follow-ups yet
+    /// (SPEC-008 D42; see `mac-session.md`).
+    FollowUpsChanged {
+        conversation_id: String,
+        version: u64,
+    },
     /// `revision` is the value `editing_queue_revision` returns.
     EditingChanged {
         specification_id: String,
@@ -45,12 +56,41 @@ pub enum ChangeKind {
         operation_id: String,
         outcome: OperationOutcome,
     },
+    /// A long operation reported progress (fetch and branch switch). Not versioned; a later
+    /// notice for the same operation supersedes an earlier one.
+    OperationProgressed {
+        operation_id: String,
+        progress: OperationProgress,
+    },
     RecoveryChanged {
         specification_id: String,
+    },
+    /// An application setting was saved; re-read the settings of `area`. Not versioned.
+    SettingsChanged {
+        area: SettingsArea,
+    },
+    /// Group or attention changed; re-read the inbox/counts and destination's discussion lists.
+    /// Standalone specifications have no project; a later project discussion has no specification.
+    DiscussionGroupChanged {
+        project_id: Option<String>,
+        specification_id: Option<String>,
     },
     /// Notices were missed; re-read every visible snapshot, then continue from this notice's
     /// sequence.
     Resync,
+}
+
+/// The saved settings a `SettingsChanged` notice names.
+#[derive(uniffi::Enum)]
+pub enum SettingsArea {
+    Presentation,
+    Agent,
+    InlineChatDefaults,
+    DiagramRepairDefaults,
+    AgentEdits,
+    Prompts,
+    PromptRefinement,
+    Collaboration,
 }
 
 /// How a long operation registered under an interface-chosen identifier settled.
@@ -62,6 +102,15 @@ pub enum OperationOutcome {
     Failed {
         code: String,
     },
+}
+
+/// One progress sample of a running operation: Git's phase name (English), units done and,
+/// once Git counted them, units in the phase.
+#[derive(uniffi::Record)]
+pub struct OperationProgress {
+    pub phase: String,
+    pub completed: u64,
+    pub total: Option<u64>,
 }
 
 impl From<core::ChangeNotice> for ChangeNotice {
@@ -76,6 +125,11 @@ impl From<core::ChangeNotice> for ChangeNotice {
 impl From<core::ChangeKind> for ChangeKind {
     fn from(kind: core::ChangeKind) -> Self {
         match kind {
+            // Native capability controls follow in the dated mac-session record. Keep the
+            // existing Swift enum compilable; its resync refreshes adopted snapshots.
+            core::ChangeKind::CollaborationChanged { .. } => Self::Resync,
+            // Sharing is not presented natively yet; a resync refreshes adopted snapshots.
+            core::ChangeKind::ShareChanged { .. } => Self::Resync,
             core::ChangeKind::CatalogChanged { generation } => Self::CatalogChanged { generation },
             core::ChangeKind::DocumentChanged {
                 specification_id,
@@ -99,6 +153,13 @@ impl From<core::ChangeKind> for ChangeKind {
             core::ChangeKind::SteeringChanged { run_id, version } => {
                 Self::SteeringChanged { run_id, version }
             }
+            core::ChangeKind::FollowUpsChanged {
+                conversation_id,
+                version,
+            } => Self::FollowUpsChanged {
+                conversation_id,
+                version,
+            },
             core::ChangeKind::EditingChanged {
                 specification_id,
                 revision,
@@ -113,9 +174,48 @@ impl From<core::ChangeKind> for ChangeKind {
                 operation_id,
                 outcome: outcome.into(),
             },
+            core::ChangeKind::OperationProgressed {
+                operation_id,
+                progress,
+            } => Self::OperationProgressed {
+                operation_id,
+                progress: OperationProgress {
+                    phase: progress.phase,
+                    completed: progress.completed,
+                    total: progress.total,
+                },
+            },
             core::ChangeKind::RecoveryChanged { specification_id } => {
                 Self::RecoveryChanged { specification_id }
             }
+            core::ChangeKind::SettingsChanged { area } => Self::SettingsChanged {
+                area: match area {
+                    core::SettingsArea::Presentation => SettingsArea::Presentation,
+                    core::SettingsArea::Agent => SettingsArea::Agent,
+                    core::SettingsArea::InlineChatDefaults => SettingsArea::InlineChatDefaults,
+                    core::SettingsArea::DiagramRepairDefaults => {
+                        SettingsArea::DiagramRepairDefaults
+                    }
+                    core::SettingsArea::AgentEdits => SettingsArea::AgentEdits,
+                    core::SettingsArea::Prompts => SettingsArea::Prompts,
+                    core::SettingsArea::PromptRefinement => SettingsArea::PromptRefinement,
+                    core::SettingsArea::Collaboration => SettingsArea::Collaboration,
+                },
+            },
+            core::ChangeKind::DiscussionGroupChanged {
+                project_id,
+                specification_id,
+            } => Self::DiscussionGroupChanged {
+                project_id,
+                specification_id,
+            },
+            core::ChangeKind::CreationProposalChanged {
+                conversation_id,
+                proposal_id,
+            } => Self::CreationProposalChanged {
+                conversation_id,
+                proposal_id,
+            },
             core::ChangeKind::Resync => Self::Resync,
         }
     }

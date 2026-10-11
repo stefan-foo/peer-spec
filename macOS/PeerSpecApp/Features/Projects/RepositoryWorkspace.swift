@@ -96,7 +96,7 @@ final class RepositoryWorkspace: ObservableObject {
     }
 
     /// Runs one Git command under an operation identifier that `cancelRunningOperation` can reach.
-    private func perform<Value>(on workbench: Workbench, _ command: (String) async throws -> Value) async throws -> Value {
+    private func perform<Value>(on workbench: Workbench, _ command: @MainActor (String) async throws -> Value) async throws -> Value {
         let operationID = UUID().uuidString
         runningOperationID = operationID
         defer { if runningOperationID == operationID { runningOperationID = nil } }

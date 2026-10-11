@@ -6,7 +6,7 @@ use serde::de::IgnoredAny;
 /// Returns decoded answer text without requiring the enclosing object or proposal to be complete.
 /// Incomplete escapes wait for more input. Malformed prefixes and oversized answers stay private.
 /// This does not validate a result and must never be used to publish messages or proposals.
-pub(super) fn answer(text: &str) -> Option<String> {
+pub(in crate::agent) fn answer(text: &str) -> Option<String> {
     let mut remaining = text.trim_start().strip_prefix('{')?.trim_start();
     loop {
         let mut keys = serde_json::Deserializer::from_str(remaining).into_iter::<String>();

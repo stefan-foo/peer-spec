@@ -26,7 +26,7 @@ impl Projects {
             std::env::temp_dir().join(format!("peer-spec-change-feed-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
         Self {
-            root: root.canonicalize().unwrap(),
+            root: crate::platform::canonicalize(&root).unwrap(),
         }
     }
     fn write(&self, relative: &str, bytes: &[u8]) {
@@ -67,6 +67,42 @@ fn recovery(id: &str) -> ChangeKind {
     }
 }
 
+/// A saved setting publishes one notice naming its area, a refused save publishes none, and the
+/// provider switches save without a default model.
+#[test]
+fn settings_saves_publish_their_area() {
+    let projects = Projects::new();
+    let app = projects.app();
+    let start = app.latest_change_sequence();
+    app.save_presentation_preferences(Default::default())
+        .unwrap();
+    app.save_agent_switches(crate::agent::AgentSwitches {
+        mcp_servers_enabled: false,
+        ..Default::default()
+    })
+    .unwrap();
+    let mut invalid = crate::preferences::PresentationPreferences::default();
+    invalid.appearance = "neon".into();
+    assert!(app.save_presentation_preferences(invalid).is_err());
+    let kinds: Vec<ChangeKind> = available(&app, start)
+        .into_iter()
+        .map(|notice| notice.kind)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            ChangeKind::SettingsChanged {
+                area: SettingsArea::Presentation
+            },
+            ChangeKind::SettingsChanged {
+                area: SettingsArea::Agent
+            },
+        ]
+    );
+    assert!(!app.agent_switches().unwrap().mcp_servers_enabled);
+    assert_eq!(app.agent_configuration().unwrap(), None);
+}
+
 /// SCN-204: each catalog commit publishes `CatalogChanged` after its commit, in commit order,
 /// carrying the generation that the published catalog (a refetch) reports.
 #[test]
@@ -76,7 +112,11 @@ fn catalog_notices_carry_the_generation_a_refetch_returns() {
     let app = projects.app();
     let start = app.latest_change_sequence();
     let project = app
-        .add_project(&projects.path("project"), "Project")
+        .add_project(
+            &projects.path("project"),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap()
         .project_id;
     projects.write("project/specs/Second/README.md", b"# Second\n");
@@ -154,6 +194,17 @@ fn a_conversation_post_publishes_the_version_a_refetch_returns() {
     crate::conversations::publish_changed(&app.writer().unwrap(), &fixture.conversation_id)
         .unwrap();
     assert_eq!(app.latest_change_sequence(), latest);
+}
+
+#[test]
+fn an_unreadable_conversation_commit_publishes_one_resync() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let before = app.latest_change_sequence();
+    crate::conversations::publish_changed(&app.writer().unwrap(), "missing-discussion").unwrap();
+    let notices = available(&app, before);
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0].kind, ChangeKind::Resync);
 }
 
 /// A transaction that rolls back publishes nothing, and no notice can be appended while a
@@ -262,8 +313,10 @@ fn versioned_notices_skip_versions_already_published() {
         run_id: "run".into(),
         version: 1,
     }));
+    // Unversioned notices are always published.
     assert!(feed.publish(recovery("spec")));
     assert!(feed.publish(recovery("spec")));
+    // Five notices were published: runs 2 and 3, the steering notice and both recovery notices.
     assert_eq!(feed.latest_sequence(), 5);
 }
 

@@ -1,0 +1,74 @@
+/* Split view: panes separated by a 1 px divider with a wider invisible hit area. */
+.ps-split {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.ps-split[data-dragging] {
+  user-select: none;
+}
+
+.ps-split[data-orientation="vertical"] {
+  flex-direction: column;
+}
+
+.ps-split-pane {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.ps-split-pane[hidden] {
+  display: none;
+}
+
+.ps-split-pane[data-flexible="true"] {
+  flex: 1 1 0;
+}
+
+.ps-split-divider {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 1px;
+  background: var(--color-divider);
+  outline: none;
+}
+
+.ps-split-divider::before {
+  position: absolute;
+  content: "";
+}
+
+.ps-split[data-orientation="horizontal"] > .ps-split-divider {
+  cursor: col-resize;
+}
+
+.ps-split[data-orientation="horizontal"] > .ps-split-divider::before {
+  inset: 0 calc(var(--size-divider-hit) / -2);
+}
+
+.ps-split[data-orientation="vertical"] > .ps-split-divider {
+  cursor: row-resize;
+}
+
+.ps-split[data-orientation="vertical"] > .ps-split-divider::before {
+  inset: calc(var(--size-divider-hit) / -2) 0;
+}
+
+.ps-split-divider:focus-visible {
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+@media (forced-colors: active) {
+  .ps-split-divider {
+    background: CanvasText;
+  }
+}

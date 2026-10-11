@@ -2,7 +2,10 @@
 
 // The renderer's only contact with its host. Every host supplies, before the renderer loads:
 //   window.peerSpecProtocol  the content of protocol.json (generated from the Rust constants);
-//   window.peerSpecHost      { post(name, payload), assetURL(ref), documentURL(ref), citationURL(ref) }.
+//   window.peerSpecHost      { post(name, payload), assetURL(ref), documentURL(ref), citationURL(ref) }, and
+//                            optionally viewport, when the host owns scrolling and sizes the frame to the
+//                            document: { offset() -> { x, y }, height(), scrollTo(x, y) } in document CSS
+//                            pixels (hosts/tauri.js). Without it the window scrolls the document.
 // See hosts/webkit.js for the native macOS WebKit host. Nothing here names a URL scheme or platform API.
 (function () {
   const protocol = window.peerSpecProtocol;

@@ -21,7 +21,10 @@ impl Fixture {
             .open_specification(root.join("spec").to_str().unwrap())
             .unwrap();
         let draft = app
-            .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+            .start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&spec.id),
+                &uuid::Uuid::new_v4().to_string(),
+            )
             .unwrap();
         let draft = app
             .save_draft(
@@ -37,11 +40,12 @@ impl Fixture {
         let run = AgentRun {
             run_id: uuid::Uuid::new_v4().to_string(),
             conversation_id: receipt.conversation_id,
-            specification_id: spec.id,
+            specification_id: Some(spec.id),
+            project_id: None,
             captured_message_version: 1,
             context_id: uuid::Uuid::new_v4().to_string(),
             status: AgentRunStatus::WaitingForAnswers,
-            requested_model: "fixture".into(),
+            requested_model: crate::agent::ModelRef::codex("fixture"),
             requested_reasoning_effort: "high".into(),
             effective_model: None,
             effective_reasoning_effort: None,
@@ -130,6 +134,7 @@ impl Fixture {
             self.run.run_id.clone(),
             ActiveRun {
                 editing_worker: false,
+                phase: Default::default(),
                 conversation_id: self.run.conversation_id.clone(),
                 specification_id: self.run.specification_id.clone(),
                 cancellation,
@@ -149,6 +154,8 @@ impl Drop for Fixture {
                 .wait_for_agents_to_stop(std::time::Duration::from_secs(10))
                 .unwrap()
         );
+        // Close the workbench first: Windows cannot remove files that are still open.
+        self.app = None;
         std::fs::remove_dir_all(&self.root).unwrap();
     }
 }

@@ -6,9 +6,12 @@ use sha2::{Digest, Sha256};
 
 /// Exact local discussion scope and retained evidence, protected by an opaque optimistic token.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct DiscussionDeletionPreview {
     pub conversation_id: String,
-    pub specification_id: String,
+    /// The discussion's owner columns: exactly one is set.
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub title: String,
     pub scope: DiscussionScope,
     pub message_count: i64,
@@ -23,7 +26,9 @@ pub struct DiscussionDeletionPreview {
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct DraftDeletionPreview {
     pub draft_id: String,
-    pub specification_id: String,
+    /// The draft's owner columns: exactly one is set.
+    pub specification_id: Option<String>,
+    pub project_id: Option<String>,
     pub title: String,
     pub scope: DiscussionScope,
     pub revision: i64,
@@ -158,6 +163,8 @@ impl Workbench {
             .transient_drafts
             .retain(|_, draft| draft.draft.conversation_id.as_deref() != Some(conversation_id));
         super::publish_changed(&state, conversation_id)?;
+        // Its follow-ups were removed with it (a trigger of the follow-up schema).
+        crate::agent::publish_follow_ups(&state, conversation_id)?;
         Ok(())
     }
 
@@ -282,7 +289,15 @@ fn transient_draft_preview(draft: &Draft) -> Result<DraftDeletionPreview, Workbe
     let mut hash = Sha256::new();
     hash.update(draft.id.as_bytes());
     hash.update([0]);
-    hash.update(draft.specification_id.as_bytes());
+    match draft.owner()? {
+        DiscussionOwner::Specification { specification_id } => {
+            hash.update(specification_id.as_bytes())
+        }
+        DiscussionOwner::Project { project_id } => {
+            hash.update(b"project\0");
+            hash.update(project_id.as_bytes());
+        }
+    }
     hash.update([0]);
     hash.update(draft.scope.as_str().as_bytes());
     hash.update([0]);
@@ -290,6 +305,7 @@ fn transient_draft_preview(draft: &Draft) -> Result<DraftDeletionPreview, Workbe
     Ok(DraftDeletionPreview {
         draft_id: draft.id.clone(),
         specification_id: draft.specification_id.clone(),
+        project_id: draft.project_id.clone(),
         title: draft.title.clone(),
         scope: draft.scope,
         revision: draft.revision,
@@ -315,23 +331,40 @@ fn discussion_preview(
     id: &str,
 ) -> Result<DiscussionDeletionPreview, WorkbenchError> {
     let conversation = required_conversation(&store.connection, id)?;
+    // A joined specification's discussions are the host's; deleting the local copy would only
+    // hide it here while everyone else keeps it.
+    if crate::collaboration::replica::owns_discussion(
+        &store.connection,
+        conversation.specification_id.as_deref(),
+        conversation.project_id.as_deref(),
+    )? {
+        return Err(conflict(
+            "Only the host can delete a discussion of a shared specification.",
+        ));
+    }
+    crate::review::creation::require_no_preparing(&store.connection, id)?;
     let active: bool = store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE conversation_id=?1) OR EXISTS(SELECT 1 FROM agent_runs WHERE conversation_id=?1 AND json_extract(snapshot,'$.status') IN ('Preparing','Running','WaitingForAnswers','Applying'))", [id], |r| r.get(0))?;
     if active {
         return Err(conflict(
             "Stop this discussion's active agent run before deleting it.",
         ));
     }
-    crate::review::require_no_reservation(&store.connection, &conversation.specification_id)?;
+    // Source reservations belong to a specification; a project discussion has no source.
+    if let Some(specification_id) = &conversation.specification_id {
+        crate::review::require_no_reservation(&store.connection, specification_id)?;
+    }
     let count = |sql: &str| -> Result<i64, WorkbenchError> {
         Ok(store.connection.query_row(sql, [id], |r| r.get(0))?)
     };
     let mut hash = Sha256::new();
     for sql in [
-        "SELECT json_array(id,specification_id,title,scope,message_version,resolution_version,resolved) FROM conversations WHERE id=?1",
+        "SELECT json_array(id,specification_id,project_id,title,scope,message_version,resolution_version,resolved) FROM conversations WHERE id=?1",
         "SELECT json_array(id,revision) FROM drafts WHERE conversation_id=?1 ORDER BY id",
         "SELECT json_array(id,snapshot) FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal",
         "SELECT json_array(a.run_id,a.digest) FROM agent_admissions a WHERE EXISTS (SELECT 1 FROM json_each(a.input, '$.review_comments.discussions') d WHERE json_extract(d.value, '$.conversation_id')=?1) ORDER BY a.run_id",
         "SELECT json_array(id,evidence,status) FROM proposals WHERE conversation_id=?1 ORDER BY ordinal",
+        "SELECT json_array(id,evidence,status,specification_id,decided_at) FROM creation_proposals WHERE conversation_id=?1 ORDER BY ordinal",
+        "SELECT json_array(o.id,o.state,o.manifest,o.specification_id) FROM creation_operations o JOIN creation_proposals p ON p.id=o.creation_proposal_id WHERE p.conversation_id=?1 ORDER BY o.id",
         "SELECT json_array(o.id,o.journal) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1 ORDER BY o.id",
         "SELECT json_array(q.run_id,q.request_id,q.revision) FROM agent_question_drafts q JOIN agent_runs r ON r.id=q.run_id WHERE r.conversation_id=?1 ORDER BY q.run_id,q.request_id",
         "SELECT json_array(request_id,version) FROM discussion_reattachments WHERE conversation_id=?1 ORDER BY version",
@@ -341,6 +374,7 @@ fn discussion_preview(
     Ok(DiscussionDeletionPreview {
         conversation_id: conversation.id,
         specification_id: conversation.specification_id,
+        project_id: conversation.project_id,
         title: conversation.title,
         scope: conversation.scope,
         message_count: count("SELECT COUNT(*) FROM messages WHERE conversation_id=?1")?,
@@ -348,9 +382,11 @@ fn discussion_preview(
         retained_run_count: count(
             "SELECT COUNT(*) FROM agent_runs r WHERE r.conversation_id=?1 OR EXISTS (SELECT 1 FROM agent_admissions a, json_each(a.input, '$.review_comments.discussions') d WHERE a.run_id=r.id AND json_extract(d.value, '$.conversation_id')=?1)",
         )?,
-        retained_proposal_count: count("SELECT COUNT(*) FROM proposals WHERE conversation_id=?1")?,
+        retained_proposal_count: count(
+            "SELECT (SELECT COUNT(*) FROM proposals WHERE conversation_id=?1)+(SELECT COUNT(*) FROM creation_proposals WHERE conversation_id=?1)",
+        )?,
         retained_source_operation_count: count(
-            "SELECT COUNT(*) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1",
+            "SELECT (SELECT COUNT(*) FROM source_operations o JOIN proposals p ON p.id=o.proposal_id WHERE p.conversation_id=?1)+(SELECT COUNT(*) FROM creation_operations o JOIN creation_proposals p ON p.id=o.creation_proposal_id WHERE p.conversation_id=?1)",
         )?,
         revision_token: hash
             .finalize()
@@ -374,12 +410,13 @@ fn draft_preview(
     hash_rows(
         connection,
         &mut hash,
-        "SELECT json_array(id,specification_id,scope,revision) FROM drafts WHERE id=?1",
+        "SELECT json_array(id,specification_id,project_id,scope,revision) FROM drafts WHERE id=?1",
         id,
     )?;
     Ok(DraftDeletionPreview {
         draft_id: draft.id,
         specification_id: draft.specification_id,
+        project_id: draft.project_id,
         title: draft.title,
         scope: draft.scope,
         revision: draft.revision,

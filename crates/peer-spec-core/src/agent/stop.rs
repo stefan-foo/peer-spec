@@ -94,8 +94,13 @@ impl StopCheckpoint {
                     return Err(error);
                 }
                 if failed == 1 {
-                    eprintln!(
-                        "Peer Spec: the stop request of a running turn could not be read ({error}); retrying."
+                    // The code only: an error's text can name paths and database rows.
+                    crate::diagnostics_log::warning(
+                        "agent.stop",
+                        format_args!(
+                            "the stop request of a running turn could not be read ({}); retrying.",
+                            error.code()
+                        ),
                     );
                 }
                 Ok(())
@@ -118,7 +123,7 @@ impl StopCheckpoint {
         let requested = {
             let reads = durable.core.reads().map_err(|error| match error {
                 WorkbenchError::Closed(_) => error,
-                _ => super::transport::unavailable("Workbench storage is unavailable."),
+                _ => super::unavailable("Workbench storage is unavailable."),
             })?;
             super::persistence::cancellation_requested(&reads, &durable.run_id)?
         };

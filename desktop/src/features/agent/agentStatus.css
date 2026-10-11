@@ -1,0 +1,136 @@
+/* A single quiet title-bar item, accent-filled only when the core reports attention. */
+.agent-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+}
+/* Sized like the neighbouring toolbar items; the text appears only while working or needed. */
+.agent-status-button {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: var(--size-toolbar-item);
+  min-height: var(--size-toolbar-item);
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-medium);
+  white-space: nowrap;
+}
+.agent-status-button[data-state="idle"],
+.agent-status-button[data-state="loading"] {
+  padding: 0;
+}
+.agent-status-button:hover {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+.agent-status-button[aria-expanded="true"] {
+  background: var(--color-borderless-pressed);
+}
+.agent-status-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+.agent-status-glyph {
+  display: inline-flex;
+}
+.agent-status-button[data-state="needs-you"],
+.agent-status-button[data-state="needs-you"]:hover {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+}
+.agent-status-working-glyph {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1.5px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: agent-status-spin 1.2s linear infinite;
+}
+.agent-status-working-glyph svg {
+  display: none;
+}
+@keyframes agent-status-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .agent-status-working-glyph {
+    animation: none;
+    border: 0;
+  }
+  .agent-status-working-glyph svg {
+    display: block;
+  }
+}
+.agent-status-popover {
+  position: fixed;
+  z-index: 1000;
+  box-sizing: border-box;
+  width: min(480px, calc(100vw - 16px));
+  max-height: calc(100vh - 56px);
+  overflow: auto;
+  padding: var(--space-5);
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+}
+.agent-status-popover h2 {
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-body);
+}
+.agent-status-popover h3 {
+  margin: 0;
+  font-size: var(--font-size-callout);
+}
+.agent-status-popover section + section {
+  margin-top: var(--space-4);
+}
+.agent-status-popover section > h3,
+.agent-status-section-heading {
+  min-height: 24px;
+  margin-bottom: var(--space-2);
+}
+.agent-status-popover section > h3 {
+  display: flex;
+  align-items: center;
+}
+.agent-status-popover p {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+.agent-status-section-heading,
+.agent-status-mode,
+.agent-status-working-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.agent-status-section-heading {
+  justify-content: space-between;
+}
+.agent-status-working-row .home-waiting-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.agent-status-popover footer {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin-top: var(--space-5);
+  padding-top: var(--space-4);
+  border-top: 0.5px solid var(--color-field-border);
+}

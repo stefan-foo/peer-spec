@@ -1,0 +1,84 @@
+{
+  "$schema": "https://schema.tauri.app/config/3.0.0-alpha.4",
+  "productName": "Peer Spec",
+  "mainBinaryName": "peer-spec-desktop",
+  "identifier": "local.peerspec.desktop",
+  "build": {
+    "frontendDist": "../../desktop/dist",
+    "devUrl": "http://127.0.0.1:5173",
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": {
+      "pattern": {
+        "use": "isolation",
+        "options": { "dir": "isolation" }
+      },
+      "csp": {
+        "default-src": "'self'",
+        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost",
+        "script-src": "'self'",
+        "style-src": "'self' 'sha256-YEercZJImS+vUX2bz7vkQ0aA4rtBIPLuCEWz+yraQ/g='",
+        "img-src": "'self'",
+        "font-src": "'self'",
+        "connect-src": "ipc: http://ipc.localhost",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "devCsp": {
+        "default-src": "'self'",
+        "frame-src": "http://peerspec-renderer.localhost peerspec-renderer://localhost",
+        "script-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
+        "style-src": "'self' 'unsafe-inline' http://127.0.0.1:5173",
+        "img-src": "'self' http://127.0.0.1:5173",
+        "font-src": "'self' http://127.0.0.1:5173",
+        "connect-src": "ipc: http://ipc.localhost ws://127.0.0.1:5173 http://127.0.0.1:5173",
+        "object-src": "'none'",
+        "base-uri": "'none'",
+        "form-action": "'none'"
+      },
+      "capabilities": [
+        "application",
+        "window-chrome-windows",
+        "app-commands",
+        "window-chrome-macos",
+        "window-discussion"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": [
+      "nsis",
+      "deb",
+      "app",
+      "dmg"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "cef": {
+      "embed": true
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "skip"
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "compression": "lzma"
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "14.0"
+    }
+  }
+}

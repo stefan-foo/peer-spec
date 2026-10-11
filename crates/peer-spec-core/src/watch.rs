@@ -4,8 +4,8 @@
 //!
 //! **Event sources are platform integration** (AGENTS.md). The native app keeps its FSEvents
 //! streams, configures them from [`Workbench::watch_roots`] and forwards the changed paths to
-//! [`Workbench::note_file_events`]. SPEC-004 adds in-core event sources for other platforms; they
-//! feed the same entry point.
+//! [`Workbench::note_file_events`]. The core's own `notify` source ([`Workbench::start_file_events`],
+//! SPEC-008 T1.16, D25) feeds the same entry point; see `file_events`.
 //!
 //! **Owners and sources.** An owner is a project or the set of standalone specifications. Its
 //! sources are the locations whose change can affect its catalog rows: a project's configured
@@ -34,8 +34,8 @@
 //! decides what is due and submits jobs.
 //!
 //! **Open documents.** The interface registers the documents it displays with their revision
-//! ([`Workbench::set_open_documents`]). After an owner's scan, each registered document of that
-//! owner is checked with the bounded `document_revision` read (no rendering) and a
+//! ([`Workbench::set_open_documents_for_view`]). After an owner's scan, each registered document
+//! of that owner is checked with the bounded `document_revision` read (no rendering) and a
 //! `DocumentChanged` notice is published when its revision differs from the registered one.
 //!
 //! **Failures.** A watch scan has no caller. Cancellation (a newer scan), a conflict or an
@@ -46,10 +46,12 @@
 //! Dependencies: execution (timer and lanes), operations (scan keys), the shared core state.
 use crate::execution::{self, Executor, Lane, recover_lock};
 use crate::operations::ScanKind;
+use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CatalogSnapshot, ChangeKind, CoreState, OperationOutcome, ProjectRow,
-    SpecificationRow, Workbench, WorkbenchError, files,
+    SpecificationRow, Workbench, WorkbenchError, files, platform,
 };
+use file_events::FileEventSource;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::future::Future;
@@ -61,6 +63,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 use std::time::{Duration, Instant};
+
+mod file_events;
 
 /// Quiet time after the last event of an owner before its refresh starts.
 const DEBOUNCE: Duration = Duration::from_millis(300);
@@ -112,6 +116,7 @@ pub struct WatchRoots {
 
 /// A document the interface displays, with the revision it displays.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct OpenDocument {
     pub specification_id: String,
     pub relative_path: String,
@@ -134,6 +139,17 @@ impl Workbench {
         self.core.watch().note_file_events(&self.core, paths)
     }
 
+    /// Starts the core's file-event source (REQ-073.5, D25): it watches [`Self::watch_roots`]
+    /// recursively, follows catalog changes, and reports changes through the coalescing path of
+    /// [`Self::note_file_events`]. Interfaces that own an event source (the native app's FSEvents
+    /// streams) do not call it. Opening a workbench starts no watcher; call this once after
+    /// opening. Idempotent. The source stops on [`Self::close`] or when the workbench is dropped.
+    /// Fails with [`WorkbenchError::Io`] when the platform watcher cannot be created; a root that
+    /// cannot be watched is reported as a failed `file-watch:events` operation notice instead.
+    pub fn start_file_events(&self) -> Result<(), WorkbenchError> {
+        self.core.watch().start_file_events(&self.core)
+    }
+
     /// The directories an interface-owned event source should watch for the opened projects and
     /// standalone specifications. Reads the published catalog and checks the folders on disk
     /// without any lock; a folder that is missing, not a directory or reached through a link is
@@ -143,11 +159,19 @@ impl Workbench {
         resolve_watch_roots(published.generation, &published.snapshot)
     }
 
-    /// Replaces the documents the interface displays. Their owners' refreshes check each one for
-    /// a change of its saved bytes. Fails with [`WorkbenchError::Limit`] above 64 documents and
-    /// with [`WorkbenchError::InvalidInput`] for a repeated specification and path.
-    pub fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
-        self.core.watch().set_open_documents(documents)
+    /// Replaces one view's displayed documents without changing registrations of other views.
+    /// Their owners' refreshes check each one for a change of its saved bytes. An empty list
+    /// releases the view. Registrations are session-only; the combined list is bounded to 64
+    /// entries ([`WorkbenchError::Limit`]), and repeated specification paths within a view are
+    /// refused ([`WorkbenchError::InvalidInput`]).
+    pub fn set_open_documents_for_view(
+        &self,
+        view_id: &str,
+        documents: Vec<OpenDocument>,
+    ) -> Result<(), WorkbenchError> {
+        self.core
+            .watch()
+            .set_open_documents_for_view(view_id, documents)
     }
 }
 
@@ -159,6 +183,8 @@ impl Workbench {
 /// holds the core until it settles, like a run worker.
 pub(crate) struct ProjectWatchSet {
     state: Mutex<WatchState>,
+    /// The core's file-event source once started; a leaf lock like `state`.
+    source: Mutex<Option<FileEventSource>>,
 }
 
 struct WatchState {
@@ -166,7 +192,7 @@ struct WatchState {
     /// Deadlines that have a live alarm. The earliest one covers every later deadline: when it
     /// fires it re-arms for whatever is still pending.
     armed: BTreeSet<Instant>,
-    open_documents: Vec<OpenDocument>,
+    open_documents: BTreeMap<String, Vec<OpenDocument>>,
 }
 
 impl ProjectWatchSet {
@@ -179,9 +205,33 @@ impl ProjectWatchSet {
             state: Mutex::new(WatchState {
                 coalescer: Coalescer::new(debounce, max_wait),
                 armed: BTreeSet::new(),
-                open_documents: Vec::new(),
+                open_documents: BTreeMap::new(),
             }),
+            source: Mutex::new(None),
         }
+    }
+
+    /// Starts the file-event source unless it is running. See [`Workbench::start_file_events`].
+    pub(crate) fn start_file_events(&self, core: &Arc<CoreState>) -> Result<(), WorkbenchError> {
+        let mut source = recover_lock(&self.source);
+        if source.is_none() {
+            *source = Some(FileEventSource::start(core)?);
+        }
+        Ok(())
+    }
+
+    /// Tells a running source that its watch roots may have changed: the published catalog
+    /// changed, or a watched root was removed or recreated. Never blocks on file-system work, so
+    /// the publication or event delivery that calls it is not delayed.
+    pub(crate) fn watch_roots_changed(&self) {
+        if let Some(source) = recover_lock(&self.source).as_ref() {
+            source.roots_changed();
+        }
+    }
+
+    /// Stops the file-event source, if running.
+    pub(crate) fn stop_file_events(&self) {
+        recover_lock(&self.source).take();
     }
 
     fn lock(&self) -> MutexGuard<'_, WatchState> {
@@ -341,13 +391,15 @@ impl ProjectWatchSet {
         let candidates: Vec<OpenDocument> = self
             .lock()
             .open_documents
-            .iter()
+            .values()
+            .flatten()
             .filter(|document| {
                 owner_of_specification(&catalog, &document.specification_id).as_ref() == Some(owner)
             })
             .cloned()
             .collect();
         let mut failure = None;
+        let mut published = BTreeSet::new();
         for document in candidates {
             cancellation.check()?;
             match core.document_revision(
@@ -361,7 +413,8 @@ impl ProjectWatchSet {
                     let advanced = self
                         .lock()
                         .open_documents
-                        .iter_mut()
+                        .values_mut()
+                        .flatten()
                         .find(|open| {
                             open.specification_id == document.specification_id
                                 && open.relative_path == document.relative_path
@@ -369,7 +422,12 @@ impl ProjectWatchSet {
                         })
                         .map(|open| open.revision = revision.clone())
                         .is_some();
-                    if advanced {
+                    if advanced
+                        && published.insert((
+                            document.specification_id.clone(),
+                            document.relative_path.clone(),
+                        ))
+                    {
                         core.changes().publish(ChangeKind::DocumentChanged {
                             specification_id: document.specification_id,
                             relative_path: document.relative_path,
@@ -391,12 +449,11 @@ impl ProjectWatchSet {
         failure.map_or(Ok(()), Err)
     }
 
-    fn set_open_documents(&self, documents: Vec<OpenDocument>) -> Result<(), WorkbenchError> {
-        if documents.len() > OPEN_DOCUMENT_LIMIT {
-            return Err(WorkbenchError::Limit(format!(
-                "At most {OPEN_DOCUMENT_LIMIT} open documents can be watched."
-            )));
-        }
+    fn set_open_documents_for_view(
+        &self,
+        view_id: &str,
+        documents: Vec<OpenDocument>,
+    ) -> Result<(), WorkbenchError> {
         let mut keys = BTreeSet::new();
         for document in &documents {
             if !keys.insert((&document.specification_id, &document.relative_path)) {
@@ -406,7 +463,23 @@ impl ProjectWatchSet {
                 )));
             }
         }
-        self.lock().open_documents = documents;
+        let mut state = self.lock();
+        let other_count: usize = state
+            .open_documents
+            .iter()
+            .filter(|(id, _)| id.as_str() != view_id)
+            .map(|(_, documents)| documents.len())
+            .sum();
+        if other_count + documents.len() > OPEN_DOCUMENT_LIMIT {
+            return Err(WorkbenchError::Limit(format!(
+                "At most {OPEN_DOCUMENT_LIMIT} open documents can be watched."
+            )));
+        }
+        if documents.is_empty() {
+            state.open_documents.remove(view_id);
+        } else {
+            state.open_documents.insert(view_id.to_owned(), documents);
+        }
         Ok(())
     }
 }
@@ -607,8 +680,8 @@ fn resolve_owners(catalog: &CatalogSnapshot) -> Vec<ResolvedOwner> {
         let sources = project
             .roots
             .iter()
-            .filter_map(|root| files::relative_path(root).ok())
-            .map(|relative| base.join(relative))
+            .filter_map(|root| SpecPath::parse(root).ok())
+            .map(|relative| files::os_path(&base, &relative))
             .collect();
         owners.push(ResolvedOwner::new(
             WatchOwner::Project {
@@ -697,18 +770,44 @@ fn project_watch_paths(project: &ProjectRow) -> BTreeSet<PathBuf> {
     project
         .roots
         .iter()
-        .filter_map(|root| files::relative_path(root).ok())
+        .filter_map(|root| SpecPath::parse(root).ok())
         .filter_map(|relative| nearest_existing_directory(&base, &relative))
         .collect()
+}
+
+/// The directories [`resolve_watch_roots`] would watch if they existed: every project root and
+/// each standalone specification's parent and folder. A missing one is watched through an
+/// ancestor (or not at all), so the event source asks cheaply whether one has appeared.
+fn desired_watch_directories(catalog: &CatalogSnapshot) -> BTreeSet<PathBuf> {
+    let project_roots = catalog.projects.iter().filter_map(|project| {
+        normalized(&project.path).map(|base| {
+            project
+                .roots
+                .iter()
+                .filter_map(|root| SpecPath::parse(root).ok())
+                .map(move |relative| {
+                    relative
+                        .names()
+                        .fold(base.clone(), |path, name| path.join(name))
+                })
+        })
+    });
+    let standalone = catalog
+        .standalone_specs
+        .iter()
+        .filter_map(|specification| normalized(&specification.path))
+        .flat_map(|path| [path.parent().map(Path::to_path_buf), Some(path)])
+        .flatten();
+    project_roots.flatten().chain(standalone).collect()
 }
 
 /// Walks `relative` below `base` and returns the deepest directory that exists, so a root that is
 /// created later is noticed through its parent. A component that is a file, a link or reached
 /// through a link ends the walk without a result.
-fn nearest_existing_directory(base: &Path, relative: &Path) -> Option<PathBuf> {
+fn nearest_existing_directory(base: &Path, relative: &SpecPath) -> Option<PathBuf> {
     let mut current = base.to_path_buf();
-    for component in relative.components() {
-        let candidate = current.join(component);
+    for name in relative.names() {
+        let candidate = current.join(name);
         match std::fs::symlink_metadata(&candidate) {
             Ok(metadata) if metadata.is_dir() && is_canonical(&candidate) => current = candidate,
             Ok(_) => return None,
@@ -736,8 +835,9 @@ fn is_plain_directory(path: &Path) -> bool {
         && is_canonical(path)
 }
 
+/// Whether `path` is already the platform's one canonical spelling (no link, no verbatim prefix).
 fn is_canonical(path: &Path) -> bool {
-    std::fs::canonicalize(path).is_ok_and(|resolved| resolved == path)
+    platform::canonicalize(path).is_ok_and(|resolved| resolved == path)
 }
 
 // ---------------------------------------------------------------------------------------------

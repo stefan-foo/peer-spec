@@ -9,7 +9,7 @@
 //! transaction committed and before the writer is released, so notice sequence follows commit
 //! order and a notice's version is always committed (a refetch sees at least that version).
 //! Notices are never published from inside an open transaction; a rolled-back transaction
-//! therefore publishes nothing. Versioned kinds (conversation, run, steering, editing) are
+//! therefore publishes nothing. Versioned kinds (conversation, run, steering, follow-ups, editing) are
 //! published only when their version advanced past the last one published for the same record,
 //! so a path that re-publishes without a new commit adds nothing. A version that cannot be read
 //! after a commit is published as [`ChangeKind::Resync`] instead of being dropped. Notices that
@@ -36,7 +36,13 @@
 //! Lock order: writer, then catalog, then this feed's lock. The feed lock is held only to append
 //! or copy notices and never while waiting; wakers are woken after it is released.
 //!
-//! Dependencies: execution (timer) and the error type. Committing modules depend on this one.
+//! [`ChangeKind::DiscussionGroupChanged`] is the one notice deduplicated by value: the feed
+//! remembers the derived group and attention it last announced per discussion and publishes when a newly
+//! derived value differs.
+//!
+//! Dependencies: execution (timer), the error type and the discussion attention value. Committing
+//! modules depend on this one.
+use crate::conversations::{DiscussionAttention, DiscussionGroup};
 use crate::execution::{Executor, Sleep, recover_lock};
 use crate::{Workbench, WorkbenchError};
 use std::collections::{HashMap, VecDeque};
@@ -56,7 +62,9 @@ pub const LONGEST_WAIT: Duration = Duration::from_secs(600);
 const REMEMBERED_VERSIONS: usize = 4096;
 
 /// One published change, numbered in publication order.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ChangeNotice {
     /// Increases by one per notice of this workbench, starting at 1.
     pub sequence: u64,
@@ -65,8 +73,24 @@ pub struct ChangeNotice {
 
 /// What changed. Each versioned kind carries the committed version that a refetch returns at
 /// least.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ChangeKind {
+    /// Collaboration runtime phase changed, including a failed preference commit. Re-read it.
+    /// The optional durable preference generation is context, not a deduplication version:
+    /// several runtime phases can change without another preference commit.
+    CollaborationChanged { generation: Option<u64> },
+    /// A shared specification changed on this device: as host, its state, options, people with
+    /// access, connections, open files, pending requests or invite link; as guest, the replica's
+    /// link, people, presence, role or pending commands. Not versioned and not tied to one commit;
+    /// re-read `Workbench::share_status` or `Workbench::replica_status`.
+    ShareChanged { specification_id: String },
+    /// Immutable creation evidence was published or its review decision changed.
+    CreationProposalChanged {
+        conversation_id: String,
+        proposal_id: String,
+    },
     /// The published catalog changed; `generation` is its publication generation.
     CatalogChanged { generation: u64 },
     /// The core changed or learned of a change to a document's saved bytes; `revision` is the
@@ -88,6 +112,12 @@ pub enum ChangeKind {
     /// A steering request of a run was admitted or changed status; `version` counts the run's
     /// committed steering changes.
     SteeringChanged { run_id: String, version: u64 },
+    /// A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
+    /// removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
+    FollowUpsChanged {
+        conversation_id: String,
+        version: u64,
+    },
     /// A specification's editing mode, options, queue, job state or pause reason changed;
     /// `revision` is the value `Workbench::editing_queue_revision` returns.
     EditingChanged {
@@ -99,15 +129,63 @@ pub enum ChangeKind {
         operation_id: String,
         outcome: OperationOutcome,
     },
+    /// A long operation registered under an interface-chosen identifier reported progress
+    /// (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
+    /// samples are rate-limited by their producer, and a later notice supersedes an earlier one.
+    OperationProgressed {
+        operation_id: String,
+        progress: OperationProgress,
+    },
     /// A specification's recovery state changed: a source operation needs or finished recovery,
     /// or its editing queue could not record why it stopped. Re-read its recovery and activity.
     RecoveryChanged { specification_id: String },
+    /// An application setting was saved (by this or another window of the person's interface):
+    /// re-read the settings of `area`. Not versioned and not tied to a specification; every save
+    /// publishes one, and an interface that made the save may ignore its own notice.
+    SettingsChanged { area: SettingsArea },
+    /// The exclusive group or attention of one or more discussions changed. Re-read the inbox,
+    /// counts and the destination's discussion lists. The fields name the owner: a specification
+    /// (with its project, none for a standalone specification) for specification and block
+    /// discussions, or only the owning project for project discussions. Not versioned; published
+    /// only when a derived value differs from the one last announced (or was not announced yet in
+    /// this session).
+    DiscussionGroupChanged {
+        project_id: Option<String>,
+        specification_id: Option<String>,
+    },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }
 
+/// The saved settings a [`ChangeKind::SettingsChanged`] notice names, one per file of the
+/// person's settings (the data directory's personal settings files) or the app-level table that
+/// holds them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum SettingsArea {
+    /// Appearance, orders, discussion tab layout and the other presentation preferences.
+    Presentation,
+    /// The provider selection: executable, default model and the switches (`settings.toml`).
+    Agent,
+    /// The default model of new discussions.
+    InlineChatDefaults,
+    /// The model of diagram repair.
+    DiagramRepairDefaults,
+    /// Auto-approval of agent changes and the app-level editing options.
+    AgentEdits,
+    /// The comment prompt templates.
+    Prompts,
+    /// The prompt refiner's model and instructions.
+    PromptRefinement,
+    /// The person's name shown to the people they share with (`collaboration-profile.json`).
+    Collaboration,
+}
+
 /// How a registered operation settled.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum OperationOutcome {
     Succeeded,
     /// Stopped at a cancellation checkpoint; nothing further was committed.
@@ -116,6 +194,20 @@ pub enum OperationOutcome {
     Failed {
         code: String,
     },
+}
+
+/// One progress sample of a running operation, as Git reported it on stderr.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OperationProgress {
+    /// The phase as Git names it, for example `Receiving objects`. Git runs with `LC_ALL=C`, so
+    /// the name is English; interfaces may show it or map known names.
+    pub phase: String,
+    /// Units done in this phase.
+    pub completed: u64,
+    /// Units in this phase, absent while Git is still counting.
+    pub total: Option<u64>,
 }
 
 /// The sequence counter, retained window, deduplication versions and waker list of one workbench.
@@ -133,6 +225,9 @@ struct FeedState {
     retained: VecDeque<ChangeNotice>,
     /// The last published version per versioned record.
     published: HashMap<VersionKey, u64>,
+    /// The derived attention and group last announced per discussion, for
+    /// [`ChangeKind::DiscussionGroupChanged`]. Bounded like `published`.
+    attention: HashMap<String, GroupObservation>,
     waiters: Vec<(u64, Waker)>,
     next_waiter: u64,
     /// Set once by [`ChangeFeed::close`]; every wait then fails with [`WorkbenchError::Closed`].
@@ -144,7 +239,18 @@ enum VersionKey {
     Conversation(String),
     Run(String),
     Steering(String),
+    FollowUps(String),
     Editing(String),
+}
+
+/// The last announced owner and derived groups of a discussion. An owner move changes both
+/// lists even when a resolved discussion has no attention or group.
+#[derive(PartialEq, Eq)]
+struct GroupObservation {
+    project_id: Option<String>,
+    specification_id: Option<String>,
+    attention: Option<DiscussionAttention>,
+    group: Option<DiscussionGroup>,
 }
 
 impl ChangeKind {
@@ -173,6 +279,10 @@ impl ChangeKind {
             Self::SteeringChanged { run_id, version } => {
                 Some((VersionKey::Steering(run_id.clone()), *version))
             }
+            Self::FollowUpsChanged {
+                conversation_id,
+                version,
+            } => Some((VersionKey::FollowUps(conversation_id.clone()), *version)),
             Self::EditingChanged {
                 specification_id,
                 revision,
@@ -189,6 +299,7 @@ impl ChangeFeed {
                 latest: 0,
                 retained: VecDeque::with_capacity(SUBSCRIBER_QUEUE),
                 published: HashMap::new(),
+                attention: HashMap::new(),
                 waiters: Vec::new(),
                 next_waiter: 0,
                 closed: false,
@@ -205,7 +316,50 @@ impl ChangeFeed {
     pub(crate) fn publish(&self, kind: ChangeKind) -> bool {
         // A panic cannot leave the feed half-updated in a way later calls cannot handle: the
         // window, counter and waiter list are each updated by single operations.
+        let state = recover_lock(&self.state);
+        self.append(state, kind)
+    }
+
+    /// Records the group and attention just derived from committed rows for discussions of one
+    /// owner (`specification_id`, or a project discussion's `project_id` alone) and appends one [`ChangeKind::DiscussionGroupChanged`] when any of
+    /// its owner or derived value differs from what was last announced, or was never announced. Returns whether
+    /// a notice was appended.
+    pub(crate) fn publish_groups(
+        &self,
+        project_id: Option<String>,
+        specification_id: Option<&str>,
+        observed: Vec<(String, Option<DiscussionAttention>, Option<DiscussionGroup>)>,
+    ) -> bool {
         let mut state = recover_lock(&self.state);
+        let mut changed = false;
+        for (conversation_id, attention, group) in observed {
+            let derived = GroupObservation {
+                project_id: project_id.clone(),
+                specification_id: specification_id.map(str::to_owned),
+                attention,
+                group,
+            };
+            if state.attention.get(&conversation_id) != Some(&derived) {
+                if state.attention.len() >= REMEMBERED_VERSIONS {
+                    state.attention.clear();
+                }
+                state.attention.insert(conversation_id, derived);
+                changed = true;
+            }
+        }
+        changed
+            && self.append(
+                state,
+                ChangeKind::DiscussionGroupChanged {
+                    project_id,
+                    specification_id: specification_id.map(str::to_owned),
+                },
+            )
+    }
+
+    /// Appends `kind` under the held feed lock and wakes every waiting subscriber, skipping a
+    /// versioned kind whose version was already published.
+    fn append(&self, mut state: std::sync::MutexGuard<'_, FeedState>, kind: ChangeKind) -> bool {
         if let Some((key, version)) = kind.version_key() {
             if state
                 .published
@@ -250,6 +404,39 @@ impl ChangeFeed {
         recover_lock(&self.state).latest
     }
 
+    /// The notices after `after` without waiting: those available, or one [`ChangeKind::Resync`]
+    /// when `after` is outside the retained window (as [`Workbench::wait_for_changes`] reports).
+    /// For core threads that follow the feed by polling; a closed feed reports nothing.
+    pub(crate) fn notices_after(&self, after: u64) -> Vec<ChangeNotice> {
+        let state = recover_lock(&self.state);
+        if state.closed {
+            return Vec::new();
+        }
+        Self::available(&state, after)
+    }
+
+    /// The notices after `after` in `state`, or one Resync outside the retained window.
+    fn available(state: &FeedState, after: u64) -> Vec<ChangeNotice> {
+        let outside_window = after > state.latest
+            || state
+                .retained
+                .front()
+                .is_some_and(|oldest| after.saturating_add(1) < oldest.sequence);
+        if outside_window {
+            vec![ChangeNotice {
+                sequence: state.latest,
+                kind: ChangeKind::Resync,
+            }]
+        } else {
+            state
+                .retained
+                .iter()
+                .filter(|notice| notice.sequence > after)
+                .cloned()
+                .collect()
+        }
+    }
+
     /// Returns the notices after `after`, or one [`ChangeKind::Resync`] when `after` is outside
     /// the retained window. When none are available, registers (or refreshes) `waker` under
     /// `waiter` and returns `None`; checking and registering happen under one lock, so a notice
@@ -267,24 +454,7 @@ impl ChangeFeed {
             }
             return Some(Err(closed()));
         }
-        let outside_window = after > state.latest
-            || state
-                .retained
-                .front()
-                .is_some_and(|oldest| after.saturating_add(1) < oldest.sequence);
-        let notices = if outside_window {
-            vec![ChangeNotice {
-                sequence: state.latest,
-                kind: ChangeKind::Resync,
-            }]
-        } else {
-            state
-                .retained
-                .iter()
-                .filter(|notice| notice.sequence > after)
-                .cloned()
-                .collect()
-        };
+        let notices = Self::available(&state, after);
         if !notices.is_empty() {
             if let Some(id) = waiter.take() {
                 state.waiters.retain(|(waiting, _)| *waiting != id);

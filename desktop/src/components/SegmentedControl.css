@@ -1,0 +1,74 @@
+/*
+ * Segmented control: a translucent track with a raised selected segment (macOS segmented picker),
+ * 22 px tall in total (19 px small).
+ */
+.ps-segmented {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 1px;
+  height: var(--size-control-height);
+  padding: 2px;
+  background: var(--color-segment-track);
+  border-radius: 7px;
+}
+
+.ps-segmented[data-size="small"] {
+  height: var(--size-control-height-small);
+  padding: 1.5px;
+  border-radius: 6px;
+}
+
+.ps-segment {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0 var(--space-3-5);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  line-height: 1;
+  color: var(--color-text);
+  white-space: nowrap;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: default;
+  user-select: none;
+  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.ps-segmented[data-size="small"] .ps-segment {
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-caption);
+  border-radius: 4.5px;
+}
+
+.ps-segment:hover:not(:disabled):not([data-selected="true"]) {
+  background: var(--color-borderless-hover);
+}
+
+.ps-segment[data-selected="true"] {
+  background: var(--color-segment-selected);
+  box-shadow: var(--shadow-control);
+}
+
+.ps-segment:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+.ps-segment:disabled {
+  color: var(--color-text-disabled);
+}
+
+.ps-segment[data-selected="true"]:disabled {
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  .ps-segment[data-selected="true"] {
+    color: HighlightText;
+    background: Highlight;
+  }
+}

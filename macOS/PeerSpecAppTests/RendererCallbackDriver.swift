@@ -887,7 +887,9 @@ private final class RendererCallbackProbe: NSObject, WKNavigationDelegate, WKScr
     var failure: String?
     init(rendererURL: URL) { self.rendererURL = rendererURL }
     func start() {
-        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 700, height: 400))
+        let configuration = WKWebViewConfiguration()
+        installRendererHost(on: configuration, rendererURL: rendererURL)
+        let web = WKWebView(frame: NSRect(x: 0, y: 0, width: 700, height: 400), configuration: configuration)
         web.navigationDelegate = self
         let window = NSWindow(contentRect: web.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.alphaValue = 0
@@ -944,7 +946,9 @@ private final class DocumentRefreshProbe: NSObject, WKNavigationDelegate {
     init(rendererURL: URL) { self.rendererURL = rendererURL }
 
     func start() {
-        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
+        let configuration = WKWebViewConfiguration()
+        installRendererHost(on: configuration, rendererURL: rendererURL)
+        let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 900, height: 600), configuration: configuration)
         view.navigationDelegate = self
         let window = NSWindow(contentRect: view.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         window.alphaValue = 0

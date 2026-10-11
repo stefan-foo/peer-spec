@@ -38,10 +38,140 @@ CREATE TABLE proposals (
             operation_id TEXT NOT NULL UNIQUE REFERENCES source_operations(id)
         );";
 
+/// Schema 22 → 23 (SPEC-009 design, "Persistence and compatibility"): a proposal's origin is
+/// tagged `local_run` (a required `agent_runs` reference, as before) or `peer_publication` (no
+/// run; the authenticated submitter person, the claimed agent and the shared session operation
+/// that carried it). The table is rebuilt because `run_id` loses its `NOT NULL`; every existing
+/// row is copied unchanged (identity, ordinal, evidence, status, digest version) as `local_run`,
+/// and the references from source operations, conflicts, receipts and predecessors keep naming
+/// the same identities. Older builds refuse a schema 23 store.
+pub(crate) fn upgrade_to_23(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE proposals_v23 (
+            ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id),
+            specification_id TEXT NOT NULL REFERENCES specifications(id),
+            origin TEXT NOT NULL CHECK(origin IN ('local_run','peer_publication')),
+            run_id TEXT REFERENCES agent_runs(id),
+            person_id TEXT REFERENCES people(id),
+            agent_provider TEXT,
+            agent_model TEXT,
+            share_session TEXT,
+            share_operation TEXT,
+            predecessor_id TEXT REFERENCES proposals(id),
+            evidence TEXT NOT NULL, status TEXT NOT NULL,
+            -- Encoding of group_digest and base_revision (crate::digest); the baseline has only 2.
+            digest_version INTEGER NOT NULL CHECK(digest_version=2),
+            CHECK(CASE origin
+                WHEN 'local_run' THEN run_id IS NOT NULL AND person_id IS NULL
+                    AND agent_provider IS NULL AND agent_model IS NULL
+                    AND share_session IS NULL AND share_operation IS NULL
+                ELSE run_id IS NULL AND person_id IS NOT NULL AND person_id<>'self'
+                    AND length(agent_provider)>0 AND agent_model IS NOT NULL
+                    AND length(share_session)=36 AND length(share_operation)=36
+            END)
+        );
+        INSERT INTO proposals_v23(ordinal,id,conversation_id,specification_id,origin,run_id,
+            predecessor_id,evidence,status,digest_version)
+        SELECT ordinal,id,conversation_id,specification_id,'local_run',run_id,predecessor_id,
+            evidence,status,digest_version
+        FROM proposals;",
+    )?;
+    crate::storage::rebuild_table(connection, "proposals", "proposals_v23")?;
+    connection.execute_batch(
+        "CREATE INDEX proposals_conversation ON proposals(conversation_id,ordinal);
+         CREATE INDEX proposals_share_session ON proposals(share_session,ordinal)
+             WHERE share_session IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
+/// Inserts a sealed pending proposal with its origin columns, inside the caller's transaction.
+pub(super) fn insert(connection: &Connection, proposal: &Proposal) -> Result<(), WorkbenchError> {
+    let summary = &proposal.summary;
+    let publication = summary.origin.publication();
+    connection.execute(
+        "INSERT INTO proposals(id,conversation_id,specification_id,origin,run_id,person_id,
+            agent_provider,agent_model,share_session,share_operation,predecessor_id,evidence,
+            status,digest_version)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+        params![
+            summary.proposal_id,
+            summary.conversation_id,
+            summary.specification_id,
+            stored_origin(&summary.origin),
+            summary.origin.run_id(),
+            publication.map(|p| &p.person_id),
+            publication.map(|p| &p.agent_provider),
+            publication.map(|p| &p.agent_model),
+            publication.map(|p| &p.session),
+            publication.map(|p| &p.operation),
+            summary.predecessor_id,
+            serde_json::to_string(proposal)?,
+            serde_json::to_string(&ProposalStatus::Pending)?,
+            crate::digest::DIGEST_VERSION
+        ],
+    )?;
+    Ok(())
+}
+
+/// The `origin` column value of a proposal's tag, shared by change and creation proposals.
+pub(super) fn stored_origin(origin: &ProposalOrigin) -> &'static str {
+    match origin {
+        ProposalOrigin::LocalRun { .. } => "local_run",
+        ProposalOrigin::PeerPublication { .. } => "peer_publication",
+    }
+}
+
+/// The origin columns of a stored change or creation proposal row.
+pub(super) struct StoredOrigin {
+    origin: String,
+    run_id: Option<String>,
+    person_id: Option<String>,
+    agent_provider: Option<String>,
+    agent_model: Option<String>,
+    share_session: Option<String>,
+    share_operation: Option<String>,
+}
+
+impl StoredOrigin {
+    /// The origin columns in the order [`Self::read`] expects.
+    pub(super) const COLUMNS: &'static str =
+        "origin,run_id,person_id,agent_provider,agent_model,share_session,share_operation";
+
+    /// Reads [`Self::COLUMNS`] starting at column `first`.
+    pub(super) fn read(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            origin: row.get(first)?,
+            run_id: row.get(first + 1)?,
+            person_id: row.get(first + 2)?,
+            agent_provider: row.get(first + 3)?,
+            agent_model: row.get(first + 4)?,
+            share_session: row.get(first + 5)?,
+            share_operation: row.get(first + 6)?,
+        })
+    }
+
+    /// Whether the row's queryable origin columns state the evidence's origin.
+    pub(super) fn states(&self, origin: &ProposalOrigin) -> bool {
+        let publication = origin.publication();
+        self.origin == stored_origin(origin)
+            && self.run_id.as_deref() == origin.run_id()
+            && self.person_id.as_deref() == publication.map(|p| p.person_id.as_str())
+            && self.agent_provider.as_deref() == publication.map(|p| p.agent_provider.as_str())
+            && self.agent_model.as_deref() == publication.map(|p| p.agent_model.as_str())
+            && self.share_session.as_deref() == publication.map(|p| p.session.as_str())
+            && self.share_operation.as_deref() == publication.map(|p| p.operation.as_str())
+    }
+}
+
 pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, WorkbenchError> {
     let record = connection
         .query_row(
-            "SELECT ordinal,evidence,status,digest_version FROM proposals WHERE id=?1",
+            "SELECT ordinal,evidence,status,digest_version,origin,run_id,person_id,agent_provider,
+                agent_model,share_session,share_operation
+             FROM proposals WHERE id=?1",
             [id],
             |row| {
                 Ok((
@@ -49,6 +179,7 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
+                    StoredOrigin::read(row, 4)?,
                 ))
             },
         )
@@ -59,6 +190,7 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
         || proposal.summary.proposal_id != id
         || group_digest(&proposal) != proposal.summary.group_digest
         || base_revision(&proposal.inventory) != proposal.summary.base_revision
+        || !record.4.states(&proposal.summary.origin)
     {
         return Err(WorkbenchError::RecoveryRequired(
             "Proposal evidence failed its immutable digest check.".into(),
@@ -66,15 +198,18 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
     }
     proposal.summary.ordinal = record.0;
     proposal.summary.status = serde_json::from_str(&record.2)?;
-    let answer: Option<String> = connection
-        .query_row(
-            "SELECT id FROM messages WHERE id=?1 AND conversation_id=?2",
-            params![proposal.summary.run_id, proposal.summary.conversation_id],
-            |row| row.get(0),
-        )
-        .optional()?;
-    if answer.is_some() {
-        proposal.summary.after_message_id = answer;
+    // A local run's committed answer is the message with the run's identity.
+    if let Some(run_id) = proposal.summary.origin.run_id() {
+        let answer: Option<String> = connection
+            .query_row(
+                "SELECT id FROM messages WHERE id=?1 AND conversation_id=?2",
+                params![run_id, proposal.summary.conversation_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if answer.is_some() {
+            proposal.summary.after_message_id = answer;
+        }
     }
     if let Some(operation) = operation(connection, id)? {
         // Applied partial decisions leave the remaining proposal available.
@@ -148,7 +283,16 @@ pub(super) fn set_status(
     id: &str,
     status: ProposalStatus,
 ) -> Result<(), WorkbenchError> {
-    store.connection.execute(
+    set_status_on(&store.connection, id, status)
+}
+
+/// [`set_status`] on any writer connection, for callers inside their own transaction.
+pub(super) fn set_status_on(
+    connection: &Connection,
+    id: &str,
+    status: ProposalStatus,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
         "UPDATE proposals SET status=?2 WHERE id=?1",
         params![id, serde_json::to_string(&status)?],
     )?;

@@ -1,0 +1,655 @@
+//! Exercises production setup against disposable JSONL processes; model output is not simulated as live acceptance.
+use super::*;
+use crate::review::test_support::ProposalFixture;
+
+/// Each spawn is a distinct process; the script records RPCs and echoes the requested execution
+/// boundary. `mode` varies the thread response: `stall`, `reject` (resume), `wrong-id`, `write`,
+/// `wrong-cwd` or `named`.
+struct Provider {
+    path: std::path::PathBuf,
+    log: std::path::PathBuf,
+    requests: std::path::PathBuf,
+}
+impl Provider {
+    fn new(root: &Path, mode: &str) -> Self {
+        let log = root.join(format!("calls-{mode}"));
+        let requests = root.join(format!("requests-{mode}"));
+        let thread = |method: &str, id: Value| {
+            let mut result = json!({"model": "${/params/model}", "reasoningEffort": "high",
+                "modelProvider": "fixture", "approvalPolicy": "never",
+                "activePermissionProfile": {"id": "peer-ask", "extends": null},
+                "cwd": "${/params/cwd}", "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}",
+                "instructionSources": [], "approvalsReviewer": "user",
+                "thread": {"id": id, "ephemeral": false, "cwd": "${/params/cwd}",
+                    "environments": [{"environmentId": "local", "cwd": "${/params/cwd}",
+                        "runtimeWorkspaceRoots": "${/params/runtimeWorkspaceRoots}"}]}});
+            match mode {
+                "write" => result["activePermissionProfile"]["id"] = json!("peer-iterate"),
+                "wrong-cwd" => result["thread"]["cwd"] = json!("/wrong"),
+                "named" => result["thread"]["name"] = json!("Codex review title"),
+                _ => {}
+            }
+            let steps = match (mode, method) {
+                ("stall", _) => json!([]),
+                ("reject", "thread/resume") => {
+                    json!([{"error": {"code": -1, "message": "unavailable"}}])
+                }
+                _ => json!([{"respond": result}]),
+            };
+            json!({"method": method, "steps": steps})
+        };
+        let (start_id, resume_id) = match mode {
+            "wrong-id" => (json!("wrong-thread"), json!("wrong-thread")),
+            _ => (json!("fixture-thread"), json!("${/params/threadId}")),
+        };
+        let path = crate::test_support::fake_provider::install(
+            root,
+            &format!("provider-{mode}"),
+            &json!({"log": log, "requests": requests, "rules": [
+                {"method": "config/read",
+                    "steps": [{"respond": {"config": {"features": {}, "web_search": "disabled"}}}]},
+                {"method": "skills/list", "steps": [{"respond": {"data": []}}]},
+                thread("thread/start", start_id),
+                thread("thread/resume", resume_id)
+            ]}),
+        );
+        Self {
+            path,
+            log,
+            requests,
+        }
+    }
+    /// The thread requests received so far: only a resume names a thread, and neither carries
+    /// history or a rollout path.
+    fn assert_thread_requests(&self) {
+        for line in std::fs::read_to_string(&self.requests)
+            .unwrap_or_default()
+            .lines()
+        {
+            let frame: Value = serde_json::from_str(line).unwrap();
+            let method = frame["method"].as_str().unwrap_or_default();
+            if matches!(method, "thread/start" | "thread/resume") {
+                let params = &frame["params"];
+                assert_eq!(params.get("threadId").is_some(), method == "thread/resume");
+                assert!(params.get("history").is_none() && params.get("path").is_none());
+            }
+        }
+    }
+    fn spawn(&self, capture: &Capture) -> Transport {
+        Transport::spawn(
+            &self.path,
+            &capture.repository.working_directory,
+            &capture.scratch,
+            &[],
+            &(&Cancellation::new()).into(),
+            false,
+        )
+        .unwrap()
+    }
+}
+fn configuration() -> AgentConfiguration {
+    AgentConfiguration {
+        executable_path: "/fixture/provider".into(),
+        model: crate::agent::ModelRef::codex("fixture"),
+        reasoning_effort: "high".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    }
+}
+fn captured(app: &Workbench, run: &AgentRun) -> Capture {
+    let state = app.writer().unwrap();
+    capture::prepare(
+        &state,
+        &run.conversation_id,
+        run.captured_message_version,
+        &run.run_id,
+        &configuration(),
+    )
+    .unwrap()
+}
+fn bind_context(app: &Workbench, run: &AgentRun) {
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
+            params![run.conversation_id, run.context_id],
+        )
+        .unwrap();
+}
+fn next(app: &Workbench, run: &AgentRun) -> AgentRun {
+    let draft = app
+        .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(
+            &draft.id,
+            draft.revision,
+            &draft.title,
+            "Only this new follow-up",
+        )
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let mut next = run.clone();
+    next.run_id = uuid::Uuid::new_v4().to_string();
+    next.captured_message_version = app
+        .read_conversation(&run.conversation_id)
+        .unwrap()
+        .message_version;
+    next
+}
+/// The containment policy of `run`'s context, as a turn resolves it.
+fn context_policy(app: &Workbench, run: &AgentRun) -> ContainmentPolicy {
+    let version =
+        continuity::policy_version(&app.writer().unwrap().store.connection, &run.context_id)
+            .unwrap();
+    ContainmentPolicy::for_version(version, app.core.directory()).unwrap()
+}
+fn establish(
+    app: &Workbench,
+    run: &AgentRun,
+    capture: &Capture,
+    provider: &Provider,
+) -> Result<Value, WorkbenchError> {
+    establish_under(app, run, capture, provider, &context_policy(app, run))
+}
+/// [`establish`] under `policy` instead of the context's own.
+fn establish_under(
+    app: &Workbench,
+    run: &AgentRun,
+    capture: &Capture,
+    provider: &Provider,
+    policy: &ContainmentPolicy,
+) -> Result<Value, WorkbenchError> {
+    let mut transport = provider.spawn(capture);
+    let settings =
+        policy::verify_integrations(&mut transport, &capture.repository.working_directory)?;
+    let opened = open_thread(
+        &app.core,
+        run,
+        &configuration(),
+        capture,
+        &[],
+        &settings.boundary,
+        policy,
+        &mut transport,
+    );
+    provider.assert_thread_requests();
+    opened
+}
+
+#[test]
+fn persistent_thread_resumes_after_reopen_with_only_new_content_and_immutable_audit() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let first = establish(&app, &run, &capture, &provider).unwrap();
+    assert!(
+        continuity::load(&app.writer().unwrap().store.connection, &run).is_ok(),
+        "validated setup without a user turn remains resumable"
+    );
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+    let before = std::fs::read(capture.directory.join("context.json")).unwrap();
+    drop(app);
+    let app = fixture.app();
+    let next = next(&app, &run);
+    let fresh = captured(&app, &next);
+    let resumed = establish(&app, &next, &fresh, &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    let input: Value =
+        serde_json::from_slice(&std::fs::read(fresh.directory.join("turn-context.json")).unwrap())
+            .unwrap();
+    assert_eq!(input["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(input["messages"][0]["body"], "Only this new follow-up");
+    assert_eq!(
+        std::fs::read(capture.directory.join("context.json")).unwrap(),
+        before
+    );
+    let audit: Value = serde_json::from_str(&fresh.manifest).unwrap();
+    assert_eq!(audit["messages"].as_array().unwrap().len(), 2);
+    assert!(!fresh.prompt.contains("Suggest exact changes"));
+    assert!(
+        fresh
+            .turn_prompt()
+            .unwrap()
+            .contains("Only this new follow-up")
+    );
+    let calls = std::fs::read_to_string(provider.log).unwrap();
+    assert_eq!(calls.matches("thread/start").count(), 1);
+    assert_eq!(calls.matches("thread/resume").count(), 1);
+}
+
+#[test]
+fn persistent_context_resumes_after_run_working_files_are_cleared() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let provider = Provider::new(&fixture.root, "ok");
+    let first = establish(&app, &run, &capture, &provider).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+    let result = app.clear_temporary_storage(&Cancellation::new()).unwrap();
+    assert_eq!(result.removed_items, 1);
+    assert!(!capture.directory.exists());
+    drop(app);
+
+    let app = fixture.app();
+    let followup = next(&app, &run);
+    let fresh = captured(&app, &followup);
+    let resumed = establish(&app, &followup, &fresh, &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    assert!(
+        fresh
+            .turn_prompt()
+            .unwrap()
+            .contains("Only this new follow-up")
+    );
+    assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 2);
+}
+
+#[test]
+fn provider_name_replaces_only_the_initial_fallback_title() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let reply = app
+        .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let saved_reply = app
+        .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let saved_reply = app
+        .save_draft(
+            &saved_reply.id,
+            saved_reply.revision,
+            &saved_reply.title,
+            "Pending reply",
+        )
+        .unwrap();
+    establish(&app, &run, &capture, &Provider::new(&fixture.root, "named")).unwrap();
+    let imported = app.read_conversation(&run.conversation_id).unwrap();
+    assert_eq!(imported.title, "Codex review title");
+    assert_eq!(app.read_draft(&reply.id).unwrap().title, imported.title);
+    assert_eq!(
+        app.start_reply_draft(&run.conversation_id, &reply.id)
+            .unwrap()
+            .title,
+        imported.title
+    );
+    let loaded_reply = app.read_draft(&saved_reply.id).unwrap();
+    assert_eq!(loaded_reply.title, imported.title);
+    assert_eq!(loaded_reply.body, "Pending reply");
+    assert_eq!(loaded_reply.revision, saved_reply.revision);
+    assert!(
+        app.list_drafts(
+            &crate::conversations::DiscussionOwner::specification(
+                imported.specification_id.clone().unwrap()
+            ),
+            ""
+        )
+        .unwrap()
+        .iter()
+        .filter(|draft| draft.conversation_id.as_deref() == Some(&run.conversation_id))
+        .all(|draft| draft.title == imported.title)
+    );
+
+    let renamed = app
+        .rename_conversation(&run.conversation_id, &imported.title, "Human title")
+        .unwrap();
+    assert_eq!(renamed.title, "Human title");
+    {
+        let state = app.writer().unwrap();
+        assert!(
+            crate::conversations::adopt_provider_title(
+                &state.store.connection,
+                &run.conversation_id,
+                "Different Codex title",
+            )
+            .unwrap()
+            .is_none()
+        );
+    }
+    assert_eq!(
+        app.read_conversation(&run.conversation_id).unwrap().title,
+        "Human title"
+    );
+}
+
+#[test]
+fn rejected_resume_and_changed_thread_boundary_never_fall_back_to_start() {
+    for mode in ["reject", "wrong-id", "write", "wrong-cwd"] {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let run = app.agent_run(&fixture.run_id).unwrap();
+        bind_context(&app, &run);
+        let capture = captured(&app, &run);
+        establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
+        continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+        continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+        let next = next(&app, &run);
+        let fresh = captured(&app, &next);
+        let provider = Provider::new(&fixture.root, mode);
+        let error = establish(&app, &next, &fresh, &provider).unwrap_err();
+        assert!(
+            error.to_string().contains(if mode == "reject" {
+                "rejected thread/resume"
+            } else {
+                "Start a new agent context"
+            }),
+            "{error}"
+        );
+        let calls = std::fs::read_to_string(provider.log).unwrap();
+        assert_eq!(calls.matches("thread/resume").count(), 1);
+        assert!(!calls.contains("thread/start"));
+        let loaded = continuity::load(&app.writer().unwrap().store.connection, &next);
+        if mode == "reject" {
+            assert!(
+                loaded.is_ok(),
+                "a definitive rejection must not poison delivery"
+            );
+        } else {
+            assert!(loaded.is_err());
+        }
+        assert!(fresh.directory.join("context.json").exists());
+        app.reset_agent_context(&run.conversation_id).unwrap();
+        assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 2);
+        assert!(app.agent_run(&run.run_id).is_ok());
+    }
+}
+
+#[test]
+fn unverified_provider_ids_and_uncertain_starts_require_a_new_context() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let state = app.writer().unwrap();
+    let db = &state.store.connection;
+    db.execute(
+        "UPDATE agent_contexts SET provider_thread_id='unverified'",
+        [],
+    )
+    .unwrap();
+    assert!(continuity::load(db, &run).is_err());
+    db.execute("UPDATE agent_contexts SET provider_thread_id=NULL", [])
+        .unwrap();
+    continuity::pending(db, &run).unwrap();
+    assert!(continuity::load(db, &run).is_err());
+}
+
+/// Continuity records the provider-reported instruction sources without reading them (A-10,
+/// F-07): a changed, missing or blocking instruction file neither fails setup nor resume.
+#[test]
+fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let policy = context_policy(&app, &run);
+    let requested = boundary::requested(&configuration(), &capture, &[], &policy).unwrap();
+    let mut response =
+        establish(&app, &run, &capture, &Provider::new(&fixture.root, "ok")).unwrap();
+    let instructions = fixture.root.join("AGENTS.md");
+    std::fs::write(&instructions, "Original instruction").unwrap();
+    response["instructionSources"] = json!([instructions]);
+    let boundary = Boundary::from_response(
+        requested.clone(),
+        &response,
+        &configuration(),
+        &capture,
+        &policy,
+    )
+    .unwrap();
+    boundary.verify_requested(&requested).unwrap();
+    let mut restricted_request = requested.clone();
+    for entry in restricted_request["overrides"].as_array_mut().unwrap() {
+        if entry[0] == "permissions" {
+            entry[1] = json!(
+                entry[1]
+                    .as_str()
+                    .unwrap()
+                    .replace("\":root\"=\"read\"", "\":root\"=\"deny\"")
+            );
+        }
+    }
+    let restricted_boundary = Boundary::from_response(
+        restricted_request.clone(),
+        &response,
+        &configuration(),
+        &capture,
+        &policy,
+    )
+    .unwrap();
+    assert!(restricted_boundary.verify_requested(&requested).is_err());
+    assert!(boundary.verify_requested(&restricted_request).is_err());
+    let mut different = requested.clone();
+    different["configuration"]["model"] = json!("another-model");
+    different["configuration"]["reasoning_effort"] = json!("low");
+    different["configuration"]["executable_path"] = json!("/updated/codex");
+    assert!(boundary.verify_requested(&different).is_ok());
+    let mut different = requested.clone();
+    different["repository"]["identity"] = json!("replaced");
+    assert!(boundary.verify_requested(&different).is_err());
+    std::fs::write(&instructions, "Changed instruction").unwrap();
+    assert!(boundary.verify_requested(&requested).is_ok());
+    std::fs::remove_file(&instructions).unwrap();
+    Boundary::from_response(
+        requested.clone(),
+        &response,
+        &configuration(),
+        &capture,
+        &policy,
+    )
+    .unwrap();
+    // An instruction file whose read would block is not opened. Only Unix can create one.
+    if crate::platform::fixtures::create_fifo(&instructions) {
+        let started = Instant::now();
+        Boundary::from_response(requested, &response, &configuration(), &capture, &policy).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+    // The other policy version's instructions and overrides are another boundary (D20).
+    let older =
+        boundary::requested(&configuration(), &capture, &[], &ContainmentPolicy::Initial).unwrap();
+    assert_ne!(
+        older["developerInstructions"],
+        restricted_request["developerInstructions"]
+    );
+    assert!(boundary.verify_requested(&older).is_err());
+}
+
+/// Opens a thread on `provider` and stops the setup 200 ms into `thread/start` or
+/// `thread/resume`.
+fn stopped_during_thread_setup(
+    app: &Workbench,
+    run: &AgentRun,
+    capture: &Capture,
+    provider: &Provider,
+) -> WorkbenchError {
+    let cancellation = Cancellation::new();
+    let mut transport = Transport::spawn(
+        &provider.path,
+        &capture.repository.working_directory,
+        &capture.scratch,
+        &[],
+        &(&cancellation).into(),
+        false,
+    )
+    .unwrap();
+    let settings =
+        policy::verify_integrations(&mut transport, &capture.repository.working_directory).unwrap();
+    let stopper = cancellation.clone();
+    let stop = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        stopper.cancel();
+    });
+    let error = open_thread(
+        &app.core,
+        run,
+        &configuration(),
+        capture,
+        &[],
+        &settings.boundary,
+        &context_policy(app, run),
+        &mut transport,
+    )
+    .unwrap_err();
+    stop.join().unwrap();
+    error
+}
+
+/// SCN-170 (C-09): a stop during `thread/start` or `thread/resume` clears the continuity fence,
+/// so the next turn in the discussion continues its context instead of requiring a new one.
+#[test]
+fn stop_during_thread_setup_lets_the_next_turn_continue_the_context() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+
+    // A first turn stopped during thread/start leaves no fence; a new thread starts next.
+    let stalled = Provider::new(&fixture.root, "stall");
+    let error = stopped_during_thread_setup(&app, &run, &capture, &stalled);
+    assert!(matches!(error, WorkbenchError::Cancelled(_)), "{error}");
+    assert!(continuity::load(&app.writer().unwrap().store.connection, &run).is_ok());
+    let provider = Provider::new(&fixture.root, "ok");
+    let started = next(&app, &run);
+    let started_capture = captured(&app, &started);
+    let first = establish(&app, &started, &started_capture, &provider).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &started).unwrap();
+    continuity::acknowledged(
+        &app.writer().unwrap().store.connection,
+        &started,
+        &started_capture,
+    )
+    .unwrap();
+
+    // A later turn stopped during thread/resume keeps the bound thread resumable.
+    let stopped = next(&app, &run);
+    let stopped_capture = captured(&app, &stopped);
+    let error = stopped_during_thread_setup(&app, &stopped, &stopped_capture, &stalled);
+    assert!(matches!(error, WorkbenchError::Cancelled(_)), "{error}");
+    assert!(
+        continuity::load(&app.writer().unwrap().store.connection, &stopped).is_ok(),
+        "a stopped resume must not require a new context"
+    );
+    let again = next(&app, &run);
+    let again_capture = captured(&app, &again);
+    let resumed = establish(&app, &again, &again_capture, &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+}
+
+/// The developer instructions of every `thread/start` and `thread/resume` `provider` received.
+fn thread_instructions(provider: &Provider) -> Vec<(String, String)> {
+    std::fs::read_to_string(&provider.requests)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let frame: Value = serde_json::from_str(line).unwrap();
+            let method = frame["method"].as_str()?.to_owned();
+            matches!(method.as_str(), "thread/start" | "thread/resume").then(|| {
+                let text = frame["params"]["developerInstructions"].as_str().unwrap();
+                (method, text.to_owned())
+            })
+        })
+        .collect()
+}
+
+/// SCN-258 (D20): a discussion context recorded under policy version 1 (before schema 12) keeps
+/// resuming under version 1, with its instructions and overrides, and shows that newer protection
+/// is available; a new context records and uses the current version and shows no notice.
+#[test]
+fn a_context_resumes_under_its_recorded_policy_version_and_shows_the_newer_one() {
+    use crate::agent::policy::{CONTAINMENT_POLICY_VERSION, ContainmentPolicyNotice};
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    bind_context(&app, &run);
+    let capture = captured(&app, &run);
+    let initial = continuity::instructions(&ContainmentPolicy::Initial).to_owned();
+    let provider = Provider::new(&fixture.root, "ok");
+    // A context bound before schema 12, under version 1, which the upgrade then records.
+    let first =
+        establish_under(&app, &run, &capture, &provider, &ContainmentPolicy::Initial).unwrap();
+    continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
+    continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute("UPDATE agent_continuity SET policy_version=1", [])
+        .unwrap();
+    let followup = next(&app, &run);
+    let resumed = establish(&app, &followup, &captured(&app, &followup), &provider).unwrap();
+    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
+    assert_eq!(
+        thread_instructions(&provider),
+        vec![
+            ("thread/start".to_owned(), initial.clone()),
+            ("thread/resume".to_owned(), initial.clone())
+        ]
+    );
+    assert_eq!(
+        continuity::policy_version(&app.writer().unwrap().store.connection, &run.context_id)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        app.conversation_snapshot(&run.conversation_id)
+            .unwrap()
+            .newer_containment_policy,
+        Some(ContainmentPolicyNotice {
+            context_version: 1,
+            current_version: CONTAINMENT_POLICY_VERSION
+        })
+    );
+
+    // A new agent context for the discussion uses the current version.
+    let mut fresh = next(&app, &run);
+    fresh.context_id = uuid::Uuid::new_v4().to_string();
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_contexts SET context_id=?2, provider_thread_id=NULL WHERE conversation_id=?1",
+            params![fresh.conversation_id, fresh.context_id],
+        )
+        .unwrap();
+    // This provider names its new thread differently from the first context's.
+    let provider = Provider::new(&fixture.root, "wrong-id");
+    establish(&app, &fresh, &captured(&app, &fresh), &provider).unwrap();
+    let current = ContainmentPolicy::current(app.core.directory()).unwrap();
+    assert_eq!(
+        thread_instructions(&provider),
+        vec![(
+            "thread/start".to_owned(),
+            continuity::instructions(&current).to_owned()
+        )]
+    );
+    assert_ne!(continuity::instructions(&current), initial);
+    assert_eq!(
+        continuity::policy_version(&app.writer().unwrap().store.connection, &fresh.context_id)
+            .unwrap(),
+        CONTAINMENT_POLICY_VERSION
+    );
+    assert_eq!(
+        app.conversation_snapshot(&run.conversation_id)
+            .unwrap()
+            .newer_containment_policy,
+        None
+    );
+}

@@ -1,0 +1,53 @@
+/* Modal sheets, after the native sheets (padding 20, title2 bold, Cancel then the prominent action). */
+
+/* The sheet chrome shared by every modal, including Settings. */
+.modal-sheet {
+  color: var(--color-text);
+  background: var(--color-window);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-sheet);
+}
+
+.modal-sheet::backdrop {
+  background: rgb(0 0 0 / 25%);
+}
+
+/*
+ * A feature sets only `--modal-width` on its dialog class, so its width does not depend on the
+ * order in which feature and component styles load.
+ */
+.modal-dialog {
+  /* Narrower than the Swift sheets (DESIGN.md improvement 10). */
+  width: min(var(--modal-width, 360px), calc(100vw - 2 * var(--space-6)));
+  padding: 20px;
+}
+
+.modal-dialog-title {
+  margin: 0 0 var(--space-5);
+  font-size: var(--font-size-title2);
+  font-weight: var(--font-weight-semibold);
+}
+
+.dialog-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-3);
+}
+
+.dialog-status {
+  margin-right: auto;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.dialog-note {
+  margin: 0;
+  color: var(--color-text-secondary);
+}

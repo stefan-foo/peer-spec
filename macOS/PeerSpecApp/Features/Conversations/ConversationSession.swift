@@ -76,7 +76,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
     var canDequeueForAsk: Bool {
         guard let job = askConflictingEditingJob else { return true }
-        return !job.run.status.isActive && ([.queued, .needsResubmission].contains(job.state) || job.resumeAvailable)
+        return !job.run.status.isActive && ([.queued, .needsResubmission].contains(job.state) || job.canResume)
     }
     var askModeWarning: String {
         canDequeueForAsk
@@ -97,7 +97,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             do {
                 _ = try await workbench.dequeueEditingSession(conversationId: conversationID, revision: snapshot.revision)
                 await editingActivity.refresh()
-                guard scheduledEditingJob == nil else { throw WorkbenchError.Conflict(message: "Editing work changed. Try sending in Ask again.") }
+                guard scheduledEditingJob == nil else { throw WorkbenchError.conflict( "Editing work changed. Try sending in Ask again.") }
                 showsAskModeWarning = false
                 failure = nil
                 isDequeuingForAsk = false
@@ -111,7 +111,7 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     var stoppedEditingJob: EditingJob? {
         guard composerMode == .proposeChanges else { return nil }
-        return scheduledEditingJob.flatMap { $0.resumeAvailable ? $0 : nil }
+        return scheduledEditingJob.flatMap { $0.canResume ? $0 : nil }
     }
 
     /// The composer stops its originating queue job, including Single worker execution.
@@ -133,7 +133,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     @Published private(set) var automaticallyApplyEdits: Bool? { didSet { scheduleSave() } }
     private var savedComposerPreferences: ComposerPreferences
 
-    var modelID: String { currentModelSelection.model }
+    var modelID: String { currentModelSelection.model.modelId }
     var reasoningEffort: String { currentModelSelection.reasoningEffort }
     var selectedModel: AgentModel? { agentSettings.setup?.models.first { $0.id == modelID } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
@@ -142,7 +142,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// dispatches a turn; `composerState` reports it.
     private var currentModelSelection: InlineChatDefaults {
         InlineChatDefaults(
-            model: modelSelection?.model ?? agentSettings.modelID,
+            model: modelSelection?.model ?? .codex(agentSettings.modelID),
             reasoningEffort: modelSelection?.reasoningEffort ?? agentSettings.reasoningEffort
         )
     }
@@ -164,13 +164,13 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     func selectModel(_ id: String) {
         guard !isClosing, let model = agentSettings.setup?.models.first(where: { $0.id == id }) else { return }
-        modelSelection = InlineChatDefaults(model: id, reasoningEffort:
+        modelSelection = InlineChatDefaults(model: .codex(id), reasoningEffort:
             model.reasoningEfforts.contains(reasoningEffort) ? reasoningEffort : model.defaultReasoningEffort)
     }
 
     func selectReasoningEffort(_ effort: String) {
         guard !isClosing, supportedEfforts.contains(effort) else { return }
-        modelSelection = InlineChatDefaults(model: modelID, reasoningEffort: effort)
+        modelSelection = InlineChatDefaults(model: .codex(modelID), reasoningEffort: effort)
     }
     @Published var editingMessage: Message?
     @Published var correctionText = ""

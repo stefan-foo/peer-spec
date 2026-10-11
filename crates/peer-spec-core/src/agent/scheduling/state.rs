@@ -20,7 +20,7 @@ CREATE TABLE editing_jobs (
  state TEXT NOT NULL DEFAULT 'Queued', input TEXT NOT NULL, digest TEXT NOT NULL,
  requires_job_id TEXT REFERENCES editing_jobs(id), diagnostic TEXT,
  created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),
- reconciliation_run_id TEXT, reconciliation_proposal_id TEXT, supersedes_job_id TEXT REFERENCES editing_jobs(id), session_stop_until REAL);
+ reconciliation_run_id TEXT, reconciliation_proposal_id TEXT, supersedes_job_id TEXT REFERENCES editing_jobs(id));
 CREATE INDEX editing_jobs_order ON editing_jobs(specification_id,ordinal);
 CREATE TABLE agent_reconciliation_requests (origin_run_id TEXT PRIMARY KEY REFERENCES agent_runs(id), proposal_id TEXT NOT NULL REFERENCES proposals(id), run_id TEXT NOT NULL UNIQUE REFERENCES agent_runs(id), outcome TEXT, provider_thread_id TEXT);
 CREATE TABLE agent_integration_receipts (run_id TEXT PRIMARY KEY REFERENCES agent_runs(id),proposal_id TEXT NOT NULL REFERENCES proposals(id),satisfied INTEGER NOT NULL CHECK(satisfied IN(0,1)));
@@ -28,6 +28,24 @@ CREATE TABLE editing_context_events (id INTEGER PRIMARY KEY AUTOINCREMENT,specif
 CREATE TABLE editing_worker_receipts (
  job_id TEXT PRIMARY KEY REFERENCES editing_jobs(id), receipt TEXT NOT NULL);
 ";
+
+/// Schema 17 → 18 (SPEC-002 session Stop/Continue): the nullable deadline until which a stopped
+/// ordered session may continue. Called within the store's transactional upgrade; no existing
+/// row changes. Builds before schema 18 refuse an upgraded store as newer.
+pub(crate) fn upgrade_to_18(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch("ALTER TABLE editing_jobs ADD COLUMN session_stop_until REAL;")?;
+    Ok(())
+}
+
+/// Schema 13 → 14: indexed discussion job state and worker reconciliation lookup for inbox
+/// derivation. Called within the store's transactional upgrade; no existing rows are rewritten.
+pub(crate) fn upgrade_to_14(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE INDEX editing_jobs_conversation_state ON editing_jobs(specification_id,conversation_id,state);
+        CREATE INDEX editing_jobs_reconciliation_run ON editing_jobs(reconciliation_run_id);",
+    )?;
+    Ok(())
+}
 
 pub(crate) fn options(
     store: &Store,
@@ -62,12 +80,13 @@ pub(crate) fn options_at(
     value.validate()?;
     Ok((value, inherited))
 }
-/// Startup releases legacy launch pauses, retaining error holds and live queue ownership.
+/// Startup preserves pending work and pauses abandoned queues without touching live owners.
 ///
 /// Each specification is activated in its own immediate transaction (design §4.3): a queue whose
-/// specification lease is free has its legacy launch pause released. A pending mode change
-/// settles when its work has. Nothing is dispatched or
-/// replayed. A failure for one specification rolls back only its activation and is returned as
+/// specification lease is free and that holds unsettled jobs is paused with "Queue paused after
+/// restart"; interrupted ordered jobs become RecoveryRequired. A pending mode change settles
+/// when its work has. Nothing is dispatched or replayed. A failure for one specification rolls
+/// back only its activation and is returned as
 /// (specification, diagnostic); the queue is then paused with that reason when possible. Only a
 /// failure to list the queues is an error.
 pub(crate) fn activate(store: &Store) -> Result<Vec<(String, String)>, WorkbenchError> {
@@ -82,10 +101,7 @@ pub(crate) fn activate(store: &Store) -> Result<Vec<(String, String)>, Workbench
             let mut diagnostic = format!(
                 "The editing queue could not be activated after restart: {error}. Nothing was dispatched."
             );
-            let paused = store.connection.execute(
-                "UPDATE editing_specs SET paused=1,reason='Queue activation failed after restart',revision=revision+1 WHERE specification_id=?1",
-                [&id],
-            );
+            let paused = pause_queue(&store.connection, &id, QueuePauseReason::RestoreFailed);
             if let Err(pause) = paused {
                 diagnostic.push_str(&format!(" The queue could not be paused either: {pause}."));
             }
@@ -108,7 +124,31 @@ fn activate_specification(store: &Store, id: &str) -> Result<(), WorkbenchError>
     let _: EditingMode = decoded(selected)?;
     let _: EditingMode = decoded(effective)?;
     if let Some(_lease) = super::ownership::RunLease::acquire(&store.directory, id)? {
-        tx.execute("UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1 AND paused=1 AND (reason IS NULL OR reason IN('Queue paused','Queue restored paused','Queue paused after restart','Queue paused during shutdown'))",[id])?;
+        // A queue that is already paused keeps its reason (a failure, the person's Pause, the
+        // shutdown pause), so Resume answers the pause the person sees.
+        let unsettled: bool = tx.query_row(
+            &format!("SELECT paused=0 AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND state IN{UNSETTLED_STATES}) FROM editing_specs WHERE specification_id=?1"),
+            [id],
+            |row| row.get(0),
+        )?;
+        if unsettled {
+            pause_queue(&tx, id, QueuePauseReason::Restart)?;
+        }
+        // Run recovery has already interrupted abandoned owners. Ordered queues are paused
+        // before any dispatcher can settle their jobs, so activation must expose their recovery
+        // state now rather than leave an apparently Running head until Resume (SCN-251).
+        let recovered = tx.execute(
+            "UPDATE editing_jobs SET state='RecoveryRequired',version=version+1
+             WHERE specification_id=?1 AND mode!='ParallelSessions'
+               AND state IN('Running','WaitingForReview','NeedsClarification')
+               AND EXISTS(SELECT 1 FROM agent_runs r
+                   WHERE r.id=COALESCE(editing_jobs.reconciliation_run_id,editing_jobs.id)
+                     AND json_extract(r.snapshot,'$.status')='Interrupted')",
+            [id],
+        )?;
+        if recovered != 0 {
+            bump_revision(&tx, id)?;
+        }
     }
     settle_mode_transition(store, id)?;
     tx.commit()?;
@@ -134,11 +174,15 @@ pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), Work
     } else {
         None
     };
+    // Unlike `UNSETTLED_STATES`, Running and WaitingForReview jobs count here by their live
+    // evidence (an active run, a pending proposal), which also covers Parallel sessions that
+    // have no job row, so a job the paused claim has not settled yet does not hold the switch.
     let work_remains: bool = store.connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.session_stop_until IS NOT NULL OR j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
+        &format!("SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.session_stop_until IS NOT NULL OR j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
          OR EXISTS(SELECT 1 FROM conversations origin JOIN agent_runs r ON r.conversation_id=origin.id LEFT JOIN agent_admissions a ON a.run_id=r.id LEFT JOIN agent_captures c ON c.run_id=r.id WHERE origin.specification_id=?1 AND json_extract(r.snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying') AND COALESCE(json_extract(a.input,'$.manifest.action.intent'),json_extract(c.manifest,'$.action.intent'))='RequestEdit')
-         OR EXISTS(SELECT 1 FROM conversations origin JOIN proposals p ON p.conversation_id=origin.id WHERE origin.specification_id=?1 AND json_extract(p.status,'$') IN('Pending','Conflicted') AND NOT EXISTS(SELECT 1 FROM proposals successor WHERE successor.conversation_id=p.conversation_id AND successor.predecessor_id=p.id) AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id))
+         OR EXISTS(SELECT 1 FROM conversations origin JOIN proposals p ON p.conversation_id=origin.id WHERE origin.specification_id=?1 AND {} AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id))
          OR EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+            crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL),
         [id], |row| row.get(0),
     )?;
     if !work_remains {
@@ -191,6 +235,12 @@ pub(crate) fn publish_editing(state: &WriterSection<'_>, id: &str) -> Result<(),
     }))?;
     if published {
         state.queue_wakeups().raise(id);
+        // A job's state or the pause can change which discussions hold the queue.
+        crate::conversations::publish_groups(
+            state,
+            &crate::conversations::DiscussionOwner::specification(id),
+            None,
+        )?;
     }
     Ok(())
 }
@@ -285,7 +335,8 @@ pub(super) fn activity(
 ) -> Result<EditingActivity, WorkbenchError> {
     let (effective,selected,generation,revision,paused,reason):(String,String,i64,i64,bool,Option<String>)=state.store.connection.query_row("SELECT effective_mode,selected_mode,generation,revision,paused,reason FROM editing_specs WHERE specification_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
     let mut jobs = Vec::new();
-    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic FROM editing_jobs WHERE specification_id=?1 AND (?2 OR (state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped') AND (state!='Cancelled' OR session_stop_until IS NOT NULL))) ORDER BY ordinal")?;
+    let mut stop_windows = std::collections::HashSet::new();
+    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic,session_stop_until IS NOT NULL AND session_stop_until>julianday('now') FROM editing_jobs WHERE specification_id=?1 AND (?2 OR state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped')) ORDER BY ordinal")?;
     for row in query.query_map(params![id, include_history], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -295,9 +346,22 @@ pub(super) fn activity(
             r.get::<_, String>(4)?,
             r.get::<_, Option<String>>(5)?,
             r.get::<_, Option<String>>(6)?,
+            r.get::<_, bool>(7)?,
         ))
     })? {
-        let (job_id, conversation_id, mode, version, status, requires_job_id, diagnostic) = row?;
+        let (
+            job_id,
+            conversation_id,
+            mode,
+            version,
+            status,
+            requires_job_id,
+            diagnostic,
+            stop_window,
+        ) = row?;
+        if stop_window {
+            stop_windows.insert(job_id.clone());
+        }
         let effective_run_id: String = state.store.connection.query_row(
             "SELECT COALESCE(reconciliation_run_id,id) FROM editing_jobs WHERE id=?1",
             [&job_id],
@@ -317,10 +381,6 @@ pub(super) fn activity(
             .optional()?
             .flatten();
         let mut job = EditingJob {
-            resume_available: state.store.connection.query_row(
-                "SELECT session_stop_until>julianday('now') FROM editing_jobs WHERE id=?1 AND session_stop_until IS NOT NULL",
-                [&job_id], |r| r.get(0),
-            ).optional()?.unwrap_or(false) && run.status == AgentRunStatus::Stopped && status == "Cancelled",
             instruction: frozen.instruction()?.to_owned(),
             submitted_at: frozen.submitted_at(&state.store)?,
             submission_order: state.store.connection.query_row(
@@ -342,6 +402,10 @@ pub(super) fn activity(
             can_run_now: false,
             can_move_earlier: false,
             can_move_later: false,
+            can_revise: false,
+            can_retry: false,
+            can_resume: false,
+            prerequisite_choices: Vec::new(),
         };
         if job.mode == EditingMode::ParallelSessions && !job.run.status.is_active() {
             job.state = settlement(state, &job)?;
@@ -378,7 +442,6 @@ pub(super) fn activity(
             .optional()?
             .flatten();
         let mut job = EditingJob {
-            resume_available: false,
             submitted_at: input.submitted_at(&state.store)?,
             submission_order: state.store.connection.query_row(
                 "SELECT ordinal FROM agent_runs WHERE id=?1",
@@ -400,6 +463,10 @@ pub(super) fn activity(
             can_run_now: false,
             can_move_earlier: false,
             can_move_later: false,
+            can_revise: false,
+            can_retry: false,
+            can_resume: false,
+            prerequisite_choices: Vec::new(),
         };
         if !job.run.status.is_active() {
             job.state = settlement(state, &job)?;
@@ -413,14 +480,24 @@ pub(super) fn activity(
         |r| r.get(0),
     )?;
     let (options, uses_app_default) = options(&state.store, Some(id))?;
+    let compact_context = worker_provider(&state.store, &options)?.map(|p| p.compact_context());
     let effective_mode: EditingMode = decoded(effective.clone())?;
     let blocker = super::presentation::annotate(
         &state.store.connection,
         id,
         effective_mode,
+        effective != selected,
         paused,
+        &stop_windows,
         &mut jobs,
     )?;
+    let pause_reason = if paused {
+        reason.as_deref().map(QueuePauseReason::from_stored)
+    } else {
+        None
+    };
+    let needs_attention = jobs.iter().any(|job| job.needs_attention)
+        || (paused && pause_reason != Some(QueuePauseReason::User));
     Ok(EditingActivity {
         specification_id: id.into(),
         effective_mode,
@@ -429,6 +506,8 @@ pub(super) fn activity(
         revision,
         paused,
         reason,
+        pause_reason,
+        needs_attention,
         mode_change_pending: effective != selected,
         options,
         uses_app_default,
@@ -436,6 +515,21 @@ pub(super) fn activity(
         blocker,
         context_events,
         next_context_action,
+        compact_context,
+    })
+}
+
+/// The provider a Single worker of these options runs: the worker override's, else the Settings
+/// default model's. `None` while no provider is configured.
+pub(super) fn worker_provider(
+    store: &Store,
+    options: &EditingOptions,
+) -> Result<Option<super::super::ProviderKind>, WorkbenchError> {
+    Ok(match &options.worker_model {
+        Some(model) => Some(model.provider),
+        None => {
+            persistence::configuration(store)?.map(|configuration| configuration.model.provider)
+        }
     })
 }
 pub(super) fn source_receipt(

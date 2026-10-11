@@ -22,7 +22,9 @@ use crate::{Workbench, WorkbenchError, creation, execution::recover_lock, review
 use std::sync::Mutex;
 
 /// What a blocker is attached to.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RecoveryScope {
     Specification {
         specification_id: String,
@@ -37,7 +39,9 @@ pub enum RecoveryScope {
 }
 
 /// What needs recovery.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RecoveryBlockerKind {
     /// A proposal application holds its specification's source reservation.
     SourceOperation {
@@ -59,7 +63,9 @@ pub enum RecoveryBlockerKind {
 /// A confirmed action that resolves a blocker. Source operations take
 /// [`Workbench::resolve_source_operation`] with the matching [`SourceRecoveryAction`]; creations
 /// take [`Workbench::discard_creation`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum RecoveryAction {
     Complete,
     Revert,
@@ -82,7 +88,9 @@ impl From<SourceRecoveryAction> for RecoveryAction {
 /// One blocker with the actions it offers. A source reservation and a failed creation always
 /// offer at least one action; agent-run and queue-activation blockers are informational (the
 /// queue keeps its own Resume control).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RecoveryBlocker {
     pub scope: RecoveryScope,
     pub kind: RecoveryBlockerKind,
@@ -147,11 +155,12 @@ impl RecoveryRegistry {
         true
     }
 
-    /// Forgets a run that has since been recovered.
-    pub(crate) fn run_recovered(&self, run_id: &str) {
-        recover_lock(&self.state)
-            .runs
-            .retain(|run| run.run_id != run_id);
+    /// Forgets a run that has since been recovered. Returns the blocker it had, when it had one,
+    /// so the caller can announce the change.
+    pub(crate) fn run_recovered(&self, run_id: &str) -> Option<RunRecoveryFailure> {
+        let mut state = recover_lock(&self.state);
+        let position = state.runs.iter().position(|run| run.run_id == run_id)?;
+        Some(state.runs.remove(position))
     }
 
     /// Whether startup could not record a blocker for this source operation, which is therefore
@@ -191,6 +200,15 @@ impl RecoveryRegistry {
             .creations
             .iter()
             .any(|(_, id, _)| id == operation_id)
+    }
+
+    /// Drops the activation failure of `specification_id` once its queue was resumed (the queue
+    /// runs again, so "could not be restored" no longer holds). Returns whether one was kept.
+    pub(crate) fn activation_resolved(&self, specification_id: &str) -> bool {
+        let mut state = recover_lock(&self.state);
+        let before = state.activations.len();
+        state.activations.retain(|(id, _)| id != specification_id);
+        state.activations.len() != before
     }
 
     pub(crate) fn creation_resolved(&self, operation_id: &str) {
@@ -273,7 +291,7 @@ impl Workbench {
     }
 
     /// Discards a failed specification creation (REQ-049.3). Its private stage folder is removed
-    /// when it still holds only the creation's own README; any other file is kept as found. The
+    /// only for journal-owned manifest entries; any other file is kept as found. The
     /// creation then no longer appears as a blocker. Publishes `CatalogChanged`.
     ///
     /// Errors: `Conflict` when the creation is in progress or already settled.

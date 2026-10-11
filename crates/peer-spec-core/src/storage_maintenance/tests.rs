@@ -1,7 +1,30 @@
 //! Disposable real-store checks protect cleanup boundaries, retained review and restart behavior.
 use super::*;
+
+#[test]
+fn cleanup_keeps_creation_evidence_objects_after_rejection() {
+    let fixture = crate::review::creation::tests::Fixture::new();
+    let proposal = fixture.propose();
+    fixture
+        .app()
+        .reject_creation_proposal(&proposal.summary.proposal_id)
+        .unwrap();
+    let sweep = ObjectSweep::plan(&fixture.app().core.reads().unwrap(), Duration::ZERO).unwrap();
+    for file in &proposal.files {
+        assert!(sweep.referenced.contains(&file.revision));
+    }
+    fixture
+        .app()
+        .clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    let retained = fixture
+        .app()
+        .read_creation_proposal(&proposal.summary.proposal_id)
+        .unwrap();
+    assert_eq!(retained.files.len(), 3);
+}
+use crate::platform::symlink;
 use crate::{agent::AgentRunStatus, review::test_support::ProposalFixture};
-use std::os::unix::fs::symlink;
 use std::time::Duration;
 
 fn row(usage: &StorageUsage, category: StorageCategory) -> &StorageUsageRow {
@@ -12,6 +35,51 @@ fn row(usage: &StorageUsage, category: StorageCategory) -> &StorageUsageRow {
         .unwrap()
 }
 
+#[test]
+fn temporary_files_leases_preserve_shared_and_exclusive_ownership() {
+    let fixture = ProposalFixture::new();
+    let directory = fixture.root.join("state");
+    let first = TemporaryFilesLease::acquire(&directory, false)
+        .unwrap()
+        .unwrap();
+    let second = TemporaryFilesLease::acquire(&directory, false)
+        .unwrap()
+        .unwrap();
+    crate::platform::fixtures::assert_not_inheritable(&first._file);
+    assert!(
+        TemporaryFilesLease::acquire(&directory, true)
+            .unwrap()
+            .is_none()
+    );
+    drop(first);
+    assert!(
+        TemporaryFilesLease::acquire(&directory, true)
+            .unwrap()
+            .is_none()
+    );
+    drop(second);
+    let exclusive = TemporaryFilesLease::acquire(&directory, true)
+        .unwrap()
+        .unwrap();
+    assert!(
+        TemporaryFilesLease::acquire(&directory, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        TemporaryFilesLease::acquire(&directory, true)
+            .unwrap()
+            .is_none()
+    );
+    drop(exclusive);
+    assert!(
+        TemporaryFilesLease::acquire(&directory, false)
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[cfg_attr(not(unix), ignore = "runs ulimit through /bin/sh")]
 #[test]
 fn many_run_folders_refresh_and_clear_with_a_low_file_limit() {
     const CHILD_ENV: &str = "PEER_SPEC_STORAGE_LOW_FILE_LIMIT";
@@ -342,6 +410,24 @@ fn cleanup_reclaims_orphans_without_following_links_or_deleting_unknown_files() 
     assert!(fixture.root.join("spec/README.md").exists());
 }
 
+#[cfg_attr(
+    not(windows),
+    ignore = "only Windows share modes let another process hold a file exclusively"
+)]
+#[test]
+fn files_another_process_holds_exclusively_are_still_measured() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    // As the web view holds its cookie store inside the data directory.
+    let profile = fixture.root.join("state/webview/cef/Network");
+    std::fs::create_dir_all(&profile).unwrap();
+    let cookies = profile.join("Cookies");
+    std::fs::write(&cookies, [b'c'; 4096]).unwrap();
+    let _held = crate::platform::fixtures::make_unreadable(&cookies);
+    let usage = app.storage_usage(&Cancellation::new()).unwrap();
+    assert!(row(&usage, StorageCategory::Other).bytes >= 4096);
+}
+
 #[test]
 fn temporary_providers_fence_cleanup_and_can_recreate_cleared_directories() {
     let fixture = ProposalFixture::new();
@@ -401,7 +487,7 @@ fn cancelled_or_incomplete_inventory_deletes_nothing() {
 
 #[test]
 fn partial_deletion_failure_is_visible_and_retry_preserves_review_evidence() {
-    use std::os::unix::fs::PermissionsExt;
+    use crate::platform::{self, AccessMode};
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let proposal = fixture.propose(&app);
@@ -412,9 +498,9 @@ fn partial_deletion_failure_is_visible_and_retry_preserves_review_evidence() {
         .join("scratch/locked");
     std::fs::create_dir_all(&protected).unwrap();
     std::fs::write(protected.join("temporary"), "cannot remove yet").unwrap();
-    std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o555)).unwrap();
+    platform::set_access_mode(&protected, AccessMode::OWNER_READ_EXECUTE).unwrap();
     let result = app.clear_temporary_storage(&Cancellation::new());
-    std::fs::set_permissions(&protected, std::fs::Permissions::from_mode(0o755)).unwrap();
+    platform::set_access_mode(&protected, AccessMode::SHARED_DIRECTORY).unwrap();
     assert!(result.unwrap_err().to_string().contains("Cleanup stopped"));
     assert_eq!(
         app.list_messages(&fixture.conversation_id, 0)

@@ -1,0 +1,79 @@
+import type { CodeContextStatus, PersonContext } from "../../generated/bindings";
+
+/**
+ * Wording of everyone's code context in a shared specification (SPEC-009 D16). Whether people's
+ * code matches is the core's rule (`collaboration_context`); this file only words what it found.
+ */
+
+/** Why a different checkout matters, behind the warning's info icon. */
+export const codeContextExplanation =
+  "Each person's agents read the code in their own checkout. When the commits differ, or someone has uncommitted code changes, the agents answer from different code. Nothing is blocked: check out the same commit to align. Changes to the specification files never count.";
+
+/** Where a person's checkout is: "feature/x @abc1234", or "a detached HEAD @abc1234". */
+export function codeLocation(person: PersonContext): string | null {
+  if (person.head_short === null) return null;
+  return `${person.branch ?? "a detached HEAD"} @${person.head_short}`;
+}
+
+/** Whether this person's code differs from the host's. */
+function diverges(person: PersonContext): boolean {
+  return person.state === "DifferentCommit" || person.state === "UncommittedCode";
+}
+
+/** "Ana is on feature/x @abc1234", "you are on main @def5678 with uncommitted code changes". */
+function describe(person: PersonContext): string {
+  const subject = person.is_self ? "you" : person.person;
+  const location = codeLocation(person);
+  const changes = person.outside_spec_changes ? " with uncommitted code changes" : "";
+  if (location === null) {
+    return person.outside_spec_changes
+      ? `${subject} ${person.is_self ? "have" : "has"} uncommitted code changes`
+      : `${subject} ${person.is_self ? "have" : "has"} no code context`;
+  }
+  return `${subject} ${person.is_self ? "are" : "is"} on ${location}${changes}`;
+}
+
+/**
+ * The warning shown when people's code differs, for example
+ * "Different code: Ana is on feature/x @abc1234 · you are on main @def5678"; `null` when aligned.
+ * It names everyone who differs, then the host they differ from, and the person themselves last.
+ */
+export function divergenceText(context: CodeContextStatus): string | null {
+  if (context.aligned) return null;
+  const others = context.people.filter((person) => !person.is_self);
+  const named = others.filter(diverges);
+  const host = others.find((person) => person.is_host);
+  if (diverges(context.you) && host !== undefined && !named.includes(host)) named.push(host);
+  const parts = [...named.map(describe), describe(context.you)];
+  return `Different code: ${parts.join(" · ")}`;
+}
+
+/** The code part of a person's avatar tooltip: "feature/x @abc1234 · uncommitted code changes". */
+export function codeNote(person: PersonContext): string | null {
+  const parts = [codeLocation(person), person.outside_spec_changes ? "uncommitted code changes" : null];
+  const shown = parts.filter((part): part is string => part !== null);
+  return shown.length === 0 ? null : shown.join(" · ");
+}
+
+/**
+ * The code context of an avatar's person: this device's person, else the person with the same
+ * device key pin. Names are display only, so two people with the same name never share a context.
+ */
+export function personFor(
+  context: CodeContextStatus | null,
+  avatar: { isSelf: boolean; pin: string | null },
+): PersonContext | null {
+  if (context === null) return null;
+  return (
+    context.people.find((person) =>
+      avatar.isSelf ? person.is_self : !person.is_self && person.pin !== null && person.pin === avatar.pin,
+    ) ?? null
+  );
+}
+
+/** The sidebar footer's label for a joined specification's linked checkout. */
+export function checkoutLabel(linked: string | null, you: PersonContext | null): string {
+  if (linked === null) return "Link your checkout…";
+  if (you === null || you.head_short === null) return "Linked checkout";
+  return you.branch ?? `Detached · ${you.head_short}`;
+}

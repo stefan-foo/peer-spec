@@ -133,6 +133,29 @@ fn older_unknown_and_newer_contents_are_classified_without_writes() {
 }
 
 #[test]
+fn os_metadata_keeps_a_data_directory_admissible_and_is_preserved() {
+    let scratch = Scratch::new("os-metadata");
+    for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+        std::fs::write(scratch.0.join(name), b"metadata").unwrap();
+    }
+    assert_eq!(inspect(&scratch.0).unwrap(), StoreGeneration::Empty);
+    // A real user file still refuses baseline creation, even beside recognized OS metadata.
+    std::fs::write(scratch.0.join("notes.txt"), b"user content").unwrap();
+    assert_eq!(inspect(&scratch.0).unwrap(), StoreGeneration::Unrelated);
+    std::fs::remove_file(scratch.0.join("notes.txt")).unwrap();
+    drop(scratch.open().unwrap());
+    assert_eq!(
+        inspect(&scratch.0).unwrap(),
+        StoreGeneration::Baseline {
+            layout_recorded: true
+        }
+    );
+    for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+        assert_eq!(std::fs::read(scratch.0.join(name)).unwrap(), b"metadata");
+    }
+}
+
+#[test]
 fn a_newer_object_layout_is_refused_unmodified() {
     let scratch = Scratch::new("layout-two");
     drop(scratch.open().unwrap());
@@ -221,59 +244,157 @@ fn writer_transactions_begin_immediately() {
     other.execute_batch("BEGIN IMMEDIATE; ROLLBACK;").unwrap();
 }
 
-#[test]
-fn baseline_upgrade_preserves_records_and_reopens_without_reapplying() {
-    let scratch = Scratch::new("baseline-upgrade");
-    drop(scratch.open().unwrap());
-    {
-        let db = database(&scratch.0);
-        db.execute_batch("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES('kept','fixture','/fixture','Retained project','[]',1); ALTER TABLE editing_jobs DROP COLUMN session_stop_until; PRAGMA user_version=11;").unwrap();
-    }
-    for _ in 0..2 {
-        let store = scratch.open().unwrap();
-        assert_eq!(
-            store
-                .connection
-                .query_row("SELECT label FROM projects WHERE id='kept'", [], |r| r
-                    .get::<_, String>(
-                    0
-                ))
-                .unwrap(),
-            "Retained project"
-        );
-        assert_eq!(
-            store
-                .connection
-                .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
-                .unwrap(),
-            SCHEMA_VERSION
-        );
-        assert_eq!(store.connection.query_row("SELECT COUNT(*) FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until'", [], |r|r.get::<_, i64>(0)).unwrap(), 1);
-    }
+/// A schema 11 store as the baseline build left it: baseline tables, `objects/LAYOUT`, and a
+/// project, a specification, a bound agent context and records that name bare Codex models (a
+/// run, a discussion's composer choice, the legacy settings row and the worker override).
+fn populated_baseline(scratch: &Scratch) {
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA journal_mode=WAL;").unwrap();
+    create_baseline(&db).unwrap();
+    db.execute_batch(
+        "INSERT INTO projects(id,identity,path,label,roots,ordinal,catalog_generation)
+             VALUES('p1','identity-p1','/work/one','One','[\"specs\"]',0,4);
+         INSERT INTO specifications(id,identity,project_id,path,title,relative_path,available)
+             VALUES('s1','identity-s1','p1','/work/one/specs/A','A','specs/A',1);
+         INSERT INTO agent_continuity(context_id,provider_thread_id,boundary,sent_messages)
+             VALUES('c1','thread-1','{}','[\"m1\"]');
+         INSERT INTO conversations(id,specification_id,title,scope,composer_preferences)
+             VALUES('d1','s1','D','global',
+                 '{\"mode\":\"ask\",\"model\":{\"model\":\"saved\",\"reasoning_effort\":\"low\"}}');
+         INSERT INTO agent_runs(id,conversation_id,snapshot)
+             VALUES('r1','d1','{\"run_id\":\"r1\",\"requested_model\":\"gpt-a\",\"effective_model\":null}');
+         INSERT INTO agent_settings(id,configuration)
+             VALUES(1,'{\"executable_path\":\"/codex\",\"model\":\"gpt-a\",\"reasoning_effort\":\"high\"}');
+         UPDATE editing_defaults SET options=json_set(options,'$.worker_model','gpt-w','$.worker_reasoning','low');",
+    )
+    .unwrap();
+    drop(db);
+    std::fs::create_dir_all(scratch.0.join("objects")).unwrap();
+    std::fs::write(scratch.0.join("objects/LAYOUT"), b"1").unwrap();
 }
 
 #[test]
-fn baseline_upgrade_failure_does_not_advance_schema_or_change_records() {
-    let scratch = Scratch::new("baseline-upgrade-failure");
+fn a_populated_schema_11_store_upgrades_to_current_preserving_data_with_projects_trusted() {
+    let scratch = Scratch::new("upgrade");
+    populated_baseline(&scratch);
+    assert_eq!(
+        database(&scratch.0)
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        BASELINE_VERSION
+    );
+    let store = scratch.open().unwrap();
+    // A schema 11 build refuses this store as newer (`version > SCHEMA_VERSION` in `inspect`).
+    assert_eq!(
+        store
+            .connection
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        SCHEMA_VERSION
+    );
+    // D42: the discussion keeps no follow-ups yet; its follow-up tables exist and are empty.
+    assert_eq!(
+        store
+            .connection
+            .query_row("SELECT COUNT(*) FROM discussion_follow_ups", [], |r| r
+                .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    // SCN-260: existing projects are trusted and keep their records.
+    let catalog = store.catalog().unwrap();
+    let project = &catalog.projects[0];
+    assert_eq!(
+        (
+            project.id.as_str(),
+            project.label.as_str(),
+            project.path.as_str()
+        ),
+        ("p1", "One", "/work/one")
+    );
+    assert_eq!(project.catalog_generation, 4);
+    assert_eq!(project.trust, ProjectTrust::Trusted);
+    assert_eq!(project.specifications[0].id, "s1");
+    // SCN-258: an existing context keeps its binding and records the initial policy version.
+    let context = store
+        .connection
+        .query_row(
+            "SELECT provider_thread_id,sent_messages,policy_version FROM agent_continuity WHERE context_id='c1'",
+            [],
+            |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, i64>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(context, ("thread-1".into(), "[\"m1\"]".into(), 1));
+    // D22: the bound context carries its provider, and stored bare models are Codex models.
+    let codex = |model: &str| serde_json::json!({"provider": "Codex", "model_id": model});
+    let read = |sql: &str| -> serde_json::Value {
+        serde_json::from_str(
+            &store
+                .connection
+                .query_row(sql, [], |r| r.get::<_, String>(0))
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let provider: String = store
+        .connection
+        .query_row(
+            "SELECT provider FROM agent_continuity WHERE context_id='c1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(provider, "codex");
+    let run = read("SELECT snapshot FROM agent_runs WHERE id='r1'");
+    assert_eq!(run["requested_model"], codex("gpt-a"));
+    assert_eq!(run["effective_model"], serde_json::Value::Null);
+    assert_eq!(
+        read("SELECT configuration FROM agent_settings")["model"],
+        codex("gpt-a")
+    );
+    assert_eq!(
+        read("SELECT composer_preferences FROM conversations WHERE id='d1'")["model"]["model"],
+        codex("saved")
+    );
+    assert_eq!(
+        read("SELECT options FROM editing_defaults")["worker_model"],
+        codex("gpt-w")
+    );
+    drop(store);
     drop(scratch.open().unwrap());
-    {
-        let db = database(&scratch.0);
-        db.execute_batch("INSERT INTO projects(id,identity,path,label,roots,ordinal) VALUES('kept','fixture','/fixture','Retained project','[]',1); ALTER TABLE editing_jobs RENAME TO missing_editing_jobs; PRAGMA user_version=11;").unwrap();
-    }
+}
+
+#[test]
+fn a_failed_upgrade_leaves_the_schema_11_store_unmodified() {
+    let scratch = Scratch::new("upgrade-failure");
+    populated_baseline(&scratch);
+    // A conflicting column makes the step's last statement fail after the trust column was added.
+    database(&scratch.0)
+        .execute_batch("ALTER TABLE agent_continuity ADD COLUMN policy_version INTEGER;")
+        .unwrap();
     assert!(scratch.open().is_err());
     let db = database(&scratch.0);
     assert_eq!(
         db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        11
+        BASELINE_VERSION
     );
-    assert_eq!(
-        db.query_row("SELECT label FROM projects WHERE id='kept'", [], |r| r
-            .get::<_, String>(
-            0
-        ))
-        .unwrap(),
-        "Retained project"
+    let trust_column: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('projects') WHERE name='trust')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(
+        !trust_column,
+        "the trust column rolled back with the failed step"
     );
 }
 
@@ -325,4 +446,1235 @@ fn an_incomplete_common_baseline_refuses_upgrade_without_changing_its_database()
         std::fs::read(scratch.0.join(DATABASE_FILE)).unwrap(),
         before
     );
+}
+
+/// A populated schema 13 store, before the inbox indexes exist. Reuses the frozen baseline and
+/// its prior upgrades, rather than synthesizing schema 13 by downgrading a newer store.
+fn populated_schema_13(scratch: &Scratch) {
+    populated_baseline(scratch);
+    let db = database(&scratch.0);
+    let tx = db.unchecked_transaction().unwrap();
+    upgrade_to_12(&tx).unwrap();
+    upgrade_to_13(&tx).unwrap();
+    tx.execute_batch("INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,state,input,digest,reconciliation_run_id)
+        VALUES('r1','s1','d1','SingleWorker',2,3,'Queued','{\"immutable\":true}','digest','reconciliation');
+        INSERT INTO discussion_follow_ups(id,conversation_id,body,mode) VALUES('f1','d1','Preserve this','Ask');
+        PRAGMA user_version=13;").unwrap();
+    tx.commit().unwrap();
+}
+
+#[test]
+fn schema_13_inbox_index_upgrade_preserves_jobs_runs_and_follow_ups() {
+    let scratch = Scratch::new("inbox-index-upgrade");
+    populated_schema_13(&scratch);
+    let before = database(&scratch.0)
+        .query_row("SELECT snapshot FROM agent_runs WHERE id='r1'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap();
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        SCHEMA_VERSION
+    );
+    assert_eq!(
+        db.query_row("SELECT snapshot FROM agent_runs WHERE id='r1'", [], |row| {
+            row.get::<_, String>(0)
+        })
+        .unwrap(),
+        before
+    );
+    let job = db.query_row("SELECT state,input,digest,reconciliation_run_id,ordinal FROM editing_jobs WHERE id='r1'",[],|row|
+        Ok((row.get::<_,String>(0)?,row.get::<_,String>(1)?,row.get::<_,String>(2)?,row.get::<_,String>(3)?,row.get::<_,i64>(4)?))).unwrap();
+    assert_eq!(
+        job,
+        (
+            "Queued".into(),
+            "{\"immutable\":true}".into(),
+            "digest".into(),
+            "reconciliation".into(),
+            3
+        )
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT body FROM discussion_follow_ups WHERE id='f1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Preserve this"
+    );
+    assert_eq!(db.query_row("SELECT COUNT(*) FROM sqlite_schema WHERE type='index' AND name IN('editing_jobs_conversation_state','editing_jobs_reconciliation_run')",[],|row|row.get::<_,i64>(0)).unwrap(),2);
+    assert_eq!(
+        db.pragma_query_value(None, "quick_check", |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+}
+
+#[test]
+fn failed_schema_13_inbox_index_upgrade_rolls_back_the_first_index_and_version() {
+    let scratch = Scratch::new("inbox-index-rollback");
+    populated_schema_13(&scratch);
+    database(&scratch.0)
+        .execute_batch("CREATE INDEX editing_jobs_reconciliation_run ON editing_jobs(mode);")
+        .unwrap();
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        13
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE name='editing_jobs_conversation_state'",
+            [],
+            |row| row.get::<_, i64>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT body FROM discussion_follow_ups WHERE id='f1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "Preserve this"
+    );
+}
+
+/// A populated schema 14 store: the schema 13 store above plus a block discussion, a deleted
+/// discussion, an unposted and a posted draft, messages with versions, a submission, a
+/// resolution, a run reservation and a discussion ordinal high-water mark above the last row.
+fn populated_schema_14(scratch: &Scratch) {
+    populated_schema_13(scratch);
+    let db = database(&scratch.0);
+    let tx = db.unchecked_transaction().unwrap();
+    crate::agent::scheduling::upgrade_to_14(&tx).unwrap();
+    tx.execute_batch(
+        "INSERT INTO conversations(id,specification_id,title,scope,message_version)
+             VALUES('d2','s1','Block','inline',1);
+         INSERT INTO conversations(id,specification_id,title,scope) VALUES('d3','s1','Gone','global');
+         INSERT INTO discussion_deletions(conversation_id,revision_token) VALUES('d3','token');
+         UPDATE sqlite_sequence SET seq=10 WHERE name='conversations';
+         INSERT INTO drafts(id,specification_id,revision,scope) VALUES('dr1','s1',2,'global');
+         INSERT INTO draft_versions(draft_id,revision,title,body) VALUES('dr1',2,'Unposted','Text');
+         INSERT INTO drafts(id,specification_id,conversation_id,revision,scope)
+             VALUES('dr2','s1','d1',1,'global');
+         INSERT INTO draft_versions(draft_id,revision,title,body) VALUES('dr2',1,'D','Posted');
+         INSERT INTO messages(id,conversation_id,version,actor) VALUES('m1','d1',1,'local-human');
+         INSERT INTO message_versions(message_id,version,body,actor,recorded_at)
+             VALUES('m1',1,'Posted','local-human','2026-01-01T00:00:00.000Z');
+         INSERT INTO messages(id,conversation_id,version,actor) VALUES('m2','d2',1,'local-human');
+         INSERT INTO message_versions(message_id,version,body,actor,recorded_at)
+             VALUES('m2',1,'On a block','local-human','2026-01-02T00:00:00.000Z');
+         INSERT INTO submissions(id,draft_id,draft_revision,message_id) VALUES('sub1','dr2',1,'m1');
+         UPDATE conversations SET message_version=1 WHERE id='d1';
+         INSERT INTO resolution_events(conversation_id,version,message_version,resolved,actor)
+             VALUES('d1',1,1,1,'local-human');
+         UPDATE conversations SET resolution_version=1,resolved=1 WHERE id='d1';
+         INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id)
+             VALUES('r1','d1','s1','owner');
+         PRAGMA user_version=14;",
+    )
+    .unwrap();
+    tx.commit().unwrap();
+}
+
+/// Every row of the rebuilt tables, with ordinals and rowids, and the store's other evidence.
+fn owned_rows(db: &Connection) -> Vec<String> {
+    [
+        "SELECT json_array(rowid,ordinal,id,specification_id,title,composer_preferences,
+            title_origin,message_version,resolution_version,resolved,scope,read_message_version,
+            version) FROM conversations ORDER BY ordinal",
+        "SELECT json_array(rowid,id,specification_id,conversation_id,revision,composer_preferences,
+            scope) FROM drafts ORDER BY rowid",
+        "SELECT json_array(rowid,run_id,conversation_id,editing_worker,specification_id,owner_id,
+            cancel_requested) FROM agent_reservations ORDER BY rowid",
+        "SELECT json_array(m.ordinal,m.id,m.conversation_id,v.version,v.body,v.recorded_at)
+            FROM messages m JOIN message_versions v ON v.message_id=m.id ORDER BY m.ordinal",
+        "SELECT json_array(id,draft_id,draft_revision,message_id) FROM submissions",
+        "SELECT json_array(conversation_id,version,resolved) FROM resolution_events",
+        "SELECT json_array(conversation_id,revision_token) FROM discussion_deletions",
+        "SELECT json_array(id,snapshot) FROM agent_runs",
+        "SELECT json_array(id,state,ordinal) FROM editing_jobs",
+        "SELECT json_array(id,conversation_id,body) FROM discussion_follow_ups",
+        "SELECT json_array(name,seq) FROM sqlite_sequence ORDER BY name",
+    ]
+    .iter()
+    .flat_map(|sql| {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    })
+    .collect()
+}
+
+/// `(type, name, sql)` of every trigger and index; the rebuilt tables' own entries are
+/// recreated by the upgrade, so callers compare those by name only.
+fn schema_entries(db: &Connection) -> Vec<(String, String, Option<String>)> {
+    db.prepare(
+        "SELECT type,name,sql FROM sqlite_schema WHERE type IN ('trigger','index') ORDER BY name",
+    )
+    .unwrap()
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+    .unwrap()
+    .collect::<Result<Vec<_>, _>>()
+    .unwrap()
+}
+
+#[test]
+fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers() {
+    let scratch = Scratch::new("owner-upgrade");
+    populated_schema_14(&scratch);
+    let (rows_before, schema_before) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), schema_entries(&db))
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        SCHEMA_VERSION
+    );
+    // Every row, ordinal, rowid and the discussion high-water mark (10) is kept.
+    assert_eq!(owned_rows(db), rows_before);
+    assert!(rows_before.contains(&"[\"conversations\",10]".to_owned()));
+    for (table, project_rows) in [
+        ("conversations", 0),
+        ("drafts", 0),
+        ("agent_reservations", 0),
+    ] {
+        assert_eq!(
+            db.query_row(
+                &format!("SELECT COUNT(*) FROM {table} WHERE project_id IS NOT NULL"),
+                [],
+                |row| row.get::<_, i64>(0)
+            )
+            .unwrap(),
+            project_rows,
+            "{table}"
+        );
+    }
+    // Triggers and indexes of other tables are unchanged; the rebuilt tables' own ones are back,
+    // with the new partial owner indexes.
+    let schema_after = schema_entries(db);
+    let rebuilt = [
+        "conversation_version",
+        "conversations_specification",
+        "drafts_specification",
+        "drafts_conversation",
+        "agent_personal_reservation",
+        "agent_reservations_specification",
+    ];
+    let names = |entries: &[(String, String, Option<String>)]| {
+        entries
+            .iter()
+            .map(|(_, name, _)| name.clone())
+            .collect::<HashSet<_>>()
+    };
+    let mut expected_names = names(&schema_before);
+    expected_names.extend(
+        [
+            "conversations_project",
+            "drafts_project",
+            "agent_reservations_project",
+            "creation_proposals_conversation",
+            "creation_proposals_one_pending",
+            "sqlite_autoindex_creation_proposals_1",
+            "sqlite_autoindex_creation_proposals_2",
+            "sqlite_autoindex_known_people_1",
+            "sqlite_autoindex_known_hosts_1",
+            "known_people_bound",
+            "known_hosts_bound",
+            "sqlite_autoindex_people_1",
+            "sqlite_autoindex_people_2",
+            "sqlite_autoindex_shares_1",
+            "sqlite_autoindex_shares_2",
+            "sqlite_autoindex_share_access_1",
+            "sqlite_autoindex_share_members_1",
+            "sqlite_autoindex_share_events_1",
+            "sqlite_autoindex_share_receipts_1",
+            "sqlite_autoindex_replica_bindings_1",
+            "sqlite_autoindex_replica_bindings_2",
+            "sqlite_autoindex_replica_members_1",
+            "sqlite_autoindex_replica_files_1",
+            "sqlite_autoindex_replica_outbox_1",
+            "replica_outbox_session",
+            "sqlite_autoindex_replica_sent_1",
+            "proposals_share_session",
+            "sqlite_autoindex_replica_checkouts_1",
+            "creation_proposals_share_session",
+        ]
+        .map(str::to_owned),
+    );
+    assert_eq!(names(&schema_after), expected_names);
+    for entry in &schema_before {
+        if !rebuilt.contains(&entry.1.as_str()) {
+            assert!(schema_after.contains(entry), "{entry:?} changed");
+        }
+    }
+    // Foreign keys are on again and every reference resolves.
+    assert_eq!(
+        db.pragma_query_value(None, "foreign_keys", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap(),
+        0
+    );
+    // The activity triggers on other tables still reach the rebuilt `conversations`, and its own
+    // version trigger fires.
+    let version = |db: &Connection| -> i64 {
+        db.query_row(
+            "SELECT version FROM conversations WHERE id='d1'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+    };
+    let before = version(db);
+    db.execute_batch(
+        "INSERT INTO messages(id,conversation_id,version,actor) VALUES('m3','d1',1,'local-human');
+         INSERT INTO message_versions(message_id,version,body,actor,recorded_at)
+             VALUES('m3',1,'After','local-human','2027-01-01T00:00:00.000Z');
+         UPDATE conversations SET message_version=2 WHERE id='d1';",
+    )
+    .unwrap();
+    assert_eq!(version(db), before + 1);
+    assert_eq!(
+        db.query_row(
+            "SELECT last_activity_at FROM specifications WHERE id='s1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "2027-01-01T00:00:00.000Z"
+    );
+    db.execute(
+        "INSERT INTO resolution_events(conversation_id,version,message_version,resolved,actor,recorded_at)
+             VALUES('d1',2,2,0,'local-human','2028-01-01T00:00:00.000Z')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT last_activity_at FROM specifications WHERE id='s1'",
+            [],
+            |row| row.get::<_, String>(0)
+        )
+        .unwrap(),
+        "2028-01-01T00:00:00.000Z"
+    );
+    // A new discussion continues above the kept high-water mark.
+    db.execute(
+        "INSERT INTO conversations(id,specification_id,title,scope) VALUES('d4','s1','New','global')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        db.query_row(
+            "SELECT ordinal FROM conversations WHERE id='d4'",
+            [],
+            |row| { row.get::<_, i64>(0) }
+        )
+        .unwrap(),
+        11
+    );
+    drop(store);
+    // SCN-281: the schema 14 build's gate refuses the upgraded store as newer.
+    assert_eq!(inspect_for(&scratch.0, 14).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn owner_checks_refuse_both_neither_and_an_anchored_project_discussion() {
+    let scratch = Scratch::new("owner-checks");
+    populated_schema_14(&scratch);
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    for (id, specification, project, scope) in [
+        ("both", Some("s1"), Some("p1"), "global"),
+        ("neither", None, None, "global"),
+        ("anchored", None, Some("p1"), "inline"),
+    ] {
+        assert!(
+            db.execute(
+                "INSERT INTO conversations(id,specification_id,project_id,title,scope) VALUES(?1,?2,?3,'t',?4)",
+                rusqlite::params![id, specification, project, scope],
+            )
+            .is_err(),
+            "{id}"
+        );
+        assert!(
+            db.execute(
+                "INSERT INTO drafts(id,specification_id,project_id,revision,scope) VALUES(?1,?2,?3,1,?4)",
+                rusqlite::params![id, specification, project, scope],
+            )
+            .is_err(),
+            "{id}"
+        );
+    }
+    db.execute(
+        "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('r2','d2','{}')",
+        [],
+    )
+    .unwrap();
+    let reserve = |specification: Option<&str>, project: Option<&str>| {
+        db.execute(
+            "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,project_id,owner_id)
+                 VALUES('r2','d2',?1,?2,'o')",
+            rusqlite::params![specification, project],
+        )
+    };
+    assert!(reserve(Some("s1"), Some("p1")).is_err());
+    assert!(reserve(None, None).is_err());
+    reserve(None, Some("p1")).unwrap();
+    db.execute(
+        "INSERT INTO conversations(id,project_id,title,scope) VALUES('project','p1','t','global')",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO drafts(id,project_id,conversation_id,revision,scope) VALUES('project','p1','project',1,'global')",
+        [],
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_failed_owner_rebuild_leaves_the_schema_14_store_unmodified() {
+    let scratch = Scratch::new("owner-rollback");
+    populated_schema_14(&scratch);
+    // The drafts replacement cannot be created after `conversations` was already rebuilt.
+    database(&scratch.0)
+        .execute_batch("CREATE TABLE drafts_v15(blocking INTEGER);")
+        .unwrap();
+    let (rows_before, schema_before) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), schema_entries(&db))
+    };
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |row| row.get::<_, i64>(0))
+            .unwrap(),
+        14
+    );
+    assert_eq!(owned_rows(&db), rows_before);
+    assert_eq!(schema_entries(&db), schema_before);
+    let project_column: bool = db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversations') WHERE name='project_id')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(!project_column, "the conversations rebuild rolled back");
+}
+
+#[test]
+fn schema_15_creation_operations_upgrade_to_manifests_preserving_all_states() {
+    let scratch = Scratch::new("creation-upgrade");
+    populated_schema_14(&scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    upgrade_to_15(&db).unwrap();
+    db.execute_batch("PRAGMA user_version=15; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+    let digest = files::digest(b"# Old README\n");
+    for (index, state) in ["preparing", "complete", "failed", "abandoned"]
+        .iter()
+        .enumerate()
+    {
+        db.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES(?1,'p1',?2,?3,?4,'[]','Old',?5)", rusqlite::params![format!("old-{index}"),format!("specs/Old-{index}"),format!("specs/.peer-spec-create-old-{index}"),state,digest]).unwrap();
+    }
+    drop(db);
+    let store = scratch.open().unwrap();
+    let rows: Vec<(String, String)> = store
+        .connection
+        .prepare("SELECT state,manifest FROM creation_operations ORDER BY rowid")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(rows.len(), 4);
+    for (state, manifest) in rows {
+        assert!(["preparing", "complete", "failed", "abandoned"].contains(&state.as_str()));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&manifest).unwrap(),
+            serde_json::json!([{"relative_path":"README.md","digest":digest}])
+        );
+    }
+    assert_eq!(inspect_for(&scratch.0, 15).unwrap(), StoreGeneration::Newer);
+    assert!(
+        !store
+            .connection
+            .prepare("SELECT readme_digest FROM creation_operations")
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_failed_creation_upgrade_rolls_back_every_change() {
+    let scratch = Scratch::new("creation-rollback");
+    populated_schema_14(&scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    upgrade_to_15(&db).unwrap();
+    db.execute_batch("PRAGMA user_version=15; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+    db.execute_batch("CREATE TABLE creation_proposals(blocking INTEGER);")
+        .unwrap();
+    let schema_before = schema_entries(&db);
+    assert!(upgrade(&db).is_err());
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        15
+    );
+    assert_eq!(schema_entries(&db), schema_before);
+}
+
+/// An actual populated prior-version database, built by applying only its known upgrades.
+fn populated_schema_16(scratch: &Scratch) {
+    populated_schema_14(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    upgrade_to_15(&db).unwrap();
+    upgrade_to_16(&db).unwrap();
+    db.execute_batch("PRAGMA user_version=16; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+}
+
+#[test]
+fn schema_16_collaboration_upgrade_preserves_populated_data_and_16_build_refuses_17() {
+    let scratch = Scratch::new("collaboration-upgrade");
+    populated_schema_16(&scratch);
+    let before = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    assert_eq!(
+        store
+            .connection
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        SCHEMA_VERSION
+    );
+    let capability = crate::collaboration::persistence::read_capability(&store.connection).unwrap();
+    assert!(!capability.enabled);
+    assert_eq!(capability.generation, 0);
+    let namespace = capability.namespace;
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 16).unwrap(), StoreGeneration::Newer);
+    assert_eq!(
+        crate::collaboration::persistence::read_capability(&scratch.open().unwrap().connection)
+            .unwrap()
+            .namespace,
+        namespace
+    );
+}
+
+#[test]
+fn failed_schema_16_collaboration_upgrade_rolls_back_tables_data_and_version() {
+    let scratch = Scratch::new("collaboration-rollback");
+    populated_schema_16(&scratch);
+    let db = database(&scratch.0);
+    // Failure occurs after the capability and people tables were created.
+    db.execute_batch("CREATE TABLE known_hosts(blocking INTEGER);")
+        .unwrap();
+    let schema = schema_entries(&db);
+    let rows = owned_rows(&db);
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!(owned_rows(&db), rows);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        16
+    );
+}
+
+/// A native build between the common baseline and the shared upgrade sequence wrote schema 12
+/// for the session Stop/Continue deadline only. It is refused unmodified with Start fresh.
+#[test]
+fn native_schema_twelve_is_refused_without_changing_its_database() {
+    let scratch = Scratch::new("native-twelve");
+    {
+        let db = database(&scratch.0);
+        create_baseline(&db).unwrap();
+        db.execute_batch(
+            "ALTER TABLE editing_jobs ADD COLUMN session_stop_until REAL; PRAGMA user_version=12;",
+        )
+        .unwrap();
+    }
+    std::fs::create_dir_all(scratch.0.join(OBJECTS_DIRECTORY)).unwrap();
+    std::fs::write(
+        scratch.0.join(OBJECTS_DIRECTORY).join(OBJECT_LAYOUT_FILE),
+        "1",
+    )
+    .unwrap();
+    let before = std::fs::read(scratch.0.join(DATABASE_FILE)).unwrap();
+    assert_eq!(inspect(&scratch.0).unwrap(), StoreGeneration::PreBaseline);
+    assert!(matches!(
+        scratch.open(),
+        Err(WorkbenchError::StoreRefused(
+            StoreRefusal::NeedsFreshStart { .. }
+        ))
+    ));
+    assert_eq!(
+        std::fs::read(scratch.0.join(DATABASE_FILE)).unwrap(),
+        before
+    );
+}
+
+/// Schema 18 adds the nullable session-stop deadline to the editing jobs of an upgraded store.
+#[test]
+fn a_baseline_store_upgrades_with_the_session_stop_deadline() {
+    let scratch = Scratch::new("session-stop-deadline");
+    populated_baseline(&scratch);
+    let store = scratch.open().unwrap();
+    let present: bool = store
+        .connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('editing_jobs') WHERE name='session_stop_until')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(present);
+}
+
+/// A populated store at schema 19: the schema 16 data upgraded by the 17–19 steps.
+fn populated_schema_19(scratch: &Scratch) {
+    populated_schema_16(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for step in &UPGRADES[(16 - BASELINE_VERSION) as usize..(19 - BASELINE_VERSION) as usize] {
+        (step.apply)(&db).unwrap();
+    }
+    db.execute_batch("PRAGMA user_version=19; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+}
+
+/// Schema 20 (SPEC-009 authorship): every existing message and version becomes the own
+/// person's and committed; nothing else changes, and a schema 19 build refuses the store.
+#[test]
+fn schema_19_messages_upgrade_to_the_own_person_and_committed() {
+    let scratch = Scratch::new("people-upgrade");
+    populated_schema_19(&scratch);
+    let before = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    let people: Vec<(String, Option<String>, String, bool)> = store
+        .connection
+        .prepare("SELECT id,pin,label,is_self FROM people")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(people, [("self".into(), None, String::new(), true)]);
+    let authorship: Vec<(String, String, String)> = store
+        .connection
+        .prepare(
+            "SELECT m.id||'/'||v.version,v.person_id||'/'||m.person_id,m.sync FROM messages m
+             JOIN message_versions v ON v.message_id=m.id ORDER BY m.ordinal,v.version",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        authorship,
+        [
+            ("m1/1".into(), "self/self".into(), "committed".into()),
+            ("m2/1".into(), "self/self".into(), "committed".into())
+        ]
+    );
+    // The new columns are checked: an unknown person or sync state is refused.
+    assert!(
+        store
+            .connection
+            .execute("UPDATE messages SET person_id='nobody' WHERE id='m1'", [])
+            .is_err()
+    );
+    assert!(
+        store
+            .connection
+            .execute("UPDATE messages SET sync='lost' WHERE id='m1'", [])
+            .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 19).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_20_upgrade_leaves_the_schema_19_store_unmodified() {
+    let scratch = Scratch::new("people-rollback");
+    populated_schema_19(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its last statement, after `people` and both person columns were added.
+    db.execute_batch("ALTER TABLE messages ADD COLUMN sync TEXT;")
+        .unwrap();
+    let schema = schema_entries(&db);
+    let rows = owned_rows(&db);
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!(owned_rows(&db), rows);
+    let added: i64 = db
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM sqlite_schema WHERE name='people')
+                + (SELECT COUNT(*) FROM pragma_table_info('messages') WHERE name='person_id')
+                + (SELECT COUNT(*) FROM pragma_table_info('message_versions') WHERE name='person_id')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(added, 0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        19
+    );
+}
+
+/// A populated store at schema 20: the schema 19 data upgraded by the authorship step.
+fn populated_schema_20(scratch: &Scratch) {
+    populated_schema_19(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    (UPGRADES[(19 - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+    db.execute_batch("PRAGMA user_version=20; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+}
+
+/// Schema 21 (SPEC-009 host share domain) adds only the share tables: every existing row is
+/// kept, the new tables start empty and check their values, and a schema 20 build refuses it.
+#[test]
+fn schema_20_store_upgrades_to_the_share_tables_preserving_data() {
+    let scratch = Scratch::new("share-upgrade");
+    populated_schema_20(&scratch);
+    let before = owned_rows(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    for table in [
+        "shares",
+        "share_access",
+        "share_members",
+        "share_events",
+        "share_receipts",
+    ] {
+        let rows: i64 = store
+            .connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0, "{table}");
+    }
+    assert!(
+        store
+            .connection
+            .execute(
+                "INSERT INTO share_members VALUES('short',?1,?1)",
+                ["a".repeat(64)],
+            )
+            .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 20).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_21_upgrade_leaves_the_schema_20_store_unmodified() {
+    let scratch = Scratch::new("share-rollback");
+    populated_schema_20(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its last table, after the others were created.
+    db.execute_batch("CREATE TABLE share_receipts(x);").unwrap();
+    let schema = schema_entries(&db);
+    let rows = owned_rows(&db);
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!(owned_rows(&db), rows);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        20
+    );
+}
+
+/// A populated store at schema 22 holding local-run proposals with their source operation,
+/// journal step, conflict evidence and result receipt: the schema 20 data upgraded by the share
+/// and replica steps.
+fn populated_schema_22(scratch: &Scratch) {
+    populated_schema_20(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for step in &UPGRADES[(20 - BASELINE_VERSION) as usize..(22 - BASELINE_VERSION) as usize] {
+        (step.apply)(&db).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,
+             status,digest_version)
+             VALUES('p1','d1','s1','r1',NULL,'{\"evidence\":\"first\"}','\"Accepted\"',2);
+         INSERT INTO proposals(id,conversation_id,specification_id,run_id,predecessor_id,evidence,
+             status,digest_version)
+             VALUES('p2','d1','s1','r1','p1','{\"evidence\":\"second\"}','\"Pending\"',2);
+         UPDATE sqlite_sequence SET seq=40 WHERE name='proposals';
+         INSERT INTO source_operations(id,proposal_id,specification_id,journal)
+             VALUES('o1','p1','s1','{\"status\":\"Applied\"}');
+         INSERT INTO operation_steps(operation_id,sequence,kind,relative_path,observed)
+             VALUES('o1',1,'Reserved','README.md','{}');
+         INSERT INTO proposal_conflicts(proposal_id,inventory) VALUES('p2','[]');
+         INSERT INTO agent_result_receipts(run_id,digest,proposal_id) VALUES('r1','digest','p1');
+         PRAGMA user_version=22; COMMIT; PRAGMA foreign_keys=ON;",
+    )
+    .unwrap();
+}
+
+/// The proposals and the records that reference them, with ordinals and rowids.
+fn proposal_rows(db: &Connection) -> Vec<String> {
+    [
+        "SELECT json_array(rowid,ordinal,id,conversation_id,specification_id,run_id,
+            predecessor_id,evidence,status,digest_version) FROM proposals ORDER BY ordinal",
+        "SELECT json_array(rowid,id,proposal_id,specification_id,journal) FROM source_operations",
+        "SELECT json_array(operation_id,sequence,kind,relative_path,observed) FROM operation_steps",
+        "SELECT json_array(proposal_id,inventory) FROM proposal_conflicts",
+        "SELECT json_array(run_id,digest,proposal_id) FROM agent_result_receipts",
+        "SELECT json_array(name,seq) FROM sqlite_sequence WHERE name='proposals'",
+    ]
+    .iter()
+    .flat_map(|sql| {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    })
+    .collect()
+}
+
+/// Schema 23 (SPEC-009 WP-E) tags every proposal's origin: existing proposals become local runs
+/// with every column, ordinal, reference and the sequence kept; the store refuses a local run
+/// without its run and a peer publication without its submitter or with a run, and a schema 22
+/// build refuses the store.
+#[test]
+fn schema_22_proposals_upgrade_to_local_run_origins_preserving_rows_and_references() {
+    let scratch = Scratch::new("origin-upgrade");
+    populated_schema_22(&scratch);
+    let (owned, proposals) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), proposal_rows(&db))
+    };
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    assert_eq!(proposal_rows(db), proposals);
+    let origins: Vec<(String, String)> = db
+        .prepare("SELECT id,origin FROM proposals ORDER BY ordinal")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        origins,
+        [
+            ("p1".into(), "local_run".into()),
+            ("p2".into(), "local_run".into())
+        ]
+    );
+    let violations: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(violations, 0);
+    for index in ["proposals_conversation", "proposals_share_session"] {
+        let present: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?1)",
+                [index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(present, "{index}");
+    }
+    db.execute(
+        "INSERT INTO people(id,pin,label,is_self) VALUES('ana',?1,'Ana',0)",
+        ["a".repeat(64)],
+    )
+    .unwrap();
+    let insert = |id: &str, origin: &str, run: Option<&str>, person: Option<&str>| {
+        db.execute(
+            "INSERT INTO proposals(id,conversation_id,specification_id,origin,run_id,person_id,
+                 agent_provider,agent_model,share_session,share_operation,evidence,status,
+                 digest_version)
+             VALUES(?1,'d1','s1',?2,?3,?4,?5,?5,?6,?6,'{}','\"Pending\"',2)",
+            rusqlite::params![
+                id,
+                origin,
+                run,
+                person,
+                person.map(|_| "codex"),
+                person.map(|_| uuid::Uuid::nil().to_string())
+            ],
+        )
+    };
+    assert!(insert("x1", "local_run", None, None).is_err());
+    assert!(insert("x2", "peer_publication", None, None).is_err());
+    assert!(insert("x3", "peer_publication", Some("r1"), Some("ana")).is_err());
+    assert!(insert("x4", "peer_publication", None, Some("self")).is_err());
+    insert("x5", "peer_publication", None, Some("ana")).unwrap();
+    insert("x6", "local_run", Some("r1"), None).unwrap();
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 22).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_23_upgrade_leaves_the_schema_22_proposals_unmodified() {
+    let scratch = Scratch::new("origin-rollback");
+    populated_schema_22(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its last statement, after the table was rebuilt.
+    db.execute_batch("CREATE INDEX proposals_share_session ON messages(id);")
+        .unwrap();
+    let schema = schema_entries(&db);
+    let rows = (owned_rows(&db), proposal_rows(&db));
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!((owned_rows(&db), proposal_rows(&db)), rows);
+    let origin: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('proposals') WHERE name='origin'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(origin, 0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        22
+    );
+}
+
+/// Schema 24 (SPEC-009 D16, WP-G) adds the host's repository identity to replica bindings and
+/// the linked-checkout table: an existing binding keeps its row with no identity, the new
+/// constraints hold, and a schema 23 build refuses the store.
+#[test]
+fn a_schema_23_replica_binding_upgrades_with_code_context() {
+    let scratch = Scratch::new("replica-code-context");
+    populated_schema_22(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        (UPGRADES[(22 - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,
+                 host_label,role,state)
+                 VALUES('s1','p1','00000000-0000-0000-0000-000000000001','{}','Ana','viewer',
+                 'paused');
+             PRAGMA user_version=23; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    }
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let (label, identity): (String, Option<String>) = db
+        .query_row(
+            "SELECT host_label,host_repository FROM replica_bindings WHERE specification_id='s1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!((label.as_str(), identity), ("Ana", None));
+    assert!(
+        db.execute(
+            "UPDATE replica_bindings SET host_repository='NOT-A-COMMIT' WHERE specification_id='s1'",
+            [],
+        )
+        .is_err()
+    );
+    db.execute(
+        "UPDATE replica_bindings SET host_repository=?1 WHERE specification_id='s1'",
+        ["a".repeat(40)],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO replica_checkouts(specification_id,path,identity) VALUES('s1','/work/two','i')",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "INSERT INTO replica_checkouts(specification_id,path,identity) VALUES('s1','/x','i')",
+            [],
+        )
+        .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 23).unwrap(), StoreGeneration::Newer);
+}
+
+/// A populated store at schema 24 holding a created and a pending creation proposal with their
+/// creation operation and result receipt: the schema 22 data upgraded by the origin and code
+/// context steps.
+fn populated_schema_24(scratch: &Scratch) {
+    populated_schema_22(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for step in &UPGRADES[(22 - BASELINE_VERSION) as usize..(24 - BASELINE_VERSION) as usize] {
+        (step.apply)(&db).unwrap();
+    }
+    db.execute_batch(
+        "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('r2','d1','{\"run_id\":\"r2\"}');
+         INSERT INTO creation_proposals(id,conversation_id,project_id,run_id,predecessor_id,
+             evidence,status,specification_id,decided_at,digest_version)
+             VALUES('c1','d1','p1','r1',NULL,'{\"evidence\":\"first\"}','Created','s1',
+                 '2026-01-01T00:00:00.000Z',2);
+         INSERT INTO creation_proposals(id,conversation_id,project_id,run_id,predecessor_id,
+             evidence,status,digest_version)
+             VALUES('c2','d1','p1','r2','c1','{\"evidence\":\"second\"}','Pending',2);
+         UPDATE sqlite_sequence SET seq=30 WHERE name='creation_proposals';
+         INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,
+             creation_proposal_id,specification_id)
+             VALUES('co1','p1','specs/A','specs/.peer-spec-create-a','complete','[]','A','c1','s1');
+         INSERT INTO agent_result_receipts(run_id,digest,creation_proposal_id)
+             VALUES('r2','digest','c2');
+         PRAGMA user_version=24; COMMIT; PRAGMA foreign_keys=ON;",
+    )
+    .unwrap();
+}
+
+/// The creation proposals and the records that reference them, with ordinals and rowids.
+fn creation_proposal_rows(db: &Connection) -> Vec<String> {
+    [
+        "SELECT json_array(rowid,ordinal,id,conversation_id,project_id,run_id,predecessor_id,
+            evidence,status,specification_id,decided_at,digest_version)
+         FROM creation_proposals ORDER BY ordinal",
+        "SELECT json_array(rowid,id,creation_proposal_id,specification_id,state)
+         FROM creation_operations",
+        "SELECT json_array(run_id,digest,proposal_id,creation_proposal_id)
+         FROM agent_result_receipts",
+        "SELECT json_array(name,seq) FROM sqlite_sequence WHERE name='creation_proposals'",
+    ]
+    .iter()
+    .flat_map(|sql| {
+        db.prepare(sql)
+            .unwrap()
+            .query_map([], |row| row.get::<_, String>(0))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    })
+    .collect()
+}
+
+/// Schema 25 tags every creation proposal's origin as schema 23 did for change proposals:
+/// existing ones become local runs with every column, ordinal, reference and the sequence kept;
+/// the store refuses a local run without its run and a peer publication without its submitter or
+/// with a run, and a schema 24 build refuses the store.
+#[test]
+fn schema_24_creation_proposals_upgrade_to_local_run_origins_preserving_rows_and_references() {
+    let scratch = Scratch::new("creation-origin-upgrade");
+    populated_schema_24(&scratch);
+    let (owned, creations) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), creation_proposal_rows(&db))
+    };
+    assert_eq!(creations.len(), 6, "{creations:?}");
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(owned_rows(db), owned);
+    assert_eq!(creation_proposal_rows(db), creations);
+    let origins: Vec<(String, String)> = db
+        .prepare("SELECT id,origin FROM creation_proposals ORDER BY ordinal")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        origins,
+        [
+            ("c1".into(), "local_run".into()),
+            ("c2".into(), "local_run".into())
+        ]
+    );
+    let violations: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(violations, 0);
+    for index in [
+        "creation_proposals_conversation",
+        "creation_proposals_one_pending",
+        "creation_proposals_share_session",
+    ] {
+        let present: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?1)",
+                [index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(present, "{index}");
+    }
+    db.execute(
+        "INSERT INTO people(id,pin,label,is_self) VALUES('ana',?1,'Ana',0)",
+        ["a".repeat(64)],
+    )
+    .unwrap();
+    let insert = |id: &str, origin: &str, run: Option<&str>, person: Option<&str>| {
+        db.execute(
+            "INSERT INTO creation_proposals(id,conversation_id,project_id,origin,run_id,person_id,
+                 agent_provider,agent_model,share_session,share_operation,evidence,status,
+                 digest_version)
+             VALUES(?1,'d2','p1',?2,?3,?4,?5,?5,?6,?6,'{}','Rejected',2)",
+            rusqlite::params![
+                id,
+                origin,
+                run,
+                person,
+                person.map(|_| "codex"),
+                person.map(|_| uuid::Uuid::nil().to_string())
+            ],
+        )
+    };
+    assert!(insert("x1", "local_run", None, None).is_err());
+    assert!(insert("x2", "peer_publication", None, None).is_err());
+    assert!(insert("x3", "peer_publication", Some("r1"), Some("ana")).is_err());
+    assert!(insert("x4", "peer_publication", None, Some("self")).is_err());
+    // A run still proposes at most one creation version.
+    assert!(insert("x5", "local_run", Some("r1"), None).is_err());
+    insert("x6", "peer_publication", None, Some("ana")).unwrap();
+    insert("x7", "peer_publication", None, Some("ana")).unwrap();
+    // Still one Pending version per discussion.
+    db.execute(
+        "UPDATE creation_proposals SET status='Pending' WHERE id='x6'",
+        [],
+    )
+    .unwrap();
+    assert!(
+        db.execute(
+            "UPDATE creation_proposals SET status='Pending' WHERE id='x7'",
+            [],
+        )
+        .is_err()
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 24).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn a_failed_schema_25_upgrade_leaves_the_schema_24_creation_proposals_unmodified() {
+    let scratch = Scratch::new("creation-origin-rollback");
+    populated_schema_24(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at its last statement, after the table was rebuilt.
+    db.execute_batch("CREATE INDEX creation_proposals_share_session ON messages(id);")
+        .unwrap();
+    let schema = schema_entries(&db);
+    let rows = (owned_rows(&db), creation_proposal_rows(&db));
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!((owned_rows(&db), creation_proposal_rows(&db)), rows);
+    let origin: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('creation_proposals') WHERE name='origin'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(origin, 0);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        24
+    );
+}
+
+/// Schema 26 names the project a linked checkout goes through: a checkout linked before keeps
+/// its row with no project (refused by the trust gate until linked again), a project must be a
+/// registered one, and a schema 25 build refuses the store.
+#[test]
+fn a_schema_25_linked_checkout_upgrades_with_no_trusted_project() {
+    let scratch = Scratch::new("replica-checkout-trust");
+    populated_schema_24(&scratch);
+    {
+        let db = database(&scratch.0);
+        db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+            .unwrap();
+        (UPGRADES[(24 - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+        db.execute_batch(
+            "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,
+                 host_label,role,state)
+                 VALUES('s1','p1','00000000-0000-0000-0000-000000000001','{}','Ana','viewer',
+                 'paused');
+             INSERT INTO replica_checkouts(specification_id,path,identity)
+                 VALUES('s1','/work/two','i');
+             PRAGMA user_version=25; COMMIT; PRAGMA foreign_keys=ON;",
+        )
+        .unwrap();
+    }
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let row: (String, String, Option<String>) = db
+        .query_row(
+            "SELECT path,identity,project_id FROM replica_checkouts WHERE specification_id='s1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(row, ("/work/two".into(), "i".into(), None));
+    assert!(
+        db.execute(
+            "UPDATE replica_checkouts SET project_id='unknown' WHERE specification_id='s1'",
+            [],
+        )
+        .is_err()
+    );
+    db.execute(
+        "UPDATE replica_checkouts SET project_id='p1' WHERE specification_id='s1'",
+        [],
+    )
+    .unwrap();
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 25).unwrap(), StoreGeneration::Newer);
 }

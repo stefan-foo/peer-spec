@@ -1,0 +1,556 @@
+# Dependency approval record (SPEC-008 ADR-005, REQ-059.1, decision D27).
+#
+# The direct dependencies added from SPEC-008 on, and notable transitive ones, are listed here
+# before they are installed: what it is, its class (supply-chain/policy.toml), its exact version and licence, and why it passes the gate.
+# Dependencies licensed MIT, Apache-2.0, BSD-2/3-Clause, ISC or Zlib that pass the gate and are
+# actively maintained have the user's standing approval (D27, 2026-10-05); any other licence needs
+# the user's explicit approval, recorded in `approval`.
+# Crates locked before SPEC-008 are recorded in vendor/rust-license-inventory.tsv. A superseded
+# version's entry is removed when its replacement is recorded (git history keeps it).
+
+[[dependency]]
+name = "cargo-deny"
+ecosystem = "cargo-tool"
+version = "0.20.2"
+class = "build-only"
+license = "MIT OR Apache-2.0"
+source = "crates.io, installed with `cargo install --locked`"
+maintenance = "EmbarkStudios; widely used licence and advisory gate for Rust; released 2026"
+purpose = "Rust licence, source, duplicate and RustSec advisory checks (T0.2)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "windows-sys"
+ecosystem = "cargo"
+version = "0.61.2"
+class = "shipped"
+license = "MIT OR Apache-2.0"
+source = "crates.io; already locked through windows-link; Windows-only target dependency of peer-spec-core"
+maintenance = "Microsoft (microsoft/windows-rs); the standard raw Win32/NT bindings for Rust; released 2025"
+purpose = "Windows platform module of the core (SPEC-008 T1.8, T1.9, T1.17; ADR-006): handle-relative opens, identities, DACLs, Job objects; feature Win32_Security_Credentials for the LAN device key in Credential Manager (CredWriteW, CredReadW, CredDeleteW, CredFree; SPEC-009 D7, 2026-10-08)"
+approval = "D27 standing approval, 2026-10-05; Win32_Security_Credentials approved by the user under SPEC-009 D7, 2026-10-08"
+
+[[dependency]]
+name = "notify"
+ecosystem = "cargo"
+version = "8.2.0"
+class = "shipped"
+license = "CC0-1.0"
+source = "crates.io; direct dependency of peer-spec-core. Brings notify-types (MIT OR Apache-2.0), inotify and inotify-sys (ISC), fsevent-sys (MIT), kqueue and kqueue-sys (MIT), walkdir and same-file (Unlicense OR MIT), windows-sys 0.60 (MIT OR Apache-2.0)"
+maintenance = "notify-rs; the standard cross-platform file-watching crate for Rust, used by cargo-watch, mdBook and rust-analyzer; 8.2.0 released 2025 (9.0 is still a release candidate)"
+purpose = "Core-owned file-event source on Windows, Linux and macOS (SPEC-008 T1.16, D25)"
+approval = "D25 names notify; CC0-1.0 is on the shipped allowlist (supply-chain/policy.toml)"
+
+# Escape hatches in deny.toml (an ignored advisory, a licence clarification, a skipped duplicate)
+# each need a record here; `scripts/dependency-gate.py consistency` fails otherwise. The id is
+# "advisory <RUSTSEC id>", "clarify <crate>", "skip <crate>" or "skip-tree <crate>".
+#
+# [[deny-exception]]
+# id = "advisory RUSTSEC-0000-0000"
+# reason = "Why it does not apply, and until when."
+# approval = "D27 standing approval, <date>" or "user, <date>"
+
+[[dependency]]
+name = "react"
+ecosystem = "npm"
+version = "19.3.0"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Meta; the most widely used interface library"
+purpose = "Interface components (T2.1, design §7.2)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "react-dom"
+ecosystem = "npm"
+version = "19.3.0"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Meta; React's DOM renderer"
+purpose = "Renders the interface into the window (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "typescript"
+ecosystem = "npm"
+version = "6.0.3"
+class = "build-only"
+license = "Apache-2.0"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Microsoft; 6.0 is the latest line supported by typescript-eslint (7.x has no JavaScript API yet)"
+purpose = "Strict type checking of desktop/ (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "vitest"
+ecosystem = "npm"
+version = "5.0.3"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Vitest team; widely used test runner for Vite projects"
+purpose = "Component and unit tests of desktop/ (T2.1, design §9.4)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@types/react"
+ecosystem = "npm"
+version = "19.3.0"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "DefinitelyTyped; React's type definitions"
+purpose = "Type checking (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@types/react-dom"
+ecosystem = "npm"
+version = "19.3.0"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "DefinitelyTyped; React DOM's type definitions"
+purpose = "Type checking (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "eslint"
+ecosystem = "npm"
+version = "10.12.0"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "OpenJS Foundation; the standard JavaScript linter"
+purpose = "Lint of desktop/, including the rule that only src/ipc/ imports Tauri (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@eslint/js"
+ecosystem = "npm"
+version = "10.0.1"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "ESLint team; recommended rule set"
+purpose = "Lint configuration (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "typescript-eslint"
+ecosystem = "npm"
+version = "8.71.0"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "typescript-eslint team; standard TypeScript lint integration"
+purpose = "Type-aware lint rules (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "eslint-plugin-react-hooks"
+ecosystem = "npm"
+version = "7.1.1"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Meta; official React hooks rules"
+purpose = "Lint rules for React hooks (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "prettier"
+ecosystem = "npm"
+version = "3.9.9"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Prettier team; standard formatter"
+purpose = "Formatting check in `npm run lint` (T2.1)"
+approval = "D27 standing approval, 2026-10-05"
+
+# Tauri 3 with CEF (D29, 2026-10-05). Tauri 3 is alpha: pinned exactly, upgraded deliberately.
+# MPL-2.0 packages that arrive transitively (cssparser, cssparser-macros, dtoa-short, selectors,
+# option-ext; lightningcss through Vite 8) are allowed unmodified by D30.
+
+[[dependency]]
+name = "tauri"
+ecosystem = "cargo"
+version = "3.0.0-alpha.4"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock"
+maintenance = "Tauri Programme (Commons Conservancy); Tauri 3 alpha line, released 2026-10-01"
+purpose = "Application framework of the desktop host crates/peer-spec-desktop (T2.1)"
+approval = "D27 standing approval; Tauri 3 alpha chosen by the user in D29, 2026-10-05"
+
+[[dependency]]
+name = "tauri-build"
+ecosystem = "cargo"
+version = "3.0.0-alpha.3"
+class = "build-only"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock"
+maintenance = "Tauri Programme; build script support matching tauri 3.0.0-alpha.4"
+purpose = "Generates the context, command permissions and capability schemas (build.rs, T2.1)"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "tauri-plugin-single-instance"
+ecosystem = "cargo"
+version = "3.0.0-alpha.2"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock; requires tauri ^3.0.0-alpha.2; brings zbus 5 and its async stack on Linux only, and windows-sys 0.60 on Windows"
+maintenance = "Tauri Programme; the official plugin, released 2026-09-30 beside 2.5.2 for Tauri 2"
+purpose = "One instance per data directory (D25, T2.7): a second launch for the same data directory focuses the existing window and exits. The host keys it by replacing the application identifier with one derived from the data directory"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "tauri-plugin-opener"
+ecosystem = "cargo"
+version = "3.0.0-alpha.2"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock; requires tauri ^3.0.0-alpha.2; brings open 5.4.4 (MIT, with is-wsl 0.4.0 and is-docker 0.2.0, MIT), windows 0.61.3 (MIT OR Apache-2.0) on Windows, zbus 5 on Linux, and the build-time tauri-plugin 3.0.0-alpha.3 (Apache-2.0 OR MIT)"
+maintenance = "Tauri Programme; the official plugin, released 2026-09-30 beside 2.7.0 for Tauri 2"
+purpose = "Opening file references (SPEC-008 T1.26, T2.9): the host reveals a file in the file manager or opens it with the system default application, and opens http(s) links in the browser. Only its Rust API is used; no opener:* permission is granted to the interface and its JS package is not installed"
+approval = "User approval for this task, 2026-10-05; D27 licence class"
+
+[[dependency]]
+name = "tauri-runtime-cef"
+ecosystem = "cargo"
+version = "3.0.0-alpha.5"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock"
+maintenance = "Tauri Programme; the CEF (embedded Chromium) runtime for Tauri 3"
+purpose = "Web engine on Windows and Linux (D29); GTK 4 on Linux"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "tauri-runtime-wry"
+ecosystem = "cargo"
+version = "3.0.0-alpha.4"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock"
+maintenance = "Tauri Programme; the system-webview runtime for Tauri 3"
+purpose = "Web engine on macOS (WKWebView) until CEF packaging on macOS is proven (D29)"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "cef-dll-sys"
+ecosystem = "cargo"
+version = "152.3.0+152.0.6"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock"
+maintenance = "tauri-apps/cef-rs; the CEF C API binding used by tauri-runtime-cef, which pins it exactly"
+purpose = "Named directly so the host build script can check the CEF directory it built against (tools/cef-fetch)"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "Chromium Embedded Framework (CEF) minimal distribution"
+ecosystem = "binary"
+version = "152.0.6+g708dc14+chromium-152.0.7977.83"
+class = "shipped"
+license = "BSD-3-Clause (CEF, LICENSE.txt); Chromium and third-party components per CREDITS.html"
+source = "https://cef-builds.spotifycdn.com; archives, sizes, SHA-1 and SHA-256 in tools/cef-fetch/cef-archives.json"
+maintenance = "CEF project (chromiumembedded); stable channel, Chromium 152.0.7977.83. Security updates within 14 days of a high or critical Chromium fix (D31)"
+purpose = "Embedded Chromium for the Windows and Linux desktop app (D29)"
+approval = "user, D29 and D31, 2026-10-05"
+
+[[dependency]]
+name = "@tauri-apps/api"
+ecosystem = "npm"
+version = "3.0.0-alpha.2"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Tauri Programme; latest Tauri 3 JavaScript API (npm tag `next`)"
+purpose = "IPC calls from desktop/src/ipc/ to the host; supersedes 2.12.1 (D29)"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "@tauri-apps/cli"
+ecosystem = "npm"
+version = "3.0.0-alpha.4"
+class = "build-only"
+license = "Apache-2.0 OR MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Tauri Programme; Tauri 3 build and bundling CLI, same version as the tauri crate"
+purpose = "Builds and packages the desktop app; supersedes 2.12.1 (D29)"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "vite"
+ecosystem = "npm"
+version = "8.3.2"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Vite team; current major. Depends on lightningcss (MPL-2.0, unmodified, D30) and rolldown"
+purpose = "Development server and production bundle of desktop/; supersedes 7.3.6"
+approval = "D27 standing approval; MPL-2.0 dependencies allowed by D30, 2026-10-05"
+
+[[dependency]]
+name = "@vitejs/plugin-react"
+ecosystem = "npm"
+version = "6.1.2"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "Vite team; the official React plugin for Vite 8"
+purpose = "JSX transform and fast refresh; supersedes 5.2.0"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "cef"
+ecosystem = "cargo"
+version = "152.3.0+152.0.6"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock"
+maintenance = "tauri-apps/cef-rs; Rust bindings of CEF used by tauri-runtime-cef, which pins it exactly"
+purpose = "CEF bindings of the Windows and Linux web engine (D29)"
+approval = "D27 standing approval; D29, 2026-10-05"
+
+[[dependency]]
+name = "download-cef"
+ecosystem = "cargo"
+version = "3.0.0"
+class = "build-only"
+license = "Apache-2.0 OR MIT"
+source = "crates.io, Cargo.lock; build-dependency of cef-dll-sys"
+maintenance = "tauri-apps/cef-rs; fetches the CEF distribution over the network at build time unless CEF_PATH names a tree prepared by tools/cef-fetch"
+purpose = "Build-time CEF download; replaced by tools/cef-fetch for pinned, hash-verified builds (D29). Brings libbz2-rs-sys (bzip2-1.0.6) and webpki-roots (CDLA-Permissive-2.0), allowed build-only by D34"
+approval = "D27 standing approval; D34, 2026-10-05"
+
+[[deny-exception]]
+id = "advisory RUSTSEC-2025-0057"
+reason = "fxhash is unmaintained (no vulnerability); shipped on Windows and Linux via selectors 0.24, kuchikiki, tauri-utils and tauri-runtime-cef. Re-check on every Tauri upgrade."
+approval = "user, D34, 2026-10-05"
+
+[[deny-exception]]
+id = "advisory RUSTSEC-2024-0370"
+reason = "proc-macro-error is unmaintained (no vulnerability); appears only in cargo-deny's merged multi-target graph via tauri-runtime-wry's tauri/gtk3 on the macOS path. The real Linux build uses GTK4 and does not contain it. Re-check on every Tauri upgrade."
+approval = "user, D34, 2026-10-05"
+
+[[dependency]]
+name = "happy-dom"
+ecosystem = "npm"
+version = "20.14.5"
+class = "build-only"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "capricorn86/happy-dom; DOM implementation for Vitest, released 2026; installed with its small dependency set (ws, entities, whatwg-mimetype, buffer-image-size and type packages), all passing the gate"
+purpose = "DOM environment for the Vitest component tests of the shared controls in desktop/src/components (T2.6): keyboard selection, popover and theme switching"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "specta"
+ecosystem = "cargo"
+version = "2.0.0-rc.25"
+class = "shipped"
+license = "MIT"
+source = "crates.io; with specta-macros 2.0.0-rc.25 (MIT); optional `specta` feature of peer-spec-core, always on in peer-spec-desktop"
+maintenance = "specta-rs (Oscar Beaumont); the type exporter behind tauri-specta; released 2026-05"
+purpose = "`specta::Type` derives on the interface DTOs for generated TypeScript types (SPEC-008 T2.2, D27, D28)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "specta-serde"
+ecosystem = "cargo"
+version = "0.0.12"
+class = "build-only"
+license = "MIT"
+source = "crates.io; dev-dependency of peer-spec-desktop"
+maintenance = "specta-rs; released 2026-05 with specta 2.0.0-rc.25"
+purpose = "Applies the serde attributes when exporting TypeScript types (T2.2); used only by the bindings drift test"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "specta-typescript"
+ecosystem = "cargo"
+version = "0.0.12"
+class = "build-only"
+license = "MIT"
+source = "crates.io; dev-dependency of peer-spec-desktop; brings Inflector 0.11.4 (BSD-2-Clause)"
+maintenance = "specta-rs; released 2026-05 with specta 2.0.0-rc.25"
+purpose = "Writes desktop/src/generated/bindings.ts (T2.2). Replaces tauri-specta (D27), which has no release for Tauri 3: tauri-specta 2.0.0-rc.25 requires tauri ^2"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "rfd"
+ecosystem = "cargo"
+version = "0.17.2"
+class = "shipped"
+license = "MIT"
+source = "crates.io; default features off, `xdg-portal` only (no GTK 3 on Linux, D29); brings pollster on Linux"
+maintenance = "PolyMeilex/rfd; the native file dialog crate the Tauri dialog plugin uses; released 2026-01"
+purpose = "Native folder dialog for Add project from the desktop host (T2.8), instead of tauri-plugin-dialog, which also needs tauri-plugin-fs"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "Phosphor Icons (vendored glyph geometry)"
+ecosystem = "vendored"
+version = "2.1.10"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org @phosphor-icons/react 2.1.10, dist/defs/<Name>.es.js; 52 glyphs (regular and fill weights) copied unmodified into desktop/src/components/icons/phosphor.ts, licence in desktop/src/components/icons/PHOSPHOR-LICENSE.txt; no package installed"
+maintenance = "phosphor-icons; widely used icon family; the npm package has had no release since 2025-05, so the geometry is vendored instead of depending on the package; vector data needs no updates"
+purpose = "Toolbar, sidebar and notice icons of the desktop interface, chosen over Lucide for closeness to SF Symbols (desktop/DESIGN.md, Icons)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "aes-gcm"
+ecosystem = "cargo"
+version = "0.10.3"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io; enabled by the `isolation` feature of tauri 3.0.0-alpha.4 and tauri-build (through tauri-utils); brings the RustCrypto crates aead 0.5.2, aes 0.8.4, cipher 0.4.4, ctr 0.9.2, ghash 0.5.1, inout 0.1.4, opaque-debug 0.3.1, polyval 0.6.2 and universal-hash 0.5.1, all MIT OR Apache-2.0; `python scripts/dependency-gate.py cargo` passed (advisories, bans, licences, sources)"
+maintenance = "RustCrypto; the standard AES-GCM implementation for Rust, used by Tauri's Isolation pattern"
+purpose = "Tauri's Isolation pattern (SPEC-008 D24, T2.4): the isolation frame encrypts every IPC message of the main window with a per-launch AES-GCM key"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/state"
+ecosystem = "npm"
+version = "6.7.6"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Editor state of the read-only source view (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/view"
+ecosystem = "npm"
+version = "6.43.13"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Editor view with line numbers for the read-only source view (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/language"
+ecosystem = "npm"
+version = "6.12.4"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Syntax highlighting infrastructure for the source view (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@codemirror/lang-markdown"
+ecosystem = "npm"
+version = "6.5.2"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Markdown highlighting in the source view; brings @lezer/markdown and the HTML, CSS and JavaScript language packages it nests, with @codemirror/autocomplete, @codemirror/lint and @lezer/* (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "@lezer/highlight"
+ecosystem = "npm"
+version = "1.2.5"
+class = "shipped"
+license = "MIT"
+source = "registry.npmjs.org, desktop/package-lock.json"
+maintenance = "CodeMirror 6 (Marijn Haverbeke); the editor component named in the SPEC-008 expected dependency list, released 2026; its small dependency set (style-mod, w3c-keyname, crelt, @marijn/find-cluster-break, @lezer/*) is MIT and passes the gate"
+purpose = "Highlight tags for the source view's markdown theme (SPEC-008 T2.9, read-only rendered/source views)"
+approval = "D27 standing approval, 2026-10-05"
+
+[[dependency]]
+name = "NSIS (Nullsoft Scriptable Install System)"
+ecosystem = "binary-tool"
+version = "3.11"
+class = "build-only"
+license = "Zlib (zlib/libpng licence: all NSIS code and plug-ins) and CPL-1.0 with the LZMA SDK author's special exception for linking (the LZMA compression module, whose stub ships in every installer). The bzip2 (bzip2-1.0.6) module is not used"
+source = "https://github.com/tauri-apps/binary-releases/releases/download/nsis-3.11/nsis-3.11.zip, downloaded by the Tauri CLI (@tauri-apps/cli 3.0.0-alpha.4) on the first `tauri build` and extracted to %LOCALAPPDATA%\\tauri\\NSIS; the CLI refuses the archive unless its SHA-1 is EF7FF767E5CBD9EDD22ADD3A32C9B8F4500BB10D. `makensis /VERSION` reports v3.11; the extracted COPYING (copyright 1999-2025) is the licence text read on 2026-10-06"
+maintenance = "NSIS project; 3.11 is the release the Tauri CLI pins. The installer stub it compiles into every installer ships: `bundle.windows.nsis.compression` is `lzma` (the Tauri default, about 129 MB instead of about 177 MB with zlib), so the unmodified CPL-1.0 LZMA stub ships. CPL-1.0 is weak copyleft: only changes to the CPL-licensed code itself would have to be shared, and Peer Spec does not modify it. The NSIS and LZMA licence texts still have to be added to the installer notices (T5.1/T5.2 open item)"
+purpose = "Builds the per-user Windows installer (SPEC-008 T5.2, REQ-058.1, scripts/package-windows.ps1). Runs offline after the first download and needs no administrator rights"
+approval = "user, 2026-10-06 (NSIS 3.11 and its plug-in downloaded by the Tauri bundler; CPL-1.0 for the unmodified LZMA stub approved the same day); no other new dependency"
+
+[[dependency]]
+name = "nsis_tauri_utils (NSIS plug-in)"
+ecosystem = "binary-tool"
+version = "0.5.3"
+class = "build-only"
+license = "Apache-2.0 OR MIT"
+source = "https://github.com/tauri-apps/nsis-tauri-utils/releases/download/nsis_tauri_utils-v0.5.3/nsis_tauri_utils.dll, downloaded by the Tauri CLI with NSIS and extracted to %LOCALAPPDATA%\\tauri\\NSIS\\Plugins\\x86-unicode\\additional; pinned SHA-1 75197FEE3C6A814FE035788D1C34EAD39349B860 (verified by the CLI and recomputed on 2026-10-06)"
+maintenance = "tauri-apps; the plug-in the Tauri NSIS template uses to find and close the running application, replace strings and start the application as the user. It is embedded in every installer ($PLUGINSDIR), so its licence notice belongs with the installer's third-party notices (open item for the T5.2 and T5.3 legal review)"
+purpose = "Process and string helpers of the Tauri NSIS installer template (T5.2)"
+approval = "user, 2026-10-06 (downloaded with NSIS by the Tauri bundler)"
+
+[[dependency]]
+name = "mdns-sd"
+ecosystem = "cargo"
+version = "0.21.4"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io; direct dependency of peer-spec-core (workspace pin =0.21.4) with default features off (no async, no logging). Brings flume 0.12.0 (Apache-2.0/MIT), spin 0.9.9 (MIT), if-addrs 0.15.0 (MIT OR BSD-3-Clause), socket-pktinfo 0.4.1 (MIT); fastrand, mio, socket2 and lock_api are locked through other crates. 0.21.4 is the newest release at least two weeks old on 2026-10-08 (released 2026-09-21); 0.21.5 (2026-10-05) fixes timer, TTL-after-sleep and multicast-join retry bugs, not a security issue, and is taken after the two-week soak"
+maintenance = "keepsimple (single maintainer plus contributors); crate since 2021, about 5.9 million downloads, 0.21.x releases roughly weekly since August 2026; 0.x API; 0.21.2 fixed a parser out-of-bounds panic found by fuzzing; no RustSec advisories; forbids unsafe code in the crate"
+purpose = "DNS-SD advertisement and browsing of _peerspec._tcp on Windows, macOS and Linux (SPEC-009 D6, protocol section 2.3; core module collaboration::discovery)"
+approval = "user, 2026-10-08 (SPEC-009 D7: approved on the condition that it is safe and widely used)"
+
+# SPEC-009 P0 (2026-10-08): LAN identity and TLS. The user approved the dependency shortlist
+# (.specs/SPEC-009-lan-collaboration/dependency-shortlist.md) under SPEC-009 D7. Release dates
+# checked on crates.io: rustls 0.23.45 2026-09-14, rcgen 0.14.10 2026-08-28, ring 0.17.14
+# 2025-03-11, all at least two weeks old. Cargo also locks optional dependencies that are not
+# built in this feature set (x509-parser, asn1-rs, der-parser, oid-registry, num-bigint and their
+# helpers through rcgen and yasna), like similar's bstr.
+
+[[dependency]]
+name = "rustls"
+ecosystem = "cargo"
+version = "0.23.45"
+class = "shipped"
+license = "Apache-2.0 OR ISC OR MIT"
+source = "crates.io; direct dependency of peer-spec-core with default features off and features ring, std (no tls12, no aws-lc-rs, no logging). Already locked as a build-only dependency of ureq <- download-cef; now shipped. Brings ring, rustls-webpki 0.103.15 (ISC), rustls-pki-types 1.15.1 (MIT OR Apache-2.0), subtle 2.6.1 (BSD-3-Clause), zeroize, once_cell, all already locked"
+maintenance = "rustls project (ctz, djc, cpu; ISRG/Prossimo funded); the most used pure-Rust TLS library; 0.23.45 includes the fix for RUSTSEC-2026-0285"
+purpose = "Core-owned TLS 1.3 with pinned device keys for LAN collaboration (SPEC-009 D6, protocol section 2.2): blocking connections, custom pin verifiers on rustls' signature verification, the pairing exporter"
+approval = "user, SPEC-009 D7, 2026-10-08"
+
+[[dependency]]
+name = "ring"
+ecosystem = "cargo"
+version = "0.17.14"
+class = "shipped"
+license = "Apache-2.0 AND ISC"
+source = "crates.io; direct dependency of peer-spec-core with its default features (alloc, dev_urandom_fallback), which rustls and rcgen enable anyway; already locked as a build-only dependency of rustls; now shipped. Builds with the MSVC compiler only (pregenerated assembly, no NASM or Perl)"
+maintenance = "briansmith, with the rustls team providing security-only maintenance since February 2025; no open RustSec advisory for 0.17.14"
+purpose = "rustls crypto provider; SHA-256 key pins, HMAC-SHA-256 for the pairing code and invitation tags, and the system random generator (SPEC-009 protocol sections 2.1, 2.5, 2.6)"
+approval = "user, SPEC-009 D7, 2026-10-08"
+
+[[dependency]]
+name = "rcgen"
+ecosystem = "cargo"
+version = "0.14.10"
+class = "shipped"
+license = "MIT OR Apache-2.0"
+source = "crates.io; direct dependency of peer-spec-core with default features off and features crypto, ring, zeroize (no pem, no x509-parser, no aws-lc-rs). Brings yasna 0.6.0 (MIT OR Apache-2.0); time, ring, rustls-pki-types and zeroize are locked"
+maintenance = "rustls organisation (est31 and the rustls publishers); no RustSec advisories"
+purpose = "Generates the installation's ECDSA P-256 device key and self-signed certificate once (SPEC-009 D6, protocol section 2.1)"
+approval = "user, SPEC-009 D7, 2026-10-08"
+
+[[dependency]]
+name = "zeroize"
+ecosystem = "cargo"
+version = "1.9.0"
+class = "shipped"
+license = "Apache-2.0 OR MIT"
+source = "crates.io; direct dependency of peer-spec-core with default features off and feature alloc; already locked and shipped through rustls-pki-types. The shortlist lists 1.9.1 as the newest; the locked 1.9.0 is kept to avoid an unrelated lock change"
+maintenance = "RustCrypto; the standard memory-wiping crate"
+purpose = "Wipes the device key's PKCS#8 bytes, the generated rcgen key pair, the pairing exporter and invitation secrets after use (SPEC-009 ADR-002)"
+approval = "user, SPEC-009 D7, 2026-10-08 (listed in the approved shortlist as an optional direct helper)"
