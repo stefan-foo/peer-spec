@@ -10,6 +10,7 @@ import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
 import type { DiscussionList } from "../features/discussions/useDiscussionList";
 import { ReaderModeIcon } from "./ReaderModeIcon";
+import { PointerModeControl } from "../features/reader/PointerModeControl";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { commandShortcutLabel, useAppCommand } from "./appCommands";
 import { SpecificationFileStrip } from "./FileStrip";
@@ -169,6 +170,10 @@ export function WindowToolbar({
         </div>
         {reader.document !== null && view === "document" && (
           <>
+            {/* Until the document bar exists (SPEC-015 T7), pointer mode sits beside Read and Source. */}
+            <div className="toolbar-group">
+              <PointerModeControl />
+            </div>
             <div className="toolbar-group toolbar-group-presentation">
               {/* One toggle that shows the view it switches to, as code editors' preview toggle does. */}
               <IconButton
