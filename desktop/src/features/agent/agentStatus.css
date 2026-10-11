@@ -10,7 +10,7 @@
   display: inline-flex;
   flex: 0 100 12.5rem;
   align-items: center;
-  min-width: 5.5rem;
+  min-width: 4rem;
 }
 .agent-status > .agent-status-fit {
   container: agent-status / inline-size;
@@ -28,6 +28,10 @@
   }
   .agent-status-count {
     display: inline;
+  }
+  /* The numbers alone need less room, so the slot can shrink further in a narrow bar. */
+  .agent-status-button {
+    padding-inline: var(--space-2);
   }
 }
 /* Sized like the neighbouring toolbar items; the segments appear only while working or needed. */

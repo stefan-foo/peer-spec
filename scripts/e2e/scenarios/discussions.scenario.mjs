@@ -98,7 +98,7 @@ export async function run(app) {
   const headings = await window.evaluate(
     `[...document.querySelectorAll(${JSON.stringify(`${PANEL_LIST} .ps-list-heading`)})].map((heading) => heading.textContent)`,
   );
-  if (!headings.includes("Open")) throw new StepFailure(`The list's groups are ${headings.join(", ")}; expected Open.`);
+  if (!headings.some((heading) => /^Open( \d+)?$/.test(heading))) throw new StepFailure(`The list's groups are ${headings.join(", ")}; expected Open (with its count).`);
   // The fixture runs no agent, so no discussion asks a Question; "Needs you" is checked only when present.
   if (headings.includes("Needs you") && headings[0] !== "Needs you") {
     throw new StepFailure(`"Needs you" is not the first group: ${headings.join(", ")}.`);

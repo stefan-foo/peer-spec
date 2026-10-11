@@ -11,6 +11,7 @@ import {
   pointAtWord,
   POINTED_COMPOSER,
   READER_FRAME,
+  setMessageMode,
   showPanelList,
 } from "./fixture-project.mjs";
 
@@ -140,14 +141,7 @@ async function expectUnchanged(window, specificationId, edits) {
 /** Posts a comment on a word of the first paragraph (comment pointer mode), so the overview has a discussion mark. */
 async function postBlockComment(window) {
   await pointAtWord(window, "c", "small");
-  const set = await window.evaluate(`(() => {
-    const select = document.querySelector('${POINTED_COMPOSER} select[aria-label="Message mode"]');
-    if (select === null) return false;
-    select.value = "comment";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
-  if (!set) throw new StepFailure("No Message mode pop-up in the pointed composer.");
+  await setMessageMode(window, POINTED_COMPOSER, "comment");
   await window.click(`${POINTED_COMPOSER} .composer textarea`);
   await window.type("E2E overview comment");
   await window.press("Enter");
