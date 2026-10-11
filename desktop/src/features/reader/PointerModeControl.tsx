@@ -1,5 +1,5 @@
 import { Icon, Tooltip } from "../../components";
-import { useDiscussions } from "../discussions/DiscussionsContext";
+import { useDiscussionScope } from "../discussions/DiscussionsContext";
 import { pointerModeChoices } from "./commentTarget";
 import { useReaderControls } from "./ReaderControls";
 
@@ -13,7 +13,7 @@ import "./reader.css";
  */
 export function PointerModeControl() {
   const { pointerMode, canPoint, setPointerMode } = useReaderControls();
-  const { canComment } = useDiscussions();
+  const { canComment } = useDiscussionScope();
   const available = canPoint && canComment;
   const active = pointerMode !== null;
   const unavailable = canComment

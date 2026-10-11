@@ -1,11 +1,20 @@
-import type { KeyboardEvent, MouseEvent, Ref } from "react";
+import { type KeyboardEvent, type MouseEvent, type Ref, useMemo } from "react";
 
 import { Button, Icon, InlineNotice, PopUpButton, SelectableList, useMinuteClock } from "../../components";
 import type { Draft } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { PostedDiscussionRow } from "./DiscussionRow";
-import { useDiscussions } from "./DiscussionsContext";
+import {
+  useDiscussionActions,
+  useDiscussionAnchors,
+  useDiscussionListOptions,
+  useDiscussionScope,
+  useDiscussionSelection,
+  useDraftAnchors,
+  useDraftsFailure,
+  useUnpostedDrafts,
+} from "./DiscussionsContext";
 import { placePath, rowPlace } from "./discussionModel";
 import {
   type DiscussionEntry,
@@ -18,6 +27,7 @@ import {
   inPlace,
   placeFilterLabels,
 } from "./discussionsViewModel";
+import { OneSessionStrip } from "./OneSessionStrip";
 import { rowAgentStatus } from "./rowAgentStatus";
 import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
 
@@ -42,7 +52,8 @@ const placeOptions: ReadonlyArray<{ value: PlaceFilter; label: string }> = (
  * specification-wide, in one list: "Needs you" (the core's `NeedsAttention` pages), "Open" (the
  * core's `Open` pages without those) and "Resolved" when the status filter includes it. The core
  * decides membership and order; the list only removes a discussion an earlier group already holds
- * and keeps the rows of the chosen place. The arrow keys select a row; Enter and a click open it
+ * and keeps the rows of the chosen place. While the specification runs One session, the session's
+ * strip sits above the rows. The arrow keys select a row; Enter and a click open it
  * (`onOpen`). `needsYou` is the caller's reading of the `NeedsAttention` filter, which the title
  * bar counts too; `shownPath` is the document the window shows, for "This document".
  */
@@ -63,23 +74,40 @@ export function DiscussionList({
   /** A row was opened, by Enter or by a click. */
   onOpen: (via: "keyboard" | "pointer") => void;
 }) {
-  const discussions = useDiscussions();
-  const { specificationId, showResolved, selectedId, selectedDraftId, anchors, drafts } = discussions;
+  const discussions = useDiscussionActions();
+  const { specificationId, canComment } = useDiscussionScope();
+  const { showResolved, creationFailure } = useDiscussionListOptions();
+  const { selectedId, selectedDraftId } = useDiscussionSelection();
+  const anchors = useDiscussionAnchors();
+  const unposted = useUnpostedDrafts();
+  const draftAnchors = useDraftAnchors();
+  const draftsFailure = useDraftsFailure();
   const open = useDiscussionList(specificationId, "Open");
   const resolved = useDiscussionList(showResolved ? specificationId : null, "Resolved");
-  const { activity } = useSpecificationEditing(specificationId);
-  const jobs = activity?.jobs ?? [];
+  const editing = useSpecificationEditing(specificationId);
+  const jobs = editing.activity?.jobs ?? [];
   const now = useMinuteClock();
 
   const entries = discussionEntries(
     needsYou.items,
     open.items,
     showResolved ? resolved.items : null,
-    drafts.drafts,
+    unposted,
   ).filter((entry) =>
     entry.kind === "draft"
-      ? inPlace(place, entry.draft.scope, placePath(drafts.anchors.get(entry.draft.id)), shownPath)
+      ? inPlace(place, entry.draft.scope, placePath(draftAnchors.get(entry.draft.id)), shownPath)
       : inPlace(place, entry.summary.scope, placePath(anchors.anchors.get(entry.summary.id)), shownPath),
+  );
+  // The discussions the list holds, which name the One session strip's requests.
+  const summaries = useMemo(
+    () =>
+      new Map(
+        [...needsYou.items, ...open.items, ...(showResolved ? resolved.items : [])].map((summary) => [
+          summary.id,
+          summary,
+        ]),
+      ),
+    [needsYou.items, open.items, resolved.items, showResolved],
   );
   const selectedEntryId =
     selectedDraftId === null ? (selectedId ?? undefined) : draftEntryId(selectedDraftId);
@@ -118,8 +146,8 @@ export function DiscussionList({
         <button
           type="button"
           className="discussion-start-field"
-          disabled={specificationId === null || !discussions.canComment}
-          title={discussions.canComment ? undefined : "Viewers read discussions"}
+          disabled={specificationId === null || !canComment}
+          title={canComment ? undefined : "Viewers read discussions"}
           onClick={discussions.newDiscussion}
         >
           <Icon name="newDiscussion" size={12} />
@@ -144,16 +172,15 @@ export function DiscussionList({
           />
         </div>
       </div>
-      {discussions.creationFailure !== null && (
+      <OneSessionStrip editing={editing} summaries={summaries} />
+      {creationFailure !== null && (
         <div className="discussion-list-notice">
-          <InlineNotice onDismiss={discussions.dismissCreationFailure}>
-            {discussions.creationFailure}
-          </InlineNotice>
+          <InlineNotice onDismiss={discussions.dismissCreationFailure}>{creationFailure}</InlineNotice>
         </div>
       )}
-      {drafts.failure !== null && (
+      {draftsFailure !== null && (
         <div className="discussion-list-notice">
-          <InlineNotice severity="warning">{drafts.failure}</InlineNotice>
+          <InlineNotice severity="warning">{draftsFailure}</InlineNotice>
         </div>
       )}
       {failures.map((failure) => (
@@ -217,9 +244,8 @@ export function DiscussionList({
 
 /** The row of an unposted discussion: the first line of what is written so far, or "New discussion". */
 function DraftRow({ draft }: { draft: Draft }) {
-  const { drafts } = useDiscussions();
   const snapshot = useComposerSnapshot(useComposerSession(draft));
-  const place = rowPlace(draft.scope, drafts.anchors.get(draft.id));
+  const place = rowPlace(draft.scope, useDraftAnchors().get(draft.id));
   const firstLine = snapshot.projection.text
     .split("\n")
     .map((line) => line.trim())

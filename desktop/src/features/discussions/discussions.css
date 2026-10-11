@@ -605,3 +605,32 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* The One session strip at the top of the list (SPEC-015 REQ-099.4). */
+.one-session-strip {
+  display: flex;
+  gap: var(--space-1);
+  align-items: center;
+  min-height: var(--size-control-height);
+  padding: 0 var(--space-3-5) 0 var(--space-4);
+  border-block: 1px solid var(--color-separator);
+}
+
+.one-session-line {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The context meter without a reading: an empty, dashed ring, never a zero or estimated fill. */
+.one-session-meter {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1px dashed var(--color-text-tertiary);
+  border-radius: var(--radius-round);
+}

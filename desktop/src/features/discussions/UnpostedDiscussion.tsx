@@ -1,7 +1,7 @@
 import { Button, Icon } from "../../components";
 import type { Draft } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
-import { useDiscussions } from "./DiscussionsContext";
+import { useDiscussionActions, useDraftAnchors } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
 import { SourceEvidence } from "./DiscussionThread";
 
@@ -12,8 +12,8 @@ import { SourceEvidence } from "./DiscussionThread";
  * about it is saved until it has text, and an emptied one is forgotten when it is left.
  */
 export function UnpostedDiscussion({ draft }: { draft: Draft }) {
-  const discussions = useDiscussions();
-  const anchor = discussions.drafts.anchors.get(draft.id);
+  const discussions = useDiscussionActions();
+  const anchor = useDraftAnchors().get(draft.id);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
   const inline = draft.scope === "Inline";
 

@@ -15,7 +15,6 @@ import { readDraftAnchor, saveComposerPreferences, startInlineDiscussionDraft } 
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { useDiscussions } from "../discussions/DiscussionsContext";
 import { discussionMarkers, waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
 import { CommentComposer } from "./CommentComposer";
@@ -43,6 +42,7 @@ import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
 import { SourceView } from "./SourceView";
 import { discussionEndSpans } from "./scrollOverview";
+import { useDocumentDiscussions } from "./useDocumentDiscussions";
 
 /** The window’s recorded readings as the content surface restores and updates them. */
 const persistedReading: ContentReading = {
@@ -203,20 +203,25 @@ export function DocumentReader({
   // The discussions of this document: a marker on each passage an inline discussion (or an unposted
   // one) is attached to, which opens its thread in the Discussions panel, and the pointer mode that
   // starts a discussion on a target or, while one is being reattached, picks its new passage.
-  const discussions = useDiscussions();
   const {
     anchors,
-    drafts,
+    draftAnchors,
+    unposted,
     reattach,
-    beginInlineDraft,
-    cancelReattach,
-    forgetEmptyDraft,
-    openDiscussion,
-    openDraft,
-    selectAtPassage,
-    showDraftInDocument,
     reveal: revealRequest,
-  } = discussions;
+    openId,
+    canComment,
+    actions: {
+      beginInlineDraft,
+      cancelReattach,
+      forgetEmptyDraft,
+      openDiscussion,
+      openDraft,
+      selectAtPassage,
+      showDraftInDocument,
+      revealed: passageRevealed,
+    },
+  } = useDocumentDiscussions();
   const [reattachFailure, setReattachFailure] = useState<string | null>(null);
   const [startFailure, setStartFailure] = useState<string | null>(null);
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
@@ -226,12 +231,12 @@ export function DocumentReader({
     () =>
       shownRevision === null || shownSpans === null
         ? {}
-        : discussionMarkers([...anchors.anchors, ...drafts.anchors], {
+        : discussionMarkers([...anchors.anchors, ...draftAnchors], {
             relativePath: path,
             revision: shownRevision,
             spans: shownSpans,
           }),
-    [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
+    [anchors.anchors, draftAnchors, path, shownRevision, shownSpans],
   );
   // The anchored discussions in the text (SPEC-015 REQ-090.6): a pin at the end of each passage.
   const pins = useMemo(
@@ -244,7 +249,7 @@ export function DocumentReader({
                 const summary = anchors.summaries.get(id);
                 return summary === undefined ? [] : [{ id, anchor, summary }];
               }),
-              ...[...drafts.anchors].map(([id, anchor]) => ({ id, anchor, summary: null })),
+              ...[...draftAnchors].map(([id, anchor]) => ({ id, anchor, summary: null })),
             ],
             {
               relativePath: path,
@@ -252,19 +257,19 @@ export function DocumentReader({
               spans: result.snapshot.source_spans,
             },
           ),
-    [anchors.anchors, anchors.summaries, drafts.anchors, path, result],
+    [anchors.anchors, anchors.summaries, draftAnchors, path, result],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
   const endSpans = useMemo(
     () =>
       shownRevision === null || shownSpans === null
         ? {}
-        : discussionEndSpans([...anchors.anchors, ...drafts.anchors], {
+        : discussionEndSpans([...anchors.anchors, ...draftAnchors], {
             relativePath: path,
             revision: shownRevision,
             spans: shownSpans,
           }),
-    [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
+    [anchors.anchors, draftAnchors, path, shownRevision, shownSpans],
   );
   const overviewMarkers = useMemo(
     () =>
@@ -367,12 +372,9 @@ export function DocumentReader({
   );
   // The discussion open in the panel, when this document holds its passage: its marker is the
   // focused one.
-  const openId = discussions.threadOpen ? (discussions.selectedDraftId ?? discussions.selectedId) : null;
   const focusedId = openId !== null && openId in markers ? openId : null;
   const pointedCard =
-    pointedDraft === null
-      ? undefined
-      : drafts.drafts.find((draft) => draft.id === pointedDraft.draftId && draft.conversation_id === null);
+    pointedDraft === null ? undefined : unposted.find((draft) => draft.id === pointedDraft.draftId);
   const cancelPointedDraft = useCallback(() => {
     if (pointedDraft !== null) forgetEmptyDraft(pointedDraft.draftId);
     setPointedDraft(null);
@@ -386,7 +388,7 @@ export function DocumentReader({
     },
     [setPointerMode, openDiscussion],
   );
-  const canStart = shownRevision !== null && discussions.canComment;
+  const canStart = shownRevision !== null && canComment;
   // What pointing does: nothing, or choose the passage a reattachment waits for, or start a discussion.
   const interaction: "none" | "reattach" | "start" =
     shownRevision === null ? "none" : reattaching !== null ? "reattach" : canStart ? "start" : "none";
@@ -423,7 +425,7 @@ export function DocumentReader({
   const pointedQuote =
     pointedCard === undefined || pointedDraft?.kind === "diagram"
       ? null
-      : (drafts.anchors.get(pointedCard.id)?.original.selected_source ?? null);
+      : (draftAnchors.get(pointedCard.id)?.original.selected_source ?? null);
   const offersSelection = framePointerMode === null && canStart;
   const overlay = useMemo(() => {
     if (pointedCard !== undefined && pointedDraft !== null) {
@@ -463,10 +465,10 @@ export function DocumentReader({
     (ids: readonly string[]) => {
       const first = ids[0];
       if (first === undefined) return;
-      if (drafts.anchors.has(first)) openDraft(first);
+      if (draftAnchors.has(first)) openDraft(first);
       else openDiscussion(first);
     },
-    [drafts.anchors, openDraft, openDiscussion],
+    [draftAnchors, openDraft, openDiscussion],
   );
   const surfaceDiscussions = useMemo<ContentDiscussions>(
     () => ({
@@ -487,7 +489,7 @@ export function DocumentReader({
         revealRequest === null
           ? null
           : { id: revealRequest.conversationId, path: revealRequest.path, serial: revealRequest.serial },
-      onRevealed: discussions.revealed,
+      onRevealed: passageRevealed,
       onMarker: openMarker,
       pointerMode: framePointerMode,
       onPointerModeRequest,
@@ -506,7 +508,7 @@ export function DocumentReader({
       showDraftInDocument,
       focusedId,
       revealRequest,
-      discussions.revealed,
+      passageRevealed,
       openMarker,
       framePointerMode,
       onPointerModeRequest,
