@@ -47,6 +47,18 @@ export function resumeEditingQueue(
   });
 }
 
+/**
+ * `next_worker_context`: the context One session gives its next request: compacted (`compact`,
+ * where the worker's provider can compact) or fresh. Starts no provider.
+ */
+export function nextWorkerContext(
+  specificationId: string,
+  revision: number,
+  compact: boolean,
+): Promise<EditingActivity> {
+  return call("next_worker_context", { specification_id: specificationId, revision, compact });
+}
+
 /** `cancel_queued_edit`: removes a waiting request; its comment stays in the discussion. */
 export function cancelQueuedEdit(jobId: string, version: number): Promise<null> {
   return call("cancel_queued_edit", { job_id: jobId, version });
