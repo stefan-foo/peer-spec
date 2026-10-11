@@ -233,6 +233,7 @@ p { margin: 0; }
 .chip-sel { border: 1px solid var(--line); border-radius: 6px; padding: 1px 8px; color: var(--t1); background: var(--paper); }
 .lgrp { font-size: 12px; font-weight: 600; color: var(--t2); padding: 10px 8px 4px; display: flex; gap: 6px; }
 .lgrp .n { color: var(--t3); font-weight: 400; }
+.lgrp .grow { flex: 1; }
 .drow { padding: 7px 8px 8px; border-radius: 7px; cursor: pointer; display: grid; gap: 2px; }
 .drow:hover { background: var(--hover); }
 .drow.sel { background: var(--selected); }
@@ -701,7 +702,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
   </table></div>
   <h3>Agent requests from several people</h3>
   <div class="prose">
-    <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. The proposal keeps both modes (at the same time, one at a time) and adds one routing rule, which works in either mode: <b>every request belongs to the thread and person it came from</b>. Answers and clarifying questions go back to that thread, so Avery's question reaches Avery, not the host. Only what needs host authority reaches the host: allowing a guest's request to run on the host's agent (setting: ask me first, allow, off) and accepting changes.</p>
+    <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. The proposal keeps both modes (at the same time, one at a time) and adds one routing rule, which works in either mode: <b>every request belongs to the thread and person it came from</b>. The agent mode (at the same time, one at a time) governs edits only; questions (Ask) never wait for edits or for each other, in either mode. Answers and clarifying questions go back to that thread, so Avery's question reaches Avery, not the host. Only what needs host authority reaches the host: allowing a guest's request to run on the host's agent (setting: ask me first, allow, off) and accepting changes.</p>
   </div>
   <h3>Code and diagrams</h3>
   <div class="prose">
@@ -1103,18 +1104,20 @@ function panel(overlay) {
       <div class="pnl-body"><div class="pane"><div class="codepeek"><div class="cp-meta">crates/peer-spec-core/src/discussions/owner.rs · main · read-only</div><pre>${lines.map(([t, k], i) => `<span class="ln${i < 4 ? " cited" : ""}"><i>${41 + i}</i>${hl(t.replace(/&/g, "&amp;").replace(/</g, "&lt;"), k)}</span>`).join("")}</pre>
         <div class="cp-meta">Cited in requirements.md · REQ-079. The agent reads the same file when it answers.</div></div></div></div></aside>`;
   }
+  const seq = S.editMode === "seq";
+  const editRow = (av, cls, title, meta, state, extra = "") => `<div class="ag-item"><span class="av ${cls}">${av}</span><div><div style="display:flex;gap:6px;align-items:center">${state === "run" ? '<span class="spin" style="color:var(--acc)"></span>' : ""}${title}</div><div class="m">${meta}</div>${extra}</div>${state === "run" ? '<button class="btn quiet">Stop</button>' : ""}</div>`;
   const agentPane = `<div class="pane agentpane">
-      <div class="lgrp">Running <span class="n">2</span><span class="grow"></span><span style="font-weight:400;color:var(--t3)">at the same time</span></div>
-      <div class="ag-item"><span class="av">AE</span><div><div style="display:flex;gap:6px;align-items:center"><span class="spin" style="color:var(--acc)"></span>Tighten REQ-077 group wording</div><div class="m">Edit · comment on REQ-077 · 0:42 · editing requirements.md</div></div><button class="btn quiet">Stop</button></div>
-      <div class="ag-item"><span class="av p3">AP</span><div><div style="display:flex;gap:6px;align-items:center"><span class="spin" style="color:var(--acc)"></span>Is keyset paging needed with 500 discussions?</div><div class="m">Ask · Avery · REQ-077 · answers go to Avery's thread</div></div></div>
-      <div class="lgrp">Waiting <span class="n">2</span></div>
-      <div class="ag-item"><span class="av">AE</span><div><div>Should this also list archived projects?</div><div class="m">Edit · waits for REQ-077 edit (same passage)</div></div></div>
-      <div class="ag-item"><span class="av p2">MK</span><div><div>Add a sequence diagram for creation proposals</div><div class="m">Edit · Milo · whole specification</div><div class="acts"><button class="btn primary">Allow</button><button class="btn quiet">Decline</button><span class="m">Guest request: runs on your agent once you allow it</span></div></div></div>
+      <div class="lgrp">Edits <span class="n">3</span><span class="grow"></span><span style="font-weight:400;color:var(--t3)">${seq ? "one at a time" : "at the same time"}</span></div>
+      ${editRow("AE", "", "Tighten REQ-077 group wording", "comment on REQ-077 · 0:42 · editing requirements.md", "run")}
+      ${editRow("AE", "", "Mention archived projects in REQ-076", seq ? "Queued · 1st · starts when the edit above finishes" : "comment on REQ-076 · 0:12 · editing requirements.md", seq ? "wait" : "run")}
+      ${editRow("MK", "p2", "Add a sequence diagram for creation proposals", "Milo · whole specification" + (seq ? " · will queue 2nd" : ""), "guest", '<div class="acts"><button class="btn primary">Allow</button><button class="btn quiet">Decline</button><span class="m">Guest request, runs on your agent</span></div>')}
+      <div class="lgrp">Questions <span class="n">1</span><span class="grow"></span><span style="font-weight:400;color:var(--t3)">always run right away</span></div>
+      ${editRow("AP", "p3", "Is keyset paging needed with 500 discussions?", "Ask · Avery · REQ-077 · the answer goes to Avery's thread", "run")}
       <div class="lgrp">Done today</div>
-      <div class="ag-item done"><span class="av">AE</span><div><div>Clarify the trust prompt wording</div><div class="m">2 changes accepted by you · run 7f3c</div></div></div>
-      <div class="ag-foot"><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="flex:1;color:var(--t2)">Agent mode for this specification</span><span class="mode"><span class="on">At the same time</span><span>One at a time</span></span></div>Each request runs in its own session; edits to the same passage wait for each other. Answers and questions go back to the thread and the person each request came from.</div>
+      <div class="ag-item done"><span class="av">AE</span><div><div>Clarify the trust prompt wording</div><div class="m">Edit · 2 changes accepted by you · run 7f3c</div></div></div>
+      <div class="ag-foot"><div style="display:flex;align-items:center;gap:8px;margin-bottom:6px"><span style="flex:1;color:var(--t2)">Edits in this specification</span><span class="mode"><span class="${seq ? "" : "on"}" data-act="emode" data-v="par">At the same time</span><span class="${seq ? "on" : ""}" data-act="emode" data-v="seq">One at a time</span></span></div>${seq ? "Edits run in order and each sees the result of the one before." : "Each edit runs in its own session; edits that touch the same passage still wait for each other."} Questions are never queued behind edits.</div>
     </div>`;
-  const tabs = `<div class="ptabs" role="tablist"><span role="tab" class="${S.ptab !== "agent" ? "on" : ""}" data-act="ptab" data-v="discussions">Discussions <i>5</i></span><span role="tab" class="${S.ptab === "agent" ? "on" : ""}" data-act="ptab" data-v="agent">Agent work <i>2</i></span></div>`;
+  const tabs = `<div class="ptabs" role="tablist"><span role="tab" class="${S.ptab !== "agent" ? "on" : ""}" data-act="ptab" data-v="discussions">Discussions <i>5</i></span><span role="tab" class="${S.ptab === "agent" ? "on" : ""}" data-act="ptab" data-v="agent">Agent work <i>3</i></span></div>`;
   const head = d
     ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
     : `<div class="ttl">${tabs}</div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" title="This specification: agent mode, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
@@ -1456,6 +1459,7 @@ mock.addEventListener("click", (e) => {
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
   else if (a === "share") { S.share = !S.share; render(); return; }
+  else if (a === "emode") { S.editMode = t.dataset.v; render(); return; }
   else if (a === "ptab") { S.ptab = t.dataset.v; render(); return; }
   else if (a === "code") { S.code = true; if (S.effPnl === "closed") S.pnl = "pinned"; render(); if (S.effPnl === "floating") { S.pnlPeek = false; peekPnl(true); } return; }
   else if (a === "code-back") { S.code = false; render(); return; }

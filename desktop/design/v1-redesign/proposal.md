@@ -219,9 +219,11 @@ host authority reaches the host: allowing a guest request to run on the host's a
 Off) and accepting changes. SPEC-009 currently keeps agents local and does not let guests run the host's agent, so
 this needs a decision (Q13). Guests keep their own local agents for private questions.
 
-**Agent work tab.** The Discussions panel gets a second tab, Agent work, listing this specification's running,
-waiting and done requests with requester, origin and Stop; the mode control sits at its foot. Requests that touch the
-same passage wait for each other even in at-the-same-time mode.
+**Agent work tab.** The Discussions panel gets a second tab, Agent work, with two groups. **Edits** follow the
+specification's agent mode: at the same time (each in its own session; edits to the same passage still wait for each
+other) or one at a time (queued in order, position shown). **Questions** (Ask) are not governed by the mode: they always
+run right away and never wait for edits. Each row shows requester, origin, elapsed time and Stop; the mode control for
+edits sits at the tab's foot.
 
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
