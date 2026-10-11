@@ -191,7 +191,8 @@ p { margin: 0; }
 .mseg span.on { background: var(--raised); color: var(--t1); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
 .zoom { color: var(--t3); padding: 0 6px; font-variant-numeric: tabular-nums; }
 .doc-scroll { flex: 1; overflow: auto; position: relative; }
-.doc { max-width: 70ch; margin: 0 auto; padding: 36px 56px 120px 40px; font-size: 15px; line-height: 1.6; position: relative; }
+.doc { max-width: var(--reader-measure, 70ch); margin: 0 auto; padding: 36px 56px 120px 40px; font-family: var(--reader-font, inherit); font-size: var(--reader-size, 15px); line-height: var(--reader-lh, 1.6); position: relative; }
+.doc h1 { font-size: 1.73em !important; } .doc h2 { font-size: 1.27em !important; } .doc h3 { font-size: 1.03em !important; }
 .doc h1 { font-size: 26px; line-height: 1.25; font-weight: 650; margin: 0 0 6px; letter-spacing: -.01em; }
 .doc .status { color: var(--t2); font-size: 13.5px; margin-bottom: 24px; }
 .doc h2 { font-size: 19px; font-weight: 600; margin: 30px 0 8px; }
@@ -413,7 +414,7 @@ p { margin: 0; }
 .grip { color: var(--t3); cursor: grab; letter-spacing: -2px; }
 .ag-foot { margin: 10px 8px 0; padding-top: 10px; border-top: 1px solid var(--line); color: var(--t3); font-size: 12px; line-height: 1.5; }
 .ag-foot a { color: var(--acc); }
-.starter { gap: 8px; white-space: nowrap; }
+.starter { gap: 8px; white-space: nowrap; display: flex; align-items: center; justify-content: space-between; }
 .starter > span:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .starter .vis { color: var(--t2); font-size: 12px; display: inline-flex; gap: 2px; align-items: center; }
 .starter .vis svg { width: 12px; height: 12px; }
@@ -515,6 +516,26 @@ p { margin: 0; }
 .cmt-k { width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--t3); font: 600 10.5px/1 var(--f-app); cursor: pointer; display: grid; place-items: center; }
 .cmt-k:hover { color: var(--t1); border-color: var(--t3); }
 .cmt-k.on { background: var(--acc); border-color: var(--acc); color: #fff; }
+.stepper { display: inline-flex; align-items: center; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; }
+.stepper button { width: 28px; height: 26px; border: 0; background: var(--raised); cursor: pointer; font-size: 15px; }
+.stepper button:hover { background: var(--hover); }
+.stepper b { min-width: 56px; text-align: center; font-weight: 500; font-variant-numeric: tabular-nums; border-left: 1px solid var(--line); border-right: 1px solid var(--line); line-height: 26px; }
+.preview { margin-top: 14px; padding: 16px 20px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-family: var(--reader-font); font-size: var(--reader-size); line-height: var(--reader-lh); max-width: calc(var(--reader-measure) + 40px); }
+.preview .pv-h { font-weight: 600; font-size: 1.03em; margin-bottom: 4px; }
+.preview p { margin: 0; }
+.drow { padding: 7px 10px 8px; gap: 3px; position: relative; }
+.drow .l1 .t { font-weight: 400; }
+.drow.unread-row .l1 .t { font-weight: 600; }
+.drow.unread-row::before { content: ""; position: absolute; left: 2px; top: 13px; width: 5px; height: 5px; border-radius: 50%; background: var(--acc); }
+.drow .l2 { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; color: var(--t3); }
+.drow .l2 .pv { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--t3); }
+.drow .l2 .st { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.drow .l2 .loc { margin-left: auto; flex: none; color: var(--t3); }
+.filters { padding: 2px 6px 0; gap: 2px; }
+.fbtn { display: inline-flex; align-items: center; gap: 3px; padding: 3px 6px; border-radius: 6px; color: var(--t2); cursor: pointer; font-size: 12px; }
+.fbtn:hover { background: var(--hover); color: var(--t1); }
+.fbtn svg { width: 11px; height: 11px; }
+.lgrp { padding: 12px 10px 4px; font-size: 11.5px; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -531,7 +552,9 @@ p { margin: 0; }
 .cmt-btn[data-mode="ask"] { background: #7b61c9; border-color: #7b61c9; }
 .cmt-btn[data-mode="edit"] { background: #2f8f5a; border-color: #2f8f5a; }
 .cmt-btn[aria-pressed="true"] kbd { color: #fff; border-color: rgba(255,255,255,.45); }
-.doc.cm { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22'%3E%3Cpath d='M3 3h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4 4v-4H3a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z' fill='%230b62d6' stroke='white' stroke-width='1.5'/%3E%3C/svg%3E") 3 3, crosshair; }
+.doc.cm { cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Cpath d='M8 3v10M3 8h10' stroke='white' stroke-width='3.5' stroke-linecap='round'/%3E%3Cpath d='M8 3v10M3 8h10' stroke='%230b62d6' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") 8 8, copy; }
+.doc.cm.over-text { cursor: text; }
+.doc.cm.over-object { cursor: default; }
 .doc.cm .hov { outline: 1.5px dashed var(--acc); outline-offset: 3px; border-radius: 3px; background: var(--acc-soft); }
 .doc.cm .hov.wordy { background: transparent; outline-color: color-mix(in srgb, var(--acc) 45%, transparent); }
 .wh { position: absolute; pointer-events: none; border-radius: 3px; background: color-mix(in srgb, var(--acc) 22%, transparent); box-shadow: 0 0 0 1.5px var(--acc); z-index: 3; }
@@ -795,7 +818,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
   </table></div>
   <h3>Agent requests from several people</h3>
   <div class="prose">
-    <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. The proposal keeps both modes (at the same time, one at a time) and adds one routing rule, which works in either mode: <b>every request belongs to the thread and person it came from</b>. The agent mode (at the same time, one at a time) governs edits only; questions (Ask) never wait for edits or for each other, in either mode. Answers and clarifying questions go back to that thread, so Avery's question reaches Avery, not the host. Only what needs host authority reaches the host: allowing a guest's request to run on the host's agent (setting: ask me first, allow, off) and accepting changes.</p>
+    <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. Everyone uses their own local agent, in a shared session as well, so nobody can queue work on your agent. A request runs on the sender's agent, and <b>its answers and questions go back to the sender</b> in that thread. The agent mode (at the same time, one at a time) governs edits only; questions (Ask) never wait for edits or for each other, in either mode. Avery's question reaches Avery, not the host. A guest's edit comes back as a proposal from their agent, shown in the shared thread and the document; only the host accepts it.</p>
   </div>
   <h3>Mentions when several people share a thread</h3>
   <div class="prose"><p>Typing <b>@</b> lists the agent first, then the people in the session. Each control in the composer answers one question. <code>@agent</code> says <b>who</b> should respond. The mode control says <b>how</b>: Ask for an answer, Edit for changes; mentioning the agent while the mode is Comment switches it to Ask. The model chip says <b>which model</b>. The menu only lists agents that are set up and shown in Settings. A person mention notifies that person and puts the thread in their "needs you". Open the "Keyset paging" thread in the prototype for the example below.</p></div>
@@ -806,7 +829,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <tr><td>You: "@Avery activity order changes while you scroll… @agent how much does the inbox query cost?"</td><td>Avery is notified. The question runs on <b>your</b> agent; the answer is labelled "Agent · for you".</td></tr>
       <tr><td>Codex (for you): "…Do you want me to add the scale assumption to REQ-077?"</td><td>The clarifying question goes to <b>you</b>, the person who asked; it counts in your "needs you", not Avery's.</td></tr>
       <tr><td>Avery: "@agent does the Swift app page the same way?"</td><td>Runs on <b>Avery's</b> agent, on her machine; the answer is labelled "for Avery" and only she is asked follow-up questions.</td></tr>
-      <tr><td>Milo, with the mode set to Edit: "@agent add a sequence diagram"</td><td>An edit request from a guest. With the host setting "Ask me first", it waits on your Allow; then it runs on your agent, and its changes need your acceptance. Questions it raises go to Milo.</td></tr>
+      <tr><td>Milo, with the mode set to Edit: "@agent add a sequence diagram"</td><td>Runs on Milo's own agent; its questions go to Milo. The result is a proposal in the shared thread and the document, and only you, the host, can accept it.</td></tr>
     </tbody>
   </table></div>
   <h3>Code and diagrams</h3>
@@ -993,7 +1016,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
     <li><b>V1-AGT-01</b> Agents popover becomes the agent work view across projects; inside a specification, each discussion row says in words what the agent is doing for it, and the list's "Edits: parallel / in order" control governs edits only (section 3).</li></ul></div>
   <div class="phase card"><h3>Phase 2b · Sharing and code <small>after SPEC-009 P0–P6 land</small></h3><ul>
     <li><b>V1-COL-01</b> Share popover (invite, admit with code, roles, visible nearby, stop sharing), presence avatars and Follow, Shared/Private choice on new discussions, "Shared with you" on Home.</li>
-    <li><b>V1-COL-02</b> Request routing: answers and questions return to the requester's thread; guest requests to the host's agent behind the host's setting (decision Q13).</li>
+    <li><b>V1-COL-02</b> Requests run on the sender's own agent; answers and questions return to the sender's thread; guests' edits arrive as proposals for the host.</li>
     <li><b>V1-CODE-01</b> Code peek for repository citations, read-only, with Open in editor (decision Q14).</li></ul></div>
   <div class="phase card"><h3>Phase 3 · Home, review, Settings</h3><ul>
     <li><b>V1-HOME-01</b> Home with Needs you (inline action), Working (Stop) and Continue.</li>
@@ -1020,7 +1043,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <tr><td class="id">Q9</td><td>Reader prose 15 px by default?</td><td>Yes, with a setting.</td></tr>
       <tr><td class="id">Q11</td><td>Adopt the agent-work model of section 3 (Agent work view, inline answers, plan first, provenance, Check specification)?</td><td>Yes; the view, inline answers, usage and notifications in V1; plan first and provenance designed in V1 and built after, since they need core contracts.</td></tr>
       <tr><td class="id">Q12</td><td>Evaluate the Agent Client Protocol as the provider layer before SPEC-010 builds a Claude Code adapter?</td><td>Yes, as a short core investigation.</td></tr>
-      <tr><td class="id">Q13</td><td>May a guest's agent request run on the host's agent (with the host's permission per session), with answers routed to the requester's thread? This changes SPEC-009, which keeps agents local.</td><td>Yes, with "Ask me first" as the default; guests keep their own local agents for private questions.</td></tr>
+      <tr><td class="id">Q13</td><td>(Decided) Everyone uses their own local agent in shared sessions.</td><td>Guests' edits arrive as proposals for the host.</td></tr>
       <tr><td class="id">Q14</td><td>Add a read-only code peek for citations to repository files?</td><td>Yes; needs a bounded core read of project files, the same containment as agent reads.</td></tr>
       <tr><td class="id">Q10</td><td>Which specification carries this work?</td><td>A new SPEC-015; SPEC-014 stays background.</td></tr>
     </tbody>
@@ -1150,7 +1173,7 @@ function documentView() {
       <div class="mseg"><span class="on">Read</span><span>Source</span></div><span class="zoom">100%</span>
       <button class="ib" title="View: outline, find, open in editor">${ic("more")}</button>
     </div>
-    <div class="doc-scroll" id="docscroll"><article class="doc${S.cmode ? " cm" : ""}">
+    <div class="doc-scroll" id="docscroll"><article class="doc${S.cmode ? " cm" : ""}" style="${readerStyle()}">
       <h1>Chat-first discussions and specification drafting</h1>
       <div class="status">requirements.md · SPEC-014 · edited 12 min ago</div>
       <h2>Outcome and scope</h2>
@@ -1191,10 +1214,10 @@ function statusOf(x) {
   switch (x.st) {
     case "q": return '<span class="st q">Waiting for your answer</span>';
     case "r": return '<span class="st r">3 changes to review</span>';
-    case "guest": return '<span class="st q">Edit request from Milo</span><span class="st"><button data-act="noop">Allow</button><button class="no" data-act="noop">Decline</button></span>';
+    case "guest": return '<span class="st r">Milo\'s agent proposed 3 changes</span>';
     case "edit": return '<span class="st"><span class="spin"></span>Editing requirements.md · 0:12</span>';
     case "editq": return seq ? '<span class="st">Edit queued · next</span>' : '<span class="st">Waits for the REQ-076 edit</span>';
-    case "ask": return '<span class="st"><span class="spin"></span>Answering · 0:42</span>';
+    case "ask": return x.who === "Avery" ? '<span class="st"><span class="spin"></span>Avery\'s agent is answering</span>' : '<span class="st"><span class="spin"></span>Answering · 0:42</span>';
     case "w": return '<span class="st"><span class="spin"></span>Working</span>';
     default: return "";
   }
@@ -1202,14 +1225,14 @@ function statusOf(x) {
 function panel(overlay) {
   const d = discussions.find((x) => x.id === S.thread);
   const need = discussions.filter((x) => x.grp === "need"), open = discussions.filter((x) => x.grp === "open");
-  const row = (x) => `<div class="drow${S.thread === x.id ? " sel" : ""}" data-act="open-thread" data-d="${x.id}" tabindex="0">
-      <div class="l1"><span class="t${x.unread ? "" : " read"}">${x.t}</span><span class="age">${x.age}</span>${x.unread ? '<span class="unread" title="Unread"></span>' : ""}</div>
-      <div class="l2">${x.who}: ${x.pre}</div>
-      <div class="l3">${statusOf(x)}${x.priv ? '<span class="st p" title="Only you can see this conversation">Private</span>' : ""}<span class="loc${x.anchor || x.mine ? "" : " whole"}">${x.anchor ? "requirements.md · REQ-07" + (x.id === "d3" ? "8" : "7") : x.mine ? "requirements.md · " + x.quote.slice(0, 24) : "Whole specification"}</span></div>
-    </div>`;
+  const loc = (x) => x.anchor ? "REQ-07" + (x.id === "d3" ? "8" : "7") : x.mine ? "requirements.md" : "Whole spec";
+  const row = (x) => { const st = statusOf(x); return `<div class="drow${S.thread === x.id ? " sel" : ""}${x.unread ? " unread-row" : ""}" data-act="open-thread" data-d="${x.id}" tabindex="0">
+      <div class="l1"><span class="t">${x.t}</span><span class="age">${x.age}</span></div>
+      <div class="l2">${st || `<span class="pv">${x.who}: ${x.pre}</span>`}<span class="loc">${x.priv ? "Private · " : ""}${loc(x)}</span></div>
+    </div>`; };
   const list = `<div class="pane list">
-      <div class="starter"><span style="flex:1">Start a discussion about this specification…</span><span class="vis" title="Shared with the session · switch to a private conversation">Shared ${ic("down")}</span></div>
-      <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span></div>
+      <div class="starter"><span>New discussion…</span><span class="vis" title="Shared with the session · or a private conversation">Shared ${ic("down")}</span></div>
+      <div class="filters"><span class="fbtn">Open ${ic("down")}</span><span class="fbtn" title="All places, this document, or whole specification">All places ${ic("down")}</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
   const shared3 = `<div class="pane thread" id="threadpane">
@@ -1297,14 +1320,31 @@ function projectPage() {
   </div></div>`;
 }
 
+
+const FONTS = [["system", "Sans", "var(--f-app)"], ["serif", "Serif", "'Iowan Old Style', 'Sitka Text', Georgia, serif"], ["mono", "Monospace", "var(--f-mono)"], ["charter", "Charter", "Charter, 'Bitstream Charter', 'Sitka Text', Cambria, serif"]];
+const WIDTHS = [["narrow", "Narrow", "60ch"], ["medium", "Medium", "70ch"], ["wide", "Wide", "90ch"]];
+function readerStyle() { const f = FONTS.find(([id]) => id === (S.font || "system")); const w = WIDTHS.find(([id]) => id === (S.measure || "medium")); return `--reader-font:${f[2]};--reader-size:${S.fsize || 15}px;--reader-measure:${w[2]};--reader-lh:${S.lh === "compact" ? 1.45 : 1.6}`; }
+function generalPage(fr, combo) {
+  const f = S.font || "system", sz = S.fsize || 15, w = S.measure || "medium", lh = S.lh || "comfortable";
+  return `<h2>General</h2>
+    <div class="s-sec"><h3>Appearance</h3>${fr("Theme", "", '<span class="mode"><span class="on">System</span><span>Light</span><span>Dark</span></span>')}</div>
+    <div class="s-sec"><h3>Reading</h3>
+      ${fr("Font", "Used for specification documents and discussion messages.", `<span class="mode">${FONTS.map(([id, l]) => `<span class="${id === f ? "on" : ""}" data-act="font" data-v="${id}">${l}</span>`).join("")}</span>`)}
+      ${fr("Size", "Ctrl + and Ctrl − zoom on top of this.", `<span class="stepper"><button data-act="fsize" data-v="-1" aria-label="Smaller">−</button><b>${sz} px</b><button data-act="fsize" data-v="1" aria-label="Larger">+</button></span>`)}
+      ${fr("Line width", "", `<span class="mode">${WIDTHS.map(([id, l]) => `<span class="${id === w ? "on" : ""}" data-act="measure" data-v="${id}">${l}</span>`).join("")}</span>`)}
+      ${fr("Line spacing", "", `<span class="mode"><span class="${lh === "compact" ? "on" : ""}" data-act="lh" data-v="compact">Compact</span><span class="${lh !== "compact" ? "on" : ""}" data-act="lh" data-v="comfortable">Comfortable</span></span>`)}
+      <div class="preview" style="${readerStyle()}"><div class="pv-h">REQ-077: See what needs me across specifications</div><p>The core SHALL list discussions across every specification and the project discussions of the open projects, optionally limited to one project, with keyset paging.</p></div>
+    </div>
+    <div class="s-sec"><h3>Collaboration</h3>${fr("Enable collaboration", "Share specifications with people on your network. Nothing listens until you share.", '<span class="sw on"></span>')}</div>`;
+}
 function settingsPage() {
   const fr = (l, d, c) => `<div class="frow"><div><div>${l}</div>${d ? `<div class="d">${d}</div>` : ""}</div><div class="c">${c}</div></div>`;
   const combo = (t, sm) => `<span class="combo${sm ? " sm" : ""}"><span>${t}</span>${ic("down")}</span>`;
   const secs = ["General", "Agent", "Prompts", "Storage and diagnostics", "About"];
   return `<div class="settings">
     <nav class="s-nav"><div class="s-search">${ic("search")} Search settings</div>
-      ${secs.map((s) => `<div class="row${s === "Agent" ? " sel" : ""}"><span class="lbl">${s}</span></div>`).join("")}</nav>
-    <div class="s-main"><div style="max-width:720px">
+      ${secs.map((s) => `<div class="row${s === (S.setPage || "Agent") ? " sel" : ""}" data-act="setpage" data-v="${s}"><span class="lbl">${s}</span></div>`).join("")}</nav>
+    <div class="s-main"><div style="max-width:720px">${S.setPage === "General" ? generalPage(fr, combo) : `
       <h2>Agent</h2><div style="color:var(--t2)">How Peer Spec runs the agent for discussions, edits and helpers.</div>
       <div class="prov"><span class="ok"></span><div class="grow"><div>Provider <b style="font-weight:600">Codex</b> · ready · 4 models</div><div class="m">/Users/example\\AppData\\Roaming\\npm\\codex.cmd</div></div><button class="btn">Refresh models</button></div>
       <div class="s-sec"><h3>Models</h3>
@@ -1328,7 +1368,7 @@ function settingsPage() {
         ${fr("Web search", "Follows the provider configuration.", '<span style="color:var(--t3)">From provider config</span>')}
         ${fr("Protection", "Checks which limits the operating system enforces for agent runs.", '<button class="btn">Check protection</button>')}
       </div>
-    </div></div></div>`;
+    `}</div></div></div>`;
 }
 
 
@@ -1423,6 +1463,7 @@ mock.addEventListener("mousemove", (e) => {
   const el = e.target.closest(TARGETS); const w = el ? wordAt(e.clientX, e.clientY) : null;
   if (!el) { clearHover(); return; }
   S.hover = { el, w };
+  doc.classList.toggle("over-text", !!w); doc.classList.toggle("over-object", !w && !!e.target.closest("pre, figure, svg, .diagram"));
   // One box follows the target and glides between words and elements (transform and size, 110 ms); no per-element outlines.
   const b = local((w || el).getBoundingClientRect()), pad = w ? [2, 1] : [6, 4];
   let box = $(".tbox", doc), fresh = false;
@@ -1433,7 +1474,7 @@ mock.addEventListener("mousemove", (e) => {
   if (fresh) { box.style.transition = "none"; box.getBoundingClientRect(); box.style.transition = ""; box.classList.add("in"); }
   else box.classList.add("in");
 });
-function clearHover() { S.hover = null; const d = docOf(); if (!d) return; const box = $(".tbox", d); if (box) { box.classList.remove("in"); setTimeout(() => { if (!box.classList.contains("in")) box.remove(); }, 140); } }
+function clearHover() { S.hover = null; const d = docOf(); if (!d) return; d.classList.remove("over-text", "over-object"); const box = $(".tbox", d); if (box) { box.classList.remove("in"); setTimeout(() => { if (!box.classList.contains("in")) box.remove(); }, 140); } }
 mock.addEventListener("mouseup", (e) => {
   if (!S.cmode && !S.draft && ["read", "thread"].includes(S.scene) && !e.target.closest(".selchip")) {
     const sel = getSelection(); if (!sel || sel.isCollapsed) { hideSelChip(); return; }
@@ -1501,7 +1542,7 @@ function sharePop() {
     <div class="sp-row"><span class="grow">Visible to people nearby</span><span class="sw on"></span></div>
     <div class="sp-row"><span class="grow">Join mode</span><span class="mode"><span class="on">Secured</span><span>Open</span></span></div>
     <div class="sp-row"><button class="btn">Copy invitation link</button><span class="m">For other networks or VPNs. Expires in 24 h.</span></div>
-    <div class="sp-row"><span class="grow m">Guests' agent requests</span><span class="mode"><span class="on">Ask me first</span><span>Allow</span><span>Off</span></span></div>
+    <div class="sp-row m">Everyone uses their own agent. Guests' edits arrive as proposals for you to review.</div>
     <div class="mf mact"><span style="color:var(--del-t)">Stop sharing</span><span>Known people…</span></div>
   </div>`;
 }
@@ -1677,6 +1718,11 @@ mock.addEventListener("click", (e) => {
   else if (a === "pin-pnl") { flip(() => { S.pnl = "pinned"; S.pnlPeek = false; }); syncSeg(); }
   else if (a === "close-pnl") peekPnl(false);
   else if (a === "qpick") { S.qpick = +t.dataset.i; render(); return; }
+  else if (a === "setpage") { S.setPage = t.dataset.v; render(); return; }
+  else if (a === "font") { S.font = t.dataset.v; render(); return; }
+  else if (a === "fsize") { S.fsize = Math.max(12, Math.min(22, (S.fsize || 15) + +t.dataset.v)); render(); return; }
+  else if (a === "measure") { S.measure = t.dataset.v; render(); return; }
+  else if (a === "lh") { S.lh = t.dataset.v; render(); return; }
   else if (a === "projmenu") { e.stopPropagation(); S.projMenu = S.projMenu && S.projMenu.p === t.dataset.p && !!S.projMenu.at === !!t.dataset.at ? null : { p: t.dataset.p, at: t.dataset.at }; render(); return; }
   else if (a === "specmenu") { S.specMenu = !S.specMenu; render(); return; }
   else if (a === "auto-apply") { S.autoApply = !S.autoApply; render(); return; }

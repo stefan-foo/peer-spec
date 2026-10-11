@@ -216,16 +216,18 @@ SPEC-009 (local-network sharing) has no place in the current window. V1 gives it
 | Joining as a guest | "Shared with you" on Home lists nearby sessions with Join; an invitation link opens the same flow |
 
 **Agent requests from several people.** Both agent modes stay (at the same time is the default; one at a time remains
-a per-specification choice). One routing rule works in either mode: every request belongs to the thread and person it
-came from, so answers and clarifying questions return there; a guest's question reaches the guest, not the host. Only
-host authority reaches the host: allowing a guest request to run on the host's agent (setting: Ask me first / Allow /
-Off) and accepting changes. SPEC-009 currently keeps agents local and does not let guests run the host's agent, so
-this needs a decision (Q13). Guests keep their own local agents for private questions.
+a per-specification choice). Every person uses their own local agent, in a shared session as well
+(SPEC-009: agent invocation, steering, questions and credentials stay local). Nobody can run work on another
+person's agent, so guests never queue requests on the host's machine. A request runs on the sender's agent; its
+answers and clarifying questions go back to the sender in that thread. A guest's edit comes back as a proposal from
+their agent; it appears in the shared thread and in the document for the host to accept or reject, because only the
+host writes the specification. The agent mode (at the same time / one at a time) and the queue apply to each person's
+own agent; others' runs are shown only as information ("Avery's agent is answering").
 
 **Agent state stays on the discussion rows.** There is no separate agent tab. Each row's status line says what the
 agent is doing for that discussion, in words: "Waiting for your answer", "3 changes to review", "Editing
-requirements.md · 0:12", "Answering · 0:42", "Waits for the REQ-076 edit" or "Edit queued · next", and for a guest
-request "Edit request from Milo · Allow · Decline". The **Edits: parallel / in order** control sits in the list's
+requirements.md · 0:12", "Answering · 0:42", "Waits for the REQ-076 edit" or "Edit queued · next", and for a guest's
+edit "Milo's agent proposed 3 changes" (blue dot: changes for the host to review). The **Edits: parallel / in order** control sits in the list's
 filter row; it governs edits only, and questions (Ask) always run right away. Status is coloured text with a small dot
 for the two states that need the person, never filled pills; the title bar shows "3 need you · 3 running" as one quiet
 button that opens Agent work across projects.
@@ -239,9 +241,9 @@ the thread to their "needs you". Example with Avery (viewer) and you (host) in o
 |---|---|
 | Avery: "Is keyset paging needed with 500 discussions?" (Comment) | No agent runs; thread participants see it unread. |
 | You: "@Avery activity order changes while you scroll… @agent how much does the inbox query cost?" | Avery is notified; the question runs on your agent; the answer is labelled "Agent · for you". |
-| Codex (for you) asks whether to add a scale assumption | The question goes to you, the asker, not to Avery. |
+| The agent (for you) asks whether to add a scale assumption | The question goes to you, the asker, not to Avery. |
 | Avery: "@agent does the Swift app page the same way?" | Runs on Avery's own agent (SPEC-009: agents stay local); labelled "for Avery"; follow-ups go to her. |
-| Milo, mode set to Edit: "@agent add a sequence diagram" | Guest edit request: waits on the host's Allow (setting "Ask me first"), then runs on the host's agent; changes need host acceptance; its questions go to Milo (Q13). |
+| Milo, mode set to Edit: "@agent add a sequence diagram" | Runs on Milo's own agent. Its questions go to Milo. Its result is a proposal in the shared thread and the document; only the host can accept it. |
 
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
@@ -395,7 +397,7 @@ in the renderer and the interface.
 | Gesture | Target | Anchor sent to the core |
 |---|---|---|
 | Comment mode on (**C**, or Comment in the document bar), pointer over a word | The word (highlighted box) | The word's range |
-| Comment mode, pointer over empty space inside an element | The smallest element: paragraph, list item, heading, table cell, code block, quote, diagram (dashed outline) | The element's text range; a diagram stays `WholeDiagram` |
+| Pointer mode, pointer over empty space inside an element (small "+" cursor) | The smallest element: paragraph, list item, heading, table cell, code block, quote, diagram (dashed outline) | The element's text range; a diagram stays `WholeDiagram` |
 | Drag a selection (in comment mode, or the Comment/Ask chip in normal reading) | Exact selection | The selection's range |
 | Click | Drops a pin and opens a small floating composer at the target: quote line, text field, Comment · Ask · Edit, the standard send button | |
 | Send | The pin stays in the text as the author's avatar; the thread opens in the Discussions panel | |
@@ -409,6 +411,8 @@ in the renderer and the interface.
   shows a minimal control: the comment icon followed by three small key caps, C A E. The active key turns blue and the
   icon turns blue; no mode names appear. The target box is blue in every mode. A click opens the composer in that
   mode. Pressing the active key again, clicking it, or Esc leaves the mode.
+- **Pointer**: no custom comment cursor. Over text the normal text cursor (the word under it is boxed); over the empty
+  part of a block a small "+"; over diagrams and code the normal pointer (the whole object is outlined).
 - **Target animation**: one box follows the pointer and glides between words and elements (transform and size,
   110 ms, `cubic-bezier(0.2, 0, 0, 1)`), fading in and out over 120 ms; under reduced motion it jumps and only fades.
 - **Exit**: Esc cancels the draft, a second Esc leaves comment mode. Comment mode never activates on its own.
@@ -449,7 +453,7 @@ Settings takes the whole window, title bar included: Back (Esc), the title "Sett
 
 | Section | Contents (existing settings) |
 |---|---|
-| General | Appearance; Reading (prose size, discussion tab layout); Collaboration |
+| General | Appearance; **Reading**: document font (system sans, system serif, monospace, or any installed font), size (12–22 px, default 15), line width (narrow 60 ch / medium 70 ch / wide 90 ch), line spacing (compact / comfortable), with a live preview paragraph; discussion tab layout; Collaboration |
 | Agent | Provider status and Refresh models; **Models** (one table: Discussions, Prompt refiner, Diagram repair, each row model + reasoning, "Same as Discussions" as the first choice); **Edits** (Auto-approve, Conflict handling, default Agent mode for new specifications); **Safety** (MCP servers, Plugins, Skills, Web search, Check protection) |
 | Prompts | Comment prompts (Ask / Request edit / Steer), Prompt refiner instructions |
 | Storage and diagnostics | unchanged content |
@@ -593,7 +597,7 @@ Order matters: each phase is shippable and demonstrable on its own.
 | V1-AGT-01 | Agent work view from the title-bar pill (AGT-1, AGT-2): groups across projects, inline answers, Stop, queued follow-ups removable until read. Replaces the Agent status popover; Home reuses the list. | e2e with a question, a pending proposal and two runs: answering inline resolves the question without opening the thread. |
 | V1-AGT-05 | Agent state on discussion rows and the Edits mode control in the filter row (3.5). | Rows show the states listed in 3.5 in both modes; questions never show as queued. |
 | V1-COL-01 | Sharing in the title bar, presence, Shared/Private, "Shared with you" on Home (3.5); after SPEC-009 P0–P6. | e2e with two app instances: invite, admit by code, follow, private row hidden from the guest. |
-| V1-COL-02 | Request routing to the requester's thread; guest requests to the host's agent behind the host setting (Q13). | A guest's Ask question appears only in the guest's thread. |
+| V1-COL-02 | Requests run on the sender's own agent; answers and questions go to the sender's thread; guests' edits arrive as proposals the host reviews. | A guest's Ask question appears only in the guest's thread. |
 | V1-CODE-01 | Code peek for repository citations (Q14). | Citation opens the file at the line; files outside the project are refused. |
 | V1-AGT-02 | Run usage and concurrency (AGT-6), quiet OS notifications (AGT-7). | Notification appears only while the window is unfocused. Needs core data for token usage (SPEC-012 overlap). |
 
@@ -629,6 +633,6 @@ Every visual claim needs a capture of the real window at 1200×800 and 1440×900
 | Q9 | Reader prose size 15 px default? | Yes, with a setting. |
 | Q11 | Adopt the agent-work model (AGT-1 to AGT-8), with Plan first and provenance as core contract work? | Yes; AGT-1, 2, 6, 7 in V1, the rest designed in V1 and built after. |
 | Q12 | Evaluate ACP as the provider layer before SPEC-010 builds a Claude Code adapter? | Yes, as a short core investigation. |
-| Q13 | May guest requests run on the host's agent (host setting per session), with answers routed to the requester's thread? Changes SPEC-009's agents-stay-local rule. | Yes, default "Ask me first"; guests keep local agents for private questions. |
+| Q13 | (Decided 11 Oct) Everyone uses their own local agent in shared sessions; guests' edits arrive as proposals for the host. | Recorded. |
 | Q14 | Add a read-only code peek for repository citations? | Yes, bounded core read with agent-read containment. |
 | Q10 | Which specification carries this work? | A new SPEC-015 "Desktop V1 refinement"; SPEC-014 stays as background. |
