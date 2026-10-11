@@ -165,6 +165,7 @@
     "allow-save-editing-options",
     "allow-agent-run",
     "allow-run-work-steps",
+    "allow-conversation-work-steps",
     "allow-find-agent-run",
     "allow-stop-agent",
     "allow-agent-action",

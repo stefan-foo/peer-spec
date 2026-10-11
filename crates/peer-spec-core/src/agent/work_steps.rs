@@ -37,6 +37,16 @@ pub struct RunWorkStep {
     pub ended_at: Option<String>,
 }
 
+/// One local run's committed work evidence for a conversation transcript. Missing capture is
+/// explicit for older runs and turns that never started; status comes from the same row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ConversationRunWorkSteps {
+    pub run_id: String,
+    pub status: super::AgentRunStatus,
+    pub steps: Option<Vec<RunWorkStep>>,
+}
+
 /// A provider item identity is retained privately to join start, detail and completion events.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct RecordedStep {
@@ -84,6 +94,39 @@ fn load(db: &Connection, id: &str) -> Result<Option<Vec<RecordedStep>>, Workbenc
 }
 
 impl Workbench {
+    /// Reads all local runs of a live conversation in one batch, including absent captures.
+    /// Invalid identities, unavailable conversations and corrupt evidence remain errors.
+    pub fn conversation_work_steps(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<ConversationRunWorkSteps>, WorkbenchError> {
+        crate::conversations::valid_id(conversation_id)?;
+        let reads = self.core.reads()?;
+        crate::conversations::required_conversation(&reads, conversation_id)?;
+        let mut query = reads.prepare("SELECT id,json_extract(snapshot,'$.status'),json_extract(snapshot,'$.work_steps') FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal")?;
+        let rows = query.query_map([conversation_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (run_id, status, steps) = row?;
+            let status = serde_json::from_value(serde_json::Value::String(status))?;
+            let steps = steps
+                .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
+                .transpose()?
+                .map(|steps| steps.into_iter().map(|record| record.step).collect());
+            Ok(ConversationRunWorkSteps {
+                run_id,
+                status,
+                steps,
+            })
+        })
+        .collect()
+    }
+
     /// Reads retained work evidence without starting a provider. None means no work capture was
     /// recorded (including older runs); an empty captured list reports no steps yet.
     pub fn run_work_steps(&self, run_id: &str) -> Result<Option<Vec<RunWorkStep>>, WorkbenchError> {
@@ -429,5 +472,40 @@ mod tests {
         );
         fixture.database().execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json('{}')) WHERE id=?1", [&fixture.run_id]).unwrap();
         assert!(app.run_work_steps(&fixture.run_id).is_err());
+    }
+
+    #[test]
+    fn conversation_work_steps_batch_matches_runs_and_preserves_absent_capture() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let older = uuid::Uuid::new_v4().to_string();
+        fixture.database().execute("INSERT INTO agent_runs(id,conversation_id,snapshot) SELECT ?2,conversation_id,json_set(snapshot,'$.run_id',?2) FROM agent_runs WHERE id=?1", params![fixture.run_id, older]).unwrap();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        capture
+            .record(&app.core, &fixture.run_id, vec![update(0, "cargo test")])
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let rows = app
+            .conversation_work_steps(&fixture.conversation_id)
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].run_id, fixture.run_id);
+        assert_eq!(
+            rows[0].status,
+            app.agent_run(&fixture.run_id).unwrap().status
+        );
+        assert_eq!(rows[0].steps, app.run_work_steps(&fixture.run_id).unwrap());
+        assert_eq!(rows[1].run_id, older);
+        assert_eq!(rows[1].steps, None);
+        assert!(
+            app.conversation_work_steps(&uuid::Uuid::new_v4().to_string())
+                .is_err()
+        );
+        assert!(app.conversation_work_steps("invalid").is_err());
+        fixture.database().execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json('{}')) WHERE id=?1", [&fixture.run_id]).unwrap();
+        assert!(
+            app.conversation_work_steps(&fixture.conversation_id)
+                .is_err()
+        );
     }
 }
