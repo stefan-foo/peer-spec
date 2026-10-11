@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
@@ -31,6 +31,7 @@ import {
   setProjectTrust,
 } from "../../ipc/projects";
 import { useStartSelection } from "../home/startSelection";
+import { readingRecords, useReadingRecords } from "../reader/readingRecords";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
@@ -85,6 +86,9 @@ const addSpecificationShortcut = commandShortcutLabel("add_specification");
 const renameShortcut = commandShortcutLabel("rename_project");
 const closeShortcut = commandShortcutLabel("close_project");
 
+/** The actions of a project’s ⋯ menu, as the navigator offers them. */
+export type ProjectActions = (project: ProjectRow) => MenuAction[];
+
 interface ProjectSidebarProps {
   selection: CatalogSelection | null;
   onSelectionChange: (selection: CatalogSelection | null) => void;
@@ -97,6 +101,8 @@ interface ProjectSidebarProps {
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
   /** Shown at the start of the footer row, before the Git control (the shell's Settings button). */
   footerLeading?: ReactNode;
+  /** Receives the project menu’s builder, so the project page offers the same menu. */
+  projectActionsRef?: RefObject<ProjectActions | null>;
 }
 
 type OpenDialog =
@@ -138,6 +144,7 @@ export function ProjectSidebar({
   onOpenSpecificationDocument,
   onSelectedEntryChange,
   footerLeading,
+  projectActionsRef,
 }: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
@@ -244,21 +251,25 @@ export function ProjectSidebar({
   // Selecting a specification opens a document, as in the native app: the one last shown for it in
   // this session, otherwise the first in the core's inventory order. Remembered per specification
   // for the session only, like the native `selectedDocumentBySpecification`.
+  // After a restart it is the document last read (SPEC-015 Q2), once the history is read.
   const lastDocuments = useRef(new Map<string, string>());
+  const readings = useReadingRecords();
   useEffect(() => {
     if (selection?.kind === "document") {
       lastDocuments.current.set(selection.specificationId, selection.path);
     }
   }, [selection]);
   useEffect(() => {
-    if (selection?.kind !== "specification") {
+    if (selection?.kind !== "specification" || !readings.loaded) {
       return;
     }
-    const path = documentToOpen(documents, selection.id, lastDocuments.current.get(selection.id));
+    const remembered =
+      lastDocuments.current.get(selection.id) ?? readingRecords.lastDocumentOf(selection.id) ?? undefined;
+    const path = documentToOpen(documents, selection.id, remembered);
     if (path !== null) {
       onOpenSpecificationDocument({ kind: "document", specificationId: selection.id, path });
     }
-  }, [selection, documents, onOpenSpecificationDocument]);
+  }, [selection, documents, onOpenSpecificationDocument, readings.loaded]);
 
   const nodes = useMemo(
     () => (presentation === null ? [] : catalogTree(presentation, { searching, expandedLists, selection })),
@@ -487,6 +498,10 @@ export function ProjectSidebar({
       { label: "Close project", separated: true, disabled: busy, onSelect: () => void close(project) },
     ];
   };
+
+  useEffect(() => {
+    if (projectActionsRef !== undefined) projectActionsRef.current = projectActions;
+  });
 
   const locate = async (specification: SpecificationRow) => {
     try {

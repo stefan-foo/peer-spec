@@ -167,7 +167,9 @@ export function Composer({
   }, [running]);
   useFocusAfterBusy(snapshot.stopping);
   const refining = snapshot.refinement.kind === "running";
-  const showsAgentControls = snapshot.mode !== "comment" || activeRunId !== null;
+  // The start composer addresses the agent whatever mode the draft saved (SPEC-015 D6): it has no mode control.
+  const starting = presentation === "start";
+  const showsAgentControls = starting || snapshot.mode !== "comment" || activeRunId !== null;
   const label = modeLabel(snapshot.mode, snapshot.state);
 
   const followUps = useFollowUps(conversationId);
@@ -189,7 +191,7 @@ export function Composer({
   };
   const modeLocked = busy || snapshot.submissionPending;
   const switchModeByKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    if (starting || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     // The physical digit key: Alt changes the character some layouts produce.
     const mode = modeShortcuts[event.code];
     if (mode === undefined) return;
@@ -306,7 +308,7 @@ export function Composer({
         projection={snapshot.projection}
         disabled={!snapshot.loaded}
         readOnly={busy}
-        label="Comment"
+        label={starting ? "Message" : "Comment"}
         placeholder={
           placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null, providerName)
         }
@@ -372,19 +374,21 @@ export function Composer({
         </div>
         <span className="composer-controls-spacer" />
         {showsAgentControls && <AgentControls session={session} />}
-        <PopUpButton<DiscussionComposerMode>
-          label="Message mode"
-          size="small"
-          options={offeredModes(snapshot.mode, snapshot.state).map((mode) => ({
-            value: mode.value,
-            label: mode.value === snapshot.mode ? label : mode.label,
-          }))}
-          value={snapshot.mode}
-          disabled={modeLocked}
-          onChange={(mode) => {
-            session.setMode(mode);
-          }}
-        />
+        {!starting && (
+          <PopUpButton<DiscussionComposerMode>
+            label="Message mode"
+            size="small"
+            options={offeredModes(snapshot.mode, snapshot.state).map((mode) => ({
+              value: mode.value,
+              label: mode.value === snapshot.mode ? label : mode.label,
+            }))}
+            value={snapshot.mode}
+            disabled={modeLocked}
+            onChange={(mode) => {
+              session.setMode(mode);
+            }}
+          />
+        )}
         {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
         {queues && (
           <Button
@@ -403,7 +407,13 @@ export function Composer({
             variant="prominent"
             size="small"
             label={
-              advice.resume ? "Continue conversation" : queues ? "Queue for next turn" : `Send (${label})`
+              advice.resume
+                ? "Continue conversation"
+                : queues
+                  ? "Queue for next turn"
+                  : starting
+                    ? "Send"
+                    : `Send (${label})`
             }
             title={`${advice.help} (Enter); Shift+Enter adds a line`}
             icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={12} />}

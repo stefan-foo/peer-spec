@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Icon, IconButton, SplitView } from "../components";
 import { CodeContextNotice } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
-import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
+import { type ProjectActions, ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
 import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
 import { DiscussionsView } from "../features/discussions/DiscussionsView";
 import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
@@ -208,6 +208,19 @@ function Workbench({
     },
     [selectFromSidebar],
   );
+  // Continue on Home opens the document a specification was left at.
+  const selectDocument = useCallback(
+    (specificationId: string, path: string) => {
+      selectFromSidebar({ kind: "document", specificationId, path });
+    },
+    [selectFromSidebar],
+  );
+  // The project page’s ⋯ menu is the navigator’s: the sidebar hands over its builder.
+  const projectActionsRef = useRef<ProjectActions | null>(null);
+  const projectActionsOf = useCallback<ProjectActions>(
+    (project) => projectActionsRef.current?.(project) ?? [],
+    [],
+  );
   const started = useCallback(
     (projectId: string, receipt: SubmitReceipt) => {
       showProjectDiscussion(projectId, receipt.conversation_id);
@@ -215,7 +228,7 @@ function Workbench({
     [showProjectDiscussion],
   );
 
-  // A discussion chosen in Home's "Waiting for you", a project page or Agent Status opens where it
+  // A discussion chosen in Home's "Needs you", a project page or Agent Status opens where it
   // lives: a project discussion on its project page, a specification discussion selected in its
   // specification's Discussions view, a block discussion at its passage card in Document.
   const openWaiting = useCallback(
@@ -261,6 +274,7 @@ function Workbench({
                   onSelectionChange={selectFromSidebar}
                   onOpenSpecificationDocument={onSelectionChange}
                   onSelectedEntryChange={onSelectedEntryChange}
+                  projectActionsRef={projectActionsRef}
                   footerLeading={
                     // macOS opens Settings from the app menu.
                     currentPlatform === "macos" ? undefined : (
@@ -308,8 +322,10 @@ function Workbench({
                   showsHome={selection === null}
                   needsYou={needsYou}
                   onOpenDocument={onOpenDocument}
+                  projectActionsOf={projectActionsOf}
+                  onContinueDocument={selectDocument}
                   onOpenWaiting={openWaiting}
-                  onShowProject={showProject}
+                  onOpenSpecification={selectSpecification}
                   onStarted={started}
                 />
               </div>
@@ -361,8 +377,10 @@ function ContentArea({
   showsHome,
   needsYou,
   onOpenDocument,
+  projectActionsOf,
+  onContinueDocument,
   onOpenWaiting,
-  onShowProject,
+  onOpenSpecification,
   onStarted,
 }: {
   host: HostState;
@@ -372,8 +390,11 @@ function ContentArea({
   /** The shown specification's discussions that need the person. */
   needsYou: DiscussionList;
   onOpenDocument: (specificationId: string, path: string) => void;
+  projectActionsOf: ProjectActions;
+  /** Home’s Continue opens a specification’s document in Document, as choosing it in the sidebar does. */
+  onContinueDocument: (specificationId: string, path: string) => void;
   onOpenWaiting: (item: DiscussionInboxRow) => void;
-  onShowProject: (projectId: string) => void;
+  onOpenSpecification: (specificationId: string) => void;
   onStarted: (projectId: string, receipt: SubmitReceipt) => void;
 }) {
   const { specificationId, view } = useDiscussions();
@@ -385,7 +406,14 @@ function ContentArea({
   if (opened !== openedFor) setOpenedFor(opened);
 
   if (host.kind === "ready" && showsHome) {
-    return <HomeView onOpen={onOpenWaiting} onStarted={onStarted} />;
+    return (
+      <HomeView
+        onOpen={onOpenWaiting}
+        onStarted={onStarted}
+        onOpenSpecification={onOpenSpecification}
+        onOpenDocument={onContinueDocument}
+      />
+    );
   }
   // A project selected without a specification shows its page: Home scoped to the project.
   if (host.kind === "ready" && selected?.kind === "project") {
@@ -393,8 +421,9 @@ function ContentArea({
       <ProjectPage
         key={selected.project.id}
         project={selected.project}
+        projectActions={projectActionsOf}
         onOpen={onOpenWaiting}
-        onShowProject={onShowProject}
+        onOpenSpecification={onOpenSpecification}
         onStarted={onStarted}
       />
     );

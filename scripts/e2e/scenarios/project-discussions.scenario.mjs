@@ -1,13 +1,14 @@
-// Project discussions (SPEC-014 D11, T5): Home's start composer with its project menu, the
-// project's page (Home scoped to a project selected in the sidebar) and a project discussion's
-// thread on that page.
+// Project discussions (SPEC-014 D11, T5, SPEC-015 D6): Home's start composer with its project menu
+// and no mode control, the project's page (name, folder, a composer with the project fixed, its
+// discussions) and a project discussion's thread on that page.
 
 import { StepFailure } from "../window.mjs";
+import { installFakeProvider } from "./fake-provider.mjs";
 import { FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "project-discussions";
 export const description =
-  "check Send waits for a project on Home, add the project through the composer's Open project…, offer Comment, Ask and Agent, post a Comment, find it on the project page, open it from the list, and keep an unsent draft across a restart";
+  "check Send waits for a project on Home, add the project through the composer's Open project…, offer no mode control, post a message to the agent, find it on the project page, open it from the list, and keep an unsent draft across a restart";
 
 const HOME_ROW = "button.sidebar-home-row";
 const PROJECT_BUTTON = ".home-project-button";
@@ -33,9 +34,12 @@ const sendState = (window) =>
 /** The start composer's field text. */
 const startText = (window) => window.evaluate(`document.querySelector(${JSON.stringify(`${START} textarea`)})?.value ?? null`);
 
-/** The modes the start composer's Message mode pop-up offers. */
-const offeredModes = (window) =>
-  window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${START} select[aria-label="Message mode"] option`)})].map((option) => option.value)`);
+/** How many Message mode controls the start composer draws. */
+const modeControls = (window) =>
+  window.evaluate(`document.querySelectorAll(${JSON.stringify(`${START} [aria-label="Message mode"]`)}).length`);
+
+/** The title of the Home or project page. */
+const pageTitle = (window) => window.evaluate(`document.querySelector("main.home .home-title")?.textContent ?? null`);
 
 /** Chooses the Light or Dark appearance in Settings > General, as the appearance scenario does. */
 async function appearance(window, choice) {
@@ -80,19 +84,20 @@ export async function run(app) {
   await window.clickByName("Trust", { role: "radio" });
   await window.clickByName("Add", { role: "button" });
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`, { timeout: 30_000 });
-  await window.waitUntil("the composer to name the project", async () =>
-    (await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)})?.textContent`)) === FIXTURE_PROJECT_NAME,
-  );
+  await window.waitUntil("the page to name the project", async () => (await pageTitle(window)) === FIXTURE_PROJECT_NAME);
+  // A project page fixes its project: its composer has no project pop-up.
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)}) !== null`)) {
+    throw new StepFailure("The project page's composer offers a project pop-up.");
+  }
   // The repository read lands a second or two later; wait so its notice does not race the steps below.
   await window.waitForName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button", timeout: 20_000 });
   await window.waitUntil("the written text to move into the project's composer", async () =>
     (await startText(window))?.includes(FIRST_COMMENT) === true,
   );
-  const modes = await offeredModes(window);
-  // Agent proposes a new specification in a project discussion (SPEC-014 T8).
-  if (JSON.stringify(modes) !== JSON.stringify(["comment", "ask", "agent"])) {
-    throw new StepFailure(`A project discussion offers the modes ${JSON.stringify(modes)}; expected Comment, Ask and Agent.`);
-  }
+  // Everything typed on Home and on a project page goes to the agent (SPEC-015 D6): no mode control,
+  // and Send needs an agent.
+  if ((await modeControls(window)) !== 0) throw new StepFailure("The start composer offers a message mode.");
+  await installFakeProvider(app, JSON.stringify({ answer: "I can answer from the project." }));
   await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
   await window.screenshot("02-project-page-text-moved");
 
@@ -123,7 +128,7 @@ export async function run(app) {
   const cut = await window.truncatedTexts(`${PROJECT_BUTTON} span, .home-title`);
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
 
-  // Posting a Comment opens the new project discussion on the project's page.
+  // Posting a message opens the new project discussion on the project's page.
   await window.click(`${START} textarea`);
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });
@@ -142,15 +147,15 @@ export async function run(app) {
   await window.clickByName(`Back to ${FIXTURE_PROJECT_NAME}`, { role: "button" });
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
   await window.waitForText(FIRST_COMMENT);
-  const projectComposer = await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_BUTTON)})?.textContent`);
-  if (projectComposer !== FIXTURE_PROJECT_NAME) throw new StepFailure(`The project page's composer names ${JSON.stringify(projectComposer)}.`);
+  const title = await pageTitle(window);
+  if (title !== FIXTURE_PROJECT_NAME) throw new StepFailure(`The project page is titled ${JSON.stringify(title)}.`);
   if ((await startText(window)) !== "") throw new StepFailure("The project's start composer still holds the posted text.");
   await window.screenshot("05-project-page");
   await appearance(window, "Light");
   await window.screenshot("06-project-page-light");
 
   // A row of the list opens the discussion where it lives: its thread on this page.
-  await window.click(`.home-waiting-row:has(.home-waiting-title[title=${JSON.stringify(FIRST_COMMENT)}])`);
+  await window.click(`.home-row:has(.home-row-title[title=${JSON.stringify(FIRST_COMMENT)}]) .home-row-main`);
   await window.waitForSelector(THREAD);
   await window.clickByName(`Back to ${FIXTURE_PROJECT_NAME}`, { role: "button" });
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
