@@ -78,6 +78,7 @@ const KEYS = {
   ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
   ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
   ",": { key: ",", code: "Comma", keyCode: 188 },
 };
 

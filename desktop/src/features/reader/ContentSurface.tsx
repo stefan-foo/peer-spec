@@ -798,6 +798,7 @@ export function ContentSurface({
         ...marker,
         ...extent,
         kind: "discussion",
+        current: marker.id === focused,
         label: `Block discussion: ${marker.label}${marker.needsYou ? " · Needs you" : ""}`,
         onOpen: () => {
           discussions?.onOverviewMarker?.(marker.id);
@@ -895,7 +896,11 @@ export function ContentSurface({
           </div>
         </div>
         {discussions !== undefined && !hidden && (
-          <ReaderOverview marks={overviewMarks} scroller={getScroller} />
+          <ReaderOverview
+            marks={overviewMarks}
+            documentHeight={overviewReport?.generation === renderedGeneration ? overviewReport.height : null}
+            scroller={getScroller}
+          />
         )}
       </div>
     </div>
