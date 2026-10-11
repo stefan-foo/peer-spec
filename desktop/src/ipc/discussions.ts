@@ -14,6 +14,7 @@ import type {
   DocumentSelection,
   Message,
   SpecificationDiscussionAnchor,
+  SpecificationMarks,
   MessagePage,
   RenderedSelection,
   ResolutionTarget,
@@ -47,6 +48,15 @@ export function discussionSummaries(
 /** Durable attention and unread replies in the core's order; reading acknowledges nothing. */
 export function bell(limit: number): Promise<BellPage> {
   return call("bell", { limit });
+}
+
+/**
+ * `specification_marks`: the specifications (of one project, or all) that need the person, have
+ * changes to review or have the agent working, with the core's counts and priority. A
+ * specification without a mark is absent.
+ */
+export function specificationMarks(projectId: string | null): Promise<SpecificationMarks[]> {
+  return call("specification_marks", { project_id: projectId });
 }
 
 /** Acknowledge only the displayed message versions, atomically across discussions. */

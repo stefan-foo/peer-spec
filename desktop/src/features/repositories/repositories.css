@@ -16,16 +16,6 @@
   border-radius: var(--radius-round);
 }
 
-.tree-badge {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  color: var(--color-text-secondary);
-}
-
 .repository-dialog {
   display: flex;
   flex-direction: column;

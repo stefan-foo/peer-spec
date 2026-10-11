@@ -10,9 +10,10 @@ import {
   useState,
 } from "react";
 
-import { formatBytes, Icon, type IconName, type MenuAction, MenuButton } from "../../components";
-import type { DocumentKind, ProjectRow, SpecificationRow } from "../../generated/bindings";
+import { Icon, type MenuAction, MenuButton, Tooltip } from "../../components";
+import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../../generated/bindings";
 import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
+import { markDescription } from "./specificationMarks";
 import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
 
 interface CatalogTreeProps {
@@ -28,14 +29,19 @@ interface CatalogTreeProps {
   specificationActions: (specification: SpecificationRow) => MenuAction[];
   /** Projects with a refresh or close in progress. */
   busyProjects: ReadonlySet<string>;
-  /** A project's badges (where its checkout is, whether it needs recovery), or nothing. */
+  /** A project's recovery badge, or nothing. The header otherwise shows the name alone. */
   projectBadge?: (project: ProjectRow) => ReactNode;
-  /** What the badges say, for the row's accessible name (the name replaces the row's content). */
+  /**
+   * What else is true of a project in words (where its checkout is, recovery), for its tooltip and
+   * accessible name, which replaces the row's content.
+   */
   projectBadgeLabel?: (project: ProjectRow) => string | null;
   /** A specification's badge (whether it needs recovery), or nothing. */
   specificationBadge?: (specification: SpecificationRow) => ReactNode;
   /** What the badge says, for the row's accessible name. */
   specificationBadgeLabel?: (specification: SpecificationRow) => string | null;
+  /** A specification's state mark from the core (needs you, changes to review, agent working), if any. */
+  specificationMarks?: (specification: SpecificationRow) => SpecificationMarks | undefined;
   /**
    * Drops a dragged project into the insertion gap `gap` (0 to the number of projects). Present
    * only while projects can be reordered (manual order, no search); then project rows drag.
@@ -66,8 +72,6 @@ function rowLabel(node: TreeNode): string {
       return node.row.title;
     case "specification":
       return node.row.specification.title;
-    case "document":
-      return node.row.document.title;
     case "show_more":
       return "Show more";
     case "show_less":
@@ -83,12 +87,6 @@ function selectionOf(node: TreeNode): CatalogSelection | null {
       return { kind: "project", id: node.row.project.id };
     case "specification":
       return { kind: "specification", id: node.row.specification.id };
-    case "document":
-      return {
-        kind: "document",
-        specificationId: node.row.specificationId,
-        path: node.row.document.relative_path,
-      };
     default:
       return null;
   }
@@ -104,14 +102,6 @@ function isSelected(node: TreeNode, selection: CatalogSelection | null): boolean
   const own = selectionOf(node);
   return own !== null && selection !== null && selectionKey(own) === selectionKey(selection);
 }
-
-/** Document icons by kind, as the native document rows (secondary colour). */
-const documentIcons: Readonly<Record<DocumentKind, IconName>> = {
-  Markdown: "document",
-  Image: "image",
-  Unsupported: "unsupported",
-  SourceText: "sourceText",
-};
 
 /**
  * The project tree (tree view pattern), following the native source-list outline: one tab stop,
@@ -133,6 +123,7 @@ export function CatalogTree({
   projectBadgeLabel,
   specificationBadge,
   specificationBadgeLabel,
+  specificationMarks,
   onMoveProject,
 }: CatalogTreeProps) {
   const rows = useMemo(() => visibleRows(nodes, isExpanded), [nodes, isExpanded]);
@@ -243,10 +234,8 @@ export function CatalogTree({
   };
 
   const hasMenu = (node: TreeNode) => node.row.kind === "project" || node.row.kind === "specification";
-  // Projects and specifications always show a disclosure; expanding a specification selects it, so
-  // its documents are listed (the native outline does the same).
-  const canExpand = (node: TreeNode) =>
-    node.children.length > 0 || node.row.kind === "project" || node.row.kind === "specification";
+  // A project collapses to its header; specifications have no children (REQ-087.3).
+  const canExpand = (node: TreeNode) => node.children.length > 0 || node.row.kind === "project";
 
   // Type-to-select: typing the start of a row's name moves focus to the next matching row, as the
   // native outline does; the typed text is forgotten after a pause.
@@ -402,21 +391,6 @@ export function CatalogTree({
         }
       },
     } as const;
-    const disclosure = expandable ? (
-      <span
-        className="tree-disclosure"
-        data-expanded={expanded}
-        aria-hidden="true"
-        onClick={(event) => {
-          event.stopPropagation();
-          onExpandedChange(node, !expanded);
-        }}
-      >
-        <Icon name="disclosure" size={10} />
-      </span>
-    ) : (
-      <span className="tree-disclosure" aria-hidden="true" />
-    );
     const children =
       expanded && node.children.length > 0 ? (
         <ul role="group">{node.children.map((child) => renderNode(child, level + 1))}</ul>
@@ -435,12 +409,17 @@ export function CatalogTree({
       case "project": {
         const project = node.row.project;
         const busy = busyProjects.has(project.id);
-        // The name replaces the row's content for assistive technology, so the state shown by the
-        // badges and the spinner is part of it.
-        const name = [
-          project.label,
+        const count = project.specifications.length;
+        // The name replaces the row's content for assistive technology, so the state the header
+        // does not draw (trust, checkout, recovery, the count of a collapsed project) is part of it.
+        const state = [
           project.trust === "Untrusted" ? "Untrusted" : null,
           projectBadgeLabel?.(project) ?? null,
+        ].filter((part): part is string => part !== null);
+        const name = [
+          project.label,
+          ...state,
+          expanded ? null : count === 1 ? "1 specification" : `${String(count)} specifications`,
           busy ? "Working" : null,
         ]
           .filter((part): part is string => part !== null)
@@ -449,7 +428,7 @@ export function CatalogTree({
           <li key={node.id} {...common} aria-label={name} aria-busy={busy} onContextMenu={openMenu(node)}>
             <div
               className={rowClass("project")}
-              title={project.path}
+              title={[project.path, ...state].join("\n")}
               data-dragging={drag?.projectId === project.id}
               onPointerDown={(event) => {
                 startDrag(event, project.id);
@@ -459,23 +438,30 @@ export function CatalogTree({
                 onExpandedChange(node, !expanded);
               }}
             >
-              {disclosure}
-              <span className="tree-icon" aria-hidden="true">
-                <Icon name="project" size={14} />
-              </span>
               <span className="tree-label">{project.label}</span>
-              {project.trust === "Untrusted" && (
-                <span className="tree-trust-badge" title="Not trusted: agents and network Git are turned off">
-                  Untrusted
-                </span>
-              )}
               {projectBadge?.(project)}
               {busy && (
                 <span className="tree-progress" role="status" aria-label={`Working on ${project.label}`}>
                   <span className="tree-spinner" aria-hidden="true" />
                 </span>
               )}
+              {!expanded && (
+                <span className="tree-count" aria-hidden="true">
+                  {count}
+                </span>
+              )}
               {menu(node, project.label, projectActions(project))}
+              <span
+                className="tree-caret"
+                data-expanded={expanded}
+                aria-hidden="true"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onExpandedChange(node, !expanded);
+                }}
+              >
+                <Icon name="disclosure" size={11} />
+              </span>
             </div>
             {children}
           </li>
@@ -492,10 +478,12 @@ export function CatalogTree({
         );
       case "specification": {
         const specification = node.row.specification;
+        const marks = specificationMarks?.(specification);
         const name = [
           specification.title,
           specification.available ? null : "unavailable",
           specificationBadgeLabel?.(specification) ?? null,
+          marks === undefined ? null : markDescription(marks),
         ]
           .filter((part): part is string => part !== null)
           .join(", ");
@@ -504,46 +492,13 @@ export function CatalogTree({
             <div
               className={rowClass("specification")}
               data-available={specification.available}
-              data-two-line={specification.relative_path !== ""}
               title={specification.available ? specification.path : `Unavailable: ${specification.path}`}
               onClick={select}
             >
-              {disclosure}
-              <span className="tree-icon" aria-hidden="true">
-                <Icon name={specification.available ? "specification" : "unavailable"} size={14} />
-              </span>
-              <span className="tree-label-stack">
-                <span className="tree-label">{specification.title}</span>
-                {specification.relative_path !== "" && (
-                  <span className="tree-secondary">{specification.relative_path}</span>
-                )}
-              </span>
+              <span className="tree-label">{specification.title}</span>
               {specificationBadge?.(specification)}
+              {marks !== undefined && <SpecificationMarkView marks={marks} />}
               {menu(node, specification.title, specificationActions(specification))}
-            </div>
-            {children}
-          </li>
-        );
-      }
-      case "document": {
-        const { document } = node.row;
-        const twoLine = document.title !== document.relative_path;
-        return (
-          <li key={node.id} {...common} aria-label={document.title}>
-            <div
-              className={rowClass("document")}
-              data-two-line={twoLine}
-              title={`${document.relative_path} · ${formatBytes(document.size)}`}
-              onClick={select}
-            >
-              <span className="tree-disclosure" aria-hidden="true" />
-              <span className="tree-icon" aria-hidden="true">
-                <Icon name={documentIcons[document.kind]} size={14} />
-              </span>
-              <span className="tree-label-stack">
-                <span className="tree-label">{document.title}</span>
-                {twoLine && <span className="tree-secondary">{document.relative_path}</span>}
-              </span>
             </div>
           </li>
         );
@@ -554,7 +509,6 @@ export function CatalogTree({
         return (
           <li key={node.id} {...common} aria-label={label}>
             <div className={rowClass("more")} onClick={select}>
-              <span className="tree-disclosure" aria-hidden="true" />
               <span className="tree-link">{label}</span>
             </div>
           </li>
@@ -564,10 +518,6 @@ export function CatalogTree({
         return (
           <li key={node.id} {...common} aria-label={node.row.message}>
             <div className={rowClass("notice")} title={node.row.message}>
-              <span className="tree-disclosure" aria-hidden="true" />
-              <span className="tree-icon" aria-hidden="true">
-                <Icon name="information" size={12} />
-              </span>
               <span className="tree-label">{node.row.message}</span>
             </div>
           </li>
@@ -593,5 +543,22 @@ export function CatalogTree({
         <li role="presentation" className="tree-insertion-line" style={{ top: drag.lineTop }} />
       )}
     </ul>
+  );
+}
+
+/**
+ * The one trailing state mark of a specification row: an amber dot when something needs the
+ * person, a blue dot when changes await review, a spinner while the agent works. The core ranks
+ * them; the counts and wording are the tooltip.
+ */
+function SpecificationMarkView({ marks }: { marks: SpecificationMarks }) {
+  return (
+    <Tooltip<HTMLSpanElement> label={markDescription(marks)}>
+      {({ ref, describedBy }) => (
+        <span ref={ref} className="tree-mark" data-mark={marks.mark} aria-describedby={describedBy}>
+          <span className="tree-mark-glyph" aria-hidden="true" />
+        </span>
+      )}
+    </Tooltip>
   );
 }
