@@ -1,0 +1,215 @@
+import { Icon, IconButton } from "../components";
+import type { SelectedEntry } from "../features/projects/ProjectSidebar";
+import { AgentStatus } from "../features/agent/AgentStatus";
+import { CollaborationControls } from "../features/collaboration/CollaborationControls";
+import type { DiscussionInboxRow } from "../generated/bindings";
+import { useDiscussions } from "../features/discussions/DiscussionsContext";
+import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
+import type { DiscussionList } from "../features/discussions/useDiscussionList";
+import { currentPlatform } from "../theme/platform";
+import { AppMenu } from "./AppMenu";
+import { commandShortcutLabel, runAppCommand, useAppCommand } from "./appCommands";
+import { type RecentSpecification, SpecificationSwitcher } from "./SpecificationSwitcher";
+import { WindowControls } from "./WindowControls";
+import type { WindowChrome } from "./windowChrome";
+
+import "./TitleBar.css";
+
+const sidebarShortcut = commandShortcutLabel("toggle_sidebar");
+const paletteShortcut = commandShortcutLabel("open_palette");
+const discussionsShortcut = commandShortcutLabel("toggle_discussions_panel");
+
+/** Marks a title-bar area that drags the window, where the interface draws the title bar. */
+export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "deep" } {
+  // "deep": the whole subtree drags, except buttons and other controls (Tauri's drag script).
+  return chrome === "system" ? {} : { "data-tauri-drag-region": "deep" };
+}
+
+function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sidebarVisible: boolean }) {
+  return (
+    <IconButton
+      variant="toolbar"
+      label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
+      aria-expanded={sidebarVisible}
+      aria-controls="ps-split-pane-sidebar"
+      shortcut={sidebarShortcut}
+      icon={<Icon name="sidebar" />}
+      onClick={onToggle}
+    />
+  );
+}
+
+/**
+ * The sidebar column's part of the title bar: room for the macOS window buttons and the sidebar
+ * toggle, on the sidebar material, as in the native window.
+ */
+export function SidebarTitleBar({
+  chrome,
+  onToggleSidebar,
+}: {
+  chrome: WindowChrome;
+  onToggleSidebar: () => void;
+}) {
+  return (
+    <div className="titlebar titlebar-sidebar" {...dragRegion(chrome)}>
+      <SidebarToggle onToggle={onToggleSidebar} sidebarVisible />
+    </div>
+  );
+}
+
+/**
+ * The search field of the title bar. It looks like a field and is a button: choosing it opens the
+ * command palette (Ctrl+K), where the typing happens. It shortens to "Search" and then drops the
+ * shortcut as the bar narrows, and never below 120 px (TitleBar.css).
+ */
+function SearchField() {
+  return (
+    <button
+      type="button"
+      className="titlebar-search"
+      aria-haspopup="dialog"
+      aria-label="Search or run a command"
+      onClick={() => {
+        runAppCommand("open_palette");
+      }}
+    >
+      <Icon name="search" size={14} />
+      <span className="titlebar-search-label">
+        <span className="titlebar-search-long">Search or run a command</span>
+        <span className="titlebar-search-short">Search</span>
+      </span>
+      <kbd className="titlebar-search-shortcut">{paletteShortcut}</kbd>
+    </button>
+  );
+}
+
+/** What the title bar's breadcrumb shows for the window's selection. */
+interface BreadcrumbProps {
+  /** Nothing is selected: Home is shown. */
+  home: boolean;
+  selected: SelectedEntry | null;
+  recentSpecifications: readonly RecentSpecification[] | undefined;
+  onSelectSpecification: (specificationId: string) => void;
+  onShowProject: (projectId: string) => void;
+}
+
+function Breadcrumb({
+  home,
+  selected,
+  recentSpecifications,
+  onSelectSpecification,
+  onShowProject,
+}: BreadcrumbProps) {
+  if (selected?.kind === "specification") {
+    return (
+      <SpecificationSwitcher
+        specification={selected.specification}
+        project={selected.project}
+        {...(recentSpecifications === undefined ? {} : { recent: recentSpecifications })}
+        onSelectSpecification={onSelectSpecification}
+        onShowProject={onShowProject}
+      />
+    );
+  }
+  const label = selected?.kind === "project" ? selected.project.label : home ? "Home" : null;
+  return label === null ? null : (
+    <span className="titlebar-crumb">
+      <span className="titlebar-crumb-label">{label}</span>
+    </span>
+  );
+}
+
+interface TitleBarProps {
+  chrome: WindowChrome;
+  /** Draws the navigator toggle in this bar: the navigator is hidden, so its own column holds none. */
+  showNavigatorToggle: boolean;
+  onToggleSidebar: () => void;
+  /** Home is shown (nothing is selected). */
+  home: boolean;
+  /** The selected project or specification, which the breadcrumb names. */
+  selected: SelectedEntry | null;
+  /** The shown specification's discussions that need the person, which the Discussions toggle counts. */
+  needsYou: DiscussionList;
+  /** Recently shown specifications of other projects, for the switcher; omitted until they are kept. */
+  recentSpecifications?: readonly RecentSpecification[];
+  /** Shows a specification, as a click on its navigator row does. */
+  onSelectSpecification: (specificationId: string) => void;
+  /** Shows a project's page. */
+  onShowProject: (projectId: string) => void;
+  /** Opens an agent-status row through the same destination path as Home. */
+  onOpenAgentDiscussion: (item: DiscussionInboxRow) => void;
+}
+
+/**
+ * The content column's part of the title bar (REQ-088), one row that never wraps. From the start:
+ * the navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux, the
+ * breadcrumb `project › specification` whose specification opens the switcher, the search field that
+ * opens the command palette, the sharing controls of a shared or joined specification, the agent
+ * status, the Discussions toggle while a specification is shown, and the window buttons.
+ *
+ * When the bar is short its parts give way in a fixed order, in CSS (TitleBar.css): the search field
+ * shortens to 120 px, then the agent status shortens to its count, then the specification name ends in
+ * an ellipsis. The document tabs, Read | Source, zoom and View menu belong to the {@link DocumentBar}
+ * under it.
+ */
+export function TitleBar({
+  chrome,
+  showNavigatorToggle,
+  onToggleSidebar,
+  home,
+  selected,
+  needsYou,
+  recentSpecifications,
+  onSelectSpecification,
+  onShowProject,
+  onOpenAgentDiscussion,
+}: TitleBarProps) {
+  const { view, toggleView } = useDiscussions();
+  useAppCommand("toggle_discussions_panel", toggleView);
+  const needsYouCount = needsYouCountLabel(needsYou.items.length, needsYou.hasMore);
+
+  const specification = selected?.kind === "specification" ? selected.specification : null;
+  const shownPath = selected?.kind === "specification" ? (selected.document?.relative_path ?? null) : null;
+
+  return (
+    <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
+      <div className="toolbar" role="toolbar" aria-label="Main toolbar">
+        {showNavigatorToggle && (
+          <div className="toolbar-leading">
+            <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
+          </div>
+        )}
+        {currentPlatform !== "macos" && <AppMenu />}
+        <Breadcrumb
+          home={home}
+          selected={selected}
+          recentSpecifications={recentSpecifications}
+          onSelectSpecification={onSelectSpecification}
+          onShowProject={onShowProject}
+        />
+        <div className="toolbar-flexible-space" />
+        <SearchField />
+        <CollaborationControls specification={specification} shownPath={shownPath} />
+        <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
+        {specification !== null && (
+          <span className="titlebar-panel-toggle">
+            <IconButton
+              variant="toolbar"
+              label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
+              aria-pressed={view === "discussions"}
+              shortcut={discussionsShortcut}
+              icon={<Icon name="discussions" />}
+              onClick={toggleView}
+            />
+            {needsYouCount !== null && (
+              <span className="titlebar-panel-count" aria-hidden="true">
+                {needsYouCount}
+              </span>
+            )}
+          </span>
+        )}
+      </div>
+      {chrome === "custom" && <WindowControls />}
+    </header>
+  );
+}

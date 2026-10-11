@@ -37,31 +37,29 @@ export function selectedFileTab(window) {
 }
 
 /**
- * What the title bar holds, read in the page: the app name, whether the specification title, the
- * file strip, the presentation control and the View menu are drawn, and the labels of its buttons.
+ * What the title bar and the document bar hold, read in the page: the breadcrumb's text, whether
+ * the specification switcher and the document bar are drawn, and the labels of the title bar's buttons.
  */
 export function titleBarContents(window) {
   return window.evaluate(`(() => {
     const bar = document.querySelector(".titlebar-content");
     return {
-      appName: bar.querySelector(".toolbar-app-name")?.textContent ?? null,
-      title: bar.querySelector(".toolbar-title") !== null,
-      strip: bar.querySelector(".file-strip") !== null,
-      presentation: bar.querySelector('[data-presentation="toggle"]') !== null,
-      view: bar.querySelector('button[aria-label="View"]') !== null,
+      location: bar.querySelector(".titlebar-crumb")?.textContent ?? null,
+      switcher: bar.querySelector(".titlebar-crumb-specification") !== null,
+      documentBar: document.querySelector(".document-bar") !== null,
       buttons: [...bar.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
     };
   })()`);
 }
 
-/** Fails unless the title bar holds only the app name and the panel tools, as on Home: no document tools. */
+/** Fails unless the title bar names Home and there is no switcher or document bar, as on Home. */
 export function assertHomeTitleBar(contents) {
-  if (contents.appName !== "Peer Spec") {
-    throw new StepFailure(`The title bar names the app ${JSON.stringify(contents.appName)}; expected "Peer Spec".`);
+  if (contents.location !== "Home") {
+    throw new StepFailure(`The title bar's breadcrumb reads ${JSON.stringify(contents.location)}; expected "Home".`);
   }
-  const tools = ["title", "strip", "presentation", "view"].filter((tool) => contents[tool]);
+  const tools = ["switcher", "documentBar"].filter((tool) => contents[tool]);
   if (tools.length > 0) {
-    throw new StepFailure(`Home's title bar draws document tools: ${tools.join(", ")} (buttons: ${contents.buttons.join(", ")}).`);
+    throw new StepFailure(`Home's title bar draws specification tools: ${tools.join(", ")} (buttons: ${contents.buttons.join(", ")}).`);
   }
 }
 
