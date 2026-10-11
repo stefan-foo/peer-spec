@@ -105,6 +105,31 @@ describe("Open palette command", () => {
   });
 });
 
+describe("The Settings page", () => {
+  it("suspends workspace commands while keeping Quit available, then releases them", () => {
+    const toggle = vi.fn();
+    const quit = vi.fn();
+    function Commands() {
+      useAppCommandSources();
+      useAppCommand("toggle_sidebar", toggle);
+      useAppCommand("quit", quit);
+      return h("button");
+    }
+    const view = mount(h(Commands));
+    const settings = document.createElement("div");
+    settings.className = "settings-view";
+    document.body.append(settings);
+    pressKey(settings, "b", { ctrlKey: true });
+    expect(toggle).not.toHaveBeenCalled();
+    pressKey(settings, "q", { ctrlKey: true });
+    expect(quit).toHaveBeenCalledOnce();
+    settings.remove();
+    pressKey(view.container, "b", { ctrlKey: true });
+    expect(toggle).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+});
+
 describe("Next and previous file commands", () => {
   it("are Ctrl+Tab and Ctrl+Shift+Tab on every platform, collide with nothing and are named", () => {
     const next = vi.fn();

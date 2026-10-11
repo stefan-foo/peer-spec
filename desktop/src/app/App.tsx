@@ -241,7 +241,7 @@ function Workbench({
 
   // The navigator over the content closes on a press outside it or when focus moves outside it.
   useEffect(() => {
-    if (navigatorState !== "overlay") return;
+    if (navigatorState !== "overlay" || settingsOpen) return;
     const outside = (target: EventTarget | null): boolean =>
       target instanceof Node &&
       navigatorRegion.current?.contains(target) !== true &&
@@ -258,7 +258,7 @@ function Workbench({
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("focusin", onFocusIn);
     };
-  }, [navigatorState, navigatorRegion, closeNavigatorPeek]);
+  }, [navigatorState, navigatorRegion, closeNavigatorPeek, settingsOpen]);
 
   // A rest at the window's left edge opens an unpinned navigator.
   const edgeTimer = useRef<number | null>(null);
@@ -384,6 +384,7 @@ function Workbench({
       >
         <SidebarTitleBar
           chrome={chrome}
+          appMenuVisible={navigatorState === "column"}
           onToggleSidebar={toggleNavigator}
           pinned={layout.navigatorPinned}
           temporarilyUnpinned={effective.navigator.temporarilyUnpinned}

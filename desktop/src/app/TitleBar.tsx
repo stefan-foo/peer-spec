@@ -59,6 +59,7 @@ export function SidebarTitleBar({
   pinned,
   temporarilyUnpinned,
   onPinnedChange,
+  appMenuVisible = false,
 }: {
   chrome: WindowChrome;
   onToggleSidebar: () => void;
@@ -66,10 +67,12 @@ export function SidebarTitleBar({
   pinned: boolean;
   temporarilyUnpinned: boolean;
   onPinnedChange: (pinned: boolean) => void;
+  appMenuVisible?: boolean;
 }) {
   const pinnedNow = pinned && !temporarilyUnpinned;
   return (
     <div className="titlebar titlebar-sidebar" {...dragRegion(chrome)}>
+      {currentPlatform !== "macos" && appMenuVisible && <AppMenu />}
       <SidebarToggle onToggle={onToggleSidebar} sidebarVisible />
       <span className="titlebar-sidebar-space" />
       <IconButton
@@ -225,12 +228,12 @@ export function TitleBar({
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
       <div className="toolbar" role="toolbar" aria-label="Main toolbar">
+        {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
         {showNavigatorToggle && (
           <div className="toolbar-leading">
             <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
           </div>
         )}
-        {currentPlatform !== "macos" && <AppMenu />}
         <Breadcrumb
           home={home}
           selected={selected}

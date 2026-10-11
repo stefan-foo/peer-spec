@@ -8,6 +8,10 @@ import { Searchable } from "./Searchable";
 export interface SettingsRowProps {
   /** The visible label at the start of the row. */
   label: string;
+  /** A short form description below the label, when the setting needs one. */
+  description?: string | undefined;
+  /** Model defaults share one table; ordinary preferences are standalone form rows. */
+  layout?: "form" | "table";
   /** A short state tag after the label, such as "Not sandboxed". */
   tag?: string | undefined;
   /** Optional explanation behind a small info icon (the row stays concise). */
@@ -42,6 +46,8 @@ function RowStatusView({ status }: { status: RowStatus }): ReactElement {
  */
 export function SettingsRow({
   label,
+  description,
+  layout = "form",
   tag,
   info,
   children,
@@ -50,18 +56,21 @@ export function SettingsRow({
 }: SettingsRowProps): ReactElement {
   return (
     <Searchable terms={[label]}>
-      <div className="settings-row">
-        <div className="settings-row-heading">
+      <div className="settings-row" role={layout === "table" ? "row" : undefined}>
+        <div className="settings-row-heading" role={layout === "table" ? "cell" : undefined}>
           <span className="settings-row-label">
             {label}
             {tag !== undefined && <span className="settings-tag">{tag}</span>}
+            {description !== undefined && <span className="settings-row-description">{description}</span>}
           </span>
           {info !== undefined && <InfoButton title={info.title} details={info.details} />}
           <RowStatusView status={status} />
         </div>
-        <div className="settings-row-control">{children}</div>
+        <div className="settings-row-control" role={layout === "table" ? "cell" : undefined}>
+          {children}
+        </div>
         {status.kind === "failed" && (
-          <div className="settings-row-notice">
+          <div className="settings-row-notice" role={layout === "table" ? "cell" : undefined}>
             <InlineNotice>{status.message}</InlineNotice>
             {onRetry !== undefined && <Button onClick={onRetry}>Retry</Button>}
           </div>

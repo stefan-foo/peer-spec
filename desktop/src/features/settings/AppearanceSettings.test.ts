@@ -6,7 +6,7 @@ import { mount, pressKey, query } from "../../components/mountForTest";
 import { AppearanceSettings } from "./AppearanceSettings";
 
 describe("AppearanceSettings", () => {
-  it("is a radio group with one tab stop on the selected card that the arrow keys move", () => {
+  it("is a radio group with one tab stop on the selected segment that the arrow keys move", () => {
     const setPreference = vi.fn();
     const view = mount(
       h(AppearanceSettings, {

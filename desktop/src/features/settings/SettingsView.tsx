@@ -1,4 +1,5 @@
 import { type ReactElement, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 import { dragRegion } from "../../app/TitleBar";
 import { WindowControls } from "../../app/WindowControls";
@@ -206,7 +207,7 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
     };
   }, []);
 
-  return (
+  return createPortal(
     <div ref={viewRef} className="settings-view" data-chrome={chrome} role="region" aria-labelledby={titleId}>
       <header className="titlebar settings-titlebar" {...dragRegion(chrome)}>
         <div className="settings-titlebar-content">
@@ -250,7 +251,6 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
             onSelect={setPageId}
             renderItem={(item) => (
               <span className="settings-nav-row">
-                <Icon name={item.icon} size={14} />
                 <span className="settings-nav-title" title={item.title}>
                   {item.title}
                 </span>
@@ -291,6 +291,7 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
         </section>
       </div>
       {guard.question}
-    </div>
+    </div>,
+    document.body,
   );
 }

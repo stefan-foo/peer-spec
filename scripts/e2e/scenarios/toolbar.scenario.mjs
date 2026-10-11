@@ -323,7 +323,7 @@ async function checkSearchField(window) {
 
 /** Settings stays reachable from the app menu while the navigator is hidden (Windows and Linux); false where no app menu is drawn. */
 async function checkAppMenu(window) {
-  const present = await window.evaluate(`document.querySelector('.titlebar-content button[aria-label="App menu"]') !== null`);
+  const present = await window.evaluate(`document.querySelector('.titlebar button[aria-label="App menu"]') !== null`);
   if (!present) return false;
   await window.press("b", { ctrl: true });
   await window.waitUntil("the navigator to hide", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Show sidebar"]') !== null`));
