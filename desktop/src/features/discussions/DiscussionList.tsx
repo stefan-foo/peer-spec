@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent, Ref } from "react";
+import { type KeyboardEvent, type MouseEvent, type Ref, useMemo } from "react";
 
 import { Button, Icon, InlineNotice, PopUpButton, SelectableList, useMinuteClock } from "../../components";
 import type { Draft } from "../../generated/bindings";
@@ -27,6 +27,7 @@ import {
   inPlace,
   placeFilterLabels,
 } from "./discussionsViewModel";
+import { OneSessionStrip } from "./OneSessionStrip";
 import { rowAgentStatus } from "./rowAgentStatus";
 import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
 
@@ -51,7 +52,8 @@ const placeOptions: ReadonlyArray<{ value: PlaceFilter; label: string }> = (
  * specification-wide, in one list: "Needs you" (the core's `NeedsAttention` pages), "Open" (the
  * core's `Open` pages without those) and "Resolved" when the status filter includes it. The core
  * decides membership and order; the list only removes a discussion an earlier group already holds
- * and keeps the rows of the chosen place. The arrow keys select a row; Enter and a click open it
+ * and keeps the rows of the chosen place. While the specification runs One session, the session's
+ * strip sits above the rows. The arrow keys select a row; Enter and a click open it
  * (`onOpen`). `needsYou` is the caller's reading of the `NeedsAttention` filter, which the title
  * bar counts too; `shownPath` is the document the window shows, for "This document".
  */
@@ -82,8 +84,8 @@ export function DiscussionList({
   const draftsFailure = useDraftsFailure();
   const open = useDiscussionList(specificationId, "Open");
   const resolved = useDiscussionList(showResolved ? specificationId : null, "Resolved");
-  const { activity } = useSpecificationEditing(specificationId);
-  const jobs = activity?.jobs ?? [];
+  const editing = useSpecificationEditing(specificationId);
+  const jobs = editing.activity?.jobs ?? [];
   const now = useMinuteClock();
 
   const entries = discussionEntries(
@@ -95,6 +97,17 @@ export function DiscussionList({
     entry.kind === "draft"
       ? inPlace(place, entry.draft.scope, placePath(draftAnchors.get(entry.draft.id)), shownPath)
       : inPlace(place, entry.summary.scope, placePath(anchors.anchors.get(entry.summary.id)), shownPath),
+  );
+  // The discussions the list holds, which name the One session strip's requests.
+  const summaries = useMemo(
+    () =>
+      new Map(
+        [...needsYou.items, ...open.items, ...(showResolved ? resolved.items : [])].map((summary) => [
+          summary.id,
+          summary,
+        ]),
+      ),
+    [needsYou.items, open.items, resolved.items, showResolved],
   );
   const selectedEntryId =
     selectedDraftId === null ? (selectedId ?? undefined) : draftEntryId(selectedDraftId);
@@ -159,6 +172,7 @@ export function DiscussionList({
           />
         </div>
       </div>
+      <OneSessionStrip editing={editing} summaries={summaries} />
       {creationFailure !== null && (
         <div className="discussion-list-notice">
           <InlineNotice onDismiss={discussions.dismissCreationFailure}>{creationFailure}</InlineNotice>
