@@ -1,5 +1,6 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
 import type { Message, MessageSync } from "../../generated/bindings";
+import { initials } from "../collaboration/collaborationModel";
 import { authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
@@ -78,15 +79,8 @@ function workMarkup(model: WorkLineModel): string {
 
 function ownerMark(person: Message["person"]): { initials: string; colour: number } {
   const name = person.is_self ? "You" : person.label;
-  const initials = name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part.charAt(0))
-    .join("")
-    .toUpperCase();
   const colour = Array.from(person.id).reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 3, 0);
-  return { initials, colour };
+  return { initials: initials(name), colour };
 }
 
 function messageMarkup(

@@ -8,15 +8,10 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import {
-  type LayoutPreferences,
-  layoutPreferencesOf,
-  presentationPreferences,
-  updateLayoutPreferences,
-} from "../ipc/catalog";
+import { type LayoutPreferences, layoutPreferencesOf, updateLayoutPreferences } from "../ipc/catalog";
 import { describeFailure, hasHost } from "../ipc/host";
 import { type MoveDuration, type RegionPositions, first, play } from "./panelMotion";
-import { useSettingsChanged } from "./useSettingsChanged";
+import { usePresentationPreferences } from "./usePresentationPreferences";
 import {
   type EffectiveLayout,
   type SideRegionChoice,
@@ -118,7 +113,6 @@ export interface WorkspaceLayout {
 export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegions): WorkspaceLayout {
   const [saved, setSaved] = useState<SavedLayout | null>(hasHost() ? null : defaultLayout);
   const [failure, setFailure] = useState<string | null>(null);
-  const [reads, setReads] = useState(0);
   const [navigatorShown, setNavigatorShown] = useState(true);
   const [peek, setPeek] = useState(false);
   const [expanded, setExpandedState] = useState(false);
@@ -132,30 +126,16 @@ export function useWorkspaceLayout(panelAvailable: boolean, regions: LayoutRegio
   const pendingWidths = useRef<Partial<SavedLayout>>({});
   const widthTimer = useRef<number | null>(null);
 
-  useEffect(() => {
-    if (!hasHost()) return;
-    let current = true;
-    presentationPreferences().then(
-      (preferences) => {
-        if (!current) return;
-        const layout = layoutPreferencesOf(preferences);
-        setSaved({ ...layout, ...pendingWidths.current });
-      },
-      (error: unknown) => {
-        if (!current) return;
-        setFailure(
-          `The window layout could not be read, so the default layout is shown: ${describeFailure(error)}`,
-        );
-        setSaved((existing) => existing ?? defaultLayout);
-      },
-    );
-    return () => {
-      current = false;
-    };
-  }, [reads]);
-  useSettingsChanged("Presentation", () => {
-    setReads((count) => count + 1);
-  });
+  usePresentationPreferences(
+    (preferences) => {
+      const layout = layoutPreferencesOf(preferences);
+      setSaved({ ...layout, ...pendingWidths.current });
+    },
+    (description) => {
+      setFailure(`The window layout could not be read, so the default layout is shown: ${description}`);
+      setSaved((existing) => existing ?? defaultLayout);
+    },
+  );
 
   const save = useCallback((change: Partial<SavedLayout>) => {
     if (!hasHost()) return;

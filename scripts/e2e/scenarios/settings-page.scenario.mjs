@@ -71,6 +71,11 @@ async function checkSearch(window) {
   if (rows.length === 0 || rows.some((label) => !label.toLowerCase().includes("conflict"))) {
     throw new StepFailure(`The search left rows that do not match: ${JSON.stringify(rows)}.`);
   }
+  // The Providers and Protection cards answer to the search like rows do.
+  const cards = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} .settings-heading h3`)})].map((heading) => heading.textContent)`);
+  if (cards.includes("Providers") || cards.includes("Protection")) {
+    throw new StepFailure(`The search left cards that do not match: ${JSON.stringify(cards)}.`);
+  }
   await window.screenshot("02-search");
   // Escape clears the search first and keeps Settings open.
   await window.press("Escape");

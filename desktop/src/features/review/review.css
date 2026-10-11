@@ -61,10 +61,6 @@
   border-top: 1px solid var(--color-separator);
 }
 
-.proposal-suggestions[data-presentation="inline"] {
-  max-height: 200px;
-}
-
 .proposal-card {
   display: flex;
   flex-direction: column;
