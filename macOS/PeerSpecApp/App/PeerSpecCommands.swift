@@ -18,6 +18,13 @@ struct PeerSpecCommands: Commands {
                 .disabled(model == nil)
         }
         CommandGroup(after: .sidebar) {
+            Button("Command palette…") { model?.showCommandPalette() }
+                .keyboardShortcut("k", modifiers: .command)
+                .disabled(model?.workbench == nil)
+            Button(model?.isChatVisible == true ? "Hide discussions" : "Show discussions") { model?.isChatVisible.toggle() }
+                .keyboardShortcut("d", modifiers: [.command, .shift])
+                .disabled(model?.selectedSpecification == nil)
+            Divider()
             if let model { AppearanceMenu(model: model) }
             Divider()
             Button("Find…") { WorkbenchFind.perform(.showFindInterface, model: model) }
@@ -39,6 +46,13 @@ struct PeerSpecCommands: Commands {
                 .disabled(model == nil)
         }
         CommandMenu("Reader") {
+            Button("Next file") { model?.selectAdjacentDocument(offset: 1) }
+                .keyboardShortcut(.tab, modifiers: .control)
+                .disabled((model?.documents.count ?? 0) < 2)
+            Button("Previous file") { model?.selectAdjacentDocument(offset: -1) }
+                .keyboardShortcut(.tab, modifiers: [.control, .shift])
+                .disabled((model?.documents.count ?? 0) < 2)
+            Divider()
             Button("Read") { model?.setReaderMode(.read) }
                 .keyboardShortcut("1", modifiers: .command)
                 .disabled(model?.selectedDocumentPath == nil)

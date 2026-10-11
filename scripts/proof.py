@@ -1124,7 +1124,21 @@ def official_candidates() -> list[tuple[str, Path]]:
         local = Path(os.environ.get("LOCALAPPDATA", ""))
         found.append(("Standalone installer (assumed `%LOCALAPPDATA%\\Programs\\OpenAI\\Codex`)", local / "Programs" / "OpenAI" / "Codex" / "codex.exe"))
     elif sys.platform == "darwin":
-        found.append(("Codex desktop app", Path("/Applications/Codex.app/Contents/Resources/codex")))
+        found.append(("Standalone installer", Path.home() / ".local/bin/codex"))
+        for application in ("Codex", "ChatGPT"):
+            resources = Path(f"/Applications/{application}.app/Contents/Resources")
+            for label, relative in (
+                ("native package", "codex-cli/CodexCLI.app/Contents/MacOS/codex"),
+                ("package launcher", "codex-cli/bin/codex"),
+                ("legacy bundle", "codex"),
+            ):
+                path = resources / relative
+                # The production macOS resolver accepts executable scripts for legacy installs.
+                # This proof measures native candidates; an installed package launcher is recorded
+                # by its native sibling instead of falsely failing the native-program check.
+                if label == "package launcher" and (resources / "codex-cli/CodexCLI.app/Contents/MacOS/codex").is_file():
+                    continue
+                found.append((f"{application} {label}", path))
     return found
 
 

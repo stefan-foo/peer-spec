@@ -331,3 +331,8 @@ crates = [
 ]
 licenses = ["MPL-2.0"]
 evidence = "The archives have no licence file; Cargo.toml declares MPL-2.0 (D30: unmodified registry source)."
+
+[[license-text-fallback]]
+crates = ["asn1-rs-impl@0.2.0"]
+licenses = ["Apache-2.0"]
+evidence = "The checksum-verified archive has no licence/notice file or README; Cargo.toml declares MIT/Apache-2.0 and names Pierre Chifflier. Its .cargo_vcs_info.json points to rusticata/asn1-rs commit a20e5f7319c896737ad0f2557037817b91ad854f, path impl; that exact upstream revision contains LICENSE-APACHE and LICENSE-MIT. Retain the permitted Apache-2.0 alternative using the existing hash-pinned canonical text. Source: https://github.com/rusticata/asn1-rs/blob/a20e5f7319c896737ad0f2557037817b91ad854f/LICENSE-APACHE ."

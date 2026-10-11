@@ -66,6 +66,7 @@ struct AgentComposer: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                AgentRunDetails(workbench: activity.workbench, run: run)
                 if run.status.isActive {
                     ForEach(agent.visibleQuestionSessions.filter { $0.saved.runId == run.runId },
                             id: \.saved.request.requestId) { question in
@@ -143,11 +144,16 @@ struct AgentComposer: View {
                         .accessibilityIdentifier("composer-send-show-activity")
                 }
             }
+            ConversationFollowUpList(session: session, followUps: session.followUps)
             SkillMessageInput(text: Binding(
                 get: { session.body },
                 set: { if !session.isClosing && !session.isPosting && !session.isDequeuingForAsk { session.body = $0 } }
             ), isEnabled: !session.isPosting && !session.isClosing && !session.isDequeuingForAsk, focusRequest: session.composerFocus,
-                send: { session.activateComposerAction() }, skills: session.skillCompletion)
+                send: { session.activateComposerAction() },
+                steerNow: { session.submitComposerMessage(steerNow: true) },
+                emptyUp: { session.editNewestFollowUpFromEmptyComposer() },
+                emptyEscape: { session.stopFromEmptyComposer() },
+                skills: session.skillCompletion)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel("Comment")
             ViewThatFits(in: .horizontal) {
@@ -229,22 +235,31 @@ struct AgentComposer: View {
         .disabled(session.isClosing || session.hasPendingMessageSubmission || session.isDequeuingForAsk || activity.isSaving)
     }
     private var submitButton: some View {
-        Button {
-            if session.hasComposerActiveRun {
-                session.stopComposerRun()
-            } else {
-                session.activateComposerAction()
+        HStack(spacing: 6) {
+            if session.sendsFollowUpInsteadOfStop {
+                Button("Steer now") { session.submitComposerMessage(steerNow: true) }
+                    .buttonStyle(.borderless)
+                    .disabled(!session.canSteerComposerMessage)
+                    .help("Post this message and steer the current turn (Command–Enter)")
+                    .accessibilityIdentifier("steer-composer-now")
             }
-        } label: {
-            Label(session.hasComposerActiveRun ? "Stop Codex" : session.stoppedEditingJob != nil ? "Continue job" : session.showsResumeAction ? "Continue conversation" : session.composerModeLabel,
-                  systemImage: session.hasComposerActiveRun ? "stop.fill" : session.stoppedEditingJob != nil || session.showsResumeAction ? "play.fill" : "arrow.up")
-                .labelStyle(.iconOnly)
+            Button {
+                if session.hasComposerActiveRun && !session.sendsFollowUpInsteadOfStop {
+                    session.stopComposerRun()
+                } else {
+                    session.activateComposerAction()
+                }
+            } label: {
+                Label(session.sendsFollowUpInsteadOfStop ? "Queue for next turn" : session.hasComposerActiveRun ? "Stop Codex" : session.stoppedEditingJob != nil ? "Continue job" : session.showsResumeAction ? "Continue conversation" : session.composerModeLabel,
+                      systemImage: session.hasComposerActiveRun && !session.sendsFollowUpInsteadOfStop ? "stop.fill" : session.stoppedEditingJob != nil || session.showsResumeAction ? "play.fill" : "arrow.up")
+                    .labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderedProminent)
+            .fixedSize()
+            .disabled(session.hasComposerActiveRun && !session.sendsFollowUpInsteadOfStop ? session.isClosing || activity.isSaving : session.stoppedEditingJob != nil || session.showsResumeAction ? !session.canResumeAgentAction : !session.canSubmitComposerMessage)
+            .help(session.sendsFollowUpInsteadOfStop ? session.composerSendHelp : session.hasComposerActiveRun ? session.composerStopHelp : session.stoppedEditingJob != nil ? "Continue this job before the five-second window ends" : "\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
+            .accessibilityIdentifier(session.hasComposerActiveRun && !session.sendsFollowUpInsteadOfStop ? "stop-codex" : "post-comment")
         }
-        .buttonStyle(.borderedProminent)
-        .fixedSize()
-        .disabled(session.hasComposerActiveRun ? session.isClosing || activity.isSaving : session.stoppedEditingJob != nil || session.showsResumeAction ? !session.canResumeAgentAction : !session.canSubmitComposerMessage)
-        .help(session.hasComposerActiveRun ? session.composerStopHelp : session.stoppedEditingJob != nil ? "Continue this job before the five-second window ends" : "\(session.composerSendHelp) (Enter); Shift–Enter adds a line")
-        .accessibilityIdentifier(session.hasComposerActiveRun ? "stop-codex" : "post-comment")
     }
 
 }

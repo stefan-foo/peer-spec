@@ -2,8 +2,7 @@
 # (/D<name> for MSVC) on every target. The optimization level (-O2, /O2) and per-target flags
 # (-arch, -fPIC, the MSVC runtime) are set by tools/sqlite-build per toolchain.
 #
-# scripts/compile-sqlite.sh still carries its own copy for the macOS app build until a Mac
-# session moves it onto this file; sqlite-build refuses to build while the two differ.
+# scripts/compile-sqlite.sh consumes this same list for the native macOS app build.
 SQLITE_THREADSAFE=1
 SQLITE_DEFAULT_FOREIGN_KEYS=1
 SQLITE_DEFAULT_WAL_SYNCHRONOUS=2

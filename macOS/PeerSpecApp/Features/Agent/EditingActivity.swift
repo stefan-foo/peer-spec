@@ -12,9 +12,27 @@ extension EditingJobState {
         switch self {
         case .queued: "Queued"; case .running: "Running"; case .waitingForReview: "Waiting for review"
         case .applied: "Applied"; case .alreadySatisfied: "Already satisfied"; case .noChanges: "No changes"
-        case .failed: "Failed"; case .cancelled: "Cancelled"; case .rejected: "Rejected"
+        case .failed: "Failed"; case .cancelled: "Stopped"; case .rejected: "Rejected"
         case .recoveryRequired: "Recovery required"; case .needsResubmission: "Needs resubmission"
         case .skipped: "Skipped"; case .needsClarification: "Needs clarification"
+        }
+    }
+}
+
+extension EditingActivity {
+    /// Typed queue state supplies stable wording; only a dispatch failure uses the captured diagnostic.
+    var pauseDescription: String? {
+        switch pauseReason {
+        case .user: "Queue paused by you"
+        case .restart: "Queue paused after restart"
+        case .restoreFailed: "The editing queue could not be restored"
+        case .requestFailed: "Queue paused: a request failed"
+        case .resultRejected: "Queue paused: a result was rejected"
+        case .needsClarification: "Queue paused: a request needs your answer"
+        case .recoveryRequired: "Queue paused: a request needs source recovery"
+        case .needsResubmission: "Queue paused: a request needs resubmission"
+        case .dispatchFailed: reason ?? "Queue paused: dispatch failed"
+        case nil: nil
         }
     }
 }
@@ -253,6 +271,21 @@ final class EditingActivityPresentation: ObservableObject {
     func revise(_ job: EditingJob, instruction: String, requires: String?) {
         command { view in try await self.workbench.reviseQueuedEdit(jobId: job.jobId, version: job.version, queueRevision: view.revision, newId: UUID().uuidString, instruction: instruction, requires: requires) }
     }
+    /// Retries the core-admitted captured input; a voluntary pause remains in place.
+    func retry(_ job: EditingJob) {
+        guard job.canRetry else { return }
+        command { _ in try await self.workbench.retryEditingJob(jobId: job.jobId, version: job.version, newId: UUID().uuidString) }
+    }
+
+    /// The provider seam owns compaction availability; absence means no provider is configured.
+    var compactUnavailableReason: String? {
+        switch snapshot?.compactContext {
+        case .available: nil
+        case .unavailable: "The worker provider does not support context compaction."
+        case nil: "Configure a worker provider before compacting its context."
+        }
+    }
+
     func nextContext(compact: Bool) {
         command { view in try await self.workbench.nextWorkerContext(specificationId: self.specificationID, revision: view.revision, compact: compact) }
     }
@@ -372,7 +405,7 @@ final class EditingActivityPresentation: ObservableObject {
 struct EditingActivityButton: View {
     @ObservedObject var activity: EditingActivityPresentation
     var body: some View {
-        ActivityPopoverButton(title: "Activity", symbol: "list.bullet.rectangle", identifier: "agent-activity",
+        ActivityPopoverButton(title: "Activity", symbol: activity.snapshot?.needsAttention == true ? "exclamationmark.circle" : "list.bullet.rectangle", identifier: "agent-activity",
                               isPresented: $activity.isPresented, activity: activity) {
             EditingActivityView(activity: activity)
                 .frame(width: activity.presentationSize.width, height: activity.presentationSize.height)
@@ -389,22 +422,34 @@ struct EditingReceiptView: View {
     var body: some View {
         if let view = activity.snapshot,
            let job = view.jobs.filter({ $0.conversationId == conversationID && $0.state != .skipped }).max(by: { $0.submissionOrder < $1.submissionOrder }) {
-            HStack {
-                Spacer(minLength: 0)
-                if let position = job.queuePosition {
-                    Text("Queued · Queue position \(position)")
-                        .font(.caption).foregroundStyle(.secondary)
-                        .accessibilityIdentifier("editing-receipt-queue-position")
+            VStack(alignment: .trailing, spacing: 6) {
+                if job.mode != .parallelSessions, let reason = view.pauseDescription {
+                    Button(reason) { activity.show(jobID: job.jobId) }
+                        .buttonStyle(.borderless).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("editing-receipt-pause-reason")
                 }
-                if job.state == .queued, job.mode == .sequentialSessions {
-                    Button("Run now") { activity.requestRunNow(job) }
+                HStack {
+                    Spacer(minLength: 0)
+                    if let position = job.queuePosition {
+                        Text("Queued · Queue position \(position)")
+                            .font(.caption).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("editing-receipt-queue-position")
+                    }
+                    if job.state == .queued, job.mode == .sequentialSessions {
+                        Button("Run now") { activity.requestRunNow(job) }
+                            .buttonStyle(.borderless).font(.caption)
+                            .disabled(!activity.canRunNow(job))
+                            .help(job.requiresJobId == nil ? "Run this queued request alongside other sessions" : "Requests with a required result must stay in the queue")
+                            .accessibilityIdentifier("editing-receipt-run-now")
+                    }
+                    if job.canRetry {
+                        Button("Retry") { activity.retry(job) }
+                            .buttonStyle(.borderless).font(.caption).disabled(activity.isSaving)
+                            .accessibilityIdentifier("editing-receipt-retry")
+                    }
+                    Button("Show activity") { activity.show(jobID: job.jobId) }
                         .buttonStyle(.borderless).font(.caption)
-                        .disabled(!activity.canRunNow(job))
-                        .help(job.requiresJobId == nil ? "Run this queued request alongside other sessions" : "Requests with a required result must stay in the queue")
-                        .accessibilityIdentifier("editing-receipt-run-now")
                 }
-                Button("Show activity") { activity.show(jobID: job.jobId) }
-                    .buttonStyle(.borderless).font(.caption)
             }
             .accessibilityElement(children: .contain)
         }
@@ -452,6 +497,9 @@ private struct ActivityPopoverButton: NSViewRepresentable {
 
     func updateNSView(_ button: ActivityAnchorButton, context: Context) {
         let coordinator = context.coordinator
+        button.image = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        button.toolTip = activity?.snapshot?.needsAttention == true ? "Activity · Needs attention" : title
+        button.setAccessibilityValue(activity?.snapshot?.needsAttention == true ? "Needs attention" : nil)
         if coordinator.parent.activity !== activity,
            coordinator.parent.activity?.toolbarAnchor === button {
             coordinator.parent.activity?.detach(button)
@@ -628,7 +676,7 @@ struct EditingActivityView: View {
                         if blocker.kind == .needsAttention {
                             Button(blocker.jobIds.count == 1 ? "Skip and resume" : "Skip \(blocker.jobIds.count) and resume") { activity.resume(continueAfterFailure: true) }
                                 .controlSize(.small).disabled(activity.isSaving)
-                                .help("Mark these requests as skipped and resume the queue. Requests that depend on them remain blocked.")
+                                .help("Mark these requests as skipped and resume the queue. Requests that require their result will fail and offer Retry or revision.")
                                 .accessibilityIdentifier("skip-blocked-requests")
                         }
                     }
@@ -706,9 +754,9 @@ struct EditingActivityView: View {
                     Label("Next mode: \(view.selectedMode.label) · Finishing existing work", systemImage: "clock")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                if view.effectiveMode != .parallelSessions, let reason = view.reason,
-                   view.blocker?.kind != .needsAttention {
+                if view.effectiveMode != .parallelSessions, let reason = view.pauseDescription {
                     Text(reason).font(.caption).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("activity-pause-reason")
                 }
                 if view.selectedMode == .singleWorker, view.effectiveMode == .singleWorker, let action = view.nextContextAction {
                     Text("Next worker request: \(action == "Fresh" ? "Fresh context" : "Compaction")")
@@ -731,6 +779,9 @@ struct EditingActivityView: View {
                     Menu {
                         Button("Fresh context for next request") { activity.nextContext(compact: false) }
                         Button("Compact before next request") { activity.nextContext(compact: true) }
+                            .disabled(activity.compactUnavailableReason != nil)
+                            .help(activity.compactUnavailableReason ?? "Compact the worker context before the next request")
+                        if let reason = activity.compactUnavailableReason { Text(reason) }
                     } label: {
                         Label("Worker context", systemImage: "arrow.triangle.2.circlepath").labelStyle(.iconOnly)
                     }
@@ -803,7 +854,6 @@ struct EditingActivityView: View {
             switch job.state {
             case .failed: return "A failed request blocks the queue"
             case .rejected: return "A rejected request blocks the queue"
-            case .cancelled: return "A cancelled request blocks the queue"
             case .needsClarification: return "A request needs your answer before the queue can continue"
             default: return "A request blocks the queue"
             }
@@ -848,6 +898,7 @@ struct EditingActivityView: View {
             if job.queuePosition != nil {
                 Button("Remove request") { activity.remove(job) }
             }
+            if job.canRetry { Button("Retry") { activity.retry(job) }.disabled(activity.isSaving) }
             if job.run.status.isActive { Button("Stop this job") { activity.stop(job) } }
         }
     }
@@ -921,6 +972,7 @@ private struct EditingJobDetail: View {
                     }
                     InlineNotice(message: failure, severity: severity)
                 }
+                AgentRunDetails(workbench: activity.workbench, run: job.run)
                 if !job.run.provisionalText.isEmpty { Text(job.run.provisionalText).textSelection(.enabled) }
                 if let proposalID = job.proposalId {
                     EditingProposalPreview(workbench: activity.workbench, proposalID: proposalID, state: job.state)
@@ -929,13 +981,22 @@ private struct EditingJobDetail: View {
                 ForEach(activity.questions[job.jobId] ?? [], id: \.saved.request.requestId) { question in
                     AgentQuestionForm(session: question, stop: { activity.stop(job) })
                 }
-                if [.queued, .needsResubmission, .failed, .cancelled, .rejected, .recoveryRequired, .needsClarification].contains(job.state) {
-                    Button(job.state == .queued ? "Edit queued request" : "Revise and resubmit") { instruction = job.instruction; dependency = job.requiresJobId ?? ""; isEditing = true }
+                if job.canRevise {
+                    Button(job.state == .queued ? "Edit queued request" : "Revise and resubmit") {
+                        instruction = job.instruction
+                        dependency = job.requiresJobId.flatMap { job.prerequisiteChoices.contains($0) ? $0 : nil } ?? ""
+                        isEditing = true
+                    }
+                    .disabled(activity.isSaving)
+                    .accessibilityIdentifier("activity-revise")
                     if isEditing {
                         TextEditor(text: $instruction).frame(minHeight: 100).accessibilityLabel("Queued instruction")
                         Picker("Requires saved result", selection: $dependency) {
                             Text("No prerequisite").tag("")
-                            ForEach(activity.snapshot?.jobs.prefix(while: { $0.jobId != job.jobId }).filter { $0.state != .skipped } ?? [], id: \.jobId) { prior in Text(String(prior.instruction.prefix(50))).tag(prior.jobId) }
+                            ForEach(job.prerequisiteChoices, id: \.self) { priorID in
+                                Text(activity.snapshot?.jobs.first(where: { $0.jobId == priorID }).map { String($0.instruction.prefix(50)) } ?? priorID)
+                                    .tag(priorID)
+                            }
                         }
                         Text("Resubmit using \(activity.snapshot?.effectiveMode.label ?? job.mode.label)").font(.caption).foregroundStyle(.secondary)
                         HStack { Button("Save revised request") { activity.revise(job, instruction: instruction, requires: dependency.isEmpty ? nil : dependency); isEditing = false }.disabled(instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || activity.isSaving); Button("Cancel") { isEditing = false } }
@@ -957,6 +1018,12 @@ private struct EditingJobDetail: View {
                             .disabled(!activity.canRunNow(job))
                             .help(job.requiresJobId == nil ? "Run this queued request alongside other sessions" : "Requests with a required result must stay in the queue")
                             .accessibilityIdentifier("activity-run-now")
+                    }
+                    if job.canRetry {
+                        Button("Retry") { activity.retry(job) }
+                            .disabled(activity.isSaving)
+                            .help("Run this request again with its captured input")
+                            .accessibilityIdentifier("activity-retry")
                     }
                     if job.run.status.isActive { Button("Stop this job") { activity.stop(job) } }
                     if job.queuePosition != nil { Button("Remove") { activity.remove(job) } }

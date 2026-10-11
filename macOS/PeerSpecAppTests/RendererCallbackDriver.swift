@@ -976,12 +976,14 @@ private final class DocumentRefreshProbe: NSObject, WKNavigationDelegate {
                     const renderDiagram = mermaid.render.bind(mermaid);
                     let release;
                     const gate = new Promise(resolve => { release = resolve; });
-                    mermaid.render = async (...args) => { await gate; return renderDiagram(...args); };
+                    let didEnterGate;
+                    const enteredGate = new Promise(resolve => { didEnterGate = resolve; });
+                    mermaid.render = async (...args) => { didEnterGate(); await gate; return renderDiagram(...args); };
                     const inserted = Array.from({length:10}, (_, i) => paragraph(`inserted-${i}`, i));
                     const updated = inserted.join('') + paragraphs.map((_, i) => paragraph(i, i + 10)).join('')
-                      + diagram.replace('"80"', '"90"');
+                      + diagram.replace('"80"', '"90"').replace('A--&gt;B', 'A--&gt;C');
                     const pending = peerSpecRender(updated, 'refresh-2', {}, true, {x:0, y:0});
-                    await Promise.resolve();
+                    await Promise.race([enteredGate, new Promise((_, reject) => setTimeout(() => reject(Error('refresh did not wait for the uncached diagram')), 5000))]);
                     if (!target.isConnected || oldSVG !== document.querySelector('.mermaid-diagram svg') || scrollY !== oldY)
                       throw Error('refresh replaced visible content before diagrams finished');
                     scrollBy(0, 70);
@@ -998,7 +1000,7 @@ private final class DocumentRefreshProbe: NSObject, WKNavigationDelegate {
                     let releaseStale;
                     const staleGate = new Promise(resolve => { releaseStale = resolve; });
                     mermaid.render = async (...args) => { await staleGate; return renderDiagram(...args); };
-                    const stale = peerSpecRender(original, 'stale-refresh', {}, true);
+                    const stale = peerSpecRender(original.replace('A--&gt;B', 'A--&gt;D'), 'stale-refresh', {}, true);
                     await Promise.resolve();
                     await peerSpecRender('<p><span data-ps-source="0">Newest document</span></p>', 'newest-refresh', {}, false, {x:0,y:0});
                     releaseStale();

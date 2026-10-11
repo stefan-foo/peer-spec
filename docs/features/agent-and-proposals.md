@@ -109,11 +109,37 @@ See [Activity and contextual worker handoff validation](../../.specs/SPEC-001-lo
 
 Activity uses a compact description of the specification's execution mode. Its settings open below the icon in a native popover over retained history. Worker context, model and reasoning controls follow the selected mode and appear only for Single worker, including while an older mode finishes. The inactivity timeout appears only when context reuse is enabled. Requests header arrows move the selected queued request while dated history retains its order. Older runs whose discussions were deleted remain visible with “Time unavailable”; an absent timestamp no longer blocks Activity or Agent send. The inline chat list's pin and explicit expand/collapse choices save immediately in `presentation.json` and survive app launches, alongside appearance and catalog ordering. Opening a specific chat can reveal the list temporarily without changing the saved disclosure choice. The rail's Escape handler closes the selected chat first; otherwise it saves the collapsed choice. Run `scripts/test-native-reader-rail.sh --disclosure-persistence-only` for restart and save-failure checks. Run progress, steering receipts and Activity update from the core's change notices; nothing polls. Activity re-reads a specification's queue when the core announces a change to it, so mounted session lists and composers stay current without per-chat checks, and it re-reads run progress and update receipts only while its dropdown is open or a composer shows that queue. A failed read is shown in place and later notices keep updating it. When a queue's dispatcher stops without recording a pause, Activity shows why until the queue is resumed. Small session-list numbers show queue order and update after reorder, cancel and dispatch. Personal streaming follows each active turn's notices and refreshes Activity on admission, stop and completion. The [performance audit](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/activity-performance-audit.md) records remaining optimization opportunities.
 
+## Native containment evidence
+
+The native composer's **Run details** and Activity request details show the recorded provider,
+operating system, policy and probe version, the weakest containment label, and each tool class's
+properties. **Unverified**, **Partial**, and **Not sandboxed** stay explicit; a property says whether
+the enforcement probe checked it, and any recorded loopback network risk is shown. Integrations
+include their effective state and enforcement label. Missing run evidence is shown as unavailable
+until the provider context opens. Settings → Capabilities → **Agent containment** shows the expected
+matrix for new contexts from a metadata read; it does not run a turn or an enforcement probe.
+
+An older discussion context keeps its recorded policy. A notice beside **Start new agent context**
+names its current and available policy versions. Starting a new context keeps the posted history
+and applies the newer policy to the next turn.
+
 ## Blocked queues
 
 If a queued request blocks later work, Activity identifies the blocking status and offers **Show request**. **Skip and resume** marks the listed blockers as skipped and resumes other queued work. Old parallel-session failures remain in history and do not trigger this queue warning. The core decides the blocker: a request that needs attention, needs recovery, or needs resubmission each blocks the queue with its own explanation, and **Skip and resume** is offered only for requests that need attention.
 
-Only a failure, a rejected result, a request that needs your answer or a source recovery pauses the queue (since 2026-10-06, SPEC-008 D41). Removing a waiting request skips it ("Removed before it started"), and stopping a running one (Stop, or Quit) ends it as stopped; neither pauses, and the next request starts. A failed, rejected, stopped or unanswered request can be retried (`retry_editing_job`): the same instruction runs again at the same place, and the queue resumes when nothing else holds it and you did not pause it. A request whose required result can no longer arrive (its prerequisite was removed, skipped or ended without a result) fails with that reason when it reaches the head, so Retry (without the prerequisite) or Skip and resume is offered instead of a silent hold. An unavailable specification, a closed project or a source change in progress makes the next request wait rather than pause; a waiting request whose discussion was deleted is withdrawn. The pause carries a typed reason (paused by you, after a restart, the queue could not be restored, a request failed, a result was rejected, a request needs an answer, recovery, resubmission, or a dispatch failure with its diagnostic), and a restart or quit keeps an earlier reason. Resuming a queue also clears "The editing queue could not be restored". Run `./scripts/test-core.sh -p peer-spec-core agent::scheduling` for these rules.
+Only a failure, a rejected result, a request that needs your answer or a source recovery pauses the queue (since 2026-10-06, SPEC-008 D41). Removing a waiting request skips it ("Removed before it started"), and stopping a running one (Stop, or Quit) ends it as stopped; neither pauses, and the next request starts. A failed, rejected, stopped or unanswered request can be retried (`retry_editing_job`): the same instruction runs again at the same place, and the queue resumes when nothing else holds it and you did not pause it. A request whose required result can no longer arrive (its prerequisite was removed, skipped or ended without a result) fails with that reason when it reaches the head, so Retry (without the prerequisite) or Skip and resume is offered instead of a silent hold. An unavailable specification, a closed project or a source change in progress makes the next request wait rather than pause; a waiting request whose discussion was deleted is withdrawn. The pause carries a typed reason (paused by you, after a restart, the queue could not be restored, a request failed, a result was rejected, a request needs an answer, recovery, resubmission, or a dispatch failure with its diagnostic), and a restart or quit keeps an earlier reason. Resuming a queue also clears "The editing queue could not be restored". Native Activity uses the core's `canRevise`, `canRetry`, prerequisite choices and typed pause reason.
+**Retry** is available in the request details and the originating composer's receipt. Stopped requests
+remain in history as **Stopped**; removed requests remain **Skipped**. The Activity toolbar shows
+an attention indicator for the core's `needsAttention`, including a restart pause. **Compact before
+next request** is disabled with an explanation when no worker provider is configured or the provider
+cannot compact; fresh context remains available.
+
+Run `./scripts/test-core.sh -p peer-spec-core agent::scheduling` for these rules. After rebuilding,
+run `./scripts/test-native-proposals.sh --editing-coordination-only` for revision, removal, Retry and
+blocked-request controls, `./scripts/test-native-proposals.sh --activity-startup-only` for the restart
+pause and explicit Resume, and `./scripts/test-native-proposals.sh --sequential-run-now-only` for
+Run now and prerequisite guards. Each also checks that the native containment matrix keeps unverified
+properties, residual risks and unsandboxed integrations explicit.
 
 ## Agent mode selector and quit warning
 
@@ -169,13 +195,13 @@ Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::proj
 
 ## Follow-ups: send after this turn
 
-While Codex works on a discussion's turn you can keep writing (SPEC-008 D42, `desktop/DESIGN.md` 61). In the desktop app **Enter** keeps the message as a follow-up for the next turn and **Ctrl+Enter** (⌘Return) steers the running turn now. Follow-ups belong to the discussion, not to the window: the core keeps them in order across navigation and windows.
+While Codex works on a discussion's turn you can keep writing (SPEC-008 D42, `desktop/DESIGN.md` 61). In the native macOS and desktop apps **Enter** keeps the message as a follow-up for the next turn and **Ctrl+Enter** (⌘Return) steers the running turn now. Follow-ups belong to the discussion, not to the window: the core keeps them in order across navigation and windows.
 
 - **Batching.** A message with the same mode (Ask or Agent) and model as the last waiting follow-up is added to it after a blank line, so the pending row shows exactly what will be posted. A discussion keeps at most 20 follow-ups of at most 64 KiB each. With no turn running and nothing waiting, Enter sends as usual.
 - **Delivery.** When the turn completes, the first waiting follow-up is posted as your message and acted on as its mode says (Ask starts a turn; Agent follows the specification's agent mode and may wait in its queue); the others wait for that turn. When the turn is stopped, fails, ends with a question for you, or Peer Spec restarts, waiting follow-ups are **Held** with the reason and are never sent automatically; a delivery the core refuses (for example all agent slots busy, an untrusted project or a pending mode change) is held with the refusal.
 - **Actions.** Each follow-up is a row above the composer with **Edit** (takes it back into the composer, after what you typed), **Steer now** (while the turn runs) or **Send now**, and **Remove**. **Up** in the empty composer edits the newest one; **Esc** in the empty composer stops the turn.
 
-The Swift app does not show follow-ups yet. Validate with `cargo test -p peer-spec-core --lib -- follow_ups` (macOS: `./scripts/test-core.sh -p peer-spec-core follow_ups`) and, in `desktop/`, `npx vitest run src/features/composer`; nothing has been checked on screen.
+The native composer preserves skill validation, the saved draft revision and the frozen submission identity when queueing. After an uncertain acknowledgement, Send checks the same request again. Validate native queueing, batching, stale removal, draft transfer and held reasons with `./scripts/test-native-conversations.sh --follow-ups-only`; core delivery checks use `./scripts/test-core.sh -p peer-spec-core follow_ups`. In `desktop/`, use `npx vitest run src/features/composer`.
 
 ## Editing coordination in the desktop app
 

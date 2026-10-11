@@ -26,6 +26,9 @@ struct ExternalFileOpeningDriver {
             <script>document.getElementById('result').textContent = 'HTML preview opened';</script>
             </body></html>
             """.utf8)
+        guard let pixel = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l1sAAAAASUVORK5CYII=") else {
+            fatalError("invalid PNG fixture")
+        }
         let files: [String: Data] = [
             "README.md": Data("# External files\n\n[HTML preview](preview.HTML)\n\nRetain this reading position.\n".utf8),
             "preview.HTML": html, "page.htm": html, "page.xhtml": html,
@@ -33,6 +36,10 @@ struct ExternalFileOpeningDriver {
             "attachment.pdf": Data("%PDF-1.4\nunsupported preview fixture\n".utf8),
             "archive.zip": Data([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]),
             "unknown.peerspec-no-handler": Data([0x00, 0xff, 0x01, 0x02]),
+            "pixel.png": pixel,
+            "deploy.command": Data("#!/bin/sh\nexit 99\n".utf8),
+            "automation.py": Data("raise RuntimeError('must never execute')\n".utf8),
+            "empty.txt": Data(),
             "bad.json": Data([0xff, 0x00])
         ]
         for (path, bytes) in files { try bytes.write(to: folder.appendingPathComponent(path)) }
@@ -63,7 +70,7 @@ struct ExternalFileOpeningDriver {
               let session = workspace.sessions[draftID] else { fatalError("missing draft workspace") }
         session.body = "Keep this draft through external-file navigation."
 
-        for path in files.keys.sorted() where path != "README.md" && path != "bad.json" {
+        for path in files.keys.sorted() where !["README.md", "bad.json", "empty.txt", "pixel.png"].contains(path) {
             model.selectDocument(path: path)
             try await wait { !model.isLoadingDocument }
             precondition(model.selectedDocument?.kind == .unsupported)
@@ -89,6 +96,50 @@ struct ExternalFileOpeningDriver {
             let savedBytes = try Data(contentsOf: fileURL)
             precondition(savedBytes == files[path], "navigation must preserve original bytes")
         }
+        // The toolbar and unsupported-file buttons must obey the same core policy as citations.
+        for path in ["deploy.command", "automation.py", "empty.txt", "preview.HTML", "pixel.png"] {
+            model.selectDocument(path: path)
+            try await wait { !model.isLoadingDocument }
+            let target = try await model.resolveSelectedDocumentForExternalOpening(fileURL: folder.appendingPathComponent(path))
+            switch target {
+            case let .revealOnly(resolved):
+                precondition(["deploy.command", "automation.py"].contains(path))
+                guard URL(fileURLWithPath: resolved).resolvingSymlinksInPath()
+                        == folder.appendingPathComponent(path).resolvingSymlinksInPath() else {
+                    fatalError("Reveal target differs from selected fixture: \(resolved)")
+                }
+            case let .openInEditor(resolved, line):
+                precondition(["empty.txt", "preview.HTML", "pixel.png"].contains(path) && line == 1)
+                guard URL(fileURLWithPath: resolved).resolvingSymlinksInPath()
+                        == folder.appendingPathComponent(path).resolvingSymlinksInPath() else {
+                    fatalError("Open target differs from selected fixture: \(resolved)")
+                }
+            case .specification:
+                fatalError("inventory opening must return an external destination")
+            }
+        }
+        model.selectDocument(path: "archive.zip")
+        try await wait { !model.isLoadingDocument }
+        do {
+            _ = try await model.resolveSelectedDocumentForExternalOpening(fileURL: folder.appendingPathComponent("archive.zip"))
+            fatalError("binary files must not bypass the shared core opening policy")
+        } catch let error as WorkbenchError {
+            precondition(WorkbenchErrorPresentation.present(error).code == "invalid_encoding")
+        }
+        model.selectDocument(path: "empty.txt")
+        try await wait { !model.isLoadingDocument }
+        try FileManager.default.removeItem(at: folder.appendingPathComponent("empty.txt"))
+        do {
+            _ = try await model.resolveSelectedDocumentForExternalOpening(fileURL: folder.appendingPathComponent("empty.txt"))
+            fatalError("a removed file must not use the inventory's stale path")
+        } catch { }
+        try Data().write(to: folder.appendingPathComponent("empty.txt"))
+        model.selectDocument(path: "preview.HTML")
+        try await wait { !model.isLoadingDocument }
+        do {
+            _ = try await model.resolveSelectedDocumentForExternalOpening(fileURL: folder.appendingPathComponent("README.md"))
+            fatalError("a stale control must not open another selected document")
+        } catch WorkbenchError.Unavailable { }
         model.selectDocument(path: "bad.json")
         try await wait { !model.isLoadingDocument }
         precondition(model.documentFailure != nil && model.documentSnapshot == nil,

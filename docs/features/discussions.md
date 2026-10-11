@@ -26,13 +26,25 @@ Inline discussions retain their location across atomic saves, accepted proposals
 
 Inline discussions now open in a native overlay below the selected passage without expanding the document. The card aligns with the source block and stays directly beneath it while scrolling, with a compact composer and independently scrolling transcript.
 
-## Notifications
+## Home and agent status
 
-The toolbar notification bell counts unread agent completions across loaded discussions for the current app session. Clicking a completed answer or suggestion opens its originating discussion and reveals an attached source passage, including across specifications. Show in document explicitly scrolls to the selected inline thread, including when reopening it. Opening a chat clears its notifications, and completions arriving while its editor is open do not notify. Clear all empties the inbox. Notifications do not accept proposals or resolve discussions; OS banners and notification history across restart are not included.
+With no specification selected, Home offers New specification and up to five discussions waiting
+for you across the open catalog. Show all expands the list. The sidebar Home row shares the core's
+waiting count; launch reopens the last available specification selected in that native window.
+
+One Agent status control replaces the session-only bell and Activity toolbar buttons. Its popover
+shows Needs you, Working and unread agent replies from durable core queries, including after restart.
+Mark replies read acknowledges only the displayed message versions; newer replies stay unread.
+Working discussions offer Stop. Edit history retains the native queue/history, mode and Pause/Resume
+controls. Arrivals never navigate or take focus; choosing a row explicitly opens its discussion and,
+for a located block discussion, its passage. Project-owned rows retain their owner and explain that
+the native editor is unavailable.
+
+Focused native check: `scripts/test-native-adaptation.sh` after `scripts/build-app.sh`.
 
 ## Comment, Ask and Agent modes
 
-The compact composer offers **Comment**, **Ask**, and **Agent** in Parallel and Sequential; Single worker labels its editing action **Submit work**. Comment saves only; Ask posts a personal answer request; the editing action submits the exact draft under the specification's execution mode. In Parallel sessions, Ask and Agent can steer an active personal run. Single worker submissions use separate worker context and leave a personal Ask running. Switching the composer action applies to the next submission; a submitted message keeps its captured action and target. Steering never starts another turn after completion: if the turn ended first, nothing is posted, the draft is kept and the reason is shown. Send is one core command, so a retried or interrupted send posts at most once; see [sending from the composer](agent-and-proposals.md#sending-from-the-composer). Sender icons and subtle separators identify messages. Drag the inline card's right edge to widen it; its width is retained while browsing discussions in that reader.
+The compact composer offers **Comment**, **Ask**, and **Agent** in Parallel and Sequential; Single worker labels its editing action **Submit work**. Comment saves only; Ask posts a personal answer request; the editing action submits the exact draft under the specification's execution mode. In Parallel sessions, Ask and Agent can steer an active personal run. Single worker submissions use separate worker context and leave a personal Ask running. Switching the composer action applies to the next submission; a submitted message keeps its captured action and target. During a personal Ask/Agent turn, Enter queues a follow-up and Command–Enter sends it now. An ended target can start the explicitly requested next turn. Held follow-ups survive failures, Stop and restart; Edit restores their text to the saved reply draft, Remove withdraws them, and Send now delivers the exact displayed version. Send is one core command, so a retried or interrupted send posts at most once; see [sending from the composer](agent-and-proposals.md#sending-from-the-composer). Sender icons and subtle separators identify messages. Drag the inline card's right edge to widen it; its width is retained while browsing discussions in that reader.
 
 ## File citations in messages
 
@@ -114,3 +126,15 @@ Pending proposals and unread agent replies survive reopening the same data direc
 For the shown specification only, the footer offers Agent mode, Pause / Resume and Edit history… (the retained queue/history dialog). Settings → Agent edits retains mode and Pause / Resume. Reduce Motion uses a static glyph while Working.
 
 Focused validation: `core-test-a.ps1 -p peer-spec-core --lib conversations::` (includes summaries, inbox and the SCN-271 same-directory reopen test), `core-test-a.ps1 -p peer-spec-core --lib change_feed`, `core-test-a.ps1 -p peer-spec-core --lib wire`; in desktop, `npm run typecheck`, `npm run lint` and `npx vitest run src/features/agent src/features/editing src/features/home src/app`. The toolbar e2e assertion checks one agent item, no bell and no Activity button. `node scripts/e2e/run.mjs toolbar` shows the idle item and its empty popover; rows and restart persistence not seen on screen.
+
+## Native command palette
+
+View → Command palette (Command–K) searches the available native commands, catalog specifications
+and loaded discussions. Each query word must match; accents and case are ignored. Up/Down wrap,
+Return opens the selection, and Escape or clicking outside closes the panel and restores the previous
+native responder. Commands run after dismissal. Opening the palette starts no source scan or agent.
+Focused native check: `scripts/test-native-adaptation.sh`.
+
+Follow-up and independent source-registration checks:
+`scripts/test-native-conversations.sh --follow-ups-only` and
+`scripts/test-native-conversations.sh --open-document-views-only`.

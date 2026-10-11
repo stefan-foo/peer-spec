@@ -27,6 +27,8 @@ enum ComposerMode: String, CaseIterable, Identifiable {
 /// persistence; this object retains unsaved input and serializes save acknowledgements.
 @MainActor
 final class ConversationSession: ObservableObject, Identifiable {
+    /// Existing contexts retain their policy; a fresh context adopts the current policy.
+    @Published private(set) var newerContainmentPolicy: ContainmentPolicyNotice?
     let id: String
     var openReference: @MainActor (String, String) async throws -> Void = { _, _ in
         throw WorkbenchError.unavailable("Reference navigation is unavailable.")
@@ -34,6 +36,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     private let workbench: Workbench
     let editingActivity: EditingActivityPresentation
     let agent: AgentRunPresentation
+    let followUps: ConversationFollowUps
     let agentSettings: AgentSettings
     let review: ProposalReviewSession
     let draftRefinement: DraftRefinement
@@ -45,7 +48,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Messages beyond the version the person last read, as the core reports it for the discussion lists. The
     /// workspace sets it from each list it reads; it is false for an unposted discussion.
     @Published private(set) var isUnread = false
-    @Published private(set) var anchor: DiscussionAnchor?
+    @Published private(set) var anchor: DiscussionAnchor? { didSet { registerVisibleAnchorSources() } }
     @Published private(set) var isSaving = false
     @Published private(set) var isPosting = false
     @Published private(set) var isClosing = false
@@ -225,6 +228,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     private lazy var steeringRefresh = CoalescedRefresh { [weak self] in await self?.refreshSteering() }
     private lazy var conversationRefresh = CoalescedRefresh { [weak self] in await self?.reconcileConversation() }
     private lazy var composerRefresh = CoalescedRefresh { [weak self] in await self?.refreshComposerState() }
+    private lazy var anchorRefresh = CoalescedRefresh { [weak self] in _ = await self?.loadAnchor() }
     private var agentActionTask: Task<Void, Never>?
     private var pendingReattachment: (id: String, anchorVersion: Int64)?
     private var loadGeneration: UInt64 = 0
@@ -233,6 +237,37 @@ final class ConversationSession: ObservableObject, Identifiable {
     var editorOpened: @MainActor () -> Void = {}
     var lastEditorClosed: @MainActor () -> Void = {}
     private(set) var visibleEditorCount = 0
+    private var sourceViewIDs: Set<String> = []
+
+    /// Each visible inline editor keeps its source independently of reader navigation and other windows.
+    func retainAnchorSource(viewID: String) {
+        guard !isDeleted, sourceViewIDs.insert(viewID).inserted else { return }
+        registerAnchorSource(viewID: viewID)
+    }
+
+    /// Called by the owning editor's actual disappearance; repeated release callbacks are harmless.
+    func releaseAnchorSource(viewID: String) {
+        guard sourceViewIDs.contains(viewID) else { return }
+        do {
+            try workbench.setOpenDocumentsForView(viewId: viewID, documents: [])
+            sourceViewIDs.remove(viewID)
+        } catch {
+            failure = "Discussion source tracking could not be released: \(WorkbenchErrorPresentation.describe(error))"
+        }
+    }
+
+    private func registerVisibleAnchorSources() {
+        for viewID in sourceViewIDs { registerAnchorSource(viewID: viewID) }
+    }
+
+    private func registerAnchorSource(viewID: String) {
+        let documents: [OpenDocument]
+        if let anchor, case let .attached(path, revision, _, _) = anchor.attachment {
+            documents = [OpenDocument(specificationId: saved.specificationId, relativePath: path, revision: revision)]
+        } else { documents = [] }
+        do { try workbench.setOpenDocumentsForView(viewId: viewID, documents: documents) }
+        catch { failure = "Discussion source tracking could not be updated: \(WorkbenchErrorPresentation.describe(error))" }
+    }
 
     /// Shared presentations keep an empty composer alive until its last editor leaves.
     func editorAppeared() {
@@ -255,6 +290,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.workbench = workbench
         self.agentSettings = agentSettings
         editingActivity = agentSettings.editingActivity(for: draft.specificationId)
+        followUps = ConversationFollowUps(workbench: workbench, changes: agentSettings.changes)
         agent = AgentRunPresentation(workbench: workbench, changes: agentSettings.changes)
         agent.editingActivity = editingActivity
         review = ProposalReviewSession(workbench: workbench, sourceDidChange: sourceDidChange,
@@ -271,6 +307,12 @@ final class ConversationSession: ObservableObject, Identifiable {
         self.automaticallyApplyEdits = draft.composerPreferences.automaticallyApplyEdits
         self.savedComposerPreferences = draft.composerPreferences
         agentSettings.changes.observe(owner: self, ChangeHandlers(
+            document: { [weak self] specificationID, relativePath, _ in
+                guard let self, !self.sourceViewIDs.isEmpty,
+                      specificationID == self.saved.specificationId,
+                      relativePath == self.anchor?.relativePath else { return }
+                self.anchorRefresh.request()
+            },
             conversation: { [weak self] conversationID in self?.conversationNoticeArrived(conversationID) },
             run: { [weak self] runID in self?.runNoticeArrived(runID) },
             steering: { [weak self] runID in self?.steeringNoticeArrived(runID) },
@@ -315,10 +357,13 @@ final class ConversationSession: ObservableObject, Identifiable {
         /// The discussion's explicit model and effort; nil leaves the core to apply its defaults.
         let choice: InlineChatDefaults?
         let refinementID: String?
+        /// Nil uses an immediate submission; otherwise the same identity transfers the draft into follow-ups.
+        let followUpMode: FollowUpMode?
+        let allowsNewTurn: Bool
         var identity: Identity?
 
         var submitMode: SubmitMode {
-            if targetRunID != nil { return .steer(allowNewTurn: false) }
+            if targetRunID != nil { return .steer(allowNewTurn: allowsNewTurn) }
             switch mode {
             case .note: return .post
             case .discuss: return .ask
@@ -374,6 +419,18 @@ final class ConversationSession: ObservableObject, Identifiable {
             && !(composerMode == .proposeChanges && composerState?.editingAction == .submitWork)
     }
 
+    /// The next Ask/Agent meets the discussion's own turn, as opposed to the specification worker.
+    private var followsOwnTurn: Bool {
+        composerMode != .note && agent.activeRun != nil && currentComposerState != nil
+            && !queuesEditingSession
+            && !(composerMode == .proposeChanges && currentComposerState?.editingAction == .submitWork)
+    }
+    var queuesFollowUp: Bool { frozenSubmission?.followUpMode != nil || followsOwnTurn }
+    var canSteerComposerMessage: Bool {
+        canSubmitComposerMessage && followsOwnTurn && agent.activeRun?.status == .running
+    }
+    var sendsFollowUpInsteadOfStop: Bool { queuesFollowUp && !body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     /// Selection is local presentation state; choosing or posting a comment never invokes Codex.
     func selectComment(messageID: String) {
         guard !isClosing, let message = selectableComments.first(where: { $0.id == messageID }),
@@ -398,8 +455,8 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Follows the delivery of the comment a submission steered into a live turn. The request identity is the
     /// submission's, and `SteeringChanged` notices for the run drive each re-read; nothing polls.
-    private func followSteering(of receipt: SubmitReceipt, runID: String, comment: Message?) {
-        steeringRequestID = receipt.submissionId
+    private func followSteering(requestID: String, runID: String, comment: Message?) {
+        steeringRequestID = requestID
         steeringRunID = runID
         steeringComment = comment
         steeringFailure = nil
@@ -479,6 +536,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         do {
             let snapshot = try await workbench.conversationSnapshot(conversationId: conversationID)
             guard !isDeleted, !isPosting, let shown = conversation else { return }
+            newerContainmentPolicy = snapshot.newerContainmentPolicy
             editableMessageID = snapshot.editableMessageId
             let current = snapshot.conversation
             guard shown != current else { return }
@@ -523,6 +581,7 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Notices were missed, so the receipt and the discussion may both have changed.
     private func resynchronize() {
+        if !sourceViewIDs.isEmpty { anchorRefresh.request() }
         steeringRefresh.request()
         conversationRefresh.request()
         composerRefresh.request()
@@ -565,6 +624,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         // Whether an Agent submission steers the running turn or is queued is the core's answer for the choices
         // shown; until it is read again after a choice, sending would steer a turn it should have queued behind.
         if mode == .proposeChanges, agent.hasActiveRun, currentComposerState == nil { return false }
+        if followsOwnTurn { return true }
         if hasComposerActiveRun { return agent.activeRun?.status == .running }
         return canSendAsAdvised
     }
@@ -608,8 +668,8 @@ final class ConversationSession: ObservableObject, Identifiable {
                 ? "Ask Codex about the selected comment"
                 : "Ask Codex to propose changes from the selected comment"
         }
-        if composerMode != .note, agent.hasActiveRun {
-            return "Post and steer the current Codex turn; its discussion or proposal mode stays unchanged"
+        if queuesFollowUp {
+            return "Queue for the next turn (Enter); Command–Enter steers the current turn now"
         }
         return composerMode.sendHelp
     }
@@ -736,6 +796,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         agent.beginClosingQuestions()
         review.beginClosing()
         await review.prepareToClose()
+        await followUps.prepareToClose()
         await submissionTask?.value
         await correctionTask?.value
         await resolutionTask?.value
@@ -766,6 +827,7 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Permanently retires this editor after a confirmed deletion; late view callbacks cannot autosave it.
     func completeDeletion() {
+        for viewID in sourceViewIDs { releaseAnchorSource(viewID: viewID) }
         isDeleted = true
         agentSettings.changes.stopObserving(owner: self)
         beginClosing()
@@ -849,23 +911,28 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     /// Freezes the selected behavior, steering target and model choice before anything is saved. An uncertain
     /// submission retains them and its identity, even if the picker or the active run changes later.
-    func submitComposerMessage() {
+    func submitComposerMessage(steerNow: Bool = false) {
         guard canSubmitComposerMessage else { return }
+        if steerNow, frozenSubmission == nil, followsOwnTurn, !canSteerComposerMessage { return }
         if composerMode == .discuss, askConflictingEditingJob != nil {
             showsAskModeWarning = true
             return
         }
-        if frozenSubmission == nil { frozenSubmission = freezeSubmission(mode: composerMode) }
+        if frozenSubmission == nil { frozenSubmission = freezeSubmission(mode: composerMode, steerNow: steerNow) }
         postComposerMessage()
     }
 
-    private func freezeSubmission(mode: ComposerMode) -> FrozenSubmission {
-        let target = mode == .note || queuesEditingSession ? nil : agent.activeRun?.runId
+    private func freezeSubmission(mode: ComposerMode, steerNow: Bool = false) -> FrozenSubmission {
+        let duringTurn = mode != .note && followsOwnTurn
+        let target = duringTurn && steerNow ? agent.activeRun?.runId : nil
+        let followUpMode: FollowUpMode? = duringTurn && !steerNow ? (mode == .discuss ? .ask : .agent) : nil
         return FrozenSubmission(
             mode: mode,
             targetRunID: target,
             choice: mode == .note ? nil : modelSelection,
-            refinementID: mode == .proposeChanges && target == nil ? refinementProposal?.proposalId : nil,
+            refinementID: mode == .proposeChanges && target == nil && followUpMode == nil ? refinementProposal?.proposalId : nil,
+            followUpMode: followUpMode,
+            allowsNewTurn: steerNow,
             identity: nil
         )
     }
@@ -978,8 +1045,21 @@ final class ConversationSession: ObservableObject, Identifiable {
                 refinementId: frozen.refinementID
             )
             do {
-                let receipt = try await workbench.submitAndAct(request: request)
-                await adopt(receipt, frozen: frozen)
+                if let mode = frozen.followUpMode {
+                    let receipt = try await workbench.queueFollowUp(request: FollowUpRequest(
+                        draftId: request.draftId, draftRevision: request.draftRevision,
+                        submissionId: request.submissionId, contentDigest: request.contentDigest,
+                        mode: mode, choice: request.choice))
+                    switch receipt {
+                    case .queued:
+                        await adoptQueuedFollowUp()
+                    case let .submitted(receipt):
+                        await adopt(receipt, frozen: frozen)
+                    }
+                } else {
+                    let receipt = try await workbench.submitAndAct(request: request)
+                    await adopt(receipt, frozen: frozen)
+                }
                 return
             } catch {
                 let resubmit = await handleSubmissionFailure(error, frozen: frozen, identity: identity)
@@ -988,12 +1068,122 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
+    /// A queued receipt transfers text without posting it. Keep its retry identity until the cleared draft is read.
+    private func adoptQueuedFollowUp() async {
+        do {
+            let current = try await workbench.readDraft(draftId: id)
+            saved = current
+            title = current.title
+            body = current.body
+            frozenSubmission = nil
+            failure = nil
+            await followUps.load(conversationID: current.conversationId)
+        } catch {
+            failure = "Follow-up kept, but the draft could not be refreshed: \(WorkbenchErrorPresentation.describe(error)) Send again to refresh the same request."
+        }
+    }
+
+    /// Takes the selected version back after the current draft's text. Saving and transfer use the same
+    /// submission lifetime so closing waits, typing is disabled, and an uncertain acknowledgement is reconciled.
+    func editFollowUp(_ followUp: FollowUp) {
+        guard !isPosting, !isClosing, !hasPendingMessageSubmission, !followUps.isChanging,
+              saved.conversationId == followUp.conversationId else { return }
+        isPosting = true
+        draftRefinement.cancel()
+        submissionTask = Task {
+            defer { isPosting = false; submissionTask = nil; scheduleSave() }
+            await saveTask?.value
+            await persistInput()
+            guard !hasUnsavedInput, !isClosing else { return }
+            let revision = saved.revision
+            let expectedBody = saved.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? followUp.body : saved.body + "\n\n" + followUp.body
+            do {
+                let current = try await workbench.editFollowUp(followUpId: followUp.id, expectedVersion: followUp.version,
+                                                             draftId: id, expectedDraftRevision: revision)
+                saved = current
+                title = current.title
+                body = current.body
+                failure = nil
+                composerFocus = UUID()
+                await followUps.refresh()
+            } catch {
+                let reason = WorkbenchErrorPresentation.describe(error)
+                if WorkbenchErrorPresentation.mayHaveTakenEffect(error) {
+                    do {
+                        let current = try await workbench.readDraft(draftId: id)
+                        let retained = try await workbench.listFollowUps(conversationId: followUp.conversationId)
+                        if current.revision == revision + 1, current.body == expectedBody,
+                           !retained.followUps.contains(where: { $0.id == followUp.id }) {
+                            saved = current
+                            title = current.title
+                            body = current.body
+                            failure = nil
+                            composerFocus = UUID()
+                            await followUps.refresh()
+                            return
+                        }
+                    } catch {
+                        failure = "Follow-up edit could not be checked: \(WorkbenchErrorPresentation.describe(error)). Your draft is retained."
+                        return
+                    }
+                }
+                failure = "Follow-up could not be edited: \(reason). Your draft is retained."
+                await followUps.refresh()
+            }
+        }
+    }
+
+    /// Adopts a Send now result without constructing a draft receipt: this operation consumed only a follow-up.
+    func adoptFollowUpDelivery(_ delivery: FollowUpDelivery) async {
+        guard delivery.conversationId == saved.conversationId else { return }
+        await loadNewestMessages()
+        switch delivery.action {
+        case let .turnStarted(runID), let .startedNewTurn(runID, _):
+            await agent.adopt(runID: runID)
+        case let .steered(runID):
+            do {
+                let page = try await workbench.messagePageContaining(conversationId: delivery.conversationId,
+                                                                    messageId: delivery.messageId)
+                followSteering(requestID: delivery.submissionId, runID: runID,
+                               comment: page.messages.first(where: { $0.id == delivery.messageId }))
+            } catch {
+                failure = "Follow-up sent, but its steering message could not be read: \(WorkbenchErrorPresentation.describe(error))"
+                followSteering(requestID: delivery.submissionId, runID: runID, comment: nil)
+            }
+        case .queued, .replacedQueued:
+            await editingActivity.refresh()
+        case .none:
+            break
+        }
+    }
+
+    /// Up and Escape are scoped to an empty native editor, after skill completion handles the key.
+    func editNewestFollowUpFromEmptyComposer() -> Bool {
+        guard body.isEmpty, let followUp = followUps.snapshot?.followUps.last,
+              !isPosting, !isClosing, !hasPendingMessageSubmission, !followUps.isChanging else { return false }
+        editFollowUp(followUp)
+        return true
+    }
+
+    func stopFromEmptyComposer() -> Bool {
+        guard body.isEmpty, hasComposerActiveRun, !isClosing else { return false }
+        stopComposerRun()
+        return true
+    }
+
     /// Shows why a submission did not complete and decides what the composer keeps. Returns true when the draft
     /// changed since the submitted revision and its current text should be submitted again.
     private func handleSubmissionFailure(_ error: Error, frozen: FrozenSubmission,
                                          identity: FrozenSubmission.Identity) async -> Bool {
         let reason = WorkbenchErrorPresentation.describe(error)
         if WorkbenchErrorPresentation.mayHaveTakenEffect(error) {
+            if frozen.followUpMode != nil {
+                // Queued receipts live in a separate core table. Repeating queueFollowUp with this exact
+                // identity replays either kind of receipt; submissionReceipt alone cannot prove absence.
+                failure = "Follow-up not confirmed: \(reason) Your draft is kept; send again to check the same request."
+                return false
+            }
             // The outcome is unknown: ask the core what it recorded before anything is sent again. No receipt
             // means nothing was posted. The identity stays, so a retry can only replay what was recorded.
             do {
@@ -1057,8 +1247,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             await loadNewestMessages()
             await captureActionableComment(from: receipt)
         case let .turnStarted(runId), let .startedNewTurn(runId, _):
-            // The composer never allows a new turn for a steering message, so `startedNewTurn` is shown as the
-            // started turn it is.
+            // An explicit Steer now may start a new turn if its frozen target ended before admission.
             clearRefinement(frozen.refinementID)
             await agent.adopt(runID: runId)
             await loadNewestMessages()
@@ -1071,7 +1260,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                 comment = nil
                 failure = "Comment was sent, but it could not be shown beside its steering status: \(WorkbenchErrorPresentation.describe(error))"
             }
-            followSteering(of: receipt, runID: runId, comment: comment)
+            followSteering(requestID: receipt.submissionId, runID: runId, comment: comment)
         case .queued, .replacedQueued:
             // The queued receipt is the editing activity's job for this chat: its position and Run now control.
             clearRefinement(frozen.refinementID)
@@ -1258,6 +1447,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             async let newestHuman = workbench.latestHumanMessage(conversationId: conversationID)
             let (snapshot, displayedPage, latestHuman) = try await (current, page, newestHuman)
             guard loadGeneration == generation else { return }
+            newerContainmentPolicy = snapshot.newerContainmentPolicy
             let displayedConversation = snapshot.conversation
             let selected = actionableComment
             var refreshedSelection: Message?
@@ -1297,6 +1487,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             loadedMessageVersion = displayedConversation.messageVersion
             loadedMessagePage = displayedPage.after
             await agent.load(conversationID: conversationID)
+            await followUps.load(conversationID: conversationID)
             await review.load(conversationID: conversationID)
             await refreshComposerState()
         } catch {

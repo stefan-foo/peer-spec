@@ -131,8 +131,10 @@ import WebKit
         require(toolbar.items.contains { $0.itemIdentifier == .flexibleSpace },
                 "a native flexible space must separate the path from reader controls")
         let toolbarViews = toolbar.visibleItems?.filter { $0.itemIdentifier != .flexibleSpace }.compactMap(\.view) ?? []
-        require(toolbarViews.contains { $0.bounds.width > 360 },
-                "the long breadcrumb must use available space beyond the former 360-point cap")
+        let titles = toolbarViews.flatMap { textFields(in: $0) }.map(\.stringValue)
+        require(titles.contains(spec.title), "the toolbar must show the selected specification title")
+        require(!titles.contains("Navigation toolbar breadcrumb"),
+                "the specification title must not repeat the project path breadcrumb")
         let trailingEdge = toolbarViews.map { $0.convert($0.bounds, to: nil).maxX }.max() ?? 0
         require(window.frame.width - trailingEdge < 35,
                 "reader controls must align to the right edge: \(trailingEdge), width=\(window.frame.width)")

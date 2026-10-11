@@ -489,12 +489,15 @@ final class AgentRunPresentation: ObservableObject {
         }
     }
 
-    func resetContext(conversationID: String) {
+    /// Replaces continuity without starting a turn. Refresh the originating snapshot after acknowledgement:
+    /// the core's continuity reset does not publish a discussion change notice.
+    func resetContext(conversationID: String, didReset: @escaping @MainActor () async -> Void = {}) {
         guard !hasActiveRun else { return }
         Task {
             do {
                 try await workbench.resetAgentContext(conversationId: conversationID)
                 failure = nil
+                await didReset()
             } catch {
                 failure = WorkbenchErrorPresentation.describe(error)
             }

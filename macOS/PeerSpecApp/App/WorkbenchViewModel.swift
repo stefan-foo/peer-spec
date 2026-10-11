@@ -54,6 +54,7 @@ struct OutlineRequest: Equatable {
 struct AddProjectDraft {
     var path = ""
     var label = ""
+    var trust: ProjectTrust = .untrusted
 }
 
 /// User-editable root configuration, retained until a successful save or dismissal.
@@ -161,6 +162,10 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var archivedSpecifications: [SpecificationRow] = []
     @Published var selection: CatalogSelection?
     @Published private(set) var documents: [DocumentEntry] = []
+    @Published private(set) var documentInventoryWarnings: [String] = []
+    @Published private(set) var outstandingProposals: [ProposalSummary] = []
+    @Published private(set) var proposalAffectedPaths: Set<String> = []
+    @Published private(set) var proposalDiscoveryFailure: String?
     @Published var selectedDocumentPath: String?
     @Published private(set) var documentSnapshot: DocumentSnapshot? { didSet { registerOpenDocument() } }
     @Published private(set) var documentChangedOnDisk = false
@@ -188,6 +193,7 @@ final class WorkbenchViewModel: ObservableObject {
     @Published var isShowingArchive = false
     @Published var addProjectDraft = AddProjectDraft()
     @Published var addProjectFailure: String?
+    @Published var updatingProjectTrustIDs: Set<String> = []
     @Published private(set) var isAddingProject = false
     @Published var renameSpecificationDraft: RenameSpecificationDraft?
     @Published private(set) var renameSpecificationFailure: String?
@@ -208,6 +214,7 @@ final class WorkbenchViewModel: ObservableObject {
     @Published private(set) var isPreviewingCreation = false
     @Published private(set) var isCreatingSpecification = false
 
+    @Published private(set) var discussionInbox: DiscussionInbox?
     @Published private(set) var conversations: ConversationWorkspace?
     /// Identifies the one inline thread currently presented over the reader.
     @Published private(set) var focusedDiscussionID: String?
@@ -216,6 +223,7 @@ final class WorkbenchViewModel: ObservableObject {
     /// A current renderer rectangle used only for native inline presentation placement.
     @Published private(set) var focusedDiscussionGeometry: RenderedDiscussionGeometry?
     @Published var isChatVisible = false
+    let commandPalette = CommandPalette()
     let readerScrollOverview = ReaderScrollOverview()
     /// Current visibility, including temporary disclosure when opening a specific discussion.
     @Published var isInlineChatRailExpanded = false
@@ -266,6 +274,10 @@ final class WorkbenchViewModel: ObservableObject {
     private var creationGeneration: UInt64 = 0
     private var outlineRequestID: UInt64 = 0
     private var selectedDocumentBySpecification: [String: String] = [:]
+    private var discussionViewBySpecification: [String: Bool] = [:]
+    private var selectionPreferenceKey: String? {
+        dataDirectoryURL.map { "native.window.lastSpecification.\($0.path)" }
+    }
     private var readerModeByDocument: [DocumentKey: ReaderMode] = [:]
     private var readingPositions: [ReaderPositionKey: CGPoint] = [:]
     private var refreshGenerations: [String: UInt64] = [:]
@@ -273,18 +285,11 @@ final class WorkbenchViewModel: ObservableObject {
     /// Reloads the published catalog after a `CatalogChanged` notice and reconciles the open specification's
     /// documents with it; notices that arrive during a reload cost one more.
     private lazy var catalogRefresh = CoalescedRefresh { [weak self] in await self?.reloadCatalogAndReconcileOpenDocuments() }
+    private lazy var proposalRefresh = CoalescedRefresh { [weak self] in await self?.readOutstandingProposals() }
     /// Newest revision the core announced for a document while it was loading, compared when the load adopts its own.
     private var announcedDuringLoad: [DocumentKey: String] = [:]
     /// The document most recently registered with the core as displayed, so an unchanged one is not registered again.
     private var registeredOpenDocument: RegisteredOpenDocument?
-    /// Re-reads the core's watch roots after the catalog changed; the newest request wins.
-    private var watchRootsTask: Task<Void, Never>?
-
-    /// The platform file-event source. The core resolves what to watch and decides what each event means.
-    private lazy var fileEvents = FileEventStream { [weak self] paths in
-        self?.noteFileEvents(paths)
-    }
-
     init(arguments: [String] = CommandLine.arguments) {
         do {
             launchConfiguration = try WorkbenchLaunchConfiguration(arguments: arguments)
@@ -304,7 +309,6 @@ final class WorkbenchViewModel: ObservableObject {
         documentTask?.cancel()
         creationPreviewTask?.cancel()
         refreshTasks.values.forEach { $0.cancel() }
-        watchRootsTask?.cancel()
     }
 
     var selectedProject: ProjectRow? {
@@ -371,18 +375,19 @@ final class WorkbenchViewModel: ObservableObject {
     /// to reopen one directory in a new model, which simulates a restart. It does not stop agents or flush drafts.
     /// The model no longer has a workbench afterwards, even when closing fails.
     func closeWorkbench() async throws {
+        proposalRefresh.cancel()
         searchTask?.cancel()
         documentListTask?.cancel()
         documentTask?.cancel()
         creationPreviewTask?.cancel()
         activityRefreshTask?.cancel()
         catalogRefresh.cancel()
-        watchRootsTask?.cancel()
-        fileEvents.replacePaths([])
         refreshTasks.values.forEach { $0.cancel() }
         // Stop the observer first: closing resolves its pending wait with `Closed`, which it would show.
         changes?.stop()
         changes = nil
+        discussionInbox?.stop()
+        discussionInbox = nil
         conversations = nil
         let closing = workbench
         workbench = nil
@@ -390,7 +395,7 @@ final class WorkbenchViewModel: ObservableObject {
     }
 
     /// Starts the change-feed observer for a newly opened workbench and registers the model's own reactions:
-    /// catalog changes reload the published catalog (and the watch roots that follow from it), an announced
+    /// catalog changes reload the published catalog, an announced
     /// revision of the open document raises the changed-on-disk notice, and a resynchronization re-reads both.
     private func observeChanges(of workbench: Workbench) -> WorkbenchChanges {
         let observer = WorkbenchChanges(workbench: workbench)
@@ -403,6 +408,11 @@ final class WorkbenchViewModel: ObservableObject {
                 self?.documentRevisionWasAnnounced(
                     DocumentKey(specificationID: specificationID, relativePath: relativePath), revision: revision)
             },
+            conversation: { [weak self] _ in self?.proposalRefresh.request() },
+            progress: { [weak self] operationID, progress in
+                self?.repositories.acceptProgress(operationID: operationID, progress: progress)
+            },
+            discussionGroup: { [weak self] _, _ in self?.proposalRefresh.request() },
             resync: { [weak self] in self?.resynchronize() }
         ))
         changes = observer
@@ -411,6 +421,29 @@ final class WorkbenchViewModel: ObservableObject {
 
     private func resynchronize() {
         catalogRefresh.request()
+        proposalRefresh.request()
+    }
+
+    /// Discovers outstanding evidence independently of the discussion's resolution or attention.
+    /// Retaining a composer provides the existing review owner without selecting or marking it read.
+    private func readOutstandingProposals() async {
+        guard let workbench, let conversations, let specificationID = selectedSpecification?.id else { return }
+        do {
+            let result = try await workbench.outstandingProposals(specificationId: specificationID)
+            for summary in result.proposals {
+                try Task.checkCancellation()
+                _ = try await conversations.retainDiscussion(conversationID: summary.conversationId)
+            }
+            guard !Task.isCancelled, selectedSpecification?.id == specificationID else { return }
+            outstandingProposals = result.proposals
+            proposalAffectedPaths = Set(result.affectedPaths)
+            proposalDiscoveryFailure = nil
+        } catch let error where Self.isCancellation(error) {
+            return
+        } catch {
+            guard selectedSpecification?.id == specificationID else { return }
+            proposalDiscoveryFailure = Self.describe(error)
+        }
     }
 
     /// Reloads the catalog a `CatalogChanged` notice announced, then reads the open specification's document
@@ -419,38 +452,6 @@ final class WorkbenchViewModel: ObservableObject {
         await readCatalog()
         guard let specificationID = selectedSpecification?.id else { return }
         await reconcileOpenDocuments(specificationID: specificationID)
-    }
-
-    /// Forwards a batch of changed paths from the file-event source to the core, which owns relevance, coalescing
-    /// and the refresh that follows.
-    private func noteFileEvents(_ paths: [String]) {
-        guard let workbench else { return }
-        do {
-            try workbench.noteFileEvents(paths: paths)
-        } catch {
-            alert = WorkbenchAlert(title: "File changes could not be recorded", error: error)
-        }
-    }
-
-    /// Points the file-event source at the directories the core resolves for the published catalog.
-    private func scheduleWatchRootsUpdate() {
-        watchRootsTask?.cancel()
-        guard let workbench else { return }
-        watchRootsTask = Task { [weak self] in
-            do {
-                let roots = try await workbench.watchRoots()
-                guard let self, !Task.isCancelled else { return }
-                if !fileEvents.replacePaths(roots.roots.flatMap(\.paths)) {
-                    alert = WorkbenchAlert(
-                        title: "File changes are not observed",
-                        message: "The system could not watch the project folders. Use Refresh to read changes made outside Peer Spec.")
-                }
-            } catch let error where Self.isCancellation(error) {
-                return
-            } catch {
-                self?.alert = WorkbenchAlert(title: "File changes are not observed", error: error)
-            }
-        }
     }
 
     /// Tells the core which document is displayed and at which saved revision, so it announces a change of the
@@ -545,6 +546,9 @@ final class WorkbenchViewModel: ObservableObject {
             // The cursor is read before the first snapshot below, so no later change is missed.
             let changes = observeChanges(of: startedWorkbench)
             workbench = startedWorkbench
+            discussionInbox = DiscussionInbox(workbench: startedWorkbench, changes: changes)
+            discussionInbox?.requestRefresh()
+            try await startedWorkbench.startFileEvents()
             try await repositories.loadSelections(workbench: startedWorkbench)
             conversations = ConversationWorkspace(workbench: startedWorkbench, changes: changes) { [weak self] specificationID, relativePaths in
                 self?.reloadAcceptedSource(specificationID: specificationID, relativePaths: relativePaths)
@@ -739,10 +743,25 @@ final class WorkbenchViewModel: ObservableObject {
             guard specification(id: id) != nil else { return }
         case .none: break
         }
+        let previouslyShowingDiscussions = isChatVisible
         dismissDiscussionPresentation()
         guard selection != newSelection else { return }
         let previousSpecificationID = selectedSpecification?.id
         selection = newSelection
+        if previousSpecificationID != selectedSpecification?.id {
+            if let previousSpecificationID {
+                discussionViewBySpecification[previousSpecificationID] = previouslyShowingDiscussions
+            }
+            isChatVisible = selectedSpecification.flatMap { discussionViewBySpecification[$0.id] } ?? false
+            outstandingProposals = []
+            proposalAffectedPaths = []
+            proposalDiscoveryFailure = nil
+        }
+        if selectedSpecification != nil { proposalRefresh.request() }
+        if let key = selectionPreferenceKey {
+            if let id = selectedSpecification?.id { UserDefaults.standard.set(id, forKey: key) }
+            else { UserDefaults.standard.removeObject(forKey: key) }
+        }
         repositories.activate(project: repositoryProject)
         clearRequestedOutline()
         switch newSelection {
@@ -766,6 +785,7 @@ final class WorkbenchViewModel: ObservableObject {
             documentListGeneration &+= 1
             documentGeneration &+= 1
             documents = []
+            documentInventoryWarnings = []
             selectedDocumentPath = nil
             documentChangedOnDisk = false
             documentSnapshot = nil
@@ -1047,7 +1067,7 @@ final class WorkbenchViewModel: ObservableObject {
         defer { addProjectOperationID = nil }
         do {
             let result = try await workbench.perform(operationID: operationID) { id in
-                try await workbench.addProject(operationId: id, path: draft.path, label: draft.label, trust: .trusted) // T1.27: ask (D39)
+                try await workbench.addProject(operationId: id, path: draft.path, label: draft.label, trust: draft.trust)
             }
             invalidateCatalogRequests()
             await reloadCatalog()
@@ -1439,8 +1459,12 @@ final class WorkbenchViewModel: ObservableObject {
         catalog = snapshot
         if isInitialCatalog {
             expandedProjectIDs.formUnion(snapshot.projects.map(\.id))
+            if selection == nil, let key = selectionPreferenceKey,
+               let id = UserDefaults.standard.string(forKey: key),
+               specification(id: id)?.available == true {
+                select(.specification(id))
+            }
         }
-        scheduleWatchRootsUpdate()
         let openedSpecificationIDs = Set(snapshot.projects
             .filter { !removingProjectIDs.contains($0.id) && !repositories.affectsProject(id: $0.id) }
             .flatMap(\.specifications).map(\.id)
@@ -1512,10 +1536,12 @@ final class WorkbenchViewModel: ObservableObject {
         }
         let generation = documentGeneration
         do {
-            let entries = try await workbench.listDocuments(specificationId: specificationID)
+            let inventory = try await workbench.documentInventory(specificationId: specificationID)
+            let entries = inventory.entries
             guard generation == documentGeneration, selectedSpecification?.id == specificationID,
                   !Task.isCancelled else { return }
             documents = entries
+            documentInventoryWarnings = inventory.warnings
             guard let entry = entries.first(where: { $0.relativePath == path }) else {
                 loadDocuments(specificationID: specificationID)
                 return
@@ -1570,6 +1596,7 @@ final class WorkbenchViewModel: ObservableObject {
         documentGeneration &+= 1
         let generation = documentListGeneration
         documents = []
+        documentInventoryWarnings = []
         selectedDocumentPath = selectedDocumentBySpecification[specificationID]
         documentChangedOnDisk = false
         documentSnapshot = nil
@@ -1581,9 +1608,11 @@ final class WorkbenchViewModel: ObservableObject {
         guard let workbench else { return }
         documentListTask = Task {
             do {
-                let entries = try await workbench.listDocuments(specificationId: specificationID)
+                let inventory = try await workbench.documentInventory(specificationId: specificationID)
+                let entries = inventory.entries
                 guard generation == documentListGeneration, !Task.isCancelled else { return }
                 documents = entries
+                documentInventoryWarnings = inventory.warnings
                 isLoadingDocuments = false
                 let preferred = selectedDocumentBySpecification[specificationID]
                 if let preferred, entries.contains(where: { $0.relativePath == preferred }) {

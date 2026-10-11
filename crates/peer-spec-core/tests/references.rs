@@ -79,12 +79,12 @@ fn inventory_documents_resolve_for_external_opening_without_a_citation() {
             .unwrap();
         if ["empty.md", "image.png", "unknown.bin"].contains(&name) {
             assert!(
-                matches!(target, ReferenceTarget::OpenInEditor { path, line: 1 } if Path::new(&path) == folder.join(name))
+                matches!(target, ReferenceTarget::OpenInEditor { path, line: 1 }
+                    if Path::new(&path).canonicalize().unwrap() == folder.join(name).canonicalize().unwrap())
             );
         } else {
-            assert!(
-                matches!(target, ReferenceTarget::RevealOnly { path } if Path::new(&path) == folder.join(name))
-            );
+            assert!(matches!(target, ReferenceTarget::RevealOnly { path }
+                    if Path::new(&path).canonicalize().unwrap() == folder.join(name).canonicalize().unwrap()));
         }
     }
     std::fs::write(folder.join("binary.md"), b"text\0binary").unwrap();

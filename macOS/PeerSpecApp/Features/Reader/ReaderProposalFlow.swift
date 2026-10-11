@@ -22,22 +22,25 @@ final class ReaderProposalFlow {
     private(set) var entries: [ReaderProposalEntry] = []
     private var snapshot: DocumentSnapshot?
     private var sessions: [ConversationSession] = []
+    private var outstanding: [ProposalSummary]?
     private var subscriptions: Set<AnyCancellable> = []
     private var loadTask: Task<Void, Never>?
     private var refreshTask: Task<Void, Never>?
     private var requestVersion: UInt64 = 0
     private var contentKey = ""
 
-    func update(snapshot: DocumentSnapshot?, sessions: [ConversationSession]) {
+    func update(snapshot: DocumentSnapshot?, sessions: [ConversationSession], outstanding: [ProposalSummary]? = nil) {
         let documentChanged = self.snapshot?.revision != snapshot?.revision
             || self.snapshot?.relativePath != snapshot?.relativePath
             || self.snapshot?.specificationId != snapshot?.specificationId
         let sessionsChanged = self.sessions.map(ObjectIdentifier.init) != sessions.map(ObjectIdentifier.init)
-        guard documentChanged || sessionsChanged else { return }
+        let proposalsChanged = self.outstanding != outstanding
+        guard documentChanged || sessionsChanged || proposalsChanged else { return }
         requestVersion &+= 1
         refreshTask?.cancel()
         self.snapshot = snapshot
         self.sessions = sessions
+        self.outstanding = outstanding
         if sessionsChanged {
             subscriptions.removeAll()
             for session in sessions {
@@ -66,14 +69,23 @@ final class ReaderProposalFlow {
         entries = []
         sessions = []
         snapshot = nil
+        outstanding = nil
     }
 
     private func refresh() {
         guard let snapshot else { return }
         // Only an outstanding suggestion is placed in the document, so a decided one is never read.
-        let candidates = sessions.compactMap { session -> (ConversationSession, ProposalSummary)? in
-            guard let latest = session.review.latestProposal, latest.isOutstanding else { return nil }
-            return (session, latest)
+        let candidates: [(ConversationSession, ProposalSummary)]
+        if let outstanding {
+            candidates = outstanding.compactMap { summary in
+                guard let session = sessions.first(where: { $0.saved.conversationId == summary.conversationId }) else { return nil }
+                return (session, summary)
+            }
+        } else {
+            candidates = sessions.compactMap { session in
+                guard let latest = session.review.latestProposal, latest.isOutstanding else { return nil }
+                return (session, latest)
+            }
         }
         // The review session advances `presentationRevision` whenever the core may place or decide differently.
         let key = candidates.map {
