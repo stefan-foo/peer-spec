@@ -10,7 +10,10 @@ export function AppearanceSettings({ appearance }: { appearance: AppearanceModel
       <div className="settings-heading">
         <h3>Appearance</h3>
       </div>
-      <SettingsRow label="Theme">
+      <SettingsRow
+        label="Theme"
+        searchTerms={["Appearance", ...appearanceOptions.map((option) => option.label)]}
+      >
         <SegmentedControl<AppearancePreference>
           label="Appearance"
           segments={appearanceOptions}

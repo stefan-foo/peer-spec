@@ -208,7 +208,7 @@ describe("besidePosition", () => {
 });
 
 describe("MenuButton keyboard", () => {
-  it("keeps its own keys from the row around it but passes application shortcuts on", () => {
+  it("keeps activation keys from the row around it but passes application shortcuts and Escape on", () => {
     const view = mount(
       h(MenuButton, {
         label: "Project actions",
@@ -225,6 +225,8 @@ describe("MenuButton keyboard", () => {
     expect(reachedWindow).not.toHaveBeenCalled();
     pressKey(button, "b", { ctrlKey: true });
     expect(reachedWindow).toHaveBeenCalledTimes(1);
+    pressKey(button, "Escape");
+    expect(reachedWindow).toHaveBeenCalledTimes(2);
     window.removeEventListener("keydown", reachedWindow);
     view.unmount();
   });

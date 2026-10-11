@@ -319,126 +319,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Appearance cards: height 88, inner radius 8, outer ring radius 12 (2 accent when selected). */
-.appearance-choices {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-5);
-}
-
-.appearance-choice {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  align-items: stretch;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  cursor: default;
-}
-
-.appearance-card {
-  display: block;
-  padding: 4px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sheet);
-}
-
-.appearance-choice[data-selected="true"] .appearance-card {
-  border: 2px solid var(--color-accent);
-  padding: 3px;
-}
-
-.appearance-choice:focus-visible .appearance-card {
-  outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-
-.appearance-label {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-size-callout);
-}
-
-.appearance-choice[data-selected="true"] .appearance-label .ps-icon {
-  color: var(--color-accent);
-}
-
-.appearance-preview {
-  position: relative;
-  display: block;
-  height: 88px;
-  overflow: hidden;
-  border-radius: var(--radius-field);
-}
-
-.appearance-window {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.appearance-window[data-preview="light"] {
-  --preview-bar: var(--sample-light-bar);
-  --preview-sidebar: var(--sample-light-chrome);
-  --preview-page: var(--sample-light-paper);
-  --preview-line: var(--sample-light-line);
-}
-
-.appearance-window[data-preview="dark"] {
-  --preview-bar: var(--sample-dark-bar);
-  --preview-sidebar: var(--sample-dark-chrome);
-  --preview-page: var(--sample-dark-paper);
-  --preview-line: var(--sample-dark-line);
-}
-
-.appearance-window-bar {
-  flex: 0 0 14px;
-  background: var(--preview-bar);
-}
-
-.appearance-window-body {
-  display: flex;
-  flex: 1 1 auto;
-}
-
-.appearance-window-sidebar {
-  flex: 0 0 28%;
-  background: var(--preview-sidebar);
-}
-
-.appearance-window-page {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  background: var(--preview-page);
-}
-
-.appearance-window-page span {
-  display: block;
-  height: 5px;
-  background: var(--preview-line);
-  border-radius: var(--radius-hair);
-}
-
-.appearance-window-page span:last-child {
-  width: 60%;
-}
-
-/* The System card shows the light window with the dark one on its right half. */
-.appearance-preview-dark-half {
-  position: absolute;
-  inset: 0;
-  clip-path: inset(0 0 0 50%);
-}
-
 .settings-export-result {
   display: flex;
   gap: var(--space-3);
@@ -471,8 +351,7 @@
 .settings-row {
   display: grid;
   /*
-   * The label takes its full width (one line) while the window allows, and wraps at its longest
-   * word before it would overflow; the control column shrinks, so the two never overlap.
+   * Every row aligns its controls in the same column; long labels wrap within the remaining room.
    */
   grid-template-columns: minmax(0, 1fr) 240px;
   column-gap: var(--space-4);
@@ -513,13 +392,6 @@
 
 .settings-row-label {
   min-width: 0;
-}
-
-.settings-row-description {
-  display: block;
-  margin-top: var(--space-1);
-  font-size: var(--font-size-caption);
-  color: var(--color-text-tertiary);
 }
 
 .settings-row-control {

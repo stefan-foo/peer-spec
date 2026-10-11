@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { createElement as h } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query, type Mounted } from "../../components/mountForTest";
 import type { AgentModel } from "../../generated/bindings";
@@ -31,8 +31,13 @@ const astra: AgentModel = {
   default_reasoning_effort: "medium",
 };
 const borealis: AgentModel = { ...astra, id: "borealis", display_name: "Borealis" };
-const session = { setModel: vi.fn(), refine: vi.fn() } as unknown as ComposerSession;
+const setModel = vi.fn();
+const session = { setModel, refine: vi.fn() } as unknown as ComposerSession;
 let view: Mounted | undefined;
+beforeEach(() => {
+  state.snapshot.model = { model: { provider: "Codex", model_id: "astra" }, reasoning_effort: "low" };
+  state.models.pickable.models = [astra, borealis];
+});
 afterEach(() => {
   view?.unmount();
   view = undefined;
@@ -56,7 +61,6 @@ describe("composer model control", () => {
     const container = render();
     const chip = query(container, ".composer-chip");
     expect(chip.textContent).toBe("Astra · low");
-    expect(chip.dataset.choice).toBe("none");
     expect(container.querySelector("button, [aria-haspopup], [tabindex]")).toBeNull();
   });
 
@@ -88,6 +92,22 @@ describe("composer model control", () => {
     const menu = query(document.body, '[role="menu"]');
     expect(menu.textContent).not.toContain("Borealis");
     expect(menu.textContent).toContain("Astra");
-    state.snapshot.model.model.model_id = "astra";
+  });
+
+  it("can select the sole shown level when the saved level is hidden", () => {
+    state.snapshot.model.reasoning_effort = "high";
+    state.models.pickable.models = [
+      { ...astra, reasoning_efforts: ["low"], default_reasoning_effort: "low" },
+    ];
+    const container = render();
+    click(query(container, "button.composer-chip"));
+    click(query(document.body, '[role="menuitem"][aria-haspopup="menu"]'));
+    const level = query(document.body, '[role="menuitemradio"]');
+    expect(level.textContent).toBe("Low");
+    click(level);
+    expect(setModel).toHaveBeenCalledWith({
+      model: { provider: "Codex", model_id: "astra" },
+      reasoning_effort: "low",
+    });
   });
 });

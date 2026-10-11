@@ -14,7 +14,6 @@ interface Slot {
 /** Props of {@link ModelDefaultRow}. */
 export interface ModelDefaultRowProps {
   label: string;
-  description?: string;
   info?: SettingsRowProps["info"];
   /** The saved choice; `undefined` while it is read, `null` when none is saved. */
   saved: ModelPair | null | undefined;
@@ -37,7 +36,6 @@ export interface ModelDefaultRowProps {
  */
 export function ModelDefaultRow({
   label,
-  description,
   info,
   saved,
   models,
@@ -60,14 +58,7 @@ export function ModelDefaultRow({
   const locked = choice.busy || discovering || models === null;
 
   return (
-    <SettingsRow
-      layout="table"
-      label={label}
-      description={description}
-      info={info}
-      status={choice.status}
-      onRetry={choice.retry}
-    >
+    <SettingsRow label={label} info={info} status={choice.status} onRetry={choice.retry}>
       {saved === null && copyFrom !== null && (
         <Button
           size="small"

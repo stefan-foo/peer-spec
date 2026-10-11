@@ -247,10 +247,9 @@ export function AgentSettings(): ReactElement {
       {loaded !== null && loaded.length === 0 && available === true && (
         <p className="settings-caption">No models loaded. Refresh models to try again.</p>
       )}
-      <div className="settings-model-defaults" role="table" aria-label="Default models">
+      <div role="group" aria-label="Default models">
         <ModelDefaultRow
           label="Discussions"
-          description="Default for new discussions."
           info={discussionInfo}
           saved={discussionPair}
           models={shownModels}
@@ -259,7 +258,6 @@ export function AgentSettings(): ReactElement {
         />
         <ModelDefaultRow
           label="Prompt refiner"
-          description="Rewrites a request before it is sent."
           info={refinerInfo}
           saved={refiner}
           models={shownModels}
@@ -269,7 +267,6 @@ export function AgentSettings(): ReactElement {
         />
         <ModelDefaultRow
           label="Diagram repair"
-          description="Fixes diagrams that fail to render."
           info={diagramInfo}
           saved={diagram}
           models={shownModels}

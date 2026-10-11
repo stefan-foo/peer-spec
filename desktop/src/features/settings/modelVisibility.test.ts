@@ -83,6 +83,38 @@ describe("model visibility", () => {
     ).toEqual({ shown_models: null, shown_reasoning_efforts: ["low", "high"] });
   });
 
+  it("requires a compatible shown level before showing a hidden model", () => {
+    const highOnly = model("high-only", ["high"]);
+    const models = [astra, highOnly];
+    const visibility = {
+      shown_models: [{ provider: "Codex" as const, model_id: "astra" }],
+      shown_reasoning_efforts: ["low"],
+    };
+    const view = visibilityView(models, visibility);
+    const showModel = { model: agentModelKey(highOnly), shown: true };
+    expect(canToggleVisibility(models, view, showModel)).toBe(false);
+    const showHigh = { effort: "high", shown: true };
+    expect(canToggleVisibility(models, view, showHigh)).toBe(true);
+    const next = visibilityView(models, toggledVisibility(models, view, showHigh));
+    expect(canToggleVisibility(models, next, showModel)).toBe(true);
+  });
+
+  it("reports a fallback when saved visibility leaves no compatible choices", () => {
+    for (const visibility of [
+      { shown_models: [], shown_reasoning_efforts: null },
+      { shown_models: null, shown_reasoning_efforts: ["unknown"] },
+    ]) {
+      expect(applyVisibility([astra], visibility)).toEqual({ models: [astra], fallback: true });
+      const view = visibilityView([astra], visibility);
+      expect(view.shownModels.has(agentModelKey(astra))).toBe(true);
+      expect(canToggleVisibility([astra], view, { model: agentModelKey(astra), shown: false })).toBe(false);
+    }
+    expect(applyVisibility([], all)).toEqual({ models: [], fallback: false });
+    expect(
+      defaultAfterHiding({ model: { provider: "Codex", model_id: "astra" }, reasoning_effort: "low" }, []),
+    ).toBeNull();
+  });
+
   it("moves a default that became hidden to the first shown choice", () => {
     const pickable = [{ ...astra, reasoning_efforts: ["low"], default_reasoning_effort: "low" }];
     const saved = { model: { provider: "Codex" as const, model_id: "borealis" }, reasoning_effort: "high" };
