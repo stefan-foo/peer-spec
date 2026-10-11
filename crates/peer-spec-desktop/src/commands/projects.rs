@@ -1,10 +1,15 @@
 //! Project registration and discovery: add, refresh, rename and remove (close) projects. The core
 //! owns discovery, lifecycle generations and the pending-work checks.
 
-use peer_spec_core::{AddProjectResult, CatalogSnapshot, Lane, ProjectTrust, WorkbenchFailure};
+use std::path::PathBuf;
+
+use peer_spec_core::{
+    AddProjectResult, CatalogSnapshot, Lane, ProjectTrust, WorkbenchError, WorkbenchFailure,
+};
 use tauri::State;
 
-use super::{run_operation, submit, workbench};
+use super::{failure, run_operation, submit, workbench};
+use crate::external_launch::ShellAction;
 use crate::state::LaunchedWorkbench;
 
 /// Registers the folder at `path` (absolute) under `label` with the user's trust answer (D39)
@@ -105,4 +110,41 @@ pub async fn rename_specification(
         workbench.rename_specification(&specification_id, &title)
     })
     .await
+}
+
+/// Shows an opened project's folder in the file manager. Only a project the core lists can be
+/// revealed, so the interface cannot name another path; the folder is the one the core stored.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn reveal_project(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: String,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    let path = submit(Lane::Interactive, move |_| {
+        let catalog = workbench.list_catalog()?;
+        catalog
+            .projects
+            .into_iter()
+            .find(|project| project.id == project_id)
+            .map(|project| PathBuf::from(project.path))
+            .ok_or_else(|| WorkbenchError::Unavailable("The project is no longer opened.".into()))
+    })
+    .await?;
+    let action = ShellAction::Reveal(path.clone());
+    // The shell call can wait on the file manager, so it runs off the async runtime's threads.
+    tauri::async_runtime::spawn_blocking(move || {
+        action.perform().map_err(|error| {
+            WorkbenchError::Unavailable(format!(
+                "{} could not be shown in the file manager: {error}",
+                path.display()
+            ))
+        })
+    })
+    .await
+    .map_err(|error| {
+        failure(WorkbenchError::Unavailable(format!(
+            "The project folder could not be shown: {error}"
+        )))
+    })?
+    .map_err(failure)
 }

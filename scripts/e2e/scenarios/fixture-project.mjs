@@ -67,15 +67,16 @@ export function assertHomeTitleBar(contents) {
 export const READER_FRAME = "iframe.content-surface-frame";
 
 /**
- * Opens `document` (its file name in the project tree) of the fixture specification and waits
- * until the reader's content surface shows `heading`, its first heading.
+ * Opens `document` (a conventional file name such as requirements.md, shown as a quick tab named
+ * "Requirements") of the fixture specification and waits until the reader's content surface shows
+ * `heading`, its first heading. The navigator lists no documents (SPEC-015 REQ-087.3): the
+ * specification is selected in the tree and the document chosen in the title bar's file strip.
  */
 export async function openFixtureDocument(window, document, heading) {
-  const specification = `[role=treeitem][aria-label=${JSON.stringify(FIXTURE_SPECIFICATION)}]`;
-  // Selecting the specification expands it; a second click would collapse it again.
-  const expanded = await window.evaluate(`document.querySelector(${JSON.stringify(specification)})?.getAttribute("aria-expanded") === "true"`);
-  if (!expanded) await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
-  await window.clickByName(document, { role: "treeitem" });
+  await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
+  const tab = document.replace(/.md$/, "").replace(/^./, (letter) => letter.toUpperCase());
+  await window.waitUntil(`the ${tab} tab`, async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
+  if ((await selectedFileTab(window)) !== tab) await window.clickByName(tab, { role: "tab" });
   await window.waitUntil(
     `the reader to show ${JSON.stringify(heading)}`,
     () => window.evaluateInFrame(READER_FRAME, `document.querySelector("h1")?.textContent.includes(${JSON.stringify(heading)}) ?? false`),

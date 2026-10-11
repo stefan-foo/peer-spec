@@ -37,7 +37,13 @@ use crate::discussions::DiscussionAttachment;
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum DiscussionGroup {
+    /// The one definition of "needs you" (REQ-091.1): the discussion waits for the person's
+    /// answer or decision. A question of a turn in progress waits for an answer, the newest own
+    /// run failed or stopped without a confirmed outcome, or the specification's paused queue is
+    /// held by one of its requests (`NEEDS_YOU`). A suggestion waiting for review is not
+    /// "needs you"; it is [`DiscussionGroup::ReadyForReview`].
     NeedsInput,
+    /// A suggestion waits for review and nothing in [`DiscussionGroup::NeedsInput`] applies.
     ReadyForReview,
     Working,
     Unread,
@@ -163,6 +169,14 @@ static STATE_RULES: std::sync::LazyLock<[String; 5]> = std::sync::LazyLock::new(
     ]
 });
 
+/// SQL predicate for a discussion `c` that needs the person ([`DiscussionGroup::NeedsInput`]): a
+/// waiting question, a failed run or a queue pause it holds. The inbox group, the bell's and the
+/// inbox's waiting counts and the navigator's specification marks all derive from this one rule.
+pub(super) static NEEDS_YOU: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let [question, _, failed, paused, _] = &*STATE_RULES;
+    format!("({question} OR {failed} OR {paused})")
+});
+
 /// Attention keeps its existing priority, independently of the exclusive inbox group.
 static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let [question, review, failed, paused, _] = &*STATE_RULES;
@@ -175,9 +189,10 @@ static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 /// Rank of the exclusive group, or NULL for a resolved/deleted discussion. Needs input checks
 /// its causes independently: attention retains its existing Review-before-RunFailed precedence.
 static GROUP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-    let [question, review, failed, paused, working] = &*STATE_RULES;
+    let [_, review, _, _, working] = &*STATE_RULES;
+    let needs_you = &*NEEDS_YOU;
     format!("CASE WHEN c.resolved=1 OR EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) THEN NULL
-             WHEN {question} OR {failed} OR {paused} THEN 0
+             WHEN {needs_you} THEN 0
              WHEN {review} THEN 1 WHEN {working} THEN 2
              WHEN c.message_version>c.read_message_version THEN 3 ELSE 4 END")
 });
@@ -292,7 +307,7 @@ pub struct DiscussionPage {
 }
 
 /// Durable attention and unread agent replies across the open catalog. Items are bounded,
-/// while `attention_count` covers every NeedsInput and ReadyForReview discussion.
+/// while `attention_count` covers every NeedsInput ("needs you") and ReadyForReview discussion.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 #[cfg_attr(test, derive(serde::Deserialize))]

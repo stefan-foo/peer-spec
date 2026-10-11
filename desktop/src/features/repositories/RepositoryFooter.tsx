@@ -1,6 +1,6 @@
 import type { ProjectRow } from "../../generated/bindings";
 import { Icon } from "../../components";
-import { type RepositoryEntry, footerTitle, worktreeLabel } from "./repositoryModel";
+import { type RepositoryEntry, footerTitle } from "./repositoryModel";
 
 interface RepositoryFooterProps {
   project: ProjectRow;
@@ -36,24 +36,5 @@ export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterPro
       {hasChanges && <span className="repository-changes-dot" role="img" aria-label="Local changes" />}
       <Icon name="disclosure" size={9} />
     </button>
-  );
-}
-
-/** The project-row badge: where the checkout is (main or linked worktree) and what it has out. */
-export function WorktreeBadge({ entry }: { entry: RepositoryEntry }) {
-  const { snapshot } = entry;
-  if (snapshot === null || snapshot === undefined) {
-    return null;
-  }
-  const label = worktreeLabel(snapshot);
-  return (
-    <span
-      className="tree-badge"
-      role="img"
-      title={`${label}\n${snapshot.root}`}
-      aria-label={`${label}, ${snapshot.root}`}
-    >
-      <Icon name="branch" size={12} />
-    </span>
   );
 }
