@@ -229,7 +229,7 @@ agent is doing for that discussion, in words: "Waiting for your answer", "3 chan
 requirements.md · 0:12", "Answering · 0:42", "Waits for the REQ-076 edit" or "Edit queued · next", and for a guest's
 edit "Milo's agent proposed 3 changes" (blue dot: changes for the host to review). The **Edits: parallel / in order** control sits in the list's
 filter row; it governs edits only, and questions (Ask) always run right away. Status is coloured text with a small dot
-for the two states that need the person, never filled pills; the title bar shows "3 need you · 3 running" as one quiet
+for the two states that need the person, never filled pills; unread shows only as a bolder title, so a row never carries two dots; the title bar shows "3 need you · 3 running" as one quiet
 button that opens Agent work across projects.
 
 **Mentions.** Typing @ lists the agent, then people in the session. Each composer control answers one question:
