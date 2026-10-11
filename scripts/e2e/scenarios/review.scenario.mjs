@@ -7,7 +7,7 @@ import { addFixtureProject, openFixtureDocument, READER_FRAME } from "./fixture-
 
 export const name = "review";
 export const description =
-  "place fake-provider suggestions, show overview marks and file-strip dots, traverse files and accept exact displayed changes";
+  "place fake-provider suggestions, show overview marks and file-strip dots, traverse files and accept exact displayed changes, review keys (J/K/A/R) and undo of a held decision";
 
 const OVERVIEW = ".content-view:has(main.reader) .reader-overview";
 const SCROLLER = ".content-view:has(main.reader) .content-surface-scroller";
@@ -69,7 +69,25 @@ export async function run(app) {
   await app.window.waitUntil("Previous to open design", () => app.window.evaluateInFrame(READER_FRAME, "document.querySelector('h1')?.textContent.includes('E2E-001 Design') ?? false"));
   await app.window.clickByName("Next suggested change", { role: "button" });
   await app.window.waitUntil("Next to return to requirements", () => app.window.evaluateInFrame(READER_FRAME, "document.querySelector('h1')?.textContent.includes('E2E-001 Reading fixture') ?? false"));
-  await app.window.click(".reader-suggestion-actions button:first-child");
+  // Review keys act on the focused change: K and J step like [ and ], and the bar shows the position.
+  await app.window.waitForSelector(".reader-review-position");
+  await expectPosition(app.window, "2 of 2");
+  await app.window.press("k");
+  await app.window.waitUntil("K to open design", () => app.window.evaluateInFrame(READER_FRAME, "document.querySelector('h1')?.textContent.includes('E2E-001 Design') ?? false"));
+  await expectPosition(app.window, "1 of 2");
+  await app.window.press("j");
+  await app.window.waitUntil("J to return to requirements", () => app.window.evaluateInFrame(READER_FRAME, "document.querySelector('h1')?.textContent.includes('E2E-001 Reading fixture') ?? false"));
+  await expectPosition(app.window, "2 of 2");
+  // R is held for the undo window, so Ctrl+Z cancels it and nothing reaches the core.
+  await app.window.press("r");
+  await app.window.waitForText("Rejecting suggestion in requirements.md");
+  await app.window.press("z", { ctrl: true });
+  await app.window.waitForText("Decision undone");
+  await expectUnchanged(app.window, specification.id, edits);
+  // A holds the accept for the undo window: the source is untouched until the core confirms it.
+  await app.window.press("a");
+  await app.window.waitForText("Accepting change in requirements.md");
+  await expectUnchanged(app.window, specification.id, edits);
   await app.window.waitUntil("block acceptance to update exact saved source", async () => (await invoke(app.window, "read_document", {
     specification_id: specification.id, relative_path: "requirements.md",
   })).source === edits[0].after_source);
@@ -93,6 +111,19 @@ export async function run(app) {
   await app.window.screenshot("03-all-accepted");
   const notices = await app.window.evaluate(`[...document.querySelectorAll(".content-surface-diagnostics")].map((notice) => notice.innerText).join(" | ")`);
   if (notices !== "") throw new StepFailure(`The reader shows diagnostics: ${notices}`);
+}
+
+async function expectPosition(window, text) {
+  const shown = await window.evaluate("document.querySelector('.reader-review-position')?.textContent ?? ''");
+  if (shown !== text) throw new StepFailure(`Review position is "${shown}", expected "${text}".`);
+}
+
+/** Neither edited file changed yet: a held decision has not been sent. */
+async function expectUnchanged(window, specificationId, edits) {
+  for (const edit of edits) {
+    const snapshot = await invoke(window, "read_document", { specification_id: specificationId, relative_path: edit.relative_path });
+    if (snapshot.source === edit.after_source) throw new StepFailure(`${edit.relative_path} changed before a decision was sent.`);
+  }
 }
 
 /** Posts a comment on the first block from the renderer's start control, so the overview has a discussion mark. */

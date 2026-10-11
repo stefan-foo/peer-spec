@@ -462,10 +462,7 @@ export function DocumentReader({
         const target = event.target;
         if (
           event.defaultPrevented ||
-          event.ctrlKey ||
           event.altKey ||
-          event.metaKey ||
-          event.shiftKey ||
           event.nativeEvent.isComposing ||
           (target instanceof Element &&
             target.closest(
@@ -473,9 +470,32 @@ export function DocumentReader({
             ))
         )
           return;
-        if (event.key === "]" || event.key === "[") {
-          event.preventDefault();
-          review.step(event.key === "]" ? 1 : -1);
+        // Ctrl+Z (Cmd+Z) cancels a held review decision while its notice shows.
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
+          if (review.undoable) {
+            event.preventDefault();
+            review.undo();
+          }
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+        // Review keys: [ ] and J K step through changes; A and R decide the focused change only.
+        switch (event.key) {
+          case "]":
+          case "j":
+            event.preventDefault();
+            review.step(1);
+            break;
+          case "[":
+          case "k":
+            event.preventDefault();
+            review.step(-1);
+            break;
+          case "a":
+          case "r":
+            event.preventDefault();
+            if (!event.repeat) review.decideFocused(event.key === "a" ? "accept" : "reject");
+            break;
         }
       }}
     >
