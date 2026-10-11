@@ -223,15 +223,32 @@
   const root = document.documentElement;
   let magnification = 1;
 
-  // The host's theme: its appearance (which may differ from the system's) and font stacks.
-  window.peerSpecSetPresentation = function (appearance, fontFamily, monospaceFamily) {
+  // The reading presentation (REQ-094.3): line width as a count of characters, line spacing as a line height.
+  const measures = { narrow: "60ch", medium: "70ch", wide: "90ch" };
+  const lineSpacings = { compact: "1.45", comfortable: "1.6" };
+
+  // The host's theme: its appearance (which may differ from the system's), font stacks and reading
+  // presentation. `fontFamily` is the reading font's stack.
+  window.peerSpecSetPresentation = function (appearance, fontFamily, monospaceFamily, fontSize, measure, lineSpacing) {
     if (appearance !== "light" && appearance !== "dark") {
       throw new Error(`the appearance "${String(appearance)}" is neither light nor dark`);
+    }
+    if (typeof fontSize !== "number" || !(fontSize >= protocol.limits.minimumReaderSize && fontSize <= protocol.limits.maximumReaderSize)) {
+      throw new Error(`the text size ${String(fontSize)} is outside ${protocol.limits.minimumReaderSize} to ${protocol.limits.maximumReaderSize}`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(measures, measure)) {
+      throw new Error(`the line width "${String(measure)}" is not one of ${Object.keys(measures).join(", ")}`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(lineSpacings, lineSpacing)) {
+      throw new Error(`the line spacing "${String(lineSpacing)}" is not one of ${Object.keys(lineSpacings).join(", ")}`);
     }
     root.style.colorScheme = appearance;
     root.dataset.appearance = appearance;
     root.style.setProperty("--host-font-family", String(fontFamily));
     root.style.setProperty("--host-monospace-family", String(monospaceFamily));
+    root.style.setProperty("--host-font-size", `${fontSize}px`);
+    root.style.setProperty("--host-line-height", lineSpacings[lineSpacing]);
+    root.style.setProperty("--host-measure", measures[measure]);
     return true;
   };
 

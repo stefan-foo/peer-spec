@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from "react";
 
 import { Button, Icon, InfoButton, InlineNotice } from "../../components";
 import type { RowStatus } from "./savedChoice";
+import { useRowShown } from "./settingsSearch";
 
 /** Props of {@link SettingsRow}. */
 export interface SettingsRowProps {
@@ -37,7 +38,7 @@ function RowStatusView({ status }: { status: RowStatus }): ReactElement {
 /**
  * One setting: its label at the start, the control at the end, an info column and a status column
  * of fixed width (so a status appearing never moves the control). A failed write shows its notice
- * and Retry under the row.
+ * and Retry under the row. A row whose label the Settings search does not match is not rendered.
  */
 export function SettingsRow({
   label,
@@ -46,7 +47,9 @@ export function SettingsRow({
   children,
   status = { kind: "idle" },
   onRetry,
-}: SettingsRowProps): ReactElement {
+}: SettingsRowProps): ReactElement | null {
+  const shown = useRowShown(label);
+  if (!shown) return null;
   return (
     <div className="settings-row">
       <span className="settings-row-label">

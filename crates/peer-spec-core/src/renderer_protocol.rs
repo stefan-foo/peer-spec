@@ -78,6 +78,10 @@ pub(crate) const MAXIMUM_DIAGRAMS: u64 = 20;
 pub(crate) const MAXIMUM_DIAGRAM_CHARACTERS: u64 = 100_000;
 /// Smallest and largest diagram zoom scale.
 pub(crate) const MINIMUM_DIAGRAM_SCALE: u64 = 1;
+/// The reading text size range of `setPresentation`, in CSS pixels (REQ-094.3); the same range as
+/// the saved `reader_size` preference.
+pub(crate) const MINIMUM_READER_SIZE: u64 = 12;
+pub(crate) const MAXIMUM_READER_SIZE: u64 = 22;
 pub(crate) const MAXIMUM_DIAGRAM_SCALE: u64 = 8;
 /// A sandboxed frame truncates diagnostic text it reports (a blocked load's directive or URL, a
 /// failed call's error) to this many UTF-16 code units.
@@ -115,6 +119,7 @@ const LIMITS: &[(&str, u64)] = &[
     ),
     ("maximumInlineSlots", MAXIMUM_INLINE_SLOTS),
     ("maximumPlacementSequence", MAXIMUM_PLACEMENT_SEQUENCE),
+    ("maximumReaderSize", MAXIMUM_READER_SIZE),
     ("maximumReferencePathBytes", MAXIMUM_REFERENCE_PATH_BYTES),
     ("maximumRepairErrorBytes", MAXIMUM_REPAIR_ERROR_BYTES),
     (
@@ -124,6 +129,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumSpanIndex", MAXIMUM_SPAN_INDEX),
     ("maximumTextOffset", MAXIMUM_TEXT_OFFSET),
     ("minimumDiagramScale", MINIMUM_DIAGRAM_SCALE),
+    ("minimumReaderSize", MINIMUM_READER_SIZE),
 ];
 
 /// The JSON type of one payload field.
@@ -649,11 +655,16 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setPresentation",
         function: "peerSpecSetPresentation",
-        purpose: "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system.",
+        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium` or `wide`) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system.",
         arguments: &[
             Field::new("appearance", Kind::String),
             Field::new("fontFamily", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("monospaceFamily", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("fontSize", Kind::Number)
+                .limited("maximumReaderSize")
+                .non_negative(),
+            Field::new("measure", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("lineSpacing", Kind::String).limited("maximumIdentifierBytes"),
         ],
     },
     HostMessage {
@@ -1401,6 +1412,18 @@ mod tests {
                 assert!(records.contains(&name), "{} names {name}", field.name);
             }
         }
+    }
+
+    /// The renderer accepts exactly the text sizes the saved reading preference allows.
+    #[test]
+    fn the_reader_size_limits_are_the_preference_range() {
+        assert_eq!(
+            (MINIMUM_READER_SIZE, MAXIMUM_READER_SIZE),
+            (
+                u64::from(*crate::preferences::READER_SIZE.start()),
+                u64::from(*crate::preferences::READER_SIZE.end())
+            )
+        );
     }
 
     #[test]
