@@ -579,6 +579,8 @@ p { margin: 0; }
 .sess .spin { width: 10px; height: 10px; }
 .sess .ctxpop { right: -40px; bottom: auto; top: calc(100% + 6px); }
 .smenu .mi > span:first-child { display: grid; }
+.dest { font-size: 11.5px; color: var(--acc); white-space: nowrap; flex: none; }
+.agent-av { width: 16px; height: 16px; font-size: 7.5px; border-radius: 5px; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -1291,12 +1293,12 @@ function panel(overlay) {
         <div class="quote" data-act="marker" data-d="d3"><b>requirements.md · REQ-078</b>The bell SHALL show the same groups…</div>
         <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:02 · comment</div><p>Is keyset paging needed with 500 discussions? Offset paging would be simpler.</p></div>
         <div class="msg"><div class="who"><span class="av" style="width:18px;height:18px;font-size:8px">AE</span><b>You</b>9:05 · ask</div><p><span class="mention">@Avery</span> activity order changes while you scroll, so offsets skip rows. <span class="mention agent">@agent</span> how much does the inbox query cost at 500 and at 5,000 discussions?</p></div>
-        <div class="msg"><div class="who"><b>Agent</b><span class="for">for you · gpt-5.5-codex · 9:06</span></div><p>At 500 rows both are under 2 ms. At 5,000, offset paging re-sorts the whole inbox per page; keyset stays constant. Do you want me to add the scale assumption to REQ-077?</p><div class="acts" style="display:flex;gap:6px"><button class="btn">Yes, add it</button><button class="btn quiet">No</button></div></div>
+        <div class="msg"><div class="who"><span class="av agent-av" title="Your agent">AE</span><b>Agent</b><span class="for">for you · gpt-5.5-codex · 9:06</span></div><p>At 500 rows both are under 2 ms. At 5,000, offset paging re-sorts the whole inbox per page; keyset stays constant. Do you want me to add the scale assumption to REQ-077?</p><div class="acts" style="display:flex;gap:6px"><button class="btn">Yes, add it</button><button class="btn quiet">No</button></div></div>
         <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:08 · ask</div><p><span class="mention agent">@agent</span> does the Swift app page the same way?</p></div>
-        <div class="run"><span class="spin"></span>The agent is answering Avery · on Avery's machine · 0:12</div>
+        <div class="run"><span class="av p3 agent-av" title="Avery's agent">AP</span><span class="spin"></span>Avery's agent is answering · 0:12</div>
       </div>
       <div class="composer"><div class="mpop"><div class="mi on"><b>@agent</b><small>replies using the model below</small></div><div class="mh">People in this session</div><div class="mi"><span class="av p2" style="width:18px;height:18px;font-size:8px">MK</span>Milo<small>contributor · reading</small></div><div class="mi"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span>Avery<small>viewer · in this thread</small></div></div>
-        <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode" title="@agent turned Comment into Ask"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${ctxRing("thread")}${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+        <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode" title="@agent turned Comment into Ask"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${S.editMode === "one" ? '<span class="dest" title="This goes to your one session for SPEC-014">Your session · 3rd</span>' : ""}${ctxRing("thread")}${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>`;
   const thread = d && d.id === "d3" ? shared3 : d && d.mine ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll"><div class="quote"><b>requirements.md · your selection</b>${d.quote.slice(0, 160)}</div>

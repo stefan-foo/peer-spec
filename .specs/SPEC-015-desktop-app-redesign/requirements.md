@@ -118,6 +118,9 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 2. Each agent reply SHALL begin with a collapsible work line summarising duration and steps; expanded, it SHALL list the provider-reported reasoning summary, reads, searches, commands and edits. While running it SHALL show elapsed time and the steps as they arrive. Nothing SHALL be shown that the provider did not report.
 3. Agent questions SHALL show options stacked vertically with number keys, a free-text option and question navigation (D13), answerable from the thread, Home and Agent work.
 4. A request SHALL run on the sender's own agent; its answers and questions SHALL go to the sender in that thread (D4).
+5. Addressing the agent SHALL use one mention, `@agent`, which always means the sender's own agent; there SHALL be no way to address another person's agent. Where it runs SHALL follow the specification's agent mode: in separate sessions it continues that discussion's session; in One session it joins the sender's one session (REQ-099). WHILE the mode is One session, the composer SHALL show the destination and place in line next to send.
+6. Pointer modes A and E and the Ask / Edit mode SHALL address the agent without a mention; on Home and the project page every message addresses the agent (D6).
+7. Agent replies in a thread SHALL carry their owner's mark (initials and colour) and "for <name>", so several people's agents in one thread stay distinguishable.
 
 ### REQ-099: One session mode
 

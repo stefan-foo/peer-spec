@@ -268,6 +268,12 @@ footprint of this discussion's agent session (SPEC-012). Clicking it opens a com
 percentage with "65k / 272k" and Compact; one row per account-limit bucket with its percentage and reset time; a refresh
 icon. Model and report time are in tooltips; no explanatory text. Unknown values show as unavailable, never as zero.
 
+**Addressing the agent.** One mention, `@agent`, always meaning the sender's own agent; nobody can address someone
+else's agent (to get Avery's agent's view, mention Avery). The specification's mode decides where it runs: separate
+sessions continue that discussion's own session; One session joins the sender's session, and the composer shows
+"Your session · 3rd" next to send. A and E in pointer mode, Ask / Edit in a composer, and the Home composer address the
+agent without a mention. Agent replies carry the owner's initials and colour plus "for <name>".
+
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
 same containment as agent reads (Q14). Mermaid diagrams keep pan and zoom; Source view and highlighted code blocks stay.
