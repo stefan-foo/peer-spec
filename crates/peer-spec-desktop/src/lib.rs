@@ -242,6 +242,8 @@ pub fn run() {
             commands::agent_settings::agent_switches,
             commands::agent_settings::save_agent_switches,
             commands::agent_settings::model_visibility,
+            commands::agent_settings::model_picker_state,
+            commands::agent_settings::toggle_model_visibility,
             commands::agent_settings::save_model_visibility,
             commands::agent_settings::containment_status,
             commands::agent_settings::claude_code_settings,

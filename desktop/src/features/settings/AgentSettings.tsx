@@ -2,12 +2,7 @@ import { type ReactElement, useCallback, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { Button, InfoButton, InlineNotice } from "../../components";
-import type {
-  ClaudeCodeSettings,
-  CodexSettings,
-  ModelVisibility,
-  ProviderKind,
-} from "../../generated/bindings";
+import type { ClaudeCodeSettings, CodexSettings, ModelDefault, ProviderKind } from "../../generated/bindings";
 import {
   claudeCodeSettings,
   codexSettings,
@@ -22,12 +17,11 @@ import {
 import { describeFailure, hasHost } from "../../ipc/host";
 import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
-import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
+import { type ModelPair, selectionWithDefault, updatedText } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
 import { ProviderSection } from "./ProviderSection";
 import { Searchable } from "./Searchable";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
-import { applyVisibility, defaultAfterHiding } from "./modelVisibility";
 
 /** The providers in selector order. */
 const providerKinds: readonly ProviderKind[] = ["Codex", "ClaudeCode"];
@@ -44,7 +38,7 @@ const discussionInfo = {
 const refinerInfo = {
   title: "About the prompt refiner",
   details:
-    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. It uses this model and reasoning choice. Refiner instructions cannot be saved until a model is chosen.",
+    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. Same as Discussions follows the app's Discussions model and reasoning for each new refinement.",
 };
 
 const diagramInfo = {
@@ -104,10 +98,10 @@ export const providersSearchTerms = ["Providers", "Codex", "Claude Code", "Refre
  */
 export function AgentSettings(): ReactElement {
   const models = useAgentModels();
-  const { setup, configuration, configurationSaved, noteFailure } = models;
+  const { setup, configurationSaved, noteFailure } = models;
   const [discussion, setDiscussion] = useState<ModelPair | null | undefined>(undefined);
-  const [refiner, setRefiner] = useState<ModelPair | null | undefined>(undefined);
-  const [diagram, setDiagram] = useState<ModelPair | null | undefined>(undefined);
+  const [refiner, setRefiner] = useState<ModelDefault | undefined>(undefined);
+  const [diagram, setDiagram] = useState<ModelDefault | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [codex, saveCodex] = useProviderSettings<CodexSettings>(
     codexSettings,
@@ -145,7 +139,7 @@ export function AgentSettings(): ReactElement {
     };
   }, [settingsRevision]);
 
-  const discussionPair = discussionChoice(discussion, configuration);
+  const discussionPair = discussion;
 
   const writeDiscussion = useCallback(
     async (pair: ModelPair): Promise<void> => {
@@ -166,14 +160,18 @@ export function AgentSettings(): ReactElement {
     [setup, configurationSaved, noteFailure],
   );
 
-  const writeRefiner = useCallback(async (pair: ModelPair): Promise<void> => {
-    await updatePromptRefinementModel(pair);
-    setRefiner(pair);
+  const writeRefiner = useCallback(async (pair: ModelPair | null): Promise<void> => {
+    const preference: ModelDefault =
+      pair === null ? { kind: "inherit" } : { kind: "explicit", selection: pair };
+    await updatePromptRefinementModel(preference);
+    setRefiner(preference);
   }, []);
 
-  const writeDiagram = useCallback(async (pair: ModelPair): Promise<void> => {
-    await saveDiagramRepairDefaults(pair);
-    setDiagram(pair);
+  const writeDiagram = useCallback(async (pair: ModelPair | null): Promise<void> => {
+    const preference: ModelDefault =
+      pair === null ? { kind: "inherit" } : { kind: "explicit", selection: pair };
+    await saveDiagramRepairDefaults(preference);
+    setDiagram(preference);
   }, []);
 
   const available = setup?.available;
@@ -181,19 +179,20 @@ export function AgentSettings(): ReactElement {
   // The default pickers offer what the composers' pickers do.
   const shownModels = models.pickable?.models ?? null;
 
-  // A default whose model or level was just hidden moves to the first shown choice (proposal 6.6).
-  const moveHiddenDefaults = async (visibility: ModelVisibility): Promise<void> => {
-    const { models: shown } = applyVisibility(loaded ?? [], visibility);
-    const moves: Array<[ModelPair | null | undefined, (pair: ModelPair) => Promise<void>]> = [
-      [discussionPair, writeDiscussion],
-      [refiner, writeRefiner],
-      [diagram, writeDiagram],
-    ];
-    for (const [saved, write] of moves) {
-      const moved = saved === undefined || saved === null ? null : defaultAfterHiding(saved, shown);
-      if (moved !== null) await write(moved);
-    }
+  const visibilitySaved = async (): Promise<void> => {
+    const [inline, refinement, repair] = await Promise.all([
+      inlineChatDefaults(),
+      promptRefinementSettings(),
+      diagramRepairDefaults(),
+      models.refreshPickable(),
+    ]);
+    setDiscussion(inline);
+    setRefiner(refinement.model);
+    setDiagram(repair);
   };
+
+  const explicitPair = (preference: ModelDefault | undefined): ModelPair | null | undefined =>
+    preference === undefined ? undefined : preference.kind === "inherit" ? null : preference.selection;
 
   return (
     <>
@@ -254,28 +253,31 @@ export function AgentSettings(): ReactElement {
           saved={discussionPair}
           models={shownModels}
           discovering={models.discovering}
-          write={writeDiscussion}
+          write={async (pair) => {
+            if (pair === null) throw new Error("Choose a Discussions model.");
+            await writeDiscussion(pair);
+          }}
         />
         <ModelDefaultRow
           label="Prompt refiner"
           info={refinerInfo}
-          saved={refiner}
+          saved={explicitPair(refiner)}
           models={shownModels}
           discovering={models.discovering}
           write={writeRefiner}
-          copyFrom={discussionPair ?? null}
+          inherit
         />
         <ModelDefaultRow
           label="Diagram repair"
           info={diagramInfo}
-          saved={diagram}
+          saved={explicitPair(diagram)}
           models={shownModels}
           discovering={models.discovering}
           write={writeDiagram}
-          copyFrom={discussionPair ?? null}
+          inherit
         />
       </div>
-      <ModelVisibilitySettings models={loaded} visibility={models.visibility} onSaved={moveHiddenDefaults} />
+      <ModelVisibilitySettings picker={models.pickable} onSaved={visibilitySaved} />
       {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
     </>
   );

@@ -35,8 +35,8 @@ use peer_spec_core::conversations::{
 };
 use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
 use peer_spec_core::preferences::{
-    AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelVisibility,
-    PresentationPreferences, ReadingHistory,
+    AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
+    ModelVisibility, PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -160,6 +160,8 @@ fn types() -> Types {
         .register::<AgentSetup>()
         .register::<AgentSwitches>()
         .register::<ModelVisibility>()
+        .register::<ModelPickerState>()
+        .register::<ModelDefault>()
         .register::<ContainmentStatusView>()
         .register::<ClaudeCodeSettings>()
         .register::<CodexSettings>()

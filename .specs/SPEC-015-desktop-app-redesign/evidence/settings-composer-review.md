@@ -45,6 +45,9 @@ Scope remains desktop React/TypeScript; no Rust contracts, preferences or depend
 per-model reasoning visibility remain pending as requested. Global reasoning checkboxes and the
 copy-default button retain their current semantics.
 
+Subsequently resolved by the user's Decisions A and B; see
+[model-contract evidence](settings-model-contracts.md). The preceding review describes the earlier pass.
+
 Validation ran through the existing project binaries in the dependency junction; nothing was
 installed. Final results:
 

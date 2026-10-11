@@ -127,15 +127,20 @@ async function hideModels(window) {
     window.evaluate(`[...document.querySelectorAll('[aria-label="Models shown in pickers"] label')].find((label) => label.textContent === "Borealis").querySelector("input").checked === false`),
   );
   await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-spinner`)})`));
-  if (!(await toggle("Reasoning levels shown in pickers", "High"))) throw new StepFailure("No High checkbox.");
+  await window.evaluate(`(() => {
+    const group = document.querySelector('[aria-label="Astra reasoning levels"]');
+    const button = [...group.querySelectorAll("button")].find((button) => button.textContent === "High");
+    if (button === undefined) throw new Error("No Astra High toggle.");
+    button.click();
+  })()`);
   await window.waitUntil("High to be hidden", () =>
-    window.evaluate(`[...document.querySelectorAll('[aria-label="Reasoning levels shown in pickers"] label')].find((label) => label.textContent === "High").querySelector("input").checked === false`),
+    window.evaluate(`[...document.querySelectorAll('[aria-label="Astra reasoning levels"] button')].find((button) => button.textContent === "High").getAttribute("aria-pressed") === "false"`),
   );
   await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-spinner`)})`));
   // The last shown model and the last shown level cannot be turned off.
   const locked = await window.evaluate(`({
     model: [...document.querySelectorAll('[aria-label="Models shown in pickers"] input')].filter((input) => input.checked).every((input) => input.disabled),
-    level: [...document.querySelectorAll('[aria-label="Reasoning levels shown in pickers"] input')].filter((input) => input.checked).every((input) => input.disabled),
+    level: [...document.querySelectorAll('[aria-label="Astra reasoning levels"] button[aria-pressed="true"]')].every((button) => button.disabled),
   })`);
   if (!locked.model || !locked.level) throw new StepFailure(`The last shown choices are not disabled: ${JSON.stringify(locked)}.`);
   await window.screenshot("04-advanced");

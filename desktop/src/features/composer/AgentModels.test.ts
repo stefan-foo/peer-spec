@@ -10,7 +10,7 @@ vi.mock("../../app/workbenchData", () => ({ useWorkbenchData: () => ({ ready: tr
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
 vi.mock("../../ipc/agentSettings", () => ({
   agentSwitches: vi.fn().mockResolvedValue(undefined),
-  modelVisibility: vi.fn().mockResolvedValue({ shown_models: null, shown_reasoning_efforts: null }),
+  modelPickerState: vi.fn().mockResolvedValue({ models: [], rows: [], unavailable: false }),
 }));
 vi.mock("../../ipc/projects", () => ({
   cancelOperation: vi.fn().mockResolvedValue(undefined),

@@ -27,6 +27,15 @@ position. The existing `inline_chat_rail_docked` / `inline_chat_rail_expanded` m
 Model visibility (REQ-094.4) is stored with agent preferences in the core. These are file-backed preferences; no
 database schema change.
 
+The authorized model-contract follow-up replaces global reasoning visibility with provider-qualified
+per-model lists. The core validates toggle eligibility, returns filtered picker/table snapshots, and
+moves hidden defaults to the first shown model/level under its serialized writer. Hidden models are
+not restored when the shown model disappears from discovery; Advanced exposes available models for
+recovery. Prompt refiner and Diagram repair use an explicit `ModelDefault` (`Inherit` or `Explicit`);
+inheritance resolves from app Discussions defaults at action admission, never from an individual
+discussion's selection. Typed readers upgrade the old preference files; older builds reject the
+new shape. Details and validation: [model-contract evidence](evidence/settings-model-contracts.md).
+
 ## DD-04 Discussions state
 
 `DiscussionsContext` is split into selection, list, drafts and anchors stores read with `useSyncExternalStore`

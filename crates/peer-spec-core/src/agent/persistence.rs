@@ -303,6 +303,41 @@ pub(super) fn save_configuration(
     )
 }
 
+/// Moves only a saved default model after a visibility edit. Provider paths and switches stay
+/// exactly as saved; this local preference repair starts no discovery or executable resolution.
+pub(crate) fn save_default_model(
+    store: &Store,
+    defaults: &crate::preferences::InlineChatDefaults,
+) -> Result<(), WorkbenchError> {
+    let mut stored = saved_settings(store)?;
+    if let Some(configuration) = &mut stored.configuration {
+        configuration.model.clone_from(&defaults.model);
+        configuration
+            .reasoning_effort
+            .clone_from(&defaults.reasoning_effort);
+        write_settings(
+            store,
+            stored.configuration.as_ref(),
+            &stored.switches,
+            &stored.codex,
+            &stored.claude,
+        )?;
+    }
+    Ok(())
+}
+
+/// The saved app model without resolving or starting its executable.
+pub(crate) fn saved_default_model(
+    store: &Store,
+) -> Result<Option<crate::preferences::InlineChatDefaults>, WorkbenchError> {
+    Ok(saved_settings(store)?.configuration.map(|configuration| {
+        crate::preferences::InlineChatDefaults {
+            model: configuration.model,
+            reasoning_effort: configuration.reasoning_effort,
+        }
+    }))
+}
+
 /// Atomically saves the switches, keeping the saved model selection as it is. Without a saved
 /// model the file holds the switches alone.
 pub(super) fn save_switches(store: &Store, switches: AgentSwitches) -> Result<(), WorkbenchError> {
