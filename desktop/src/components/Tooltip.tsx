@@ -29,7 +29,8 @@ export interface TooltipBinding {
  * it appears after the pointer rests on the element for 500 ms and at once on keyboard focus
  * (`:focus-visible`, so a click that focuses the element shows nothing), and it goes away on
  * Escape, blur, pressing the element and when the pointer leaves. Touch hover never opens it.
- * Escape that dismisses a tooltip is consumed, so it does not also close a dialog around it.
+ * Escape that dismisses a tooltip is consumed while the element has the focus or the pointer, so it
+ * does not also close a dialog around it.
  *
  * The listeners are native and sit on `anchor`, so they do not collide with the element's own
  * React handlers or refs. The bubble is portaled to the document body and placed by
@@ -42,6 +43,8 @@ export function useTooltip(
   content: TooltipContent | undefined,
 ): TooltipBinding {
   const [open, setOpen] = useState(false);
+  // Whether the pointer is over the element, so Escape can tell a tooltip it explains from one left behind.
+  const hovered = useRef(false);
   const bubbleRef = useRef<HTMLSpanElement>(null);
   const bubbleId = useId();
   const enabled = content !== undefined;
@@ -58,8 +61,13 @@ export function useTooltip(
       cancelTimer();
       setOpen(false);
     };
+    const onPointerLeave = (): void => {
+      hovered.current = false;
+      hide();
+    };
     const onPointerEnter = (event: PointerEvent): void => {
       if (event.pointerType === "touch") return;
+      hovered.current = true;
       cancelTimer();
       timer = window.setTimeout(() => {
         setOpen(true);
@@ -72,13 +80,13 @@ export function useTooltip(
       }
     };
     element.addEventListener("pointerenter", onPointerEnter);
-    element.addEventListener("pointerleave", hide);
+    element.addEventListener("pointerleave", onPointerLeave);
     element.addEventListener("pointerdown", hide);
     element.addEventListener("focus", onFocus);
     element.addEventListener("blur", hide);
     return () => {
       element.removeEventListener("pointerenter", onPointerEnter);
-      element.removeEventListener("pointerleave", hide);
+      element.removeEventListener("pointerleave", onPointerLeave);
       element.removeEventListener("pointerdown", hide);
       element.removeEventListener("focus", onFocus);
       element.removeEventListener("blur", hide);
@@ -92,9 +100,12 @@ export function useTooltip(
     if (!shown) return;
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.key !== "Escape") return;
+      setOpen(false);
+      // A tooltip whose element neither has the focus nor the pointer was left behind, for example
+      // when the element opened a menu that took the focus; that Escape belongs to the menu.
+      if (document.activeElement !== anchor.current && !hovered.current) return;
       event.stopPropagation();
       event.preventDefault();
-      setOpen(false);
     };
     // Capture, so the Escape is consumed before a dialog or pane handles it.
     window.addEventListener("keydown", onKeyDown, true);
@@ -107,7 +118,7 @@ export function useTooltip(
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("scroll", dismiss, true);
     };
-  }, [shown]);
+  }, [anchor, shown]);
 
   useAnchoredOverlay(shown, bubbleRef, anchor, "center", tooltipGap);
 
