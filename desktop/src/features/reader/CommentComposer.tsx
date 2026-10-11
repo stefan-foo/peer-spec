@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useLayoutEffect, useRef } from "react";
 
-import type { Draft } from "../../generated/bindings";
+import type { Draft, SubmitReceipt } from "../../generated/bindings";
 import { Composer } from "../composer/Composer";
 import { cancelsOnEscape } from "../composer/escapeCancel";
 import type { CommentTargetKind, TargetRect } from "./commentTarget";
@@ -28,7 +28,7 @@ export function composerPlacement(rect: TargetRect): { left: number; top: number
  * The floating composer of comment anywhere (SPEC-015 REQ-090.4): it opens under the word, element,
  * diagram or selection the person chose, in the mode they chose it in, with the quoted target
  * above the standard composer. The composer is the unposted inline discussion's (`beginInlineDraft`),
- * so writing saves it and sending makes it a discussion through the same path as the inline card;
+ * so writing saves it and sending makes it a discussion, which the Discussions panel then shows;
  * Escape cancels it (an empty one is forgotten). It lies in the content surface's scroll content
  * (`ContentDiscussions.overlay`), so it scrolls with its target.
  */
@@ -47,7 +47,7 @@ export function CommentComposer({
   quote: string | null;
   onCancel: () => void;
   /** The core recorded the first message: the discussion it became replaces the composer. */
-  onPosted: () => void;
+  onPosted: (receipt: SubmitReceipt) => void;
 }) {
   const root = useRef<HTMLDivElement>(null);
   const placement = composerPlacement(rect);

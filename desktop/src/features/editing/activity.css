@@ -502,28 +502,9 @@
   margin-block: calc(-1 * var(--clip-bleed));
 }
 
-/* The position of a waiting request on a discussion row or tab. */
-.queue-badge {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  box-sizing: border-box;
-  padding: 0 5px;
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-medium);
-  font-variant-numeric: tabular-nums;
-  line-height: 18px;
-  color: var(--color-text-secondary);
-  background: color-mix(in srgb, var(--color-text-secondary) 14%, transparent);
-  border-radius: var(--radius-pill);
-}
-
 @media (forced-colors: active) {
   .activity-panel,
   .activity-options,
-  .queue-badge,
   .pending-request-position[data-held="true"] {
     border: 1px solid CanvasText;
   }

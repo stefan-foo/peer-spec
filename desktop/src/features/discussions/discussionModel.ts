@@ -136,25 +136,22 @@ export function rowStatus(summary: DiscussionSummary, attachment: Attachment | u
 }
 
 /**
- * The visible second line of a posted row: what is not the usual state (resolved, a passage the
- * core cannot locate), where an inline discussion is (`location`, from {@link rowLocation}), then
- * the newest message. Open, attached and unread are left to the icon and the unread dot; the full
- * status stays available to assistive technology through `rowStatus`. The line is always present,
- * so every posted row has the same height.
+ * The file an inline discussion's passage is in: where the core locates it now, else the file it
+ * was started in. `null` without an anchor (a specification-wide discussion, or one still read).
  */
-export function rowSecondLine(
-  summary: DiscussionSummary,
-  attachment: Attachment | undefined,
-  location: string | null,
-): string {
-  const parts: string[] = [];
-  if (summary.resolved) parts.push("Resolved");
-  if (summary.scope === "Inline" && attachment !== undefined && attachment.kind !== "attached") {
-    parts.push(attachment.kind === "unattached" ? "Unattached" : "Source unavailable");
-  }
-  if (location !== null) parts.push(location);
-  parts.push(previewLine(summary.preview) ?? "No messages");
-  return parts.join(" · ");
+export function placePath(anchor: DiscussionAnchor | undefined): string | null {
+  if (anchor === undefined) return null;
+  const attachment = attachmentOf(anchor);
+  return attachment.kind === "attached" ? attachment.path : anchor.original.relative_path;
+}
+
+/**
+ * Where a row's discussion is, at the row's right (SPEC-015 REQ-089.2): "Whole spec" for a
+ * specification-wide discussion, else the file its passage is in (`placePath`); `null` while an
+ * inline discussion's anchor is read.
+ */
+export function rowPlace(scope: DiscussionScope, anchor: DiscussionAnchor | undefined): string | null {
+  return scope === "Global" ? "Whole spec" : placePath(anchor);
 }
 
 /**

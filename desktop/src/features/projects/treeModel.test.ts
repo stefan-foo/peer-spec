@@ -6,13 +6,7 @@ import type {
   ProjectRow,
   SpecificationRow,
 } from "../../generated/bindings";
-import {
-  type CatalogSelection,
-  catalogTree,
-  documentToOpen,
-  specificationShownInDocument,
-  visibleRows,
-} from "./treeModel";
+import { type CatalogSelection, catalogTree, documentToOpen, visibleRows } from "./treeModel";
 
 function specification(id: string, projectId: string | null): SpecificationRow {
   return {
@@ -109,25 +103,6 @@ describe("visibleRows", () => {
       ["project:b", 1],
       ["specification:b-s0", 2],
     ]);
-  });
-});
-
-describe("specificationShownInDocument", () => {
-  const first = { kind: "specification", id: "s1" } as const;
-  const second = { kind: "specification", id: "s2" } as const;
-
-  it("shows Document for another specification and for any file, so Discussions gives way", () => {
-    expect(specificationShownInDocument(first, second)).toBe("s2");
-    expect(specificationShownInDocument(null, first)).toBe("s1");
-    expect(
-      specificationShownInDocument(first, { kind: "document", specificationId: "s1", path: "a.md" }),
-    ).toBe("s1");
-  });
-
-  it("leaves the view alone for the selected specification, a project and Home", () => {
-    expect(specificationShownInDocument(first, first)).toBeNull();
-    expect(specificationShownInDocument(first, { kind: "project", id: "p1" })).toBeNull();
-    expect(specificationShownInDocument(first, null)).toBeNull();
   });
 });
 

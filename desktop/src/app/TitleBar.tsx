@@ -6,12 +6,11 @@ import { useSpecificationMarks } from "../features/projects/useSpecificationMark
 import { AgentStatus } from "../features/agent/AgentStatus";
 import { CollaborationControls } from "../features/collaboration/CollaborationControls";
 import type { DiscussionInboxRow } from "../generated/bindings";
-import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import { needsYouCountLabel } from "../features/discussions/discussionsViewModel";
 import type { DiscussionList } from "../features/discussions/useDiscussionList";
 import { currentPlatform } from "../theme/platform";
 import { AppMenu } from "./AppMenu";
-import { commandShortcutLabel, runAppCommand, useAppCommand } from "./appCommands";
+import { commandShortcutLabel, runAppCommand } from "./appCommands";
 import { useRecentSpecifications } from "./recentSpecifications";
 import { SpecificationSwitcher } from "./SpecificationSwitcher";
 import { WindowControls } from "./WindowControls";
@@ -29,13 +28,18 @@ export function dragRegion(chrome: WindowChrome): { "data-tauri-drag-region"?: "
   return chrome === "system" ? {} : { "data-tauri-drag-region": "deep" };
 }
 
+/**
+ * The navigator toggle. Both title bar parts draw one; whichever is shown takes the focus when a
+ * move redraws the toggle elsewhere (`data-focus-key`, `useWorkspaceLayout`).
+ */
 function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sidebarVisible: boolean }) {
   return (
     <IconButton
       variant="toolbar"
       label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
       aria-expanded={sidebarVisible}
-      aria-controls="ps-split-pane-sidebar"
+      aria-controls="shell-navigator"
+      data-focus-key="navigator-toggle"
       shortcut={sidebarShortcut}
       icon={<Icon name="sidebar" />}
       onClick={onToggle}
@@ -44,19 +48,40 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
 }
 
 /**
- * The sidebar column's part of the title bar: room for the macOS window buttons and the sidebar
- * toggle, on the sidebar material, as in the native window.
+ * The navigator's part of the title bar: room for the macOS window buttons, the navigator toggle
+ * and the pin (pinned: a column beside the content; unpinned: it opens over the content), on the
+ * navigator material, as in the native window. While the window is too narrow for a pinned
+ * navigator the pin is unavailable and the saved choice is kept.
  */
 export function SidebarTitleBar({
   chrome,
   onToggleSidebar,
+  pinned,
+  temporarilyUnpinned,
+  onPinnedChange,
 }: {
   chrome: WindowChrome;
   onToggleSidebar: () => void;
+  /** The saved choice. */
+  pinned: boolean;
+  temporarilyUnpinned: boolean;
+  onPinnedChange: (pinned: boolean) => void;
 }) {
+  const pinnedNow = pinned && !temporarilyUnpinned;
   return (
     <div className="titlebar titlebar-sidebar" {...dragRegion(chrome)}>
       <SidebarToggle onToggle={onToggleSidebar} sidebarVisible />
+      <span className="titlebar-sidebar-space" />
+      <IconButton
+        variant="toolbar"
+        label={pinnedNow ? "Unpin sidebar" : "Pin sidebar"}
+        aria-pressed={pinnedNow}
+        disabled={temporarilyUnpinned}
+        icon={<Icon name="pin" filled={pinnedNow} />}
+        onClick={() => {
+          onPinnedChange(!pinned);
+        }}
+      />
     </div>
   );
 }
@@ -153,6 +178,10 @@ interface TitleBarProps {
   selected: SelectedEntry | null;
   /** The shown specification's discussions that need the person, which the Discussions toggle counts. */
   needsYou: DiscussionList;
+  /** The Discussions panel is open. */
+  panelOpen: boolean;
+  /** Opens or closes the Discussions panel (Ctrl+Shift+D runs the same command). */
+  onTogglePanel: () => void;
   /** Shows a specification, as a click on its navigator row does. */
   onSelectSpecification: (specificationId: string) => void;
   /** Shows a project's page. */
@@ -166,7 +195,7 @@ interface TitleBarProps {
  * the navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux, the
  * breadcrumb `project › specification` whose specification opens the switcher, the search field that
  * opens the command palette, the sharing controls of a shared or joined specification, the agent
- * status, the Discussions toggle while a specification is shown, and the window buttons.
+ * status, the Discussions panel toggle while a specification is shown, and the window buttons.
  *
  * When the bar is short its parts give way in a fixed order, in CSS (TitleBar.css): the search field
  * shortens to 120 px, then the agent status shortens to its count, then the specification name ends in
@@ -180,12 +209,12 @@ export function TitleBar({
   home,
   selected,
   needsYou,
+  panelOpen,
+  onTogglePanel,
   onSelectSpecification,
   onShowProject,
   onOpenAgentDiscussion,
 }: TitleBarProps) {
-  const { view, toggleView } = useDiscussions();
-  useAppCommand("toggle_discussions_panel", toggleView);
   const needsYouCount = needsYouCountLabel(needsYou.items.length, needsYou.hasMore);
 
   const specification = selected?.kind === "specification" ? selected.specification : null;
@@ -215,10 +244,12 @@ export function TitleBar({
             <IconButton
               variant="toolbar"
               label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
-              aria-pressed={view === "discussions"}
+              aria-pressed={panelOpen}
+              aria-controls="shell-panel"
+              data-focus-key="panel-toggle"
               shortcut={discussionsShortcut}
               icon={<Icon name="discussions" />}
-              onClick={toggleView}
+              onClick={onTogglePanel}
             />
             {needsYouCount !== null && (
               <span className="titlebar-panel-count" aria-hidden="true">

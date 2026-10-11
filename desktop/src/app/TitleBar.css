@@ -21,6 +21,11 @@
   background: var(--color-sidebar);
 }
 
+/* Pushes the navigator's pin to the end of its title bar. */
+.titlebar-sidebar-space {
+  flex: 1 1 auto;
+}
+
 .shell[data-chrome="overlay"] .titlebar-sidebar {
   justify-content: flex-end;
   padding-left: var(--size-traffic-lights);

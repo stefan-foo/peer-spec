@@ -3,14 +3,22 @@ import { randomUUID, createHash } from "node:crypto";
 
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
-import { addFixtureProject, openFixtureDocument, pointAtWord, POINTED_COMPOSER, READER_FRAME } from "./fixture-project.mjs";
+import {
+  addFixtureProject,
+  openFixtureDocument,
+  PANEL_THREAD,
+  pointAtWord,
+  POINTED_COMPOSER,
+  READER_FRAME,
+  showPanelList,
+} from "./fixture-project.mjs";
 
 export const name = "review";
 export const description =
   "place fake-provider suggestions, show overview marks and file-strip dots, traverse files and accept exact displayed changes, review keys (J/K/A/R) and undo of a held decision";
 
-const OVERVIEW = ".content-view:has(main.reader) .reader-overview";
-const SCROLLER = ".content-view:has(main.reader) .content-surface-scroller";
+const OVERVIEW = "main.reader .reader-overview";
+const SCROLLER = "main.reader .content-surface-scroller";
 const CHANGE_DOTS = ".document-bar .file-strip .file-strip-change-dot";
 
 /** Same length-prefixed opaque retry digest as the desktop's Post submission. */
@@ -140,14 +148,15 @@ async function postBlockComment(window) {
   await window.click(`${POINTED_COMPOSER} .composer textarea`);
   await window.type("E2E overview comment");
   await window.press("Enter");
-  await window.waitForName("Open in Discussions", { role: "button" });
-  await window.press("Escape");
+  // The composer closes once posted and the Discussions panel shows the new thread.
+  await window.waitForSelector(PANEL_THREAD);
+  await showPanelList(window);
 }
 
 /**
  * The overview track beside the reader's scroll bar: a discussion bar and a suggestion diamond with
  * an accessible summary, the title bar's change dots on both changed files, a wheel over the track
- * scrolling the reader, and the discussion mark opening its card.
+ * scrolling the reader, and the discussion mark opening its thread in the Discussions panel.
  */
 async function checkOverview(window) {
   await window.waitForSelector(`${OVERVIEW} .reader-overview-discussion`);
@@ -171,7 +180,7 @@ async function checkOverview(window) {
   await window.waitUntil("a wheel over the overview to scroll the reader", async () =>
     (await window.evaluate(`document.querySelector(${JSON.stringify(SCROLLER)}).scrollTop`)) > 0);
   await window.click(`${OVERVIEW} .reader-overview-discussion`);
-  await window.waitForName("Open in Discussions", { role: "button" });
+  await window.waitForSelector(`${PANEL_THREAD} .discussion-passage-quote`);
   await window.screenshot("01c-overview-discussion-opened");
-  await window.press("Escape");
+  await showPanelList(window);
 }
