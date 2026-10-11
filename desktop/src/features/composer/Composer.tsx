@@ -55,8 +55,8 @@ const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 import "./composer.css";
 
 /**
- * Where a composer is shown; the compact one (the inline card) has tighter spacing, and Home's
- * start composer is a card of its own.
+ * Where a composer is shown; the compact one (the floating comment composer) has tighter spacing,
+ * and Home's start composer is a card of its own.
  */
 export type ComposerPresentation = "pane" | "inline" | "page" | "start";
 

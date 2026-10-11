@@ -6,7 +6,6 @@ import {
   attachmentOf,
   attentionBadge,
   authorLabel,
-  discussionMarkers,
   linesLabel,
   previewLine,
   rowLocation,
@@ -149,48 +148,6 @@ describe("discussion rows", () => {
       "the discussed text now appears 2 times",
     );
     expect(unattachedReasonText("RemovedContent")).toBe("the discussed text was removed");
-  });
-});
-
-describe("discussionMarkers", () => {
-  const spans = [
-    { start_utf8: 0, end_utf8: 9 },
-    { start_utf8: 10, end_utf8: 30 },
-    { start_utf8: 30, end_utf8: 50 },
-  ];
-  const document = { relativePath: "design.md", revision: "r2", spans };
-
-  it("marks the first source span an attached passage touches", () => {
-    const markers = discussionMarkers([["c1", anchorWith(attachedAt(25, 40))]], document);
-    expect(markers).toEqual({ c1: 1 });
-  });
-
-  it("leaves out discussions the core did not verify in this revision of this file", () => {
-    const stale = anchorWith(attachedAt(10, 20, "older"));
-    const unattached = anchorWith({ Located: { Unattached: "RemovedContent" } });
-    const empty = anchorWith(attachedAt(15, 15));
-    const elsewhere = anchorWith({
-      Located: {
-        Attached: {
-          relative_path: "tasks.md",
-          revision: "r2",
-          range: { start: 10, end: 20 },
-          lines: { first: 1, last: 1 },
-          basis: "SameRevision",
-        },
-      },
-    });
-    expect(
-      discussionMarkers(
-        [
-          ["stale", stale],
-          ["unattached", unattached],
-          ["empty", empty],
-          ["elsewhere", elsewhere],
-        ],
-        document,
-      ),
-    ).toEqual({});
   });
 });
 
