@@ -66,31 +66,70 @@
 }
 
 /*
- * The overview track (ReaderOverview) lies in the strip the scroller keeps free at its end, left
- * of the scroll bar (its `right` is the bar's measured width), as the native overview is beside its
- * scroller. It takes wheel input only to forward it to the scroller.
+ * The overview track (ReaderOverview) replaces the scroller's scroll bar (REQ-097.5): the bar is
+ * hidden, and wheel, keyboard and assistive-technology scrolling stay native. The scroller keeps
+ * a strip free at its end and the track lies in it. `--thumb-top`, `--thumb-height` and
+ * `--document-share` are written on the track by script, once per animation frame.
  */
 .content-surface-reading-area[data-overview] > .content-surface-scroller {
   padding-inline-end: 14px;
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+.content-surface-reading-area[data-overview] > .content-surface-scroller::-webkit-scrollbar {
+  display: none;
 }
 
 .reader-overview {
   position: absolute;
   top: 0;
+  right: 0;
   bottom: 0;
   width: 14px;
+  border-inline-start: 1px solid var(--color-separator);
+  background: var(--color-sidebar);
+  touch-action: none;
+}
+
+/* The visible part of the document: a pointer affordance, hidden from assistive technology. */
+.reader-overview-visible {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--thumb-top, 0);
+  height: var(--thumb-height, 0);
+  display: none;
+  border-block: 1px solid var(--color-separator);
+  background: var(--color-selection-inactive);
+}
+
+.reader-overview[data-scrollable] > .reader-overview-visible {
+  display: block;
+}
+
+.reader-overview[data-dragging] > .reader-overview-visible {
+  background: var(--color-borderless-pressed);
+}
+
+/* The marks lie in the document's share of the track; the room after the document stays empty. */
+.reader-overview-marks {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: calc(var(--document-share, 1) * 100%);
+  pointer-events: none;
 }
 
 .reader-overview-mark {
   position: absolute;
-  left: 1px;
-  width: 5px;
+  left: 2px;
+  width: 4px;
   min-height: 5px;
   max-height: calc(100% - 5px);
   padding: 0;
   border: 0;
   border-radius: var(--radius-hair);
-  background: var(--color-accent);
+  background: var(--color-text-tertiary);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -98,6 +137,13 @@
 .reader-overview-mark:focus-visible {
   outline: 2px solid var(--color-focus-ring);
   outline-offset: 2px;
+}
+
+/* A discussion that needs the person: the attention colour, wider, with a dot at its start. */
+.reader-overview-discussion[data-needs-you] {
+  left: 1px;
+  width: 5px;
+  background: var(--attention);
 }
 
 .reader-overview-discussion[data-needs-you]::after {
@@ -108,28 +154,52 @@
   width: 7px;
   height: 7px;
   border-radius: var(--radius-round);
-  background: var(--color-accent);
+  background: var(--attention);
   box-shadow: 0 0 0 1px var(--color-content);
 }
 
+/* The open discussion, outlined over its state colour. */
+.reader-overview-discussion[data-current] {
+  box-shadow: 0 0 0 1.5px var(--color-text);
+}
+
+/* A change waiting for review. */
 .reader-overview-suggestion {
   left: 6px;
   width: 8px;
   height: 8px;
   min-height: 8px;
   border-radius: var(--radius-none);
-  background: var(--color-warning);
+  background: var(--diff-add-text);
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+/* Another reader in a shared session: a coloured edge at their position. */
+.reader-overview-reader {
+  position: absolute;
+  left: 0;
+  width: 3px;
+  height: 14px;
+  border-radius: 0 var(--radius-hair) var(--radius-hair) 0;
+  background: var(--color-text-secondary);
+  pointer-events: auto;
 }
 
 @media (forced-colors: active) {
   .reader-overview-mark,
+  .reader-overview-reader,
+  .reader-overview-discussion[data-needs-you],
   .reader-overview-discussion[data-needs-you]::after {
     background: CanvasText;
   }
 
   .reader-overview-suggestion {
     background: Highlight;
+  }
+
+  .reader-overview-visible {
+    background: Highlight;
+    opacity: 0.4;
   }
 }
 
