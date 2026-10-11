@@ -35,6 +35,7 @@ mod stop;
 mod submission;
 mod text_edits;
 mod types;
+mod work_steps;
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
@@ -80,6 +81,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
+pub use work_steps::{RunWorkStep, RunWorkStepKind};
 
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
