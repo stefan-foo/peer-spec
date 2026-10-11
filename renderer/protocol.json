@@ -328,6 +328,22 @@
       "function": "peerSpecSetDiscussionMarkers",
       "purpose": "Replaces the discussion markers by span without rendering again."
     },
+    "setDiscussionPins": {
+      "arguments": [
+        {
+          "items": "discussionPin",
+          "limit": "maximumDiscussionPins",
+          "name": "pins",
+          "type": "array"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetDiscussionPins",
+      "purpose": "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn."
+    },
     "setFocusedDiscussion": {
       "arguments": [
         {
@@ -505,6 +521,8 @@
     "maximumDiagramScale": 8,
     "maximumDiagramViewports": 128,
     "maximumDiagrams": 20,
+    "maximumDiscussionPins": 1024,
+    "maximumDiscussionTitleBytes": 512,
     "maximumFindQueryBytes": 1024,
     "maximumGeometryMagnitude": 1000000,
     "maximumIdentifierBytes": 512,
@@ -816,6 +834,28 @@
       "y": {
         "limit": "maximumGeometryMagnitude",
         "type": "number"
+      }
+    },
+    "discussionPin": {
+      "initials": {
+        "limit": "maximumIdentifierBytes",
+        "nullable": true,
+        "type": "string"
+      },
+      "label": {
+        "limit": "maximumDiscussionTitleBytes",
+        "type": "string"
+      },
+      "markerID": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      },
+      "range": {
+        "record": "selection",
+        "type": "record"
+      },
+      "state": {
+        "type": "string"
       }
     },
     "documentPlacement": {

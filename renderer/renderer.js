@@ -556,6 +556,7 @@
       }
       discussionCreationEnabled = false;
       discussionCreationGeneration = "";
+      discussionPins = [];
     }
     sourceGeneration = nextSourceGeneration;
     window.peerSpecDiagramViewports.beginGeneration(sourceGeneration);
@@ -577,6 +578,7 @@
       }
     });
     installDiscussionMarkers(renderedDiscussionMarkers);
+    installDiscussionPins();
     const slots = synchronizeInlineSlots();
     installDiscussionCreationControls();
     if (retainedView) restoreReadingState(retainedView);
@@ -1156,7 +1158,7 @@
   const pointerModes = new Set(["comment", "ask", "edit"]);
   const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
   const pointerObjectSelector = "pre, .diagram-source";
-  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .pointer-target-box`;
+  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .pointer-target-box, .discussion-pin-layer`;
   const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const pointerModeKeys = new Map([["c", "comment"], ["a", "ask"], ["e", "edit"]]);
   const pointerSteppingKeys = new Set(["Escape", "Enter", "ArrowDown", "ArrowUp"]);
@@ -1427,6 +1429,8 @@
       return;
     }
     if (pointerMode === null || event.shiftKey) return;
+    // Enter on a focused pin opens its discussion, as outside pointer mode.
+    if (event.key === "Enter" && element?.closest(".discussion-pin")) return;
     if (event.key === "Escape") {
       event.preventDefault();
       requestPointerMode(null);
@@ -1526,6 +1530,204 @@
     positionDiscussionMarkers();
     overviewBoundsDirty = true;
     reportScrollOverview();
+  }
+
+  // --- Discussion pins (SPEC-015 REQ-090.6) -----------------------------------------------------------------
+  // A host that lists pins (peerSpecSetDiscussionPins) shows anchored discussions in the text instead of block
+  // markers: each passage is tinted and underlined through CSS highlights, which never change layout, and a pin
+  // sits at the passage's end in an absolutely positioned layer, so pins never reflow the text. The layer is
+  // laid out again whenever the reader's geometry changes, at most once per animation frame. Pins are valid for
+  // the source generation they were set for; a render of a new generation drops them until the host lists them
+  // again.
+  const discussionPinStates = ["needsYou", "review", "draft", "open"];
+  const quietAnchorHighlight = "peer-spec-discussion-anchor";
+  const openAnchorHighlight = "peer-spec-discussion-anchor-open";
+  const discussionPinSize = 20;
+  let discussionPinsShown = false;
+  let discussionPins = [];
+  // Each placed pin: { pins, button, target }, where target is a DOM Range or an anchored diagram block.
+  let discussionPinGroups = [];
+  let discussionPinLayoutFrame = null;
+
+  function isDiscussionPin(pin) {
+    if (!pin || typeof pin !== "object" || Array.isArray(pin)) return false;
+    const range = pin.range;
+    const span = value => Number.isInteger(value) && value >= 0 && value <= maximumSpanIndex;
+    const offset = value => Number.isInteger(value) && value >= 0 && value <= limits.maximumTextOffset;
+    return typeof pin.markerID === "string" && pin.markerID.length > 0
+      && pin.markerID.length <= limits.maximumIdentifierBytes
+      && Boolean(range) && typeof range === "object"
+      && span(range.startSpan) && offset(range.startOffset) && span(range.endSpan) && offset(range.endOffset)
+      && typeof pin.label === "string" && pin.label.length <= limits.maximumDiscussionTitleBytes
+      && (pin.initials === null || (typeof pin.initials === "string" && pin.initials.length > 0
+        && pin.initials.length <= limits.maximumIdentifierBytes))
+      && discussionPinStates.includes(pin.state);
+  }
+
+  window.peerSpecSetDiscussionPins = function (pins, generationID) {
+    if (String(generationID) !== sourceGeneration) return false;
+    if (!Array.isArray(pins) || pins.length > limits.maximumDiscussionPins || !pins.every(isDiscussionPin)) {
+      throw new Error("the discussion pins are not a list of valid pins");
+    }
+    discussionPinsShown = true;
+    document.documentElement.classList.add("discussion-pins");
+    discussionPins = pins.map(pin => ({ markerID: pin.markerID, range: { ...pin.range }, label: pin.label,
+      initials: pin.initials, state: pin.state }));
+    installDiscussionPins();
+    return true;
+  };
+
+  // The text position `offset` UTF-16 code units into a source span's text, as a DOM boundary.
+  function discussionPinBoundary(spanIndex, offset) {
+    const span = sourceElementForSpan(spanIndex);
+    if (!span || span.classList.contains("diagram-source")) return null;
+    const walker = document.createTreeWalker(span, NodeFilter.SHOW_TEXT);
+    let remaining = offset;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (remaining <= node.length) return { node, offset: remaining };
+      remaining -= node.length;
+    }
+    return null;
+  }
+
+  // A passage as a DOM Range, or a whole diagram as its block; null when the source map does not hold it.
+  function discussionPinTarget(range) {
+    const start = sourceElementForSpan(range.startSpan);
+    if (start?.classList.contains("diagram-source")) {
+      return range.startSpan === range.endSpan ? discussionCreationBlock(start) : null;
+    }
+    const from = discussionPinBoundary(range.startSpan, range.startOffset);
+    const to = discussionPinBoundary(range.endSpan, range.endOffset);
+    if (!from || !to) return null;
+    const passage = document.createRange();
+    passage.setStart(from.node, from.offset);
+    passage.setEnd(to.node, to.offset);
+    return passage.collapsed ? null : passage;
+  }
+
+  // The most urgent state of a stack: needs you, then review, then a draft, then open.
+  function discussionPinState(pins) {
+    return discussionPinStates.find(state => pins.some(pin => pin.state === state));
+  }
+
+  function discussionPinLabel(pins) {
+    const more = pins.length > 1 ? ` and ${pins.length - 1} more` : "";
+    return `Discussion: ${pins[0].label}${more}`;
+  }
+
+  function installDiscussionPins() {
+    documentRoot.querySelectorAll(":scope > .discussion-pin-layer").forEach(layer => layer.remove());
+    discussionPinGroups = [];
+    if (!discussionPinsShown) return;
+    const groups = new Map();
+    discussionPins.forEach(pin => {
+      const key = `${pin.range.endSpan}:${pin.range.endOffset}`;
+      if (!groups.has(key)) groups.set(key, { pins: [], target: discussionPinTarget(pin.range), end: pin.range });
+      groups.get(key).pins.push(pin);
+    });
+    const layer = document.createElement("div");
+    layer.className = "discussion-pin-layer";
+    // Document order, so keyboard focus moves through the pins as through the text.
+    Array.from(groups.values())
+      .filter(group => group.target !== null)
+      .sort((a, b) => a.end.endSpan - b.end.endSpan || a.end.endOffset - b.end.endOffset)
+      .forEach(group => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "discussion-pin";
+        button.dataset.state = discussionPinState(group.pins);
+        button.dataset.discussionMarkerId = group.pins[0].markerID;
+        const label = discussionPinLabel(group.pins);
+        button.setAttribute("aria-label", label);
+        button.title = label;
+        const initials = group.pins[0].initials;
+        if (initials === null) {
+          button.appendChild(discussionMarkerIcon());
+        } else {
+          const text = document.createElement("span");
+          text.setAttribute("aria-hidden", "true");
+          text.textContent = initials;
+          button.appendChild(text);
+        }
+        if (group.pins.length > 1) {
+          const count = document.createElement("span");
+          count.className = "discussion-pin-count";
+          count.setAttribute("aria-hidden", "true");
+          count.textContent = String(group.pins.length);
+          button.appendChild(count);
+        }
+        const markerIDs = group.pins.map(pin => pin.markerID);
+        // A button: Enter and Space choose it as a click does.
+        button.addEventListener("click", event => {
+          event.preventDefault();
+          event.stopPropagation();
+          sendDiscussionMarker(markerIDs[0], normalizedGeometry(button.getBoundingClientRect()), markerIDs);
+        });
+        layer.appendChild(button);
+        discussionPinGroups.push({ pins: group.pins, button, target: group.target });
+      });
+    documentRoot.appendChild(layer);
+    emphasizeOpenDiscussionPin();
+    positionDiscussionPins();
+  }
+
+  // The open thread's passage is tinted strongly and its pin ringed; every other passage quietly.
+  function emphasizeOpenDiscussionPin() {
+    documentRoot.querySelectorAll(".discussion-anchor-element").forEach(element => {
+      element.classList.remove("discussion-anchor-element", "discussion-anchor-element-open");
+    });
+    const quiet = [];
+    const open = [];
+    discussionPinGroups.forEach(group => {
+      const isOpen = group.pins.some(pin => pin.markerID === focusedDiscussionMarkerID);
+      group.button.classList.toggle("discussion-pin-open", isOpen);
+      if (isOpen) group.button.setAttribute("aria-current", "true");
+      else group.button.removeAttribute("aria-current");
+      if (group.target instanceof Range) {
+        (isOpen ? open : quiet).push(group.target);
+      } else {
+        group.target.classList.add("discussion-anchor-element");
+        group.target.classList.toggle("discussion-anchor-element-open", isOpen);
+      }
+    });
+    if (!discussionPinsShown) return;
+    // An engine without CSS highlights (an older WebKit) shows the pins without the passage tint.
+    if (typeof Highlight !== "function" || !window.CSS?.highlights) return;
+    window.CSS.highlights.set(quietAnchorHighlight, new Highlight(...quiet));
+    window.CSS.highlights.set(openAnchorHighlight, new Highlight(...open));
+  }
+
+  function scheduleDiscussionPinLayout() {
+    if (discussionPinLayoutFrame !== null || discussionPinGroups.length === 0) return;
+    discussionPinLayoutFrame = window.requestAnimationFrame(() => {
+      discussionPinLayoutFrame = null;
+      positionDiscussionPins();
+    });
+  }
+
+  // Each pin is centred on the last line of its passage, just after its end; a diagram's on its top right corner.
+  function positionDiscussionPins() {
+    if (discussionPinGroups.length === 0) return;
+    const rootRect = documentRoot.getBoundingClientRect();
+    // Reads before writes: one layout for every pin.
+    const places = discussionPinGroups.map(group => {
+      if (!(group.target instanceof Range)) {
+        if (!group.target.isConnected) return null;
+        const rect = group.target.getBoundingClientRect();
+        return { left: rect.right - discussionPinSize / 2, top: rect.top - discussionPinSize / 2 };
+      }
+      const last = Array.from(group.target.getClientRects()).filter(rect => rect.width > 0 || rect.height > 0).at(-1);
+      if (!last) return null;
+      return { left: last.right + 2, top: last.top + (last.height - discussionPinSize) / 2 };
+    });
+    discussionPinGroups.forEach((group, index) => {
+      const place = places[index];
+      const valid = place !== null && [place.left, place.top, rootRect.left, rootRect.top].every(Number.isFinite);
+      group.button.hidden = !valid;
+      if (!valid) return;
+      group.button.style.left = `${place.left - rootRect.left}px`;
+      group.button.style.top = `${place.top - rootRect.top}px`;
+    });
   }
 
   function discussionSourceElement(markerID) {
@@ -1630,6 +1832,7 @@
     // Extra scroll extent after the document lets even its last block keep a card below it.
     // Existing blocks keep their positions: no discussion content is inserted into document flow.
     updateDiscussionScrollSpace();
+    emphasizeOpenDiscussionPin();
     if (!focusedDiscussionMarkerID) return false;
     const source = discussionSourceElement(focusedDiscussionMarkerID);
     const highlight = discussionHighlightElement(source);
@@ -1976,6 +2179,7 @@
     window.peerSpecDiagramViewports.geometryChanged();
     if (layoutChanged) {
       positionDiscussionMarkers();
+      scheduleDiscussionPinLayout();
       positionDiscussionCreationControls();
     }
     // A scroll reports the placement itself (`scrolled`), in the frame that scrolled, not one later.

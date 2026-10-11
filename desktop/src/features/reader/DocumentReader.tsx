@@ -36,6 +36,7 @@ import {
   type SurfaceContent,
 } from "./ContentSurface";
 import { SelectionCommentBar } from "./SelectionCommentBar";
+import { discussionPins } from "./discussionPins";
 import { FindBar, type FindTarget } from "./FindBar";
 import { imageMarkup } from "./imageMarkup";
 import { readingRecords } from "./readingRecords";
@@ -231,6 +232,27 @@ export function DocumentReader({
             spans: shownSpans,
           }),
     [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
+  );
+  // The anchored discussions in the text (SPEC-015 REQ-090.6): a pin at the end of each passage.
+  const pins = useMemo(
+    () =>
+      result?.kind !== "text"
+        ? []
+        : discussionPins(
+            [
+              ...[...anchors.anchors].flatMap(([id, anchor]) => {
+                const summary = anchors.summaries.get(id);
+                return summary === undefined ? [] : [{ id, anchor, summary }];
+              }),
+              ...[...drafts.anchors].map(([id, anchor]) => ({ id, anchor, summary: null })),
+            ],
+            {
+              relativePath: path,
+              revision: result.snapshot.revision,
+              spans: result.snapshot.source_spans,
+            },
+          ),
+    [anchors.anchors, anchors.summaries, drafts.anchors, path, result],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
   const endSpans = useMemo(
@@ -449,6 +471,7 @@ export function DocumentReader({
   const surfaceDiscussions = useMemo<ContentDiscussions>(
     () => ({
       markers,
+      pins,
       endSpans,
       overviewMarkers,
       onOverviewMarker: (id: string) => {
@@ -474,6 +497,7 @@ export function DocumentReader({
     }),
     [
       markers,
+      pins,
       endSpans,
       overviewMarkers,
       anchors.anchors,
