@@ -5,7 +5,12 @@ import { CodeContextNotice } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
 import { type ProjectActions, ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
-import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
+import {
+  DiscussionsProvider,
+  useDiscussionActions,
+  useDiscussionScope,
+  useReattachRequest,
+} from "../features/discussions/DiscussionsContext";
 import { DiscussionsPanel } from "../features/discussions/DiscussionsPanel";
 import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
 import { CommandPalette } from "../features/palette/CommandPalette";
@@ -165,7 +170,9 @@ function Workbench({
   const [joinOpen, setJoinOpen] = useState(false);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
   const shell = useRef<HTMLDivElement>(null);
-  const { specificationId, openDiscussionIn, openProjectDiscussion, reattach } = useDiscussions();
+  const { specificationId } = useDiscussionScope();
+  const { openDiscussionIn, openProjectDiscussion } = useDiscussionActions();
+  const reattach = useReattachRequest();
   const { chooseComposerProject } = useHome();
   const openDiscussionAtPassageIn = useOpenAtPassage();
   // One reading of what needs the person in the shown specification, for the panel toggle's count
@@ -547,7 +554,7 @@ function PanelContent({
   layout: WorkspaceLayout;
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
-  const { specificationId } = useDiscussions();
+  const { specificationId } = useDiscussionScope();
   const [openedFor, setOpenedFor] = useState<string | null>(null);
   const opened = shown ? specificationId : openedFor === specificationId ? openedFor : null;
   if (opened !== openedFor) setOpenedFor(opened);
