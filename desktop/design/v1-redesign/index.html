@@ -160,6 +160,7 @@ p { margin: 0; }
 .row .lbl { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 .row .meta { color: var(--t3); font-size: 12px; font-variant-numeric: tabular-nums; }
 .row .att-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--att); flex: none; }
+.rev-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--acc); flex: none; display: inline-block; }
 .row .chg { font-size: 11px; line-height: 16px; padding: 0 5px; border-radius: 8px; background: var(--acc-soft); color: var(--acc); font-weight: 600; }
 .group { margin-top: 10px; display: flex; align-items: center; gap: 4px; height: 24px; padding: 0 4px 0 8px; color: var(--t2); font-weight: 600; font-size: 12px; }
 .group .lbl { flex: 1; }
@@ -1112,7 +1113,7 @@ function navigator(overlay) {
     ["SPEC-014-chat-first-discussions", "att", true], ["SPEC-013-desktop-updater"], ["SPEC-012-session-context-provider-usage"],
     ["SPEC-010-claude-code-provider", "chg2"], ["SPEC-009-lan-collaboration"], ["SPEC-008-tauri-desktop"]];
   const rowsB = [["example specification-catalog-suggestions", "work"], ["example specification-index-decision"], ["example specification-inventory-reconciliation", "chg1"]];
-  const r = ([n, s, sel]) => `<div class="row indent${sel && ["read","thread","review"].includes(S.scene) ? " sel" : ""}" data-act="open-spec" title="${n}\n.specs/${n}"><span class="lbl">${n}</span>${s === "att" ? '<span class="att-dot" title="Needs you"></span>' : s === "work" ? '<span class="spin" style="color:var(--t3)" title="Working"></span>' : s === "chg2" ? '<span class="chg" title="2 changes to review">2</span>' : s === "chg1" ? '<span class="chg" title="1 change to review">1</span>' : ""}</div>`;
+  const r = ([n, s, sel]) => `<div class="row indent${sel && ["read","thread","review"].includes(S.scene) ? " sel" : ""}" data-act="open-spec" title="${n}\n.specs/${n}"><span class="lbl">${n}</span>${s === "att" ? '<span class="att-dot" title="Needs you"></span>' : s === "work" ? '<span class="spin" style="color:var(--t3)" title="Working"></span>' : s === "chg2" ? '<span class="rev-dot" title="2 changes to review"></span>' : s === "chg1" ? '<span class="rev-dot" title="1 change to review"></span>' : ""}</div>`;
   return `<aside class="nav${overlay ? " overlay" + (S.navPeek ? "" : " away") : ""}" id="nav" aria-label="Navigator">
     <div class="nav-head"><span class="lbl">Projects</span><button class="ib" title="Search projects · Ctrl+Shift+F">${ic("search")}</button><button class="ib" title="Add project">${ic("plus")}</button>${overlay ? `<button class="ib" data-act="pin-nav" title="Pin navigator">${ic("pin")}</button>` : `<button class="ib" data-act="unpin-nav" title="Unpin navigator" aria-pressed="true">${ic("pin")}</button>`}</div>
     <div class="nav-scroll">
@@ -1511,10 +1512,10 @@ function crumbMenu() {
     <div class="mh">peer-spec</div>
     ${r("SPEC-014-chat-first-discussions", "requirements.md · 12 min ago", '<span class="att-dot" title="Needs you"></span>', true)}
     ${r("SPEC-013-desktop-updater", "5 h ago")}
-    ${r("SPEC-010-claude-code-provider", "2 d ago", '<span class="chg" title="2 changes to review">2</span>')}
+    ${r("SPEC-010-claude-code-provider", "2 d ago · 2 changes to review", '<span class="rev-dot"></span>')}
     ${r("SPEC-009-lan-collaboration", "3 d ago")}
     <div class="mh">Recent in other projects</div>
-    ${r("example specification-inventory-reconciliation", "catalog-service · design.md", '<span class="chg">1</span>')}
+    ${r("example specification-inventory-reconciliation", "catalog-service · 1 change to review", '<span class="rev-dot"></span>')}
     ${r("example specification-catalog-suggestions", "catalog-service · working", '<span class="spin" style="color:var(--t3)"></span>')}
     <div class="mf mact"><span data-act="project">Open project page</span><span>New specification…</span><span>Reveal in Explorer</span><span>Copy path</span></div>
   </div>`;
