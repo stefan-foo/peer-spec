@@ -4,10 +4,12 @@ use super::{persistence, unavailable};
 use crate::{CoreState, Workbench, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub(super) const STEP_LIMIT: usize = 200;
 pub(super) const DETAIL_LIMIT: usize = 4096;
 const LABEL_LIMIT: usize = 256;
+const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
 
 /// A provider's reported activity class. Truncated is a retention notice, never agent activity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +35,16 @@ pub struct RunWorkStep {
     pub started_at: Option<String>,
     /// UTC observation time of a reported completion; Stop never infers completion.
     pub ended_at: Option<String>,
+}
+
+/// One local run's committed work evidence for a conversation transcript. Missing capture is
+/// explicit for older runs and turns that never started; status comes from the same row.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ConversationRunWorkSteps {
+    pub run_id: String,
+    pub status: super::AgentRunStatus,
+    pub steps: Option<Vec<RunWorkStep>>,
 }
 
 /// A provider item identity is retained privately to join start, detail and completion events.
@@ -82,6 +94,39 @@ fn load(db: &Connection, id: &str) -> Result<Option<Vec<RecordedStep>>, Workbenc
 }
 
 impl Workbench {
+    /// Reads all local runs of a live conversation in one batch, including absent captures.
+    /// Invalid identities, unavailable conversations and corrupt evidence remain errors.
+    pub fn conversation_work_steps(
+        &self,
+        conversation_id: &str,
+    ) -> Result<Vec<ConversationRunWorkSteps>, WorkbenchError> {
+        crate::conversations::valid_id(conversation_id)?;
+        let reads = self.core.reads()?;
+        crate::conversations::required_conversation(&reads, conversation_id)?;
+        let mut query = reads.prepare("SELECT id,json_extract(snapshot,'$.status'),json_extract(snapshot,'$.work_steps') FROM agent_runs WHERE conversation_id=?1 ORDER BY ordinal")?;
+        let rows = query.query_map([conversation_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        })?;
+        rows.map(|row| {
+            let (run_id, status, steps) = row?;
+            let status = serde_json::from_value(serde_json::Value::String(status))?;
+            let steps = steps
+                .map(|value| serde_json::from_str::<Vec<RecordedStep>>(&value))
+                .transpose()?
+                .map(|steps| steps.into_iter().map(|record| record.step).collect());
+            Ok(ConversationRunWorkSteps {
+                run_id,
+                status,
+                steps,
+            })
+        })
+        .collect()
+    }
+
     /// Reads retained work evidence without starting a provider. None means no work capture was
     /// recorded (including older runs); an empty captured list reports no steps yet.
     pub fn run_work_steps(&self, run_id: &str) -> Result<Option<Vec<RunWorkStep>>, WorkbenchError> {
@@ -95,88 +140,134 @@ impl Workbench {
 }
 
 /// Starts evidence capture once the adapter starts a provider turn, without inventing a step.
-pub(super) fn begin(core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
+pub(super) fn begin(core: &CoreState, run_id: &str) -> Result<TurnWorkSteps, WorkbenchError> {
     let state = core
         .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    load(&state.store.connection, run_id)?;
+    let steps = load(&state.store.connection, run_id)?;
     let changed = state.store.connection.execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json('[]')) WHERE id=?1 AND json_type(snapshot,'$.work_steps') IS NULL", [run_id])?;
     if changed != 0 {
         persistence::publish_run(&state, run_id)?;
     }
-    Ok(())
+    Ok(TurnWorkSteps {
+        steps: steps.unwrap_or_default(),
+        dirty: false,
+        last_persisted: Instant::now(),
+    })
 }
 
-/// Atomically records provider observations and publishes the existing run revision notice.
-pub(super) fn record(
-    core: &CoreState,
-    run_id: &str,
-    updates: Vec<StepUpdate>,
-) -> Result<(), WorkbenchError> {
-    if updates.is_empty() {
-        return Ok(());
-    }
-    let state = core
-        .writer()
-        .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    let tx = state.store.connection.unchecked_transaction()?;
-    let mut steps = load(&tx, run_id)?.unwrap_or_default();
-    let before = steps.clone();
-    let now: String = tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')", [], |row| {
-        row.get(0)
-    })?;
-    for update in updates {
-        if update.id.is_empty() || update.id.len() > 2048 {
-            continue;
+/// Bounded evidence owned by one active provider turn. Deltas stay in memory until the interval
+/// passes; completions and turn teardown flush before the caller records a terminal outcome.
+pub(super) struct TurnWorkSteps {
+    steps: Vec<RecordedStep>,
+    dirty: bool,
+    last_persisted: Instant,
+}
+
+impl TurnWorkSteps {
+    pub(super) fn record(
+        &mut self,
+        core: &CoreState,
+        run_id: &str,
+        updates: Vec<StepUpdate>,
+    ) -> Result<(), WorkbenchError> {
+        if updates.is_empty() {
+            return Ok(());
         }
-        if let Some(record) = steps.iter_mut().find(|record| record.id == update.id) {
-            apply(&mut record.step, update, &now);
-        } else if update.label.is_empty()
-            || (update.kind == RunWorkStepKind::ReasoningSummary
-                && update
-                    .detail
-                    .as_deref()
-                    .is_none_or(|detail| detail.trim().is_empty()))
-        {
-            continue;
-        } else if steps.len() < STEP_LIMIT - 1 {
-            let mut step = RunWorkStep {
-                kind: update.kind,
-                label: String::new(),
-                detail: None,
-                started_at: None,
-                ended_at: None,
-            };
-            apply(&mut step, update.clone(), &now);
-            steps.push(RecordedStep {
-                id: update.id,
-                step,
-            });
-        } else if !steps
-            .iter()
-            .any(|record| record.step.kind == RunWorkStepKind::Truncated)
-        {
-            steps.push(RecordedStep {
-                id: String::new(),
-                step: RunWorkStep {
-                    kind: RunWorkStepKind::Truncated,
-                    label: "Further work steps were not retained".into(),
+        let observed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(|_| unavailable("System clock precedes Unix epoch."))?;
+        let (year, month, day, hour, minute, second) =
+            crate::storage::data_directory::utc_fields(observed.as_secs());
+        let now = format!(
+            "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z",
+            observed.subsec_millis()
+        );
+        let completed = updates.iter().any(|update| update.ended);
+        let steps = &mut self.steps;
+        for update in updates {
+            if update.id.is_empty() || update.id.len() > 2048 {
+                continue;
+            }
+            if let Some(record) = steps.iter_mut().find(|record| record.id == update.id) {
+                let before = record.step.clone();
+                apply(&mut record.step, update, &now);
+                self.dirty |= record.step != before;
+            } else if update.label.is_empty()
+                || (update.kind == RunWorkStepKind::ReasoningSummary
+                    && update
+                        .detail
+                        .as_deref()
+                        .is_none_or(|detail| detail.trim().is_empty()))
+            {
+                continue;
+            } else if steps.len() < STEP_LIMIT - 1 {
+                let mut step = RunWorkStep {
+                    kind: update.kind,
+                    label: String::new(),
                     detail: None,
                     started_at: None,
                     ended_at: None,
-                },
-            });
+                };
+                apply(&mut step, update.clone(), &now);
+                steps.push(RecordedStep {
+                    id: update.id,
+                    step,
+                });
+                self.dirty = true;
+            } else if !steps
+                .iter()
+                .any(|record| record.step.kind == RunWorkStepKind::Truncated)
+            {
+                steps.push(RecordedStep {
+                    id: String::new(),
+                    step: RunWorkStep {
+                        kind: RunWorkStepKind::Truncated,
+                        label: "Further work steps were not retained".into(),
+                        detail: None,
+                        started_at: None,
+                        ended_at: None,
+                    },
+                });
+                self.dirty = true;
+            }
+        }
+        if completed {
+            self.flush(core, run_id)
+        } else {
+            self.flush_due(core, run_id)
         }
     }
-    if steps != before {
-        tx.execute(
-            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json(?2)) WHERE id=?1",
-            params![run_id, serde_json::to_string(&steps)?],
-        )?;
-        tx.commit()?;
-        persistence::publish_run(&state, run_id)?;
+
+    pub(super) fn flush_due(
+        &mut self,
+        core: &CoreState,
+        run_id: &str,
+    ) -> Result<(), WorkbenchError> {
+        if self.last_persisted.elapsed() >= PERSIST_INTERVAL {
+            self.flush(core, run_id)?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    pub(super) fn flush(&mut self, core: &CoreState, run_id: &str) -> Result<(), WorkbenchError> {
+        if self.dirty {
+            let state = core
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            let changed = state.store.connection.execute(
+            "UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json(?2)) WHERE id=?1",
+            params![run_id, serde_json::to_string(&self.steps)?],
+        )?;
+            if changed != 1 {
+                return Err(unavailable("Agent run is unavailable."));
+            }
+            persistence::publish_run(&state, run_id)?;
+            self.dirty = false;
+            self.last_persisted = Instant::now();
+        }
+        Ok(())
+    }
 }
 
 fn apply(step: &mut RunWorkStep, update: StepUpdate, now: &str) {
@@ -225,18 +316,20 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         assert_eq!(app.run_work_steps(&fixture.run_id).unwrap(), None);
-        begin(&app.core, &fixture.run_id).unwrap();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
         assert_eq!(
             app.run_work_steps(&fixture.run_id).unwrap(),
             Some(Vec::new())
         );
         let detail = "🦀".repeat(2000);
-        record(
-            &app.core,
-            &fixture.run_id,
-            (0..250).map(|id| update(id, &detail)).collect(),
-        )
-        .unwrap();
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                (0..250).map(|id| update(id, &detail)).collect(),
+            )
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
         let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
         assert_eq!(steps.len(), STEP_LIMIT);
         assert_eq!(steps.last().unwrap().kind, RunWorkStepKind::Truncated);
@@ -247,7 +340,9 @@ mod tests {
         let mut completed = update(0, "cargo test\nExit status: 7");
         completed.started = false;
         completed.ended = true;
-        record(&app.core, &fixture.run_id, vec![completed]).unwrap();
+        capture
+            .record(&app.core, &fixture.run_id, vec![completed])
+            .unwrap();
         let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
         assert_eq!(steps.len(), STEP_LIMIT);
         assert_eq!(
@@ -256,12 +351,13 @@ mod tests {
         );
         assert!(steps[0].ended_at.is_some());
         let revision = app.latest_change_sequence();
-        record(
-            &app.core,
-            &fixture.run_id,
-            vec![update(300, "ignored after truncation")],
-        )
-        .unwrap();
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                vec![update(300, "ignored after truncation")],
+            )
+            .unwrap();
         assert_eq!(app.latest_change_sequence(), revision);
     }
 
@@ -273,7 +369,11 @@ mod tests {
         stale.status = AgentRunStatus::Running;
         persistence::save(&app.writer().unwrap().store.connection, &stale).unwrap();
         let before = app.latest_change_sequence();
-        record(&app.core, &fixture.run_id, vec![update(0, "cargo test")]).unwrap();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        capture
+            .record(&app.core, &fixture.run_id, vec![update(0, "cargo test")])
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
         assert!(app.latest_change_sequence() > before);
         assert!(app.core.changes().notices_after(before).iter().any(|notice| matches!(&notice.kind, crate::ChangeKind::RunChanged { run_id, .. } if run_id == &fixture.run_id)));
         let expected = app.run_work_steps(&fixture.run_id).unwrap();
@@ -295,6 +395,74 @@ mod tests {
     }
 
     #[test]
+    fn work_steps_coalesce_many_deltas_and_flush_completion_and_turn_end() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        let before = app.latest_change_sequence();
+        let version = || {
+            fixture
+                .database()
+                .query_row(
+                    "SELECT version FROM agent_runs WHERE id=?1",
+                    [&fixture.run_id],
+                    |row| row.get::<_, i64>(0),
+                )
+                .unwrap()
+        };
+        let initial_version = version();
+        let delta = || StepUpdate {
+            kind: RunWorkStepKind::ReasoningSummary,
+            label: "Thinking".into(),
+            append_detail: true,
+            ..update(0, "x")
+        };
+        for _ in 0..1000 {
+            capture
+                .record(&app.core, &fixture.run_id, vec![delta()])
+                .unwrap();
+        }
+        // Exercise the interval deterministically, without a timing-dependent sleep.
+        capture.last_persisted = Instant::now() - PERSIST_INTERVAL;
+        capture.flush_due(&app.core, &fixture.run_id).unwrap();
+        assert_eq!(
+            app.run_work_steps(&fixture.run_id).unwrap().unwrap()[0]
+                .detail
+                .as_ref()
+                .unwrap()
+                .len(),
+            1000
+        );
+        let mut completed = delta();
+        completed.ended = true;
+        completed.started = false;
+        capture
+            .record(&app.core, &fixture.run_id, vec![completed])
+            .unwrap();
+        assert!(
+            app.run_work_steps(&fixture.run_id).unwrap().unwrap()[0]
+                .ended_at
+                .is_some()
+        );
+        capture
+            .record(
+                &app.core,
+                &fixture.run_id,
+                vec![update(1, "unfinished at Stop")],
+            )
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let writes = version() - initial_version;
+        let notices = app.core.changes().notices_after(before).iter().filter(|notice| matches!(&notice.kind, crate::ChangeKind::RunChanged { run_id, .. } if run_id == &fixture.run_id)).count();
+        assert_eq!(writes as usize, notices);
+        assert!(writes <= 4, "1000 deltas produced {writes} writes");
+        assert_eq!(
+            app.run_work_steps(&fixture.run_id).unwrap().unwrap()[1].ended_at,
+            None
+        );
+    }
+
+    #[test]
     fn work_steps_missing_run_and_corrupt_evidence_are_errors() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
@@ -304,5 +472,40 @@ mod tests {
         );
         fixture.database().execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json('{}')) WHERE id=?1", [&fixture.run_id]).unwrap();
         assert!(app.run_work_steps(&fixture.run_id).is_err());
+    }
+
+    #[test]
+    fn conversation_work_steps_batch_matches_runs_and_preserves_absent_capture() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let older = uuid::Uuid::new_v4().to_string();
+        fixture.database().execute("INSERT INTO agent_runs(id,conversation_id,snapshot) SELECT ?2,conversation_id,json_set(snapshot,'$.run_id',?2) FROM agent_runs WHERE id=?1", params![fixture.run_id, older]).unwrap();
+        let mut capture = begin(&app.core, &fixture.run_id).unwrap();
+        capture
+            .record(&app.core, &fixture.run_id, vec![update(0, "cargo test")])
+            .unwrap();
+        capture.flush(&app.core, &fixture.run_id).unwrap();
+        let rows = app
+            .conversation_work_steps(&fixture.conversation_id)
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].run_id, fixture.run_id);
+        assert_eq!(
+            rows[0].status,
+            app.agent_run(&fixture.run_id).unwrap().status
+        );
+        assert_eq!(rows[0].steps, app.run_work_steps(&fixture.run_id).unwrap());
+        assert_eq!(rows[1].run_id, older);
+        assert_eq!(rows[1].steps, None);
+        assert!(
+            app.conversation_work_steps(&uuid::Uuid::new_v4().to_string())
+                .is_err()
+        );
+        assert!(app.conversation_work_steps("invalid").is_err());
+        fixture.database().execute("UPDATE agent_runs SET snapshot=json_set(snapshot,'$.work_steps',json('{}')) WHERE id=?1", [&fixture.run_id]).unwrap();
+        assert!(
+            app.conversation_work_steps(&fixture.conversation_id)
+                .is_err()
+        );
     }
 }

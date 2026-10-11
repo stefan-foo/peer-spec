@@ -20,8 +20,8 @@ use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
     AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeSettings, CodexSettings, ComposerState,
-    FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, RunWorkStep, RunWorkStepKind,
-    SubmitReceipt, SubmitRequest,
+    ConversationRunWorkSteps, FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest,
+    RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -175,6 +175,7 @@ fn types() -> Types {
         .register::<EditingOptions>()
         .register::<AgentRun>()
         .register::<RunWorkStep>()
+        .register::<ConversationRunWorkSteps>()
         .register::<RunWorkStepKind>()
         .register::<AgentActionIntent>()
         .register::<AgentAction>()

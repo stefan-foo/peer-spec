@@ -81,7 +81,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
-pub use work_steps::{RunWorkStep, RunWorkStepKind};
+pub use work_steps::{ConversationRunWorkSteps, RunWorkStep, RunWorkStepKind};
 
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
