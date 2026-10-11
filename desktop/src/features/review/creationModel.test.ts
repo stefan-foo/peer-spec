@@ -8,7 +8,12 @@ import type {
   CreationProposalSummary,
   DocumentEntry,
 } from "../../generated/bindings";
-import { createdSpecificationDocument, creationFileItems, creationProposer, revisionNumbers } from "./creationModel";
+import {
+  createdSpecificationDocument,
+  creationFileItems,
+  creationProposer,
+  revisionNumbers,
+} from "./creationModel";
 import { type CreationApi, CreationStore } from "./creationStore";
 
 function summary(
