@@ -1,8 +1,8 @@
 /*
  * Home and a project's page (SPEC-015 REQ-096): one centered column with the title, the start
  * composer as a card, then lists of single-line rows (Needs you, Working, Shared with you,
- * Continue; a project page: its specifications and discussions). Home sets its lists in two lanes
- * from 1100 px of content. It sits where the reader is. The sidebar's Home row is here too, so the
+ * Continue; a project page: its specifications and discussions), centred at a reading width rather
+ * than spanning the window. It sits where the reader is. The sidebar's Home row is here too, so the
  * two share one definition of "Home".
  */
 .home {
@@ -15,7 +15,8 @@
   flex-direction: column;
   gap: var(--space-3);
   width: 100%;
-  max-width: 1040px;
+  max-width: 720px;
+  margin-inline: auto;
 }
 
 .home-heading {
@@ -117,7 +118,7 @@
   color: var(--color-text-secondary);
 }
 
-/* Home's lists: one lane, two from 1100 px of content. */
+/* Home's lists, one under another in the column. */
 .home-lanes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -131,12 +132,6 @@
   flex-direction: column;
   gap: var(--space-6);
   min-width: 0;
-}
-
-@container content (min-width: 1100px) {
-  .home-lanes {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .home-section {
