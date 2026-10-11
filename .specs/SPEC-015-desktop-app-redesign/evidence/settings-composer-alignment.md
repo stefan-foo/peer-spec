@@ -21,6 +21,10 @@ compared with proposal sections 5, 6.6, 6.7 and the prototype's markup, CSS and 
 
 ## Issue 1 — Preference contract decision pending
 
+Resolved by the user's subsequent Decisions A and B. The historical finding below describes the
+earlier pass; implementation and compatibility evidence are in
+[settings-model-contracts.md](settings-model-contracts.md).
+
 True "Same as Discussions" inheritance and independent reasoning visibility per model are not
 implemented in this pass. Core `PromptRefinementSettings.model = None` explicitly means setup is
 required, rather than inheritance; `ModelVisibility.shown_reasoning_efforts` is global. Existing

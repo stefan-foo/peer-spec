@@ -30,11 +30,13 @@
 
 Focused follow-up on `fix/SPEC-015-design-alignment`: full-window Settings isolation/transition,
 left-edge app menu, aligned form/model defaults, shared composer segments and filtered/plain-text
-model chips. Contract-dependent inheritance and per-model reasoning visibility await the user's
-decision. Validation and remaining real-window checks:
+model chips. The user subsequently authorized per-model reasoning visibility and true inheritance
+for Prompt refiner and Diagram repair. Validation and remaining real-window checks:
 [Settings/composer alignment evidence](evidence/settings-composer-alignment.md).
 Review fixes for `e0de801`, including draft preservation, focus ordering, hover cancellation and
 hidden reasoning recovery: [review evidence](evidence/settings-composer-review.md).
+The resolved preference contracts, typed upgrades, core ownership and focused validation:
+[model-contract evidence](evidence/settings-model-contracts.md).
 
 After a review of the running app: the title bar reserves the agent status and panel-toggle slots so the search field
 keeps its place across agent states and between Home and a specification (toolbar scenario asserts it); the needs-you
@@ -84,6 +86,11 @@ specifications.
 
 - [ ] **T13 Sharing interface** (L). REQ-093, after G3; auto-accept part after G2.
 - [x] **T14 Settings page** (L). REQ-094, DD-09; scenario `settings-page`. Built: full-window `SettingsView` (Back, search, five sections), Reading (font, size, line width, line spacing, live preview; applied to documents and messages through `setPresentation`, whose protocol gained `fontSize`, `measure`, `lineSpacing`), Agent > Advanced model visibility with picker filtering and plain text for one choice, Edits with the default mode including One session. Validated: `renderer_protocol` core test, `tsc`, ESLint, Prettier and vitest. Not run: the end-to-end scenarios `settings-page` and `settings` (the integrator runs them).
+  - [x] Authorized model-contract increment: per-model reasoning toggles, core picker filtering and
+    default fallback; Same as Discussions for refiner and diagram repair; typed legacy-file upgrades;
+    regenerated Tauri bindings, focused tests and documentation. See the model-contract evidence.
+  - [ ] Rebuilt-window model-contract verification: `settings-page` and `settings`, including
+    1200×800 / 1440×900 in light and dark. Unit checks do not prove visual layout or native focus.
 - [ ] **T15 Home and project page** (M). REQ-096.
 - [ ] **T16 Overview track** (M). REQ-097.5.
 - [ ] **T17 Documentation and evidence** (M). Update `docs/features/*` and `desktop/DESIGN.md`; record what was and was not validated.

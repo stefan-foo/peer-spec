@@ -143,6 +143,8 @@ pub const COMMANDS: &[&str] = &[
     "agent_switches",
     "save_agent_switches",
     "model_visibility",
+    "model_picker_state",
+    "toggle_model_visibility",
     "save_model_visibility",
     "containment_status",
     "claude_code_settings",

@@ -49,22 +49,26 @@ final class RefinementSettings: ObservableObject {
 
     func selectModel(_ id: String, models: [AgentModel]) {
         modelID = id
+        if id.isEmpty {
+            effort = ""
+            return
+        }
         if let model = models.first(where: { $0.id == id }), !model.reasoningEfforts.contains(effort) {
             effort = model.defaultReasoningEffort
         }
     }
 
-    /// Save is local and works offline for an existing model selection; availability is checked at execution.
+    /// Save is local. An empty model follows Discussions; availability is checked at execution.
     func save() async -> Bool {
         guard isLoaded, !isBusy else { return false }
         isBusy = true
         defer { isBusy = false }
         do {
-            guard !modelID.isEmpty, !effort.isEmpty else {
+            guard modelID.isEmpty || !effort.isEmpty else {
                 throw WorkbenchError.invalidInput("Choose a model and reasoning effort for refinement.")
             }
             try await workbench.savePromptRefinementSettings(settings: PromptRefinementSettings(
-                instructions: instructions, model: InlineChatDefaults(model: .codex(modelID), reasoningEffort: effort)))
+                instructions: instructions, model: modelID.isEmpty ? nil : InlineChatDefaults(model: .codex(modelID), reasoningEffort: effort)))
             failure = nil
             return true
         } catch {
@@ -98,19 +102,20 @@ struct RefinementSettingsView: View {
                               send: {}, skills: settings.skillCompletion)
                 .accessibilityLabel("Prompt refiner instructions")
             SettingsPicker("Model", selection: Binding(get: { settings.modelID }, set: { settings.selectModel($0, models: models) })) {
-                Text("Choose a model").tag("")
+                Text("Same as Discussions").tag("")
                 if !settings.modelID.isEmpty && !models.contains(where: { $0.id == settings.modelID }) {
                     Text("\(settings.modelID) (saved)").tag(settings.modelID)
                 }
                 ForEach(models, id: \.id) { Text($0.displayName).tag($0.id) }
             }.accessibilityIdentifier("refinement-model")
             SettingsPicker("Reasoning", selection: $settings.effort) {
-                if settings.effort.isEmpty { Text("Choose reasoning").tag("") }
-                if !settings.effort.isEmpty && !efforts.contains(settings.effort) {
+                if settings.modelID.isEmpty { Text("—").tag("") }
+                else if settings.effort.isEmpty { Text("Choose reasoning").tag("") }
+                if !settings.modelID.isEmpty && !settings.effort.isEmpty && !efforts.contains(settings.effort) {
                     Text("\(settings.effort.capitalized) (saved)").tag(settings.effort)
                 }
                 ForEach(efforts, id: \.self) { Text($0.capitalized).tag($0) }
-            }.accessibilityIdentifier("refinement-reasoning")
+            }.disabled(settings.modelID.isEmpty).accessibilityIdentifier("refinement-reasoning")
             Button(agentSettings.isDiscovering ? "Loading models…" : "Refresh models") { agentSettings.discover() }
                 .disabled(agentSettings.isDiscovering || agentSettings.isConfiguring)
             if let failure = settings.failure ?? agentSettings.failure {
@@ -125,7 +130,7 @@ struct RefinementSettingsView: View {
                 if settings.isBusy { ProgressView().controlSize(.small) }
                 Button("Save") { Task { if await settings.save() { dismiss() } } }
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
-                    .disabled(!settings.isLoaded || settings.isBusy || settings.modelID.isEmpty || settings.effort.isEmpty)
+                    .disabled(!settings.isLoaded || settings.isBusy || (!settings.modelID.isEmpty && settings.effort.isEmpty))
                     .accessibilityIdentifier("save-refinement-settings")
             }.disabled(settings.isBusy)
         }

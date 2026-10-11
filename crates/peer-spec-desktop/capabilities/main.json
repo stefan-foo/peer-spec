@@ -143,6 +143,8 @@
     "allow-agent-switches",
     "allow-save-agent-switches",
     "allow-model-visibility",
+    "allow-model-picker-state",
+    "allow-toggle-model-visibility",
     "allow-save-model-visibility",
     "allow-containment-status",
     "allow-claude-code-settings",

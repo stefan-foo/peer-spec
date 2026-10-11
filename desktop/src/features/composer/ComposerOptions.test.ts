@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { click, mount, query, type Mounted } from "../../components/mountForTest";
 import type { AgentModel } from "../../generated/bindings";
-import { applyVisibility } from "../settings/modelVisibility";
 import { ComposerOptions } from "./ComposerOptions";
 import type { ComposerSession } from "./composerSession";
 
@@ -53,10 +52,7 @@ describe("composer model control", () => {
   it("renders one visible model at one level as plain text with no menu or tab stop (SCN-303)", () => {
     state.snapshot.model.reasoning_effort = "low";
     state.models.pickable.models = [
-      ...applyVisibility([astra, borealis], {
-        shown_models: [{ provider: "Codex", model_id: "astra" }],
-        shown_reasoning_efforts: ["low"],
-      }).models,
+      { ...astra, reasoning_efforts: ["low"], default_reasoning_effort: "low" },
     ];
     const container = render();
     const chip = query(container, ".composer-chip");
@@ -66,12 +62,7 @@ describe("composer model control", () => {
 
   it("offers only shown models and reasoning even when the saved level has become hidden", () => {
     state.snapshot.model.reasoning_effort = "high";
-    state.models.pickable.models = [
-      ...applyVisibility([astra, borealis], {
-        shown_models: [{ provider: "Codex", model_id: "astra" }],
-        shown_reasoning_efforts: ["low", "medium"],
-      }).models,
-    ];
+    state.models.pickable.models = [{ ...astra, reasoning_efforts: ["low", "medium"] }];
     const container = render();
     click(query(container, "button.composer-chip"));
     expect(document.body.textContent).not.toContain("Borealis");

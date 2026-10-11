@@ -41,6 +41,15 @@ export async function run(app) {
     await window.waitUntil(`the Settings header to read ${JSON.stringify(page)}`, () =>
       window.evaluate(`document.querySelector(".settings-header h2")?.textContent === ${JSON.stringify(page)}`),
     );
+    if (page === "Agent") {
+      await window.waitUntil("auxiliary default models to follow Discussions", () =>
+        window.evaluate(`["Prompt refiner", "Diagram repair"].every((label) => {
+          const model = document.querySelector('select[aria-label="' + label + ' model"]');
+          const reasoning = document.querySelector('select[aria-label="' + label + ' reasoning"]');
+          return model?.options[0]?.textContent === "Same as Discussions" && model.value === "inherit" && reasoning?.disabled;
+        })`),
+      );
+    }
     const slug = page.toLowerCase().replaceAll(" ", "-");
     await window.screenshot(`${String(index + 1).padStart(2, "0")}-${slug}`);
   }

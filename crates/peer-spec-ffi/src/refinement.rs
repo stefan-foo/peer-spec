@@ -2,11 +2,13 @@
 //! operations on the external lane, so they never occupy interactive or mutation workers.
 use crate::{Workbench, WorkbenchError, run};
 use peer_spec_core::{
-    Lane, agent::refinement as core, conversations::DiscussionOwner,
-    preferences::InlineChatDefaults,
+    Lane,
+    agent::refinement as core,
+    conversations::DiscussionOwner,
+    preferences::{InlineChatDefaults, ModelDefault},
 };
 
-/// Global instructions and optional model setup, independent of every discussion's model selection.
+/// Global instructions; an absent model follows the app's Discussions default.
 #[derive(uniffi::Record)]
 pub struct PromptRefinementSettings {
     pub instructions: String,
@@ -43,12 +45,15 @@ impl Workbench {
             let value = inner.prompt_refinement_settings()?;
             Ok(PromptRefinementSettings {
                 instructions: value.instructions,
-                model: value
-                    .model
-                    .map(|model| crate::preferences::InlineChatDefaults {
-                        model: model.model.into(),
-                        reasoning_effort: model.reasoning_effort,
-                    }),
+                model: match value.model {
+                    ModelDefault::Inherit => None,
+                    ModelDefault::Explicit { selection: model } => {
+                        Some(crate::preferences::InlineChatDefaults {
+                            model: model.model.into(),
+                            reasoning_effort: model.reasoning_effort,
+                        })
+                    }
+                },
             })
         })
         .await
@@ -62,9 +67,13 @@ impl Workbench {
         run(Lane::Mutation, move |_| {
             inner.save_prompt_refinement_settings(core::PromptRefinementSettings {
                 instructions: settings.instructions,
-                model: settings.model.map(|model| InlineChatDefaults {
-                    model: model.model.into(),
-                    reasoning_effort: model.reasoning_effort,
+                model: settings.model.map_or(ModelDefault::Inherit, |model| {
+                    ModelDefault::Explicit {
+                        selection: InlineChatDefaults {
+                            model: model.model.into(),
+                            reasoning_effort: model.reasoning_effort,
+                        },
+                    }
                 }),
             })?;
             Ok(())
