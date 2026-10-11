@@ -81,7 +81,7 @@
 .composer-highlight-text mark {
   color: transparent;
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
@@ -102,7 +102,7 @@
   width: var(--size-control-height-small);
   height: var(--size-control-height-small);
   padding: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 /* Refine: a quiet bordered button with its sparkle, as tall as the Send circle. */
@@ -134,7 +134,7 @@
   height: 11px;
   border: 1.5px solid var(--color-text-tertiary);
   border-top-color: var(--color-text-secondary);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   animation: composer-spin 0.8s linear infinite;
 }
 
@@ -156,7 +156,7 @@
  */
 .skill-popup {
   position: fixed;
-  z-index: 50;
+  z-index: var(--z-popover);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -186,7 +186,7 @@
   height: 46px;
   padding: 0 var(--space-3-5);
   cursor: default;
-  border-radius: 5px;
+  border-radius: var(--radius-medium);
 }
 
 .skill-popup-row + .skill-popup-row {

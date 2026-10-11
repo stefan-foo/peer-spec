@@ -17,9 +17,9 @@
   position: absolute;
   right: var(--space-5);
   bottom: var(--space-5);
-  z-index: 10;
+  z-index: var(--z-toast);
   width: min(560px, calc(100% - 2 * var(--space-5)));
-  box-shadow: 0 4px 16px rgb(0 0 0 / 30%);
+  box-shadow: var(--elevation-toast);
 }
 
 .startup-loading {
