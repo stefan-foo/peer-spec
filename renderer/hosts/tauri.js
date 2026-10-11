@@ -374,7 +374,7 @@
     let text = "";
     let previousBlock = null;
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-      acceptNode: node => node.nodeValue !== "" && !node.parentElement.closest("svg, script, style")
+      acceptNode: node => node.nodeValue !== "" && !node.parentElement.closest("svg, script, style, .discussion-pin-layer")
         ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
     });
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
