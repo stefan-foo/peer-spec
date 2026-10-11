@@ -94,19 +94,28 @@ export function AgentStatus({
           aria-expanded={open}
           onClick={toggle}
         >
-          <span
-            className={
-              model?.kind === "working"
-                ? "agent-status-glyph agent-status-working-glyph"
-                : "agent-status-glyph"
-            }
-          >
-            <Icon name="agent" />
-          </span>
-          {model?.text !== null && model !== null && (
+          {model === null || model.kind === "idle" ? (
+            <span className="agent-status-glyph">
+              <Icon name="agent" />
+            </span>
+          ) : (
             <>
-              <span className="agent-status-words">{model.text}</span>
-              <span className="agent-status-count">{model.count}</span>
+              {model.needsYou > 0 && (
+                <span className="agent-status-segment" data-kind="needs-you">
+                  <span className="agent-status-dot" aria-hidden="true" />
+                  <span className="agent-status-words">{String(model.needsYou)} need you</span>
+                  <span className="agent-status-count">{model.needsYou}</span>
+                </span>
+              )}
+              {model.running > 0 && (
+                <span className="agent-status-segment" data-kind="running">
+                  <span className="agent-status-glyph agent-status-working-glyph" aria-hidden="true">
+                    <Icon name="agent" />
+                  </span>
+                  <span className="agent-status-words">{String(model.running)} running</span>
+                  <span className="agent-status-count">{model.running}</span>
+                </span>
+              )}
             </>
           )}
         </button>

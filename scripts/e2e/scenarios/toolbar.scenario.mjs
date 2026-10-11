@@ -235,6 +235,46 @@ async function checkNarrowTitleBar(window) {
   }
 }
 
+/** The search field's box and the box of the agent status slot, as drawn. */
+const searchBox = `(() => {
+  const search = document.querySelector(".titlebar-content .titlebar-search").getBoundingClientRect();
+  const slot = document.querySelector(".titlebar-content .agent-status").getBoundingClientRect();
+  return { left: search.left, width: search.width, top: search.top, slotWidth: slot.width };
+})()`;
+
+const sameBox = (first, second) => Object.keys(first).every((key) => Math.abs(first[key] - second[key]) <= 0.5);
+
+/**
+ * The search field never moves: it sits where it does whatever the agents do. The agent status
+ * keeps a slot of one width, so a status with words (needs you, running) is shown by adding its
+ * segments to the idle button, without changing the page's state; the field must not move.
+ */
+async function checkSearchFieldStaysPut(window) {
+  const idle = await window.evaluate(searchBox);
+  await window.evaluate(`(() => {
+    const button = document.querySelector(".titlebar-content .agent-status-button");
+    button.querySelector(".agent-status-glyph").style.display = "none";
+    const added = document.createElement("span");
+    added.id = "e2e-simulated-status";
+    added.style.display = "contents";
+    added.innerHTML = '<span class="agent-status-segment" data-kind="needs-you"><span class="agent-status-dot"></span><span class="agent-status-words">12 need you</span><span class="agent-status-count">12</span></span><span class="agent-status-segment" data-kind="running"><span class="agent-status-words">3 running</span><span class="agent-status-count">3</span></span>';
+    button.append(added);
+  })()`);
+  try {
+    const busy = await window.evaluate(searchBox);
+    if (!sameBox(idle, busy)) {
+      throw new StepFailure(`The search field moved when the agent status showed words: ${JSON.stringify(idle)} then ${JSON.stringify(busy)}.`);
+    }
+    await window.screenshot("01c-agent-status-simulated");
+  } finally {
+    await window.evaluate(`(() => {
+      document.getElementById("e2e-simulated-status")?.remove();
+      document.querySelector(".titlebar-content .agent-status-glyph").style.display = "";
+    })()`);
+  }
+  return idle;
+}
+
 /** The menu's rows as drawn: label, secondary value, checked state and whether disabled. */
 const menuRows = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
   label: item.querySelector(".ps-menu-label")?.textContent ?? "",
@@ -324,6 +364,8 @@ export async function run(app) {
   await window.press("Escape");
   await window.waitUntil("the agent status to close", () => window.evaluate(`document.querySelector(".agent-status-popover") === null`));
 
+  const specificationSearch = await checkSearchFieldStaysPut(window);
+
   const entries = await checkViewMenu(window);
   console.log(`    View menu: ${entries.map((entry) => entry.detail ?? entry.label).join(" · ")}`);
   await checkFileKeys(window);
@@ -355,6 +397,10 @@ export async function run(app) {
   await home.waitForSelector("main.home", { timeout: 20_000 });
   const contents = await titleBarContents(home);
   assertHomeTitleBar(contents);
+  const homeSearch = await home.evaluate(searchBox);
+  if (!sameBox(specificationSearch, homeSearch)) {
+    throw new StepFailure(`The search field moved between a specification and Home: ${JSON.stringify(specificationSearch)} then ${JSON.stringify(homeSearch)}.`);
+  }
   console.log(`    Home: ${contents.location} · ${contents.buttons.join(", ")}`);
   await home.screenshot("04-home-title-bar");
 }

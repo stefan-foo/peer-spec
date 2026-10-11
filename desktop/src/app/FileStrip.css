@@ -31,9 +31,9 @@
   isolation: isolate;
   height: 100%;
   margin: 0;
-  padding: 0 calc(var(--space-2-5) + 1px);
+  padding: 0 var(--space-3-5);
   font: inherit;
-  font-size: var(--font-size-callout);
+  font-size: var(--font-size-body);
   line-height: var(--line-height-tight);
   color: var(--color-text-secondary);
   white-space: nowrap;

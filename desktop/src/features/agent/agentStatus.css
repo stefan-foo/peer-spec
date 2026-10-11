@@ -1,30 +1,28 @@
-/* A single quiet title-bar item, accent-filled only when the core reports attention. */
+/*
+ * The agent status owns a reserved slot of the title bar: its width never depends on its state
+ * (idle, working, needs you), so the search field before it stays where it is. The content is
+ * right-aligned in the slot. The slot is the title bar's second piece to give room, after the
+ * search field, and the moment the bar takes any of it the words give way to the numbers alone.
+ * The slot is the size container, so its own width, as the bar left it, decides; the popover is
+ * outside it.
+ */
 .agent-status {
   display: inline-flex;
-  flex: 0 0 auto;
+  flex: 0 100 12.5rem;
   align-items: center;
+  min-width: 5.5rem;
 }
-.agent-status-count {
-  display: none;
-  font-variant-numeric: tabular-nums;
-}
-/*
- * While it shows words (it works or needs the person) the item is the title bar's second piece to
- * give room, after the search field: its basis is the room of its words, and the moment the bar
- * takes any of it the words give way to the count alone. The item's inner box is the size container,
- * so its own width, as the bar left it, decides; the popover is outside it.
- */
-.agent-status:is([data-state="needs-you"], [data-state="working"]) {
-  flex: 0 100 7.5rem;
-  min-width: 3.5rem;
-}
-.agent-status:is([data-state="needs-you"], [data-state="working"]) > .agent-status-fit {
+.agent-status > .agent-status-fit {
   container: agent-status / inline-size;
   display: flex;
   justify-content: flex-end;
   width: 100%;
 }
-@container agent-status (width < 7.5rem) {
+.agent-status-count {
+  display: none;
+  font-variant-numeric: tabular-nums;
+}
+@container agent-status (width < 12rem) {
   .agent-status-words {
     display: none;
   }
@@ -32,10 +30,10 @@
     display: inline;
   }
 }
-/* Sized like the neighbouring toolbar items; the text appears only while working or needed. */
+/* Sized like the neighbouring toolbar items; the segments appear only while working or needed. */
 .agent-status-button {
   display: inline-flex;
-  gap: var(--space-2);
+  gap: var(--space-4);
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
@@ -68,15 +66,27 @@
 .agent-status-glyph {
   display: inline-flex;
 }
-.agent-status-button[data-state="needs-you"],
-.agent-status-button[data-state="needs-you"]:hover {
-  color: var(--color-accent-text);
-  background: var(--color-accent);
+.agent-status-segment {
+  display: inline-flex;
+  gap: var(--space-2-5);
+  align-items: center;
+}
+/* Amber text and a dot, no fill: amber means "needs you" and nothing else. */
+.agent-status-segment[data-kind="needs-you"] {
+  font-weight: var(--font-weight-semibold);
+  color: var(--attention);
+}
+.agent-status-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  background: currentColor;
+  border-radius: var(--radius-round);
 }
 .agent-status-working-glyph {
   display: inline-flex;
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   box-sizing: border-box;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
@@ -98,6 +108,8 @@
   }
   .agent-status-working-glyph svg {
     display: block;
+    width: 12px;
+    height: 12px;
   }
 }
 .agent-status-popover {

@@ -9,12 +9,15 @@ export function HomeSection({
   title,
   count,
   notice,
+  bare = false,
   children,
 }: {
   title: string;
   /** The number of rows, drawn beside the title; omitted where the count adds nothing. */
   count?: number;
   notice?: ReactNode;
+  /** The children are the section's own content (a table), not the rows of a list. */
+  bare?: boolean;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -25,7 +28,7 @@ export function HomeSection({
         {count !== undefined && <span className="home-section-count">{count}</span>}
       </h2>
       {notice}
-      <ul className="home-rows">{children}</ul>
+      {bare ? children : <ul className="home-rows">{children}</ul>}
     </section>
   );
 }
