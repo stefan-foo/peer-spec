@@ -394,7 +394,7 @@ in the renderer and the interface.
 | Comment mode on (**C**, or Comment in the document bar), pointer over a word | The word (highlighted box) | The word's range |
 | Comment mode, pointer over empty space inside an element | The smallest element: paragraph, list item, heading, table cell, code block, quote, diagram (dashed outline) | The element's text range; a diagram stays `WholeDiagram` |
 | Drag a selection (in comment mode, or the Comment/Ask chip in normal reading) | Exact selection | The selection's range |
-| Click | Drops a pin and opens a small floating composer at the target: quote line, text field, Comment · Ask · Edit, Send | |
+| Click | Drops a pin and opens a small floating composer at the target: quote line, text field, Comment · Ask · Edit, the standard send button | |
 | Send | The pin stays in the text as the author's avatar; the thread opens in the Discussions panel | |
 
 - **Pins**: 20 px avatar circles at the end of the anchored range (initials, person colour; agent findings use the
@@ -410,8 +410,8 @@ in the renderer and the interface.
   110 ms, `cubic-bezier(0.2, 0, 0, 1)`), fading in and out over 120 ms; under reduced motion it jumps and only fades.
 - **Exit**: Esc cancels the draft, a second Esc leaves comment mode. Comment mode never activates on its own.
 - **Mode before opening**: with text selected, a small bar offers Comment (C), Ask (A), Edit (E); in comment mode the
-  same keys act on the hovered word or element. The composer opens in that mode and its send button names the action
-  (Comment, Ask Codex, Request edit). Inside any composer, Alt+1/2/3 switch mode. In review, A and R keep accept and
+  same keys act on the hovered word or element. The composer opens in that mode with the same send button as every
+  other composer; the mode control is the only place the mode shows. Inside any composer, Alt+1/2/3 switch mode. In review, A and R keep accept and
   reject because focus is on a change.
 - **Keyboard**: in comment mode, arrow keys move the target between elements, Shift+arrows extend to words; Enter
   opens the composer.
