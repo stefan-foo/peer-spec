@@ -9,7 +9,7 @@
 
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun, AgentSteering,
-    Enforcement, RunContainment,
+    Enforcement, RunContainment, RunWorkStep,
 };
 use peer_spec_core::conversations::{Message, MessagePage};
 use peer_spec_core::review::ProposalSummary;
@@ -49,6 +49,19 @@ pub async fn agent_run(
 ) -> Result<AgentRun, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| workbench.agent_run(&run_id)).await
+}
+
+/// Bounded provider-reported work evidence; absent capture remains null. Reading starts nothing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn run_work_steps(
+    launched: State<'_, LaunchedWorkbench>,
+    run_id: String,
+) -> Result<Option<Vec<RunWorkStep>>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.run_work_steps(&run_id)
+    })
+    .await
 }
 
 /// The run's snapshot, or `null` when no run has this identity. An error is not absence.

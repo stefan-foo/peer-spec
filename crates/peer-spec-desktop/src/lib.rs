@@ -263,6 +263,7 @@ pub fn run() {
             commands::editing::editing_options,
             commands::editing::save_editing_options,
             commands::agent_runs::agent_run,
+            commands::agent_runs::run_work_steps,
             commands::agent_runs::find_agent_run,
             commands::agent_runs::stop_agent,
             commands::agent_runs::agent_action,

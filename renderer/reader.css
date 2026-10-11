@@ -63,6 +63,15 @@ body {
 .discussion-message-menu:hover { background: color-mix(in srgb, CanvasText 10%, Canvas); }
 .discussion-message-menu:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
 .discussion-message-body { margin-left: 32px; }
+.discussion-agent-owner { color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.discussion-owner-1 { color: CanvasText; background: color-mix(in srgb, CanvasText 14%, Canvas); }
+.discussion-owner-2 { color: MarkText; background: color-mix(in srgb, Mark 30%, Canvas); }
+.discussion-work-line { font-size: 0.86em; color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.discussion-work-line summary { cursor: pointer; padding-block: 4px; }
+.discussion-work-line summary:focus-visible { outline: 2px solid LinkText; }
+.discussion-work-line ol { border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); padding-left: 16px; margin-left: 4px; }
+.discussion-work-line li { margin-block: 4px; overflow-wrap: anywhere; }
+.discussion-work-line li p { margin-block: 2px; white-space: pre-wrap; }
 /* Native message rows own their rounded surface; keep the web canvas transparent.
    Padding belongs to the measured root so font changes cannot clip the last line. */
 html:has(.native-message-body), body:has(.native-message-body) { background: transparent; }

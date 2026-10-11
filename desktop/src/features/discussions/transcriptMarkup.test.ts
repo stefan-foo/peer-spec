@@ -51,6 +51,9 @@ describe("transcriptMarkup", () => {
     expect(markup).toContain("<strong>Anna</strong>");
     expect(markup).toContain("<strong>Codex · Anna's agent</strong>");
     expect(markup).toContain("<strong>Claude Code</strong>");
+    expect(markup).toContain("for Anna");
+    expect(markup).toContain("for you");
+    expect(markup).toContain('title="Anna">A</span>');
   });
 
   it("says Sending… while the host has not confirmed a message and Not sent when it refused it", () => {

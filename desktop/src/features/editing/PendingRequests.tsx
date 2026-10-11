@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { Button, Icon, IconButton, type IconName } from "../../components";
 import type { EditingJob } from "../../generated/bindings";
 import { instructionExcerpt } from "./editingModel";
+import { sessionJobLabel } from "./oneSessionModel";
 
 import "./activity.css";
 
@@ -133,7 +134,9 @@ export function PendingRequests({
     return {
       id: job.job_id,
       text: job.instruction,
-      status: job.queue_position === null ? "Queued" : `Queued · ${String(job.queue_position)}`,
+      status:
+        sessionJobLabel(job) ??
+        (job.queue_position === null ? "Queued" : `Queued · ${String(job.queue_position)}`),
       actions,
     };
   });
