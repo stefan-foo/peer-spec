@@ -1,3 +1,4 @@
+import { addressedMode } from "./agentAddressing";
 import type {
   AgentActionIntent,
   AgentChoice,
@@ -363,6 +364,7 @@ export class ComposerSession {
       ...(this.current.saveFailure === null ? {} : { saveFailure: null }),
     });
     this.scheduleSave();
+    this.setMode(addressedMode(this.current.mode, projection.text));
     return true;
   }
 

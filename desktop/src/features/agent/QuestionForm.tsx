@@ -105,10 +105,27 @@ export function QuestionForm({
             role="group"
             tabIndex={-1}
             aria-label={`Question ${String(questionIndex + 1)}`}
+            onKeyDown={(event) => {
+              if (
+                !state.canEdit ||
+                guard.owns(event.nativeEvent) ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.metaKey ||
+                event.target instanceof HTMLInputElement
+              )
+                return;
+              const index = Number(event.key) - 1;
+              const option = question.options[index];
+              if (option === undefined || !/^[1-9]$/.test(event.key)) return;
+              event.preventDefault();
+              session.selectOption(question.id, option.label);
+              session.advanceAnswered();
+            }}
           >
             {question.header !== "" && <p className="agent-question-header">{question.header}</p>}
             <p className="agent-question-text">{question.question}</p>
-            {question.options.map((option) => {
+            {question.options.map((option, index) => {
               const selected = answers.length === 1 && answers[0] === option.label;
               return (
                 <button
@@ -117,12 +134,14 @@ export function QuestionForm({
                   className="agent-question-option"
                   aria-pressed={selected}
                   disabled={!state.canEdit}
+                  aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
                   onClick={() => {
                     session.selectOption(question.id, option.label);
                     session.advanceAnswered();
                   }}
                 >
                   <span className="agent-question-option-mark">
+                    <kbd>{String(index + 1)}</kbd>
                     <Icon name={selected ? "selected" : "unselected"} size={14} filled={selected} />
                   </span>
                   <span className="agent-question-option-text">

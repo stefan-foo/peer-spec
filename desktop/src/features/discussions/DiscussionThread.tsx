@@ -29,6 +29,7 @@ import { ThreadComposer } from "./ThreadComposer";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
+import { useTranscriptWork } from "./useTranscriptWork";
 
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
@@ -90,6 +91,7 @@ export function DiscussionThread({
   const state = useTranscript(selectedId);
   const controls = useReaderControls();
   const { transcript } = state;
+  const work = useTranscriptWork(selectedId, transcript?.messages);
   const conversation = transcript?.snapshot.conversation ?? null;
   // The detached window's page has no heading above the discussion, so its title is the page's h1.
   const Title = presentation === "page" ? "h1" : "h2";
@@ -191,8 +193,11 @@ export function DiscussionThread({
     () =>
       selectedId === null || messages === undefined || messages.length === 0
         ? null
-        : { document: transcriptKey(selectedId), markup: transcriptMarkup(messages, new Date(day)) },
-    [selectedId, messages, day],
+        : {
+            document: transcriptKey(selectedId),
+            markup: transcriptMarkup(messages, new Date(day), work?.work),
+          },
+    [selectedId, messages, day, work?.work],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -514,6 +519,9 @@ export function DiscussionThread({
         <p className="empty-state discussion-empty">No messages yet</p>
       )}
       <div className="discussion-transcript-area" data-empty={content === null || undefined}>
+        {work?.failure !== null && work?.failure !== undefined && (
+          <InlineNotice title="Couldn’t read work steps">{work.failure}</InlineNotice>
+        )}
         <ContentSurface
           title="Discussion"
           content={content}
