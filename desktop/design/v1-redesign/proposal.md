@@ -252,7 +252,7 @@ in the margin.
 | `--surface-chrome` | `#f5f6f8` | `#222327` | Navigator, bars, panel |
 | `--surface-raised` | `#ffffff` | `#2b2d32` | Popovers, floating panels, dialogs |
 | `--surface-hover` | `rgba(20,30,50,.05)` | `rgba(255,255,255,.06)` | Row hover |
-| `--surface-selected` | `rgba(20,30,50,.08)` | `rgba(255,255,255,.09)` | Selected row |
+| `--surface-selected` | `rgba(20,30,50,.12)` | `rgba(255,255,255,.09)` | Selected row |
 | `--line` | `#e2e4e9` | `#33353b` | Separators |
 | `--text` | `#1c1e22` | `#e7e8eb` | Primary text |
 | `--text-2` | `#565b64` | `#a9adb5` | Secondary (≥ 6:1) |
@@ -261,7 +261,8 @@ in the margin.
 | `--attention` | `#a55a00` | `#f0a845` | Needs you |
 | `--diff-add-fill` / `--diff-add-text` | `#e7f5ec` / `#17663a` | `rgba(63,185,107,.16)` / `#86dca8` | Inserted text |
 | `--diff-del-fill` / `--diff-del-text` | `#fdecec` / `#b42318` | `rgba(248,96,86,.15)` / `#ff9e95` | Removed text |
-| `--anchor` | `rgba(255,190,40,.28)` | `rgba(255,190,40,.20)` | Passage of the open thread |
+| `--anchor` | `rgba(245,166,0,.42)` | `rgba(255,190,40,.30)` | Passage of the open thread |
+| `--anchor-quiet` + `--anchor-line` | `rgba(245,166,0,.16)` + 2 px underline `rgba(190,120,0,.8)` | `rgba(255,190,40,.10)` + `rgba(240,180,60,.7)` | Other anchored passages: a tint plus an underline, so they read on white |
 
 Type: `--text-caption: 12px/16px`, `--text-body: 13px/18px`, `--text-row: 13px/18px 500`, `--text-section: 12px/16px 600`,
 `--text-title: 20px/26px 600`, `--prose: 15px/1.6`, `--prose-measure: 70ch`.
