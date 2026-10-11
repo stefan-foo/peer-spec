@@ -181,6 +181,36 @@ describe("MenuButton entries that keep the menu open", () => {
   });
 });
 
+describe("MenuButton content entries", () => {
+  it("skips headers and reaches an inline control's tab stop with the arrow keys", () => {
+    const view = mount(
+      h(MenuButton, {
+        label: "Model",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange: vi.fn(),
+        actions: [
+          { kind: "header", label: "Model" },
+          { label: "Astra", checked: true, onSelect: () => undefined },
+          { kind: "header", label: "Reasoning", separated: true },
+          {
+            kind: "control",
+            label: "Reasoning",
+            content: h("button", { type: "button", tabIndex: 0, className: "level" }, "Low"),
+          },
+        ],
+      }),
+    );
+    expect(view.container.querySelectorAll(".ps-menu-header")).toHaveLength(2);
+    expect(focused()).toBe("Astra");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(document.activeElement?.className).toBe("level");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(focused()).toBe("Astra");
+    view.unmount();
+  });
+});
+
 describe("besidePosition", () => {
   const viewport = { width: 800, height: 600 };
   const size = { width: 200, height: 100 };

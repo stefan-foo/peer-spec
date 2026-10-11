@@ -34,8 +34,8 @@
 
 .settings-title {
   margin: 0;
-  font-size: var(--font-size-callout);
-  font-weight: var(--font-weight-semibold);
+  font-size: 13px;
+  font-weight: 500;
 }
 
 /* Back points left: the disclosure chevron mirrored. */
@@ -359,16 +359,6 @@
   min-height: var(--size-row-height);
   padding: var(--space-3-5) 0;
   border-bottom: 1px solid var(--color-separator);
-}
-
-.settings-view .ps-popup-select {
-  height: var(--size-toolbar-item);
-  box-shadow: none;
-}
-
-.settings-view .ps-popup-chevrons {
-  color: var(--color-text-secondary);
-  background: transparent;
 }
 
 @media (max-width: 760px) {
@@ -727,12 +717,56 @@
 }
 
 .settings-reading-preview {
-  margin: 0;
-  padding: var(--space-4) var(--space-5);
+  margin: 14px 0 0;
+  padding: 16px 20px;
   overflow-wrap: break-word;
-  background: var(--color-field);
-  border: 0.5px solid var(--color-field-border);
-  border-radius: var(--radius-medium);
+  background: var(--surface-paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+}
+
+.settings-reading-preview p {
+  margin: 0;
+}
+.settings-reading-preview-heading {
+  font-size: 1.03em;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.settings-row-description {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.settings-size-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  overflow: hidden;
+}
+.settings-size-stepper button {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  font-size: 15px;
+  border: 0;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.settings-size-stepper button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.settings-size-stepper button:disabled {
+  color: var(--color-text-disabled);
+}
+.settings-size-stepper output {
+  min-width: 56px;
+  line-height: 26px;
+  text-align: center;
+  font-weight: 500;
+  border-inline: 1px solid var(--line);
 }
 
 /* Agent > Advanced: a disclosure and its checkbox rows. */
