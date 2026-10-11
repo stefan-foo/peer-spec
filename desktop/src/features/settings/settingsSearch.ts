@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext } from "react";
 
 /** The words of a search, lower-cased and trimmed; empty when nothing is searched. */
 export function normalizedQuery(text: string): string {
@@ -19,15 +19,9 @@ export function sectionMatches(query: string, title: string, names: readonly str
 export interface SettingsSearch {
   /** The normalized query; empty shows every row. */
   query: string;
-  /** The section's own title matches, so all of its rows show whatever their labels say. */
+  /** The section's own title matches, so all of its content shows whatever its terms say. */
   titleMatches: boolean;
 }
 
-/** Tells the rows of a section how the search filters them; the default shows everything. */
+/** Tells the `Searchable` rows and cards of a section how the search filters them; the default shows everything. */
 export const SettingsSearchContext = createContext<SettingsSearch>({ query: "", titleMatches: true });
-
-/** Whether a row labelled `label` shows under the current search. */
-export function useRowShown(label: string): boolean {
-  const { query, titleMatches } = useContext(SettingsSearchContext);
-  return titleMatches || matchesQuery(query, label);
-}
