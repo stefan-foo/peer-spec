@@ -337,6 +337,12 @@ The title-bar button reads **3 need you · 3 running** and opens **Agent work ac
 
 Each agent reply begins with a collapsible work line. It lists only retained provider-reported reasoning summaries, reads, searches, commands, edits and tool calls. During work the line follows run notices and shows elapsed time; when the turn settles it folds. Duration is the span of reported step observation times, since the core has no turn timestamps. Missing capture, duration and step completion stay explicit. Remote replies have no local work evidence. Replies carry their owner's initials and a stable colour; threads with several people also say **for <name>** (the local person is **you**).
 
+Streaming work evidence is saved about every 250 ms, and immediately on reported step completion
+and turn teardown, before the terminal outcome. A transcript reads all its local runs in one
+`conversation_work_steps` batch and follows conversation/run notices. Focused regression checks:
+`pwsh scripts/test-core.ps1 -p peer-spec-core work_steps --lib` and
+`pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings --lib`.
+
 Questions use vertical numbered choices, Previous / Next and a free-text field when the provider permits one. Number keys choose options while focus is outside the answer field. Home, Agent work and the thread share saved answers. `@agent` switches Comment to Ask and always addresses the sender's own agent. Ask and Edit need no mention; Home and project-page messages always address the agent.
 
 **One session** is available as a specification mode and as the default for new specifications in Settings › Agent › Edits; the panel's ⋯ menu changes one specification's mode (a change waits for running work). It preserves the core's `SingleWorker` value. Ask and Edit queue in one worker context and their replies return to their origin discussions. Pending requests say **In session · 2nd in line** and the composer shows **One session · 2nd in line** beside Send, using the core's session position (which includes the active request). Removal remains available until dispatch; Stop targets only the current run. A strip above the discussion list showing the session's current request, queue length, context meter and mode menu (SPEC-015 REQ-099.4) is added by a later increment, and the context meter itself waits for SPEC-012's reads.

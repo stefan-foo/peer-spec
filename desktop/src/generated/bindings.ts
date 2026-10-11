@@ -679,6 +679,16 @@ export type Conversation = {
 	latest_message_ordinal: number | null,
 };
 
+/**
+ *  One local run's committed work evidence for a conversation transcript. Missing capture is
+ *  explicit for older runs and turns that never started; status comes from the same row.
+ */
+export type ConversationRunWorkSteps = {
+	run_id: string,
+	status: AgentRunStatus,
+	steps: RunWorkStep[] | null,
+};
+
 /**  One conversation with the derived state its interface needs, read in one consistent snapshot. */
 export type ConversationSnapshot = {
 	conversation: Conversation,

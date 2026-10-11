@@ -5,6 +5,7 @@ import type {
   AgentQuestionDraft,
   AgentRun,
   AgentSteering,
+  ConversationRunWorkSteps,
   Message,
   MessagePage,
   ProposalSummary,
@@ -21,6 +22,11 @@ export function agentRun(runId: string): Promise<AgentRun> {
 /** Provider-reported work evidence; null means capture was not recorded. */
 export function runWorkSteps(runId: string): Promise<RunWorkStep[] | null> {
   return call("run_work_steps", { run_id: runId });
+}
+
+/** All local runs and their optional work capture, read in one conversation batch. */
+export function conversationWorkSteps(conversationId: string): Promise<ConversationRunWorkSteps[]> {
+  return call("conversation_work_steps", { conversation_id: conversationId });
 }
 
 /** `find_agent_run`: the run, or `null` when no run has this identity. An error is not absence. */
