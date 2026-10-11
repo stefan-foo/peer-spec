@@ -5,7 +5,6 @@ import { StepFailure } from "../window.mjs";
 import {
   addFixtureProject,
   assertHomeTitleBar,
-  FIXTURE_PROJECT_NAME,
   FIXTURE_SPECIFICATION,
   titleBarContents,
 } from "./fixture-project.mjs";
@@ -41,9 +40,8 @@ export async function run(app) {
   const cut = await window.truncatedTexts(".home-title, .sidebar-home-row");
   if (cut.length > 0) throw new StepFailure(`Home truncates: ${cut.join(", ")}`);
 
-  // Show a specification: Home leaves, and the Home row is no longer selected. Projects start
-  // collapsed (the expansion is not remembered across restarts), so open the project first.
-  await window.click(`[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_PROJECT_NAME)}] .tree-disclosure`);
+  // Show a specification: Home leaves, and the Home row is no longer selected. Projects are
+  // expanded unless collapsed (REQ-087.5).
   await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
   await window.waitUntil("Home to give way to the specification", async () => !(await homeShown(window)));
   if (await homeSelected(window)) throw new StepFailure("the Home row stays selected beside a specification");

@@ -8,6 +8,7 @@ pub(crate) mod deletion;
 mod drafts;
 mod export;
 mod inbox;
+mod marks;
 pub(crate) mod preferences;
 pub(crate) mod shared;
 mod snapshot;
@@ -19,6 +20,7 @@ pub use inbox::{
     DiscussionGroupCounts, DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
     DiscussionInboxRow,
 };
+pub use marks::{SpecificationMark, SpecificationMarks};
 pub use preferences::{ComposerPreferences, DiscussionComposerMode};
 pub(crate) use snapshot::has_following_person_message;
 pub use snapshot::{ConversationSnapshot, MESSAGE_PAGE_SIZE, MessagePage};
