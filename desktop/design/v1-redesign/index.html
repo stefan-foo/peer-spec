@@ -361,7 +361,11 @@ p { margin: 0; }
 .awv .fu { display: inline-flex; gap: 6px; align-items: center; font-size: 11.5px; border: 1px dashed var(--line); border-radius: 10px; padding: 0 4px 0 8px; color: var(--t2); }
 .awv .f { padding: 8px 14px; color: var(--t3); font-size: 12px; display: flex; gap: 8px; white-space: nowrap; }
 
-.mwrap { position: relative; display: inline-flex; min-width: 0; }
+.mwrap { position: relative; display: inline-flex; min-width: 0; flex-shrink: 1; overflow: visible; }
+.mwrap .model { max-width: 100%; }
+.mpop .mi b { white-space: nowrap; }
+.composer .rowc, .fc .rowc { min-width: 0; }
+.composer .send, .composer .mode, .fc .btn, .fc .mode { flex: none; }
 .mmenu { position: absolute; right: 0; bottom: calc(100% + 6px); width: 260px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 6px 0; z-index: 30; display: grid; text-align: left; white-space: normal; }
 .startc .mmenu, .fc .mmenu { bottom: auto; top: calc(100% + 6px); }
 .mmenu .mh { font-size: 11.5px; font-weight: 600; color: var(--t3); padding: 6px 12px 4px; }
@@ -447,6 +451,19 @@ p { margin: 0; }
 .ovtrack .ov-v { position: absolute; left: 0; right: 0; background: var(--hover); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); pointer-events: none; }
 .doc-scroll { scrollbar-width: none; }
 .doc-scroll::-webkit-scrollbar { display: none; }
+.selchip { position: absolute; z-index: 7; display: inline-flex; background: var(--raised); border-radius: 8px; box-shadow: var(--shadow); padding: 3px; gap: 2px; font-size: 12.5px; }
+.selchip span { padding: 3px 8px; border-radius: 6px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center; white-space: nowrap; }
+.selchip span:hover { background: var(--hover); }
+.mention { color: var(--acc); font-weight: 500; }
+.mention.agent { color: #7b61c9; }
+.msg .for { color: var(--t3); font-size: 12px; }
+.mpop { position: absolute; left: 10px; right: 10px; bottom: calc(100% - 4px); background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 6px 0; z-index: 20; }
+.mpop .mh { font-size: 11.5px; font-weight: 600; color: var(--t3); padding: 4px 12px; }
+.mpop .mi { display: flex; gap: 8px; align-items: center; padding: 5px 12px; }
+.mpop .mi.on { background: var(--selected); }
+.mpop .mi small { color: var(--t3); font-size: 11.5px; margin-left: auto; }
+.mpop .mi.off { opacity: .55; }
+.composer { position: relative; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -466,7 +483,7 @@ p { margin: 0; }
 .doc.cm .hov.wordy { background: transparent; outline-color: color-mix(in srgb, var(--acc) 45%, transparent); }
 .wh { position: absolute; pointer-events: none; border-radius: 3px; background: color-mix(in srgb, var(--acc) 22%, transparent); box-shadow: 0 0 0 1.5px var(--acc); z-index: 3; }
 .pick { background: color-mix(in srgb, var(--acc) 20%, transparent); border-radius: 3px; box-shadow: 0 0 0 1.5px var(--acc); }
-.fc { position: absolute; z-index: 8; width: 340px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 10px; display: grid; gap: 8px; cursor: default; }
+.fc { position: absolute; z-index: 8; width: 420px; background: var(--raised); border-radius: 10px; box-shadow: var(--shadow); padding: 10px; display: grid; gap: 8px; cursor: default; }
 .fc .q { font-size: 12px; color: var(--t2); border-left: 2px solid var(--acc); padding-left: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fc .q b { color: var(--t1); font-weight: 600; }
 .fc textarea { font: 13px/18px var(--f-app); color: var(--t1); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; min-height: 56px; resize: none; outline: none; }
@@ -727,6 +744,18 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
   <div class="prose">
     <p>Today SPEC-009 keeps agents local: each person's Ask runs on their own machine, and guests cannot run the host's agent. That keeps credentials and cost with each person, but a guest's edit request needs the host to run it. The proposal keeps both modes (at the same time, one at a time) and adds one routing rule, which works in either mode: <b>every request belongs to the thread and person it came from</b>. The agent mode (at the same time, one at a time) governs edits only; questions (Ask) never wait for edits or for each other, in either mode. Answers and clarifying questions go back to that thread, so Avery's question reaches Avery, not the host. Only what needs host authority reaches the host: allowing a guest's request to run on the host's agent (setting: ask me first, allow, off) and accepting changes.</p>
   </div>
+  <h3>Mentions when several people share a thread</h3>
+  <div class="prose"><p>Typing <b>@</b> lists agents first, then the people in the session. An agent mention is a shortcut for the mode: <code>@codex</code> sends the message as Ask, <code>@codex edit</code> as an edit request; a message without one follows the mode control. A person mention notifies that person and puts the thread in their "needs you". Open the "Keyset paging" thread in the prototype for the example below.</p></div>
+  <div class="tw"><table class="t">
+    <thead><tr><th>Message</th><th>What happens</th></tr></thead>
+    <tbody>
+      <tr><td>Avery: "Is keyset paging needed with 500 discussions?" (Comment)</td><td>A comment. No agent runs. You and other thread participants see it as unread.</td></tr>
+      <tr><td>You: "@Avery activity order changes while you scroll… @codex how much does the inbox query cost?"</td><td>Avery is notified. The question runs on <b>your</b> agent; the answer is labelled "Codex · for you".</td></tr>
+      <tr><td>Codex (for you): "…Do you want me to add the scale assumption to REQ-077?"</td><td>The clarifying question goes to <b>you</b>, the person who asked; it counts in your "needs you", not Avery's.</td></tr>
+      <tr><td>Avery: "@codex does the Swift app page the same way?"</td><td>Runs on <b>Avery's</b> agent, on her machine; the answer is labelled "for Avery" and only she is asked follow-up questions.</td></tr>
+      <tr><td>Milo: "@codex edit add a sequence diagram"</td><td>An edit request from a guest. With the host setting "Ask me first", it waits on your Allow; then it runs on your agent, and its changes need your acceptance. Questions it raises go to Milo.</td></tr>
+    </tbody>
+  </table></div>
   <h3>Code and diagrams</h3>
   <div class="prose">
     <p>Specifications describe architecture, so they cite code and draw diagrams. A citation such as <code>discussions/owner.rs:41</code> opens a read-only <b>code peek</b> in the panel, highlighted, with the cited lines marked and "Open in editor"; the agent reads the same file when it answers. Mermaid diagrams render in place with pan and zoom (already built). Source view stays for the raw Markdown. Code blocks keep syntax highlighting. Try the citation under REQ-079 in the prototype.</p>
@@ -817,6 +846,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
   </table></div>
   <h3>Comment anywhere</h3>
   <div class="prose"><p>Today a comment starts from a "+" on a hovered block, so every comment is about a whole block. In comment mode (<kbd>C</kbd>, or Comment in the document bar) the pointer picks its own target: over a word it boxes the word, over empty space it outlines the smallest element (paragraph, list item, heading, table cell, code block, diagram), and dragging selects an exact range. A click drops a pin and opens a small composer right there; after Send the pin stays in the text as the author's avatar, and the thread continues in the Discussions panel. Rings on pins say what the thread needs: amber for you, accent for changes to review. Try it in the prototype.</p>
+  <p><b>Choosing the mode before the composer opens.</b> With text selected, a small bar offers Comment <kbd>C</kbd>, Ask <kbd>A</kbd> and Edit <kbd>E</kbd>; in comment mode the same keys act on the word or element under the pointer. The composer then opens in that mode, and its send button says what will happen: Comment, Ask Codex or Request edit. Inside a composer, <kbd>Alt</kbd>+<kbd>1</kbd>/<kbd>2</kbd>/<kbd>3</kbd> switch mode. In review, A and R keep their meaning (accept, reject) because focus is on a change, not on text.</p>
   <p>The core already supports this. <code>resolve_rendered_selection</code> turns any rendered selection into exact source coordinates, and passage anchors re-attach at character level after edits, so word, element and selection comments need no change to anchors or storage. The work is in the renderer (hover targeting, pin layout, two new protocol messages) and the interface.</p></div>
   <div class="prose"><p>Rules: only <code>transform</code> and <code>opacity</code> animate (plus the one-time grid change); every transition can be reversed mid-way; nothing animates on first render, during window resize, or while dragging a divider.</p></div>
   <div class="three">
@@ -1120,10 +1150,22 @@ function panel(overlay) {
       <div class="filters"><span class="chip-sel">Open ${ic("down")}</span><span class="chip-sel" title="All, this document, or whole specification">All places ${ic("down")}</span><span class="grow"></span><span class="chip-sel emode" data-act="emode-toggle" title="How edits run in this specification. Questions always run right away.">Edits: ${S.editMode === "seq" ? "in order" : "parallel"} ${ic("down")}</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
-  const thread = d && d.mine ? `<div class="pane thread" id="threadpane">
+  const shared3 = `<div class="pane thread" id="threadpane">
+      <div class="th-scroll">
+        <div class="quote" data-act="marker" data-d="d3"><b>requirements.md · REQ-078</b>The bell SHALL show the same groups…</div>
+        <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:02 · comment</div><p>Is keyset paging needed with 500 discussions? Offset paging would be simpler.</p></div>
+        <div class="msg"><div class="who"><span class="av" style="width:18px;height:18px;font-size:8px">AE</span><b>You</b>9:05 · ask</div><p><span class="mention">@Avery</span> activity order changes while you scroll, so offsets skip rows. <span class="mention agent">@codex</span> how much does the inbox query cost at 500 and at 5,000 discussions?</p></div>
+        <div class="msg"><div class="who"><b>Codex</b><span class="for">for you · gpt-5.5-codex · 9:06</span></div><p>At 500 rows both are under 2 ms. At 5,000, offset paging re-sorts the whole inbox per page; keyset stays constant. Do you want me to add the scale assumption to REQ-077?</p><div class="acts" style="display:flex;gap:6px"><button class="btn">Yes, add it</button><button class="btn quiet">No</button></div></div>
+        <div class="msg"><div class="who"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span><b>Avery</b>9:08 · ask</div><p><span class="mention agent">@codex</span> does the Swift app page the same way?</p></div>
+        <div class="run"><span class="spin"></span>Codex is answering Avery · on Avery's machine · 0:12</div>
+      </div>
+      <div class="composer"><div class="mpop"><div class="mh">Agents</div><div class="mi on"><b>@codex</b><span>Ask</span><small>runs on your machine</small></div><div class="mi"><b>@codex edit</b><span>Request an edit</span><small>you accept the changes</small></div><div class="mi off"><b>@claude</b><span>Claude Code</span><small>not set up</small></div><div class="mh">People in this session</div><div class="mi"><span class="av p2" style="width:18px;height:18px;font-size:8px">MK</span>Milo<small>contributor · reading</small></div><div class="mi"><span class="av p3" style="width:18px;height:18px;font-size:8px">AP</span>Avery<small>viewer · in this thread</small></div></div>
+        <div class="ta typed">Thanks. @co</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    </div>`;
+  const thread = d && d.id === "d3" ? shared3 : d && d.mine ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll"><div class="quote"><b>requirements.md · your selection</b>${d.quote.slice(0, 160)}</div>
         <div class="msg"><div class="who"><b>You</b>now</div><p>${d.pre}</p></div>
-        ${d.ask ? '<div class="run"><span class="spin"></span>Codex is working · reading requirements.md</div>' : '<div class="run" style="color:var(--t3)">Comment saved. Ask Codex from the composer when you want an answer.</div>'}</div>
+        ${d.mode === "edit" ? '<div class="run"><span class="spin"></span>Codex is preparing an edit · requirements.md</div>' : d.ask ? '<div class="run"><span class="spin"></span>Codex is working · reading requirements.md</div>' : '<div class="run" style="color:var(--t3)">Comment saved. Ask Codex from the composer when you want an answer.</div>'}</div>
       <div class="composer"><div class="ta">Reply, or ask Codex to change the document…</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("thread")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     </div>` : d ? `<div class="pane thread" id="threadpane">
       <div class="th-scroll">
@@ -1275,20 +1317,32 @@ function applyAnchors() {
     const host = mark(S.draft, "draft", null, "AE"); if (!host) return;
     const box = local(host.getBoundingClientRect()), docW = doc.clientWidth;
     const what = S.draft.kind === "el" ? `whole ${S.draft.tag}` : S.draft.kind === "word" ? "word" : "selection";
-    doc.insertAdjacentHTML("beforeend", `<div class="fc" id="fc" style="top:${box.bottom + 8}px;left:${Math.max(0, Math.min(box.left, docW - 350))}px">
+    doc.insertAdjacentHTML("beforeend", `<div class="fc" id="fc" style="top:${box.bottom + 8}px;left:${Math.max(0, Math.min(box.left, docW - 430))}px">
       <div class="q"><b>${what}</b> · ${S.draft.text.slice(0, 80)}</div>
       <textarea id="fc-ta" aria-label="Comment" placeholder="Comment, or ask Codex about this ${what.replace("whole ", "")}…"></textarea>
-      <div class="rowc"><span class="mode"><span class="${S.draftMode === "comment" ? "on" : ""}" data-act="fc-mode" data-m="comment">Comment</span><span class="${S.draftMode !== "comment" ? "on" : ""}" data-act="fc-mode" data-m="ask">Ask</span><span data-act="fc-mode" data-m="ask">Edit</span></span><span class="grow"></span>${modelChip("fc")}<button class="btn quiet" data-act="fc-cancel">Cancel</button><button class="btn primary" data-act="fc-send">Send</button></div></div>`);
+      <div class="rowc"><span class="mode">${[["comment", "Comment", "1"], ["ask", "Ask", "2"], ["edit", "Edit", "3"]].map(([m, l, k]) => `<span class="${S.draftMode === m ? "on" : ""}" data-act="fc-mode" data-m="${m}" title="${l} · Alt+${k}">${l}</span>`).join("")}</span><span class="grow"></span>${S.draftMode === "comment" ? "" : modelChip("fc")}<button class="btn primary" data-act="fc-send" title="Enter to send · Esc to cancel">${{ comment: "Comment", ask: "Ask Codex", edit: "Request edit" }[S.draftMode]}</button></div></div>`);
     if (!reduce) $("#fc", mock).animate([{ opacity: 0, transform: "translateY(-4px)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE });
     setTimeout(() => $("#fc-ta", mock)?.focus(), 0);
   }
 }
 function keepDraft(fn) { const v = $("#fc-ta", mock)?.value; fn(); if (v) { const ta = $("#fc-ta", mock); if (ta) ta.value = v; } }
-function startDraft(a) { S.draft = a; S.draftMode = S.draftMode || "ask"; render(); }
+function startDraft(a, mode) { S.draft = a; S.draftMode = mode || S.draftMode || "comment"; hideSelChip(); render(); }
+const targetTag = (el) => ({ H1: "heading", H2: "heading", H3: "heading", P: "paragraph", LI: "list item", TD: "cell", TH: "cell", PRE: "code block", BLOCKQUOTE: "quote" }[el.tagName]);
+function targetFromHover() {
+  const h = S.hover; if (!h || !h.el.isConnected) return null;
+  if (h.w) { const [a, b] = offsetsIn(h.el, h.w); return { idx: targets().indexOf(h.el), kind: "word", s: a, e: b, text: h.w.toString() }; }
+  return { idx: targets().indexOf(h.el), kind: "el", tag: targetTag(h.el), text: h.el.textContent.trim() };
+}
+function hideSelChip() { S.sel = null; $(".selchip", mock)?.remove(); }
+function showSelChip(range, target) {
+  hideSelChip(); S.sel = target;
+  const b = local(range.getBoundingClientRect());
+  docOf().insertAdjacentHTML("beforeend", `<div class="selchip" style="top:${b.top - 34}px;left:${b.left}px"><span data-act="sel-mode" data-m="comment">Comment <kbd>C</kbd></span><span data-act="sel-mode" data-m="ask">Ask <kbd>A</kbd></span><span data-act="sel-mode" data-m="edit">Edit <kbd>E</kbd></span></div>`);
+}
 function sendDraft() {
   const ta = $("#fc-ta", mock), text = (ta?.value || "").trim() || `About “${S.draft.text.slice(0, 40)}”`;
   const id = "u" + ++S.seq;
-  discussions.push({ id, t: text.length > 60 ? text.slice(0, 57) + "…" : text, who: "You", age: "now", pre: text, grp: "open", mine: true, quote: S.draft.text, ask: S.draftMode !== "comment", st: S.draftMode !== "comment" ? "w" : undefined });
+  discussions.push({ id, t: text.length > 60 ? text.slice(0, 57) + "…" : text, who: "You", age: "now", pre: text, grp: "open", mine: true, quote: S.draft.text, ask: S.draftMode !== "comment", mode: S.draftMode, st: S.draftMode === "edit" ? "edit" : S.draftMode === "ask" ? "ask" : undefined });
   S.mine.push({ ...S.draft, id }); S.draft = null; S.cmode = false;
   if (S.effPnl === "closed") S.pnl = "pinned";
   openThread(id);
@@ -1299,13 +1353,19 @@ mock.addEventListener("mousemove", (e) => {
   const el = e.target.closest(TARGETS); const w = el ? wordAt(e.clientX, e.clientY) : null;
   doc.querySelectorAll(".hov").forEach((x) => x !== el && x.classList.remove("hov", "wordy"));
   if (!el) { clearHover(); return; }
-  el.classList.add("hov"); el.classList.toggle("wordy", !!w);
+  el.classList.add("hov"); el.classList.toggle("wordy", !!w); S.hover = { el, w };
   let wh = $(".wh", doc);
   if (w) { const b = local(w.getBoundingClientRect()); if (!wh) { doc.insertAdjacentHTML("beforeend", '<div class="wh"></div>'); wh = $(".wh", doc); } Object.assign(wh.style, { left: b.left - 2 + "px", top: b.top - 1 + "px", width: b.width + 4 + "px", height: b.height + 2 + "px" }); }
   else wh?.remove();
 });
-function clearHover() { const d = docOf(); if (!d) return; d.querySelectorAll(".hov").forEach((x) => x.classList.remove("hov", "wordy")); $(".wh", d)?.remove(); }
+function clearHover() { S.hover = null; const d = docOf(); if (!d) return; d.querySelectorAll(".hov").forEach((x) => x.classList.remove("hov", "wordy")); $(".wh", d)?.remove(); }
 mock.addEventListener("mouseup", (e) => {
+  if (!S.cmode && !S.draft && ["read", "thread"].includes(S.scene) && !e.target.closest(".selchip")) {
+    const sel = getSelection(); if (!sel || sel.isCollapsed) { hideSelChip(); return; }
+    const r = sel.getRangeAt(0), host = (r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentElement : r.commonAncestorContainer).closest(TARGETS);
+    if (!host || !docOf()?.contains(host)) return;
+    const [a, b] = offsetsIn(host, r); showSelChip(r, { idx: targets().indexOf(host), kind: "sel", s: a, e: b, text: r.toString() }); return;
+  }
   if (!S.cmode || S.draft) return;
   const sel = getSelection(); if (!sel || sel.isCollapsed) return;
   const r = sel.getRangeAt(0), el = (r.commonAncestorContainer.nodeType === 3 ? r.commonAncestorContainer.parentElement : r.commonAncestorContainer).closest(TARGETS);
@@ -1518,6 +1578,7 @@ mock.addEventListener("click", (e) => {
   else if (a === "cmode") { S.cmode = !S.cmode; S.draft = null; render(); mock.focus({ preventScroll: true }); }
   else if (a === "fc-cancel") { S.draft = null; render(); }
   else if (a === "fc-send") sendDraft();
+  else if (a === "sel-mode") { const t2 = S.sel; getSelection().removeAllRanges(); startDraft(t2, t.dataset.m); }
   else if (a === "fc-mode") { S.draftMode = t.dataset.m; const v = $("#fc-ta", mock)?.value; render(); if (v) $("#fc-ta", mock).value = v; }
   else if (a === "agents") { S.agents = !S.agents; render(); const w = $("#awv", mock); if (w && !reduce) w.animate([{ opacity: 0, transform: "scale(.98)" }, { opacity: 1, transform: "none" }], { duration: 120, easing: EASE }); }
   else if (a === "open-thread" || a === "marker") openThread(t.dataset.d);
@@ -1543,7 +1604,11 @@ mock.addEventListener("mousemove", (e) => {
 mock.addEventListener("mouseleave", () => clearTimeout(S.et));
 mock.addEventListener("keydown", (e) => {
   const k = e.key.toLowerCase();
-  if (e.target.tagName === "TEXTAREA") { if (k === "enter" && !e.shiftKey) { e.preventDefault(); sendDraft(); } else if (k === "escape") { if (S.modelMenu) { S.modelMenu = null; keepDraft(render); } else { S.draft = null; render(); } } return; }
+  if (e.target.tagName === "TEXTAREA") { if (e.altKey && ["1", "2", "3"].includes(e.key)) { e.preventDefault(); S.draftMode = ["comment", "ask", "edit"][+e.key - 1]; keepDraft(render); $("#fc-ta", mock)?.focus(); return; }
+    if (k === "enter" && !e.shiftKey) { e.preventDefault(); sendDraft(); } else if (k === "escape") { if (S.modelMenu) { S.modelMenu = null; keepDraft(render); } else { S.draft = null; render(); } } return; }
+  const modeKey = { c: "comment", a: "ask", e: "edit" }[k];
+  if (modeKey && !e.ctrlKey && !e.metaKey && !e.altKey && S.sel) { const t2 = S.sel; getSelection().removeAllRanges(); startDraft(t2, modeKey); return; }
+  if (modeKey && !e.ctrlKey && !e.metaKey && !e.altKey && S.cmode && !S.draft && S.hover) { const t2 = targetFromHover(); if (t2) { startDraft(t2, modeKey); return; } }
   if (k === "c" && !e.ctrlKey && !e.metaKey && !e.altKey && ["read", "thread"].includes(S.scene)) { S.cmode = !S.cmode; S.draft = null; render(); return; }
   if (k === "escape" && S.share) { S.share = false; render(); return; }
   if (k === "escape" && S.code) { S.code = false; render(); return; }
