@@ -31,7 +31,8 @@ export interface ModelDefaultRowProps {
  * One model and reasoning pair that saves when either pop-up changes. Choosing a model resets the
  * effort to the model's default, so a saved pair is always valid. A saved model the provider no
  * longer lists stays selected and marked, never replaced. While nothing is saved the row can copy
- * the discussion default (a copy, labelled as one; the core has no inheritance).
+ * the discussion default from a button in the row (a copy, labelled as one; the core has no
+ * inheritance, so there is no "same as Discussions" choice).
  */
 export function ModelDefaultRow({
   label,
@@ -57,48 +58,44 @@ export function ModelDefaultRow({
   const locked = choice.busy || discovering || models === null;
 
   return (
-    <>
-      <SettingsRow label={label} info={info} status={choice.status} onRetry={choice.retry}>
-        <span className="agent-model-choice">
-          {view.unavailable && (
-            <span className="agent-model-warning" role="img" aria-label="Saved model unavailable">
-              <Icon name="warning" size={14} filled />
-            </span>
-          )}
-          <PopUpButton<string>
-            label={`${label} model`}
-            options={view.modelOptions}
-            value={view.modelValue}
-            disabled={locked}
-            onChange={(key) => {
-              const next = pairForModel(loadedModels, key);
-              if (next !== undefined) choice.choose({ pair: next });
-            }}
-          />
-          <PopUpButton<string>
-            label={`${label} reasoning`}
-            options={view.effortOptions}
-            value={view.effortValue}
-            disabled={locked || pair === null || view.unavailable}
-            onChange={(effort) => {
-              if (pair !== null) choice.choose({ pair: { ...pair, reasoning_effort: effort } });
-            }}
-          />
-        </span>
-      </SettingsRow>
+    <SettingsRow label={label} info={info} status={choice.status} onRetry={choice.retry}>
       {saved === null && copyFrom !== null && (
-        <div className="agent-model-copy">
-          <Button
-            size="small"
-            disabled={choice.busy}
-            onClick={() => {
-              choice.choose({ pair: copyFrom });
-            }}
-          >
-            Copy discussion default
-          </Button>
-        </div>
+        <Button
+          size="small"
+          disabled={choice.busy}
+          onClick={() => {
+            choice.choose({ pair: copyFrom });
+          }}
+        >
+          Copy discussion default
+        </Button>
       )}
-    </>
+      <span className="agent-model-choice">
+        {view.unavailable && (
+          <span className="agent-model-warning" role="img" aria-label="Saved model unavailable">
+            <Icon name="warning" size={14} filled />
+          </span>
+        )}
+        <PopUpButton<string>
+          label={`${label} model`}
+          options={view.modelOptions}
+          value={view.modelValue}
+          disabled={locked}
+          onChange={(key) => {
+            const next = pairForModel(loadedModels, key);
+            if (next !== undefined) choice.choose({ pair: next });
+          }}
+        />
+        <PopUpButton<string>
+          label={`${label} reasoning`}
+          options={view.effortOptions}
+          value={view.effortValue}
+          disabled={locked || pair === null || view.unavailable}
+          onChange={(effort) => {
+            if (pair !== null) choice.choose({ pair: { ...pair, reasoning_effort: effort } });
+          }}
+        />
+      </span>
+    </SettingsRow>
   );
 }

@@ -104,6 +104,19 @@
   font-size: var(--font-size-body);
 }
 
+/* Section rows are single lines, 28 px tall. */
+.settings-nav .ps-list-row {
+  display: flex;
+  align-items: center;
+  padding-block: 0;
+  padding-inline: var(--space-3);
+}
+
+.settings-nav .ps-list-row > .settings-nav-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
 /* One line; a title too long for a narrower navigation is cut with an ellipsis and has a tooltip. */
 .settings-nav-title {
   flex: 1 1 auto;
@@ -138,7 +151,7 @@
 
 .settings-header h2 {
   margin: 0;
-  font-size: var(--font-size-title3);
+  font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
 }
 
@@ -235,35 +248,6 @@
   margin: 0;
   min-width: 0;
   user-select: text;
-}
-
-/* A path is one line: its start is shortened first and the last two segments stay (PathText). */
-.settings-path {
-  display: flex;
-  min-width: 0;
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-callout);
-  white-space: pre;
-  user-select: text;
-}
-
-.settings-path-head,
-.settings-path-tail {
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.settings-path-head {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-/* The tail keeps its full text unless it alone is wider than the line. */
-.settings-path-tail {
-  flex: 0 0 auto;
-  max-width: 100%;
 }
 
 .settings-list {
@@ -460,8 +444,9 @@
 }
 
 /*
- * A setting row: label, control, info column (20) and a status column of fixed width, so a status
- * appearing never moves the control. A failed write adds a notice with Retry under the row.
+ * A setting row: the label with its info icon and save status, then the control flush with the end
+ * of the section, so a status appearing never moves the control. A hairline closes the row. A
+ * failed write adds a notice with Retry under the row.
  */
 .settings-row {
   display: grid;
@@ -469,10 +454,19 @@
    * The label takes its full width (one line) while the window allows, and wraps at its longest
    * word before it would overflow; the control column shrinks, so the two never overlap.
    */
-  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr) 20px 56px;
-  column-gap: var(--space-3);
+  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr);
+  column-gap: var(--space-4);
   align-items: center;
   min-height: var(--size-row-height);
+  padding: var(--space-3-5) 0;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.settings-row-heading {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
 }
 
 .settings-row-label {
@@ -517,17 +511,10 @@
   outline-offset: 0;
 }
 
-.settings-row-info {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .settings-row-status {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  justify-content: flex-end;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
 }
@@ -644,9 +631,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--color-separator);
-  border-radius: var(--radius-medium);
+  border-radius: var(--radius-field);
 }
 
 .agent-provider-line {
@@ -654,6 +641,45 @@
   gap: var(--space-3);
   align-items: center;
   min-height: var(--size-control-height);
+}
+
+/* The state dot: green when ready, the warning color when it cannot run turns, quiet otherwise. */
+.agent-provider-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--color-text-tertiary);
+  border-radius: var(--radius-round);
+}
+
+.agent-provider-dot[data-state="ready"] {
+  background: var(--diff-add-text);
+}
+
+.agent-provider-dot[data-state="unavailable"] {
+  background: var(--color-warning);
+}
+
+/* The program's path takes the line's room; its start gives way first (PathText). */
+.agent-provider-path {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+}
+
+.agent-provider-state::before {
+  margin-right: var(--space-3);
+  color: var(--color-text-tertiary);
+  content: "·";
+}
+
+.agent-provider-more {
+  font-size: var(--font-size-callout);
+}
+
+.agent-provider-more > .agent-provider-detail {
+  margin-top: var(--space-3);
 }
 
 .agent-provider-name {
@@ -728,13 +754,6 @@
 .agent-model-warning {
   display: inline-flex;
   color: var(--color-warning);
-}
-
-/* Offered under an unset row, at the control's edge. */
-.agent-model-copy {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: calc(-1 * var(--space-2));
 }
 
 @media (forced-colors: active) {
