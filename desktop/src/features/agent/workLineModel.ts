@@ -1,4 +1,5 @@
 import type { AgentRunStatus, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
+import { pluralize } from "../../components/pluralize";
 import { isActiveStatus } from "./runPresentation";
 
 /** Display metadata for reported work; duration covers observed steps, never an inferred turn. */
@@ -54,7 +55,7 @@ export function workLineModel(
   ];
   const activities = counts.flatMap(([kind, one, many]) => {
     const count = reported.filter((step) => step.kind === kind).length;
-    return count === 0 ? [] : [`${String(count)} ${count === 1 ? one : many}`];
+    return count === 0 ? [] : [pluralize(count, one, many)];
   });
   const heading = active ? "Working" : status === "Completed" ? "Worked" : status === null ? "Work" : status;
   return {

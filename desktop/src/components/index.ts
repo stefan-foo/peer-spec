@@ -12,6 +12,7 @@ export { InfoButton, type InfoButtonProps } from "./InfoButton";
 export { InlineNotice, type InlineNoticeProps, type NoticeSeverity } from "./InlineNotice";
 export { LoadingStatus, loadingDelayMs, type LoadingStatusProps } from "./LoadingStatus";
 export { formatBytes } from "./formatBytes";
+export { pluralize } from "./pluralize";
 export { nextIndexForKey, type NavigationAxes, type NavigationOptions } from "./indexNavigation";
 export {
   MenuButton,
