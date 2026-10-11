@@ -1,10 +1,11 @@
+import { pluralize } from "../../components/pluralize";
 import type { SpecificationMark, SpecificationMarks } from "../../generated/bindings";
 
 /** The marks of the specifications that have one, by specification id. */
 export type MarksBySpecification = ReadonlyMap<string, SpecificationMarks>;
 
 function discussions(count: number): string {
-  return count === 1 ? "1 discussion" : `${String(count)} discussions`;
+  return pluralize(count, "discussion");
 }
 
 /**
@@ -34,4 +35,22 @@ export function markDescription(marks: SpecificationMarks): string {
 /** The marks indexed by specification id; a specification without a mark is absent. */
 export function marksById(marks: readonly SpecificationMarks[]): MarksBySpecification {
   return new Map(marks.map((entry) => [entry.specification_id, entry]));
+}
+
+/** Both hold the same marks with the same counts, whatever the order they were read in. */
+export function sameMarks(first: MarksBySpecification, second: MarksBySpecification): boolean {
+  if (first.size !== second.size) return false;
+  for (const [id, held] of first) {
+    const other = second.get(id);
+    if (
+      other === undefined ||
+      other.mark !== held.mark ||
+      other.needs_you !== held.needs_you ||
+      other.changes_to_review !== held.changes_to_review ||
+      other.working !== held.working
+    ) {
+      return false;
+    }
+  }
+  return true;
 }

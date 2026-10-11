@@ -2,7 +2,7 @@ import type { ReactElement, ReactNode } from "react";
 
 import { Button, Icon, InfoButton, InlineNotice } from "../../components";
 import type { RowStatus } from "./savedChoice";
-import { useRowShown } from "./settingsSearch";
+import { Searchable } from "./Searchable";
 
 /** Props of {@link SettingsRow}. */
 export interface SettingsRowProps {
@@ -38,7 +38,7 @@ function RowStatusView({ status }: { status: RowStatus }): ReactElement {
 /**
  * One setting: its label at the start, the control at the end, an info column and a status column
  * of fixed width (so a status appearing never moves the control). A failed write shows its notice
- * and Retry under the row. A row whose label the Settings search does not match is not rendered.
+ * and Retry under the row. A row whose label the Settings search does not match is not rendered (`Searchable`).
  */
 export function SettingsRow({
   label,
@@ -47,26 +47,26 @@ export function SettingsRow({
   children,
   status = { kind: "idle" },
   onRetry,
-}: SettingsRowProps): ReactElement | null {
-  const shown = useRowShown(label);
-  if (!shown) return null;
+}: SettingsRowProps): ReactElement {
   return (
-    <div className="settings-row">
-      <span className="settings-row-label">
-        {label}
-        {tag !== undefined && <span className="settings-tag">{tag}</span>}
-      </span>
-      <div className="settings-row-control">{children}</div>
-      <span className="settings-row-info">
-        {info !== undefined && <InfoButton title={info.title} details={info.details} />}
-      </span>
-      <RowStatusView status={status} />
-      {status.kind === "failed" && (
-        <div className="settings-row-notice">
-          <InlineNotice>{status.message}</InlineNotice>
-          {onRetry !== undefined && <Button onClick={onRetry}>Retry</Button>}
-        </div>
-      )}
-    </div>
+    <Searchable terms={[label]}>
+      <div className="settings-row">
+        <span className="settings-row-label">
+          {label}
+          {tag !== undefined && <span className="settings-tag">{tag}</span>}
+        </span>
+        <div className="settings-row-control">{children}</div>
+        <span className="settings-row-info">
+          {info !== undefined && <InfoButton title={info.title} details={info.details} />}
+        </span>
+        <RowStatusView status={status} />
+        {status.kind === "failed" && (
+          <div className="settings-row-notice">
+            <InlineNotice>{status.message}</InlineNotice>
+            {onRetry !== undefined && <Button onClick={onRetry}>Retry</Button>}
+          </div>
+        )}
+      </div>
+    </Searchable>
   );
 }

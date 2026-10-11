@@ -1,5 +1,6 @@
 import { useEffect, useSyncExternalStore } from "react";
 
+import { ValueStore } from "../../app/valueStore";
 import type { DocumentReading } from "../../generated/bindings";
 import { readingHistory, recentSpecifications, recordDocumentReading } from "../../ipc/catalog";
 import { describeFailure, hasHost } from "../../ipc/host";
@@ -43,9 +44,8 @@ const documentKeyOf = (reading: Pick<DocumentReading, "specification_id" | "rela
  * Positions are ten-thousandths of the scrollable height, so they survive another text size or width.
  */
 export class ReadingRecords {
-  private snapshot: ReadingSnapshot = { loaded: false, failure: null, recent: [] };
+  private readonly store = new ValueStore<ReadingSnapshot>({ loaded: false, failure: null, recent: [] });
   private positions = new Map<string, DocumentReading>();
-  private readonly listeners = new Set<() => void>();
   private starting: Promise<void> | null = null;
   private pending: { reading: DocumentReading; timer: ReturnType<typeof setTimeout> } | null = null;
 
@@ -64,34 +64,28 @@ export class ReadingRecords {
       for (const reading of [...history].reverse()) {
         if (!this.positions.has(documentKeyOf(reading))) this.positions.set(documentKeyOf(reading), reading);
       }
-      const newer = this.snapshot.recent.filter(
-        (held) => !recent.some((read) => read.specification_id === held.specification_id),
-      );
+      const newer = this.store
+        .get()
+        .recent.filter((held) => !recent.some((read) => read.specification_id === held.specification_id));
       this.set({ loaded: true, failure: null, recent: [...newer, ...recent] });
     } catch (error: unknown) {
       this.set({ loaded: true, failure: describeFailure(error) });
     }
   }
 
-  readonly subscribe = (listener: () => void): (() => void) => {
-    this.listeners.add(listener);
-    return () => {
-      this.listeners.delete(listener);
-    };
-  };
+  readonly subscribe = this.store.subscribe;
 
-  readonly getSnapshot = (): ReadingSnapshot => this.snapshot;
+  readonly getSnapshot = this.store.get;
 
   private set(change: Partial<ReadingSnapshot>): void {
-    this.snapshot = { ...this.snapshot, ...change };
-    for (const listener of this.listeners) listener();
+    this.store.update((snapshot) => ({ ...snapshot, ...change }));
   }
 
   /** The document `specificationId` was last read at, or `null` when it was never read. */
   lastDocumentOf(specificationId: string): string | null {
     return (
-      this.snapshot.recent.find((reading) => reading.specification_id === specificationId)?.relative_path ??
-      null
+      this.store.get().recent.find((reading) => reading.specification_id === specificationId)
+        ?.relative_path ?? null
     );
   }
 
@@ -141,7 +135,7 @@ export class ReadingRecords {
 
   private write(reading: DocumentReading): void {
     const held = this.positions.get(documentKeyOf(reading));
-    const newest = this.snapshot.recent[0];
+    const newest = this.store.get().recent[0];
     if (
       held?.scroll_position === reading.scroll_position &&
       newest !== undefined &&
@@ -153,7 +147,7 @@ export class ReadingRecords {
     this.set({
       recent: [
         reading,
-        ...this.snapshot.recent.filter((entry) => entry.specification_id !== reading.specification_id),
+        ...this.store.get().recent.filter((entry) => entry.specification_id !== reading.specification_id),
       ],
     });
     this.api.record(reading).catch((error: unknown) => {

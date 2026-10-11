@@ -1,11 +1,11 @@
 import { useSyncExternalStore } from "react";
 
 /**
- * One piece of the discussions state (SPEC-015 DD-04): a value the Discussions provider owns and
- * components read with {@link useStoreValue} selectors, so a change re-renders only the components
- * whose selected value changed. Setting the same value (`Object.is`) notifies nobody.
+ * One observable value (SPEC-015 DD-04): its owner replaces it and components read it with
+ * {@link useStoreValue} selectors, so a change re-renders only the components whose selected value
+ * changed. Setting the same value (`Object.is`) notifies nobody. Never mutate a held value.
  */
-export class DiscussionsStore<T> {
+export class ValueStore<T> {
   private value: T;
   private readonly listeners = new Set<() => void>();
 
@@ -37,6 +37,6 @@ export class DiscussionsStore<T> {
  * Reads `select(value)` of `store` and renders again only when it changes. `select` must return a
  * primitive or a reference the store's value holds, never a new object per call.
  */
-export function useStoreValue<T, S>(store: DiscussionsStore<T>, select: (value: T) => S): S {
+export function useStoreValue<T, S>(store: ValueStore<T>, select: (value: T) => S): S {
   return useSyncExternalStore(store.subscribe, () => select(store.get()));
 }

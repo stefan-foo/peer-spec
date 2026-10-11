@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
-import { useSettingsRevision } from "../../app/useSettingsChanged";
-import { type ReadingPreferences, presentationPreferences, readingPreferencesOf } from "../../ipc/catalog";
-import { describeFailure, hasHost } from "../../ipc/host";
+import { usePresentationPreferences } from "../../app/usePresentationPreferences";
+import { type ReadingPreferences, readingPreferencesOf } from "../../ipc/catalog";
 
 /** The preferences last read in this window, so a surface opened later starts with them. */
 let lastRead: ReadingPreferences | null = null;
@@ -15,22 +14,14 @@ let lastRead: ReadingPreferences | null = null;
  */
 export function useReadingPreferences(onFailure: (message: string) => void): ReadingPreferences | null {
   const [reading, setReading] = useState<ReadingPreferences | null>(lastRead);
-  const revision = useSettingsRevision("Presentation");
-  useEffect(() => {
-    if (!hasHost()) return;
-    let current = true;
-    presentationPreferences()
-      .then((saved) => {
-        if (!current) return;
-        lastRead = readingPreferencesOf(saved);
-        setReading(lastRead);
-      })
-      .catch((error: unknown) => {
-        onFailure(`The reading preferences could not be read: ${describeFailure(error)}`);
-      });
-    return () => {
-      current = false;
-    };
-  }, [revision, onFailure]);
+  usePresentationPreferences(
+    (saved) => {
+      lastRead = readingPreferencesOf(saved);
+      setReading(lastRead);
+    },
+    (description) => {
+      onFailure(`The reading preferences could not be read: ${description}`);
+    },
+  );
   return reading;
 }

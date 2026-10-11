@@ -8,6 +8,7 @@ import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { ContainmentMatrix, EnforcementTag } from "../agent/ContainmentMatrix";
 import { operatingSystemLabel } from "../agent/runPresentation";
+import { Searchable } from "./Searchable";
 import "../agent/agent.css";
 
 const info = {
@@ -15,6 +16,9 @@ const info = {
   details:
     "What new agent contexts get on this computer, from the core: the policy version and the label each protection is expected to have. Before every session Peer Spec checks these rules with a short test inside Codex’s sandbox and refuses the turn naming any that fails; a run’s details show what that check verified. Checking here asks Codex for its sandbox and integration settings only. It starts no agent turn and no test.",
 };
+
+/** What the Settings search matches the protection card by. */
+export const protectionSearchTerms = ["Protection"] as const;
 
 /** What the page knows about the last check. */
 type Check =
@@ -76,7 +80,7 @@ export function ProtectionStatus(): ReactElement {
   }, []);
 
   return (
-    <>
+    <Searchable terms={protectionSearchTerms}>
       <div className="settings-heading">
         <h3>Protection</h3>
         <InfoButton title={info.title} details={info.details} />
@@ -104,7 +108,7 @@ export function ProtectionStatus(): ReactElement {
         <InlineNotice title="Protection could not be read">{check.message}</InlineNotice>
       )}
       {check.kind === "ready" && <ProtectionResult status={check.status} stale={check.stale} />}
-    </>
+    </Searchable>
   );
 }
 

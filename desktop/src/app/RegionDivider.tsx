@@ -1,10 +1,8 @@
 import { type KeyboardEvent, type PointerEvent, type RefObject, useEffect, useRef } from "react";
 
-import type { WidthLimits } from "./windowLayout";
+import { sizeAfterDrag, sizeAfterKey } from "../components/splitMath";
 
-/** How far an arrow key moves a divider; Shift moves it four times as far (proposal §7.2). */
-const keyStep = 8;
-const largeKeyStep = 32;
+import { type WidthLimits, clampWidth } from "./windowLayout";
 
 /** Props of {@link RegionDivider}. */
 export interface RegionDividerProps {
@@ -28,7 +26,7 @@ export interface RegionDividerProps {
  * The divider of a pinned side region (proposal §7.2): a 1 px line with an 8 px hit area, an ARIA
  * separator. A drag writes the region's width to a CSS custom property on `target` once per
  * animation frame and reports it only when the pointer is released (REQ-098.3), so no React state
- * changes while it moves. Arrow keys move it 8 px (Shift: 32 px), Home and End go to the limits,
+ * changes while it moves. Arrow keys move it by the split view's key steps, Home and End go to the limits,
  * Enter and a double-click restore the default width.
  */
 export function RegionDivider({
@@ -43,7 +41,7 @@ export function RegionDivider({
 }: RegionDividerProps) {
   const drag = useRef<{ startX: number; startWidth: number; width: number } | null>(null);
   const frame = useRef<number | null>(null);
-  const clamp = (value: number) => Math.round(Math.min(maximum, Math.max(limits.minimum, value)));
+  const direction = side === "start" ? 1 : -1;
 
   useEffect(
     () => () => {
@@ -69,8 +67,15 @@ export function RegionDivider({
   const handlePointerMove = (event: PointerEvent<HTMLDivElement>) => {
     const current = drag.current;
     if (current === null) return;
-    const moved = event.clientX - current.startX;
-    current.width = clamp(current.startWidth + (side === "start" ? moved : -moved));
+    current.width = Math.round(
+      sizeAfterDrag({
+        startSize: current.startWidth,
+        delta: event.clientX - current.startX,
+        direction,
+        min: limits.minimum,
+        max: maximum,
+      }),
+    );
     frame.current ??= window.requestAnimationFrame(write);
   };
   const endDrag = () => {
@@ -86,18 +91,19 @@ export function RegionDivider({
     if (current.width !== width) onCommit(current.width);
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const step = event.shiftKey ? largeKeyStep : keyStep;
-    const toward = side === "start" ? 1 : -1;
-    let next: number | null = null;
-    if (event.key === "ArrowRight") next = width + step * toward;
-    else if (event.key === "ArrowLeft") next = width - step * toward;
-    else if (event.key === "Home") next = limits.minimum;
-    else if (event.key === "End") next = maximum;
-    else if (event.key === "Enter") next = limits.default;
-    if (next === null) return;
+    const next = sizeAfterKey({
+      key: event.key,
+      shiftKey: event.shiftKey,
+      orientation: "horizontal",
+      direction,
+      size: width,
+      min: limits.minimum,
+      max: maximum,
+      defaultSize: limits.default,
+    });
+    if (next === undefined) return;
     event.preventDefault();
-    const clamped = clamp(next);
-    if (clamped !== width) onCommit(clamped);
+    if (next !== width) onCommit(next);
   };
 
   return (
@@ -116,7 +122,7 @@ export function RegionDivider({
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
       onDoubleClick={() => {
-        const restored = clamp(limits.default);
+        const restored = clampWidth(limits.default, { ...limits, maximum });
         if (restored !== width) onCommit(restored);
       }}
       onKeyDown={handleKeyDown}
