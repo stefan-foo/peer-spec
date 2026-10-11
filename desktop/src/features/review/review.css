@@ -243,6 +243,11 @@
 .reader-review-unplaced {
   color: var(--color-text-secondary);
 }
+.reader-review-position {
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .reader-suggestion-control-slot {
   z-index: 2;
   overflow: hidden;

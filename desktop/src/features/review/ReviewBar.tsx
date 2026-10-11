@@ -9,6 +9,7 @@ export function ReviewBar({
   busy,
   source,
   canShowRead,
+  position,
   canPrevious,
   canNext,
   onPrevious,
@@ -26,6 +27,8 @@ export function ReviewBar({
   busy: boolean;
   source: boolean;
   canShowRead: boolean;
+  /** The focused change among the traversable ones, or `null` while none is focused. */
+  position: { index: number; total: number } | null;
   canPrevious: boolean;
   canNext: boolean;
   onPrevious: () => void;
@@ -53,9 +56,17 @@ export function ReviewBar({
           </Button>
         ) : (
           <>
+            {position !== null && (
+              <span
+                className="reader-review-position"
+                aria-label={`Change ${String(position.index)} of ${String(position.total)}`}
+              >
+                {position.index} of {position.total}
+              </span>
+            )}
             <Button
               aria-label="Previous suggested change"
-              title="Previous suggested change ([)"
+              title="Previous suggested change ([ or K)"
               disabled={busy || !canPrevious}
               onClick={onPrevious}
             >
@@ -63,7 +74,7 @@ export function ReviewBar({
             </Button>
             <Button
               aria-label="Next suggested change"
-              title="Next suggested change (])"
+              title="Next suggested change (] or J)"
               disabled={busy || !canNext}
               onClick={onNext}
             >
