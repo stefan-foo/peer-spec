@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type Ref, useMemo } from "react";
 
-import { Button, Icon, InlineNotice, PopUpButton, SelectableList, useMinuteClock } from "../../components";
+import { Button, InlineNotice, SelectableList, useMinuteClock } from "../../components";
 import type { Draft } from "../../generated/bindings";
 import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSessions";
 import { useSpecificationEditing } from "../editing/useEditing";
@@ -23,10 +23,12 @@ import {
   draftEntryId,
   draftIdOf,
   entryId,
+  countLabel,
   groupHeadingAt,
   inPlace,
   placeFilterLabels,
 } from "./discussionsViewModel";
+import { FilterMenu } from "./FilterMenu";
 import { OneSessionStrip } from "./OneSessionStrip";
 import { rowAgentStatus } from "./rowAgentStatus";
 import { type DiscussionList as LoadedList, useDiscussionList } from "./useDiscussionList";
@@ -59,6 +61,7 @@ const placeOptions: ReadonlyArray<{ value: PlaceFilter; label: string }> = (
  */
 export function DiscussionList({
   needsYou,
+  open,
   shownPath,
   place,
   onPlaceChange,
@@ -66,6 +69,8 @@ export function DiscussionList({
   onOpen,
 }: {
   needsYou: LoadedList;
+  /** The `Open` pages, which the panel's title counts too. */
+  open: LoadedList;
   shownPath: string | null;
   place: PlaceFilter;
   onPlaceChange: (place: PlaceFilter) => void;
@@ -85,7 +90,6 @@ export function DiscussionList({
   const unposted = useUnpostedDrafts();
   const draftAnchors = useDraftAnchors();
   const draftsFailure = useDraftsFailure();
-  const open = useDiscussionList(specificationId, "Open");
   const resolved = useDiscussionList(showResolved ? specificationId : null, "Resolved");
   const editing = useSpecificationEditing(specificationId);
   const jobs = editing.activity?.jobs ?? [];
@@ -148,29 +152,26 @@ export function DiscussionList({
           title={canComment ? undefined : "Viewers read discussions"}
           onClick={discussions.newDiscussion}
         >
-          <Icon name="newDiscussion" size={12} />
           <span>New discussion…</span>
         </button>
-        <div className="discussion-list-filters">
-          <PopUpButton<ListShows>
-            label="Status"
-            size="small"
-            options={listShowsOptions}
-            value={showResolved ? "withResolved" : "open"}
-            onChange={(value) => {
-              discussions.setShowResolved(value === "withResolved");
-            }}
-          />
-          <PopUpButton<PlaceFilter>
-            label="Place"
-            size="small"
-            options={placeOptions}
-            value={place}
-            onChange={onPlaceChange}
-          />
-        </div>
       </div>
       <OneSessionStrip editing={editing} summaries={summaries} />
+      <div className="discussion-list-filters">
+        <FilterMenu<ListShows>
+          label="Status"
+          options={listShowsOptions}
+          value={showResolved ? "withResolved" : "open"}
+          onChange={(value) => {
+            discussions.setShowResolved(value === "withResolved");
+          }}
+        />
+        <FilterMenu<PlaceFilter>
+          label="Place"
+          options={placeOptions}
+          value={place}
+          onChange={onPlaceChange}
+        />
+      </div>
       {creationFailure !== null && (
         <div className="discussion-list-notice">
           <InlineNotice onDismiss={discussions.dismissCreationFailure}>{creationFailure}</InlineNotice>
@@ -203,7 +204,18 @@ export function DiscussionList({
           onActivate={(id) => {
             onOpen("pointer", id);
           }}
-          groupHeading={(_entry, index) => groupHeadingAt(entries, index)}
+          groupHeading={(entry, index) => {
+            const heading = groupHeadingAt(entries, index);
+            if (heading === null) return null;
+            const size = entries.filter((other) => other.group === entry.group).length;
+            const more =
+              entry.group === "open" ? open.hasMore : entry.group === "resolved" && resolved.hasMore;
+            return (
+              <>
+                {heading} <span className="discussion-group-count">{countLabel(size, more)}</span>
+              </>
+            );
+          }}
           emptyContent={
             loading ? (
               <span className="discussion-list-empty" role="status">

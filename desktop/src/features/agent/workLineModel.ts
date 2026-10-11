@@ -6,6 +6,8 @@ import { isActiveStatus } from "./runPresentation";
 export interface WorkLineModel {
   summary: string;
   active: boolean;
+  /** Whether there is anything to show: a settled run without reported steps has none. */
+  visible: boolean;
   steps: readonly {
     kind: RunWorkStepKind;
     label: string;
@@ -58,13 +60,21 @@ export function workLineModel(
     return count === 0 ? [] : [pluralize(count, one, many)];
   });
   const heading = active ? "Working" : status === "Completed" ? "Worked" : status === null ? "Work" : status;
+  // Missing timing is not stated while the run works; a settled run says what was not reported, so a
+  // run without a reported end never reads as a clean success.
+  const timing = active
+    ? duration === null
+      ? heading
+      : `${heading} · ${duration}`
+    : duration !== null
+      ? `${heading} for ${duration}`
+      : ends.length === 0
+        ? `${heading} · completion not reported`
+        : `${heading} · duration not reported`;
   return {
     active,
-    summary: [
-      duration === null ? `${heading} · duration unavailable` : `${heading} for ${duration}`,
-      ...activities,
-      ...(steps === null ? ["Steps unavailable"] : []),
-    ].join(" · "),
+    visible: active || reported.length > 0,
+    summary: [timing, ...activities].join(" · "),
     steps: reported.map((step) => ({
       kind: step.kind,
       label: step.label,

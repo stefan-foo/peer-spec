@@ -13,6 +13,7 @@ import {
   modelAndEffort,
   statusLabel,
   steeringExcerptCharacters,
+  showsRunLine,
   steeringLabel,
   suggestedNothing,
 } from "./runPresentation";
@@ -71,38 +72,40 @@ export function AgentRunArea({
       {shown !== null && (
         <>
           <WorkLine run={shown} />
-          <div className="agent-run-line" title={modelAndEffort(shown)}>
-            {active && <span className="composer-progress" aria-hidden="true" />}
-            {/* A run of another discussion is another element, so a switch is not announced as a change. */}
-            <span key={shown.run_id} className="agent-run-status" role="status">
-              {statusLabel(shown.status)}
-            </span>
-            {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
-            {weakest !== null && (
-              <span className="agent-run-containment">
-                Containment
-                <EnforcementTag enforcement={weakest} />
+          {showsRunLine(shown.status, weakest !== null) && (
+            <div className="agent-run-line" title={modelAndEffort(shown)}>
+              {active && <span className="composer-progress" aria-hidden="true" />}
+              {/* A run of another discussion is another element, so a switch is not announced as a change. */}
+              <span key={shown.run_id} className="agent-run-status" role="status">
+                {statusLabel(shown.status)}
               </span>
-            )}
-            <span className="agent-run-spacer" />
-            <Button
-              size="small"
-              variant="borderless"
-              aria-expanded={detailsFor === shown.run_id}
-              aria-controls={detailsId}
-              title="The model, the enforcement matrix and its weakest label for this run"
-              onClick={() => {
-                setDetailsFor(detailsFor === shown.run_id ? null : shown.run_id);
-              }}
-            >
-              Run details
-            </Button>
-          </div>
-          <div id={detailsId}>
-            {detailsFor === shown.run_id && (
+              {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
+              {weakest !== null && (
+                <span className="agent-run-containment">
+                  Containment
+                  <EnforcementTag enforcement={weakest} />
+                </span>
+              )}
+              <span className="agent-run-spacer" />
+              <Button
+                size="small"
+                variant="borderless"
+                aria-expanded={detailsFor === shown.run_id}
+                aria-controls={detailsFor === shown.run_id ? detailsId : undefined}
+                title="The model, the enforcement matrix and its weakest label for this run"
+                onClick={() => {
+                  setDetailsFor(detailsFor === shown.run_id ? null : shown.run_id);
+                }}
+              >
+                Run details
+              </Button>
+            </div>
+          )}
+          {detailsFor === shown.run_id && (
+            <div id={detailsId}>
               <RunDetails run={shown} containment={containment} failure={containmentFailure} />
-            )}
-          </div>
+            </div>
+          )}
           {shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}
