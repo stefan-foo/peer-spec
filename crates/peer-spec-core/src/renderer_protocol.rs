@@ -92,6 +92,10 @@ pub(crate) const MAXIMUM_DIAGNOSTIC_BYTES: u64 = 4_096;
 pub(crate) const MAXIMUM_ANCHOR_BYTES: u64 = 3 + 4 * MAXIMUM_ANCHOR_SLUG_SCALARS;
 /// Longest find query the interface sends, in UTF-8 bytes.
 pub(crate) const MAXIMUM_FIND_QUERY_BYTES: u64 = 1_024;
+/// Most discussion pins in one `peerSpecSetDiscussionPins` call.
+pub(crate) const MAXIMUM_DISCUSSION_PINS: u64 = 1_024;
+/// Longest discussion title a pin names, in UTF-8 bytes: the core's title limit.
+pub(crate) const MAXIMUM_DISCUSSION_TITLE_BYTES: u64 = 512;
 
 /// The native diagnostic function the host calls on the renderer when it rejects a message.
 const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
@@ -109,6 +113,11 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumDiagramScale", MAXIMUM_DIAGRAM_SCALE),
     ("maximumDiagramViewports", MAXIMUM_DIAGRAM_VIEWPORTS),
     ("maximumDiagrams", MAXIMUM_DIAGRAMS),
+    ("maximumDiscussionPins", MAXIMUM_DISCUSSION_PINS),
+    (
+        "maximumDiscussionTitleBytes",
+        MAXIMUM_DISCUSSION_TITLE_BYTES,
+    ),
     ("maximumFindQueryBytes", MAXIMUM_FIND_QUERY_BYTES),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
     ("maximumIdentifierBytes", MAXIMUM_IDENTIFIER_BYTES),
@@ -314,6 +323,18 @@ const RECORDS: &[Record] = &[
         fields: &[
             Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
             Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
+    },
+    Record {
+        name: "discussionPin",
+        fields: &[
+            Field::new("markerID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("range", Kind::Record("selection")),
+            Field::new("label", Kind::String).limited("maximumDiscussionTitleBytes"),
+            Field::new("initials", Kind::String)
+                .limited("maximumIdentifierBytes")
+                .nullable(),
+            Field::new("state", Kind::String),
         ],
     },
     Record {
@@ -613,6 +634,15 @@ const HOST_MESSAGES: &[HostMessage] = &[
         purpose: "Replaces the discussion markers by span without rendering again.",
         arguments: &[
             Field::new("markers", Kind::IntegersByIdentifier),
+            GENERATION_ID,
+        ],
+    },
+    HostMessage {
+        name: "setDiscussionPins",
+        function: "peerSpecSetDiscussionPins",
+        purpose: "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn.",
+        arguments: &[
+            Field::new("pins", Kind::Records("discussionPin")).limited("maximumDiscussionPins"),
             GENERATION_ID,
         ],
     },
