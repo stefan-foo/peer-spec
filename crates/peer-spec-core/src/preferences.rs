@@ -8,7 +8,7 @@ mod model_visibility;
 pub use model_visibility::{ModelPickerState, ModelReasoningVisibility, ModelVisibility};
 
 /// An auxiliary action either follows Discussions at admission or keeps its explicit selection.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ModelDefault {
@@ -17,6 +17,22 @@ pub enum ModelDefault {
     Explicit {
         selection: InlineChatDefaults,
     },
+}
+
+impl<'de> Deserialize<'de> for ModelDefault {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        /// Empty struct variants reject extra fields; internally tagged unit variants do not.
+        #[derive(Deserialize)]
+        #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+        enum StrictDefault {
+            Inherit {},
+            Explicit { selection: InlineChatDefaults },
+        }
+        Ok(match StrictDefault::deserialize(deserializer)? {
+            StrictDefault::Inherit {} => Self::Inherit,
+            StrictDefault::Explicit { selection } => Self::Explicit { selection },
+        })
+    }
 }
 
 impl ModelDefault {
@@ -41,15 +57,18 @@ impl ModelDefault {
             }),
         }
     }
-}
 
-/// Strict optional fields still have to be present in a stored snapshot.
-pub(crate) fn required_option<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    Option::<T>::deserialize(deserializer)
+    /// Reads Discussions only for inheritance, within the caller's settings snapshot.
+    pub(crate) fn resolve_at(
+        &self,
+        store: &crate::storage::Store,
+    ) -> Result<InlineChatDefaults, WorkbenchError> {
+        let discussions = match self {
+            Self::Inherit => discussion_defaults_at(store)?,
+            Self::Explicit { .. } => None,
+        };
+        self.resolve(discussions)
+    }
 }
 
 fn diagram_defaults_at(
@@ -65,9 +84,13 @@ fn diagram_defaults_at(
         Current(ModelDefault),
         Legacy(InlineChatDefaults),
     }
-    let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+    let invalid = |error| {
+        WorkbenchError::InvalidInput(format!("Invalid diagram-repair-defaults.json: {error}"))
+    };
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(path)?).map_err(invalid)?;
     crate::agent::legacy_model(&mut value, "/model");
-    let result = match serde_json::from_value::<Stored>(value)? {
+    let result = match serde_json::from_value::<Stored>(value).map_err(invalid)? {
         Stored::Current(defaults) => (defaults, false),
         Stored::Legacy(selection) => (ModelDefault::Explicit { selection }, true),
     };
@@ -146,9 +169,13 @@ impl InlineChatDefaults {
     /// Reads a saved selection file. A file written before schema 12 names a bare Codex model,
     /// which is read as that Codex model ([`legacy_model`](crate::agent::legacy_model)).
     fn read_stored(path: &std::path::Path) -> Result<Self, WorkbenchError> {
-        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        let invalid = |error| {
+            WorkbenchError::InvalidInput(format!("Invalid inline-chat-defaults.json: {error}"))
+        };
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(path)?).map_err(invalid)?;
         crate::agent::legacy_model(&mut value, "/model");
-        Ok(serde_json::from_value(value)?)
+        serde_json::from_value(value).map_err(invalid)
     }
 
     pub(crate) fn validate(&self) -> Result<(), WorkbenchError> {
@@ -518,19 +545,6 @@ impl Workbench {
             ModelDefault::Inherit => self.discussion_model_defaults(),
             ModelDefault::Explicit { selection } => Ok(Some(selection)),
         }
-    }
-
-    /// Only inherited selections depend on Discussions; corrupt unrelated defaults do not
-    /// invalidate an explicit auxiliary choice.
-    pub(crate) fn resolve_model_default(
-        &self,
-        preference: ModelDefault,
-    ) -> Result<InlineChatDefaults, WorkbenchError> {
-        let discussions = match preference {
-            ModelDefault::Inherit => self.discussion_model_defaults()?,
-            ModelDefault::Explicit { .. } => None,
-        };
-        preference.resolve(discussions)
     }
 
     /// The app's Discussions choice: its dedicated defaults, then the saved provider selection.

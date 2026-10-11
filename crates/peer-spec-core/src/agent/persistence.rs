@@ -179,7 +179,7 @@ pub(super) fn settings(store: &Store) -> Result<ProviderSettings, WorkbenchError
 
 /// The provider section exactly as saved, for the writers that keep part of it: a save never
 /// replaces the person's executable with a resolved one.
-fn saved_settings(store: &Store) -> Result<ProviderSettings, WorkbenchError> {
+pub(super) fn saved_settings(store: &Store) -> Result<ProviderSettings, WorkbenchError> {
     saved_settings_at(&store.directory, || Ok(&store.connection))
 }
 
@@ -330,12 +330,17 @@ pub(crate) fn save_default_model(
 pub(crate) fn saved_default_model(
     store: &Store,
 ) -> Result<Option<crate::preferences::InlineChatDefaults>, WorkbenchError> {
-    Ok(saved_settings(store)?.configuration.map(|configuration| {
-        crate::preferences::InlineChatDefaults {
-            model: configuration.model,
-            reasoning_effort: configuration.reasoning_effort,
-        }
-    }))
+    saved_settings(store)?
+        .configuration
+        .map(|configuration| {
+            let defaults = crate::preferences::InlineChatDefaults {
+                model: configuration.model,
+                reasoning_effort: configuration.reasoning_effort,
+            };
+            defaults.validate()?;
+            Ok(defaults)
+        })
+        .transpose()
 }
 
 /// Atomically saves the switches, keeping the saved model selection as it is. Without a saved

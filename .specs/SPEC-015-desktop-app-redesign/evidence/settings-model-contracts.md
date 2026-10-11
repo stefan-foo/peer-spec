@@ -144,3 +144,84 @@ On an Apple Silicon Mac, native refiner changes still require:
 CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh
 ./scripts/test-native-conversations.sh
 ```
+
+## Adversarial review of `17fc26e`
+
+Reviewed `git diff 4f60912..17fc26e` against Decisions A and B. Applied fixes directly on
+`fix/SPEC-015-design-alignment`; no dependency installation, schema or preference-wire changes.
+
+- **Issue 1 — Discovery can erase saved choices (fixed).** Model toggles now change only their
+  target and retain unavailable saved shown models and their reasoning restrictions. Unknown
+  defaults remain explicit unless preferences exclude their model or effort. Default repair is
+  independent of visibility-file upgrades: late discovery and capability changes repair hidden
+  or unsupported choices even when the visibility file is unchanged. Repeated reads publish no
+  further settings notices once repair completes. Empty shown discovery keeps its recovery state.
+- **Issue 2 — Refiner admission depends on an unrelated default (fixed).** The actual startup path
+  captures instructions, the effective auxiliary choice and provider switches under one writer.
+  It constructs the execution configuration from that choice, without requiring a provider-wide
+  model default. Explicit choices do not read Discussions. Unsupported refinement providers and
+  disabled Codex are refused before scratch creation. Existing provider opening still validates
+  unknown models and unsupported efforts before starting a thread.
+- **Issue 3 — Invalid data is handled inconsistently (fixed).** Visibility, diagram and Discussions
+  JSON readers now report `InvalidInput` with the file name. A blank legacy provider default is
+  rejected instead of being returned as a configured choice. A reported model without reasoning
+  levels returns `Unavailable` before filtering or migrating files. Desktop refresh failures clear
+  stale picker snapshots and surface the core error; TypeScript adds no preference validation.
+  A regression test exposed Serde accepting extra fields on the internally tagged unit `Inherit`
+  variant despite `deny_unknown_fields`. Its custom typed reader uses an empty struct variant
+  to reject those fields for both preferences and incoming commands, retaining the existing
+  valid `{ "kind": "inherit" }` shape.
+- **Issue 4 — Singleton controls remain interactive (fixed).** Settings renders each selected
+  singleton model or reasoning choice as text independently. Unset Discussions keeps its setup
+  picker; auxiliary defaults retain their inheritance choice. The model text can truncate within
+  the existing control column and has a full-name tooltip.
+
+Simplification: reused `wire::required_option`, removed the duplicate optional-field reader,
+duplicate explicit-model validation and the unused refinement loader, reused capability
+reconciliation for legacy reasoning upgrades, and shared idempotent default repair between reads
+and saves. Tauri remains a forwarding boundary; its exported types and checked-in bindings keep
+the same contract. Native diagram repair continues resolving the effective core default just
+before its existing action; no desktop diagram execution workflow was added.
+
+Regression coverage includes missing/unknown/mixed legacy fields with byte preservation, null
+global upgrades without metadata, unavailable shown models returning with changed levels,
+provider-qualified identity, unknown explicit defaults, empty capability lists, delayed default
+repair without extra notices, actual refinement refusal paths, captured execution selections
+without a provider-wide default, singleton/setup/inheritance presentation and failed picker refreshes.
+
+### Review validation
+
+All Rust commands used `RUSTC_WRAPPER=''` and
+`CARGO_TARGET_DIR=$env:LOCALAPPDATA\peerspec-target-015core`, through the documented Windows script.
+
+- `pwsh scripts/test-core.ps1 -p peer-spec-core preferences::model_visibility --lib`:
+  **15 passed**. The initial pass had 14 passes and one failure exposing the malformed inheritance
+  acceptance described in Issue 3; all 15 passed after fixing the reader.
+- `pwsh scripts/test-core.ps1 -p peer-spec-core agent::refinement --lib`: **7 passed**.
+- `pwsh scripts/test-core.ps1 -p peer-spec-core diagnostics --lib`: **23 passed, 1 ignored**
+  (the deliberate real-provider diagnostic).
+- With `CEF_PATH=$env:LOCALAPPDATA\peerspec-cef`,
+  `pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings --lib`: **2 passed**.
+  The checked-in bindings match Rust; regeneration was unnecessary because valid wire shapes
+  did not change. The desktop crate compiled. The script printed its existing `vswhere.exe`
+  lookup warning; the compiler and tests completed successfully.
+- In `desktop/`, `node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json`,
+  `node node_modules/eslint/bin/eslint.js .`, and
+  `node node_modules/prettier/bin/prettier.cjs --check .`: **passed**.
+- In `desktop/`,
+  `node node_modules/vitest/vitest.mjs run --configLoader runner --cache=false --maxWorkers=4`:
+  **123 files passed / 608 tests passed**, with **1 file / 1 test failing** because the new mock
+  supplied a raw IPC failure instead of the `CommandError` delivered by the wrapper. After fixing
+  only that test fixture,
+  `node node_modules/vitest/vitest.mjs run src/features/composer/AgentModels.test.ts --configLoader runner --cache=false`:
+  **1 file / 5 tests passed**. Typecheck ran again, and that final test file passed scoped ESLint
+  and Prettier checks. The other 123 files' results remain applicable; the full suite was not repeated.
+- Changed Rust sources passed `rustfmt --check --edition 2024 --config skip_children=true`;
+  `git diff --check` passed. The dependency junction was used without npm install/ci and removed
+  before committing. No full Rust suite or real-provider call ran.
+
+Mounted Windows and native macOS verification remain deferred as described in Risk 1 above;
+unit tests do not establish real-window layout or a model turn. Still to run with the existing
+host prerequisites: `pwsh scripts/run-desktop.ps1 -SkipFrontend -BuildOnly` after the documented
+frontend build, then `node scripts/e2e/run.mjs settings-page settings`; on an Apple Silicon Mac,
+`CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` and `./scripts/test-native-conversations.sh`.

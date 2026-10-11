@@ -23,6 +23,8 @@ vi.mock("../../ipc/composer", () => ({
 }));
 
 import { discoverAgent, latestAgentSetup } from "../../ipc/composer";
+import { modelPickerState } from "../../ipc/agentSettings";
+import { CommandError } from "../../ipc/host";
 
 const setup: AgentSetup = {
   executable_path: "C:\\Codex\\codex.exe",
@@ -57,6 +59,44 @@ async function render() {
 }
 
 describe("AgentModelsProvider (SPEC-014 D12)", () => {
+  it("clears old picker choices when the core rejects refreshed preferences", async () => {
+    vi.mocked(latestAgentSetup).mockResolvedValue(null);
+    await render();
+    expect(latest()?.pickable).not.toBeNull();
+    const state = latest();
+    if (state === undefined) throw new Error("Expected provider state");
+    const error = new CommandError({
+      kind: "workbench",
+      failure: { code: "invalid_input", message: "Invalid model-visibility.json", store_refusal: null },
+    });
+    vi.mocked(modelPickerState).mockRejectedValueOnce(error);
+    await act(async () => {
+      await expect(state.refreshPickable()).rejects.toEqual(error);
+    });
+    expect(latest()?.pickable).toBeNull();
+  });
+
+  it("clears old picker choices and reports a core failure after model discovery", async () => {
+    vi.mocked(latestAgentSetup).mockResolvedValue(null);
+    await render();
+    expect(latest()?.pickable).not.toBeNull();
+    const state = latest();
+    if (state === undefined) throw new Error("Expected provider state");
+    vi.mocked(modelPickerState).mockRejectedValueOnce(
+      new CommandError({
+        kind: "workbench",
+        failure: { code: "unavailable", message: "No reasoning levels", store_refusal: null },
+      }),
+    );
+    vi.mocked(discoverAgent).mockResolvedValue(setup);
+    await act(async () => {
+      state.discover();
+      await Promise.resolve();
+    });
+    expect(latest()?.pickable).toBeNull();
+    expect(latest()?.failure).toContain("No reasoning levels");
+  });
+
   it("adopts the launch's discovery without starting one", async () => {
     let settle: (value: AgentSetup | null) => void = () => undefined;
     vi.mocked(latestAgentSetup).mockReturnValue(new Promise((resolve) => (settle = resolve)));

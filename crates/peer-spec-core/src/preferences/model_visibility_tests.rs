@@ -69,7 +69,10 @@ fn old_file_upgrade_intersects_each_model_and_retains_its_first_supported_level(
         r#"{"shown_models":null,"model_reasoning":[],"unknown":true}"#,
     ] {
         std::fs::write(&path, invalid).unwrap();
-        assert!(fixture.app.model_visibility().is_err());
+        assert!(matches!(
+            fixture.app.model_visibility(),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
         assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
     }
 }
@@ -133,13 +136,14 @@ fn per_model_visibility_enforces_supported_nonempty_choices_and_provider_identit
     let visibility = fixture.app.model_visibility().unwrap();
     let mut same_id = model("a", &["medium"]);
     same_id.provider = crate::agent::ProviderKind::ClaudeCode;
-    let state = visibility.picker_state(&[models()[0].clone(), same_id]);
+    let state = visibility.picker_state(&[models()[0].clone(), same_id.clone()]);
     assert_eq!(state.models.len(), 1);
     let all = ModelVisibility {
         shown_models: None,
         ..visibility
     };
-    let state = all.picker_state(&[models()[0].clone(), model("b", &["medium"])]);
+    let state = all.picker_state(&[models()[0].clone(), same_id]);
+    assert_eq!(state.models[0].reasoning_efforts, ["low"]);
     assert_eq!(state.models[1].reasoning_efforts, ["medium"]);
 }
 
@@ -442,15 +446,250 @@ fn invalid_auxiliary_file_leaves_visibility_and_discussions_unmodified() {
         .save_inline_chat_defaults(pair("a", "high"))
         .unwrap();
     std::fs::write(fixture.root.join("diagram-repair-defaults.json"), "{").unwrap();
-    assert!(
+    assert!(matches!(
         fixture
             .app
-            .toggle_model_visibility(ModelRef::codex("a"), Some("high".into()), false)
-            .is_err()
-    );
+            .toggle_model_visibility(ModelRef::codex("a"), Some("high".into()), false),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
     assert!(!fixture.root.join("model-visibility.json").exists());
     assert_eq!(
         fixture.app.inline_chat_defaults().unwrap(),
         Some(pair("a", "high"))
+    );
+}
+
+#[test]
+fn toggles_preserve_unavailable_shown_models_and_their_legacy_reasoning_restrictions() {
+    let fixture = Fixture::new();
+    std::fs::write(
+        fixture.root.join("model-visibility.json"),
+        r#"{"shown_models":[{"provider":"Codex","model_id":"a"},{"provider":"Codex","model_id":"b"},{"provider":"Codex","model_id":"missing"}],"shown_reasoning_efforts":["high"]}"#,
+    ).unwrap();
+    fixture
+        .app
+        .save_inline_chat_defaults(pair("missing", "high"))
+        .unwrap();
+    fixture
+        .app
+        .toggle_model_visibility(ModelRef::codex("b"), None, false)
+        .unwrap();
+    let visibility = fixture.app.model_visibility().unwrap();
+    assert_eq!(
+        visibility.shown_models,
+        Some(vec![ModelRef::codex("a"), ModelRef::codex("missing")])
+    );
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(pair("missing", "high"))
+    );
+    fixture
+        .app
+        .toggle_model_visibility(ModelRef::codex("b"), None, true)
+        .unwrap();
+    assert!(
+        fixture
+            .app
+            .model_visibility()
+            .unwrap()
+            .shown_models
+            .unwrap()
+            .contains(&ModelRef::codex("missing"))
+    );
+    fixture.app.record_test_models(vec![
+        models()[0].clone(),
+        models()[1].clone(),
+        model("missing", &["low", "medium"]),
+    ]);
+    let state = fixture.app.model_picker_state().unwrap();
+    assert_eq!(state.models[2].id, "missing");
+    assert_eq!(state.models[2].reasoning_efforts, ["low"]);
+    // The returned model's old restriction has no supported level; the upgrade rule repairs
+    // the now-invalid default to the first shown model/level, rather than inventing an effort.
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(pair("a", "high"))
+    );
+}
+
+#[test]
+fn unknown_defaults_stay_explicit_until_their_choice_is_hidden() {
+    let fixture = Fixture::new();
+    let selection = pair("unknown", "high");
+    fixture
+        .app
+        .save_inline_chat_defaults(selection.clone())
+        .unwrap();
+    fixture
+        .app
+        .save_diagram_repair_defaults(ModelDefault::Explicit {
+            selection: selection.clone(),
+        })
+        .unwrap();
+    let mut settings = fixture.app.prompt_refinement_settings().unwrap();
+    settings.model = ModelDefault::Explicit {
+        selection: selection.clone(),
+    };
+    fixture
+        .app
+        .save_prompt_refinement_settings(settings)
+        .unwrap();
+    fixture
+        .app
+        .toggle_model_visibility(ModelRef::codex("a"), Some("high".into()), false)
+        .unwrap();
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(selection.clone())
+    );
+    assert_eq!(
+        fixture.app.effective_prompt_refinement_model().unwrap(),
+        selection.clone()
+    );
+    assert_eq!(
+        fixture.app.effective_diagram_repair_defaults().unwrap(),
+        Some(selection)
+    );
+    fixture
+        .app
+        .toggle_model_visibility(ModelRef::codex("b"), None, false)
+        .unwrap();
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(pair("a", "low"))
+    );
+    assert_eq!(
+        fixture.app.effective_prompt_refinement_model().unwrap(),
+        pair("a", "low")
+    );
+    assert_eq!(
+        fixture.app.effective_diagram_repair_defaults().unwrap(),
+        Some(pair("a", "low"))
+    );
+}
+
+#[test]
+fn empty_provider_levels_fail_without_filtering_or_replacing_preferences() {
+    let fixture = Fixture::new();
+    let mut invalid = models()[0].clone();
+    invalid.reasoning_efforts.clear();
+    fixture
+        .app
+        .record_test_models(vec![invalid, models()[1].clone()]);
+    let path = fixture.root.join("model-visibility.json");
+    for stored in [
+        None,
+        Some(r#"{"shown_models":null,"shown_reasoning_efforts":["high"]}"#),
+        Some(r#"{"shown_models":null,"model_reasoning":[]}"#),
+    ] {
+        if let Some(bytes) = stored {
+            std::fs::write(&path, bytes).unwrap();
+        }
+        assert!(matches!(
+            fixture.app.model_picker_state(),
+            Err(WorkbenchError::Unavailable(_))
+        ));
+        assert!(matches!(
+            fixture
+                .app
+                .save_model_visibility(ModelVisibility::default()),
+            Err(WorkbenchError::Unavailable(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&path).ok().as_deref(), stored);
+    }
+}
+
+#[test]
+fn unrestricted_legacy_upgrade_needs_no_catalog_and_rejects_mixed_shapes() {
+    let fixture = Fixture::new();
+    fixture.app.record_test_models(Vec::new());
+    let path = fixture.root.join("model-visibility.json");
+    std::fs::write(
+        &path,
+        r#"{"shown_models":null,"shown_reasoning_efforts":null}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        fixture.app.model_visibility().unwrap(),
+        ModelVisibility::default()
+    );
+    let invalid = r#"{"shown_models":null,"shown_reasoning_efforts":null,"model_reasoning":[]}"#;
+    std::fs::write(&path, invalid).unwrap();
+    assert!(matches!(
+        fixture.app.model_visibility(),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
+}
+
+#[test]
+fn invalid_saved_defaults_are_typed_errors_without_upgrade_or_fallback() {
+    let fixture = Fixture::new();
+    let path = fixture.root.join("diagram-repair-defaults.json");
+    for invalid in [
+        r#"{"model":"a"}"#,
+        r#"{"model":"a","reasoning_effort":"high","unknown":true}"#,
+        r#"{"kind":"inherit","selection":{"model":"a","reasoning_effort":"high"}}"#,
+        r#"{"kind":"explicit","selection":{"model":{"provider":"Codex","model_id":"a","unknown":true},"reasoning_effort":"high"}}"#,
+    ] {
+        std::fs::write(&path, invalid).unwrap();
+        assert!(matches!(
+            fixture.app.diagram_repair_defaults(),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    }
+    fixture.app.writer().unwrap().store.connection.execute(
+        "INSERT INTO agent_settings(id,configuration) VALUES(1,?1)",
+        [serde_json::json!({"executable_path":"unused-codex.exe", "model": ModelRef::codex(""), "reasoning_effort":"high"}).to_string()],
+    ).unwrap();
+    assert!(matches!(
+        fixture.app.discussion_model_defaults(),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+    assert!(!fixture.root.join("inline-chat-defaults.json").exists());
+}
+
+#[test]
+fn late_metadata_repairs_defaults_even_when_visibility_needs_no_further_upgrade() {
+    let fixture = Fixture::new();
+    fixture.app.record_test_models(Vec::new());
+    let path = fixture.root.join("model-visibility.json");
+    std::fs::write(
+        &path,
+        r#"{"shown_models":[{"provider":"Codex","model_id":"a"}],"shown_reasoning_efforts":null}"#,
+    )
+    .unwrap();
+    fixture
+        .app
+        .save_inline_chat_defaults(pair("b", "medium"))
+        .unwrap();
+    fixture.app.model_visibility().unwrap();
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(pair("b", "medium"))
+    );
+    fixture.app.record_test_models(models());
+    fixture.app.model_picker_state().unwrap();
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(pair("a", "low"))
+    );
+    let sequence = fixture.app.latest_change_sequence();
+    fixture.app.model_picker_state().unwrap();
+    assert_eq!(fixture.app.latest_change_sequence(), sequence);
+
+    // With no reasoning restriction, a capability change still needs to repair a saved default.
+    fixture
+        .app
+        .save_inline_chat_defaults(pair("a", "high"))
+        .unwrap();
+    fixture
+        .app
+        .record_test_models(vec![model("a", &["low"]), models()[1].clone()]);
+    fixture.app.model_picker_state().unwrap();
+    assert_eq!(
+        fixture.app.discussion_model_defaults().unwrap(),
+        Some(pair("a", "low"))
     );
 }

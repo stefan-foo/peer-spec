@@ -61,13 +61,11 @@ export function ModelDefaultRow({
         ...view.modelOptions.filter((option) => option.value !== "" || !inherited),
       ]
     : view.modelOptions;
-  const only =
-    !inherit &&
-    pair !== null &&
-    !view.unavailable &&
-    view.effortValue !== "" &&
-    loadedModels.length === 1 &&
-    loadedModels[0]?.reasoning_efforts.length === 1;
+  const singleModel =
+    !inherit && pair !== null && !view.unavailable && models !== null && view.modelOptions.length === 1;
+  const singleEffort =
+    !inherited && models !== null && view.effortValue !== "" && view.effortOptions.length === 1;
+  const only = singleModel && singleEffort;
 
   return (
     <SettingsRow label={label} info={info} status={choice.status} onRetry={choice.retry}>
@@ -82,29 +80,39 @@ export function ModelDefaultRow({
               <Icon name="warning" size={14} filled />
             </span>
           )}
-          <PopUpButton<string>
-            label={`${label} model`}
-            options={modelOptions}
-            value={inherited ? "inherit" : view.modelValue}
-            disabled={locked}
-            onChange={(key) => {
-              if (inherit && key === "inherit") {
-                choice.choose({ pair: null });
-                return;
-              }
-              const next = pairForModel(loadedModels, key);
-              if (next !== undefined) choice.choose({ pair: next });
-            }}
-          />
-          <PopUpButton<string>
-            label={`${label} reasoning`}
-            options={inherited ? [{ value: "", label: "—" }] : view.effortOptions}
-            value={inherited ? "" : view.effortValue}
-            disabled={locked || pair === null || view.unavailable}
-            onChange={(effort) => {
-              if (pair !== null) choice.choose({ pair: { ...pair, reasoning_effort: effort } });
-            }}
-          />
+          {singleModel ? (
+            <span className="agent-model-name" title={view.modelOptions[0]?.label}>
+              {view.modelOptions[0]?.label}
+            </span>
+          ) : (
+            <PopUpButton<string>
+              label={`${label} model`}
+              options={modelOptions}
+              value={inherited ? "inherit" : view.modelValue}
+              disabled={locked}
+              onChange={(key) => {
+                if (inherit && key === "inherit") {
+                  choice.choose({ pair: null });
+                  return;
+                }
+                const next = pairForModel(loadedModels, key);
+                if (next !== undefined) choice.choose({ pair: next });
+              }}
+            />
+          )}
+          {singleEffort ? (
+            <span>{view.effortOptions[0]?.label}</span>
+          ) : (
+            <PopUpButton<string>
+              label={`${label} reasoning`}
+              options={inherited ? [{ value: "", label: "—" }] : view.effortOptions}
+              value={inherited ? "" : view.effortValue}
+              disabled={locked || pair === null || view.unavailable}
+              onChange={(effort) => {
+                if (pair !== null) choice.choose({ pair: { ...pair, reasoning_effort: effort } });
+              }}
+            />
+          )}
         </span>
       )}
     </SettingsRow>

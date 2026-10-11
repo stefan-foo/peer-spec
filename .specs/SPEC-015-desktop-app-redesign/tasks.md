@@ -88,7 +88,11 @@ specifications.
 - [x] **T14 Settings page** (L). REQ-094, DD-09; scenario `settings-page`. Built: full-window `SettingsView` (Back, search, five sections), Reading (font, size, line width, line spacing, live preview; applied to documents and messages through `setPresentation`, whose protocol gained `fontSize`, `measure`, `lineSpacing`), Agent > Advanced model visibility with picker filtering and plain text for one choice, Edits with the default mode including One session. Validated: `renderer_protocol` core test, `tsc`, ESLint, Prettier and vitest. Not run: the end-to-end scenarios `settings-page` and `settings` (the integrator runs them).
   - [x] Authorized model-contract increment: per-model reasoning toggles, core picker filtering and
     default fallback; Same as Discussions for refiner and diagram repair; typed legacy-file upgrades;
-    regenerated Tauri bindings, focused tests and documentation. See the model-contract evidence.
+      regenerated Tauri bindings, focused tests and documentation. See the model-contract evidence.
+  - [x] Adversarial review of `17fc26e`: preserve unavailable saved models, repair defaults on
+      late/changed metadata, capture effective refiner settings at admission, return typed
+      invalid-preference errors and render individual singleton choices as text. Review findings
+      and validation are recorded in the model-contract evidence.
   - [ ] Rebuilt-window model-contract verification: `settings-page` and `settings`, including
     1200×800 / 1440×900 in light and dark. Unit checks do not prove visual layout or native focus.
 - [ ] **T15 Home and project page** (M). REQ-096.
