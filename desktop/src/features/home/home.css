@@ -1,8 +1,8 @@
 /*
  * Home and a project's page (SPEC-015 REQ-096): one centered column with the title, the start
  * composer as a card, then lists of single-line rows (Needs you, Working, Shared with you,
- * Continue; a project page: its specifications and discussions), centred at a reading width rather
- * than spanning the window. It sits where the reader is. The sidebar's Home row is here too, so the
+ * Continue; a project page: its specifications and discussions), centred and growing with the window
+ * rather than spanning it. It sits where the reader is. The sidebar's Home row is here too, so the
  * two share one definition of "Home".
  */
 .home {
@@ -15,7 +15,8 @@
   flex-direction: column;
   gap: var(--space-3);
   width: 100%;
-  max-width: 720px;
+  /* Grows with the window, about three quarters of the content, between a reading width and a cap. */
+  max-width: clamp(640px, 75%, 1040px);
   margin-inline: auto;
 }
 
