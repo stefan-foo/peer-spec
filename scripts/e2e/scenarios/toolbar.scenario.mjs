@@ -82,8 +82,8 @@ async function checkViewMenu(window) {
   });
   const entries = await window.evaluate(viewMenuEntries);
   const labels = entries.map((entry) => entry.label);
-  const expected = ["Read", "Source", "Zoom", "Zoom out", "Zoom in", "Actual size", "Open in editor"];
-  if (JSON.stringify(labels.slice(0, 7)) !== JSON.stringify(expected) || !labels[7]?.startsWith("Reveal in ") || labels.length !== 8) {
+  const expected = ["Read", "Source", "Zoom", "Zoom out", "Zoom in", "Actual size", "Find in document", "Open in editor"];
+  if (JSON.stringify(labels.slice(0, 8)) !== JSON.stringify(expected) || !labels[8]?.startsWith("Reveal in ") || labels.length !== 9) {
     throw new StepFailure(`The View menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")} · Reveal in …`);
   }
   if (entries[2].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[2].detail}; expected 100%.`);
@@ -132,16 +132,16 @@ function addExtraDocuments(app) {
   }
 }
 
-/** The switcher's menu entries as drawn: label, whether disabled and whether checked. */
-const switcherEntries = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
-  label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+/** The switcher's section headers and entries as drawn: label, whether disabled and whether checked. */
+const switcherEntries = `[...document.querySelectorAll(".ps-menu-item, .ps-menu-header")].map((item) => ({
+  label: item.classList.contains("ps-menu-header") ? item.textContent : item.querySelector(".ps-menu-label")?.textContent ?? "",
   disabled: item.disabled,
   checked: item.getAttribute("aria-checked") === "true",
 }))`;
 
 /** The Documents pop-up lists every document by section, filters, and opens a file named on its button. */
 async function checkSwitcher(window) {
-  await window.clickByName("Documents", { role: "tab" });
+  await window.clickByName("More documents", { role: "tab" });
   await window.waitForSelector(".ps-menu-filter-field");
   const entries = await window.evaluate(switcherEntries);
   const expected = [
@@ -276,9 +276,9 @@ async function checkSearchFieldStaysPut(window) {
   return idle;
 }
 
-/** The menu's rows as drawn: label, secondary value, checked state and whether disabled. */
+/** The menu's rows as drawn: label (without a second line), secondary value, checked state and whether disabled. */
 const menuRows = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
-  label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+  label: item.getAttribute("aria-label") ?? item.querySelector(".ps-menu-label")?.textContent ?? "",
   detail: item.querySelector(".ps-menu-detail")?.textContent ?? null,
   checked: item.getAttribute("aria-checked"),
   disabled: item.disabled,
@@ -291,8 +291,10 @@ async function checkSpecificationSwitcher(window) {
   const label = await window.evaluate(`document.querySelector(".ps-menu-filter-field").getAttribute("aria-label")`);
   if (label !== "Filter specifications") throw new StepFailure(`The switcher's filter field is named ${JSON.stringify(label)}.`);
   const rows = await window.evaluate(menuRows);
+  const headers = await window.evaluate(`[...document.querySelectorAll(".ps-menu-header")].map((header) => header.textContent)`);
+  if (!headers.includes(FIXTURE_PROJECT_NAME)) throw new StepFailure(`The switcher's sections are ${headers.join(" · ")}; expected the project ${FIXTURE_PROJECT_NAME}.`);
   const labels = rows.map((row) => row.label);
-  for (const expected of [FIXTURE_PROJECT_NAME, FIXTURE_SPECIFICATION, "Open project page", "Add specification…", "Refresh project"]) {
+  for (const expected of [FIXTURE_SPECIFICATION, "Open project page", "Add specification…", "Refresh project"]) {
     if (!labels.includes(expected)) throw new StepFailure(`The switcher lists ${labels.join(" · ")}; expected it to include ${expected}.`);
   }
   if (rows.find((row) => row.checked === "true")?.label !== FIXTURE_SPECIFICATION) throw new StepFailure("The switcher does not check the shown specification.");
@@ -326,7 +328,7 @@ async function checkAppMenu(window) {
   const present = await window.evaluate(`document.querySelector('.titlebar button[aria-label="App menu"]') !== null`);
   if (!present) return false;
   await window.press("b", { ctrl: true });
-  await window.waitUntil("the navigator to hide", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Show sidebar"]') !== null`));
+  await window.waitUntil("the navigator to hide", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Toggle navigator"]') !== null`));
   await window.click('.titlebar-content button[aria-label="App menu"]');
   await window.waitForSelector(".ps-menu");
   const labels = (await window.evaluate(menuRows)).map((row) => row.label);
@@ -339,7 +341,7 @@ async function checkAppMenu(window) {
   await window.press("Escape");
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
   await window.press("b", { ctrl: true });
-  await window.waitUntil("the navigator to show", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Show sidebar"]') === null`));
+  await window.waitUntil("the navigator to show", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Toggle navigator"]') === null`));
   return true;
 }
 
@@ -357,9 +359,12 @@ export async function run(app) {
   // The agent status opens one popover with its sections and the shown specification's footer.
   await window.click(".titlebar-content .agent-status-button");
   await window.waitForSelector(".agent-status-popover footer");
-  const sections = await window.evaluate(`[...document.querySelectorAll(".agent-status-popover h3")].map((heading) => heading.textContent)`);
-  if (JSON.stringify(sections) !== JSON.stringify(["Needs you", "Ready for review", "Working", "Replies"])) {
-    throw new StepFailure(`The agent status lists ${sections.join(" · ")}; expected Needs you · Ready for review · Working · Replies.`);
+  // Agent work groups as the prototype does: Needs you (questions and reviews), Working, then Replies;
+  // a group is drawn only while it lists something, each in this order.
+  const sections = await window.evaluate(`[...document.querySelectorAll(".agent-status-popover section")].map((section) => section.getAttribute("aria-label"))`);
+  const order = ["Needs you", "Working", "Replies"];
+  if (sections.some((name) => !order.includes(name)) || sections.join() !== order.filter((name) => sections.includes(name)).join()) {
+    throw new StepFailure(`The agent work popover lists ${sections.join(" · ")}; expected a subset of Needs you · Working · Replies in that order.`);
   }
   await window.screenshot("01b-agent-status");
   await window.press("Escape");

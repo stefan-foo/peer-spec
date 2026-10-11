@@ -31,15 +31,11 @@
 }
 
 .document-bar-zoom {
-  display: flex;
   flex: 0 0 auto;
-  gap: var(--space-1);
-  align-items: center;
-}
-
-.document-bar-zoom .ps-button[data-variant="toolbar"]:not([data-icon-only="true"]) {
-  min-width: 3.25rem;
+  padding: 0 6px;
+  font-size: var(--font-size-callout);
   font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
 }
 
 /* The files could not be listed; the navigator says why. */
@@ -50,7 +46,7 @@
   white-space: nowrap;
 }
 
-/* A narrow column: the View menu holds zoom, so the zoom buttons leave before the tabs shorten. */
+/* A narrow column: the View menu shows the zoom too, so the value leaves before the tabs shorten. */
 @container content (width < 760px) {
   .document-bar-zoom {
     display: none;
