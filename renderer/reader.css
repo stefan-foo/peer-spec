@@ -374,6 +374,98 @@ html.pointer-mode.pointer-over-object #document { cursor: default; }
   background: color-mix(in srgb, LinkText 12%, Canvas);
 }
 
+/*
+ * Discussion pins (SPEC-015 REQ-090.6), drawn once a host lists them (peerSpecSetDiscussionPins): they replace
+ * the block markers and the focused block's outline. Anchored passages are CSS highlights; a pin is a 20 px
+ * circle in a layer over the document, so neither changes layout. The colours are the host's tokens
+ * (hosts/tauri.html): amber ring = needs you, accent ring = changes to review, text ring = the open thread.
+ */
+html.discussion-pins .discussion-marker { display: none; }
+html.discussion-pins .discussion-source-focused { outline: none; background: none; }
+
+::highlight(peer-spec-discussion-anchor) {
+  background-color: var(--anchor-quiet);
+  text-decoration: underline 2px var(--anchor-line);
+  text-underline-offset: 4px;
+}
+::highlight(peer-spec-discussion-anchor-open) { background-color: var(--anchor); }
+
+.discussion-anchor-element {
+  border-radius: 4px;
+  background: var(--anchor-quiet);
+  box-shadow: 0 0 0 4px var(--anchor-quiet);
+}
+.discussion-anchor-element.discussion-anchor-element-open {
+  background: var(--anchor);
+  box-shadow: 0 0 0 4px var(--anchor);
+}
+
+.discussion-pin-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.discussion-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-2);
+  color: var(--content-canvas);
+  font: 600 9px/1 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  box-shadow: 0 0 0 2px var(--content-canvas);
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.discussion-pin[hidden] { display: none; }
+.discussion-pin svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+.discussion-pin:hover { transform: scale(1.12); }
+.discussion-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.discussion-pin[data-state="needsYou"] { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--attention); }
+.discussion-pin[data-state="review"] { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--accent); }
+.discussion-pin[data-state="draft"] { background: var(--accent); color: var(--accent-on); }
+.discussion-pin.discussion-pin-open { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--text); }
+.discussion-pin-count {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  min-width: 12px;
+  padding: 1px 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-on);
+  font: 600 9px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--content-canvas);
+}
+@media (prefers-reduced-motion: reduce) {
+  .discussion-pin { transition: none; }
+  .discussion-pin:hover { transform: none; }
+}
+
 /* Native inline presentation identifies its current rendered source block only. */
 .discussion-source-focused {
   outline: 2px solid color-mix(in srgb, LinkText 72%, transparent);
