@@ -3,7 +3,7 @@ import { type ReactElement, useEffect, useState } from "react";
 import "./LoadingStatus.css";
 
 /** How long work runs before "Loading…" appears, so quick loads do not flash it. */
-export const loadingDelayMs = 400;
+export const loadingDelayMs = 300;
 
 /** Props of {@link LoadingStatus}. */
 export interface LoadingStatusProps {

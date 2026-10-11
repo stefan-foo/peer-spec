@@ -72,10 +72,7 @@
   --color-accent-text: var(--accent-on);
   --color-link: var(--accent);
   --color-selection-inactive: var(--surface-selected);
-  --color-selection-active: light-dark(
-    color-mix(in srgb, var(--accent) 16%, transparent),
-    color-mix(in srgb, var(--accent) 24%, transparent)
-  );
+  --color-selection-active: var(--surface-selected);
   --color-focus-ring: var(--accent);
   /* A quiet accent fill: the One session strip and a pressed header toggle (prototype --acc-soft) */
   --color-accent-soft: light-dark(
@@ -84,10 +81,10 @@
   );
 
   /* Bordered controls: buttons, pop-up buttons, icon buttons */
-  --color-control: light-dark(#ffffff, rgba(255, 255, 255, 0.12));
+  --color-control: var(--surface-raised);
   --color-control-hover: light-dark(#f5f5f5, rgba(255, 255, 255, 0.17));
   --color-control-pressed: light-dark(#e4e4e4, rgba(255, 255, 255, 0.23));
-  --color-control-border: light-dark(rgba(0, 0, 0, 0.1), transparent);
+  --color-control-border: var(--line);
   --color-borderless-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
   --color-borderless-pressed: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.16));
   --color-row-hover: var(--surface-hover);
@@ -192,7 +189,8 @@
   --radius-hair: 2px; /* bars, marks and the top of a tab */
   --radius-small: 4px;
   --radius-medium: 6px;
-  --radius-field: 8px;
+  --radius-field: 7px;
+  --radius-popover: 10px;
   --radius-large: 8px;
   --radius-sheet: 12px;
   --radius-none: 0;
@@ -232,8 +230,9 @@
   --size-request-list-min: 240px;
   --size-request-list-max: 320px;
   --size-detail-min: 300px;
-  --size-control-height: 22px;
-  --size-control-height-small: 19px;
+  --size-control-height: 24px; /* prototype .btn */
+  --size-control-height-small: 24px;
+  --size-combo-height: 28px; /* prototype .combo: pop-up buttons in Settings and dialogs */
   --size-control-height-mini: 16px;
   --size-row-height: 28px;
   --size-row-height-two-line: 36px;
