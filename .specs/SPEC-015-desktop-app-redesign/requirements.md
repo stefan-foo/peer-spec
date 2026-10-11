@@ -2,7 +2,9 @@
 
 Status: **Requirements drafted 2026-10-11 for the user's review. Not approved, not authorized.** Built from the
 redesign proposal and prototype in [desktop/design/v1-redesign](../../desktop/design/v1-redesign/proposal.md) and the
-user's decisions recorded below, made while reviewing the prototype on 2026-10-11. Design and tasks are drafts beside
+user's decisions recorded below, made while reviewing the prototype on 2026-10-11. Live prototype (private to its owner, comments
+go to Claude): [private design reference removed]; the same page is
+[desktop/design/v1-redesign/index.html](../../desktop/design/v1-redesign/index.html) in the repository. Design and tasks are drafts beside
 this file; implementation starts only after the user approves the requirements and authorizes a task.
 
 ## Outcome and scope

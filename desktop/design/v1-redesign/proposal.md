@@ -3,6 +3,8 @@
 Design proposal, 2026-10-11. **Not authorized for implementation.** Nothing here changes code, contracts or
 specifications. The interactive prototype and observations are in [index.html](index.html). Implementation needs
 the user's decisions in section 10, then a specification (suggested: SPEC-015) that adopts the approved requirements.
+Published prototype: [private design reference removed] (private to its owner). Specification:
+[SPEC-015](../../../.specs/SPEC-015-desktop-app-redesign/requirements.md).
 
 The proposal builds on the existing design system (`desktop/DESIGN.md`) and the earlier decisions in
 `desktop/design/*.md`. Where it reverses a user decision, section 10 names the decision.
