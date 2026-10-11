@@ -33,11 +33,7 @@ export function EditingReceipt({
   const presenter = useActivityPresenter();
   const { activity, actions, busy } = editing;
   if (activity === null || actions === null) return null;
-  // A One session request is in the session's line: the composer's destination and the panel's strip
-  // show where it waits, so it is not repeated as an item above the input.
-  const pending = pendingJobsOf(activity, conversationId).filter(
-    (queued) => queued.session_position === null,
-  );
+  const pending = pendingJobsOf(activity, conversationId);
   const newest = receiptJobOf(activity, conversationId);
   // A request that changed nothing has nothing to report or retry.
   const job = newest?.state === "NoChanges" && !newest.can_retry ? null : newest;
