@@ -44,9 +44,9 @@ export function isActiveStatus(status: AgentRunStatus): boolean {
 export function statusLabel(status: AgentRunStatus): string {
   switch (status) {
     case "Preparing":
-      return "Preparing Codex";
+      return "Preparing the agent";
     case "Running":
-      return "Codex is working";
+      return "The agent is working";
     case "WaitingForAnswers":
       return "Waiting for your answer";
     case "Completed":
@@ -79,7 +79,7 @@ export function steeringLabel(status: AgentSteeringStatus): string {
     case "Sending":
       return "Sending";
     case "Delivered":
-      return "Delivered to Codex";
+      return "Delivered to the agent";
     case "Rejected":
       return "Rejected";
     case "Uncertain":

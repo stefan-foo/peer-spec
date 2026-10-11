@@ -95,7 +95,7 @@ describe("quitWarning", () => {
       title: "Agent sessions are still working.",
       message: "Quitting stops the active sessions. Your discussions and saved work will remain available.",
       lines: [
-        "2 Codex turns will be stopped.",
+        "2 agent turns will be stopped.",
         "1 running editing request will be stopped.",
         "2 queued editing requests will be paused, not cancelled, until you resume them.",
         "1 draft held only in memory will be saved if they contain text.",
@@ -187,7 +187,7 @@ describe("QuitFlow", () => {
     expect(calls).toEqual([]);
   });
 
-  it("does not release the directory when Codex has not confirmed it stopped", async () => {
+  it("does not release the directory when the agent has not confirmed it stopped", async () => {
     const { calls, flow } = host({ stopFails: true });
     flow.request();
     await settle();
@@ -195,7 +195,7 @@ describe("QuitFlow", () => {
     expect(flow.getSnapshot()).toEqual({
       kind: "failed",
       failure: {
-        title: "Codex has not confirmed it stopped.",
+        title: "The agent has not confirmed it stopped.",
         message: "The control lane is closed.",
         mayQuitAnyway: false,
       },

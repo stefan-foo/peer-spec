@@ -26,8 +26,8 @@ const everyStatus: readonly AgentRunStatus[] = [
 describe("run status", () => {
   it("names every core state as the native app does", () => {
     expect(everyStatus.map(statusLabel)).toEqual([
-      "Preparing Codex",
-      "Codex is working",
+      "Preparing the agent",
+      "The agent is working",
       "Waiting for your answer",
       "Completed",
       "Stopped",
@@ -53,7 +53,7 @@ describe("steering and answers", () => {
   it("does not call queued or sent steering delivered, and tells uncertainty to check first", () => {
     expect(steeringLabel("Queued")).toBe("Queued");
     expect(steeringLabel("Sending")).toBe("Sending");
-    expect(steeringLabel("Delivered")).toBe("Delivered to Codex");
+    expect(steeringLabel("Delivered")).toBe("Delivered to the agent");
     expect(steeringLabel("Uncertain")).toContain("check before another action");
   });
 

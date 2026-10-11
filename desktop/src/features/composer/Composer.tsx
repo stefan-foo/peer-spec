@@ -38,7 +38,6 @@ import {
   offeredModes,
   placeholderFor,
   queuesForNextTurn,
-  selectedProviderName,
   sendAdvice,
 } from "./composerAdvice";
 import { type ComposerSession, draftOwner } from "./composerSession";
@@ -175,11 +174,6 @@ export function Composer({
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, runStatus);
   const queues = queuesForNextTurn(snapshot);
-  const providerName = selectedProviderName(
-    snapshot.model?.model,
-    snapshot.state?.selection?.model,
-    models.configuration?.model,
-  );
 
   const send = () => {
     if (!advice.canSend) return;
@@ -255,7 +249,7 @@ export function Composer({
               <Button
                 size="small"
                 variant="borderless"
-                title="Open Settings to set up Codex and its default model on the Agent page"
+                title="Open Settings to set up the agent and its default model on the Agent page"
                 onClick={() => {
                   runAppCommand("open_settings");
                 }}
@@ -309,9 +303,7 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label={starting ? "Message" : "Comment"}
-        placeholder={
-          placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null, providerName)
-        }
+        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null)}
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
@@ -394,7 +386,7 @@ export function Composer({
           <Button
             size="small"
             variant="borderless"
-            title={`Send into the running ${providerName} turn now (${steerShortcut})`}
+            title={`Send into the running turn now (${steerShortcut})`}
             disabled={!steerable}
             onClick={steer}
           >
@@ -425,8 +417,8 @@ export function Composer({
           <IconButton
             variant="prominent"
             size="small"
-            label={`Stop ${providerName}`}
-            title={`Stop the active ${providerName} turn (Esc)`}
+            label="Stop the agent"
+            title="Stop the active agent turn (Esc)"
             icon={<span className="agent-stop-glyph" />}
             disabled={snapshot.stopping}
             onClick={() => {
