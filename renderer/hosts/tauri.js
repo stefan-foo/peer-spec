@@ -224,6 +224,7 @@
   let magnification = 1;
 
   // The reading presentation (REQ-094.3): line width as a count of characters, line spacing as a line height.
+  // Settings' live preview (desktop/src/features/settings/ReadingSettings.tsx) repeats these values.
   const measures = { narrow: "60ch", medium: "70ch", wide: "90ch" };
   const lineSpacings = { compact: "1.45", comfortable: "1.6" };
 
@@ -268,8 +269,8 @@
 
   // --- Host-owned scrolling ----------------------------------------------------------------------------------
   // The host window owns vertical scrolling (desktop/DESIGN.md, "Improvements" 56): it sizes this frame to the
-  // document and scrolls the frame together with the inline discussion card in one scroll container, so the
-  // compositor moves both and the card cannot lag behind its block. This frame never scrolls vertically
+  // document and scrolls the frame together with the controls laid over it (suggestion controls, the floating
+  // comment composer) in one scroll container, so the compositor moves them together and none lags behind. This frame never scrolls vertically
   // (tauri.html hides its vertical overflow). It posts "documentHeight" when the document's layout changes,
   // never because the host scrolled, and with scrollTo when it asks the host to scroll. The host tells it the
   // visible range (peerSpecSetReaderViewport) when scrolling rests. This frame's own scroll requests are the

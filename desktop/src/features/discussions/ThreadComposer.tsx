@@ -7,9 +7,9 @@ import { Composer, type ComposerPresentation } from "../composer/Composer";
 import { useDiscussionScope, useOwnerDrafts } from "./DiscussionsContext";
 
 /**
- * The reply composer under a posted discussion's thread, in every presentation (pane, inline card,
- * detached page). The composer is the discussion's saved draft, or a new one the first time the
- * discussion is shown, so an unsent reply is still there after navigation and restart.
+ * The reply composer under a posted discussion's thread, in every presentation (pane, floating
+ * comment composer, detached page). The composer is the discussion's saved draft, or a new one the
+ * first time the discussion is shown, so an unsent reply is still there after navigation and restart.
  */
 export function ThreadComposer({
   conversationId,
