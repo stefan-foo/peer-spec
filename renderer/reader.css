@@ -92,9 +92,16 @@ h1, h2, h3, h4, h5, h6 {
   scroll-margin-top: 24px;
 }
 
-h1, h2 {
-  padding-bottom: 0.25em;
-  border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+/* The redesign's heading scale (SPEC-015): sizes follow the reader's own text size; no rules under headings. */
+h1 { margin: 0 0 0.23em; font-size: 1.73em; font-weight: 650; letter-spacing: -0.01em; }
+h2 { margin: 1.58em 0 0.42em; font-size: 1.27em; font-weight: 600; }
+h3 { margin: 1.42em 0 0.39em; font-size: 1.03em; font-weight: 600; }
+
+/* A selection is a translucent accent tint over the text, like the design's picked passage, not the system's
+   opaque highlight; a host that defines no accent keeps the system colour. */
+::selection {
+  background: color-mix(in srgb, var(--accent, Highlight) 22%, transparent);
+  color: inherit;
 }
 
 a {

@@ -82,13 +82,13 @@ export async function run(app) {
   await app.window.waitUntil("Next to return to requirements", () => app.window.evaluateInFrame(READER_FRAME, "document.querySelector('h1')?.textContent.includes('E2E-001 Reading fixture') ?? false"));
   // Review keys act on the focused change: K and J step like [ and ], and the bar shows the position.
   await app.window.waitForSelector(".reader-review-position");
-  await expectPosition(app.window, "2 of 2");
+  await expectPosition(app.window, "Change 2 of 2");
   await app.window.press("k");
   await app.window.waitUntil("K to open design", () => app.window.evaluateInFrame(READER_FRAME, "document.querySelector('h1')?.textContent.includes('E2E-001 Design') ?? false"));
-  await expectPosition(app.window, "1 of 2");
+  await expectPosition(app.window, "Change 1 of 2");
   await app.window.press("j");
   await app.window.waitUntil("J to return to requirements", () => app.window.evaluateInFrame(READER_FRAME, "document.querySelector('h1')?.textContent.includes('E2E-001 Reading fixture') ?? false"));
-  await expectPosition(app.window, "2 of 2");
+  await expectPosition(app.window, "Change 2 of 2");
   // R is held for the undo window, so Ctrl+Z cancels it and nothing reaches the core.
   await app.window.press("r");
   await app.window.waitForText("Rejecting suggestion in requirements.md");

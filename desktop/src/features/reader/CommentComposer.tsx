@@ -6,15 +6,15 @@ import { cancelsOnEscape } from "../composer/escapeCancel";
 import type { CommentTargetKind, TargetRect } from "./commentTarget";
 
 /** The composer's width before the frame's width limits it. */
-const composerWidth = 440;
+const composerWidth = 420;
 /** The gap between the target and the composer, and the least room kept at the frame's right edge. */
 const composerGap = 8;
 
 const targetLabels: Readonly<Record<CommentTargetKind, string>> = {
-  word: "Word",
-  selection: "Selection",
-  element: "Block",
-  diagram: "Diagram",
+  word: "word",
+  selection: "selection",
+  element: "block",
+  diagram: "diagram",
 };
 
 /** Where the composer goes: under its target, at the target's left edge, inside the frame's width. */
@@ -76,7 +76,12 @@ export function CommentComposer({
     >
       <p className="comment-composer-quote">
         <span className="comment-composer-target">{targetLabels[kind]}</span>
-        {quote !== null && <span className="comment-composer-text">{quote}</span>}
+        {quote !== null && (
+          <>
+            <span aria-hidden="true">·</span>
+            <span className="comment-composer-text">{quote}</span>
+          </>
+        )}
       </p>
       <Composer draft={draft} presentation="inline" focusRequest={1} onPosted={onPosted} />
     </div>
