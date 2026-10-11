@@ -11,7 +11,7 @@
   border-top: 1px solid var(--color-separator);
 }
 
-/* The inline card pads its own contents by 10 and keeps its rows tighter. */
+/* The floating comment composer pads its own contents by 10 and keeps its rows tighter. */
 .composer[data-presentation="inline"] {
   gap: var(--space-2-5);
   padding: var(--space-3-5);

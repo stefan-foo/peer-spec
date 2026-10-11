@@ -1,30 +1,3 @@
-import type { DiscussionAnchor } from "../../generated/bindings";
-import { attachmentOf, type MarkerDocument } from "../discussions/discussionModel";
-
-/** The last span touched by each verified passage, including multi-block selections. */
-export function discussionEndSpans(
-  anchors: Iterable<readonly [string, DiscussionAnchor]>,
-  document: MarkerDocument,
-): Record<string, number> {
-  const ends: Record<string, number> = {};
-  for (const [id, anchor] of anchors) {
-    const attachment = attachmentOf(anchor);
-    if (
-      attachment.kind !== "attached" ||
-      attachment.path !== document.relativePath ||
-      attachment.revision !== document.revision ||
-      attachment.start >= attachment.end
-    )
-      continue;
-    let index = -1;
-    document.spans.forEach((span, at) => {
-      if (span.start_utf8 < attachment.end && attachment.start < span.end_utf8) index = at;
-    });
-    if (index >= 0) ends[id] = index;
-  }
-  return ends;
-}
-
 /** Extents measured by the renderer in its current document layout. */
 export interface ScrollOverviewReport {
   generation: string;
