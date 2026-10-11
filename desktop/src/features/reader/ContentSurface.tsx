@@ -1,15 +1,8 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
-import {
-  type BlockCardHost,
-  BlockCardHostContext,
-  PlacementFeed,
-  cardFrame,
-  parseBlockPlacement,
-} from "./blockPlacement";
 import {
   type CommentTarget,
   type PointerMode,
@@ -19,14 +12,12 @@ import {
   parseSelectedPassage,
 } from "./commentTarget";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
-import { type DiscussionRailHost, DiscussionRailHostContext } from "./discussionRail";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
 import {
   type DocumentHeightReport,
   DocumentHeightOrder,
   parseDocumentHeight,
-  revealScrollTop,
   trailingSpace,
 } from "./hostScrolling";
 import type { DocumentKey, ReadingPositions } from "./readerState";
@@ -82,17 +73,7 @@ export interface ContentDiscussions {
   /** The reader's text selection changed (`null`: none), with its rectangle in the scroll content. */
   onSelection?: (passage: SelectedPassage | null) => void;
   /**
-   * The card of the focused discussion, which hangs under its block and is clipped by the frame;
-   * `null` when no card is wanted. It reaches the frame through `useBlockCardHost`.
-   */
-  card: ReactNode;
-  /**
-   * The rail of the document's discussions in the margin beside the text, or `null`. It lies in
-   * the scroll content like the card and reaches its blocks' extents through `useDiscussionRailHost`.
-   */
-  rail?: ReactNode;
-  /**
-   * Content laid over the document at scroll-content coordinates, like the card: the floating
+   * Content laid over the document at scroll-content coordinates: the floating
    * composer at a target and the bar a selection offers. Only its own elements take pointer input.
    */
   overlay?: ReactNode;
@@ -130,8 +111,6 @@ interface ContentSurfaceProps {
   startAt?: "top" | "end";
   discussions?: ContentDiscussions;
   suggestions?: ContentSuggestions;
-  /** The height the content takes when it is not scrolled, reported as it changes (transcripts only). */
-  onContentHeight?: (height: number) => void;
   /**
    * Whether the end of the scroll content is in view (the content is scrolled to its end),
    * reported when it changes and afresh for each new content (read marking of transcripts).
@@ -186,7 +165,7 @@ function themeFonts(): { fontFamily: string; monospaceFamily: string } {
  * The content surface (SPEC-008 T2.4, T2.9): the shared renderer in an opaque-origin iframe
  * (`sandbox="allow-scripts"`), loaded from the host's renderer protocol. The surface, not the frame,
  * owns vertical scrolling (`hostScrolling.ts`): the frame is as tall as its document and scrolls in
- * the surface's scroll container together with the inline discussion card and the diagram controls,
+ * the surface's scroll container together with the diagram controls and the floating composer,
  * so they stay locked to the text without any message while scrolling. The frame reports its
  * document's height and asks the surface to scroll; the surface tells it what is visible.
  * This component sends the frame the theme (appearance and fonts), the magnification and the document
@@ -207,7 +186,6 @@ export function ContentSurface({
   startAt = "top",
   discussions,
   suggestions,
-  onContentHeight,
   onEndInView,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -232,12 +210,10 @@ export function ContentSurface({
   );
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
-  const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight, onEndInView });
+  const latest = useRef({ positions, onOpenDocument, discussions, onEndInView });
   useEffect(() => {
-    latest.current = { positions, onOpenDocument, discussions, onContentHeight, onEndInView };
+    latest.current = { positions, onOpenDocument, discussions, onEndInView };
   });
-  // The focused discussion's block, as the frame reports it, for the card hanging under it.
-  const [placement] = useState(() => new PlacementFeed());
   const [heightOrder] = useState(() => new DocumentHeightOrder());
 
   const renderedRef = useRef<DocumentKey | null>(null);
@@ -251,7 +227,7 @@ export function ContentSurface({
     setDiagnostics((shown) => [...shown, diagnostic].slice(-shownDiagnostics));
   }, []);
 
-  // The room after the document while a card hangs in it (`trailingSpace`).
+  // The room after the document while a discussion is open, so its last block can reach the top.
   const trailing = useRef(0);
   const updateTrailingSpace = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -259,7 +235,7 @@ export function ContentSurface({
     const spacer = trailingRef.current;
     if (scroller === null || frame === null || spacer === null) return;
     const shown = latest.current.discussions;
-    const reserving = shown?.card != null && shown.focused !== null;
+    const reserving = shown !== undefined && shown.focused !== null;
     const next = trailingSpace(
       trailing.current,
       reserving,
@@ -410,14 +386,6 @@ export function ContentSurface({
           } else if (name === "sourceSelection") {
             const passage = parseSelectedPassage(payload, frameSize());
             if (passage !== undefined) latest.current.discussions?.onSelection?.(passage);
-          } else if (name === "focusedDiscussionPlacement") {
-            const reported = parseBlockPlacement(payload);
-            if (reported !== null && reported.markerId === latest.current.discussions?.focused) {
-              placement.publish(reported);
-            }
-          } else if (name === "contentHeight") {
-            const height = payloadField(payload, "height");
-            if (typeof height === "number") latest.current.onContentHeight?.(height);
           } else if (name === "diagramViewports") {
             setDiagramReport(parseDiagramReport(payload));
           } else if (name === "inlineSlots") {
@@ -443,7 +411,7 @@ export function ContentSurface({
       channel.dispose();
       channelRef.current = null;
     };
-  }, [report, placement, applyDocumentHeight, heightOrder, syncViewport, frameSize]);
+  }, [report, applyDocumentHeight, heightOrder, syncViewport, frameSize]);
 
   // The frame starts with the visible part of the surface, and learns again whenever it reloads.
   useEffect(() => {
@@ -640,18 +608,11 @@ export function ContentSurface({
       .call("setFocusedDiscussion", { markerID: focused })
       .catch(failureOf(report, "The focused discussion could not be marked"));
   }, [ready, rendered, focused, markers, report]);
-  // A card follows one block; another block starts from no placement. A refresh of the same
-  // discussion, or a switch to another discussion on the same block, keeps the last one, so the card
-  // does not blink while the frame reports the new focus.
-  useEffect(() => {
-    if (focused !== null && placement.latest?.markerIds.includes(focused) === true) return;
-    placement.clear();
-  }, [focused, placement]);
-  // A card under the last block needs room below it, and that block room to reach the top.
-  const reservesCardSpace = discussions?.card != null && focused !== null;
+  // The open discussion's last block needs room to reach the top.
+  const reservesSpace = focused !== null;
   useEffect(() => {
     updateTrailingSpace();
-  }, [reservesCardSpace, updateTrailingSpace]);
+  }, [reservesSpace, updateTrailingSpace]);
 
   // A request to bring a discussion's block into view, once its document is shown with the marker.
   const discussionReveal = discussions?.reveal ?? null;
@@ -678,7 +639,7 @@ export function ContentSurface({
         markerID: discussionReveal.id,
         generationID: channel.generation,
         reveal: true,
-        // The card hangs below the block, so even the last block needs room under it.
+        // The open discussion's passage is brought near the top, so even the last block needs room.
         reserveScrollSpace: true,
       })
       .then(
@@ -691,19 +652,6 @@ export function ContentSurface({
         },
       );
   }, [ready, rendered, content, discussionReveal, markers, onMarkerRevealed, report]);
-
-  // What the rail beside the text needs of the frame: its blocks' extents in the shown render.
-  const railHost = useMemo<DiscussionRailHost>(
-    () => ({
-      extents:
-        !hidden && overviewReport !== null && overviewReport.generation === renderedGeneration
-          ? overviewReport.markers
-          : null,
-      frameHeight: () => frameRef.current?.offsetHeight ?? 0,
-      zoom,
-    }),
-    [hidden, overviewReport, renderedGeneration, zoom],
-  );
 
   // The pointer mode (REQ-090). The frame keeps it across renders and learns it again when it
   // reloads. Entering it gives the frame keyboard focus, so Escape, Enter and the arrow keys reach it.
@@ -738,33 +686,6 @@ export function ContentSurface({
       onFindTarget(null);
     };
   }, [ready, onFindTarget, report, syncViewport]);
-
-  // What the card under the focused block may ask of the frame.
-  const cardHost = useMemo<BlockCardHost>(
-    () => ({
-      placement,
-      reveal: (height) => {
-        const scroller = scrollerRef.current;
-        const shown = placement.latest;
-        if (scroller === null || shown === null) return;
-        const card = cardFrame(shown, null);
-        if (!card.placed) return;
-        // The card lies in the scroll content (and extends it), so the surface scrolls it into view.
-        const top = revealScrollTop(card.top, card.top + height, scroller.scrollTop, scroller.clientHeight);
-        if (top !== null) scroller.scrollTo({ top, behavior: "instant" });
-      },
-      focusMarker: () => {
-        const channel = channelRef.current;
-        if (channel === null || focused === null) return;
-        // The frame is as tall as its document: focusing it must not scroll the surface.
-        frameRef.current?.focus({ preventScroll: true });
-        channel
-          .call("focusDiscussionMarker", { markerID: focused, generationID: channel.generation })
-          .catch(failureOf(report, "The discussion marker could not be focused"));
-      },
-    }),
-    [placement, focused, report],
-  );
 
   const zoomDiagram = (diagramId: string, factor: number) => {
     const channel = channelRef.current;
@@ -877,20 +798,8 @@ export function ContentSurface({
             {diagramReport !== null && (
               <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
             )}
-            {discussions?.rail != null && (
-              <DiscussionRailHostContext.Provider value={railHost}>
-                {discussions.rail}
-              </DiscussionRailHostContext.Provider>
-            )}
             {discussions?.overlay != null && !hidden && (
               <div className="comment-target-layer">{discussions.overlay}</div>
-            )}
-            {discussions?.card != null && focused !== null && (
-              <div className="discussion-card-layer">
-                <BlockCardHostContext.Provider value={cardHost}>
-                  {discussions.card}
-                </BlockCardHostContext.Provider>
-              </div>
             )}
           </div>
         </div>
