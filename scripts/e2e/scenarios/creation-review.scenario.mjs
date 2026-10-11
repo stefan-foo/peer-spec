@@ -126,7 +126,7 @@ export async function run(app) {
     await window.waitUntil("SCN-301 live work steps and elapsed time", () => window.evaluate(`(() => {
       const work = document.querySelector(${JSON.stringify(`${THREAD} .agent-work-line details`)});
       const summary = work?.querySelector('summary')?.textContent ?? '';
-      return work?.open === true && summary.includes('Working for') && summary.includes('1 command');
+      return work?.open === true && summary.startsWith('Working') && summary.includes('1 command');
     })()`));
     await window.screenshot("00-live-agent-work");
     writeFileSync(releaseFile, "release");

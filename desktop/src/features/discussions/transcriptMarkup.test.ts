@@ -53,7 +53,9 @@ describe("transcriptMarkup", () => {
     expect(markup).toContain("<strong>Claude Code</strong>");
     expect(markup).toContain("for Anna");
     expect(markup).toContain("for you");
-    expect(markup).toContain('title="Anna">A</span>');
+    // No avatar circle: the who-line is the name and the time, with the model and owner on hover.
+    expect(markup).not.toContain("discussion-avatar");
+    expect(markup).toContain('title="Claude Code (sonnet) · for you"');
   });
 
   it("says Sending… while the host has not confirmed a message and Not sent when it refused it", () => {

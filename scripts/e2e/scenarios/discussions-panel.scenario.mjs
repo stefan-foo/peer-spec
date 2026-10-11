@@ -13,6 +13,7 @@ import {
   PANEL_THREAD,
   panelState,
   pinDiscussionsPanel,
+  setMessageMode,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
@@ -49,14 +50,7 @@ const settled = (window) =>
 async function postSpecificationComment(window, text) {
   await window.click(`${PANEL} .discussion-start-field`);
   await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
-  const set = await window.evaluate(`(() => {
-    const select = document.querySelector(${JSON.stringify(`${PANEL_THREAD} select[aria-label="Message mode"]`)});
-    if (select === null) return false;
-    select.value = "comment";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
-  if (!set) throw new StepFailure("No Message mode pop-up in the panel's composer.");
+  await setMessageMode(window, PANEL_THREAD, "comment");
   await window.click(`${PANEL_THREAD} .composer textarea`);
   await window.type(text);
   await window.press("Enter");
@@ -134,14 +128,14 @@ export async function run(app) {
       return {
         line: strip.querySelector(".one-session-line")?.textContent ?? "",
         meter: strip.querySelector('button[aria-label="Context use unavailable"]') !== null,
-        mode: strip.querySelector('button[aria-label="Agent mode"]') !== null,
-        queue: strip.querySelector('button[aria-label="Requests in line"]')?.disabled ?? null,
+        options: strip.querySelector('button[aria-label="Session options"]') !== null,
+        separate: strip.querySelector('button[aria-label="Agent mode"], button[aria-label="Requests in line"]') !== null,
       };
     })()`);
     if (!strip.line.startsWith("One session · ")) throw new StepFailure(`The strip reads ${JSON.stringify(strip.line)}.`);
     if (/\d+\s*%/.test(strip.line)) throw new StepFailure(`The strip shows a context reading: ${JSON.stringify(strip.line)}.`);
-    if (!strip.meter || !strip.mode) throw new StepFailure("The strip lacks the context meter or the mode menu.");
-    if (strip.queue !== true) throw new StepFailure("Requests in line is offered with nothing in line.");
+    if (!strip.meter || !strip.options) throw new StepFailure("The strip lacks the context meter or its options menu.");
+    if (strip.separate) throw new StepFailure("The strip still has separate queue and mode buttons.");
     await window.click(`${STRIP} button[aria-label="Context use unavailable"]`);
     await window.waitForName("Compact before next request", { role: "menuitemradio" });
     await window.clickByName("Start fresh for next request", { role: "menuitemradio" });
@@ -151,7 +145,8 @@ export async function run(app) {
     );
     await window.screenshot("03b-one-session-strip");
     await window.press("Escape");
-    await window.click(`${STRIP} button[aria-label="Agent mode"]`);
+    await window.click(`${STRIP} button[aria-label="Session options"]`);
+    await window.clickByName("Agent mode", { role: "menuitem" });
     await window.clickByName("Separate sessions, edits at the same time", { role: "menuitemradio" });
     await window.waitUntil("the strip to leave with One session", () =>
       window.evaluate(`document.querySelector(${JSON.stringify(STRIP)}) === null`),

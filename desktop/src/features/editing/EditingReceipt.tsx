@@ -14,7 +14,7 @@ import "./activity.css";
  * What a discussion's composer shows about its agent requests (`agent.md` §2.7, decision 5): its
  * waiting requests as pending items with Edit and Remove; the paused-queue indicator while the
  * pause affects this discussion (decision 3); and a status line for its newest request that no
- * longer waits ("Running", "Failed", …) with **Retry** when the core allows it and **Show
+ * longer waits ("Running", "Failed", …; none for a request that changed nothing) with **Retry** when the core allows it and **Show
  * activity**, which opens the Activity popover on the request. A window without an Activity
  * popover (a detached discussion) offers no Show activity or Show request. The status line is a
  * polite status, so a change is announced.
@@ -33,8 +33,14 @@ export function EditingReceipt({
   const presenter = useActivityPresenter();
   const { activity, actions, busy } = editing;
   if (activity === null || actions === null) return null;
-  const pending = pendingJobsOf(activity, conversationId);
-  const job = receiptJobOf(activity, conversationId);
+  // A One session request is in the session's line: the composer's destination and the panel's strip
+  // show where it waits, so it is not repeated as an item above the input.
+  const pending = pendingJobsOf(activity, conversationId).filter(
+    (queued) => queued.session_position === null,
+  );
+  const newest = receiptJobOf(activity, conversationId);
+  // A request that changed nothing has nothing to report or retry.
+  const job = newest?.state === "NoChanges" && !newest.can_retry ? null : newest;
   const paused = pauseAffects(activity, conversationId);
   if (pending.length === 0 && job === null && !paused) return null;
 
