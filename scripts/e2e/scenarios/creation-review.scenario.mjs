@@ -72,20 +72,15 @@ async function openReview(window) {
   await window.waitUntil("the proposed destination", async () => (await previewText(window)).includes(FOLDER));
 }
 
-/** From the project's page, its start composer in Agent mode posts `request` and starts the turn. */
+/** From the project's page, its start composer (everything typed there goes to the agent) posts `request` and starts the turn. */
 async function askForSpecification(window, request) {
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
-  const chosen = await window.evaluate(`(() => {
-    const select = document.querySelector(${JSON.stringify(`${START} select[aria-label="Message mode"]`)});
-    if (select === null || ![...select.options].some((option) => option.value === "agent")) return false;
-    select.value = "agent";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
-  if (!chosen) throw new StepFailure("The project's start composer offers no Agent mode.");
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${START} [aria-label="Message mode"]`)}) !== null`)) {
+    throw new StepFailure("The project's start composer offers a message mode.");
+  }
   await window.click(`${START} textarea`);
   await window.type(request);
-  await window.waitUntil("Send to be available in Agent mode", () =>
+  await window.waitUntil("Send to be available", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(SEND)})?.disabled === false`), { timeout: 30_000 });
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });

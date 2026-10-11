@@ -3,6 +3,7 @@
 // targets.
 
 import { StepFailure } from "../window.mjs";
+import { installFakeProvider } from "./fake-provider.mjs";
 import { addFixtureProject, FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
 
 export const name = "project-discussion-window";
@@ -33,8 +34,13 @@ export async function run(app) {
   const { window } = app;
   await addFixtureProject(app);
   await window.waitForSelector(".home-start-composer");
+  // The start composer addresses the agent, so Send needs one.
+  await installFakeProvider(app, JSON.stringify({ answer: "It does." }));
   await window.click(".home-start-composer textarea");
   await window.type(COMMENT);
+  await window.waitUntil("Send to be available", () =>
+    window.evaluate(`document.querySelector('.home-start-composer button[aria-label^="Send"]')?.disabled === false`),
+  );
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });
   // The thread's composer and read state settle before the window opens, so the window shows it whole.

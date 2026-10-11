@@ -139,10 +139,26 @@ interface ContentSurfaceProps {
    * reported when it changes and afresh for each new content (read marking of transcripts).
    */
   onEndInView?: (visible: boolean) => void;
+  /**
+   * The document’s persisted reading (SPEC-015 Q2): where it was left, restored when a document
+   * with no position of this window opens, and told where scrolling comes to rest.
+   */
+  reading?: ContentReading;
+}
+
+/** The persisted reading position of documents, in ten-thousandths of their scrollable height. */
+export interface ContentReading {
+  /** Where `document` was left; `null` when it was never read. */
+  positionOf: (document: DocumentKey) => number | null;
+  /** `document` rests at `position`. */
+  onSettled: (document: DocumentKey, position: number) => void;
 }
 
 /** Further than any view scrolls; the surface clamps a saved position to the content. */
 const endOfContent = 1_000_000;
+
+/** The persisted position of the end of a document. */
+const endOfPersistedRange = 10_000;
 
 /** How long scrolling rests before the reading position is kept and the frame told what it shows. */
 const scrollSettleMilliseconds = 100;
@@ -202,6 +218,7 @@ export function ContentSurface({
   suggestions,
   onContentHeight,
   onEndInView,
+  reading,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -225,10 +242,12 @@ export function ContentSurface({
   );
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
-  const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight, onEndInView });
+  const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight, onEndInView, reading });
   useEffect(() => {
-    latest.current = { positions, onOpenDocument, discussions, onContentHeight, onEndInView };
+    latest.current = { positions, onOpenDocument, discussions, onContentHeight, onEndInView, reading };
   });
+  // The persisted position a newly opened document is still to be scrolled to, once its height is known.
+  const restoring = useRef<number | null>(null);
   // The focused discussion's block, as the frame reports it, for the card hanging under it.
   const [placement] = useState(() => new PlacementFeed());
   const [heightOrder] = useState(() => new DocumentHeightOrder());
@@ -304,7 +323,14 @@ export function ContentSurface({
         frame.style.height = `${String(height)}px`;
         updateTrailingSpace();
       }
-      if (scrollTo !== null) scroller.scrollTo({ top: scrollTo, behavior: scrollBehavior(reported.smooth) });
+      // A document being opened at its persisted position goes there unless a real place was asked for.
+      if (height !== null && restoring.current !== null && !(scrollTo !== null && scrollTo > 0)) {
+        const room = Math.max(0, frame.offsetHeight - scroller.clientHeight);
+        scroller.scrollTo({ top: (restoring.current / endOfPersistedRange) * room, behavior: "instant" });
+        restoring.current = null;
+      } else if (scrollTo !== null) {
+        scroller.scrollTo({ top: scrollTo, behavior: scrollBehavior(reported.smooth) });
+      }
     },
     [heightOrder, updateTrailingSpace],
   );
@@ -326,6 +352,14 @@ export function ContentSurface({
       heightOrder.covers(gate.height, gate.scroll)
     ) {
       latest.current.positions.set(shown, "read", { x: 0, y: scroller.scrollTop });
+      const frame = frameRef.current;
+      const room = frame === null ? 0 : frame.offsetHeight - scroller.clientHeight;
+      if (restoring.current === null && latest.current.reading !== undefined) {
+        latest.current.reading.onSettled(
+          shown,
+          room > 0 ? (scroller.scrollTop / room) * endOfPersistedRange : 0,
+        );
+      }
     }
     if (trailing.current > 0) updateTrailingSpace();
     if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current);
@@ -485,6 +519,14 @@ export function ContentSurface({
     const shown = renderedRef.current;
     const sameDocument =
       shown?.specificationId === content.document.specificationId && shown.path === content.document.path;
+    // A document this window never scrolled starts where it was left in an earlier reading.
+    if (!sameDocument) {
+      const persisted =
+        positions.get(content.document, "read") === null
+          ? (latest.current.reading?.positionOf(content.document) ?? null)
+          : null;
+      restoring.current = persisted !== null && persisted > 0 ? persisted : null;
+    }
     const render = async () => {
       // The renderer measures the marked passages (`scrollOverview`) for the overview track and the
       // discussion rail.
