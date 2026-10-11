@@ -44,6 +44,19 @@ unavailable. Existing explicit refiner and diagram choices remain explicit; an u
 missing diagram default follows Discussions. The core upgrades these strict preference files
 atomically; older builds cannot read the upgraded files. There is no database schema change.
 
+Model toggles retain saved shown models that discovery temporarily omits. An unavailable saved
+default stays explicit unless its model or level is hidden; the picker marks it unavailable.
+When metadata arrives or supported levels change, the core repairs affected defaults even if
+the visibility file itself needs no change. A provider model reporting no reasoning levels is
+an actionable error, and a failed picker refresh clears the previous choices. In Settings,
+each selected model or reasoning control with one choice becomes text; an unset Discussions
+default retains its setup picker, and auxiliary rows retain Same as Discussions.
+
+The prompt refiner captures instructions, the effective model and provider switches together
+at admission. An explicit refiner or a configured Discussions default can run without a separate
+provider-wide model default. Disabled providers and unsupported refinement providers are refused
+before execution; unknown models and unsupported efforts are checked before the provider thread starts.
+
 Focused model-contract checks: `pwsh scripts/test-core.ps1 -p peer-spec-core preferences::model_visibility --lib`
 and `pwsh scripts/test-core.ps1 -p peer-spec-core agent::refinement --lib`; in `desktop/`,
 `npx vitest run src/features/settings src/features/composer src/ipc/prompts.test.ts`.

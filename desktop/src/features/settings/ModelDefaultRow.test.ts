@@ -111,4 +111,56 @@ describe("a model default row", () => {
     expect(view.container.querySelector("select")).toBeNull();
     view.unmount();
   });
+
+  it("shows a sole selected model as text while keeping its reasoning choices", () => {
+    const model = models[0];
+    if (model === undefined) throw new Error("Expected model fixture");
+    const view = mount(
+      h(ModelDefaultRow, {
+        label: "Discussions",
+        saved: savedPair,
+        models: [model],
+        discovering: false,
+        write: vi.fn(),
+      }),
+    );
+    expect(view.container.querySelector("select[aria-label='Discussions model']")).toBeNull();
+    expect(view.container.textContent).toContain("Model a");
+    expect(
+      queryOf(view.container, "select[aria-label='Discussions reasoning']", HTMLSelectElement).options,
+    ).toHaveLength(2);
+    view.unmount();
+  });
+
+  it("shows a sole selected level as text while retaining model and inheritance choices", () => {
+    const view = mount(
+      row({ model: { provider: "Codex", model_id: "b" }, reasoning_effort: "medium" }, vi.fn(), true),
+    );
+    expect(view.container.querySelector("select[aria-label='Diagram repair reasoning']")).toBeNull();
+    expect(view.container.textContent).toContain("Medium");
+    expect(
+      queryOf(view.container, "select[aria-label='Diagram repair model']", HTMLSelectElement).options[0]
+        ?.value,
+    ).toBe("inherit");
+    view.unmount();
+  });
+
+  it("keeps the setup picker for unset Discussions even with one available pair", () => {
+    const model = models[1];
+    if (model === undefined) throw new Error("Expected model fixture");
+    const view = mount(
+      h(ModelDefaultRow, {
+        label: "Discussions",
+        saved: null,
+        models: [model],
+        discovering: false,
+        write: vi.fn(),
+      }),
+    );
+    const select = queryOf(view.container, "select[aria-label='Discussions model']", HTMLSelectElement);
+    expect(select.value).toBe("");
+    expect(select.disabled).toBe(false);
+    expect(select.options[1]?.value).toBe("Codex:b");
+    view.unmount();
+  });
 });

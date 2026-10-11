@@ -25,7 +25,7 @@ pub struct ModelReasoningVisibility {
 #[serde(deny_unknown_fields)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ModelVisibility {
-    #[serde(deserialize_with = "super::required_option")]
+    #[serde(deserialize_with = "crate::wire::required_option")]
     #[cfg_attr(feature = "specta", specta(type = Option<Vec<ModelRef>>))]
     pub shown_models: Option<Vec<ModelRef>>,
     pub model_reasoning: Vec<ModelReasoningVisibility>,
@@ -64,9 +64,9 @@ pub struct ModelPickerState {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LegacyVisibility {
-    #[serde(deserialize_with = "super::required_option")]
+    #[serde(deserialize_with = "crate::wire::required_option")]
     shown_models: Option<Vec<ModelRef>>,
-    #[serde(deserialize_with = "super::required_option")]
+    #[serde(deserialize_with = "crate::wire::required_option")]
     shown_reasoning_efforts: Option<Vec<String>>,
 }
 
@@ -207,7 +207,6 @@ impl ModelVisibility {
             })
             .collect();
         let unavailable = narrowed.is_empty() && !models.is_empty();
-        let pickable = narrowed;
         let rows = models
             .iter()
             .map(|model| {
@@ -216,7 +215,7 @@ impl ModelVisibility {
                 ModelVisibilityRow {
                     model: model.clone(),
                     shown,
-                    can_toggle: !shown || pickable.len() > 1,
+                    can_toggle: !shown || narrowed.len() > 1,
                     reasoning: model
                         .reasoning_efforts
                         .iter()
@@ -230,7 +229,7 @@ impl ModelVisibility {
             })
             .collect();
         ModelPickerState {
-            models: pickable,
+            models: narrowed,
             rows,
             unavailable,
         }
@@ -256,33 +255,15 @@ impl LegacyVisibility {
                 ));
             }
             for model in models {
-                let mut efforts: Vec<_> = model
-                    .reasoning_efforts
-                    .iter()
-                    .filter(|effort| global.contains(effort))
-                    .cloned()
-                    .collect();
-                if efforts.is_empty() {
-                    efforts.push(
-                        model
-                            .reasoning_efforts
-                            .first()
-                            .ok_or_else(|| {
-                                WorkbenchError::InvalidInput(
-                                    "A provider model has no reasoning levels.".into(),
-                                )
-                            })?
-                            .clone(),
-                    );
-                }
                 upgraded.model_reasoning.push(ModelReasoningVisibility {
                     model: ModelRef {
                         provider: model.provider,
                         model_id: model.id.clone(),
                     },
-                    shown_reasoning_efforts: efforts,
+                    shown_reasoning_efforts: global.clone(),
                 });
             }
+            upgraded.reconcile_supported(models)?;
             // Keep restrictions on unavailable saved models; intersect them when they return.
             for model in upgraded.shown_models.as_deref().unwrap_or_default() {
                 if !models.iter().any(|candidate| candidate.is(model)) {
@@ -367,22 +348,29 @@ impl Workbench {
                 });
             }
         } else {
-            let refs: Vec<_> = state
-                .rows
-                .iter()
-                .filter(|row| {
-                    if row.model.is(&model) {
-                        shown
-                    } else {
-                        row.shown
-                    }
-                })
-                .map(|row| ModelRef {
-                    provider: row.model.provider,
-                    model_id: row.model.id.clone(),
-                })
-                .collect();
-            visibility.shown_models = if refs.len() == models.len() {
+            // Unavailable saved models still belong to the person's list. A table edit changes
+            // only its target, rather than replacing that list with the current discovery.
+            let mut refs = visibility.shown_models.clone().unwrap_or_else(|| {
+                models
+                    .iter()
+                    .map(|model| ModelRef {
+                        provider: model.provider,
+                        model_id: model.id.clone(),
+                    })
+                    .collect()
+            });
+            if shown {
+                if !refs.contains(&model) {
+                    refs.push(model);
+                }
+            } else {
+                refs.retain(|entry| *entry != model);
+            }
+            visibility.shown_models = if refs.len() == models.len()
+                && models
+                    .iter()
+                    .all(|model| refs.iter().any(|entry| model.is(entry)))
+            {
                 None
             } else {
                 Some(refs)
@@ -405,9 +393,12 @@ fn read_visibility(
     state: &crate::WriterSection<'_>,
     models: &[AgentModel],
 ) -> Result<ModelVisibility, WorkbenchError> {
+    validate_model_levels(models)?;
     let path = state.store.directory.join("model-visibility.json");
     if !path.try_exists()? {
-        return Ok(ModelVisibility::default());
+        let visibility = ModelVisibility::default();
+        repair_defaults(state, &visibility, models)?;
+        return Ok(visibility);
     }
     #[derive(Deserialize)]
     #[serde(untagged)]
@@ -415,22 +406,24 @@ fn read_visibility(
         Current(ModelVisibility),
         Legacy(LegacyVisibility),
     }
-    let (mut visibility, upgrade) = match serde_json::from_slice::<Stored>(&std::fs::read(path)?)? {
+    let stored = serde_json::from_slice::<Stored>(&std::fs::read(path)?).map_err(|error| {
+        WorkbenchError::InvalidInput(format!("Invalid model-visibility.json: {error}"))
+    })?;
+    let (mut visibility, upgrade) = match stored {
         Stored::Current(visibility) => (visibility, false),
         Stored::Legacy(legacy) => (legacy.upgrade(models)?, true),
     };
     visibility.validate()?;
     let reconciled = visibility.reconcile_supported(models)?;
+    // Metadata can arrive after an unrestricted upgrade or change without modifying a saved
+    // restriction. Repair defaults independently of whether the visibility file needs a write.
+    repair_defaults(state, &visibility, models)?;
     if upgrade || reconciled {
-        if !models.is_empty() && !visibility.picker_state(models).unavailable {
-            save_visibility(state, &visibility, models)?;
-        } else {
-            state.save_personal_settings(
-                "model-visibility.json",
-                &serde_json::to_vec_pretty(&visibility)?,
-                SettingsArea::Agent,
-            )?;
-        }
+        state.save_personal_settings(
+            "model-visibility.json",
+            &serde_json::to_vec_pretty(&visibility)?,
+            SettingsArea::Agent,
+        )?;
     }
     Ok(visibility)
 }
@@ -440,9 +433,27 @@ fn save_visibility(
     visibility: &ModelVisibility,
     models: &[AgentModel],
 ) -> Result<(), WorkbenchError> {
+    validate_model_levels(models)?;
     visibility.validate_supported(models)?;
+    repair_defaults(state, visibility, models)?;
+    state.save_personal_settings(
+        "model-visibility.json",
+        &serde_json::to_vec_pretty(visibility)?,
+        SettingsArea::Agent,
+    )
+}
+
+/// Repairs only affected defaults when discovery supplies a shown choice. Repeating a snapshot
+/// read writes nothing once those defaults are repaired; unavailable choices stay explicit.
+fn repair_defaults(
+    state: &crate::WriterSection<'_>,
+    visibility: &ModelVisibility,
+    models: &[AgentModel],
+) -> Result<(), WorkbenchError> {
     let pickable = visibility.picker_state(models).models;
-    let first = &pickable[0];
+    let Some(first) = pickable.first() else {
+        return Ok(());
+    };
     let fallback = InlineChatDefaults {
         model: ModelRef {
             provider: first.provider,
@@ -451,12 +462,27 @@ fn save_visibility(
         reasoning_effort: first.reasoning_efforts[0].clone(),
     };
     let hidden = |selection: &InlineChatDefaults| {
-        !pickable.iter().any(|model| {
-            model.is(&selection.model)
-                && model
-                    .reasoning_efforts
-                    .contains(&selection.reasoning_effort)
-        })
+        if models.iter().any(|model| model.is(&selection.model)) {
+            !pickable.iter().any(|model| {
+                model.is(&selection.model)
+                    && model
+                        .reasoning_efforts
+                        .contains(&selection.reasoning_effort)
+            })
+        } else {
+            // Discovery absence is not a visibility edit. Keep an unknown saved choice unless
+            // its model or level is explicitly excluded by the preference.
+            visibility
+                .shown_models
+                .as_ref()
+                .is_some_and(|shown| !shown.contains(&selection.model))
+                || visibility.model_reasoning.iter().any(|entry| {
+                    entry.model == selection.model
+                        && !entry
+                            .shown_reasoning_efforts
+                            .contains(&selection.reasoning_effort)
+                })
+        }
     };
     // Read and validate every snapshot under the writer before replacing any file.
     let discussions = super::discussion_defaults_at(&state.store)?;
@@ -503,9 +529,20 @@ fn save_visibility(
             SettingsArea::DiagramRepairDefaults,
         )?;
     }
-    state.save_personal_settings(
-        "model-visibility.json",
-        &serde_json::to_vec_pretty(visibility)?,
-        SettingsArea::Agent,
-    )
+    Ok(())
+}
+
+/// A reported model without levels cannot satisfy the visibility contract. Refuse its metadata
+/// before filtering or upgrading preferences instead of silently dropping the model.
+fn validate_model_levels(models: &[AgentModel]) -> Result<(), WorkbenchError> {
+    if let Some(model) = models
+        .iter()
+        .find(|model| model.reasoning_efforts.is_empty())
+    {
+        return Err(WorkbenchError::Unavailable(format!(
+            "Provider model {} reports no reasoning levels. Refresh models before changing visibility.",
+            model.id
+        )));
+    }
+    Ok(())
 }

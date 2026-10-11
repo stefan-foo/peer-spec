@@ -217,7 +217,12 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   }, [noteFailure, settled]);
 
   const refreshPickable = useCallback(async (): Promise<void> => {
-    setPickable(await modelPickerState());
+    try {
+      setPickable(await modelPickerState());
+    } catch (error: unknown) {
+      setPickable(null);
+      throw error;
+    }
   }, []);
 
   useEffect(() => {
@@ -228,7 +233,10 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
         if (current) setPickable(state);
       },
       (error: unknown) => {
-        if (current) setFailure(`Picker choices could not be read: ${describeFailure(error)}`);
+        if (current) {
+          setPickable(null);
+          setFailure(`Picker choices could not be read: ${describeFailure(error)}`);
+        }
       },
     );
     return () => {
