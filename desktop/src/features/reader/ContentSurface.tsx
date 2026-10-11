@@ -13,6 +13,7 @@ import {
 } from "./commentTarget";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
+import type { DiscussionPin } from "./discussionPins";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
 import {
   type DocumentHeightReport,
@@ -53,6 +54,11 @@ export interface AnchorReveal {
 export interface ContentDiscussions {
   /** Marker id (a discussion id) to the index of the source span it is on. */
   markers: Readonly<Record<string, number>>;
+  /**
+   * The anchored discussions drawn in the text (SPEC-015 REQ-090.6): a tinted passage with a pin at
+   * its end, which chooses its marker like `onMarker`. Without pins the renderer draws block markers.
+   */
+  pins?: readonly DiscussionPin[];
   /** Marker id to the index of the last source span its passage covers (overview extents). */
   endSpans?: Readonly<Record<string, number>>;
   /** The markers shown on the overview track, with their names and whether they need the person. */
@@ -645,6 +651,16 @@ export function ContentSurface({
         report({ kind: "failed", message: `The discussion markers could not be shown: ${String(error)}` });
       });
   }, [ready, rendered, markers, report]);
+
+  // Pins are valid for the generation they are sent for, so every render sends them again.
+  const pins = discussions?.pins === undefined ? null : JSON.stringify(discussions.pins);
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!ready || channel === null || renderedGeneration === null || pins === null) return;
+    channel
+      .call("setDiscussionPins", { pins: JSON.parse(pins) as unknown, generationID: renderedGeneration })
+      .catch(failureOf(report, "The discussions in the text could not be shown"));
+  }, [ready, renderedGeneration, pins, report]);
 
   const focused = discussions?.focused ?? null;
   useEffect(() => {
