@@ -39,15 +39,23 @@ import {
 import {
   type AnchorReveal,
   type ContentDiscussions,
+  type ContentReading,
   ContentSurface,
   type SurfaceContent,
 } from "./ContentSurface";
 import { SelectionCommentBar } from "./SelectionCommentBar";
 import { FindBar, type FindTarget } from "./FindBar";
 import { imageMarkup } from "./imageMarkup";
+import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
 import { SourceView } from "./SourceView";
 import { discussionEndSpans } from "./scrollOverview";
+
+/** The window’s recorded readings as the content surface restores and updates them. */
+const persistedReading: ContentReading = {
+  positionOf: (document) => readingRecords.positionOf(document),
+  onSettled: readingRecords.settled,
+};
 
 /** What opening a document produced: its text and rendering, or an image reference. */
 type Opened =
@@ -178,6 +186,10 @@ export function DocumentReader({
   }, []);
 
   const key = useMemo(() => ({ specificationId: specification.id, path }), [specification.id, path]);
+  // Showing a document makes it the specification’s last one (Continue on Home, reopening it).
+  useEffect(() => {
+    readingRecords.shown(key);
+  }, [key]);
   const result = opened?.path === path ? opened.result : null;
   useOpenDocument(
     result?.kind === "text" || result?.kind === "image"
@@ -689,6 +701,7 @@ export function DocumentReader({
             onFindTarget={setReadTarget}
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
+            reading={persistedReading}
           />
         )}
         {showsSource && (
