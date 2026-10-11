@@ -74,7 +74,7 @@ describe("SpecificationSwitcher", () => {
       "peer-spec",
       "SPEC-014-chat-first",
       "SPEC-013-updater",
-      "SPEC-012-goneUnavailable",
+      "SPEC-012-gone",
       "Recent in other projects",
       "example specification-inventorycatalog-service",
       "Open project page",

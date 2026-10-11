@@ -46,6 +46,8 @@ export interface MenuItemAction extends MenuEntry {
   shortcut?: string | undefined;
   /** A secondary value shown before the shortcut, for example the current zoom of a "Zoom" row. */
   detail?: string | undefined;
+  /** A small status glyph shown after the detail (for example a specification's state mark). */
+  trailing?: ReactNode;
   /** The menu stays open after the entry is chosen (a step that is repeated, like Zoom in). */
   keepOpen?: boolean;
 }
@@ -506,6 +508,7 @@ function MenuPanel({
                     {action.detail === undefined ? null : (
                       <span className="ps-menu-detail">{action.detail}</span>
                     )}
+                    {action.trailing}
                     {action.shortcut === undefined ? null : (
                       <span className="ps-menu-shortcut">{action.shortcut}</span>
                     )}
