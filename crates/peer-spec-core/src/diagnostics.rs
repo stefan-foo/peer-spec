@@ -184,6 +184,18 @@ impl Workbench {
                 "specification_sort": p.specification_sort,
                 "manual_project_order_length": p.manual_project_order.len(),
                 "external_application_configured": !p.external_application_path.is_empty(),
+                "navigator_pinned": p.navigator_pinned,
+                "navigator_width": p.navigator_width,
+                "discussions_panel_width": p.discussions_panel_width,
+                "collapsed_projects_length": p.collapsed_projects.len(),
+                "reader_font": p.reader_font,
+                "reader_size": p.reader_size,
+                "reader_measure": p.reader_measure,
+                "reader_line_spacing": p.reader_line_spacing,
+            })),
+            "model_visibility": section(self.model_visibility(), |v| json!({
+                "shown_models_length": v.shown_models.as_ref().map(Vec::len),
+                "shown_reasoning_efforts_length": v.shown_reasoning_efforts.as_ref().map(Vec::len),
             })),
             "provider_switches": section(self.agent_switches(), |s| json!({
                 "mcp_servers_enabled": s.mcp_servers_enabled,

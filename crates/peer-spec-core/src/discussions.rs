@@ -9,7 +9,9 @@ use rusqlite::OptionalExtension;
 use std::io::Read;
 mod reattachment;
 pub(crate) use reattachment::original_anchor;
-pub use reattachment::{DiscussionReattachment, ReattachmentRequest};
+pub use reattachment::{
+    DiscussionReattachment, InlineAnchorRead, ReattachmentRequest, SpecificationDiscussionAnchor,
+};
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE discussion_anchors (
@@ -268,27 +270,65 @@ impl Workbench {
     ) -> Result<DiscussionAnchor, WorkbenchError> {
         let path = current_path.unwrap_or(active.relative_path());
         files::identity::RecordedIdentity::require_stable(active.original_file_identity())?;
-        let current = match self.source_snapshot_with_cancellation(
-            specification_id,
-            path,
-            &Cancellation::new(),
-        ) {
-            Ok(snapshot) => {
-                DiscussionAttachment::Located(active.resolve_current(&snapshot, Some(source)))
-            }
+        let current = self.current_anchor_source(specification_id, path)?;
+        Ok(attach_discussion(
+            original,
+            active,
+            source,
+            attachment_version,
+            &current,
+        ))
+    }
+
+    /// Reads the current saved source of `path` that anchors are located in. A file that is
+    /// missing, outside the inventory, unreadable or not valid text is
+    /// [`CurrentAnchorSource::Unavailable`]; other failures are errors.
+    pub(crate) fn current_anchor_source(
+        &self,
+        specification_id: &str,
+        path: &str,
+    ) -> Result<CurrentAnchorSource, WorkbenchError> {
+        match self.source_snapshot_with_cancellation(specification_id, path, &Cancellation::new()) {
+            Ok(snapshot) => Ok(CurrentAnchorSource::Readable(snapshot)),
             Err(
                 WorkbenchError::Unavailable(message)
                 | WorkbenchError::Io(message)
                 | WorkbenchError::NotFound(message)
                 | WorkbenchError::InvalidEncoding(message),
-            ) => DiscussionAttachment::SourceUnavailable(message),
-            Err(error) => return Err(error),
-        };
-        Ok(DiscussionAnchor {
-            original,
-            attachment_version,
-            current,
-        })
+            ) => Ok(CurrentAnchorSource::Unavailable(message)),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// The current saved source anchors are located in, or why it cannot be read now. One read
+/// serves every anchor of the same file.
+pub(crate) enum CurrentAnchorSource {
+    Readable(crate::anchors::SourceSnapshot),
+    Unavailable(String),
+}
+
+/// Locates `active`, taken from the retained `source`, in `current`. The caller has checked that
+/// the anchor's recorded file identity is stable.
+pub(crate) fn attach_discussion(
+    original: SourceAnchor,
+    active: &SourceAnchor,
+    source: &[u8],
+    attachment_version: i64,
+    current: &CurrentAnchorSource,
+) -> DiscussionAnchor {
+    let current = match current {
+        CurrentAnchorSource::Readable(snapshot) => {
+            DiscussionAttachment::Located(active.resolve_current(snapshot, Some(source)))
+        }
+        CurrentAnchorSource::Unavailable(message) => {
+            DiscussionAttachment::SourceUnavailable(message.clone())
+        }
+    };
+    DiscussionAnchor {
+        original,
+        attachment_version,
+        current,
     }
 }
 
