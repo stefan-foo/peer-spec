@@ -11,6 +11,7 @@ import { DiscussionThread } from "../discussions/DiscussionThread";
 import { useCatalog } from "../projects/useCatalog";
 import { useSpecificationMarks } from "../projects/useSpecificationMarks";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
+import { PathText } from "../settings/PathText";
 import { ContinueSection } from "./ContinueSection";
 import { HomeSection } from "./HomeSection";
 import { useHome } from "./HomeState";
@@ -93,7 +94,7 @@ export type ProjectActionsOf = (project: ProjectRow) => MenuAction[];
 /**
  * A project's page (SPEC-015 REQ-096.2, D7): the project's name and folder with its ⋯ menu (the
  * navigator's), what blocks recovery in the project, the project's composer with no mode control,
- * its specifications, one line each, and its own discussions with the creation proposals marked.
+ * its specifications as a table, and its own discussions with the creation proposals marked.
  * A project discussion opened here (from the list, the inbox or by posting) takes the page's whole
  * width with the standard thread, and Back to project returns to the overview.
  */
@@ -135,8 +136,8 @@ export function ProjectPage({
         <div className="home-heading">
           <div className="home-heading-text">
             <h1 className="home-title">{project.label}</h1>
-            <p className="home-path" title={project.path}>
-              {project.path}
+            <p className="home-path">
+              <PathText path={project.path} />
             </p>
           </div>
           <MenuButton

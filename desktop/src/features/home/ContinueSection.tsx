@@ -39,11 +39,13 @@ export function ContinueSection({
               onOpenDocument(line.specificationId, line.path);
             }}
           >
-            <span className="home-row-title" title={line.title}>
-              {line.title}
-            </span>
-            <span className="home-row-caption" title={line.path}>
-              {line.caption}
+            <span className="home-row-main">
+              <span className="home-row-title" title={line.title}>
+                {line.title}
+              </span>
+              <span className="home-row-caption" title={line.path}>
+                {line.caption}
+              </span>
             </span>
           </button>
         </li>

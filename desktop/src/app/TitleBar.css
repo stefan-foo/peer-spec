@@ -89,7 +89,7 @@
   gap: var(--space-1);
   align-items: center;
   min-width: 0;
-  font-size: var(--font-size-callout);
+  font-size: var(--font-size-body);
   color: var(--color-text-tertiary);
 }
 
@@ -111,7 +111,7 @@
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
   overflow: hidden;
-  font-weight: var(--font-weight-semibold);
+  font-weight: var(--font-weight-medium);
   color: var(--color-text);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -129,8 +129,8 @@
   height: var(--size-toolbar-item-small);
   padding: 0 var(--space-2-5);
   font: inherit;
-  font-size: var(--font-size-callout);
-  font-weight: var(--font-weight-semibold);
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
   color: var(--color-text);
   cursor: default;
   background: transparent;
@@ -173,15 +173,15 @@
   gap: var(--space-2-5);
   align-items: center;
   min-width: 120px;
-  height: var(--size-toolbar-item-small);
+  height: 26px;
   padding: 0 var(--space-2-5) 0 var(--space-3);
   font: inherit;
-  font-size: var(--font-size-callout);
+  font-size: var(--font-size-body);
   color: var(--color-text-tertiary);
   text-align: start;
   white-space: nowrap;
   cursor: text;
-  background: var(--color-field);
+  background: var(--color-content);
   border: 1px solid var(--color-field-border);
   border-radius: var(--radius-field);
   transition: border-color var(--motion-duration-short) var(--motion-easing-standard);
@@ -206,9 +206,13 @@
 
 .titlebar-search-shortcut {
   flex: none;
+  padding: 0 var(--space-2);
   font: inherit;
   font-size: var(--font-size-caption);
+  line-height: 16px;
   color: var(--color-text-tertiary);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
 }
 
 /* The long label and the shortcut need 216 px; below that the label reads "Search". */
@@ -228,11 +232,17 @@
   }
 }
 
-/* The Discussions toggle with the count of discussions that need the person. */
+/*
+ * The Discussions toggle with the count of discussions that need the person. Its slot is always
+ * there: where no specification is shown it is an empty placeholder of the same size, so the tools
+ * before it keep their place when the route changes.
+ */
 .titlebar-panel-toggle {
   position: relative;
   display: inline-flex;
   flex: 0 0 auto;
+  width: var(--size-toolbar-item);
+  height: var(--size-toolbar-item);
 }
 
 .titlebar-panel-count {
@@ -251,7 +261,7 @@
   font-variant-numeric: tabular-nums;
   color: var(--color-accent-text);
   pointer-events: none;
-  background: var(--color-accent);
+  background: var(--attention);
   border-radius: var(--radius-pill);
 }
 

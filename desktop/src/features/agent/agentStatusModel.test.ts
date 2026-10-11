@@ -42,10 +42,16 @@ const inbox = (items: DiscussionInboxRow[]): DiscussionInboxPage => ({
 
 describe("one agent status from core fields", () => {
   it("is quiet when idle, words one or several working discussions, and gives attention precedence", () => {
-    expect(agentStatusModel(0, 0)).toEqual({ kind: "idle", text: null, count: null });
-    expect(agentStatusModel(0, 1)).toEqual({ kind: "working", text: "1 running", count: 1 });
-    expect(agentStatusModel(0, 9)).toEqual({ kind: "working", text: "9 running", count: 9 });
-    expect(agentStatusModel(3, 9)).toEqual({ kind: "needs-you", text: "3 need you · 9 running", count: 3 });
+    expect(agentStatusModel(0, 0)).toEqual({ kind: "idle", text: null, needsYou: 0, running: 0 });
+    expect(agentStatusModel(0, 1)).toEqual({ kind: "working", text: "1 running", needsYou: 0, running: 1 });
+    expect(agentStatusModel(0, 9)).toEqual({ kind: "working", text: "9 running", needsYou: 0, running: 9 });
+    expect(agentStatusModel(3, 9)).toEqual({
+      kind: "needs-you",
+      text: "3 need you · 9 running",
+
+      needsYou: 3,
+      running: 9,
+    });
   });
   it("uses whole-inbox core counts even when the shown page is empty", () => {
     const page = inbox([]);

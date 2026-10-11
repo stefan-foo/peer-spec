@@ -102,7 +102,7 @@ function SearchField() {
         runAppCommand("open_palette");
       }}
     >
-      <Icon name="search" size={14} />
+      <Icon name="search" size={16} />
       <span className="titlebar-search-label">
         <span className="titlebar-search-long">Search or run a command</span>
         <span className="titlebar-search-short">Search</span>
@@ -195,7 +195,9 @@ interface TitleBarProps {
  * the navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux, the
  * breadcrumb `project › specification` whose specification opens the switcher, the search field that
  * opens the command palette, the sharing controls of a shared or joined specification, the agent
- * status, the Discussions panel toggle while a specification is shown, and the window buttons.
+ * status in a slot of reserved width, the Discussions panel toggle (its place stays reserved while no
+ * specification is shown), and the window buttons. The search field and the tools keep their place
+ * whatever the agents do and whichever view is shown.
  *
  * When the bar is short its parts give way in a fixed order, in CSS (TitleBar.css): the search field
  * shortens to 120 px, then the agent status shortens to its count, then the specification name ends in
@@ -239,25 +241,27 @@ export function TitleBar({
         <SearchField />
         <CollaborationControls specification={specification} shownPath={shownPath} />
         <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
-        {specification !== null && (
-          <span className="titlebar-panel-toggle">
-            <IconButton
-              variant="toolbar"
-              label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
-              aria-pressed={panelOpen}
-              aria-controls="shell-panel"
-              data-focus-key="panel-toggle"
-              shortcut={discussionsShortcut}
-              icon={<Icon name="discussions" />}
-              onClick={onTogglePanel}
-            />
-            {needsYouCount !== null && (
-              <span className="titlebar-panel-count" aria-hidden="true">
-                {needsYouCount}
-              </span>
-            )}
-          </span>
-        )}
+        <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
+          {specification !== null && (
+            <>
+              <IconButton
+                variant="toolbar"
+                label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
+                aria-pressed={panelOpen}
+                aria-controls="shell-panel"
+                data-focus-key="panel-toggle"
+                shortcut={discussionsShortcut}
+                icon={<Icon name="discussions" />}
+                onClick={onTogglePanel}
+              />
+              {needsYouCount !== null && (
+                <span className="titlebar-panel-count" aria-hidden="true">
+                  {needsYouCount}
+                </span>
+              )}
+            </>
+          )}
+        </span>
       </div>
       {chrome === "custom" && <WindowControls />}
     </header>
