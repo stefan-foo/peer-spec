@@ -139,9 +139,9 @@ export async function run(app) {
   const projectSelected = await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_ROW)})?.getAttribute("aria-selected") === "true"`);
   if (!projectSelected) throw new StepFailure("The project's row is not selected while its discussion is shown.");
   const threadModes = await window.evaluate(
-    `[...document.querySelectorAll(${JSON.stringify(`${THREAD} select[aria-label="Message mode"] option`)})].map((option) => option.value)`,
+    `[...document.querySelectorAll(${JSON.stringify(`${THREAD} [role="radiogroup"][aria-label="Message mode"] [role="radio"]`)})].map((radio) => radio.textContent)`,
   );
-  if (!threadModes.includes("agent")) throw new StepFailure("The project discussion's thread composer does not offer Agent.");
+  if (!threadModes.includes("Edit")) throw new StepFailure("The project discussion's thread composer does not offer Edit.");
   await window.screenshot("04-project-thread");
 
   // Back to the project's page: the discussion is listed there, from the project's inbox.
