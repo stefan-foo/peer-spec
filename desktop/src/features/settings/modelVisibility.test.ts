@@ -2,7 +2,13 @@ import { describe, expect, it } from "vitest";
 
 import type { AgentModel } from "../../generated/bindings";
 import { agentModelKey } from "./agentChoice";
-import { applyVisibility, defaultAfterHiding, toggledVisibility, visibilityView } from "./modelVisibility";
+import {
+  applyVisibility,
+  canToggleVisibility,
+  defaultAfterHiding,
+  toggledVisibility,
+  visibilityView,
+} from "./modelVisibility";
 
 const model = (id: string, efforts: string[], fallback = efforts[0] ?? ""): AgentModel => ({
   provider: "Codex",
@@ -17,6 +23,26 @@ const borealis = model("borealis", ["low", "high"]);
 const all = { shown_models: null, shown_reasoning_efforts: null };
 
 describe("model visibility", () => {
+  it("cannot hide the last supported level of a shown model or the last model", () => {
+    const highOnly = model("high-only", ["high"]);
+    const models = [astra, highOnly];
+    const view = visibilityView(models, all);
+    expect(canToggleVisibility(models, view, { effort: "high", shown: false })).toBe(false);
+    expect(canToggleVisibility(models, view, { effort: "low", shown: false })).toBe(true);
+    const one = visibilityView([astra], all);
+    expect(canToggleVisibility([astra], one, { model: agentModelKey(astra), shown: false })).toBe(false);
+  });
+
+  it("moves a hidden default to the first shown level, even when the provider default is later", () => {
+    expect(
+      defaultAfterHiding({ model: { provider: "Codex", model_id: "hidden" }, reasoning_effort: "high" }, [
+        model("astra", ["low", "high"], "high"),
+      ]),
+    ).toEqual({
+      model: { provider: "Codex", model_id: "astra" },
+      reasoning_effort: "low",
+    });
+  });
   it("offers everything when nothing is hidden", () => {
     expect(applyVisibility([astra, borealis], all)).toEqual({ models: [astra, borealis], fallback: false });
   });

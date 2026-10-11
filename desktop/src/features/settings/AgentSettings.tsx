@@ -247,32 +247,37 @@ export function AgentSettings(): ReactElement {
       {loaded !== null && loaded.length === 0 && available === true && (
         <p className="settings-caption">No models loaded. Refresh models to try again.</p>
       )}
-      <ModelDefaultRow
-        label="Discussions"
-        info={discussionInfo}
-        saved={discussionPair}
-        models={shownModels}
-        discovering={models.discovering}
-        write={writeDiscussion}
-      />
-      <ModelDefaultRow
-        label="Prompt refiner"
-        info={refinerInfo}
-        saved={refiner}
-        models={shownModels}
-        discovering={models.discovering}
-        write={writeRefiner}
-        copyFrom={discussionPair ?? null}
-      />
-      <ModelDefaultRow
-        label="Diagram repair"
-        info={diagramInfo}
-        saved={diagram}
-        models={shownModels}
-        discovering={models.discovering}
-        write={writeDiagram}
-        copyFrom={discussionPair ?? null}
-      />
+      <div className="settings-model-defaults" role="table" aria-label="Default models">
+        <ModelDefaultRow
+          label="Discussions"
+          description="Default for new discussions."
+          info={discussionInfo}
+          saved={discussionPair}
+          models={shownModels}
+          discovering={models.discovering}
+          write={writeDiscussion}
+        />
+        <ModelDefaultRow
+          label="Prompt refiner"
+          description="Rewrites a request before it is sent."
+          info={refinerInfo}
+          saved={refiner}
+          models={shownModels}
+          discovering={models.discovering}
+          write={writeRefiner}
+          copyFrom={discussionPair ?? null}
+        />
+        <ModelDefaultRow
+          label="Diagram repair"
+          description="Fixes diagrams that fail to render."
+          info={diagramInfo}
+          saved={diagram}
+          models={shownModels}
+          discovering={models.discovering}
+          write={writeDiagram}
+          copyFrom={discussionPair ?? null}
+        />
+      </div>
       <ModelVisibilitySettings models={loaded} visibility={models.visibility} onSaved={moveHiddenDefaults} />
       {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
     </>

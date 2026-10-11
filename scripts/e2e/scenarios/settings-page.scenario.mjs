@@ -151,6 +151,17 @@ export async function run(app) {
 
   await openSettings(window);
   await checkFullPage(window);
+  const workspaceBefore = await window.evaluate(`({ navigator: document.querySelector('.shell').dataset.navigator,
+    panel: document.querySelector('.shell').dataset.panel, path: document.querySelector('.file-strip [aria-selected="true"]')?.textContent })`);
+  await window.press("b", { ctrl: true });
+  await window.press("d", { ctrl: true, shift: true });
+  await window.press("k", { ctrl: true });
+  const workspaceAfter = await window.evaluate(`({ navigator: document.querySelector('.shell').dataset.navigator,
+    panel: document.querySelector('.shell').dataset.panel, path: document.querySelector('.file-strip [aria-selected="true"]')?.textContent })`);
+  if (JSON.stringify(workspaceBefore) !== JSON.stringify(workspaceAfter) ||
+      await window.evaluate(`document.querySelector('dialog.command-palette[open]') !== null`)) {
+    throw new StepFailure("Workspace commands changed the mounted workspace behind Settings.");
+  }
   const titles = await sectionTitles(window);
   if (JSON.stringify(titles) !== JSON.stringify(["General", "Agent", "Prompts", "Storage and diagnostics", "About"])) {
     throw new StepFailure(`The sections are ${JSON.stringify(titles)}.`);

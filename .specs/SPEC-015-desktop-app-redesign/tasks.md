@@ -28,6 +28,12 @@
 
 ### Design alignment pass (2026-10-11)
 
+Focused follow-up on `fix/SPEC-015-design-alignment`: full-window Settings isolation/transition,
+left-edge app menu, aligned form/model defaults, shared composer segments and filtered/plain-text
+model chips. Contract-dependent inheritance and per-model reasoning visibility await the user's
+decision. Validation and remaining real-window checks:
+[Settings/composer alignment evidence](evidence/settings-composer-alignment.md).
+
 After a review of the running app: the title bar reserves the agent status and panel-toggle slots so the search field
 keeps its place across agent states and between Home and a specification (toolbar scenario asserts it); the needs-you
 state is amber text and dot; navigator, breadcrumb, search field, document bar, Home/project page, Settings, the

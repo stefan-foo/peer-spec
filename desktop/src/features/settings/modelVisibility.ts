@@ -106,6 +106,18 @@ export function toggledVisibility(
   };
 }
 
+/** Whether a visibility edit keeps a shown model and at least one supported level for each shown model. */
+export function canToggleVisibility(
+  models: readonly AgentModel[],
+  view: VisibilityView,
+  change: Parameters<typeof toggledVisibility>[2],
+): boolean {
+  const next = toggledVisibility(models, view, change);
+  const narrowed = applyVisibility(models, next);
+  const shownCount = next.shown_models?.length ?? models.length;
+  return !narrowed.fallback && shownCount > 0 && narrowed.models.length === shownCount;
+}
+
 /**
  * The first shown choice, which a saved default moves to when its model or level becomes hidden
  * (proposal 6.6); `null` when `saved` is still offered.
@@ -115,9 +127,10 @@ export function defaultAfterHiding(saved: ModelPair, pickable: readonly AgentMod
   const current = pickable.find((model) => agentModelKey(model) === key);
   if (current?.reasoning_efforts.includes(saved.reasoning_effort) === true) return null;
   const first = pickable[0];
-  if (first === undefined) return null;
+  const effort = first?.reasoning_efforts[0];
+  if (first === undefined || effort === undefined) return null;
   return {
     model: { provider: first.provider, model_id: first.id },
-    reasoning_effort: first.default_reasoning_effort,
+    reasoning_effort: effort,
   };
 }

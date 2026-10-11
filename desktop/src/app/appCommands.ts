@@ -176,6 +176,14 @@ function modalDialogOpen(): boolean {
 }
 
 function run(requested: AppCommand, source: CommandSource): void {
+  // Settings keeps the workspace mounted; its commands must not mutate that workspace underneath.
+  if (
+    requested !== "quit" &&
+    requested !== "open_settings" &&
+    document.querySelector(".settings-view") !== null
+  ) {
+    return;
+  }
   // A modal dialog suspends the application's shortcuts and menu commands, so nothing acts behind
   // it. Quit still works: it asks about unsaved work in a dialog of its own. The dialog's own
   // controls (the palette running a command it was asked for) are `interface` requests.
