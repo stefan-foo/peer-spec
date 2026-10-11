@@ -114,7 +114,10 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumDiagramViewports", MAXIMUM_DIAGRAM_VIEWPORTS),
     ("maximumDiagrams", MAXIMUM_DIAGRAMS),
     ("maximumDiscussionPins", MAXIMUM_DISCUSSION_PINS),
-    ("maximumDiscussionTitleBytes", MAXIMUM_DISCUSSION_TITLE_BYTES),
+    (
+        "maximumDiscussionTitleBytes",
+        MAXIMUM_DISCUSSION_TITLE_BYTES,
+    ),
     ("maximumFindQueryBytes", MAXIMUM_FIND_QUERY_BYTES),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
     ("maximumIdentifierBytes", MAXIMUM_IDENTIFIER_BYTES),
