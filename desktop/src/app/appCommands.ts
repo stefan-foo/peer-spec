@@ -18,7 +18,9 @@ export type AppCommand =
   | "refresh_project"
   | "search_projects"
   | "toggle_sidebar"
-  | "toggle_discussions"
+  | "toggle_discussions_panel"
+  | "switch_specification"
+  | "show_repositories"
   | "show_notifications"
   | "show_activity"
   | "find_in_document"
@@ -46,7 +48,9 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   search_projects: { key: "f", shift: true },
   toggle_sidebar: { key: "b" },
   // The panel commands are keyboard-only until `menu.rs` lists them.
-  toggle_discussions: { key: "d", shift: true },
+  toggle_discussions_panel: { key: "d", shift: true },
+  switch_specification: { key: "p" },
+  show_repositories: { key: "b", shift: true },
   show_notifications: { key: "n", shift: true },
   show_activity: { key: "a", shift: true },
   find_in_document: { key: "f" },
@@ -76,7 +80,9 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   refresh_project: "Refresh project",
   search_projects: "Search projects and specifications",
   toggle_sidebar: "Show or hide sidebar",
-  toggle_discussions: "Show document or discussions",
+  toggle_discussions_panel: "Show or hide discussions",
+  switch_specification: "Switch specification…",
+  show_repositories: "Git branches and worktrees…",
   show_notifications: "Show agent status",
   show_activity: "Show edit history",
   find_in_document: "Find in document",
