@@ -1,17 +1,32 @@
 // @vitest-environment happy-dom
-import { createElement as h } from "react";
+import { act, createElement as h, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { mount, pressKey } from "../components/mountForTest";
+import { click, mount, pressKey, query } from "../components/mountForTest";
+import { SettingsView } from "../features/settings/SettingsView";
 import {
   appCommandLabels,
   appCommandShortcuts,
   isAppCommandAvailable,
+  runAppCommand,
   useAppCommand,
   useAppCommandSources,
 } from "./appCommands";
 
-vi.mock("../ipc/appCommands", () => ({ listenAppCommands: () => Promise.resolve(() => undefined) }));
+let menuCommand: (id: string) => void;
+vi.mock("../ipc/appCommands", () => ({
+  listenAppCommands: (listener: (id: string) => void) => {
+    menuCommand = listener;
+    return Promise.resolve(() => undefined);
+  },
+}));
+vi.mock("../features/settings/GeneralSettings", () => ({ GeneralSettings: () => null }));
+vi.mock("../features/settings/AgentPage", () => ({ AgentPage: () => null }));
+vi.mock("../features/settings/PromptsSettings", () => ({ PromptsSettings: () => null }));
+vi.mock("../features/settings/StorageSettings", () => ({ StorageSettings: () => null }));
+vi.mock("../features/settings/AboutSettings", () => ({ AboutSettings: () => null }));
+vi.mock("./TitleBar", () => ({ dragRegion: () => ({}) }));
+vi.mock("./WindowControls", () => ({ WindowControls: () => null }));
 
 describe("Add specification command", () => {
   it("has a unique shortcut and reaches the registered action", () => {
@@ -106,24 +121,36 @@ describe("Open palette command", () => {
 });
 
 describe("The Settings page", () => {
-  it("suspends workspace commands while keeping Quit available, then releases them", () => {
+  it("suspends keyboard, host-menu and interface commands while keeping Quit available, then releases them", () => {
     const toggle = vi.fn();
     const quit = vi.fn();
     function Commands() {
+      const [open, setOpen] = useState(true);
       useAppCommandSources();
       useAppCommand("toggle_sidebar", toggle);
       useAppCommand("quit", quit);
-      return h("button");
+      return open
+        ? h(SettingsView, {
+            appearance: { preference: "system", failure: null, reload: vi.fn(), setPreference: vi.fn() },
+            host: { kind: "loading" },
+            onClose: () => {
+              setOpen(false);
+            },
+          })
+        : h("button");
     }
     const view = mount(h(Commands));
-    const settings = document.createElement("div");
-    settings.className = "settings-view";
-    document.body.append(settings);
+    const settings = query(document.body, '[role="region"][aria-labelledby]');
     pressKey(settings, "b", { ctrlKey: true });
+    expect(toggle).not.toHaveBeenCalled();
+    act(() => {
+      menuCommand("toggle_sidebar");
+    });
+    runAppCommand("toggle_sidebar");
     expect(toggle).not.toHaveBeenCalled();
     pressKey(settings, "q", { ctrlKey: true });
     expect(quit).toHaveBeenCalledOnce();
-    settings.remove();
+    click(query(document.body, 'button[aria-label="Back"]'));
     pressKey(view.container, "b", { ctrlKey: true });
     expect(toggle).toHaveBeenCalledOnce();
     view.unmount();

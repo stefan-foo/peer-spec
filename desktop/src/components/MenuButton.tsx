@@ -134,8 +134,8 @@ export function MenuButton({
           onOpenChange(!open);
         }}
         onKeyDown={(event) => {
-          // A row around the button must not act on its keys; application shortcuts still reach the window.
-          if (event.ctrlKey || event.metaKey) return;
+          // Row activation stays local; application shortcuts and Escape reach the enclosing view.
+          if (event.ctrlKey || event.metaKey || event.key === "Escape") return;
           event.stopPropagation();
         }}
       />

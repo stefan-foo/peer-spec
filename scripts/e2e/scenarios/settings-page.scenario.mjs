@@ -30,6 +30,7 @@ const frameFontSize = (window) =>
 
 async function openSettings(window) {
   await window.focusApplicationPage();
+  await window.evaluate(`document.querySelector('.shell button[aria-label="Settings"]').focus()`);
   await window.press(",", { ctrl: true });
   await window.waitForSelector(VIEW);
 }
@@ -37,6 +38,8 @@ async function openSettings(window) {
 async function goBack(window) {
   await window.clickByName("Back", { role: "button" });
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));
+  const restored = await window.evaluate(`document.activeElement === document.querySelector('.shell button[aria-label="Settings"]')`);
+  if (!restored) throw new StepFailure("Back did not restore focus to the workspace Settings button.");
 }
 
 async function checkFullPage(window) {

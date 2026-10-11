@@ -168,7 +168,7 @@ function register(command: AppCommand, handler: () => void): () => void {
 }
 
 /**
- * Whether a modal dialog (a sheet, Settings, the command palette) is open. Every dialog of the
+ * Whether a modal dialog (a sheet or the command palette) is open. Every dialog of the
  * interface is a modal `<dialog>`, which owns the keyboard while it is open.
  */
 function modalDialogOpen(): boolean {
