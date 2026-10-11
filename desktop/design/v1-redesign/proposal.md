@@ -152,7 +152,10 @@ Severity: **P1** blocks or slows the core loop for everyone; **P2** confusing or
 | BEH-3 | Navigator rows become single-line; the selected specification no longer expands into document rows; paths move to the tooltip and the project page. | Fixes A-04, A-05. |
 | BEH-4 | Navigator and panel each have **Pinned** and **Unpinned** states. Unpinned panels slide over the content when invoked and hide again on Escape, on click outside, or when focus leaves. | The pin model the macOS app uses; gives full width to reading without losing navigation. |
 | BEH-5 | Title bar: breadcrumb (project › specification; the specification opens a switcher with a filter field (Ctrl+P), the project's specifications by activity with their needs-you and changes markers, recent specifications from other projects, and Open project page, New specification…, Reveal in Explorer, Copy path), search field (opens the palette), agent activity pill, panel toggle. A 36 px document bar under it: document tabs and the Documents pop-up on the left; Read/Source, zoom and the View menu on the right. | Fixes A-06, removes the seven breakpoints. |
-| BEH-6 | Agent mode moves out of Settings to the specification: the panel's header menu and the Agent status popover. Settings keeps the app default only. | Fixes S-02, R-06. |
+| BEH-6 | Agent mode and auto-approval for a specification move out of Settings into the Discussions panel's ⋯ menu ("Edits in this specification": at the same time / one at a time; "Apply edits without review", showing whether it follows the app default). Settings › Agent › Edits keeps the app defaults. | Fixes S-02, R-06. |
+| BEH-9 | The interface says "agent" (author "Agent", "The agent is working", `@agent`). The provider is named only in Settings › Agent (Provider: Codex), and model names stay as the provider reports them. | Provider-neutral before SPEC-010 adds Claude Code. |
+| BEH-10 | Project actions stay in the navigator's per-project ⋯ menu (hover, focus, or context menu): New specification…, Open project page, Branches and worktrees…, Specification locations…, Visible specifications…, Rename…, Trust, Reveal in Explorer, Close project. The project page header shows only name, path and the same ⋯ menu. | Familiar, keeps the project page clean. |
+| BEH-11 | Agent questions keep today's form: options stacked vertically with number keys, "Something else…" for a typed answer, "1 of 2" with Previous/Next; the question text is shown once, in the form. The Agent work popover lists the options the same way. | Familiar and scannable. |
 | BEH-7 | Settings becomes a full-window page with five sections and a search field (section 6.6). | Fixes S-01, S-03, S-04, S-05, A-09. |
 | BEH-8 | "Needs you" has one meaning everywhere: something waits for this person (question, suggestion to review, failed or paused run). Counts are scoped by where they sit: global on Home and the activity pill, this specification on the panel toggle. | Fixes A-10. |
 
@@ -228,17 +231,17 @@ for the two states that need the person, never filled pills; the title bar shows
 button that opens Agent work across projects.
 
 **Mentions.** Typing @ lists the agent, then people in the session. Each composer control answers one question:
-`@codex` says who should respond, the mode control says how (Ask or Edit; mentioning the agent in Comment mode switches
+`@agent` says who should respond, the mode control says how (Ask or Edit; mentioning the agent in Comment mode switches
 it to Ask), and the model chip says which model. Only agents that are set up and shown in Settings are listed. A person mention notifies that person and adds
 the thread to their "needs you". Example with Avery (viewer) and you (host) in one thread:
 
 | Message | What happens |
 |---|---|
 | Avery: "Is keyset paging needed with 500 discussions?" (Comment) | No agent runs; thread participants see it unread. |
-| You: "@Avery activity order changes while you scroll… @codex how much does the inbox query cost?" | Avery is notified; the question runs on your agent; the answer is labelled "Codex · for you". |
+| You: "@Avery activity order changes while you scroll… @agent how much does the inbox query cost?" | Avery is notified; the question runs on your agent; the answer is labelled "Agent · for you". |
 | Codex (for you) asks whether to add a scale assumption | The question goes to you, the asker, not to Avery. |
-| Avery: "@codex does the Swift app page the same way?" | Runs on Avery's own agent (SPEC-009: agents stay local); labelled "for Avery"; follow-ups go to her. |
-| Milo, mode set to Edit: "@codex add a sequence diagram" | Guest edit request: waits on the host's Allow (setting "Ask me first"), then runs on the host's agent; changes need host acceptance; its questions go to Milo (Q13). |
+| Avery: "@agent does the Swift app page the same way?" | Runs on Avery's own agent (SPEC-009: agents stay local); labelled "for Avery"; follow-ups go to her. |
+| Milo, mode set to Edit: "@agent add a sequence diagram" | Guest edit request: waits on the host's Allow (setting "Ask me first"), then runs on the host's agent; changes need host acceptance; its questions go to Milo (Q13). |
 
 **Code and diagrams.** A citation to a repository file (`discussions/owner.rs:41`) opens a read-only code peek in the
 panel, highlighted, cited lines marked, with Open in editor; it needs a bounded core read of project files under the
