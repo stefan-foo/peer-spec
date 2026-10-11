@@ -19,7 +19,7 @@ export const name = "comment-anywhere";
 export const description =
   "press A, hover a word and click it: the composer opens in Ask mode anchored to that word; Escape cancels, then leaves the mode; a posted comment pins its word and the pin opens the thread";
 
-const POINTER_CONTROL = ".titlebar-content .pointer-mode-control";
+const POINTER_CONTROL = ".document-bar .pointer-mode-control";
 
 /** The frame's pointer mode, as the host last set it (`undefined` outside pointer mode). */
 const framePointerMode = (window) =>
