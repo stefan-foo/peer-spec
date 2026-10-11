@@ -279,7 +279,7 @@ export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
 
 /**
  *  Durable attention and unread agent replies across the open catalog. Items are bounded,
- *  while `attention_count` covers every NeedsInput and ReadyForReview discussion.
+ *  while `attention_count` covers every NeedsInput ("needs you") and ReadyForReview discussion.
  */
 export type BellPage = {
 	items: DiscussionInboxRow[],
@@ -866,7 +866,17 @@ export type DiscussionFilter = "All" |
  *  Exclusive placement of an open discussion in the inbox, in priority order (REQ-077.2).
  *  Resolved discussions have no group. Derived from committed state, never persisted or timed.
  */
-export type DiscussionGroup = "NeedsInput" | "ReadyForReview" | "Working" | "Unread" | "Recent";
+export type DiscussionGroup = 
+/**
+ *  The one definition of "needs you" (REQ-091.1): the discussion waits for the person's
+ *  answer or decision. A question of a turn in progress waits for an answer, the newest own
+ *  run failed or stopped without a confirmed outcome, or the specification's paused queue is
+ *  held by one of its requests (`NEEDS_YOU`). A suggestion waiting for review is not
+ *  "needs you"; it is [`DiscussionGroup::ReadyForReview`].
+ */
+"NeedsInput" | 
+/**  A suggestion waits for review and nothing in [`DiscussionGroup::NeedsInput`] applies. */
+"ReadyForReview" | "Working" | "Unread" | "Recent";
 
 /**
  *  Counts of all open discussions in the requested catalog/project scope, independent of paging
@@ -2686,6 +2696,31 @@ export type SpecificationDiscussionAnchor = {
 	/**  The discussion as a list row shows it (title, resolved, unread). */
 	summary: DiscussionSummary,
 	anchor: InlineAnchorRead,
+};
+
+/**  The one state mark a specification row shows, by priority: what needs the person first. */
+export type SpecificationMark = 
+/**  At least one discussion needs the person ([`DiscussionGroup::NeedsInput`]). */
+"NeedsYou" | 
+/**  None needs the person and at least one has changes to review ([`DiscussionGroup::ReadyForReview`]). */
+"ChangesToReview" | 
+/**  Neither applies and the agent is working in at least one ([`DiscussionGroup::Working`]). */
+"AgentWorking";
+
+/**
+ *  A specification with at least one state mark, and the counts behind it. Each open discussion
+ *  counts in the one group the discussion list shows it in, so a discussion that is working and
+ *  has a suggestion to review counts as changes to review only.
+ */
+export type SpecificationMarks = {
+	specification_id: string,
+	mark: SpecificationMark,
+	/**  Discussions that need the person. */
+	needs_you: number,
+	/**  Discussions with changes to review that do not need the person. */
+	changes_to_review: number,
+	/**  Discussions where the agent is working that need nothing from the person and have nothing to review. */
+	working: number,
 };
 
 /**  Immutable first source history of a specification created from a project discussion. */

@@ -9,8 +9,8 @@ import type {
  * The sidebar tree as presentation rows, in the order the core returned (`catalog_view`). This
  * adds only presentation: which rows are expanded and the compact list of the native sidebar
  * (`CatalogTreeView.swift`), which shows five specifications per project with Show more, keeps the
- * selected one visible, and shows all while searching. The documents of the selected specification
- * (or of the selected document's specification) are its children, in the core's inventory order.
+ * selected one visible, and shows all while searching. Rows are only projects and specifications: a
+ * selected specification adds no rows (REQ-087.3); its documents are reached from the document bar.
  */
 
 /** Specifications shown per project before Show more. */
@@ -20,7 +20,6 @@ export type TreeRow =
   | { kind: "project"; project: ProjectRow }
   | { kind: "section"; title: string }
   | { kind: "specification"; specification: SpecificationRow }
-  | { kind: "document"; specificationId: string; document: DocumentEntry }
   | { kind: "show_more"; projectId: string }
   | { kind: "show_less"; projectId: string }
   | { kind: "notice"; message: string };
@@ -94,7 +93,7 @@ export function documentToOpen(
   return entries[0]?.relative_path ?? null;
 }
 
-/** The specification whose documents the tree shows: the selected one, or the selected document's. */
+/** The specification the selection is in: the selected one, or the selected document's. */
 export function activeSpecificationId(selection: CatalogSelection | null): string | null {
   if (selection === null || selection.kind === "project") {
     return null;
@@ -107,47 +106,13 @@ export interface TreeOptions {
   /** Projects whose complete specification list is shown. */
   expandedLists: ReadonlySet<string>;
   selection: CatalogSelection | null;
-  /** The active specification's documents, when listed. */
-  documents: DocumentListing | null;
 }
 
-function documentChildren(specificationId: string, listing: DocumentListing | null): TreeNode[] {
-  if (listing?.specificationId !== specificationId) {
-    return [];
-  }
-  const notice = (message: string): TreeNode[] => [
-    { id: `notice:documents:${specificationId}`, row: { kind: "notice", message }, children: [] },
-  ];
-  switch (listing.documents.kind) {
-    case "loading":
-      return notice("Loading files…");
-    case "failed":
-      return notice(listing.documents.message);
-    case "loaded": {
-      const documents: TreeNode[] =
-        listing.documents.entries.length === 0
-          ? notice("No supported files")
-          : listing.documents.entries.map((document) => ({
-              id: `document:${specificationId}:${document.relative_path}`,
-              row: { kind: "document", specificationId, document },
-              children: [],
-            }));
-      const warnings = listing.documents.warnings.map((message, index): TreeNode => ({
-        id: `notice:documents:${specificationId}:${String(index)}`,
-        row: { kind: "notice", message },
-        children: [],
-      }));
-      return [...documents, ...warnings];
-    }
-  }
-}
-
-function specificationNode(specification: SpecificationRow, options: TreeOptions): TreeNode {
-  const active = activeSpecificationId(options.selection) === specification.id;
+function specificationNode(specification: SpecificationRow): TreeNode {
   return {
     id: `specification:${specification.id}`,
     row: { kind: "specification", specification },
-    children: active ? documentChildren(specification.id, options.documents) : [],
+    children: [],
   };
 }
 
@@ -162,7 +127,7 @@ export function catalogTree(presentation: CatalogPresentation, options: TreeOpti
           (specification, index) =>
             index < COMPACT_SPECIFICATION_COUNT || specification.id === selectedSpecification,
         );
-    const children = shown.map((specification) => specificationNode(specification, options));
+    const children = shown.map((specification) => specificationNode(specification));
     if (!options.searching && project.specifications.length > COMPACT_SPECIFICATION_COUNT) {
       children.push(
         complete
@@ -187,9 +152,7 @@ export function catalogTree(presentation: CatalogPresentation, options: TreeOpti
     nodes.push({
       id: "section:opened",
       row: { kind: "section", title: "Opened specifications" },
-      children: presentation.standalone_specs.map((specification) =>
-        specificationNode(specification, options),
-      ),
+      children: presentation.standalone_specs.map((specification) => specificationNode(specification)),
     });
   }
   return nodes;

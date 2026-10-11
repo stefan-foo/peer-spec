@@ -24,6 +24,11 @@ export function setProjectTrust(projectId: string, trust: ProjectTrust): Promise
   return call("set_project_trust", { project_id: projectId, trust });
 }
 
+/** `reveal_project`: shows an opened project's folder in the file manager. */
+export function revealProject(projectId: string): Promise<null> {
+  return call("reveal_project", { project_id: projectId });
+}
+
 /** `refresh_project`: rediscovers one project's specifications; cancellable. */
 export function refreshProject(operationId: string, projectId: string): Promise<CatalogSnapshot> {
   return call("refresh_project", { operation_id: operationId, project_id: projectId });

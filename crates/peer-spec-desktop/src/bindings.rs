@@ -26,7 +26,8 @@ use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, Una
 use peer_spec_core::conversations::{
     BellPage, ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
     DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
-    Draft, Message, MessagePage, ReadTarget, ResolutionTarget,
+    Draft, Message, MessagePage, ReadTarget, ResolutionTarget, SpecificationMark,
+    SpecificationMarks,
 };
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage, DiscussionOwner,
@@ -128,6 +129,8 @@ fn types() -> Types {
         .register::<DiscussionInboxFilter>()
         .register::<DiscussionInboxPage>()
         .register::<BellPage>()
+        .register::<SpecificationMarks>()
+        .register::<SpecificationMark>()
         .register::<ReadTarget>()
         .register::<Conversation>()
         .register::<ConversationSnapshot>()

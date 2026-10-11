@@ -219,8 +219,10 @@
 }
 
 /*
- * Tree: source-list rows inset 8 px with a rounded selection, 28 px tall, 36 px with a path line.
- * Each level indents 16 px (`--tree-level`, set per row).
+ * Tree (REQ-087): single-line rows inset 8 px with a rounded selection. A project header is the
+ * name alone (its caret and ⋯ show on hover, focus and selection; a collapsed header keeps its
+ * caret and shows the specification count); a specification row is its name and at most one
+ * trailing state mark. Specification rows align with the header's name.
  */
 .catalog-tree,
 .catalog-tree ul {
@@ -269,14 +271,10 @@
   align-items: center;
   min-height: var(--size-row-height);
   margin: 0 var(--space-3);
-  padding: 0 var(--space-1) 0 calc(var(--space-1) + (var(--tree-level, 1) - 1) * 16px);
+  padding: 0 var(--space-1) 0 var(--space-3);
   border-radius: var(--radius-medium);
   cursor: default;
   user-select: none;
-}
-
-.tree-row[data-two-line="true"] {
-  min-height: var(--size-row-height-two-line);
 }
 
 .tree-row:hover:not(.tree-row-selected, .tree-row-section) {
@@ -294,10 +292,8 @@
 /* Forced colors turn the selection into Highlight, so its text and glyphs must be HighlightText. */
 @media (forced-colors: active) {
   .tree-row-selected,
-  .tree-row-selected .tree-icon,
-  .tree-row-selected .tree-disclosure,
-  .tree-row-selected .tree-secondary,
-  .tree-row-selected .tree-trust-badge,
+  .tree-row-selected .tree-count,
+  .tree-row-selected .tree-caret,
   .tree-row-selected .tree-row-actions .ps-button {
     color: HighlightText;
   }
@@ -310,7 +306,6 @@
   color: var(--color-text-secondary);
 }
 
-.tree-row-specification[data-available="false"] .tree-icon,
 .tree-row-specification[data-available="false"] .tree-label,
 .tree-row-notice {
   color: var(--color-text-secondary);
@@ -320,31 +315,60 @@
   font-size: var(--font-size-caption);
 }
 
-.tree-disclosure {
+/* A project header: the name in a quiet caption weight, the count of a collapsed project, the caret. */
+.tree-row-project {
+  min-height: 24px;
+  margin-top: var(--space-3);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.catalog-tree > [role="treeitem"]:first-child > .tree-row-project {
+  margin-top: 0;
+}
+
+.tree-row-project:hover:not(.tree-row-selected) {
+  color: var(--color-text);
+}
+
+.tree-count {
+  flex: 0 0 auto;
+  font-weight: var(--font-weight-regular);
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.tree-caret {
   display: inline-flex;
   flex: 0 0 auto;
+  align-items: center;
   justify-content: center;
-  width: 12px;
-  color: var(--color-text-secondary);
-  transition: transform var(--motion-duration-short) var(--motion-easing-standard);
+  width: 20px;
+  height: 20px;
+  color: var(--color-text-tertiary);
+  opacity: 0;
+  transition:
+    opacity var(--motion-duration-short) var(--motion-easing-standard),
+    transform var(--motion-duration-short) var(--motion-easing-standard);
 }
 
-.tree-disclosure[data-expanded="true"] {
-  transform: rotate(90deg);
+.tree-caret[data-expanded="false"] {
+  transform: rotate(-90deg);
 }
 
-.tree-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--color-text-secondary);
+.tree-row:hover > .tree-caret,
+.tree-row:focus-within > .tree-caret,
+.tree-row-selected > .tree-caret,
+.tree-caret[data-expanded="false"],
+.catalog-tree [role="treeitem"]:focus-visible > .tree-row > .tree-caret {
+  opacity: 1;
 }
 
-.tree-label-stack {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
+@media (prefers-reduced-motion: reduce) {
+  .tree-caret {
+    transition: none;
+  }
 }
 
 .tree-label {
@@ -357,6 +381,7 @@
   white-space: nowrap;
 }
 
+/* The path under a name in the visible-specifications dialog. */
 .tree-secondary {
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
@@ -371,16 +396,7 @@
   min-height: 24px;
 }
 
-/* A project the user does not trust (D39): a short caption beside its name. */
-.tree-trust-badge {
-  flex: 0 0 auto;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-  white-space: nowrap;
-}
-
 .tree-link {
-  padding-left: calc(14px + var(--space-2-5));
   font-size: var(--font-size-callout);
   color: var(--color-link);
 }
@@ -415,6 +431,37 @@
   display: inline-flex;
 }
 
+/* A specification's one state mark: amber dot (needs you), blue dot (changes to review) or spinner (agent working). */
+.tree-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+}
+
+.tree-mark-glyph {
+  display: block;
+  width: 7px;
+  height: 7px;
+  background: var(--color-warning);
+  border-radius: var(--radius-round);
+}
+
+.tree-mark[data-mark="ChangesToReview"] .tree-mark-glyph {
+  background: var(--color-accent);
+}
+
+.tree-mark[data-mark="AgentWorking"] .tree-mark-glyph {
+  width: 12px;
+  height: 12px;
+  background: none;
+  border: 1.5px solid var(--color-text-tertiary);
+  border-top-color: var(--color-text-secondary);
+  animation: tree-spin 0.8s linear infinite;
+}
+
 .tree-spinner {
   display: inline-block;
   width: 12px;
@@ -432,7 +479,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tree-spinner {
+  .tree-spinner,
+  .tree-mark[data-mark="AgentWorking"] .tree-mark-glyph {
     animation: none;
   }
 }
@@ -715,4 +763,13 @@
   margin: 0;
   color: var(--color-text-secondary);
   overflow-wrap: anywhere;
+}
+
+/* Collapse all points its chevrons inward, expand all outward. */
+.sidebar-collapse-icon {
+  display: inline-flex;
+}
+
+.sidebar-collapse-icon[data-collapsing="true"] {
+  transform: scaleY(-1);
 }
