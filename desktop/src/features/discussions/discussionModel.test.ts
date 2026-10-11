@@ -10,7 +10,7 @@ import {
   linesLabel,
   previewLine,
   rowLocation,
-  rowSecondLine,
+  rowPlace,
   rowStatus,
   unattachedReasonText,
 } from "./discussionModel";
@@ -64,29 +64,13 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
 });
 
 describe("row details", () => {
-  it("shows the preview after what is not the usual state, naming only the agent", () => {
+  it("names only the agent in the preview of its message", () => {
     const fromAgent = {
       author: { Provider: { provider: "codex", model: "m" } },
       person: { id: "self", label: "", is_self: true },
       text: "Done",
     } as const;
-    expect(rowSecondLine(summary({ scope: "Global", preview: fromAgent }), undefined, null)).toBe(
-      "Codex: Done",
-    );
-    expect(
-      rowSecondLine(
-        summary({
-          resolved: true,
-          is_unread: true,
-          preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Thanks" },
-        }),
-        attachmentOf(anchorWith(attachedAt(0, 1))),
-        null,
-      ),
-    ).toBe("Resolved · Thanks");
-    expect(rowSecondLine(summary({}), attachmentOf(anchorWith({ SourceUnavailable: "gone" })), null)).toBe(
-      "Source unavailable · No messages",
-    );
+    expect(previewLine(fromAgent)).toBe("Codex: Done");
   });
 
   it("says where an inline discussion is: the file and lines the core located, else the file it began in", () => {
@@ -98,17 +82,13 @@ describe("row details", () => {
     expect(location(anchorWith({ Located: { Unattached: "RemovedContent" } }))).toBe("design.md");
     expect(location(undefined)).toBeNull();
     expect(linesLabel(4, 4)).toBe("Line 4");
-    // The location sits between what is unusual and the newest message.
-    expect(
-      rowSecondLine(
-        summary({
-          resolved: true,
-          preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Why?" },
-        }),
-        attachmentOf(located),
-        location(located),
-      ),
-    ).toBe("Resolved · design.md · Lines 21–28 · Why?");
+  });
+
+  it("places a row: the whole specification, or the file of its passage once the anchor is read", () => {
+    expect(rowPlace("Global", undefined)).toBe("Whole spec");
+    expect(rowPlace("Inline", anchorWith(attachedAt(0, 1)))).toBe("design.md");
+    expect(rowPlace("Inline", anchorWith({ Located: { Unattached: "RemovedContent" } }))).toBe("design.md");
+    expect(rowPlace("Inline", undefined)).toBeNull();
   });
 
   it("words each attention state with a short label", () => {

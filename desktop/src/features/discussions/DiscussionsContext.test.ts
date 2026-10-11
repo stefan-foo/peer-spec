@@ -69,7 +69,7 @@ vi.mock("../../ipc/composer", async (importOriginal) => ({
   startNewDiscussion: vi.fn(),
 }));
 
-describe("the views of the shown specification", () => {
+describe("the panel's selection of the shown specification", () => {
   let state: DiscussionsState | null = null;
   function Probe() {
     state = useDiscussions();
@@ -86,64 +86,64 @@ describe("the views of the shown specification", () => {
   };
 
   const openDocument = vi.fn();
+  const showPanel = vi.fn();
   const provider = (specificationId: string | null) =>
     h(DiscussionsProvider, {
       owner: specificationId === null ? null : { Specification: { specification_id: specificationId } },
       openDocument,
+      showPanel,
       children: h(Probe),
     });
   const projectPage = (projectId: string) =>
     h(DiscussionsProvider, {
       owner: { Project: { project_id: projectId } },
       openDocument,
+      showPanel,
       children: h(Probe),
     });
 
   afterEach(() => {
     state = null;
     openDocument.mockClear();
+    showPanel.mockClear();
   });
 
-  it("toggles between Document and Discussions and keeps each specification's view", () => {
-    const view = mount(provider("s1"));
-    expect(current().view).toBe("document");
-    run((discussions) => {
-      discussions.toggleView();
-    });
-    expect(current().view).toBe("discussions");
-    view.rerender(provider("s2"));
-    expect(current().view).toBe("document");
-    view.rerender(provider("s1"));
-    expect(current().view).toBe("discussions");
-    run((discussions) => {
-      discussions.toggleView();
-    });
-    expect(current().view).toBe("document");
-    view.unmount();
-  });
-
-  it("opens a discussion in the Discussions view, as the card's Open in Discussions does", () => {
+  it("opens a thread in the panel and goes back to the list with the row still selected", () => {
     const view = mount(provider("s1"));
     run((discussions) => {
       discussions.openDiscussion("b1");
     });
-    expect(current().view).toBe("discussions");
+    expect(current().selectedId).toBe("b1");
+    expect(current().threadOpen).toBe(true);
+    expect(showPanel).toHaveBeenCalledTimes(1);
+    run((discussions) => {
+      discussions.showList();
+    });
+    expect(current().threadOpen).toBe(false);
     expect(current().selectedId).toBe("b1");
     view.unmount();
   });
 
-  it("shows a block discussion in Document with its card open, keeping it selected", () => {
+  it("selects with the keyboard without opening the thread", () => {
     const view = mount(provider("s1"));
     run((discussions) => {
-      discussions.openDiscussion("b1");
+      discussions.select("b1");
     });
+    expect(current().selectedId).toBe("b1");
+    expect(current().threadOpen).toBe(false);
+    expect(showPanel).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("opens a block discussion at its passage: the thread in the panel and its document scrolled to it", () => {
+    const view = mount(provider("s1"));
     run((discussions) => {
-      discussions.showInDocument("b1");
+      discussions.selectAtPassage("b1");
     });
-    expect(current().view).toBe("document");
     expect(openDocument).toHaveBeenCalledWith("s1", "design.md");
-    expect(current().inline).toEqual({ conversationId: "b1", path: "design.md" });
+    expect(current().reveal).toMatchObject({ conversationId: "b1", path: "design.md" });
     expect(current().selectedId).toBe("b1");
+    expect(current().threadOpen).toBe(true);
     view.unmount();
   });
 
@@ -152,10 +152,12 @@ describe("the views of the shown specification", () => {
     run((discussions) => {
       discussions.openDiscussionIn("s2", "g1");
     });
-    expect(current().view).toBe("document");
+    expect(current().selectedId).toBeNull();
     view.rerender(provider("s2"));
-    expect(current().view).toBe("discussions");
     expect(current().selectedId).toBe("g1");
+    expect(current().threadOpen).toBe(true);
+    view.rerender(provider("s1"));
+    expect(current().threadOpen).toBe(false);
     view.unmount();
   });
 
@@ -170,8 +172,6 @@ describe("the views of the shown specification", () => {
     view.rerender(projectPage("p1"));
     expect(current().specificationId).toBeNull();
     expect(current().selectedId).toBe("d1");
-    // A project has no document: its page never switches a specification's view.
-    expect(current().view).toBe("document");
     run((discussions) => {
       discussions.select(null);
     });

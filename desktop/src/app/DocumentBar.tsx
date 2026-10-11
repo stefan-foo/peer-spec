@@ -1,7 +1,6 @@
 import { type ReactNode, useCallback } from "react";
 
 import { Button, Icon, IconButton, SegmentedControl, Tooltip } from "../components";
-import { useDiscussions } from "../features/discussions/DiscussionsContext";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { useReaderControls } from "../features/reader/ReaderControls";
@@ -35,24 +34,21 @@ interface DocumentBarProps {
  * The bar under the title bar while a specification is open (REQ-088.3), one row that never wraps:
  * on the left the document tabs with the Documents pop-up, which lists every document of the
  * specification (the navigator shows no document rows); on the right the comment control, Read |
- * Source, zoom and the View menu. The presentation tools are drawn only while a document is shown
- * in Document. Narrow content columns drop the zoom buttons first (the View menu still has zoom) and
+ * Source, zoom and the View menu. The presentation tools are drawn only while a document is shown.
+ * Narrow content columns drop the zoom buttons first (the View menu still has zoom) and
  * then shorten the tab labels (DocumentBar.css, FileStrip.css).
  */
 export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarProps) {
   const reader = useReaderControls();
-  const { view, showView } = useDiscussions();
   const specification = selected?.kind === "specification" ? selected.specification : null;
   const documents = useSpecificationDocuments(specification?.id ?? null);
   const shownPath = selected?.kind === "specification" ? (selected.document?.relative_path ?? null) : null;
-  // A file is read in Document, so choosing one from Discussions switches back.
   const openFile = useCallback(
     (path: string) => {
       if (specification === null) return;
-      showView("document");
       onSelect({ kind: "document", specificationId: specification.id, path });
     },
-    [specification, onSelect, showView],
+    [specification, onSelect],
   );
 
   if (specification === null) return null;
@@ -72,7 +68,7 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
         </span>
       )}
       {documents.kind === "loading" && <span className="document-bar-tabs-space" />}
-      {reader.document !== null && view === "document" && (
+      {reader.document !== null && (
         <div className="document-bar-tools">
           {commentControl}
           <SegmentedControl

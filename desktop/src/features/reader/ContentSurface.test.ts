@@ -70,7 +70,6 @@ describe("reader inline slot wiring", () => {
         pointerMode: null,
         onPointerModeRequest: vi.fn(),
         onTarget: null,
-        card: null,
       },
       suggestions: {
         slots: [

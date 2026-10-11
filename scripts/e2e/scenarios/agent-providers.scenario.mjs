@@ -7,6 +7,9 @@ import {
   addFixtureProject,
   FIXTURE_PROJECT_NAME,
   openFixtureDocument,
+  PANEL,
+  PANEL_THREAD,
+  showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
 export const name = "agent-providers";
@@ -92,10 +95,9 @@ export async function run(app) {
   await window.screenshot("05-toolbar-source");
 
   // The composer's buttons with a draft.
-  await window.click(".titlebar-content .titlebar-panel-toggle button");
-  await window.waitForSelector(".discussion-start-field");
-  await window.click(".discussion-start-field");
-  await window.waitForSelector(".discussions-view-thread .composer textarea:focus");
+  await showDiscussionsPanel(window);
+  await window.click(`${PANEL} .discussion-start-field`);
+  await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
   await window.type("A draft");
   await window.screenshot("06-composer");
 }

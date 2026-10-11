@@ -205,7 +205,7 @@
 
 /*
  * The surface owns vertical scrolling (hostScrolling.ts): the frame is as tall as its document and
- * scrolls here with the card and the diagram controls, so the compositor moves them together. The
+ * scrolls here with the comment layer and the diagram controls, so the compositor moves them together. The
  * gutter is kept so that a scroll bar appearing never narrows the frame and reflows the document.
  */
 .content-surface-scroller {
@@ -218,7 +218,7 @@
   background: var(--color-content);
 }
 
-/* The scroll content: the frame, then the room kept after it while a card is open. */
+/* The scroll content: the frame, then the room kept after it while a passage is focused. */
 .content-surface-canvas {
   position: relative;
   display: flex;
@@ -241,19 +241,8 @@
 }
 
 /*
- * The layer of the inline discussion card (T3.2). The card hangs under its block in document
- * coordinates and scrolls with it (conversations-review.md section 4); the scroll container clips
- * it, and a card below the last block extends the scroll range. Only the card takes pointer input.
- */
-.discussion-card-layer {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-
-/*
  * Comment anywhere (SPEC-015 REQ-090): the floating composer under a target and the bar over a
- * selection lie in the scroll content like the card, so they scroll with the text.
+ * selection lie in the scroll content, so they scroll with the text.
  */
 .comment-target-layer {
   position: absolute;

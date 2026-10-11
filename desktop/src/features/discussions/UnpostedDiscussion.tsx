@@ -6,9 +6,9 @@ import { attachmentOf } from "./discussionModel";
 import { SourceEvidence } from "./DiscussionThread";
 
 /**
- * A discussion that has no message yet, shown in the Discussions view: its composer, and for an
+ * A discussion that has no message yet, shown in the Discussions panel: its composer, and for an
  * inline one the source passage it will be attached to. The first message the core records makes
- * it a discussion (`adoptPosted`), and the view then shows that discussion in its place. Nothing
+ * it a discussion (`adoptPosted`), and the panel then shows that discussion in its place. Nothing
  * about it is saved until it has text, and an emptied one is forgotten when it is left.
  */
 export function UnpostedDiscussion({ draft }: { draft: Draft }) {
@@ -27,7 +27,6 @@ export function UnpostedDiscussion({ draft }: { draft: Draft }) {
           <div className="discussion-actions">
             <Button
               size="small"
-              title="Open this passage in the document"
               onClick={() => {
                 discussions.showDraftInDocument(draft.id);
               }}
