@@ -268,7 +268,7 @@ export function ContentSurface({
     },
     [report],
   );
-  const reading = useReadingPreferences(reportReadingFailure);
+  const readingPreferences = useReadingPreferences(reportReadingFailure);
 
   // The room after the document while a card hangs in it (`trailingSpace`).
   const trailing = useRef(0);
@@ -490,13 +490,13 @@ export function ContentSurface({
   // reading preferences are read the frame keeps its defaults.
   useEffect(() => {
     const channel = channelRef.current;
-    if (!ready || channel === null || reading === null) return;
+    if (!ready || channel === null || readingPreferences === null) return;
     channel
-      .call("setPresentation", { appearance: theme, ...framePresentation(reading, themeFonts()) })
+      .call("setPresentation", { appearance: theme, ...framePresentation(readingPreferences, themeFonts()) })
       .catch((error: unknown) => {
         report({ kind: "failed", message: `The document theme could not be applied: ${String(error)}` });
       });
-  }, [ready, theme, reading, report]);
+  }, [ready, theme, readingPreferences, report]);
 
   useEffect(() => {
     const channel = channelRef.current;
