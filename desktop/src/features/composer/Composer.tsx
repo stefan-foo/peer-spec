@@ -392,39 +392,36 @@ export function Composer({
             Steer now
           </Button>
         )}
-        {/* While the turn is running Stop replaces Send; Send stays beside it for a follow-up. */}
-        {(!running || hasText) && (
-          <IconButton
-            variant="prominent"
-            size="small"
-            label={
-              advice.resume
-                ? "Continue conversation"
-                : queues
-                  ? "Queue for next turn"
-                  : starting
-                    ? "Send"
-                    : `Send (${label})`
-            }
-            title={`${advice.help} (Enter); Shift+Enter adds a line`}
-            icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={14} />}
-            disabled={!advice.canSend}
-            onClick={send}
-          />
-        )}
+        {/* While the turn is running Stop sits beside Send, which queues or steers a follow-up. */}
         {running && (
-          <IconButton
-            variant="prominent"
+          <Button
             size="small"
-            label="Stop the agent"
             title="Stop the active agent turn (Esc)"
-            icon={<span className="agent-stop-glyph" />}
             disabled={snapshot.stopping}
             onClick={() => {
               void session.stopRun();
             }}
-          />
+          >
+            Stop
+          </Button>
         )}
+        <IconButton
+          variant="prominent"
+          size="small"
+          label={
+            advice.resume
+              ? "Continue conversation"
+              : queues
+                ? "Queue for next turn"
+                : starting
+                  ? "Send"
+                  : `Send (${label})`
+          }
+          title={`${advice.help} (Enter); Shift+Enter adds a line`}
+          icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={14} />}
+          disabled={!advice.canSend}
+          onClick={send}
+        />
       </div>
       {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>

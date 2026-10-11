@@ -197,8 +197,13 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
 
   /** Changes only approval in the core's displayed options snapshot, guarded by its revision. */
   setAutoAccept(value: boolean | null): Promise<boolean> {
-    return this.command((shown) => this.api.saveOptions(this.specificationId,
-      { ...shown.options, automatically_apply_edits: value }, shown.revision));
+    return this.command((shown) =>
+      this.api.saveOptions(
+        this.specificationId,
+        { ...shown.options, automatically_apply_edits: value },
+        shown.revision,
+      ),
+    );
   }
 
   /** Chooses the context One session gives its next request: compacted, or fresh. */
