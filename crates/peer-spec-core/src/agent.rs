@@ -35,6 +35,7 @@ mod stop;
 mod submission;
 mod text_edits;
 mod types;
+mod work_steps;
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
@@ -80,6 +81,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
+pub use work_steps::{RunWorkStep, RunWorkStepKind};
 
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
@@ -721,12 +723,17 @@ impl Workbench {
                 .project_id
                 .is_some()
         };
-        if intent == AgentActionIntent::RequestEdit
-            && !in_project
-            && self
-                .editing_activity_for_conversation(conversation_id)?
-                .effective_mode
-                != scheduling::EditingMode::ParallelSessions
+        let mode = if !in_project {
+            Some(
+                self.editing_activity_for_conversation(conversation_id)?
+                    .effective_mode,
+            )
+        } else {
+            None
+        };
+        if mode == Some(scheduling::EditingMode::SingleWorker)
+            || (intent == AgentActionIntent::RequestEdit
+                && mode == Some(scheduling::EditingMode::SequentialSessions))
         {
             return self.enqueue_editing_action_with_choice(
                 conversation_id,
@@ -736,6 +743,7 @@ impl Workbench {
                 refinement_proposal_id,
                 None,
                 choice,
+                intent,
             );
         }
         self.begin_captured_action(
@@ -813,7 +821,7 @@ impl Workbench {
             run_now_version,
         } = request;
         crate::conversations::deletion::require_live(transaction, conversation_id)?;
-        if action_request.0 == AgentActionIntent::Answer {
+        if action_request.0 == AgentActionIntent::Answer && queued.is_none() {
             scheduling::require_ask_available(&state.store, conversation_id)?;
         }
         if let Some(version) = run_now_version {
@@ -858,6 +866,15 @@ impl Workbench {
                 // An untrusted project refuses new turns and queued dispatches before any
                 // process (D39).
                 crate::projects::require_trusted_specification(transaction, specification_id)?;
+                if queued.is_none() && action_request.0 == AgentActionIntent::Answer {
+                    let worker: bool = transaction.query_row("SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1", [specification_id], |row| row.get(0))?;
+                    if worker {
+                        return Err(WorkbenchError::Conflict(
+                            "The specification now uses One session. Retry to join its queue."
+                                .into(),
+                        ));
+                    }
+                }
                 if action_request.0 == AgentActionIntent::RequestEdit {
                     scheduling::generation(state, specification_id)?;
                     if queued.is_none() {
@@ -920,7 +937,9 @@ impl Workbench {
         let frozen = match (queued, preparation) {
             (Some(mut input), _) => {
                 scheduling::require_dispatch(state, run_id)?;
-                input.refresh_queued_session(state)?;
+                if !editing_worker {
+                    input.refresh_queued_session(state)?;
+                }
                 input
             }
             (None, Some(TurnPreparation { context, choice })) => {
@@ -947,6 +966,13 @@ impl Workbench {
             }
         };
         let configuration = frozen.configuration.clone();
+        if queued_dispatch {
+            let input = serde_json::to_string(&frozen)?;
+            transaction.execute(
+                "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+                params![run_id, input, crate::files::digest(input.as_bytes())],
+            )?;
+        }
         let context_id =
             if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
                 context
@@ -989,14 +1015,7 @@ impl Workbench {
         )?;
         let input = serde_json::to_string(&frozen)?;
         let digest = crate::files::digest(input.as_bytes());
-        if queued_dispatch {
-            // The input refreshed at dispatch (session context, worker selection) is what runs, so
-            // it replaces the queued admission; recovery and receipts read what actually ran.
-            transaction.execute(
-                "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3) ON CONFLICT(run_id) DO UPDATE SET input=excluded.input,digest=excluded.digest",
-                params![run_id, input, digest],
-            )?;
-        } else {
+        if !queued_dispatch {
             transaction.execute(
                 "INSERT OR IGNORE INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
                 params![run_id, input, digest],
