@@ -1,0 +1,52 @@
+# Implementation Tasks — SPEC-015 Desktop app redesign (V1)
+
+## Status, scope and inputs
+
+- Status: **Proposed worklist, 2026-10-11. Not authorized.** Inputs: [requirements](requirements.md), [design](design.md), [proposal](../../desktop/design/v1-redesign/proposal.md), [prototype](../../desktop/design/v1-redesign/index.html).
+- Sizes: S (under half a day), M (about a day), L (two to three days), XL (split before starting).
+- Each task ends with its focused checks and a capture of the real window at 1200×800 and 1440×900 in light and dark.
+
+### Gates
+
+- **G1 Requirements review.** Open. The user approves or changes the requirements and answers Q1–Q6.
+- **G2 SPEC-009 amendment** for contributor auto-accept (Q3). Open; blocks only T13's auto-accept part.
+- **G3 SPEC-009 P0–P6** delivered before T13.
+
+### Validation commands (Windows host)
+
+| Purpose | Command |
+|---|---|
+| Interface (in `desktop/`) | `npm run typecheck`, `npm run lint`, `npx vitest run` |
+| Focused core tests | `pwsh scripts/test-core.ps1 -p peer-spec-core <filter>` |
+| Renderer protocol regeneration | `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1` with the renderer_protocol test |
+| End-to-end on the real window | `pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs <scenario>` |
+
+## Phase 0 — Foundations
+
+- [ ] **T1 Tokens, type and contrast** (M). REQ-097.1–3. Tokens of proposal §5; remove raw colours, radii, z-index; 12 px caption; tooltip component.
+- [ ] **T2 Layout preferences** (M). REQ-086.5, 087.5, 094.3 storage. New `PresentationPreferences` fields (DD-03) with core round-trip tests.
+- [ ] **T3 FLIP panel motion** (M). REQ-097.4, DD-02. Navigator hide/show and pin/unpin; focus kept on a toggle.
+- [ ] **T4 Discussions state split and anchors read** (L). REQ-098.1–2, DD-04.
+
+## Phase 1 — Navigator and bars
+
+- [ ] **T5 Navigator rows, ⋯ menu, collapse all** (M). REQ-087.
+- [ ] **T6 Unpinned navigator and width priority** (M). REQ-086.2–3; scenario `navigator`.
+- [ ] **T7 Title bar, switcher, document bar** (L). REQ-088.
+
+## Phase 2 — Discussions and agents
+
+- [ ] **T8 Discussions panel** (L). REQ-086.1, 086.4, 089; retire the Document | Discussions switch (and the inline card if Q1); scenario `discussions-panel`.
+- [ ] **T9 Comment anywhere** (XL, split: renderer targeting; composer and pins). REQ-090, DD-05.
+- [ ] **T10 Agent status and work steps** (L). REQ-091, DD-06.
+- [ ] **T11 Review triage keys** (S). REQ-092.
+- [ ] **T18 One session mode** (L). REQ-099, DD-10. Core: route Ask to the worker context in this mode with origin routing, queue removal before read, mode switch rules; interface: third mode in the ⋯ menu and Settings, row states, session strip. Focused core tests for ordering, routing and mode switching; scenario `one-session`.
+- [ ] **T12 Context meter** (M). REQ-095, DD-07, after SPEC-012's core reads exist.
+
+## Phase 3 — Pages and sharing
+
+- [ ] **T13 Sharing interface** (L). REQ-093, after G3; auto-accept part after G2.
+- [ ] **T14 Settings page** (L). REQ-094, DD-09; scenario `settings-page`.
+- [ ] **T15 Home and project page** (M). REQ-096.
+- [ ] **T16 Overview track** (M). REQ-097.5.
+- [ ] **T17 Documentation and evidence** (M). Update `docs/features/*` and `desktop/DESIGN.md`; record what was and was not validated.
