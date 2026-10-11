@@ -270,10 +270,15 @@ export class AppWindow {
   }
 
   async #clickQuery(query, options) {
+    // The element must also hold still for a few frames: a click read during a layout transition
+    // (a pane sliding away) lands where the element no longer is.
     const point = await this.waitUntil(`${describeQuery(query)} to be clickable`, async () => {
       const found = await this.#locate(query);
       if (!("x" in found)) throw new StepFailure(found.reason);
-      return found;
+      await this.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50))))`);
+      const again = await this.#locate(query);
+      if (!("x" in again) || again.x !== found.x || again.y !== found.y) throw new StepFailure(`${describeQuery(query)} is still moving`);
+      return again;
     }, options);
     const mouse = { x: point.x, y: point.y, button: "left", clickCount: 1 };
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
