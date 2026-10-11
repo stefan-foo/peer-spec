@@ -661,10 +661,17 @@
   max-width: 240px;
 }
 
-.agent-model-choice > .ps-popup:nth-last-child(2) {
+.agent-model-choice > .ps-popup:nth-last-child(2),
+.agent-model-choice > .agent-model-name {
   flex: 1 1 0;
   min-width: 0;
   max-width: 152px;
+}
+
+.agent-model-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-model-choice > .ps-popup:last-child {
