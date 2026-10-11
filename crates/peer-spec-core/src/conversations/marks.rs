@@ -2,9 +2,27 @@
 //! of its open discussions need the person, have changes to review or have the agent working.
 //! The counts come from the same exclusive discussion groups as the discussion list and the
 //! inbox ([`DiscussionGroup`]), so "needs you" has one definition ([`super::summaries::NEEDS_YOU`]).
-use super::inbox::{IN_CATALOG, catalog_membership, count};
-use super::summaries::SUMMARY_ROWS;
+use super::inbox::count;
+use super::summaries::GROUP;
 use super::*;
+
+/// Marks need only the exclusive group and specification identity, never message previews.
+static MARK_COUNTS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "SELECT specification_id,
+                COUNT(*) FILTER(WHERE inbox_group=0) AS needs_you,
+                COUNT(*) FILTER(WHERE inbox_group=1) AS changes_to_review,
+                COUNT(*) FILTER(WHERE inbox_group=2) AS working
+         FROM (SELECT c.specification_id,{group} AS inbox_group FROM conversations c
+               WHERE c.specification_id IN (SELECT value FROM json_each(?1))
+                 AND (?2 IS NULL OR c.specification_id IN
+                      (SELECT id FROM specifications WHERE project_id=?2))
+                 AND c.resolved=0
+                 AND NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id))
+         GROUP BY specification_id ORDER BY specification_id",
+        group = *GROUP,
+    )
+});
 
 /// The one state mark a specification row shows, by priority: what needs the person first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -72,18 +90,20 @@ impl Workbench {
         &self,
         project_id: Option<&str>,
     ) -> Result<Vec<SpecificationMarks>, WorkbenchError> {
-        let membership = catalog_membership(self)?;
+        let catalog = self.core.catalog();
+        let specifications: Vec<&str> = catalog
+            .projects
+            .iter()
+            .flat_map(|project| &project.specifications)
+            .chain(&catalog.standalone_specs)
+            .map(|spec| spec.id.as_str())
+            .collect();
         let reads = self.core.reads()?;
-        let mut query = reads.prepare(&format!(
-            "SELECT specification_id,
-                    COUNT(*) FILTER(WHERE inbox_group=0) AS needs_you,
-                    COUNT(*) FILTER(WHERE inbox_group=1) AS changes_to_review,
-                    COUNT(*) FILTER(WHERE inbox_group=2) AS working
-             FROM ({rows}) WHERE specification_id IS NOT NULL AND {IN_CATALOG}
-               AND (?2 IS NULL OR project_id=?2)
-             GROUP BY specification_id ORDER BY specification_id",
-            rows = *SUMMARY_ROWS,
-        ))?;
+        if specifications.is_empty() {
+            return Ok(Vec::new());
+        }
+        let membership = serde_json::to_string(&specifications)?;
+        let mut query = reads.prepare(&MARK_COUNTS)?;
         let rows = query.query_map(params![membership, project_id], |row| {
             Ok(SpecificationMarks::from_counts(
                 row.get("specification_id")?,

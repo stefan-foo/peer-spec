@@ -46,14 +46,15 @@ pub(in crate::agent) fn drive_turn(
     start_id: u64,
 ) -> Result<output::FinalOutput, WorkbenchError> {
     run.status = AgentRunStatus::Running;
-    crate::agent::work_steps::begin(state, &run.run_id)?;
+    let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
-    let mut session = TurnSession::new(transport, thread_id, start_id);
+    let mut session = TurnSession::new(transport, thread_id, start_id, work_steps);
     session.creation_output = capture.uses_creation()?;
     let result = session.drive(state, run, capture, stop, commands);
     if result.is_err() {
         session.decode_preview(run);
     }
+    session.work_steps.flush(state, &run.run_id)?;
     result
 }
 
@@ -112,6 +113,7 @@ struct TurnSession {
     pending_async_answers: HashMap<u64, (String, Instant)>,
     terminal_received: bool,
     output: OutputStream,
+    work_steps: crate::agent::work_steps::TurnWorkSteps,
     creation_output: bool,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
@@ -155,7 +157,12 @@ enum SteeringState {
 }
 
 impl TurnSession {
-    fn new(transport: Transport, thread_id: String, start_id: u64) -> Self {
+    fn new(
+        transport: Transport,
+        thread_id: String,
+        start_id: u64,
+        work_steps: crate::agent::work_steps::TurnWorkSteps,
+    ) -> Self {
         Self {
             transport,
             thread_id,
@@ -173,6 +180,7 @@ impl TurnSession {
             pending_async_answers: HashMap::new(),
             terminal_received: false,
             output: OutputStream::default(),
+            work_steps,
             creation_output: false,
             live: LiveRun {
                 last_persisted: Instant::now(),
@@ -195,6 +203,7 @@ impl TurnSession {
     ) -> Result<output::FinalOutput, WorkbenchError> {
         loop {
             self.stop_if_cancelled(stop)?;
+            self.work_steps.flush_due(state, &run.run_id)?;
             self.flush_preview(state, run)?;
             self.deliver_commands(state, run, commands)?;
             self.recheck_steering(state, run)?;
@@ -588,6 +597,7 @@ impl TurnSession {
             return Ok(None);
         }
         self.decode_preview(run);
+        self.work_steps.flush(state, &run.run_id)?;
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -697,6 +707,7 @@ impl TurnSession {
     ) -> Result<output::FinalOutput, WorkbenchError> {
         // A confirmed answer remains valid if only a later steering receipt was lost.
         self.decode_preview(run);
+        self.work_steps.flush(state, &run.run_id)?;
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -986,7 +997,7 @@ impl TurnSession {
         method: &str,
         params: &Value,
     ) -> Result<(), WorkbenchError> {
-        crate::agent::work_steps::record(
+        self.work_steps.record(
             state,
             &run.run_id,
             super::work_steps::notification(method, params),
@@ -1245,7 +1256,9 @@ mod tests {
         let start_id = transport.begin_request("turn/start", json!({})).unwrap();
         // The acknowledgement is received but not processed, and the deadline has passed.
         transport.hold_received(1, Duration::from_secs(5));
-        let mut session = TurnSession::new(transport, "fixture-thread".into(), start_id);
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session =
+            TurnSession::new(transport, "fixture-thread".into(), start_id, work_steps);
         session.start = StartState::Awaiting {
             deadline: Instant::now() - Duration::from_secs(1),
             observed_turn_id: None,

@@ -542,12 +542,6 @@ const HOST_MESSAGES: &[HostMessage] = &[
         ],
     },
     HostMessage {
-        name: "focusDiscussionMarker",
-        function: "peerSpecFocusDiscussionMarker",
-        purpose: "Moves keyboard focus to a discussion's marker without scrolling; the host's card returns focus there when it closes.",
-        arguments: &[MARKER_ID, GENERATION_ID],
-    },
-    HostMessage {
         name: "highlightDiscussionFind",
         function: "peerSpecHighlightDiscussionFind",
         purpose: "Highlights a find match in a discussion transcript and returns its rectangle.",

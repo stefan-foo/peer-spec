@@ -44,6 +44,9 @@
 - [ ] **T8 Discussions panel** (L). REQ-086.1, 086.4, 089; retire the Document | Discussions switch (and the inline card if Q1); scenario `discussions-panel`.
 - [ ] **T9 Comment anywhere** (XL, split: renderer targeting; composer and pins). REQ-090, DD-05.
 - [ ] **T10 Agent status and work steps** (L). REQ-091, DD-06.
+  - Core hot-path cleanup: turn-owned coalesced evidence, batched conversation work reads, lean
+    specification-mark counts, and removal of the unused marker-focus renderer API. Validation
+    and compatibility notes: [core hot-path evidence](evidence/core-hot-paths.md).
   - Desktop interface increment: work-step IPC/bindings, reply/live work lines, NeedsInput-only counts, inline numbered questions and own-agent addressing. Scope, core data gaps and validation: [agent UI evidence](evidence/agent-ui.md). Real-window validation remains deferred.
   - Core: bounded provider-reported `RunWorkStep` / `RunWorkStepKind`, `run_work_steps(run_id)` (optional capture), stored in run snapshot JSON with `RunChanged` notices; no schema change. Observation timestamps require lifecycle reports; raw reasoning and tool/file output are excluded.
   - Integration: expose `run_work_steps` and its two types in Tauri; regenerate bindings there. Older builds can read runs but may discard this additive evidence on a run write; desktop/UI and real-provider validation remain deferred.

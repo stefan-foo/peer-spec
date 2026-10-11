@@ -188,7 +188,7 @@ static ATTENTION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
 
 /// Rank of the exclusive group, or NULL for a resolved/deleted discussion. Needs input checks
 /// its causes independently: attention retains its existing Review-before-RunFailed precedence.
-static GROUP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+pub(super) static GROUP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let [_, review, _, _, working] = &*STATE_RULES;
     let needs_you = &*NEEDS_YOU;
     format!("CASE WHEN c.resolved=1 OR EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id) THEN NULL
