@@ -1,15 +1,20 @@
 import type { BellPage, DiscussionInboxPage, DiscussionInboxRow, ReadTarget } from "../../generated/bindings";
 import { waitsForPerson } from "../discussions/discussionModel";
 
-/** Toolbar presentation of core counts; attention takes precedence over working. */
+/**
+ * Toolbar presentation of core counts; attention takes precedence over working. `text` is the
+ * status in words and `count` the number alone, which the button shows when the title bar is short.
+ */
 export function agentStatusModel(attentionCount: number, workingCount: number) {
-  if (attentionCount > 0) return { kind: "needs-you", text: `${String(attentionCount)} need you` } as const;
+  if (attentionCount > 0)
+    return { kind: "needs-you", text: `${String(attentionCount)} need you`, count: attentionCount } as const;
   if (workingCount > 0)
     return {
       kind: "working",
       text: workingCount > 1 ? `Working (${String(workingCount)})` : "Working",
+      count: workingCount,
     } as const;
-  return { kind: "idle", text: null } as const;
+  return { kind: "idle", text: null, count: null } as const;
 }
 
 /** Sections preserve the core's row order and exclusive groups; no attention is derived here. */

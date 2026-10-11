@@ -11,7 +11,7 @@ export const description =
 
 const DOCUMENT_VIEW = ".content-view:has(main.reader)";
 const DISCUSSIONS_VIEW = ".content-view:has(section.discussions-view)";
-const DISCUSSIONS_TAB = ".titlebar-content .file-strip-discussions";
+const DISCUSSIONS_TAB = ".titlebar-content .titlebar-panel-toggle button";
 const READER_SCROLLER = `${DOCUMENT_VIEW} .content-surface-scroller`;
 
 /** Whether the view matching `selector` is the one shown (mounted, not marked inactive). */
@@ -169,7 +169,7 @@ export async function run(app) {
   const list = await window.evaluate(`({
     headings: [...document.querySelectorAll(".discussions-view .ps-list-heading")].map((heading) => heading.textContent),
     choose: document.body.innerText.includes("Choose a discussion"),
-    tabSelected: document.querySelector(${JSON.stringify(DISCUSSIONS_TAB)})?.getAttribute("aria-selected"),
+    tabSelected: document.querySelector(${JSON.stringify(DISCUSSIONS_TAB)})?.getAttribute("aria-pressed"),
   })`);
   if (list.choose) throw new StepFailure('The Discussions view shows "Choose a discussion".');
   if (!list.headings.includes("Open")) throw new StepFailure(`The list's groups are ${list.headings.join(", ")}; expected Open.`);
@@ -191,7 +191,7 @@ export async function run(app) {
   await window.clickByName("Show in document", { role: "button" });
   await window.waitUntil("Document to be shown again", () => viewShown(window, DOCUMENT_VIEW));
   await window.waitForSelector(".inline-card .discussion-card-header");
-  const tabAfter = await window.evaluate(`document.querySelector(${JSON.stringify(DISCUSSIONS_TAB)})?.getAttribute("aria-selected")`);
+  const tabAfter = await window.evaluate(`document.querySelector(${JSON.stringify(DISCUSSIONS_TAB)})?.getAttribute("aria-pressed")`);
   if (tabAfter !== "false") throw new StepFailure("The Discussions tab stays selected after Show in document.");
   // A card closed and another opened leave no banner behind (a closed frame's last message is not an error).
   const banners = await window.evaluate(`[...document.querySelectorAll('.ps-notice[role="alert"]')].map((element) => element.textContent)`);

@@ -11,7 +11,7 @@ export const description =
 
 const OVERVIEW = ".content-view:has(main.reader) .reader-overview";
 const SCROLLER = ".content-view:has(main.reader) .content-surface-scroller";
-const CHANGE_DOTS = ".titlebar-content .file-strip .file-strip-change-dot";
+const CHANGE_DOTS = ".document-bar .file-strip .file-strip-change-dot";
 
 /** Same length-prefixed opaque retry digest as the desktop's Post submission. */
 function postDigest(body) {

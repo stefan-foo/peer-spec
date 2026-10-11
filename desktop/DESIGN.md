@@ -38,15 +38,20 @@ One window: a full-height sidebar and the content column under one unified title
 +-----------------------+---------------------------------------------------------------------------------------+
 ```
 
-- **Title bar** (`src/app/WindowToolbar.tsx`), 40 tall. The sidebar column owns its part (the
-  sidebar toggle, on the sidebar material), so the sidebar divider runs the full window height as in
-  the native window. The content part shows the app name in headline weight, a 14 tall hairline,
-  the specification's title as one plain label, the document tabs and switcher (`FileStrip.tsx`, improvement 66),
-  then the tools: panels (discussions, notifications, activity), and, only while a document is
-  shown, the Read | Source segmented control and the View menu (`…`: zoom, Open in editor,
-  Reveal). On Home only the app name and the panels remain. A tool appears only when it works:
-  the earlier rule that unbuilt tools stay as disabled placeholders "so the layout is final" is
-  dropped (improvement 66).
+- **Title bar** (`src/app/TitleBar.tsx`, SPEC-015 REQ-088), 40 tall, one row that never wraps. The
+  sidebar column owns its part (the sidebar toggle, on the sidebar material), so the sidebar divider
+  runs the full window height as in the native window. The content part holds, from the start, the
+  navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux
+  (`AppMenu.tsx`: Settings, Git branches and worktrees, Add project, Quit), the breadcrumb
+  `project › specification` whose specification opens the switcher (`SpecificationSwitcher.tsx`,
+  Ctrl+P), the search field that opens the command palette, sharing, the agent status and the
+  Discussions toggle. Narrow bars shorten the search field to 120 px, then the agent status to its
+  count, then the specification name, by flex shrink weights in CSS.
+- **Document bar** (`src/app/DocumentBar.tsx`), 36 tall, under the title bar while a specification
+  is open: the document tabs and the Documents pop-up (`FileStrip.tsx`, improvement 66), then the
+  comment control, Read | Source, zoom and the View menu (`…`: zoom, Open in editor, Reveal).
+- A tool appears only when it works: the earlier rule that unbuilt tools stay as disabled
+  placeholders "so the layout is final" is dropped (improvement 66).
 - **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
   system title bar; the toolbar drags the window (`data-tauri-drag-region="deep"`, double click
   maximizes) and ends with the caption buttons (`WindowControls.tsx`: 46 px wide, full bar height,
@@ -1194,7 +1199,7 @@ run src/features/collaboration`.
 | `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, Switch, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
 | `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
 | `src/components/localTime.ts`                 | Local calendar days, "Yesterday" and short dates for every relative time, with formatters built once; `useMinuteClock.ts`, the window's one minute clock   |
-| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
+| `src/app/`                                    | Shell: `App` (split view), `TitleBar`, `DocumentBar`, `SpecificationSwitcher`, `WindowControls`, `windowChrome`                                            |
 | `src/features/discussions/`                   | The Discussions view (one list beside one thread), thread, inline card, transcript markup, dialogs, anchors and markers (T3.1, improvement 67)             |
 
 | `src/features/composer/` | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |

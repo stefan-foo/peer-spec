@@ -80,26 +80,35 @@ export function AgentStatus({
     }
   };
   return (
-    <span className="agent-status">
-      <button
-        ref={button}
-        type="button"
-        className="agent-status-button"
-        data-state={model?.kind ?? "loading"}
-        aria-label={`Agent status${model?.text === null || model === null ? "" : `, ${model.text}`}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={toggle}
-      >
-        <span
-          className={
-            model?.kind === "working" ? "agent-status-glyph agent-status-working-glyph" : "agent-status-glyph"
-          }
+    <span className="agent-status" data-state={model?.kind ?? "loading"}>
+      <span className="agent-status-fit">
+        <button
+          ref={button}
+          type="button"
+          className="agent-status-button"
+          data-state={model?.kind ?? "loading"}
+          aria-label={`Agent status${model?.text === null || model === null ? "" : `, ${model.text}`}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={toggle}
         >
-          <Icon name="agent" />
-        </span>
-        {model?.text}
-      </button>
+          <span
+            className={
+              model?.kind === "working"
+                ? "agent-status-glyph agent-status-working-glyph"
+                : "agent-status-glyph"
+            }
+          >
+            <Icon name="agent" />
+          </span>
+          {model?.text !== null && model !== null && (
+            <>
+              <span className="agent-status-words">{model.text}</span>
+              <span className="agent-status-count">{model.count}</span>
+            </>
+          )}
+        </button>
+      </span>
       {open && (
         <div
           ref={popover}
