@@ -85,10 +85,10 @@ export async function run(app) {
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   const TOGGLE = ".titlebar-content [data-presentation=toggle]";
   const toggle = () =>
-    window.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(TOGGLE)}); return { label: b.getAttribute("aria-label"), title: b.title, pressed: b.getAttribute("aria-pressed") }; })()`);
+    window.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(TOGGLE)}); return { label: b.getAttribute("aria-label"), pressed: b.getAttribute("aria-pressed") }; })()`);
   await window.waitForSelector(TOGGLE);
   let state = await toggle();
-  if (JSON.stringify(state) !== JSON.stringify({ label: "Show source", title: "Show source", pressed: "false" })) {
+  if (JSON.stringify(state) !== JSON.stringify({ label: "Show source", pressed: "false" })) {
     throw new StepFailure(`The rendered view's toggle is ${JSON.stringify(state)}.`);
   }
   await window.screenshot("04-toolbar-rendered");

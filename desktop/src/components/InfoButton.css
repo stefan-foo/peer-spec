@@ -15,7 +15,7 @@
   cursor: default;
   background: transparent;
   border: 0;
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .ps-info-button:hover,
@@ -42,7 +42,7 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 1000;
+  z-index: var(--z-popover);
   box-sizing: border-box;
   width: var(--size-popover-width);
   max-width: calc(100vw - 16px);
@@ -57,9 +57,7 @@
   background: var(--color-popover);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-large);
-  box-shadow:
-    0 8px 24px rgba(0, 0, 0, 0.18),
-    0 1px 3px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--elevation-popover);
   animation: ps-info-appear var(--motion-duration-short) var(--motion-easing-standard);
 }
 

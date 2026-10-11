@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { Tooltip } from "../components";
 import { closeWindow, isWindowMaximized, minimizeWindow, toggleMaximizeWindow } from "../ipc/window";
 
 /**
@@ -32,36 +33,51 @@ export function WindowControls() {
 
   return (
     <div className="window-controls" role="group" aria-label="Window">
-      <button
-        type="button"
-        className="window-control"
-        tabIndex={-1}
-        aria-label="Minimize"
-        title="Minimize"
-        onClick={() => void minimizeWindow()}
-      >
-        {""}
-      </button>
-      <button
-        type="button"
-        className="window-control"
-        tabIndex={-1}
-        aria-label={maximized ? "Restore" : "Maximize"}
-        title={maximized ? "Restore down" : "Maximize"}
-        onClick={() => void toggleMaximizeWindow()}
-      >
-        {maximized ? "" : ""}
-      </button>
-      <button
-        type="button"
-        className="window-control window-control-close"
-        tabIndex={-1}
-        aria-label="Close"
-        title="Close"
-        onClick={() => void closeWindow()}
-      >
-        {""}
-      </button>
+      <Tooltip label="Minimize">
+        {({ ref, describedBy }) => (
+          <button
+            ref={ref}
+            type="button"
+            className="window-control"
+            tabIndex={-1}
+            aria-label="Minimize"
+            aria-describedby={describedBy}
+            onClick={() => void minimizeWindow()}
+          >
+            {""}
+          </button>
+        )}
+      </Tooltip>
+      <Tooltip label={maximized ? "Restore down" : "Maximize"}>
+        {({ ref, describedBy }) => (
+          <button
+            ref={ref}
+            type="button"
+            className="window-control"
+            tabIndex={-1}
+            aria-label={maximized ? "Restore" : "Maximize"}
+            aria-describedby={describedBy}
+            onClick={() => void toggleMaximizeWindow()}
+          >
+            {maximized ? "" : ""}
+          </button>
+        )}
+      </Tooltip>
+      <Tooltip label="Close">
+        {({ ref, describedBy }) => (
+          <button
+            ref={ref}
+            type="button"
+            className="window-control window-control-close"
+            tabIndex={-1}
+            aria-label="Close"
+            aria-describedby={describedBy}
+            onClick={() => void closeWindow()}
+          >
+            {""}
+          </button>
+        )}
+      </Tooltip>
     </div>
   );
 }

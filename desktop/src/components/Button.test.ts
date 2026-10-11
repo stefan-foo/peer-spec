@@ -25,11 +25,11 @@ describe("Button", () => {
     view.unmount();
   });
 
-  it("names an icon-only button for assistive technology and hover", () => {
+  it("names an icon-only button for assistive technology, with a tooltip instead of a native title", () => {
     const view = mount(h(IconButton, { label: "Dismiss", icon: h("span", null, "x") }));
     const button = query(view.container, "button");
     expect(button.getAttribute("aria-label")).toBe("Dismiss");
-    expect(button.getAttribute("title")).toBe("Dismiss");
+    expect(button.hasAttribute("title")).toBe(false);
     view.unmount();
   });
 });
