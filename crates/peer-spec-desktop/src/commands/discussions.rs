@@ -8,7 +8,7 @@ use peer_spec_core::anchors::{AnchorKind, Utf16Range};
 use peer_spec_core::conversations::{
     BellPage, Conversation, ConversationSnapshot, DiscussionCursor, DiscussionDeletionPreview,
     DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort, Message, MessagePage,
-    ReadTarget, ResolutionTarget,
+    ReadTarget, ResolutionTarget, SpecificationMarks,
 };
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage,
@@ -33,6 +33,20 @@ pub async fn bell(
 ) -> Result<BellPage, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| workbench.bell(limit)).await
+}
+
+/// The navigator's state marks: the specifications (of one project, or all) that need the person,
+/// have changes to review or have the agent working. The core owns the definitions and priority.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn specification_marks(
+    launched: State<'_, LaunchedWorkbench>,
+    project_id: Option<String>,
+) -> Result<Vec<SpecificationMarks>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.specification_marks(project_id.as_deref())
+    })
+    .await
 }
 
 /// Atomically acknowledges only the observed message versions; newer replies remain unread.
