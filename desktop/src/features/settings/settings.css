@@ -268,8 +268,8 @@
 .appearance-card {
   display: block;
   padding: 4px;
-  border: 1px solid light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.25));
-  border-radius: 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sheet);
 }
 
 .appearance-choice[data-selected="true"] .appearance-card {
@@ -299,7 +299,7 @@
   display: block;
   height: 88px;
   overflow: hidden;
-  border-radius: 8px;
+  border-radius: var(--radius-field);
 }
 
 .appearance-window {
@@ -310,17 +310,17 @@
 }
 
 .appearance-window[data-preview="light"] {
-  --preview-bar: #e8e8e8;
-  --preview-sidebar: #f0f0f0;
-  --preview-page: #ffffff;
-  --preview-line: #c9c9c9;
+  --preview-bar: var(--sample-light-bar);
+  --preview-sidebar: var(--sample-light-chrome);
+  --preview-page: var(--sample-light-paper);
+  --preview-line: var(--sample-light-line);
 }
 
 .appearance-window[data-preview="dark"] {
-  --preview-bar: #3a3a3a;
-  --preview-sidebar: #2a2a2a;
-  --preview-page: #1e1e1e;
-  --preview-line: #555555;
+  --preview-bar: var(--sample-dark-bar);
+  --preview-sidebar: var(--sample-dark-chrome);
+  --preview-page: var(--sample-dark-paper);
+  --preview-line: var(--sample-dark-line);
 }
 
 .appearance-window-bar {
@@ -351,7 +351,7 @@
   display: block;
   height: 5px;
   background: var(--preview-line);
-  border-radius: 2px;
+  border-radius: var(--radius-hair);
 }
 
 .appearance-window-page span:last-child {
@@ -439,7 +439,7 @@
   background: var(--color-field);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-medium);
-  box-shadow: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+  box-shadow: var(--shadow-inset);
 }
 
 .settings-text-input:focus-visible {
@@ -476,7 +476,7 @@
   height: 12px;
   border: 1.5px solid var(--color-text-tertiary);
   border-top-color: var(--color-text-secondary);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   animation: settings-spin 0.8s linear infinite;
 }
 
@@ -551,7 +551,7 @@
   width: 8px;
   height: 8px;
   background: var(--color-accent);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 /* A short state tag after a row's label, such as "Not sandboxed" (D19). */

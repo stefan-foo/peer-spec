@@ -397,7 +397,7 @@
 .agent-stop-glyph {
   width: 9px;
   height: 9px;
-  border-radius: 1.5px;
+  border-radius: var(--radius-hair);
 }
 
 .agent-play-glyph {
