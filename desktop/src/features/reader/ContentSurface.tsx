@@ -153,6 +153,11 @@ function scrollBehavior(smooth: boolean): ScrollBehavior {
 }
 
 /** A rejection handler that shows what failed on the surface, like the calls that await their result. */
+/** Each marker's last source span for the overview: its passage's end, or its own span without one. */
+function overviewEndSpansOf(discussions: ContentDiscussions | undefined): Readonly<Record<string, number>> {
+  return discussions?.endSpans ?? discussions?.markers ?? {};
+}
+
 function failureOf(report: (diagnostic: FrameDiagnostic) => void, what: string): (error: unknown) => void {
   return (error) => {
     report({ kind: "failed", message: `${what}: ${String(error)}` });
@@ -502,11 +507,10 @@ export function ContentSurface({
       restoring.current = persisted !== null && persisted > 0 ? persisted : null;
     }
     const render = async () => {
-      // The renderer measures the marked passages (`scrollOverview`) for the overview track and the
-      // discussion rail.
+      // The renderer measures the marked passages (`scrollOverview`) for the overview track.
       await channel.call("setOverviewScrolling", {
         enabled: latest.current.discussions !== undefined,
-        endSpans: latest.current.discussions?.endSpans ?? latest.current.discussions?.markers ?? {},
+        endSpans: overviewEndSpansOf(latest.current.discussions),
       });
       // The place in the same document is found from what is visible now.
       syncViewport();
@@ -628,17 +632,18 @@ export function ContentSurface({
   const markers = discussions?.markers;
   // Passage ends for the overview that changed without a new render; a render sends them first.
   const overviewEnabled = discussions !== undefined;
-  const overviewEndSpans = JSON.stringify(discussions?.endSpans ?? markers ?? {});
+  // Compared by value: a new list with the same passage ends sends nothing.
+  const overviewEndSpansKey = JSON.stringify(overviewEndSpansOf(discussions));
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || rendered === null) return;
     channel
       .call("setOverviewScrolling", {
         enabled: overviewEnabled,
-        endSpans: JSON.parse(overviewEndSpans) as Record<string, number>,
+        endSpans: overviewEndSpansOf(latest.current.discussions),
       })
       .catch(failureOf(report, "The document overview could not be updated"));
-  }, [ready, rendered, overviewEnabled, overviewEndSpans, report]);
+  }, [ready, rendered, overviewEnabled, overviewEndSpansKey, report]);
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || rendered === null || markers === undefined) return;
@@ -653,14 +658,17 @@ export function ContentSurface({
   }, [ready, rendered, markers, report]);
 
   // Pins are valid for the generation they are sent for, so every render sends them again.
-  const pins = discussions?.pins === undefined ? null : JSON.stringify(discussions.pins);
+  // Compared by value, as the passage ends are.
+  const pinsKey = discussions?.pins === undefined ? null : JSON.stringify(discussions.pins);
   useEffect(() => {
     const channel = channelRef.current;
-    if (!ready || channel === null || renderedGeneration === null || pins === null) return;
+    const pins = latest.current.discussions?.pins;
+    if (!ready || channel === null || renderedGeneration === null || pinsKey === null || pins === undefined)
+      return;
     channel
-      .call("setDiscussionPins", { pins: JSON.parse(pins) as unknown, generationID: renderedGeneration })
+      .call("setDiscussionPins", { pins, generationID: renderedGeneration })
       .catch(failureOf(report, "The discussions in the text could not be shown"));
-  }, [ready, renderedGeneration, pins, report]);
+  }, [ready, renderedGeneration, pinsKey, report]);
 
   const focused = discussions?.focused ?? null;
   useEffect(() => {
