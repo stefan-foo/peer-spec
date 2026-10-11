@@ -1,19 +1,27 @@
 import { useRef, useState } from "react";
 
-import { runAppCommand } from "../../app/appCommands";
-import { Button, Icon, InlineNotice } from "../../components";
+import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useMinuteClock } from "../../components";
 import type { DiscussionInboxRow, ProjectRow, SubmitReceipt } from "../../generated/bindings";
-import { useCollaborationEnabled } from "../collaboration/useSharing";
 import { useDiscussions } from "../discussions/DiscussionsContext";
 import { DiscussionThread } from "../discussions/DiscussionThread";
-import { canAddSpecification } from "../projects/treeModel";
 import { useCatalog } from "../projects/useCatalog";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
+import { ContinueSection } from "./ContinueSection";
+import { HomeSection } from "./HomeSection";
 import { useHome } from "./HomeState";
-import { waitingStrip } from "./homeModel";
+import {
+  type SpecificationStateMark,
+  discussionLine,
+  needsYouRows,
+  projectDiscussionRows,
+  workingRows,
+} from "./homeModel";
+import { ActionRow, NeedsYouSection } from "./NeedsYouSection";
+import { SharedWithYouSection } from "./SharedWithYouSection";
+import { SpecificationList } from "./SpecificationList";
 import { StartComposer } from "./StartComposer";
 import { useProjectDiscussions } from "./useProjectDiscussions";
-import { WaitingStrip } from "./WaitingStrip";
+import { WorkingSection } from "./WorkingSection";
 
 import "./home.css";
 
@@ -21,27 +29,32 @@ import "./home.css";
 export interface HomeActions {
   /** Shows a listed discussion where it lives. */
   onOpen: (item: DiscussionInboxRow) => void;
-  /** Shows a project's page (the sidebar selects it). */
-  onShowProject: (projectId: string) => void;
   /** The start composer posted: shows the new project discussion on its project page. */
   onStarted: (projectId: string, receipt: SubmitReceipt) => void;
+  /** Shows a specification, in the document it was last read at. */
+  onOpenSpecification: (specificationId: string) => void;
+  /** Shows one document of a specification. */
+  onOpenDocument: (specificationId: string, path: string) => void;
 }
 
 /**
- * Home, the content shown while nothing is selected (SPEC-014 D6, D11): a calm column with New
- * specification…, the start composer and "Waiting for you", the discussions across the catalog
- * that need the person. The composer starts a project discussion in the project chosen in its
- * menu or last chosen in the sidebar; choosing one in the menu does not leave Home. With nothing
- * waiting the strip is not drawn at all.
+ * Home, the content shown while nothing is selected (SPEC-015 REQ-096, D6): the start composer
+ * with its project and model and no mode control, then two lanes (one below 1100 px): what needs
+ * the person and what runs, and what was shared with them and what to continue reading. Every
+ * section is absent while it has nothing to list; with nothing needing the person Home says so
+ * in one line. The composer starts a project discussion in the project chosen in its menu or last
+ * chosen in the sidebar; choosing one in the menu does not leave Home.
  */
-export function HomeView({ onOpen, onStarted }: Omit<HomeActions, "onShowProject">) {
+export function HomeView({ onOpen, onStarted, onOpenSpecification, onOpenDocument }: HomeActions) {
   const home = useHome();
   const catalog = useCatalog("");
-  const strip = waitingStrip(home.waiting.items, home.waitingExpanded);
+  const { inbox, failure, more, showMore } = home.waiting;
+  const needsYou = inbox === null ? [] : needsYouRows(inbox.items);
+  const working = inbox === null ? [] : workingRows(inbox.items);
   return (
     <main className="reader home" aria-label="Home">
       <div className="home-column">
-        <PageHeading title="Home" canAdd={canAddSpecification(catalog.presentation)} />
+        <h1 className="home-title">Home</h1>
         {catalog.catalogFailure !== null && (
           <InlineNotice title="Couldn’t load specifications">{catalog.catalogFailure}</InlineNotice>
         )}
@@ -51,49 +64,57 @@ export function HomeView({ onOpen, onStarted }: Omit<HomeActions, "onShowProject
           onChooseProject={home.chooseComposerProject}
           onPosted={onStarted}
         />
-        {home.waiting.failure !== null && (
-          <InlineNotice title="Couldn’t load waiting discussions">{home.waiting.failure}</InlineNotice>
-        )}
-        {strip !== null && (
-          <WaitingStrip
-            strip={strip}
-            expanded={home.waitingExpanded}
-            onToggleExpanded={() => {
-              home.setWaitingExpanded(!home.waitingExpanded);
-            }}
-            onOpen={onOpen}
-          />
-        )}
-        {home.waitingExpanded && home.waiting.more && (
-          <Button size="small" variant="borderless" onClick={home.waiting.showMore}>
-            Show more discussions
-          </Button>
-        )}
+        {failure !== null && <InlineNotice title="Couldn’t load what needs you">{failure}</InlineNotice>}
+        <div className="home-lanes">
+          <div className="home-lane">
+            {inbox !== null && needsYou.length === 0 && <p className="home-empty">Nothing needs you</p>}
+            <NeedsYouSection items={needsYou} onOpen={onOpen} />
+            <WorkingSection items={working} onOpen={onOpen} />
+            {more && (
+              <Button size="small" variant="borderless" onClick={showMore}>
+                Show more discussions
+              </Button>
+            )}
+          </div>
+          <div className="home-lane">
+            <SharedWithYouSection onJoined={onOpenSpecification} />
+            <ContinueSection presentation={catalog.presentation} onOpenDocument={onOpenDocument} />
+          </div>
+        </div>
       </div>
     </main>
   );
 }
 
+/** The actions of a project's ⋯ menu, as the navigator offers them. */
+export type ProjectActionsOf = (project: ProjectRow) => MenuAction[];
+
 /**
- * A project's page (SPEC-014 D11, REQ-076.5): Home scoped to the project selected in the sidebar.
- * It shows the project's name with New specification… (the Add specification dialog for this
- * project), what blocks recovery in the project (as the project's placeholder showed), the start
- * composer with this project chosen, and the project's open discussions.
- * Choosing another project in the composer's menu shows that project's page. A project discussion
- * opened here (from the list, the inbox or by posting) takes the page's whole width with the
- * standard thread, and Back to project returns to the overview.
+ * A project's page (SPEC-015 REQ-096.2, D7): the project's name and folder with its ⋯ menu (the
+ * navigator's), what blocks recovery in the project, the project's composer with no mode control,
+ * its specifications, one line each, and its own discussions with the creation proposals marked.
+ * A project discussion opened here (from the list, the inbox or by posting) takes the page's whole
+ * width with the standard thread, and Back to project returns to the overview.
  */
 export function ProjectPage({
   project,
+  projectActions,
+  specificationMark,
   onOpen,
-  onShowProject,
   onStarted,
-}: { project: ProjectRow } & HomeActions) {
+  onOpenSpecification,
+}: {
+  project: ProjectRow;
+  projectActions: ProjectActionsOf;
+  /** What marks a specification, when the navigator knows; rows carry no mark without it. */
+  specificationMark?: (specificationId: string) => SpecificationStateMark | null;
+} & Omit<HomeActions, "onOpenDocument">) {
   const discussions = useDiscussions();
   const catalog = useCatalog("");
   const listed = useProjectDiscussions(project.id);
-  const [expanded, setExpanded] = useState(false);
-  const strip = waitingStrip(listed.items, expanded);
+  const now = useMinuteClock();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const own = projectDiscussionRows(listed.items);
   const shownThread =
     discussions.owner !== null && "Project" in discussions.owner ? discussions.selectedId : null;
 
@@ -111,11 +132,21 @@ export function ProjectPage({
   return (
     <main className="reader home" aria-label={project.label}>
       <div className="home-column">
-        <PageHeading
-          title={project.label}
-          detail={project.path}
-          canAdd={canAddSpecification(catalog.presentation)}
-        />
+        <div className="home-heading">
+          <div className="home-heading-text">
+            <h1 className="home-title">{project.label}</h1>
+            <p className="home-path" title={project.path}>
+              {project.path}
+            </p>
+          </div>
+          <MenuButton
+            label={`Actions for ${project.label}`}
+            icon={<Icon name="more" />}
+            actions={menuOpen ? projectActions(project) : []}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+          />
+        </div>
         <RecoveryBlockerList
           placement={{ kind: "project", id: project.id }}
           layout="summary"
@@ -124,72 +155,35 @@ export function ProjectPage({
         <StartComposer
           projects={catalog.presentation?.projects ?? null}
           projectId={project.id}
-          onChooseProject={onShowProject}
           onPosted={onStarted}
+        />
+        <SpecificationList
+          specifications={project.specifications}
+          {...(specificationMark === undefined ? {} : { markOf: specificationMark })}
+          onOpen={onOpenSpecification}
         />
         {listed.failure !== null && (
           <InlineNotice title="Couldn’t load the project’s discussions">{listed.failure}</InlineNotice>
         )}
-        {strip !== null && (
-          <WaitingStrip
-            title="Discussions"
-            strip={strip}
-            expanded={expanded}
-            onToggleExpanded={() => {
-              setExpanded(!expanded);
-            }}
-            onOpen={onOpen}
-          />
+        {own.length > 0 && (
+          <HomeSection title="Project discussions" count={own.length}>
+            {own.map((item) => (
+              <ActionRow
+                key={item.discussion.id}
+                item={item}
+                line={discussionLine(item, now)}
+                onOpen={onOpen}
+              />
+            ))}
+          </HomeSection>
         )}
-        {listed.loaded && listed.items.length === 0 && listed.failure === null && (
-          <p className="home-empty">No open discussions in this project</p>
-        )}
-        {expanded && listed.more && (
+        {listed.more && (
           <Button size="small" variant="borderless" onClick={listed.showMore}>
             Show more discussions
           </Button>
         )}
       </div>
     </main>
-  );
-}
-
-/** The page's title row: its title (with the folder as the tooltip) and New specification…. */
-function PageHeading({ title, detail, canAdd }: { title: string; detail?: string; canAdd: boolean }) {
-  // Joining is offered where sharing exists: with Collaboration on. Single-user Home is unchanged.
-  const collaborating = useCollaborationEnabled() === true;
-  return (
-    <div className="home-heading">
-      <h1 className="home-title" title={detail}>
-        {title}
-      </h1>
-      <div className="home-heading-actions">
-        <Button
-          size="small"
-          variant="borderless"
-          disabled={!canAdd}
-          title="Add a specification folder to a project"
-          onClick={() => {
-            runAppCommand("add_specification");
-          }}
-        >
-          <Icon name="add" size={12} />
-          New specification…
-        </Button>
-        {collaborating && (
-          <Button
-            size="small"
-            variant="borderless"
-            title="Join a specification someone shares"
-            onClick={() => {
-              runAppCommand("join_specification");
-            }}
-          >
-            Join shared specification…
-          </Button>
-        )}
-      </div>
-    </div>
   );
 }
 
