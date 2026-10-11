@@ -19,7 +19,7 @@ async function submit(window, specificationId, body, mode) {
   return invoke(window, "submit_and_act", {request: {draft_id: draft.id, draft_revision: draft.revision,
     submission_id: id, content_digest: id, mode, target_run: null,
     choice: {model: {provider: "Codex", model_id: "fixture"}, reasoning_effort: "high", integrations: null},
-    refinement_proposal_id: null}});
+    refinement_id: null}});
 }
 
 export async function run(app) {
@@ -42,9 +42,10 @@ export async function run(app) {
     activity = await invoke(window, "editing_activity", {specification_id: specification.id});
     return activity.jobs.some((job) => job.conversation_id === ask.conversation_id && job.session_position === 2 && job.state === "Queued");
   });
-  await window.clickByName(FIXTURE_SPECIFICATION, {role: "treeitem"});
+  // The row's name also carries its state mark (the running edit), so click the row itself.
+  await window.click(`[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_SPECIFICATION)}] > .tree-row-specification`);
   const panel = '.titlebar-panel-toggle button';
-  const expanded = await window.evaluate(`document.querySelector(${JSON.stringify(panel)})?.getAttribute('aria-expanded')`);
+  const expanded = await window.evaluate(`document.querySelector(${JSON.stringify(panel)})?.getAttribute('aria-pressed')`);
   if (expanded !== "true") await window.click(panel);
   await window.waitForText("Question in another discussion");
   const opened = await window.evaluate(`(() => {

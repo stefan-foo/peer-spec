@@ -188,8 +188,13 @@ body {
   left: calc(var(--navigator-width) - var(--size-divider-hit) / 2);
 }
 
+/* Wholly inside the panel: the content's right edge holds the reader's overview track, whose marks take clicks. */
 .region-divider[data-side="end"] {
-  right: calc(var(--panel-width) - var(--size-divider-hit) / 2);
+  right: calc(var(--panel-width) - var(--size-divider-hit));
+}
+
+.region-divider[data-side="end"]:focus-visible::after {
+  left: -1px;
 }
 
 .region-divider:focus-visible::after {
