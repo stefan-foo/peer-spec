@@ -12,6 +12,7 @@ import {
   PANEL_LIST,
   PANEL_THREAD,
   panelState,
+  pinDiscussionsPanel,
   showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
@@ -23,6 +24,8 @@ export const description =
 async function viewport(window, width, height) {
   await window.send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 0, mobile: false });
   await window.waitUntil(`the window to lay out at ${String(width)} px`, async () => (await window.evaluate("innerWidth")) === width);
+  // The resize event reaches the layout after innerWidth changes; measure after it has drawn.
+  await window.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))`);
 }
 
 /** Where each region is drawn and how wide the document is. */
@@ -72,6 +75,7 @@ export async function run(app) {
     // visible beside the panel at 560 px or more.
     await viewport(window, 1200, 800);
     await showDiscussionsPanel(window);
+    await pinDiscussionsPanel(window);
     await postSpecificationComment(window, "E2E panel comment");
     await settled(window);
     const beside = await regions(window);

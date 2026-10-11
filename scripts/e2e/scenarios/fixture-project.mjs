@@ -152,6 +152,15 @@ export async function showDiscussionsPanel(window) {
   await window.waitForSelector(`${PANEL} .discussions-panel-header`);
 }
 
+/**
+ * Pins the shown Discussions panel beside the document (a new data directory starts with it
+ * floating) and waits until it is a column.
+ */
+export async function pinDiscussionsPanel(window) {
+  if ((await panelState(window)) === "overlay") await window.clickByName("Pin panel", { role: "button" });
+  await window.waitUntil("the Discussions panel to be pinned", async () => (await panelState(window)) === "column");
+}
+
 /** Returns the panel to its list when it shows a thread. */
 export async function showPanelList(window) {
   const inThread = await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) !== null`);
