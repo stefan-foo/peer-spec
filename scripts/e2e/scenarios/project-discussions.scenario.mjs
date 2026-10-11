@@ -182,7 +182,7 @@ export async function run(app) {
   ({ window } = app);
   await window.waitForSelector("main.home", { timeout: 20_000 });
   // Selecting the project in the sidebar shows its page with the project chosen and the draft back.
-  await window.click(PROJECT_ROW);
+  await window.click(`${PROJECT_ROW} > .tree-row-project`);
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
   await window.waitUntil("the unsent draft to come back", async () => (await startText(window))?.includes(UNSENT) === true, {
     timeout: 20_000,

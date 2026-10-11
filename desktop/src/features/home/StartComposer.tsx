@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
 import { Icon, IconButton, InlineNotice, LoadingStatus, MenuPopup } from "../../components";
@@ -141,6 +141,7 @@ function ProjectStartComposer({
  */
 function UnboundComposer({ selector }: { selector: ReactNode }) {
   const { unboundText, setUnboundText } = useHome();
+  const reason = useId();
   return (
     <div className="home-start-composer">
       <div className="composer" data-presentation="start">
@@ -160,6 +161,10 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
         <div className="composer-controls">
           {selector}
           <span className="composer-controls-spacer" />
+          {/* The reason is read with the disabled Send; sighted users get it as the tooltip. */}
+          <span id={reason} className="ps-visually-hidden">
+            {chooseProjectReason}
+          </span>
           <IconButton
             variant="prominent"
             size="small"
@@ -167,6 +172,7 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
             title={chooseProjectReason}
             icon={<Icon name="send" size={12} />}
             disabled
+            aria-describedby={reason}
           />
         </div>
       </div>
