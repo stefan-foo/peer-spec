@@ -811,7 +811,7 @@ table.t td.id { font: 500 12.5px var(--f-mono); white-space: nowrap; }
       <tr><td>Join requests and the pairing code</td><td>Shown at the top of the same popover with Admit and Decline, and as a "needs you" item in Agent work so a request is never missed.</td></tr>
       <tr><td>People and roles</td><td>Listed in the popover with a role menu (contributor, viewer); avatars of present people sit in the title bar.</td></tr>
       <tr><td>Presence and Follow</td><td>A coloured bar with the person's name beside the block they read; clicking it or their avatar follows them, and scrolling stops following.</td></tr>
-      <tr><td>Private conversations</td><td>The start field has a Shared / Private choice; private rows carry a "Private" label; Make public opens the disclosure preview.</td></tr>
+      <tr><td>Private conversations</td><td>While a session is shared, the panel's + offers New discussion (shared) and New private discussion. Private rows say "Private" beside their place; Make public opens the disclosure preview. Outside a session nothing about visibility shows.</td></tr>
       <tr><td>Join a session (guest side)</td><td>Nearby sessions appear on Home under "Shared with you" with Join; an invitation link opens the same join flow.</td></tr>
     </tbody>
   </table></div>
@@ -1230,7 +1230,7 @@ function panel(overlay) {
       <div class="l2">${st || `<span class="pv">${x.who}: ${x.pre}</span>`}<span class="loc">${x.priv ? "Private · " : ""}${loc(x)}</span></div>
     </div>`; };
   const list = `<div class="pane list">
-      <div class="starter"><span>New discussion…</span><span class="vis" title="Shared with the session · or a private conversation">Shared ${ic("down")}</span></div>
+      <div class="starter"><span>New discussion…</span></div>
       <div class="filters"><span class="fbtn">Open ${ic("down")}</span><span class="fbtn" title="All places, this document, or whole specification">All places ${ic("down")}</span></div>
       <div class="lst"><div class="lgrp">Needs you <span class="n">${need.length}</span></div>${need.map(row).join("")}<div class="lgrp">Open <span class="n">${open.length}</span></div>${open.map(row).join("")}</div>
     </div>`;
@@ -1275,7 +1275,7 @@ function panel(overlay) {
   }
   const head = d
     ? `<button class="ib" data-act="back" title="Back to list · Esc">${ic("back")}</button><div class="ttl"><span>${d.t}</span></div><button class="btn" style="margin-right:2px">Resolve</button><button class="ib" data-act="expand" title="Expand thread · Ctrl+Shift+Enter">${ic("expand")}</button><button class="ib" title="Rename, copy as Markdown, open in window, delete">${ic("more")}</button>`
-    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">${discussions.length}</span></div><button class="ib" title="New discussion">${ic("plus")}</button><button class="ib" data-act="specmenu" title="This specification: edits, auto-approval, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
+    : `<div class="ttl"><span>Discussions</span><span style="color:var(--t3);font-weight:400">${discussions.length}</span></div><button class="ib" title="New discussion · while sharing, its menu also offers New private discussion">${ic("plus")}</button><button class="ib" data-act="specmenu" title="This specification: edits, auto-approval, resolve all…">${ic("more")}</button>${overlay ? `<button class="ib" data-act="pin-pnl" title="Pin panel">${ic("pin")}</button><button class="ib" data-act="close-pnl" title="Close · Esc">${ic("x")}</button>` : `<button class="ib" data-act="float-pnl" title="Unpin panel" aria-pressed="true">${ic("pin")}</button>`}`;
   return `<aside class="pnl${overlay ? " overlay" + (S.pnlPeek ? "" : " away") : ""}" id="pnl" aria-label="Discussions"><div class="pnl-head">${head}</div><div class="pnl-body">${list}${thread}</div></aside>`;
 }
 

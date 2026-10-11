@@ -212,7 +212,7 @@ SPEC-009 (local-network sharing) has no place in the current window. V1 gives it
 | Join requests and the 6-digit pairing code | Top of the same popover with Admit / Decline, and a "needs you" item in Agent work |
 | People and roles (host, contributor, viewer) | Popover list with a role menu; present people as avatars in the title bar |
 | Presence and Follow (REQ-034) | A coloured bar with the person's name beside the block they read; clicking it or their avatar follows; own scrolling stops it |
-| Private conversations (REQ-044) | Shared / Private choice on the start field; "Private" label on rows; Make public opens the disclosure preview |
+| Private conversations (REQ-044) | While sharing, the panel's + offers New discussion (shared) and New private discussion; private rows say "Private" beside their place; Make public opens the disclosure preview. Nothing about visibility shows outside a session. |
 | Joining as a guest | "Shared with you" on Home lists nearby sessions with Join; an invitation link opens the same flow |
 
 **Agent requests from several people.** Both agent modes stay (at the same time is the default; one at a time remains
