@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 
 import { Icon, type MenuAction, MenuPopup, useTooltip } from "../components";
-import type { ProjectRow, SpecificationRow } from "../generated/bindings";
+import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../generated/bindings";
+import { SpecificationMarkView } from "../features/projects/SpecificationMarkView";
 import { commandShortcutLabel, isAppCommandAvailable, runAppCommand, useAppCommand } from "./appCommands";
 
 const switchShortcut = commandShortcutLabel("switch_specification");
@@ -24,12 +25,16 @@ interface SpecificationSwitcherProps {
   /** Recently shown specifications of other projects, most recent first; none are listed when empty. */
   recent?: readonly RecentSpecification[];
   /**
-   * A short state mark for a listed specification, shown at the end of its row ("Needs you",
-   * "Changes to review"); `undefined` for no mark. Without it the rows show names only.
+   * The state marks of a listed specification, drawn at the end of its row as the navigator draws
+   * them; `undefined` for no mark. Without it the rows show names only.
    */
-  stateMark?: (specification: SpecificationRow) => string | undefined;
+  marks?: (specification: SpecificationRow) => SpecificationMarks | undefined;
   onSelectSpecification: (specificationId: string) => void;
   onShowProject: (projectId: string) => void;
+}
+
+function markTrailing(marks: SpecificationMarks | undefined): { trailing?: ReactNode } {
+  return marks === undefined ? {} : { trailing: <SpecificationMarkView marks={marks} /> };
 }
 
 function matches(text: string, needle: string): boolean {
@@ -48,7 +53,7 @@ export function SpecificationSwitcher({
   specification,
   project,
   recent = noRecent,
-  stateMark,
+  marks,
   onSelectSpecification,
   onShowProject,
 }: SpecificationSwitcherProps) {
@@ -72,12 +77,12 @@ export function SpecificationSwitcher({
         specification,
         project,
         recent,
-        stateMark,
+        marks,
         needle,
         onSelectSpecification,
         onShowProject,
       }),
-    [specification, project, recent, stateMark, needle, onSelectSpecification, onShowProject],
+    [specification, project, recent, marks, needle, onSelectSpecification, onShowProject],
   );
 
   return (
@@ -131,7 +136,7 @@ export function SpecificationSwitcher({
 }
 
 interface SwitcherActionsInput extends Pick<SpecificationSwitcherProps, "specification" | "project"> {
-  stateMark: SpecificationSwitcherProps["stateMark"] | undefined;
+  marks: SpecificationSwitcherProps["marks"] | undefined;
   recent: readonly RecentSpecification[];
   /** The filter, lowercased and trimmed. */
   needle: string;
@@ -144,7 +149,7 @@ function switcherActions({
   specification,
   project,
   recent,
-  stateMark,
+  marks,
   needle,
   onSelectSpecification,
   onShowProject,
@@ -155,7 +160,7 @@ function switcherActions({
     .map((candidate) => ({
       id: `specification:${candidate.id}`,
       label: candidate.title,
-      detail: candidate.available ? stateMark?.(candidate) : "Unavailable",
+      ...markTrailing(marks?.(candidate)),
       checked: candidate.id === specification.id,
       onSelect: () => {
         onSelectSpecification(candidate.id);
