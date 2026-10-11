@@ -21,8 +21,8 @@ export interface SelectableListProps<T> {
   emptyContent?: ReactNode;
   /** Draws a thin separator above an item that starts a new group; navigation ignores it. */
   startsGroup?: (item: T, index: number) => boolean;
-  /** A heading above an item that starts a titled section (for example "Local"); `null` for none. Not selectable. */
-  groupHeading?: (item: T, index: number) => string | null;
+  /** A heading above an item that starts a titled section (for example "Local", or a title with a count); `null` for none. Not selectable. */
+  groupHeading?: (item: T, index: number) => ReactNode;
 }
 
 /**

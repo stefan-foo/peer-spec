@@ -56,7 +56,7 @@ export async function run(app) {
   if (!opened) throw new StepFailure("The asking discussion has no selectable row");
   await window.waitUntil("the queued composer receipt and destination", () => window.evaluate(`(() => {
     const thread = document.querySelector('.discussion-thread');
-    return thread?.querySelector('.pending-request-position')?.textContent.includes('In session · 2nd in line') === true
+    return thread?.querySelector('.pending-request') === null
       && thread?.querySelector('.composer-session-destination')?.textContent === 'One session · 2nd in line';
   })()`));
   await window.screenshot("01-ask-second-in-session");

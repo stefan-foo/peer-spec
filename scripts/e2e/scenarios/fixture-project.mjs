@@ -169,3 +169,30 @@ export async function showPanelList(window) {
     window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) === null`),
   );
 }
+
+/** The labels of the composer's mode control, by the mode the core knows (Edit is the agent mode). */
+const MODE_LABELS = { comment: "Comment", ask: "Ask", agent: "Edit" };
+
+const modeRadios = (scope) => `${scope} [role="radiogroup"][aria-label="Message mode"] [role="radio"]`;
+
+/** The mode (comment, ask or agent) the composer inside `scope` is set to; null when it has no mode control. */
+export function messageMode(window, scope) {
+  return window.evaluate(`(() => {
+    const labels = ${JSON.stringify(MODE_LABELS)};
+    const checked = document.querySelector(${JSON.stringify(`${modeRadios(scope)}[aria-checked="true"]`)});
+    if (checked === null) return null;
+    return Object.keys(labels).find((mode) => labels[mode] === checked.textContent) ?? null;
+  })()`);
+}
+
+/** Chooses `mode` (comment, ask or agent) in the composer inside `scope`'s segmented mode control. */
+export async function setMessageMode(window, scope, mode) {
+  const done = await window.evaluate(`(() => {
+    const label = ${JSON.stringify(MODE_LABELS[mode])};
+    const radio = [...document.querySelectorAll(${JSON.stringify(modeRadios(scope))})].find((entry) => entry.textContent === label);
+    if (radio === undefined) return false;
+    radio.click();
+    return true;
+  })()`);
+  if (!done) throw new StepFailure(`No ${MODE_LABELS[mode]} segment of the Message mode control in ${scope}.`);
+}

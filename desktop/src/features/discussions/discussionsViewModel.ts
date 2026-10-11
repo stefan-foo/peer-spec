@@ -79,8 +79,24 @@ export function groupHeadingAt(entries: ReadonlyArray<DiscussionEntry>, index: n
  * when the core has more pages; `null` (no pill) when none needs the person.
  */
 export function needsYouCountLabel(count: number, hasMore: boolean): string | null {
+  return countLabel(count, hasMore);
+}
+
+/** A count of loaded rows, with "+" when the core has more pages; `null` when there are none. */
+export function countLabel(count: number, hasMore: boolean): string | null {
   if (count === 0) return null;
   return hasMore ? `${String(count)}+` : String(count);
+}
+
+/**
+ * How many discussions the panel's title counts: the open ones, among them those that need the
+ * person, each once (the `Open` pages do not exclude the `NeedsAttention` ones they overlap).
+ */
+export function openDiscussionCount(
+  needsYou: ReadonlyArray<DiscussionSummary>,
+  open: ReadonlyArray<DiscussionSummary>,
+): number {
+  return new Set([...needsYou, ...open].map((summary) => summary.id)).size;
 }
 
 /** Which discussions the list shows by where they are (REQ-089.1). */
