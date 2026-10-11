@@ -44,6 +44,9 @@
 - [ ] **T8 Discussions panel** (L). REQ-086.1, 086.4, 089; retire the Document | Discussions switch (and the inline card if Q1); scenario `discussions-panel`.
 - [ ] **T9 Comment anywhere** (XL, split: renderer targeting; composer and pins). REQ-090, DD-05.
 - [ ] **T10 Agent status and work steps** (L). REQ-091, DD-06.
+  - Core: bounded provider-reported `RunWorkStep` / `RunWorkStepKind`, `run_work_steps(run_id)` (optional capture), stored in run snapshot JSON with `RunChanged` notices; no schema change. Observation timestamps require lifecycle reports; raw reasoning and tool/file output are excluded.
+  - Integration: expose `run_work_steps` and its two types in Tauri; regenerate bindings there. Older builds can read runs but may discard this additive evidence on a run write; desktop/UI and real-provider validation remain deferred.
+  - Core validation passed: `pwsh scripts/test-core.ps1 -p peer-spec-core <filter> --lib` for `work_steps`, `agent::providers::codex::session`, `agent::providers::claude::stream` and `agent::persistence`, using `peerspec-target-015core`. New tests cover reported metadata, raw-content exclusion, bounds, change notices, restart/stale-save preservation and turn ownership; formatting and diff checks passed.
 - [ ] **T11 Review triage keys** (S). REQ-092.
 - [ ] **T18 One session mode** (L). REQ-099, DD-10. Core: route Ask to the worker context in this mode with origin routing, queue removal before read, mode switch rules; interface: third mode in the ⋯ menu and Settings, row states, session strip. Focused core tests for ordering, routing and mode switching; scenario `one-session`.
   - Core decision: reuse `SingleWorker` for One session, preserving wire/enum values and the database schema. Ask and Edit retain separate FIFO jobs with origin routing; `session_position` includes the active request.

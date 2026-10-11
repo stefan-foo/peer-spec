@@ -46,6 +46,7 @@ pub(in crate::agent) fn drive_turn(
     start_id: u64,
 ) -> Result<output::FinalOutput, WorkbenchError> {
     run.status = AgentRunStatus::Running;
+    crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut session = TurnSession::new(transport, thread_id, start_id);
     session.creation_output = capture.uses_creation()?;
@@ -985,6 +986,11 @@ impl TurnSession {
         method: &str,
         params: &Value,
     ) -> Result<(), WorkbenchError> {
+        crate::agent::work_steps::record(
+            state,
+            &run.run_id,
+            super::work_steps::notification(method, params),
+        )?;
         match method {
             "item/started" => {
                 if params["item"]["type"] == "agentMessage" {
@@ -1212,6 +1218,12 @@ mod tests {
                 {"method": "turn/start", "steps": [
                     {"respond": {"turn": {"id": "fixture-turn"}}},
                     {"emit": {"method": "item/completed", "params": {
+                        "threadId": "other-thread", "turnId": "fixture-turn", "item": {
+                            "id": "foreign", "type": "commandExecution", "command": "foreign command", "exitCode": 0}}}},
+                    {"emit": {"method": "item/completed", "params": {
+                        "threadId": "fixture-thread", "turnId": "fixture-turn", "item": {
+                            "id": "command", "type": "commandExecution", "command": "cargo test", "exitCode": 0}}}},
+                    {"emit": {"method": "item/completed", "params": {
                         "threadId": "fixture-thread", "turnId": "fixture-turn", "item": item}}},
                     {"emit": {"method": "turn/completed", "params": {
                         "threadId": "fixture-thread",
@@ -1243,6 +1255,13 @@ mod tests {
             .drive(&app.core, &mut run, &capture, &stop, &receiver)
             .unwrap();
         assert!(session.is_acknowledged());
+        let steps = app.run_work_steps(&run.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, crate::agent::RunWorkStepKind::Command);
+        assert_eq!(
+            steps[0].detail.as_deref(),
+            Some("cargo test\nExit status: 0")
+        );
         drop(completed);
     }
 }

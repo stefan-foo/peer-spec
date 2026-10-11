@@ -5,10 +5,12 @@
 //! - `system/init` is verified against the invocation contract ([`verify_init`]).
 //! - `stream_event` content deltas of the main conversation (no `parent_tool_use_id`) build the
 //!   preview: the partial `answer` of the structured-output tool's JSON input, or plain text.
+//! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
 //! - `result` ends the turn ([`Finished`]).
 //! - `control_response` acknowledges an interrupt; everything else is ignored.
 use super::invocation::{PERMISSION_MODE, TOOLS};
 use crate::WorkbenchError;
+use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
 use crate::agent::{output::preview, unavailable};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -24,6 +26,8 @@ pub(super) enum Line {
     Init(Init),
     /// The preview changed.
     Preview,
+    /// Reported tool invocation metadata or an explicit tool result; no thinking blocks.
+    WorkSteps(Vec<StepUpdate>),
     Finished(Finished),
     /// A control response to the request with this identity.
     ControlResponse {
@@ -66,6 +70,15 @@ pub(super) struct Stream {
     /// Content block index → whether it is the structured-output tool, and its text so far.
     blocks: BTreeMap<u64, (bool, String)>,
     preview: String,
+    /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
+    tools: BTreeMap<u64, ToolBlock>,
+}
+
+/// One main-conversation tool block while its input JSON is arriving, never its output.
+struct ToolBlock {
+    id: String,
+    name: String,
+    input: Option<String>,
 }
 
 impl Stream {
@@ -75,6 +88,10 @@ impl Stream {
         value: &Value,
         expected: &Expected<'_>,
     ) -> Result<Line, WorkbenchError> {
+        let steps = self.work_steps(value);
+        if !steps.is_empty() {
+            return Ok(Line::WorkSteps(steps));
+        }
         match value["type"].as_str() {
             Some("system") if value["subtype"] == "init" => {
                 verify_init(value, expected).map(Line::Init)
@@ -100,6 +117,125 @@ impl Stream {
     /// The current preview text.
     pub(super) fn preview(&self) -> &str {
         &self.preview
+    }
+
+    /// Reads only named tool metadata. Argument-block stop is not tool execution completion.
+    fn work_steps(&mut self, value: &Value) -> Vec<StepUpdate> {
+        if !value["parent_tool_use_id"].is_null() {
+            return Vec::new();
+        }
+        match value["type"].as_str() {
+            Some("assistant") => value["message"]["content"]
+                .as_array()
+                .map(|blocks| {
+                    blocks
+                        .iter()
+                        .filter(|block| block["type"] == "tool_use")
+                        .take(200)
+                        .filter_map(|block| tool_step(block, true))
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Some("user") => value["message"]["content"]
+                .as_array()
+                .map(|blocks| {
+                    blocks
+                        .iter()
+                        .filter(|block| block["type"] == "tool_result")
+                        .take(200)
+                        .filter_map(|block| {
+                            let id = block["tool_use_id"]
+                                .as_str()
+                                .filter(|id| !id.is_empty() && id.len() <= 1024)?;
+                            // Tool output text is not evidence of an exit code; keep only explicit metadata.
+                            let exit = value["tool_use_result"]["exit_code"]
+                                .as_i64()
+                                .or_else(|| value["tool_use_result"]["exitCode"].as_i64());
+                            let detail =
+                                exit.map(|code| format!("\nExit status: {code}"))
+                                    .or_else(|| {
+                                        (block["is_error"] == true)
+                                            .then(|| "\nReported tool error".into())
+                                    });
+                            Some(StepUpdate {
+                                id: id.into(),
+                                kind: Kind::ToolCall,
+                                label: String::new(),
+                                detail,
+                                started: false,
+                                ended: true,
+                                append_detail: true,
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            Some("stream_event") => {
+                let event = &value["event"];
+                let Some(index) = event["index"].as_u64() else {
+                    return Vec::new();
+                };
+                match event["type"].as_str() {
+                    Some("content_block_start") if event["content_block"]["type"] == "tool_use" => {
+                        let block = &event["content_block"];
+                        let Some(step) = tool_step(block, true) else {
+                            return Vec::new();
+                        };
+                        if self.tools.len() < 200 {
+                            self.tools.insert(
+                                index,
+                                ToolBlock {
+                                    id: step.id.clone(),
+                                    name: block["name"]
+                                        .as_str()
+                                        .expect("tool_step validated the name")
+                                        .into(),
+                                    input: Some(String::new()),
+                                },
+                            );
+                        }
+                        vec![step]
+                    }
+                    Some("content_block_delta") if event["delta"]["type"] == "input_json_delta" => {
+                        if let (Some(block), Some(chunk)) = (
+                            self.tools.get_mut(&index),
+                            event["delta"]["partial_json"].as_str(),
+                        ) {
+                            if block
+                                .input
+                                .as_ref()
+                                .is_some_and(|input| input.len() + chunk.len() > 16 * 1024)
+                            {
+                                block.input = None;
+                            }
+                            if let Some(input) = &mut block.input {
+                                input.push_str(chunk);
+                            }
+                        }
+                        Vec::new()
+                    }
+                    Some("content_block_stop") => {
+                        let Some(block) = self.tools.remove(&index) else {
+                            return Vec::new();
+                        };
+                        let Some(input) = block
+                            .input
+                            .and_then(|input| serde_json::from_str::<Value>(&input).ok())
+                        else {
+                            return Vec::new();
+                        };
+                        tool_step(
+                            &serde_json::json!({"id":block.id,"name":block.name,"input":input}),
+                            false,
+                        )
+                        .into_iter()
+                        .collect()
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
     /// Applies one stream event; whether the preview changed.
@@ -147,6 +283,47 @@ impl Stream {
             _ => false,
         }
     }
+}
+
+/// Maps the provider's named file/command tools without retaining edited contents or raw output.
+fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
+    let id = block["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 1024)?;
+    let name = block["name"].as_str()?;
+    let input = &block["input"];
+    let (kind, label, detail) = match name {
+        "Read" => (
+            Kind::FileRead,
+            input["file_path"].as_str().unwrap_or(name),
+            None,
+        ),
+        "Grep" | "Glob" => (
+            Kind::Search,
+            input["pattern"].as_str().unwrap_or(name),
+            input["path"].as_str().map(str::to_owned),
+        ),
+        "Bash" => (
+            Kind::Command,
+            input["command"].as_str().unwrap_or(name),
+            input["command"].as_str().map(str::to_owned),
+        ),
+        "Edit" | "Write" => (
+            Kind::FileEdit,
+            input["file_path"].as_str().unwrap_or(name),
+            None,
+        ),
+        _ => return None,
+    };
+    Some(StepUpdate {
+        id: id.into(),
+        kind,
+        label: bounded(label, 256),
+        detail: detail.map(|text| bounded(&text, DETAIL_LIMIT - 64)),
+        started,
+        ended: false,
+        append_detail: false,
+    })
 }
 
 /// Verifies the session-start report against the invocation contract and the admitted model
@@ -338,5 +515,99 @@ mod tests {
             serde_json::from_str::<Value>(finished.output.as_deref().unwrap()).unwrap(),
             json!({"answer":"Blue heron","proposal":null})
         );
+    }
+
+    #[test]
+    fn claude_work_steps_capture_named_tools_and_explicit_results_without_thinking_or_contents() {
+        let fixture = crate::review::test_support::ProposalFixture::new();
+        let app = fixture.app();
+        let mut stream = Stream::default();
+        let assistant = json!({"type":"assistant","parent_tool_use_id":null,"message":{"content":[
+            {"type":"thinking","thinking":"PRIVATE RAW THINKING","signature":"PRIVATE SIGNATURE"},
+            {"type":"tool_use","id":"read","name":"Read","input":{"file_path":"requirements.md"}},
+            {"type":"tool_use","id":"grep","name":"Grep","input":{"pattern":"REQ-099","path":"."}},
+            {"type":"tool_use","id":"glob","name":"Glob","input":{"pattern":"**/*.rs"}},
+            {"type":"tool_use","id":"bash","name":"Bash","input":{"command":"cargo test"}},
+            {"type":"tool_use","id":"edit","name":"Edit","input":{"file_path":"requirements.md","old_string":"PRIVATE OLD TEXT","new_string":"PRIVATE NEW TEXT"}},
+            {"type":"tool_use","id":"write","name":"Write","input":{"file_path":"scratch/draft.md","content":"PRIVATE FILE CONTENT"}}
+        ]}});
+        let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
+            panic!("tools not reported");
+        };
+        crate::agent::work_steps::record(&app.core, &fixture.run_id, steps).unwrap();
+        let result = json!({"type":"user","parent_tool_use_id":null,"message":{"content":[{"type":"tool_result","tool_use_id":"bash","content":"PRIVATE OUTPUT","is_error":true}]},"tool_use_result":{"exit_code":2}});
+        let Line::WorkSteps(steps) = stream.line(&result, &expected()).unwrap() else {
+            panic!("result not reported");
+        };
+        crate::agent::work_steps::record(&app.core, &fixture.run_id, steps).unwrap();
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(
+            steps.iter().map(|step| step.kind).collect::<Vec<_>>(),
+            [
+                Kind::FileRead,
+                Kind::Search,
+                Kind::Search,
+                Kind::Command,
+                Kind::FileEdit,
+                Kind::FileEdit
+            ]
+        );
+        assert_eq!(
+            steps[3].detail.as_deref(),
+            Some("cargo test\nExit status: 2")
+        );
+        assert!(steps[3].ended_at.is_some());
+        assert!(steps[0].ended_at.is_none());
+        assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
+        let nested = json!({"type":"assistant","parent_tool_use_id":"other","message":{"content":[{"type":"tool_use","id":"nested","name":"Read","input":{"file_path":"other.md"}}]}});
+        assert_eq!(stream.line(&nested, &expected()).unwrap(), Line::Other);
+    }
+
+    #[test]
+    fn claude_work_steps_stream_arguments_without_inventing_execution_completion() {
+        let mut stream = Stream::default();
+        let start = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"r1","name":"Read","input":{}}}});
+        let Line::WorkSteps(steps) = stream.line(&start, &expected()).unwrap() else {
+            panic!("missing start");
+        };
+        assert!(steps[0].started);
+        let delta = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"file_path\":\"requirements.md\"}"}}});
+        assert_eq!(stream.line(&delta, &expected()).unwrap(), Line::Other);
+        let stop = json!({"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_stop","index":1}});
+        let Line::WorkSteps(steps) = stream.line(&stop, &expected()).unwrap() else {
+            panic!("missing arguments");
+        };
+        assert_eq!(steps[0].label, "requirements.md");
+        assert!(!steps[0].ended);
+        let unknown_exit = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r1","is_error":false,"content":"exit 0"}]}});
+        let Line::WorkSteps(steps) = stream.line(&unknown_exit, &expected()).unwrap() else {
+            panic!("missing result");
+        };
+        assert_eq!(
+            steps[0].detail, None,
+            "a successful tool result is not a reported exit code"
+        );
+        assert!(steps[0].ended);
+        let thinking = json!({"type":"stream_event","event":{"type":"content_block_delta","index":2,"delta":{"type":"thinking_delta","thinking":"PRIVATE"}}});
+        assert_eq!(stream.line(&thinking, &expected()).unwrap(), Line::Other);
+    }
+
+    #[test]
+    fn claude_work_steps_bound_partial_arguments_and_wait_for_authoritative_metadata() {
+        let mut stream = Stream::default();
+        let start = json!({"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"w1","name":"Write","input":{}}}});
+        stream.line(&start, &expected()).unwrap();
+        let delta = json!({"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"x".repeat(20000)}}});
+        stream.line(&delta, &expected()).unwrap();
+        assert!(stream.tools[&1].input.is_none());
+        let stop = json!({"type":"stream_event","event":{"type":"content_block_stop","index":1}});
+        assert_eq!(stream.line(&stop, &expected()).unwrap(), Line::Other);
+        assert!(stream.tools.is_empty());
+        let assistant = json!({"type":"assistant","message":{"content":[{"type":"tool_use","id":"w1","name":"Write","input":{"file_path":"draft.md","content":"x".repeat(20000)}}]}});
+        let Line::WorkSteps(steps) = stream.line(&assistant, &expected()).unwrap() else {
+            panic!("missing completed metadata");
+        };
+        assert_eq!(steps[0].label, "draft.md");
+        assert_eq!(steps[0].detail, None);
     }
 }

@@ -137,6 +137,7 @@ pub(in crate::agent) fn turn(
         }
     };
     run.status = AgentRunStatus::Running;
+    crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut live = Live {
         process,
@@ -316,6 +317,14 @@ impl Live<'_> {
                 }
                 Line::Preview => {
                     self.dirty = true;
+                }
+                Line::WorkSteps(steps) => {
+                    if !initialized {
+                        return Err(unavailable(
+                            "Claude Code reported work before its session was verified.",
+                        ));
+                    }
+                    crate::agent::work_steps::record(state, &run.run_id, steps)?;
                 }
                 Line::Finished(finished) => {
                     if self.interrupt.is_some() {
