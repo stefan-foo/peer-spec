@@ -21,7 +21,11 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   is_unread: false,
   has_unread_agent_reply: false,
   last_activity_at: null,
-  preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "What do we call it?" },
+  preview: {
+    author: "LocalHuman",
+    person: { id: "self", label: "", is_self: true },
+    text: "What do we call it?",
+  },
   attention: null,
   group: "Recent",
   ...overrides,
