@@ -25,11 +25,21 @@ output = Path(args[args.index('-o') + 1]).resolve()
 output.relative_to(root / '.build')
 inputs = [Path(__file__), root / 'scripts/build-cache.py']
 inputs.extend(Path(arg) for arg in args if arg.endswith('.swift'))
+probe = None
 for index, arg in enumerate(args[:-1]):
     if arg == '-I':
         inputs.extend(path for path in Path(args[index + 1]).rglob('*') if path.is_file())
     elif arg == '-L':
-        inputs.append(Path(args[index + 1]) / 'libpeer_spec_ffi.dylib')
+        library_directory = Path(args[index + 1])
+        inputs.append(library_directory / 'libpeer_spec_ffi.dylib')
+        # Release libraries keep the probe beside them; bundled libraries keep
+        # it beside the app executable in Contents/MacOS.
+        probe = (library_directory.parent / 'MacOS/peer-spec-probe'
+                 if library_directory.name == 'Frameworks'
+                 else library_directory / 'peer-spec-probe')
+        if not probe.is_file() or not os.access(probe, os.X_OK):
+            raise SystemExit(f'Containment probe is missing or not executable: {probe}; '
+                             'run scripts/build-app.sh first')
 identity = {
     'compiler': subprocess.check_output([compiler, '--version'], text=True),
     'sdk': subprocess.check_output(['xcrun', '--show-sdk-path'], text=True),
@@ -43,3 +53,11 @@ cache.run_cached(
     root / '.build/native-test-cache' / (output.stem + '.json'),
     inputs, [output], [compiler, *args], json.dumps(identity, sort_keys=True),
 )
+
+# The core resolves the probe beside the running driver, including on cache hits.
+# Updating only the probe must not force a Swift rebuild.
+if probe is not None:
+    destination = output.parent / 'peer-spec-probe'
+    if (not destination.is_file() or destination.read_bytes() != probe.read_bytes()
+            or not os.access(destination, os.X_OK)):
+        shutil.copy2(probe, destination)

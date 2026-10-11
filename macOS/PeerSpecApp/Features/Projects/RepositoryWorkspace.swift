@@ -42,6 +42,7 @@ final class RepositoryWorkspace: ObservableObject {
     @Published private(set) var isWorking = false
     /// The core operation behind `isWorking`, so Cancel can reach it; nil while no command runs.
     @Published private(set) var runningOperationID: String?
+    @Published private(set) var operationProgress: OperationProgress?
     @Published var checkoutDraft: WorktreeCheckoutDraft?
     @Published var deletionDraft: WorktreeDeletionDraft?
     @Published private(set) var branchPreview: RepositoryBranchPreview?
@@ -98,9 +99,16 @@ final class RepositoryWorkspace: ObservableObject {
     /// Runs one Git command under an operation identifier that `cancelRunningOperation` can reach.
     private func perform<Value>(on workbench: Workbench, _ command: @MainActor (String) async throws -> Value) async throws -> Value {
         let operationID = UUID().uuidString
+        operationProgress = nil
         runningOperationID = operationID
-        defer { if runningOperationID == operationID { runningOperationID = nil } }
+        defer { if runningOperationID == operationID { runningOperationID = nil; operationProgress = nil } }
         return try await workbench.perform(operationID: operationID, command)
+    }
+
+    /// A late notice from an earlier operation cannot replace this operation's displayed progress.
+    func acceptProgress(operationID: String, progress: OperationProgress) {
+        guard runningOperationID == operationID else { return }
+        operationProgress = progress
     }
 
     /// Cancels the running Git command; it settles as cancelled, which is not shown as a failure.

@@ -13,7 +13,8 @@ lines before matching, so rustfmt wrapping and grouped imports cannot hide a vio
   above its `#[test]`, with exactly `#[cfg_attr(not(unix), ignore = "<reason>")]` or
   `#[cfg(unix)] // <reason>` (the latter only when the test does not compile elsewhere). The gates
   are counted in the summary so they stay visible.
-- An entry in ALLOWLIST below names the file, the exact line text (a multi-line statement is its
+- An entry in ALLOWLIST below names a test file or inline `#[cfg(test)]` module and the exact
+  line text (a multi-line statement is its
   whitespace-collapsed text) and why it builds a platform fixture. Integration tests under `tests/`
   cannot reach the crate's private `platform::fixtures`, so their small symlink and permission
   helpers are listed here. Stale allowlist entries also fail, so the list cannot outgrow its uses.
@@ -68,8 +69,12 @@ TEST_GATE = re.compile(
     r"|^#\[cfg\(unix\)\] // \S.{7,}$"
 )
 
-# (path relative to crates/peer-spec-core, exact line text) -> reason. Test files only.
+# (path relative to crates/peer-spec-core, exact line text) -> reason. Test code only.
 ALLOWLIST: dict[tuple[str, str], str] = {
+    ('src/agent/persistence.rs', 'cfg!(windows),'):
+        'inline test assertion for Windows Codex app relocation; production resolution stays in platform/',
+    ('src/storage_maintenance/tests.rs', '#[cfg_attr( not(windows), ignore = "only Windows share modes let another process hold a file exclusively" )]'):
+        'Windows-only exclusive-share fixture; other systems cannot reproduce the held-open file condition',
     ('tests/baseline_store.rs', '#[cfg(unix)] // Permission-bit fixtures; Windows tests skip those steps.'): PERMISSION_REASON,
     ('tests/baseline_store.rs', 'use std::os::unix::fs::PermissionsExt;'): PERMISSION_REASON,
     ('tests/baseline_store.rs', '#[cfg(unix)]'): PERMISSION_REASON,
@@ -240,6 +245,24 @@ def is_test_gate(original_lines: list[str], number: int, key_text: str) -> bool:
     return following == "#[test]"
 
 
+def inline_test_lines(text: str) -> set[int]:
+    """Lines wholly inside an explicit inline `#[cfg(test)] mod ... {}` body.
+
+    Braces in comments and strings do not affect the scope. Boundary lines are
+    excluded so production code following a closing brace cannot inherit the exception.
+    """
+    cleaned = strip_comments_and_strings(text)
+    lines: set[int] = set()
+    module = re.compile(r"#\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*mod\s+\w+\s*\{")
+    for match in module.finditer(cleaned):
+        open_index = match.end() - 1
+        close_index = balanced_end(cleaned, open_index) - 1
+        first = cleaned.count("\n", 0, open_index) + 2
+        last = cleaned.count("\n", 0, close_index) + 1
+        lines.update(range(first, last))
+    return lines
+
+
 def check(
     core: Path, allowlist: dict[tuple[str, str], str]
 ) -> tuple[list[str], set[tuple[str, str]], int]:
@@ -258,12 +281,13 @@ def check(
                 continue
             text = path.read_text(encoding="utf-8")
             original_lines = text.splitlines()
+            test_lines = inline_test_lines(text)
             for number, key_text in scan_file(text):
                 key = (relative, key_text)
                 # `#[test]` only exists in test code, so a gate is accepted in inline test modules too.
                 if is_test_gate(original_lines, number, key_text):
                     gates += 1
-                elif is_test_file(relative) and key in allowlist:
+                elif key in allowlist and (is_test_file(relative) or number in test_lines):
                     used.add(key)
                 else:
                     violations.append(f"{relative}:{number}: {key_text}")
@@ -274,10 +298,6 @@ def main() -> int:
     if not (CORE / "src").is_dir():
         print(f"error: {CORE / 'src'} not found", file=sys.stderr)
         return 2
-    for key in ALLOWLIST:
-        if not is_test_file(key[0]):
-            print(f"error: allowlist entry {key[0]} is not a test file", file=sys.stderr)
-            return 2
     violations, used, gates = check(CORE, ALLOWLIST)
     stale = sorted(set(ALLOWLIST) - used)
     if violations:

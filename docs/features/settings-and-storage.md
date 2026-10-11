@@ -1,5 +1,14 @@
 # Settings and storage
 
+Native Settings → Diagnostics offers **Export diagnostics…**. The core writes a local redacted
+JSON bundle of versions, settings and application logs, without specification, discussion, draft,
+prompt or credential text. Exporting starts no provider and uploads nothing. **Reveal in Finder**
+checks the exported path with the core before opening Finder. The separate Debug diagnostics switch
+controls opt-in traces for future agent runs.
+
+Focused native validation: `./scripts/test-native-adaptation.sh` (explicit export, host facts,
+checked receipt and no provider run).
+
 Appearance, the Settings window, per-discussion choices and storage maintenance.
 
 ## Appearance

@@ -3,6 +3,7 @@ import SwiftUI
 /// Hosts the native project tree and active reader in one window.
 struct WorkbenchView: View {
     @ObservedObject var model: WorkbenchViewModel
+    @State private var usesCompactToolbar = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,6 +22,13 @@ struct WorkbenchView: View {
             }
         }
         .textSelection(.enabled)
+        .background {
+            GeometryReader { geometry in
+                Color.clear
+                    .onAppear { usesCompactToolbar = geometry.size.width < 1100 }
+                    .onChange(of: geometry.size.width) { _, width in usesCompactToolbar = width < 1100 }
+            }
+        }
         .sheet(isPresented: $model.isShowingAddProject) {
             AddProjectSheet(model: model)
         }
@@ -45,133 +53,49 @@ struct WorkbenchView: View {
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .navigation) {
-            WorkbenchTitle(model: model)
+            WorkbenchTitle(model: model, maximumWidth: usesCompactToolbar ? 80 : 160)
         }
         ToolbarItem(placement: .automatic) {
             Spacer()
         }
-        ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                model.isChatVisible.toggle()
-            } label: {
-                Label("Discussions", systemImage: "bubble.left.and.bubble.right")
-            }
-            .disabled(model.selectedSpecification == nil)
-            .help(model.isChatVisible ? "Hide discussions (Escape)" : "Browse global and inline discussions")
-            .accessibilityIdentifier("toggle-discussions")
-            .accessibilityValue(model.isChatVisible ? "Shown" : "Hidden")
-            .tint(model.isChatVisible ? .accentColor : nil)
-            if let conversations = model.conversations {
-                AgentNotificationBell(workspace: conversations) { await model.openNotification($0) }
-            }
-            if let specification = model.selectedSpecification, let settings = model.conversations?.agentSettings {
-                EditingActivityButton(activity: settings.editingActivity(for: specification.id))
-            }
-            if let specification = model.selectedSpecification,
-               specification.available,
-               let document = model.selectedDocument {
-                ExternalFileOpenButton(fileURL: URL(fileURLWithPath: specification.path, isDirectory: true)
-                    .appendingPathComponent(document.relativePath), model: model,
-                    useDefaultApplication: document.kind == .unsupported)
-            }
-            Picker("Presentation", selection: Binding(
-                get: { model.readerMode },
-                set: { value in model.setReaderMode(value) }
-            )) {
-                ForEach(ReaderMode.allCases) { mode in
-                    Text(mode.rawValue).tag(mode)
+        ToolbarItem(placement: .primaryAction) {
+            if model.selectedSpecification != nil { DocumentSwitcher(model: model, isCompact: usesCompactToolbar) }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            if model.selectedSpecification != nil {
+                Button { model.isChatVisible.toggle() } label: {
+                    Label("Discussions", systemImage: "bubble.left.and.bubble.right")
                 }
+                .help(model.isChatVisible ? "Show document (⇧⌘D)" : "Show discussions (⇧⌘D)")
+                .accessibilityIdentifier("toggle-discussions")
+                .accessibilityValue(model.isChatVisible ? "Shown" : "Hidden")
+                .tint(model.isChatVisible ? .accentColor : nil)
             }
-            .pickerStyle(.segmented)
-            .frame(width: 150)
-            .disabled(model.documentSnapshot == nil || model.selectedDocument?.kind == .sourceText)
-            .accessibilityIdentifier("reader-mode")
-            ReaderZoomControls(model: model)
-            Button {
-                model.isOutlineVisible.toggle()
-            } label: {
-                Label("Outline", systemImage: "list.bullet.indent")
+        }
+        ToolbarItem(placement: .primaryAction) {
+            if let inbox = model.discussionInbox { NativeAgentStatus(inbox: inbox, model: model) }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            if model.selectedDocument != nil, !model.isChatVisible { ReaderViewMenu(model: model) }
+        }
+        ToolbarItem(placement: .primaryAction) {
+            if model.selectedDocument != nil, !model.isChatVisible {
+                DocumentInventoryWarnings(warnings: model.documentInventoryWarnings)
             }
-            .help(model.isOutlineVisible ? "Hide outline" : "Show outline")
-            .disabled(model.documentSnapshot?.outline.isEmpty != false)
-            .accessibilityIdentifier("toggle-outline")
         }
     }
 }
 
-/// Presents the active repository and specification as a compact title-bar breadcrumb.
+/// Names the selected specification while document navigation has its own native control.
 private struct WorkbenchTitle: View {
     @ObservedObject var model: WorkbenchViewModel
-
-    private var specification: SpecificationRow? { model.selectedSpecification }
-    private var document: DocumentEntry? { model.selectedDocument }
-
-    private var repository: ProjectRow? {
-        if let selected = model.selectedProject { return selected }
-        guard let projectID = specification?.projectId else { return nil }
-        return model.catalog?.projects.first { $0.id == projectID }
-    }
-
-    private var accessibilityTitle: String {
-        ["Peer Spec", repository?.label, specification?.title, document?.title]
-            .compactMap { $0 }
-            .joined(separator: ", ")
-    }
-
+    let maximumWidth: CGFloat
     var body: some View {
-        HStack(spacing: 7) {
-            Text("Peer Spec")
-                .font(.headline)
-                .fixedSize()
-
-            if repository != nil || specification != nil || document != nil {
-                Divider()
-                    .frame(height: 14)
-                    .padding(.horizontal, 2)
-            }
-            if let repository {
-                Image(systemName: "folder")
-                    .foregroundStyle(.tertiary)
-                Text(repository.label)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.secondary)
-            }
-            if let specification {
-                BreadcrumbSeparator()
-                Image(systemName: "doc")
-                    .foregroundStyle(.tertiary)
-                Text(specification.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .foregroundStyle(.secondary)
-            }
-            if let document {
-                BreadcrumbSeparator()
-                Image(systemName: "doc.text")
-                    .foregroundStyle(.tertiary)
-                Text(document.title)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .fontWeight(.medium)
-                    .layoutPriority(1)
-            }
-        }
-        .font(.subheadline)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityTitle)
-        .accessibilityIdentifier("workbench-title")
-        .help(accessibilityTitle)
-    }
-}
-
-/// Separates levels in the title-bar location without adding decorative file-type icons.
-private struct BreadcrumbSeparator: View {
-    var body: some View {
-        Image(systemName: "chevron.right")
-            .font(.caption2.weight(.semibold))
-            .foregroundStyle(.tertiary)
-            .accessibilityHidden(true)
+        Text(model.selectedSpecification?.title ?? model.selectedProject?.label ?? "Peer Spec")
+            .font(.headline).lineLimit(1).truncationMode(.middle)
+            .frame(minWidth: 40, idealWidth: maximumWidth, maxWidth: maximumWidth, alignment: .leading)
+            .help(model.selectedSpecification?.path ?? model.selectedProject?.path ?? "Peer Spec")
+            .accessibilityIdentifier("workbench-title")
     }
 }
 
@@ -181,6 +105,16 @@ private struct CatalogSidebar: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            Button { model.select(nil) } label: {
+                HStack {
+                    Label("Home", systemImage: "house")
+                    Spacer()
+                    if let inbox = model.discussionInbox { HomeWaitingCount(inbox: inbox) }
+                }.padding(.horizontal, 16).padding(.vertical, 10)
+            }.buttonStyle(.plain).help("Waiting for you")
+                .background(model.selection == nil ? Color.accentColor.opacity(0.12) : Color.clear)
+                .accessibilityAddTraits(model.selection == nil ? .isSelected : [])
+                .accessibilityIdentifier("catalog-home")
             CatalogSidebarHeader(model: model)
             CatalogSearch(model: model)
 
@@ -278,5 +212,13 @@ private struct CatalogSidebarHeader: View {
         .padding(.horizontal)
         .padding(.top, 10)
         .padding(.bottom, 4)
+    }
+}
+
+/// Observes the inbox separately from the window model so live counts update without navigation.
+private struct HomeWaitingCount: View {
+    @ObservedObject var inbox: DiscussionInbox
+    var body: some View {
+        if inbox.waitingCount > 0 { Text(String(inbox.waitingCount)).font(.caption).foregroundStyle(.secondary) }
     }
 }

@@ -92,7 +92,9 @@ struct ExternalFileOpenButton: View {
     private func open(using application: URL?) {
         Task { @MainActor in
             do {
-                try await ExternalEditor.open(fileURL: fileURL, applicationPath: application?.path ?? "")
+                try await model.openSelectedDocumentExternally(fileURL: fileURL, applicationPath: application?.path ?? "")
+            } catch is CancellationError {
+                return
             } catch {
                 model.alert = WorkbenchAlert(title: "Unable to open file",
                     message: "\(fileURL.lastPathComponent): \(WorkbenchErrorPresentation.describe(error))")

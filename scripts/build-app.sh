@@ -42,6 +42,8 @@ if test -z "$cargo_bin"; then
 fi
 cargo_bin_dir=$(cd -- "$(dirname -- "$cargo_bin")" && pwd)
 export PATH="$cargo_bin_dir:$PATH"
+# UniFFI invokes Cargo metadata internally; preserve offline mode in child Cargo calls too.
+export CARGO_NET_OFFLINE=true
 
 "$script_dir/prepare-sqlite.sh" "$sqlite_prefix"
 # Renderer manifest, licence inventory, notices and SBOM for this target (SPEC-008 T5.1). The
@@ -55,6 +57,11 @@ export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 export SQLITE3_LIB_DIR="$sqlite_prefix/lib"
 export SQLITE3_INCLUDE_DIR="$sqlite_prefix/include"
 export SQLITE3_STATIC=1
+# libsqlite3-sys searches lib/pkgconfig; exclude system/Homebrew fallback paths.
+export PKG_CONFIG_PATH="$sqlite_prefix/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$sqlite_prefix/lib/pkgconfig"
+export PKG_CONFIG_PATH_aarch64_apple_darwin="$PKG_CONFIG_PATH"
+export PKG_CONFIG_LIBDIR_aarch64_apple_darwin="$PKG_CONFIG_LIBDIR"
 # Storage refuses an SQLite library other than this reviewed build (REQ-072.2).
 PEERSPEC_SQLITE_SOURCE_ID=$(awk -F= '$1 == "SQLITE_SOURCE_ID" { print substr($0, index($0, "=") + 1); exit }' "$sqlite_prefix/BUILD-MANIFEST.txt")
 test -n "$PEERSPEC_SQLITE_SOURCE_ID" || { printf 'The SQLite build manifest has no SQLITE_SOURCE_ID: %s\n' "$sqlite_prefix/BUILD-MANIFEST.txt" >&2; exit 2; }
@@ -64,7 +71,7 @@ export RUSTFLAGS="${RUSTFLAGS:-} -C strip=none"
 
 "$cargo_bin" build \
   --manifest-path "$repo_root/Cargo.toml" \
-  --workspace --locked --offline --release --target aarch64-apple-darwin
+  -p peer-spec-ffi -p peer-spec-probe --locked --offline --release --target aarch64-apple-darwin
 
 "$cargo_bin" fmt --manifest-path "$repo_root/Cargo.toml" --all -- --check
 

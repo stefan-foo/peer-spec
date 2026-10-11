@@ -4,6 +4,10 @@ Proof reports and verification records for SPEC-008. Each increment-0 proof writ
 target, named `proof-<id>-<target>.md` (for example `proof-p7-windows.md`), with
 `python scripts/proof.py <id>`; manual checks use the same layout by hand.
 
+The 2026-10-10 native session is recorded in [native-macos-adaptation.md](native-macos-adaptation.md),
+with [P7 macOS](proof-p7-macos.md) and [P8 macOS](proof-p8-macos.md). Home-directory prefixes in
+the checked-in reports are redacted as `$HOME`; executable bundle paths and identities are retained.
+
 ## Report layout
 
 Every report starts with this header, then its steps, results and decision.

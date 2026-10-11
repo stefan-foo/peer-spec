@@ -44,6 +44,13 @@ struct ProjectRowActions: View {
             Button("Git branches and worktrees…", systemImage: "arrow.triangle.branch") { Task { await model.repositories.showBrowser(project: project) } }
             Button("Visible specifications…") { model.repositories.showVisibility(project: project) }
             Button("Refresh") { model.refreshProject(projectID: project.id) }
+            Divider()
+            Button(project.trust == .trusted ? "Stop trusting project" : "Trust project") {
+                Task { await model.setProjectTrust(projectID: project.id,
+                    trust: project.trust == .trusted ? .untrusted : .trusted) }
+            }
+            .disabled(model.updatingProjectTrustIDs.contains(project.id))
+            .accessibilityIdentifier("project-trust-\(project.id)")
         }
         .disabled(model.removingProjectIDs.contains(project.id) || model.repositories.isWorking)
     }

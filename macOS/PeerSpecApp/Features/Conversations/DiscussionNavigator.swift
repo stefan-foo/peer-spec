@@ -69,6 +69,7 @@ struct DiscussionNavigator: View {
                         ForEach(sessions) { session in
                             DiscussionRow(session: session, agent: session.agent, activity: session.editingActivity,
                                 conversation: workspace.summary(for: session.saved.conversationId) ?? session.conversation,
+                                group: session.saved.conversationId.flatMap { workspace.discussionGroups[$0] },
                                 isSelected: workspace.selectedDraftIDs[specificationID] == session.id)
                                 .tag(session.id)
                                 .accessibilityIdentifier("discussion-\(session.id)")
@@ -206,6 +207,7 @@ private struct DiscussionRow: View {
     @ObservedObject var activity: EditingActivityPresentation
     @State private var queueObserver = UUID()
     let conversation: Conversation?
+    let group: DiscussionGroup?
     let isSelected: Bool
 
     var body: some View {
@@ -276,7 +278,16 @@ private struct DiscussionRow: View {
 
     private var status: String {
         var values: [String] = []
-        values.append(conversation?.resolved == true ? "Resolved" : "Open")
+        if conversation?.resolved == true {
+            values.append("Resolved")
+        } else {
+            switch group {
+            case .needsInput: values.append("Needs you")
+            case .readyForReview: values.append("Ready for review")
+            case .working: values.append("Working")
+            case .unread, .recent, .none: values.append("Open")
+            }
+        }
         if session.isUnread { values.append("Unread") }
         if let anchor = session.anchor {
             switch anchor.attachment {

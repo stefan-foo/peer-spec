@@ -32,6 +32,7 @@
 
 - [ ] Implemented
 - [ ] Verified on macOS
+- Status 2026-10-10: native packaged Rust (core/FFI/probe), regenerated Swift release app and native regression results are recorded in [native-macos-adaptation.md](evidence/native-macos-adaptation.md). The native scripts deliberately exclude the Tauri workspace package. Hosted macOS CI has not run, so C1 remains open; SPEC-007's frozen artifacts are unchanged.
 - Objective: run SPEC-007's completion checks: `./scripts/test-core.sh` (full workspace), `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`, the native suites listed per SPEC-007 task, and the macOS CI workflow on the branch. Record results and any defects in `evidence/spec-007-verification.md`. Defects are fixed under SPEC-008 as regression fixes, with their tests.
 - Traceability: REQ-061.1, 061.3, REQ-073.1; DR-01.
 - Depends on: G1. Mac session.
@@ -64,7 +65,7 @@
   - Tests are in `wire/tests.rs` and pin each JSON shape: round trips, absent vs null, unknown camelCase keys, and refused operation IDs.
   - The FFI repeats `skill_mentions::locate` and the `WorkbenchFailure` mapping. This is accepted: the user prefers self-contained adapters over shared code (2026-10-05). The pinned wire tests and the FFI's own tests guard each copy.
   - Verification: `cargo check --workspace --locked --target aarch64-apple-darwin --all-targets` passed with the stub SQLite env, and `cargo fmt --check` passed. Clippy finds no new lint. The tests did not run (they need a Mac session or T1.28): `./scripts/test-core.sh -p peer-spec-core wire::`.
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: close the gaps in SPEC-007 §3.5's "DTOs defined once in Rust with serde". Add Serialize to `ChangeNotice`, `ChangeKind`, `OperationOutcome`, `ShutdownPreparation` and its five `Shutdown*` types, `RecoveryBlocker*`, `SkillMention`, `ReferenceTarget` and an error DTO carrying `code` and `message`. Add Deserialize to `SubmitRequest`, `OperationId` and the discussion filter, sort, cursor and scope types. Absent and null stay distinct. The FFI is unchanged.
 - Affected areas: `change_feed.rs`, `agent/shutdown.rs`, `agent/submission.rs`, `recovery.rs`, `skill_mentions.rs`, `references.rs`, `domain.rs`, `discussions*`.
 - Traceability: REQ-045.3; design §3; DR-01, DR-34.
@@ -232,7 +233,7 @@
   - Boundary: no production file outside `platform/` uses `libc`, `std::os` or OS `cfg`. `scripts/check-platform-boundary.py` enforces this in CI. Its allowlist holds 9 exact test lines (`PermissionsExt`) and fails when an entry is stale. Integration tests under `tests/` are not scanned yet.
   - Removed: the dead Linux arms (`renameat2(RENAME_EXCHANGE)`, `__errno_location`); T1.6 restores them in `platform/linux/`. Also removed: the non-macOS "unsupported" branches of creation publish and data-directory archive, so other targets fail to compile until their modules exist. `AccessMode` still carries Unix modes; T1.9 maps them on Windows. The hard-coded macOS paths stay for T1.2.
   - Verification: macOS-target `cargo check` and clippy pass for core and FFI with no new lints; fmt and the boundary check pass. Tests are not run (Mac session): `./scripts/test-core.sh -p peer-spec-core`, the native suites and `build-app.sh`. Process-signal fixtures are now combined booleans, so a failure names less detail.
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: create `crates/peer-spec-core/src/platform/` (`mod.rs`, `unix.rs`, `macos.rs`; `linux.rs` and `windows.rs` arrive in later tasks). Move behind it every direct `libc`, `std::os::*` and `cfg(target_os)` use in the 25 production files: `files.rs`, `files/identity.rs`, `creation.rs`, `catalog.rs`, `projects/root_completion.rs`, `review/{source_changes,staging,preview}.rs`, `storage/{data_directory,settings,objects}.rs`, `storage_maintenance.rs`, `repository/process.rs`, `agent/{capture,continuity,diagnostics,ownership,policy,prompt_protocol,prompts,provider_cache,refinement,runner,skills,transport}.rs` and `agent/transport/process.rs`. Domain code then uses neutral types for open errors (link, not found, not a directory), timestamps for stable reads, hard-link counts and exit status.
   - Behaviour stays unchanged: the `macos-v1` byte format, `RENAME_SWAP` and `RENAME_EXCL`, `sync_all` (F_FULLFSYNC), `flock` semantics and SIGCHLD unmasking.
   - A CI check fails when these constructs appear outside `platform/`. Tests are exempt only where they build platform fixtures.
@@ -268,7 +269,7 @@
   - Risks: MSVC archives are not byte-reproducible (timestamps), so only the same build's manifest is checked. The macOS script writes `sqlite3.pc` only in `lib/`, so a Homebrew pkg-config could find a system SQLite; check this in the Mac session.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: `cargo xtask sqlite` compiles the vendored SQLite with the reviewed options for each target (MSVC, GCC, clang), verifies source hashes, and provides `PEERSPEC_SQLITE_SOURCE_ID`, `SQLITE3_LIB_DIR`, `SQLITE3_INCLUDE_DIR`, `SQLITE3_STATIC` and `LIBSQLITE3_SYS_USE_PKG_CONFIG` to core tests and Tauri builds. Without them, release builds refuse storage (`storage/sqlite_build.rs`). The step moves forward from increment 5 because internal release builds in increment 2 need it (DR-08). macOS scripts keep their path until a Mac session verifies the switch.
 - Traceability: REQ-060.3, REQ-059.4; B-02, B-03; design §9.1; DR-08.
 - Tests: a release-mode store open on Windows and Linux; a build without the reviewed SQLite refuses storage in release mode.
@@ -286,7 +287,7 @@
   - **Open:** macOS tests (`./scripts/test-core.sh -p peer-spec-core spec_path reader repository catalog creation watch references`) and Linux. Per-folder case rules and inventory collision detection (SCN-218) remain with T1.8.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: one `SpecPath` type (validated, relative, `/` separators, normalized components) replaces the four canonicalizers in `files.rs` (`relative_path`), `anchors.rs` (`validate_relative_locator`), `reader.rs` (link resolution) and `references.rs`, plus the `/` splitting in `projects/root_completion.rs`.
   - It is used in storage, DTOs, renderer references and journals.
   - Persisted macOS values already use `/`, and Windows writes `/` too (today `files::path_string` writes native separators).
@@ -310,7 +311,7 @@
     - citing Windows drive paths, which the citation grammar refuses (gated).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: absolute paths are normalized once (verbatim `\\?\` prefix removed) before persistence and comparison. This covers:
   - every `canonicalize` site in `agent/`, `repository/`, `watch.rs`, `lib.rs`, `projects.rs` and `storage/data_directory.rs`;
   - Git output, with pathspecs built with `/` and `--literal-pathspecs`;
@@ -487,7 +488,7 @@
     - The desktop interface shows the warnings (T2.8): new command `document_inventory` returns `DocumentInventory` (specta type added, bindings regenerated); the FFI `list_documents` is unchanged.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: an entry that cannot be opened becomes a per-entry warning. On Linux, non-UTF-8 names are skipped with a warning. OS metadata names come from T1.2. A membership check for a single path walks only that path.
 - Traceability: REQ-048.6, 048.7; SCN-157; R-03.
 - Tests: SCN-157; an unreadable entry leaves the other documents readable.
@@ -554,7 +555,7 @@
   - **Review fixes 2026-10-05:** a watched root no longer stays watched forever. A create, remove or rename event on a root or an ancestor, or a watcher error naming it, marks it stale and wakes the follower (`ProjectWatchSet::watch_roots_changed`, renamed from `catalog_published`); at each resolution a stale root, or one that is no longer a directory, is unwatched and watched again while wanted. A recreated root is re-watched at once when an event reaches it through a watched ancestor, otherwise at the next catalog publication. Existing `watch::` tests pass on Windows; no new test (it would need real timing).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: the core owns a `notify` event source (D25, overriding SPEC-007 §6's assignment to interfaces) that feeds the watch set from `watch_roots()` and follows `set_open_documents`, on Windows, Linux and macOS. The Tauri app uses it; the native app keeps FSEvents (`App/FileEventStream.swift`) until it adopts the core source in T1.27. `note_file_events` stays for that transition.
 - Traceability: REQ-073.5; DR-16.
 - Tests: a change under a watch root yields `DocumentChanged` within the coalescing window; a steady writer still refreshes within the 2 s maximum wait.
@@ -634,7 +635,7 @@
   - **Integration test:** `tests/references.rs` `citations_reject_ambiguity_missing_lines_escapes_and_symlinks` aborts on Windows. Its fixture's `Drop` runs `remove_dir_all` while the workbench still holds files (os error 32); probably pre-existing.
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective:
   - Resolve Git per OS (`git.exe` from Git for Windows, `PATH` elsewhere) instead of `/usr/bin/git`, and check the version (at least 2.36) once, with a typed refusal.
   - Use an environment allowlist with `GIT_TERMINAL_PROMPT=0`, `GCM_INTERACTIVE=never` (passive), `GIT_PAGER=cat` and `LC_ALL=C`; no console window on Windows; a new session on Unix.
@@ -686,7 +687,7 @@
     - Swift build, Linux and macOS runs (`./scripts/test-core.sh -p peer-spec-core repository::`).
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective:
   - Inspection keeps a short limit. Fetch, switch and worktree creation have no fixed 30 s kill but can be cancelled by the user.
   - `--progress` output is parsed into a progress notice. This adds a `ChangeKind` variant, which changes the FFI contract and is adopted in T1.27 (DR-18).
@@ -696,6 +697,8 @@
 - Traceability: REQ-055.2, 055.3, 055.6; SCN-172; R-09, R-10; design §6; DR-18.
 - Tests: a fetch longer than 30 s completes; cancel reports leftover locks; the Git-interruption failure path (REQ-060.5).
 - Depends on: T1.19.
+
+- Status 2026-10-10 (macOS): full core repository tests and native repository suite passed; the adaptation driver verified real local Git progress/cancel, determinate native presentation, operation identity filtering and settled-state clearing. See [native adaptation evidence](evidence/native-macos-adaptation.md).
 
 ### T1.21 Persisted-format changes and upgrade
 
@@ -875,6 +878,7 @@
 
 - [ ] Implemented
 - [ ] Verified on macOS
+- Status 2026-10-10 (native adaptation on upstream main `437b0fa`): core-owned file events, trust, checked reference/inventory opening, operation progress/cancel, ModelRef and unavailable Compact, containment details/newer-policy notice, durable Home/status, follow-ups, per-view registrations, inventory navigation, outstanding discovery and Collaboration Settings are implemented through the existing core and additive UniFFI. Offline Swift release build/signing, full core library/integration coverage, FFI/probe, real runtime containment probe and P7/P8 passed. Native suites and mounted-window observations are recorded in [native-macos-adaptation.md](evidence/native-macos-adaptation.md). The full task remains open for its formal proof and parity obligations; no Tauri/macOS or pilot-readiness claim is made.
 - Objective: the native app adopts the core file-event source in place of FSEvents (D25), project trust (D39: the add-project sheet asks whether the folder is trusted, the project menu offers Trust/Stop trusting, and refusals for untrusted projects are shown; lands with the schema 12 release), the integration labels and the newer-policy notice, the matrix and weakest label in run details and Settings, the new reference-opening results, the `ModelRef` selector, and Git progress and cancel where the FFI changed. Run the macOS parts of P1 (if still open), P6 and P8. This lands together with T1.23 and T1.24, so native behaviour never changes without its UI (DR-04).
 - Traceability: REQ-061.1, 061.2; design §8; DR-04.
 - Tests: `build-app.sh`; `test-native-proposals.sh`, `test-native-conversations.sh`, `test-native-external-files.sh`, `test-native-repositories.sh` and `test-native-errors.sh`; manual policy checks recorded.
@@ -1512,11 +1516,13 @@ Moved to [SPEC-013 T1](../SPEC-013-desktop-updater/tasks.md#t1-updater) on 2026-
 - [ ] Implemented
 - [ ] Verified on Windows
 - [ ] Verified on Linux
-- [ ] Verified on macOS
+- [x] Verified on macOS
 - Objective: first define the log sources (core diagnostics and host log, DR-35). Then export a bundle with versions, settings without secrets and redacted logs, without specification or discussion content, backed by redaction tests.
 - Traceability: REQ-058.6; SCN-182; DR-35.
 - Depends on: T2.11.
 - Status 2026-10-06 (implemented on Windows; nothing verified in the real window): log sources defined (DR-35). The core owns one persistent application log, `<data>/logs/peer-spec.log` plus one previous file `peer-spec.log.1`, rotated at 1 MiB (`diagnostics_log.rs`). Entries are single redacted lines (home folder to `~`; bearer, API-key, token, password and well-known credential shapes removed; JSON-escaped spellings too) holding codes, ids, counts and error kinds, never document, discussion, prompt or provider text. The core's runtime `eprintln!` warnings (`agent.rs` x2, `agent/stop.rs`, the provider transport teardown, `review/source_changes.rs` x2, `storage/sqlite_build.rs`, `workbench_state.rs` x2) now go through the log and are still echoed to stderr; the desktop host's seven window, menu, watch and window-state warnings use `peer_spec_core::record_application_event` (`crates/peer-spec-desktop/src/log.rs`), so there is no second log file. Events before a workbench opens wait in a 64-entry buffer. The opt-in provider startup trace is unchanged and is bundled, redacted, when present (newest three under `agent-runs/*/scratch`). Export: `Workbench::export_diagnostics(host_facts)` writes one UTF-8 JSON file `<data>/diagnostics/peer-spec-diagnostics-<UTC>.json` (no zip crate is a dependency) with versions (application, interface, core, schema 12, containment policy and probe, OS family, architecture and release, web engine and renderer sandbox state as the host reports them, Codex version recorded as not known because nothing records it without starting Codex), settings by an explicit field list (presentation, provider switches, default agent, inline chat and diagram repair models, refinement and prompt templates as customised or not, agent edits, editing defaults), and the redacted logs. A settings file that cannot be read is reported by error code in its section and does not stop the export. Specification, discussion, draft, prompt template and refinement text are never read. `Workbench::diagnostics_export_path` lets the interface reveal only a bundle the core wrote. Host commands `export_diagnostics` and `reveal_diagnostics_export` (opener plugin Rust function); UI: Export diagnostics... on Settings, Storage and diagnostics, with busy state, path, Show in folder and failure Retry (`DiagnosticsExportRow`). FFI: `Workbench.exportDiagnostics`, `diagnosticsExportPath`, `recordApplicationEvent`. No schema change. Tests: `diagnostics_log` (redaction, one-line bounds, rotation) and `diagnostics` (bundle contents, absence of seeded specification, discussion, draft and prompt text, home path and token redaction, unreadable settings, reveal path check) in the core; `DiagnosticsExportRow.test.ts`. Not done: Linux and macOS runs; a real-window check; a bundle size cap beyond the two log files, three traces and one settings snapshot (older bundles stay until the user removes them).
+
+- Status 2026-10-10 (native macOS): the offline signed app exposes explicit Export diagnostics and checked Reveal in Finder in Settings. Full core diagnostics/redaction tests, native export/host-facts/no-provider regression and real-window export receipt passed. See [native adaptation evidence](evidence/native-macos-adaptation.md).
 
 ### T5.7 Accessibility, input and scaling checks
 

@@ -5,11 +5,14 @@
 mod agent;
 mod catalog_watch;
 mod changes;
+mod collaboration;
 mod composer_state;
 mod conversations;
 mod deletion;
 mod diagnostics;
 mod domain_rules;
+mod follow_ups;
+mod inbox;
 mod preferences;
 mod prompts;
 mod proposal_presentation;
@@ -364,6 +367,12 @@ pub struct DocumentEntry {
     pub title: String,
     pub kind: DocumentKind,
     pub size: u64,
+}
+/// The bounded inventory and explicit warnings for entries the core could not include.
+#[derive(uniffi::Record)]
+pub struct DocumentInventory {
+    pub entries: Vec<DocumentEntry>,
+    pub warnings: Vec<String>,
 }
 /// Exact saved source and safe presentation tied to one retained byte revision.
 #[derive(uniffi::Record)]
@@ -832,6 +841,21 @@ impl Workbench {
         .into_iter()
         .map(Into::into)
         .collect())
+    }
+    /// Lists documents without discarding the core's skipped-entry diagnostics.
+    pub async fn document_inventory(
+        &self,
+        specification_id: String,
+    ) -> Result<DocumentInventory, WorkbenchError> {
+        let inner = self.inner.clone();
+        let inventory = run(Lane::Interactive, move |cancellation| {
+            inner.document_inventory_with_cancellation(&specification_id, &cancellation)
+        })
+        .await?;
+        Ok(DocumentInventory {
+            entries: inventory.entries.into_iter().map(Into::into).collect(),
+            warnings: inventory.warnings,
+        })
     }
     pub async fn read_document(
         &self,

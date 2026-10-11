@@ -12,6 +12,10 @@ struct ChangeHandlers {
     var steering: (@MainActor (_ runID: String) -> Void)?
     var editing: (@MainActor (_ specificationID: String) -> Void)?
     var recovery: (@MainActor (_ specificationID: String) -> Void)?
+    var progress: (@MainActor (_ operationID: String, _ progress: OperationProgress) -> Void)?
+    var followUps: (@MainActor (_ conversationID: String) -> Void)?
+    var discussionGroup: (@MainActor (_ projectID: String?, _ specificationID: String?) -> Void)?
+    var settings: (@MainActor (_ area: SettingsArea) -> Void)?
     /// Notices were missed: re-read every visible snapshot.
     var resync: (@MainActor () -> Void)?
 
@@ -35,18 +39,16 @@ struct ChangeHandlers {
         case .operationSettled:
             // Long operations are awaited by the call that started them; nothing displays a settled operation.
             break
-        case .operationProgressed:
-            // Git progress is not displayed yet; native adoption is SPEC-008 T1.27.
-            break
-        case .followUpsChanged:
-            // Follow-ups are not shown natively yet (SPEC-008 D42); adoption is listed in mac-session.md.
-            break
-        case .settingsChanged:
-            // Settings are re-read when their page opens; follow-up is listed in mac-session.md.
-            break
-        case .discussionAttentionChanged:
-            // The navigator does not show attention yet; adoption is listed in mac-session.md.
-            break
+        case let .operationProgressed(operationId, value):
+            progress?(operationId, value)
+        case let .followUpsChanged(conversationId, _):
+            followUps?(conversationId)
+        case let .settingsChanged(area):
+            settings?(area)
+        case let .discussionGroupChanged(projectId, specificationId):
+            discussionGroup?(projectId, specificationId)
+        case let .creationProposalChanged(conversationId, _):
+            conversation?(conversationId)
         case .resync:
             resync?()
         }

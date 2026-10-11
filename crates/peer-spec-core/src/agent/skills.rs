@@ -1005,7 +1005,7 @@ mod tests {
         assert!(rewrite_mentions(&source, "No selected comment").is_err());
     }
 
-    #[cfg_attr(not(unix), ignore = "read root / has no Windows meaning yet (T1.23)")]
+    #[cfg_attr(not(unix), ignore = "requires the Unix symlink fixture")]
     #[test]
     fn catalog_and_submission_follow_runtime_read_roots() {
         let fixture = Fixture::new();
@@ -1046,10 +1046,22 @@ mod tests {
         );
         assert!(readable_package(&local.path, &roots).is_ok());
         let account_roots = policy::skill_read_roots(&AgentSwitches::default(), &roots[0]).unwrap();
+        assert!(matches!(
+            resolve(
+                &selected,
+                std::slice::from_ref(&external),
+                &account_roots,
+                &Cancellation::new(),
+            ),
+            Err(WorkbenchError::Unavailable(_))
+        ));
+        // This package becomes readable only when it belongs to the actual repository root.
+        let repository_roots =
+            policy::skill_read_roots(&AgentSwitches::default(), &fixture.root).unwrap();
         let resolved = resolve(
             &selected,
             std::slice::from_ref(&external),
-            &account_roots,
+            &repository_roots,
             &Cancellation::new(),
         )
         .unwrap();

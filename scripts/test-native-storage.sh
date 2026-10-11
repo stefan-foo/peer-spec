@@ -35,4 +35,4 @@ python3 -B "$script_dir/build-native-test.py" -O -swift-version 6 -strict-concur
   "${snapshot_sources[@]}" -o "$build_root/storage-settings-driver"
 fixture_root=$(mktemp -d "$build_root/storage-fixtures.XXXXXX")
 trap 'rm -rf "$fixture_root"' EXIT
-"$build_root/storage-settings-driver" "$fixture_root"
+"$build_root/storage-settings-driver" "$fixture_root" "$@"

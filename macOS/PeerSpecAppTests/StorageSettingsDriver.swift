@@ -14,7 +14,10 @@ struct StorageSettingsDriver {
     }
 
     static func runChecks() async throws {
-        guard CommandLine.arguments.count == 2 else { fatalError("Pass a disposable fixture directory") }
+        guard CommandLine.arguments.count == 2 ||
+                (CommandLine.arguments.count == 3 && CommandLine.arguments[2] == "--collaboration-only") else {
+            fatalError("Pass a disposable fixture directory and optionally --collaboration-only")
+        }
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
         let root = URL(fileURLWithPath: CommandLine.arguments[1])
         let state = root.appendingPathComponent("state")
@@ -30,6 +33,11 @@ struct StorageSettingsDriver {
                                                    title: "Retained discussion", body: "Keep this discussion")
         let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision,
             submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+        if CommandLine.arguments.contains("--collaboration-only") {
+            try await checkCollaboration(model: model, workbench: workbench, root: root,
+                                         conversationID: receipt.conversationId)
+            return
+        }
         // Match the reported large run inventory through the real async bridge and settings view.
         let orphans = (0..<600).map { _ in
             state.appendingPathComponent("agent-runs/\(UUID().uuidString)/scratch")
@@ -113,6 +121,68 @@ struct StorageSettingsDriver {
         let retained = try await workbench.listMessages(conversationId: receipt.conversationId, after: 0)
         guard retained.first?.body == "Keep this discussion" else { fatalError("Restart lost discussion") }
         print("NATIVE_STORAGE_SIZES=PASS HELP_POPOVER=PASS CONFIRMATION_CANCEL=PASS CLEANUP_BRIDGE=PASS DISCUSSION_REOPEN=PASS")
+    }
+
+    /// Exercises the real Settings page without configuring Codex and observes externally committed
+    /// capability changes through the existing resync notice. A separate store verifies restart state.
+    private static func checkCollaboration(model: WorkbenchViewModel, workbench: Workbench,
+                                           root: URL, conversationID: String) async throws {
+        let presenter = CollaborationSettings(workbench: workbench, changes: model.changes)
+        await presenter.refresh()
+        guard let initial = presenter.state, case .disabled = initial.phase else {
+            fatalError("Collaboration must start disabled")
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 720, height: 480),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Peer Spec Settings"
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: AppSettingsView(model: model))
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        try await waitUntil { elements(window).contains { label($0) == "Collaboration" } }
+        press(elements(window).first { label($0) == "Collaboration" })
+        try await waitUntil { element(window, "enable-collaboration") != nil && labels(window).contains("Disabled") }
+        try snapshot(window, "collaboration-disabled")
+        let help = elements(window).first { label($0) == "Collaboration help" }
+        press(help)
+        try await waitUntil {
+            NSApp.windows.contains { $0 !== window && $0.isVisible && labels($0).joined().contains("without starting networking") }
+        }
+        guard let popover = NSApp.windows.first(where: {
+            $0 !== window && $0.isVisible && labels($0).joined().contains("without starting networking")
+        }) else { fatalError("Collaboration help must open a native popover") }
+        try snapshot(popover, "collaboration-help")
+        press(help)
+        try await waitUntil { !popover.isVisible }
+        press(element(window, "enable-collaboration"))
+        try await waitUntil { presenter.enabled && !presenter.isLoading }
+        let enabled = try await workbench.collaborationState()
+        guard case .enabledIdle = enabled.phase else { fatalError("Enabling must leave collaboration idle") }
+        try await waitUntil { labels(window).contains("Enabled · Idle") }
+        try snapshot(window, "collaboration-enabled-idle")
+
+        // Commit outside the view; the existing change feed must refresh both visible state and presenter.
+        _ = try await workbench.setCollaborationEnabled(enabled: false)
+        try await waitUntil { !presenter.enabled && labels(window).contains("Disabled") }
+        let retained = try await workbench.listMessages(conversationId: conversationID, after: 0)
+        guard retained.first?.body == "Keep this discussion" else { fatalError("Collaboration toggle changed local discussion") }
+        let source = try String(contentsOf: root.appendingPathComponent("spec/README.md"), encoding: .utf8)
+        precondition(source == "# Retained specification\n")
+        window.appearance = NSAppearance(named: .darkAqua)
+        try await Task.sleep(for: .milliseconds(100))
+        try snapshot(window, "collaboration-disabled-dark")
+
+        let persistence = root.appendingPathComponent("collaboration-restart").path
+        let saved = try await { () async throws -> CollaborationState in
+            let first = try await Workbench(dataDirectory: persistence, interface: "Collaboration preference fixture")
+            return try await first.setCollaborationEnabled(enabled: true)
+        }()
+        let reopened = try await Workbench(dataDirectory: persistence, interface: "Collaboration restart fixture")
+        let restored = try await reopened.collaborationState()
+        guard case .enabledIdle = restored.phase, restored.generation == saved.generation else {
+            fatalError("Restart must preserve the preference without resuming resources")
+        }
+        print("NATIVE_COLLABORATION_TOGGLE=PASS HELP=PASS RESYNC=PASS LOCAL_DISCUSSION=PASS RESTART_IDLE=PASS")
     }
 
     private static func elements(_ window: NSWindow) -> [NSObject] {
