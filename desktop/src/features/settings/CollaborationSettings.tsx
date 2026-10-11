@@ -6,6 +6,7 @@ import { InlineNotice, Switch } from "../../components";
 import type { CollaborationFailure, CollaborationPhase, CollaborationState } from "../../generated/bindings";
 import { collaborationState, setCollaborationEnabled } from "../../ipc/collaboration";
 import { describeFailure, hasHost } from "../../ipc/host";
+import { CollaborationNameRow } from "./CollaborationNameRow";
 import { SettingsRow } from "./SettingsRow";
 
 const failures: Record<CollaborationFailure, string> = {
@@ -127,6 +128,7 @@ export function CollaborationSettings(): ReactElement {
           }}
         />
       </SettingsRow>
+      <CollaborationNameRow />
       <div aria-live="polite">
         {stateFailure !== null && writeFailure !== stateFailure && (
           <InlineNotice>{stateFailure}</InlineNotice>

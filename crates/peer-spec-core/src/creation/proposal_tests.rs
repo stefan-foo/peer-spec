@@ -59,8 +59,9 @@ fn reviewed_creation_moves_the_same_discussion_and_drafts_and_retains_exact_orig
     let app = f.app();
     let conversation = &p.summary.conversation_id;
     let messages = app.list_messages(conversation, 0).unwrap();
-    let original_capture = capture(&f, &p.summary.run_id);
-    let original_run = serde_json::to_value(app.agent_run(&p.summary.run_id).unwrap()).unwrap();
+    let original_capture = capture(&f, p.summary.origin.run_id().unwrap());
+    let original_run =
+        serde_json::to_value(app.agent_run(p.summary.origin.run_id().unwrap()).unwrap()).unwrap();
     let draft = app
         .start_reply_draft(conversation, &uuid::Uuid::new_v4().to_string())
         .unwrap();
@@ -81,13 +82,16 @@ fn reviewed_creation_moves_the_same_discussion_and_drafts_and_retains_exact_orig
         serde_json::to_value(app.list_messages(conversation, 0).unwrap()).unwrap(),
         serde_json::to_value(messages).unwrap()
     );
-    assert_eq!(capture(&f, &p.summary.run_id), original_capture);
+    assert_eq!(
+        capture(&f, p.summary.origin.run_id().unwrap()),
+        original_capture
+    );
     assert_eq!(
         files::digest(original_capture.0.as_bytes()),
         original_capture.1
     );
     assert_eq!(
-        serde_json::to_value(app.agent_run(&p.summary.run_id).unwrap()).unwrap(),
+        serde_json::to_value(app.agent_run(p.summary.origin.run_id().unwrap()).unwrap()).unwrap(),
         original_run
     );
     assert_eq!(
@@ -122,7 +126,7 @@ fn reviewed_creation_moves_the_same_discussion_and_drafts_and_retains_exact_orig
         .unwrap();
     assert_eq!(origin.creation_proposal_id, p.summary.proposal_id);
     assert_eq!(origin.conversation_id, *conversation);
-    assert_eq!(origin.run_id, p.summary.run_id);
+    assert_eq!(origin.origin, p.summary.origin);
     assert_eq!(
         origin.files,
         p.files

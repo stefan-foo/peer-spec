@@ -362,3 +362,72 @@ fn a_silent_peer_times_out_at_the_deadline() {
     assert!(started.elapsed() < Duration::from_millis(1200));
     silent.join().unwrap();
 }
+
+/// Short receive deadlines and a reader that stalls longer than any single wait, on several
+/// connections at once, never lose or repeat a byte: a wait that ends without progress moves
+/// nothing (a timed-out Windows socket call could, which broke the TLS stream under load).
+#[test]
+fn short_deadlines_and_stalls_during_large_transfers_keep_every_stream_intact() {
+    let transfers: Vec<_> = (0..6_u64)
+        .map(|index| thread::spawn(move || transfer(Duration::from_millis(20 + 15 * index))))
+        .collect();
+    for transfer in transfers {
+        transfer.join().unwrap();
+    }
+}
+
+/// Sends 4 MiB over one connection while the receiver polls with 1 ms deadlines and pauses for
+/// `stall` every 32 reads.
+fn transfer(stall: Duration) {
+    const TOTAL: usize = 4 * 1024 * 1024;
+    let pattern = |index: usize| (index % 251) as u8;
+    let host = DeviceIdentity::ephemeral();
+    let guest = DeviceIdentity::ephemeral();
+    let admitted = Arc::new(Members(vec![guest.pin()]));
+    let (address, server) = serve(
+        data_listener_config(&host, admitted).unwrap(),
+        move |accepted| {
+            let mut connection = accepted.unwrap();
+            let bytes: Vec<u8> = (0..TOTAL).map(pattern).collect();
+            for chunk in bytes.chunks(64 * 1024) {
+                connection
+                    .write_all(chunk, Instant::now() + Duration::from_secs(30))
+                    .unwrap();
+            }
+            connection
+        },
+    );
+    let mut connection = dial(
+        address,
+        guest_config(&guest, HostKeyExpectation::Pinned(host.pin())).unwrap(),
+    )
+    .unwrap();
+    let mut received = Vec::with_capacity(TOTAL);
+    let mut buffer = [0; 4096];
+    let mut polls = 0_u32;
+    let until = Instant::now() + Duration::from_secs(60);
+    while received.len() < TOTAL {
+        assert!(
+            Instant::now() < until,
+            "transfer stalled at {}",
+            received.len()
+        );
+        polls += 1;
+        // The sender's buffers fill meanwhile, so it waits for space.
+        if polls.is_multiple_of(32) {
+            thread::sleep(stall);
+        }
+        match connection.read(&mut buffer, Instant::now() + Duration::from_millis(1)) {
+            Ok(read) => received.extend_from_slice(&buffer[..read]),
+            Err(TransportError::TimedOut) => {}
+            Err(error) => panic!("the stream broke after {} bytes: {error:?}", received.len()),
+        }
+    }
+    assert!(
+        received
+            .iter()
+            .enumerate()
+            .all(|(index, byte)| *byte == pattern(index))
+    );
+    drop(server.join().unwrap());
+}

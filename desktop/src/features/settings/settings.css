@@ -425,6 +425,28 @@
   width: 250px;
 }
 
+/* A text field of a row, like the dialogs' fields and as wide as a row's pop-up. */
+.settings-text-input {
+  box-sizing: border-box;
+  flex: 0 0 250px;
+  width: 250px;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+}
+
+.settings-text-input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
 .settings-row-info {
   display: flex;
   align-items: center;
@@ -544,17 +566,24 @@
   border-radius: var(--radius-small);
 }
 
-/* Agent page: the provider status row. */
+/*
+ * Agent page: one section per provider, the same for each. A header (name, state, Check, the on
+ * switch) and, while the provider is on, aligned detail rows for its program and models.
+ */
 .agent-provider {
   display: flex;
   flex-direction: column;
-  gap: var(--space-2);
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
 }
 
 .agent-provider-line {
   display: flex;
   gap: var(--space-3);
   align-items: center;
+  min-height: var(--size-control-height);
 }
 
 .agent-provider-name {
@@ -569,18 +598,35 @@
   color: var(--color-warning);
 }
 
-/* The resolved path is one line; the tooltip shows all of it. */
-.agent-provider-path {
-  min-width: 0;
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
-  font-family: var(--font-family-mono);
+/* A detail row: label, value (shrinks, one line), then its buttons. */
+.agent-provider-detail {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
   font-size: var(--font-size-callout);
+}
+
+.agent-provider-label {
   color: var(--color-text-secondary);
+}
+
+.agent-provider-value {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  user-select: text;
+}
+
+/* The program row keeps the whole width for its path: the buttons sit under it. */
+.agent-provider-detail[data-stacked="true"] .agent-provider-actions {
+  grid-column: 2 / -1;
+}
+
+.agent-provider-actions {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: center;
 }
 
 /*

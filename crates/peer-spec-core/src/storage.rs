@@ -71,6 +71,45 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::scheduling::upgrade_to_18,
         rebuilds_tables: false,
     },
+    Upgrade {
+        apply: crate::collaboration::persistence::upgrade_to_19,
+        rebuilds_tables: true,
+    },
+    // Adds referencing columns with a non-NULL default, which needs foreign keys off.
+    Upgrade {
+        apply: crate::people::upgrade_to_20,
+        rebuilds_tables: true,
+    },
+    Upgrade {
+        apply: crate::collaboration::hosting::upgrade_to_21,
+        rebuilds_tables: false,
+    },
+    // The guest replica's tables (SPEC-009 WP-C); follows schema 21 of the host share domain.
+    Upgrade {
+        apply: crate::collaboration::replica::upgrade_to_22,
+        rebuilds_tables: false,
+    },
+    // The tagged proposal origin (SPEC-009 WP-E): `proposals` is rebuilt with a nullable run.
+    Upgrade {
+        apply: crate::review::upgrade_to_23,
+        rebuilds_tables: true,
+    },
+    // The host's repository identity and the guest's linked checkout (SPEC-009 D16, WP-G).
+    Upgrade {
+        apply: crate::collaboration::replica::upgrade_to_24,
+        rebuilds_tables: false,
+    },
+    // The tagged creation proposal origin (SPEC-009 design): `creation_proposals` is rebuilt with
+    // a nullable run, as `proposals` was at schema 23.
+    Upgrade {
+        apply: crate::review::creation::upgrade_to_25,
+        rebuilds_tables: true,
+    },
+    // The project whose trust a guest's linked checkout goes through (SPEC-009 D16, D39).
+    Upgrade {
+        apply: crate::collaboration::replica::upgrade_to_26,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

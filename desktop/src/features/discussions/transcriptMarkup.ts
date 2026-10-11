@@ -1,6 +1,6 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
-import type { Message } from "../../generated/bindings";
-import { authorName } from "./discussionModel";
+import type { Message, MessageSync } from "../../generated/bindings";
+import { authorLabel } from "./discussionModel";
 
 /**
  * The markup of a discussion transcript for the content surface (design §7.3: all messages of a
@@ -43,15 +43,41 @@ export function messageTimes(recordedAt: string, now: Date = new Date()): { shor
   };
 }
 
+/**
+ * What a message of a joined specification says about its delivery to the host: "Sending…" until
+ * the host confirmed it, "Not sent" when the host refused it. A confirmed message says nothing.
+ */
+export function syncText(sync: MessageSync): { text: string; title: string } | null {
+  switch (sync) {
+    case "Committed":
+      return null;
+    case "Pending":
+      return { text: "Sending…", title: "Waiting for the host to confirm this message" };
+    case "Rejected":
+      return { text: "Not sent", title: "The host did not accept this message" };
+  }
+}
+
+/**
+ * The messages the person can send again: their own (or their own agent's) messages the host
+ * refused ("Not sent"). Retry is offered for each under the transcript.
+ */
+export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
+  return messages.filter((message) => message.sync === "Rejected" && message.person.is_self);
+}
+
 function messageMarkup(message: Message, now: Date): string {
-  const author = authorName(message.author);
+  const author = authorLabel(message.author, message.person);
   const model = message.author === "LocalHuman" ? "" : ` (${message.author.Provider.model})`;
   const times = messageTimes(message.recorded_at, now);
+  const sync = syncText(message.sync);
+  const shownTime = sync === null ? times.short : `${times.short} · ${sync.text}`;
+  const timeTitle = sync === null ? times.full : `${sync.title}. ${times.full}`;
   return (
     `<article class="discussion-message"><header>` +
     `<span class="discussion-avatar" title="${escapeText(author + model)}">${escapeText(author.charAt(0))}</span>` +
     `<strong>${escapeText(author)}</strong>` +
-    `<span class="discussion-message-time" title="${escapeText(times.full)}">${escapeText(times.short)}</span>` +
+    `<span class="discussion-message-time" title="${escapeText(timeTitle)}">${escapeText(shownTime)}</span>` +
     `</header><div class="discussion-message-body">${message.html}</div></article>`
   );
 }

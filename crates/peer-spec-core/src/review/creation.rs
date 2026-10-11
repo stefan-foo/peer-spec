@@ -3,6 +3,8 @@
 use crate::agent::{AgentAction, AgentActionIntent, AgentRun, AgentRunStatus};
 use crate::conversations::DiscussionOwner;
 use crate::creation::PreparedCreation;
+use crate::review::ProposalOrigin;
+use crate::review::persistence::{StoredOrigin, stored_origin};
 use crate::spec_path::{SpecPath, folded_name};
 use crate::{
     CoreState, CreationPlan, DocumentKind, Workbench, WorkbenchError, WriterSection, files,
@@ -27,6 +29,59 @@ CREATE TABLE creation_proposals (
 CREATE INDEX creation_proposals_conversation ON creation_proposals(conversation_id,ordinal);
 CREATE UNIQUE INDEX creation_proposals_one_pending ON creation_proposals(conversation_id) WHERE status='Pending';";
 
+/// Schema 24 → 25 (SPEC-009 design, "Persistence and compatibility"): a creation proposal's
+/// origin is tagged like a change proposal's (schema 23): `local_run` (the required, unique
+/// `agent_runs` reference, as before) or `peer_publication` (no run; the authenticated submitter
+/// person, the claimed agent and the shared session operation that carried it). The table is
+/// rebuilt because `run_id` loses its `NOT NULL`; every existing row is copied unchanged
+/// (identity, ordinal, evidence, status, decision, digest version) as `local_run`, and the
+/// references from creation operations, result receipts and predecessors keep naming the same
+/// identities. Older builds refuse a schema 25 store.
+pub(crate) fn upgrade_to_25(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE creation_proposals_v25 (
+            ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id),
+            project_id TEXT NOT NULL REFERENCES projects(id),
+            origin TEXT NOT NULL CHECK(origin IN ('local_run','peer_publication')),
+            run_id TEXT UNIQUE REFERENCES agent_runs(id),
+            person_id TEXT REFERENCES people(id),
+            agent_provider TEXT,
+            agent_model TEXT,
+            share_session TEXT,
+            share_operation TEXT,
+            predecessor_id TEXT REFERENCES creation_proposals(id),
+            evidence TEXT NOT NULL CHECK(json_valid(evidence)),
+            status TEXT NOT NULL CHECK(status IN ('Pending','Created','Rejected','Superseded')),
+            specification_id TEXT REFERENCES specifications(id), decided_at TEXT,
+            digest_version INTEGER NOT NULL CHECK(digest_version=2),
+            CHECK((status='Created') = (specification_id IS NOT NULL)),
+            CHECK(CASE origin
+                WHEN 'local_run' THEN run_id IS NOT NULL AND person_id IS NULL
+                    AND agent_provider IS NULL AND agent_model IS NULL
+                    AND share_session IS NULL AND share_operation IS NULL
+                ELSE run_id IS NULL AND person_id IS NOT NULL AND person_id<>'self'
+                    AND length(agent_provider)>0 AND agent_model IS NOT NULL
+                    AND length(share_session)=36 AND length(share_operation)=36
+            END)
+        );
+        INSERT INTO creation_proposals_v25(ordinal,id,conversation_id,project_id,origin,run_id,
+            predecessor_id,evidence,status,specification_id,decided_at,digest_version)
+        SELECT ordinal,id,conversation_id,project_id,'local_run',run_id,predecessor_id,evidence,
+            status,specification_id,decided_at,digest_version
+        FROM creation_proposals;",
+    )?;
+    crate::storage::rebuild_table(connection, "creation_proposals", "creation_proposals_v25")?;
+    connection.execute_batch(
+        "CREATE INDEX creation_proposals_conversation ON creation_proposals(conversation_id,ordinal);
+         CREATE UNIQUE INDEX creation_proposals_one_pending ON creation_proposals(conversation_id)
+             WHERE status='Pending';
+         CREATE INDEX creation_proposals_share_session ON creation_proposals(share_session,ordinal)
+             WHERE share_session IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
 /// SQL predicate owned here, for the summary query's discussion `c`.
 pub(crate) const PENDING_CREATION_PROPOSAL: &str = "EXISTS(SELECT 1 FROM creation_proposals cp WHERE cp.conversation_id=c.id AND cp.status='Pending')";
 
@@ -49,7 +104,10 @@ pub struct CreationProposalSummary {
     pub predecessor_id: Option<String>,
     pub conversation_id: String,
     pub project_id: String,
-    pub run_id: String,
+    /// Who proposed it, tagged as a change proposal's origin. Flattened so that a local run's
+    /// summary keeps its original `run_id` field in retained evidence and captures.
+    #[serde(flatten)]
+    pub origin: ProposalOrigin,
     pub rationale: String,
     pub title: String,
     pub root: String,
@@ -299,7 +357,9 @@ pub(crate) fn prepare_publication(
             predecessor_id,
             conversation_id: run.conversation_id.clone(),
             project_id: captured.project_id.clone(),
-            run_id: run.run_id.clone(),
+            origin: ProposalOrigin::LocalRun {
+                run_id: run.run_id.clone(),
+            },
             rationale: rationale.into(),
             title: title.trim().into(),
             root: root.into(),
@@ -321,13 +381,36 @@ pub(crate) fn prepare_publication(
     })
 }
 
+/// `digest-v2` of immutable creation evidence. A local run keeps the original
+/// `creation-proposal-group` encoding; a peer publication has its own
+/// `peer-creation-proposal-group` domain, so the two origins never share a digest and retained
+/// local digests are unchanged.
 fn group_digest(proposal: &CreationProposal) -> String {
     let s = &proposal.summary;
-    let mut encoder = crate::digest::DigestEncoder::new("creation-proposal-group");
+    let mut encoder = match &s.origin {
+        ProposalOrigin::LocalRun { run_id } => {
+            let mut encoder = crate::digest::DigestEncoder::new("creation-proposal-group");
+            encoder
+                .text(&s.proposal_id)
+                .optional_text(s.predecessor_id.as_deref())
+                .text(run_id);
+            encoder
+        }
+        ProposalOrigin::PeerPublication { publication } => {
+            let mut encoder = crate::digest::DigestEncoder::new("peer-creation-proposal-group");
+            encoder
+                .text(&s.proposal_id)
+                .optional_text(s.predecessor_id.as_deref())
+                .text(&publication.person_id)
+                .text(&publication.person_label)
+                .text(&publication.agent_provider)
+                .text(&publication.agent_model)
+                .text(&publication.session)
+                .text(&publication.operation);
+            encoder
+        }
+    };
     encoder
-        .text(&s.proposal_id)
-        .optional_text(s.predecessor_id.as_deref())
-        .text(&s.run_id)
         .text(&s.conversation_id)
         .text(&s.project_id)
         .text(&proposal.project_identity)
@@ -343,10 +426,10 @@ fn group_digest(proposal: &CreationProposal) -> String {
 
 /// Loads immutable evidence, checking its column origin and digest before overlaying live decisions.
 pub(crate) fn load(connection: &Connection, id: &str) -> Result<CreationProposal, WorkbenchError> {
-    let (ordinal, evidence, status, version, specification_id, decided_at, conversation, project, run, predecessor):
-        (i64,String,String,i64,Option<String>,Option<String>,String,String,String,Option<String>) = connection.query_row(
-        "SELECT ordinal,evidence,status,digest_version,specification_id,decided_at,conversation_id,project_id,run_id,predecessor_id FROM creation_proposals WHERE id=?1", [id],
-        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,r.get(9)?)))
+    let (ordinal, evidence, status, version, specification_id, decided_at, conversation, project, predecessor, origin):
+        (i64,String,String,i64,Option<String>,Option<String>,String,String,Option<String>,StoredOrigin) = connection.query_row(
+        &format!("SELECT ordinal,evidence,status,digest_version,specification_id,decided_at,conversation_id,project_id,predecessor_id,{} FROM creation_proposals WHERE id=?1", StoredOrigin::COLUMNS), [id],
+        |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?,r.get(7)?,r.get(8)?,StoredOrigin::read(r, 9)?)))
         .optional()?.ok_or_else(|| WorkbenchError::Unavailable("The creation proposal is not retained.".into()))?;
     let mut proposal: CreationProposal = serde_json::from_str(&evidence)?;
     let s = &proposal.summary;
@@ -354,7 +437,7 @@ pub(crate) fn load(connection: &Connection, id: &str) -> Result<CreationProposal
         || s.proposal_id != id
         || s.conversation_id != conversation
         || s.project_id != project
-        || s.run_id != run
+        || !origin.states(&s.origin)
         || s.predecessor_id != predecessor
         || group_digest(&proposal) != s.group_digest
     {
@@ -436,7 +519,11 @@ pub(crate) fn publish_prepared(
 ) -> Result<String, WorkbenchError> {
     let p = prepared.proposal;
     let s = &p.summary;
-    let run = crate::agent::load_run(connection, &s.run_id)?
+    let run_id = s
+        .origin
+        .run_id()
+        .ok_or_else(|| invalid("1 (run)", "a local run is required"))?;
+    let run = crate::agent::load_run(connection, run_id)?
         .ok_or_else(|| invalid("1 (run)", "run not retained"))?;
     if !matches!(
         run.status,
@@ -446,7 +533,7 @@ pub(crate) fn publish_prepared(
     }
     let digest: String = connection.query_row(
         "SELECT digest FROM agent_captures WHERE run_id=?1",
-        [&s.run_id],
+        [run_id],
         |r| r.get(0),
     )?;
     if digest != prepared.capture_digest || digest != run.capture.digest()? {
@@ -466,9 +553,37 @@ pub(crate) fn publish_prepared(
             return Err(WorkbenchError::Conflict("Creation check 7 (predecessor): predecessor is no longer Pending.".into()));
         }
     }
-    connection.execute("INSERT INTO creation_proposals(id,conversation_id,project_id,run_id,predecessor_id,evidence,status,digest_version) VALUES(?1,?2,?3,?4,?5,?6,'Pending',2)", params![s.proposal_id,s.conversation_id,s.project_id,s.run_id,s.predecessor_id,serde_json::to_string(&p)?])?;
+    insert(connection, &p)?;
     load(connection, &s.proposal_id)?;
     Ok(s.proposal_id.clone())
+}
+
+/// Inserts sealed Pending evidence with its origin columns, inside the caller's transaction.
+fn insert(connection: &Connection, proposal: &CreationProposal) -> Result<(), WorkbenchError> {
+    let s = &proposal.summary;
+    let publication = s.origin.publication();
+    connection.execute(
+        "INSERT INTO creation_proposals(id,conversation_id,project_id,origin,run_id,person_id,
+            agent_provider,agent_model,share_session,share_operation,predecessor_id,evidence,
+            status,digest_version)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,'Pending',?13)",
+        params![
+            s.proposal_id,
+            s.conversation_id,
+            s.project_id,
+            stored_origin(&s.origin),
+            s.origin.run_id(),
+            publication.map(|p| &p.person_id),
+            publication.map(|p| &p.agent_provider),
+            publication.map(|p| &p.agent_model),
+            publication.map(|p| &p.session),
+            publication.map(|p| &p.operation),
+            s.predecessor_id,
+            serde_json::to_string(proposal)?,
+            crate::digest::DIGEST_VERSION
+        ],
+    )?;
+    Ok(())
 }
 
 /// Announces committed evidence and both affected versions when a revision superseded one.

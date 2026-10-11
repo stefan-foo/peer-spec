@@ -9,8 +9,7 @@ use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-mod process;
-use process::ProviderProcess;
+use crate::agent::providers::process::ProviderProcess;
 // Thread hydration has a separate cold-start budget from initialization and metadata.
 // A late response belongs to this request, never to an automatically retried launch.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
@@ -40,13 +39,15 @@ pub(in crate::agent) struct Frame {
 /// Every synchronous request observes the run's [`StopCheckpoint`] between receive waits, so a
 /// stop (in-memory or durable) interrupts each setup phase that waits on this transport.
 pub(in crate::agent) struct Transport {
-    process: ProviderProcess,
+    process: ProviderProcess<Frame>,
     next_id: u64,
     stop: StopCheckpoint,
     trace: super::diagnostics::StartupTrace,
     turn_submitted: bool,
     /// Frames already taken from the reader and returned by the next receives, in order.
     held: VecDeque<Frame>,
+    /// The `userAgent` Codex reported when it initialized (`codex_cli_rs/0.130.0 (...)`).
+    user_agent: Option<String>,
 }
 impl Transport {
     pub fn spawn(
@@ -63,7 +64,12 @@ impl Transport {
             "spawn_requested",
             json!({"executable":executable,"cwd":cwd,"scratch":scratch}),
         )?;
-        let process = ProviderProcess::spawn(executable, cwd, scratch, overrides)?;
+        let mut command = std::process::Command::new(executable);
+        command.args(["app-server", "--stdio"]);
+        for (key, value) in overrides {
+            command.arg("-c").arg(format!("{key}={value}"));
+        }
+        let process = ProviderProcess::spawn(command, cwd, scratch, "Codex")?;
         let mut transport = Self {
             process,
             next_id: 1,
@@ -71,14 +77,25 @@ impl Transport {
             trace,
             turn_submitted: false,
             held: VecDeque::new(),
+            user_agent: None,
         };
         transport.trace.record(
             "spawned",
             json!({"pid":transport.process.tree.child().id()}),
         )?;
-        transport.request("initialize", json!({"clientInfo":{"name":"peer_spec","version":"0.1"},"capabilities":{"experimentalApi":true}}))?;
+        let initialized = transport.request("initialize", json!({"clientInfo":{"name":"peer_spec","version":"0.1"},"capabilities":{"experimentalApi":true}}))?;
+        transport.user_agent = initialized
+            .get("userAgent")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         transport.send(&json!({"method":"initialized"}))?;
         Ok(transport)
+    }
+    /// The Codex version in the `userAgent` it reported when it initialized, if it reported one.
+    pub fn version(&self) -> Option<String> {
+        self.user_agent
+            .as_deref()
+            .and_then(super::executable::version_from_user_agent)
     }
     /// Writes one frame to the provider within the input deadline; a stop during the wait
     /// interrupts it (see [`ProviderProcess::send`]).

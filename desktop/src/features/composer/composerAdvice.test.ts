@@ -9,6 +9,7 @@ import {
   modeLabel,
   offeredModes,
   placeholderFor,
+  selectedProviderName,
   sendAdvice,
   sendUnavailableMessage,
 } from "./composerAdvice";
@@ -72,6 +73,8 @@ const comment: Message = {
   html: "<p>Please look</p>",
   actor: "local-human",
   author: "LocalHuman",
+  person: { id: "self", label: "", is_self: true },
+  sync: "Committed",
   recorded_at: "2026-10-06T10:00:00Z",
 };
 
@@ -213,7 +216,7 @@ describe("Stop", () => {
 describe("wording", () => {
   it("names each typed reason and the mode a pending change switches to", () => {
     expect(sendUnavailableMessage({ ProviderUnavailable: { detail: "missing" } })).toBe(
-      "Codex is unavailable: missing",
+      "The agent is unavailable: missing",
     );
     expect(sendUnavailableMessage({ ModeChangePending: { selected_mode: "SingleWorker" } })).toContain(
       "Switching to Single worker.",
@@ -232,6 +235,19 @@ describe("wording", () => {
   it("asks for a specification in a project discussion's Agent mode", () => {
     expect(placeholderFor("agent", readyState, true)).toBe("Describe the specification you want");
     expect(placeholderFor("agent", readyState)).toBe("Describe the change you want");
+  });
+
+  it("names the selected provider in the Ask prompt, not Codex by default", () => {
+    expect(placeholderFor("ask", readyState, false, "Claude Code")).toBe("Ask Claude Code about this");
+    expect(placeholderFor("ask", readyState)).toBe("Ask the agent about this");
+  });
+
+  it("takes the provider from the discussion's choice, then the core's selection, then the default", () => {
+    const claude = { provider: "ClaudeCode" } as const;
+    const codex = { provider: "Codex" } as const;
+    expect(selectedProviderName(claude, codex, codex)).toBe("Claude Code");
+    expect(selectedProviderName(undefined, null, codex)).toBe("Codex");
+    expect(selectedProviderName(undefined, null, undefined)).toBe("the agent");
   });
 
   it("offers Agent only where the core offers it, and keeps a saved Agent choice listed", () => {

@@ -17,14 +17,14 @@ fn a_remembered_key_is_admitted_directly_with_its_last_role() {
         .remember(pin(1), "Bob", MemberRole::Viewer, 10)
         .unwrap();
     people
-        .remember(pin(1), "Bob", MemberRole::Contributor, 20)
+        .remember(pin(1), "Bob", MemberRole::Editor, 20)
         .unwrap();
     for mode in [JoinMode::Secured, JoinMode::Open] {
         assert_eq!(
             people.route(&pin(1), "anything", mode),
             Ok(AdmissionRoute::KnownPerson {
                 label: "Bob".into(),
-                role: MemberRole::Contributor
+                role: MemberRole::Editor
             })
         );
     }

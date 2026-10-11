@@ -25,6 +25,7 @@ import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import { useAgentRun } from "../agent/useRunData";
+import { agentModelKey, modelKey } from "../settings/agentChoice";
 import { useAgentModels } from "./AgentModels";
 import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
@@ -37,8 +38,8 @@ import {
   offeredModes,
   placeholderFor,
   queuesForNextTurn,
+  selectedProviderName,
   sendAdvice,
-  turnHints,
 } from "./composerAdvice";
 import { type ComposerSession, draftOwner } from "./composerSession";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
@@ -165,7 +166,11 @@ export function Composer({
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, runStatus);
   const queues = queuesForNextTurn(snapshot);
-  const hints = turnHints({ snapshot, steerable, followUps: followUps.followUps.length > 0, steerShortcut });
+  const providerName = selectedProviderName(
+    snapshot.model?.model,
+    snapshot.state?.selection?.model,
+    models.configuration?.model,
+  );
 
   const send = () => {
     if (!advice.canSend) return;
@@ -284,7 +289,7 @@ export function Composer({
         disabled={!snapshot.loaded}
         readOnly={busy}
         label="Comment"
-        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null)}
+        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null, providerName)}
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
@@ -304,7 +309,6 @@ export function Composer({
         }}
         onFailure={setPasteFailure}
       />
-      {hints.length > 0 && <p className="composer-hints">{hints.join(" · ")}</p>}
       <div className="composer-controls">
         {leading}
         <div className="composer-refine">
@@ -330,6 +334,7 @@ export function Composer({
                 session.refine();
               }}
             >
+              <Icon name="agent" size={12} />
               Refine
             </Button>
           )}
@@ -365,7 +370,7 @@ export function Composer({
           <Button
             size="small"
             variant="borderless"
-            title={`Send into the running Codex turn now (${steerShortcut})`}
+            title={`Send into the running ${providerName} turn now (${steerShortcut})`}
             disabled={!steerable}
             onClick={steer}
           >
@@ -390,8 +395,8 @@ export function Composer({
           <IconButton
             variant="prominent"
             size="small"
-            label="Stop Codex"
-            title="Stop the active Codex turn"
+            label={`Stop ${providerName}`}
+            title={`Stop the active ${providerName} turn (Esc)`}
             icon={<span className="agent-stop-glyph" />}
             disabled={snapshot.stopping}
             onClick={() => {
@@ -421,13 +426,16 @@ function AgentControls({ session }: { session: ComposerSession }) {
     snapshot.pendingAction?.admitting === true;
   const explicit = snapshot.model;
   const selection = snapshot.state?.selection ?? null;
-  const modelId =
-    explicit?.model.model_id ?? selection?.model.model_id ?? models.configuration?.model.model_id ?? "";
+  // Models of every provider share the picker, so a model is its provider and identifier.
+  const current = explicit?.model ?? selection?.model ?? models.configuration?.model ?? null;
+  const modelValue = current === null ? "" : modelKey(current);
   const effort =
     explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
   const available = models.setup?.models ?? null;
-  const selected: AgentModel | undefined = available?.find((model) => model.id === modelId);
-  const name = selected?.display_name ?? (modelId === "" ? "Choose model" : modelId);
+  const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
+  const name =
+    selected?.display_name ??
+    (current === null || current.model_id === "" ? "Choose model" : current.model_id);
 
   const choose = (model: AgentModel, reasoning: string) => {
     session.setModel({
@@ -437,8 +445,8 @@ function AgentControls({ session }: { session: ComposerSession }) {
   };
 
   const modelOptions: PopUpOption<string>[] = [
-    ...(selected === undefined ? [{ value: modelId, label: name, disabled: modelId === "" }] : []),
-    ...(available ?? []).map((model) => ({ value: model.id, label: model.display_name })),
+    ...(selected === undefined ? [{ value: modelValue, label: name, disabled: modelValue === "" }] : []),
+    ...(available ?? []).map((model) => ({ value: agentModelKey(model), label: model.display_name })),
   ];
   const integrations = models.configuration;
 
@@ -464,7 +472,7 @@ function AgentControls({ session }: { session: ComposerSession }) {
         <Button
           size="small"
           disabled={busy}
-          title="Load available Codex models"
+          title="Load the available models"
           onClick={() => {
             models.discover();
           }}
@@ -475,13 +483,13 @@ function AgentControls({ session }: { session: ComposerSession }) {
       ) : (
         <>
           <PopUpButton<string>
-            label="Codex model"
+            label="Model"
             size="small"
             options={modelOptions}
-            value={modelId}
+            value={modelValue}
             disabled={busy}
-            onChange={(id) => {
-              const model = available.find((entry) => entry.id === id);
+            onChange={(key) => {
+              const model = available.find((entry) => agentModelKey(entry) === key);
               if (model !== undefined) {
                 choose(
                   model,

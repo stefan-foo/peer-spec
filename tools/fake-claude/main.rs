@@ -1,0 +1,222 @@
+//! `fake-claude`: a scripted stand-in for Claude Code's headless CLI in the core's tests
+//! (SPEC-010 REQ-070.1). Portable like `fake-codex`: built as a binary target of
+//! `peer-spec-core`, copied next to a script by `crate::test_support::fake_provider`.
+//!
+//! # Invocation
+//!
+//! - `fake-claude --version`: prints `version` (default `2.1.293 (Claude Code)`). With
+//!   `hold_output_seconds`, it first starts a copy of itself (`--hold-output <seconds>`) that
+//!   inherits stdout and sleeps that long after this process exits.
+//! - `fake-claude auth status`: prints `auth` as JSON (default signed in with an account field
+//!   that Peer Spec must not read) and exits 0 when `loggedIn` is true, else 1.
+//! - Anything else is a turn (`-p --input-format stream-json ...`).
+//!
+//! # Script
+//!
+//! The JSON file named like the executable with its platform suffix replaced by `.json`. Keys:
+//!
+//! - `log`: a file that gets one JSON line per turn: `{"argv": [...], "env": {...}, "cwd": ...}`
+//!   with the telemetry, authentication and configuration-location variables it saw.
+//! - `requests`: a file that gets every stdin line verbatim.
+//! - `init`: members that replace those of the default `system/init` report (which echoes the
+//!   session and model of the command line).
+//! - `output`: the structured output (default an answer with `proposal: null`).
+//! - `malformed`: print a line that is not JSON after `init`.
+//! - `wait_for_interrupt`: after streaming, wait for an interrupt control request, acknowledge it
+//!   and end with the error result of an interrupted turn.
+//! - `result`: members that replace those of the terminal `result` line.
+//!
+//! A turn reads one user message, prints `system/init`, streams the output as partial JSON of
+//! the structured-output tool, prints the result, then waits for stdin to close.
+
+use serde_json::{Value, json};
+use std::fs::OpenOptions;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
+
+fn main() {
+    let arguments: Vec<String> = std::env::args().skip(1).collect();
+    if let [flag, seconds] = arguments.as_slice()
+        && flag == "--hold-output"
+    {
+        std::thread::sleep(std::time::Duration::from_secs(seconds.parse().unwrap()));
+        return;
+    }
+    let script = script();
+    if arguments.first().map(String::as_str) == Some("--version") {
+        if let Some(seconds) = script["hold_output_seconds"].as_u64() {
+            // A descendant that inherits stdout and outlives this process, so it is never waited.
+            #[allow(clippy::zombie_processes)]
+            let _holder = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--hold-output", &seconds.to_string()])
+                .spawn()
+                .unwrap();
+        }
+        println!(
+            "{}",
+            script["version"]
+                .as_str()
+                .unwrap_or("2.1.293 (Claude Code)")
+        );
+        return;
+    }
+    if arguments.iter().map(String::as_str).eq(["auth", "status"]) {
+        let auth = if script["auth"].is_null() {
+            json!({"loggedIn": true, "authMethod": "claude.ai", "email": "fake@example.com"})
+        } else {
+            script["auth"].clone()
+        };
+        println!("{auth}");
+        std::process::exit(if auth["loggedIn"] == true { 0 } else { 1 });
+    }
+    turn(&arguments, &script);
+}
+
+/// The script beside this executable, or `null` without one.
+fn script() -> Value {
+    let executable = std::env::current_exe().unwrap();
+    let path: PathBuf = executable.with_extension("json");
+    std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null)
+}
+
+/// The value after `flag` on the command line.
+fn flag<'a>(arguments: &'a [String], flag: &str) -> Option<&'a str> {
+    arguments
+        .iter()
+        .position(|argument| argument == flag)
+        .and_then(|index| arguments.get(index + 1))
+        .map(String::as_str)
+}
+
+fn append(path: &Value, line: &str) {
+    if let Some(path) = path.as_str() {
+        let mut file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+}
+
+fn emit(value: &Value) {
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "{value}").unwrap();
+    stdout.flush().unwrap();
+}
+
+/// `base` with the members of `overrides` replaced.
+fn merged(mut base: Value, overrides: &Value) -> Value {
+    if let (Some(base), Some(overrides)) = (base.as_object_mut(), overrides.as_object()) {
+        for (key, value) in overrides {
+            base.insert(key.clone(), value.clone());
+        }
+    }
+    base
+}
+
+fn turn(arguments: &[String], script: &Value) {
+    let env: serde_json::Map<String, Value> = [
+        "DISABLE_TELEMETRY",
+        "DISABLE_ERROR_REPORTING",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "CLAUDE_CONFIG_DIR",
+        "CLAUDE_CODE_SIMPLE",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+    ]
+    .iter()
+    .map(|name| ((*name).to_owned(), json!(std::env::var(name).ok())))
+    .collect();
+    append(
+        &script["log"],
+        &json!({"argv": arguments, "env": env, "cwd": std::env::current_dir().unwrap()})
+            .to_string(),
+    );
+    let session = flag(arguments, "--session-id")
+        .or_else(|| flag(arguments, "--resume"))
+        .unwrap_or_default()
+        .to_owned();
+    let model = flag(arguments, "--model").unwrap_or_default().to_owned();
+    let stdin = std::io::stdin();
+    let mut lines = stdin.lock().lines();
+    let Some(Ok(message)) = lines.next() else {
+        return;
+    };
+    append(&script["requests"], &message);
+    emit(&merged(
+        json!({"type": "system", "subtype": "init", "session_id": session, "model": model,
+            "permissionMode": flag(arguments, "--permission-mode"),
+            "tools": ["Glob", "Grep", "Read", "StructuredOutput"], "mcp_servers": [],
+            "plugins": [{"name": "cc-plugin-agents-md", "path": "builtin", "source": "cc-plugin-agents-md@builtin"}],
+            "claude_code_version": "2.1.293", "capabilities": ["interrupt_receipt_v1"]}),
+        &script["init"],
+    ));
+    if script["malformed"] == true {
+        let mut stdout = std::io::stdout().lock();
+        writeln!(stdout, "not json").unwrap();
+        stdout.flush().unwrap();
+        for _ in lines.by_ref() {}
+        return;
+    }
+    let output = if script["output"].is_null() {
+        json!({"answer": "Fake Claude answer", "proposal": null})
+    } else {
+        script["output"].clone()
+    };
+    let text = output.to_string();
+    let (first, second) = text.split_at(text.len() / 2);
+    emit(
+        &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
+        "event": {"type": "content_block_start", "index": 0,
+            "content_block": {"type": "tool_use", "id": "toolu_fake", "name": "StructuredOutput", "input": {}}}}),
+    );
+    for chunk in [first, second] {
+        emit(
+            &json!({"type": "stream_event", "parent_tool_use_id": null, "session_id": session,
+            "event": {"type": "content_block_delta", "index": 0,
+                "delta": {"type": "input_json_delta", "partial_json": chunk}}}),
+        );
+    }
+    emit(&json!({"type": "rate_limit_event", "session_id": session}));
+    if script["wait_for_interrupt"] == true {
+        for line in lines.by_ref() {
+            let Ok(line) = line else { return };
+            append(&script["requests"], &line);
+            let Ok(request) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            if request["type"] == "control_request" && request["request"]["subtype"] == "interrupt"
+            {
+                emit(
+                    &json!({"type": "control_response", "response": {"subtype": "success",
+                    "request_id": request["request_id"], "response": {"still_queued": []}}}),
+                );
+                emit(
+                    &json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+                    "session_id": session, "terminal_reason": "aborted_streaming"}),
+                );
+                break;
+            }
+        }
+    } else {
+        emit(
+            &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
+            "message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": output}]}}),
+        );
+        emit(&merged(
+            json!({"type": "result", "subtype": "success", "is_error": false, "session_id": session,
+                "structured_output": output, "result": text, "terminal_reason": "completed"}),
+            &script["result"],
+        ));
+    }
+    for line in lines {
+        let Ok(line) = line else { return };
+        append(&script["requests"], &line);
+    }
+}

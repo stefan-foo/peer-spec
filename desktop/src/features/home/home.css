@@ -24,6 +24,12 @@
   justify-content: space-between;
 }
 
+.home-heading-actions {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
 .home-title {
   margin: 0;
   font-size: var(--font-size-title2);
@@ -45,16 +51,6 @@
 /* Holds the card's usual height while its composer opens, so the page does not jump. */
 .home-start-placeholder {
   min-height: 120px;
-}
-
-.home-start-reason {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* The project pop-up: a compact borderless control, the folder glyph, the name and a chevron. */
