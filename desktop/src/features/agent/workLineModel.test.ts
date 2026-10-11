@@ -30,18 +30,31 @@ describe("provider work line", () => {
     expect(model.summary).toBe("Worked for 1m 12s · 4 reads · 2 commands · 1 edit");
     expect(model.active).toBe(false);
   });
-  it("keeps absent capture, absent starts and unreported completion explicit", () => {
-    expect(workLineModel("Completed", null, Date.parse(end)).summary).toContain("Steps unavailable");
-    expect(
-      workLineModel("Completed", [step("Search", { started_at: null })], Date.parse(end)).summary,
-    ).toContain("duration unavailable");
-    const model = workLineModel("Stopped", [step("FileEdit", { ended_at: null })], Date.parse(end));
-    expect(model.summary).toContain("duration unavailable");
-    expect(model.steps[0]?.completion).toBe("Completion not reported");
+  it("states what a settled run did not report and never reads it as a clean success", () => {
+    const unreportedStart = workLineModel(
+      "Completed",
+      [step("Search", { started_at: null })],
+      Date.parse(end),
+    );
+    expect(unreportedStart.summary).toBe("Worked · duration not reported · 1 search");
+    const unfinished = workLineModel("Stopped", [step("FileEdit", { ended_at: null })], Date.parse(end));
+    expect(unfinished.summary).toBe("Stopped · completion not reported · 1 edit");
+    expect(unfinished.steps[0]?.completion).toBe("Completion not reported");
   });
-  it("updates elapsed time while active without marking a step completed", () => {
+  it("shows nothing for a settled run without reported steps, and no placeholder for missing capture", () => {
+    expect(workLineModel("Completed", null, Date.parse(end)).visible).toBe(false);
+    expect(workLineModel("Completed", [], Date.parse(end)).visible).toBe(false);
+    expect(workLineModel(null, null, Date.parse(end)).visible).toBe(false);
+    expect(workLineModel("Completed", null, Date.parse(end)).summary).not.toContain("unavailable");
+  });
+  it("reads Working with the elapsed time when known, without placeholders, while active", () => {
+    expect(workLineModel("Running", null, Date.parse(end))).toMatchObject({
+      summary: "Working",
+      visible: true,
+      active: true,
+    });
     const model = workLineModel("Running", [step("Command", { ended_at: null })], Date.parse(start) + 5000);
-    expect(model.summary).toBe("Working for 5s · 1 command");
+    expect(model.summary).toBe("Working · 5s · 1 command");
     expect(model.steps[0]?.completion).toBe("In progress");
   });
   it("preserves reported reasoning and metadata without inventing missing detail", () => {

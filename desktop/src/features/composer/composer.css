@@ -22,6 +22,26 @@
   margin-top: var(--space-2);
 }
 
+/* Home's start composer is one card: its text area has no box of its own inside it. */
+.composer[data-presentation="start"] .composer-field {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.composer[data-presentation="start"] .composer-field:focus-within {
+  outline: none;
+}
+
+.composer[data-presentation="start"] .composer-input,
+.composer[data-presentation="start"] .composer-highlight-text {
+  padding: var(--space-1) var(--space-2);
+}
+
+.home-start-composer .composer[data-presentation="start"]:focus-within {
+  border-color: var(--color-focus-ring);
+}
+
 /* The field: one native text area over a layer that tints the skill names. */
 .composer-field {
   position: relative;
@@ -85,37 +105,51 @@
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
-/* The control row: Refine at the start, the agent controls, the mode and Send at the end. */
+/*
+ * The control row: the project (Home) or the mode at the start, then the One session destination,
+ * the model chip and Send at the end. Send and Stop are 28 px squares of radius 6 with the accent
+ * fill; a disabled Send keeps its shape and fades its fill, so "cannot send yet" reads at a glance.
+ */
 .composer-controls {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2-5) var(--space-3);
+  gap: var(--space-2-5);
   align-items: center;
-  justify-content: flex-end;
+  min-width: 0;
 }
 
-/*
- * Send and Stop are round primary buttons, as tall as the small pop-ups beside them. A disabled
- * Send keeps its shape and loses its accent fill, so "cannot send yet" reads at a glance.
- */
 .composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
-  width: var(--size-control-height-small);
-  height: var(--size-control-height-small);
+  flex: none;
+  width: var(--size-toolbar-item);
+  height: var(--size-toolbar-item);
   padding: 0;
-  border-radius: var(--radius-round);
+  border-radius: var(--radius-medium);
 }
 
-/* Refine: a quiet bordered button with its sparkle, as tall as the Send circle. */
-.composer-refine .ps-button[data-size="small"]:not([data-icon-only="true"]) {
-  gap: var(--space-2);
+.composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"]:disabled {
+  color: var(--color-accent-text);
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
+}
+
+/* The mode: a segmented control of 12 px items on a 20 px line, 24 px tall with its inset. */
+.composer-controls .ps-segmented[data-size="small"] {
+  flex: none;
+  height: auto;
+  padding: var(--space-1);
+  border-radius: var(--radius-medium);
+}
+
+.composer-controls .ps-segmented[data-size="small"] .ps-segment {
+  padding: 1px var(--space-3);
+  font-size: var(--font-size-caption);
+  line-height: 20px;
+  border-radius: var(--radius-small);
 }
 
 .composer-session-destination {
-  color: var(--color-text-secondary);
-  font-size: var(--font-size-caption);
-  max-width: 14rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  flex: none;
+  font-size: 11.5px;
+  color: var(--color-accent);
   white-space: nowrap;
 }
 
@@ -124,24 +158,50 @@
   min-width: 0;
 }
 
-.composer-refine,
-.composer-agent-controls {
+/* The model chip: 12 px secondary text and a small chevron, filled only on hover. */
+.composer-options {
   display: inline-flex;
-  gap: var(--space-2-5);
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.composer-chip {
+  display: inline-flex;
+  gap: var(--space-2);
   align-items: center;
   min-width: 0;
-}
-
-.composer-agent-controls .ps-popup {
-  max-width: 180px;
-}
-
-/* A model or level with nothing else to choose reads as text, not as a pop-up (D12). */
-.composer-agent-static {
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--font-size-callout);
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: default;
+}
+
+.composer-chip:hover,
+.composer-chip[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+
+.composer-chip:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.composer-chip > svg {
+  flex: none;
+}
+
+.composer-chip-text {
+  min-width: 0;
+  max-width: 220px;
+  overflow: hidden;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
   text-overflow: ellipsis;
   white-space: nowrap;
 }

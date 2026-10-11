@@ -10,8 +10,10 @@ import {
   openFixtureDocument,
   PANEL_THREAD,
   pointAtWord,
+  messageMode,
   POINTED_COMPOSER,
   READER_FRAME,
+  setMessageMode,
   showPanelList,
 } from "./fixture-project.mjs";
 
@@ -52,14 +54,14 @@ export async function run(app) {
     const composer = document.querySelector(${JSON.stringify(POINTED_COMPOSER)});
     return {
       draftId: composer?.dataset.draftId ?? null,
-      mode: composer?.querySelector('select[aria-label="Message mode"]')?.value ?? null,
       quote: composer?.querySelector(".comment-composer-quote")?.textContent ?? null,
       focused: composer?.contains(document.activeElement) ?? false,
     };
   })()`);
-  if (composer.mode !== "ask")
+  const openedMode = await messageMode(window, POINTED_COMPOSER);
+  if (openedMode !== "ask")
     throw new StepFailure(
-      `The composer opened in ${String(composer.mode)}; expected ask.`,
+      `The composer opened in ${String(openedMode)}; expected ask.`,
     );
   if (!composer.focused)
     throw new StepFailure("The composer did not take keyboard focus.");
@@ -85,10 +87,9 @@ export async function run(app) {
 
   // Alt+2 and Alt+1 switch the composer's mode.
   await window.press("1", { alt: true });
-  await window.waitUntil("Alt+1 to choose Comment", () =>
-    window.evaluate(
-      `document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} select[aria-label="Message mode"]`)})?.value === "comment"`,
-    ),
+  await window.waitUntil(
+    "Alt+1 to choose Comment",
+    async () => (await messageMode(window, POINTED_COMPOSER)) === "comment",
   );
 
   // Escape cancels the composer and keeps the mode; a second Escape (now in the frame) leaves it.
@@ -126,9 +127,7 @@ export async function run(app) {
   await window.screenshot("02-selection-bar");
   await window.click('.selection-comment-bar button[aria-label="Edit"]');
   await window.waitForSelector(`${POINTED_COMPOSER} .composer textarea`);
-  const editMode = await window.evaluate(
-    `document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} select[aria-label="Message mode"]`)})?.value ?? null`,
-  );
+  const editMode = await messageMode(window, POINTED_COMPOSER);
   if (editMode !== "agent")
     throw new StepFailure(
       `Edit opened the composer in ${String(editMode)}; expected agent.`,
@@ -143,11 +142,7 @@ export async function run(app) {
   // REQ-090.6: a posted comment stays in the text as a pin at the end of its word, the word tinted; the
   // pin opens the thread in the Discussions panel.
   await pointAtWord(window, "c", "small");
-  await window.evaluate(`(() => {
-    const select = document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} select[aria-label="Message mode"]`)});
-    select.value = "comment";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-  })()`);
+  await setMessageMode(window, POINTED_COMPOSER, "comment");
   await window.click(`${POINTED_COMPOSER} .composer textarea`);
   await window.type("E2E pinned comment");
   await window.press("Enter");
