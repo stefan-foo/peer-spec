@@ -55,6 +55,9 @@ export function ReviewBar({
   });
   const changes = counts.reduce((total, file) => total + file.count, 0);
   const scope = `${String(changes)} ${changes === 1 ? "change" : "changes"} in ${String(counts.length)} ${counts.length === 1 ? "file" : "files"}`;
+  const fileCounts = counts
+    .map(({ path, count }) => `${String(count)} ${count === 1 ? "change" : "changes"} in ${path}`)
+    .join(" · ");
   return (
     <div
       ref={bar}
@@ -67,10 +70,8 @@ export function ReviewBar({
       }}
     >
       <div className="reader-review-row">
-        <span className="reader-review-counts">
-          {counts
-            .map(({ path, count }) => `${String(count)} ${count === 1 ? "change" : "changes"} in ${path}`)
-            .join(" · ")}
+        <span className="reader-review-counts" title={fileCounts}>
+          {fileCounts}
         </span>
         {source ? (
           <Button disabled={busy || !canShowRead} onClick={onShowRead}>
@@ -83,7 +84,7 @@ export function ReviewBar({
                 className="reader-review-position"
                 aria-label={`Change ${String(position.index)} of ${String(position.total)}`}
               >
-                {position.index} of {position.total}
+                Change {position.index} of {position.total}
               </span>
             )}
             <Tooltip label="Previous suggested change" shortcut="[ or K">
