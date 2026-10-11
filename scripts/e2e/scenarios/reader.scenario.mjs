@@ -3,8 +3,8 @@
 import { StepFailure } from "../window.mjs";
 import { addFixtureProject, openFixtureDocument, READER_FRAME, selectedFileTab } from "./fixture-project.mjs";
 
-const SCROLLER = ".content-view:has(main.reader) .content-surface-scroller";
-const OVERVIEW = ".content-view:has(main.reader) .reader-overview";
+const SCROLLER = "main.reader .content-surface-scroller";
+const OVERVIEW = "main.reader .reader-overview";
 
 export const name = "reader";
 export const description = "add the fixture project and read its requirements";
