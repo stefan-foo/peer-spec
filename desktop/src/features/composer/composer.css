@@ -45,7 +45,7 @@
 /* The field: one native text area over a layer that tints the skill names. */
 .composer-field {
   position: relative;
-  background: var(--color-field);
+  background: var(--color-content);
   border: 1px solid color-mix(in srgb, var(--color-separator) 75%, transparent);
   border-radius: var(--radius-field);
 }
@@ -112,7 +112,6 @@
  */
 .composer-controls {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2-5);
   align-items: center;
   min-width: 0;
@@ -140,6 +139,7 @@
 }
 
 .composer-controls .ps-segmented[data-size="small"] .ps-segment {
+  height: auto;
   padding: 1px var(--space-3);
   font-size: var(--font-size-caption);
   line-height: 20px;
@@ -170,7 +170,7 @@
   gap: var(--space-2);
   align-items: center;
   min-width: 0;
-  height: var(--size-control-height);
+  height: var(--size-toolbar-item);
   padding: 0 var(--space-2-5);
   font: inherit;
   font-size: var(--font-size-caption);
@@ -185,6 +185,12 @@
 .composer-chip[aria-expanded="true"] {
   color: var(--color-text);
   background: var(--color-borderless-hover);
+}
+
+.composer-chip[data-choice="none"] {
+  color: var(--color-text-secondary);
+  cursor: default;
+  background: transparent;
 }
 
 .composer-chip:focus-visible {

@@ -48,6 +48,26 @@
   display: flex;
   flex: 1 1 auto;
   min-height: 0;
+  animation: settings-enter var(--dur-slow) var(--ease-enter);
+}
+
+@keyframes settings-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-body {
+    animation: settings-fade var(--dur-fast) linear;
+  }
+}
+
+@keyframes settings-fade {
+  from {
+    opacity: 0;
+  }
 }
 
 .settings-nav {
@@ -63,8 +83,8 @@
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  height: var(--size-control-height);
-  margin: var(--space-4) var(--space-4) 0;
+  height: var(--size-toolbar-item);
+  margin: var(--space-3-5) var(--space-3) 0;
   padding: 0 var(--space-2-5);
   color: var(--color-text-tertiary);
   background: var(--color-field);
@@ -140,8 +160,8 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  max-width: calc(720px + 2 * var(--space-6));
-  padding: var(--space-6) var(--space-6) var(--space-5);
+  max-width: calc(720px + 80px);
+  padding: 26px 40px var(--space-5);
 }
 
 .settings-empty {
@@ -170,7 +190,7 @@
 .settings-page-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 0 var(--space-6) var(--space-6);
+  padding: 0 40px 60px;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -454,12 +474,34 @@
    * The label takes its full width (one line) while the window allows, and wraps at its longest
    * word before it would overflow; the control column shrinks, so the two never overlap.
    */
-  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) 240px;
   column-gap: var(--space-4);
   align-items: center;
   min-height: var(--size-row-height);
   padding: var(--space-3-5) 0;
   border-bottom: 1px solid var(--color-separator);
+}
+
+.settings-view .ps-popup-select {
+  height: var(--size-toolbar-item);
+  box-shadow: none;
+}
+
+.settings-view .ps-popup-chevrons {
+  color: var(--color-text-secondary);
+  background: transparent;
+}
+
+@media (max-width: 760px) {
+  .settings-header,
+  .settings-page-scroll {
+    padding-inline: var(--space-5);
+  }
+
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-3);
+  }
 }
 
 .settings-row-heading {
@@ -471,6 +513,13 @@
 
 .settings-row-label {
   min-width: 0;
+}
+
+.settings-row-description {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-tertiary);
 }
 
 .settings-row-control {
@@ -485,15 +534,15 @@
  * and reasoning pop-ups nested in a model pair size themselves (.agent-model-choice).
  */
 .settings-row-control > .ps-popup {
-  flex: 0 0 250px;
-  width: 250px;
+  flex: 0 1 240px;
+  width: 240px;
 }
 
 /* A text field of a row, like the dialogs' fields and as wide as a row's pop-up. */
 .settings-text-input {
   box-sizing: border-box;
-  flex: 0 0 250px;
-  width: 250px;
+  flex: 0 1 240px;
+  width: 240px;
   min-width: 0;
   height: var(--size-control-height);
   padding: 0 var(--space-2-5);
@@ -737,7 +786,7 @@
   gap: var(--space-3);
   align-items: center;
   min-width: 0;
-  max-width: calc(152px + 96px + var(--space-3));
+  max-width: 240px;
 }
 
 .agent-model-choice > .ps-popup:nth-last-child(2) {
@@ -748,7 +797,7 @@
 
 .agent-model-choice > .ps-popup:last-child {
   flex: 0 1 96px;
-  min-width: 88px;
+  min-width: 72px;
 }
 
 .agent-model-warning {
@@ -782,7 +831,7 @@
   display: flex;
   gap: var(--space-3);
   align-items: center;
-  width: 250px;
+  width: 240px;
 }
 
 .settings-slider {

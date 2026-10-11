@@ -92,6 +92,28 @@ export async function run(app) {
     async () => (await messageMode(window, POINTED_COMPOSER)) === "comment",
   );
 
+  // Shared mode segments keep their labels inside equal-width pills; empty Comment has no options
+  // ellipsis and uses the same disabled square Send as the thread and Home composers.
+  const controls = await window.evaluate(`(() => {
+    const composer = document.querySelector(${JSON.stringify(POINTED_COMPOSER)});
+    const segments = [...composer.querySelectorAll('[role="radiogroup"][aria-label="Message mode"] [role="radio"]')];
+    const widths = segments.map((segment) => segment.getBoundingClientRect().width);
+    const labelsFit = segments.every((segment) => {
+      const range = document.createRange(); range.selectNodeContents(segment);
+      const text = range.getBoundingClientRect(), box = segment.getBoundingClientRect();
+      return text.left >= box.left + 4 && text.right <= box.right - 4;
+    });
+    const send = composer.querySelector('button[data-variant="prominent"]');
+    const rect = send.getBoundingClientRect();
+    return { widths, labelsFit, options: composer.querySelector('.composer-options') !== null,
+      disabled: send.disabled, square: Math.abs(rect.width - rect.height) < 1 };
+  })()`);
+  if (!controls.labelsFit || Math.max(...controls.widths) - Math.min(...controls.widths) > 1 ||
+      controls.options || !controls.disabled || !controls.square) {
+    throw new StepFailure(`The comment controls are misaligned: ${JSON.stringify(controls)}.`);
+  }
+  await window.screenshot("01b-comment-composer");
+
   // Escape cancels the composer and keeps the mode; a second Escape (now in the frame) leaves it.
   await window.press("Escape");
   await window.waitUntil("the composer to close", () =>

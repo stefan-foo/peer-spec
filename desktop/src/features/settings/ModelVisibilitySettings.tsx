@@ -5,7 +5,12 @@ import type { AgentModel, ModelVisibility } from "../../generated/bindings";
 import { saveModelVisibility } from "../../ipc/agentSettings";
 import { describeFailure } from "../../ipc/host";
 import { agentModelKey, capitalized } from "./agentChoice";
-import { type VisibilityView, toggledVisibility, visibilityView } from "./modelVisibility";
+import {
+  type VisibilityView,
+  canToggleVisibility,
+  toggledVisibility,
+  visibilityView,
+} from "./modelVisibility";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 
@@ -85,12 +90,18 @@ export function ModelVisibilitySettings({
                   {discovered.map((model) => {
                     const key = agentModelKey(model);
                     const shown = view.shownModels.has(key);
+                    const canChange = canToggleVisibility(discovered, view, { model: key, shown: !shown });
                     return (
                       <label key={key} className="settings-check">
                         <input
                           type="checkbox"
                           checked={shown}
-                          disabled={choice.busy || (shown && view.shownModels.size === 1)}
+                          disabled={choice.busy || !canChange}
+                          title={
+                            !canChange
+                              ? "At least one model and a supported reasoning level must stay shown"
+                              : undefined
+                          }
                           onChange={(event) => {
                             change({ model: key, shown: event.target.checked });
                           }}
@@ -105,12 +116,18 @@ export function ModelVisibilitySettings({
                 <div className="settings-checks" role="group" aria-label="Reasoning levels shown in pickers">
                   {view.efforts.map((effort) => {
                     const shown = view.shownEfforts.has(effort);
+                    const canChange = canToggleVisibility(discovered, view, { effort, shown: !shown });
                     return (
                       <label key={effort} className="settings-check">
                         <input
                           type="checkbox"
                           checked={shown}
-                          disabled={choice.busy || (shown && view.shownEfforts.size === 1)}
+                          disabled={choice.busy || !canChange}
+                          title={
+                            !canChange
+                              ? "At least one reasoning level must stay shown for every shown model"
+                              : undefined
+                          }
                           onChange={(event) => {
                             change({ effort, shown: event.target.checked });
                           }}

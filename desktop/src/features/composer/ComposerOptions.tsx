@@ -22,13 +22,12 @@ function integrationsText(configuration: {
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
  * (`conversations-review.md` §6.2). The menu lists the models the provider advertises (hidden models
- * and levels of Settings > Agent > Advanced are not offered; the one this discussion already uses
- * stays listed so its choice is never shown as something else), the reasoning efforts of the chosen
+ * and levels of Settings > Agent > Advanced are not offered), the reasoning efforts of the chosen
  * model, Refresh models, the integrations the message uses and Refine prompt. Choosing saves the
  * discussion's own selection and leaves the Settings defaults alone. The launch discovers the
  * models (SPEC-014 D12); until a discovery settled with models the menu offers to load them.
  * Discovery never happens because a composer rendered. A composer without agent controls (a
- * Comment) keeps only the Refine prompt entry, behind a quiet "more" button.
+ * Comment) shows no model control. One model at one level is plain text without a menu.
  */
 export function ComposerOptions({
   session,
@@ -95,9 +94,6 @@ export function ComposerOptions({
         },
       });
     } else {
-      if (selected === undefined && modelValue !== "") {
-        actions.push({ id: "current-model", label: name, checked: true, disabled: true, onSelect: close });
-      }
       for (const model of onlyModel ? [] : available) {
         actions.push({
           id: `model:${agentModelKey(model)}`,
@@ -111,7 +107,7 @@ export function ComposerOptions({
       }
       if (selected !== undefined) {
         const levels = selected.reasoning_efforts;
-        const offered = effort !== "" && !levels.includes(effort) ? [effort, ...levels] : levels;
+        const offered = levels;
         if (offered.length > 1) {
           actions.push({
             label: "Reasoning effort",
@@ -155,17 +151,31 @@ export function ComposerOptions({
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
+  if (!agentControls) return <></>;
+  if (onlyModel && onlyEffort && !models.discovering) {
+    return (
+      <span className="composer-options">
+        <span
+          className="composer-chip"
+          data-choice="none"
+          title="Only this model and reasoning level are shown (Settings › Agent › Advanced)"
+        >
+          <span className="composer-chip-text">{chipText}</span>
+        </span>
+      </span>
+    );
+  }
+
   return (
     <span className="composer-options">
       <button
         ref={button}
         type="button"
         className="composer-chip"
-        data-choice={agentControls && onlyModel && onlyEffort ? "none" : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={agentControls ? `Model and options: ${chipText}` : "Message options"}
-        title={agentControls ? "Model, reasoning effort and prompt options" : "Message options"}
+        aria-label={`Model and options: ${chipText}`}
+        title="Model, reasoning effort and prompt options"
         onClick={() => {
           setOpen((shown) => !shown);
         }}
@@ -176,14 +186,8 @@ export function ComposerOptions({
           }
         }}
       >
-        {agentControls ? (
-          <>
-            <span className="composer-chip-text">{chipText}</span>
-            <Icon name="menu" size={11} />
-          </>
-        ) : (
-          <Icon name="more" size={14} />
-        )}
+        <span className="composer-chip-text">{chipText}</span>
+        <Icon name="menu" size={11} />
       </button>
       {open && (
         <MenuPopup
