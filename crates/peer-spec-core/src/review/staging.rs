@@ -4,17 +4,22 @@
 //! identity and bytes are the operation's own, never by filename-prefix scan or while reserved.
 use super::{source_changes::Journal, types::*};
 use crate::journal::{Observation, StepKind, Steps};
+use crate::platform::{self, AccessMode};
+use crate::spec_path::SpecPath;
 use crate::{Cancellation, WorkbenchError, files};
-use std::ffi::CString;
 use std::fs::File;
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::MetadataExt;
 
 const CONTAINER: &str = ".peer-spec";
 
 /// The staging directory's specification-relative path, as journaled.
 pub(super) fn relative_path(operation: &SourceOperation) -> String {
     format!("{CONTAINER}/{}", operation.id)
+}
+
+/// The original slot of the `index`-th exchange inside the staging directory, where the
+/// move-aside path keeps the target it moved away (SPEC-008 design §4.5).
+pub(super) fn original_name(index: usize) -> String {
+    format!("original-{index}")
 }
 
 /// Creates the private operation directory after journaling `StagingIntent`, then journals its
@@ -32,23 +37,20 @@ pub(super) fn create(
         Some(&path),
         &Observation::default(),
     )?;
-    let container_name = c".peer-spec";
-    // SAFETY: the fixed single-component name is relative to the held source-root descriptor.
-    if unsafe { libc::mkdirat(root.as_raw_fd(), container_name.as_ptr(), 0o700) } != 0 {
-        let error = std::io::Error::last_os_error();
-        if error.kind() != std::io::ErrorKind::AlreadyExists {
-            return Err(error.into());
-        }
+    // The fixed single-component name is relative to the held source-root descriptor.
+    if let Err(error) =
+        platform::create_child_directory(root, CONTAINER.as_ref(), AccessMode::OWNER_ONLY_DIRECTORY)
+        && error.kind() != std::io::ErrorKind::AlreadyExists
+    {
+        return Err(error.into());
     }
     let container = files::open_child(root, CONTAINER, true)?;
-    root.sync_all()?;
-    // SAFETY: a validated UUID is one component below the no-follow container descriptor.
-    if unsafe { libc::mkdirat(container.as_raw_fd(), name.as_ptr(), 0o700) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
+    platform::sync_directory(root)?;
+    // A validated UUID is one component below the no-follow container descriptor.
+    platform::create_child_directory(&container, name.as_ref(), AccessMode::OWNER_ONLY_DIRECTORY)?;
     let directory = files::open_child(&container, &operation.id, true)?;
-    directory.sync_all()?;
-    container.sync_all()?;
+    platform::sync_directory(&directory)?;
+    platform::sync_directory(&container)?;
     journal.record(
         &operation.id,
         StepKind::StagingCreated,
@@ -113,12 +115,12 @@ fn open_existing(root: &File, operation: &SourceOperation) -> Result<Option<File
     Ok(Some(directory))
 }
 
-fn operation_name(operation: &SourceOperation) -> Result<CString, WorkbenchError> {
+/// The operation's staging directory name: its ID, which must be a UUID.
+fn operation_name(operation: &SourceOperation) -> Result<&str, WorkbenchError> {
     uuid::Uuid::parse_str(&operation.id).map_err(|_| {
         WorkbenchError::RecoveryRequired("Invalid source operation identity.".into())
     })?;
-    CString::new(operation.id.as_str())
-        .map_err(|_| WorkbenchError::RecoveryRequired("Invalid source operation identity.".into()))
+    Ok(operation.id.as_str())
 }
 
 /// Whether a settled operation still has to remove its staging: it settled `Applied`, `Failed` or
@@ -203,7 +205,7 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
     let directory = match files::open_child(&container, &operation.id, true) {
         Ok(directory) => directory,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            container.sync_all()?;
+            platform::sync_directory(&container)?;
             return Ok(());
         }
         Err(error) => return Err(error.into()),
@@ -227,21 +229,11 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
     }
     let names = files::names_with_cancellation(&directory, &Cancellation::new())?;
     for name in &names {
-        let exchange = operation
-            .exchanges
-            .iter()
-            .find(|exchange| &exchange.stage_name == name)
-            .filter(|exchange| {
-                steps
-                    .last(StepKind::StageIntent, Some(&exchange.relative_path))
-                    .and_then(|step| step.observed.stage_name.as_deref())
-                    == Some(name.as_str())
-            })
-            .ok_or_else(|| {
-                WorkbenchError::Conflict(format!(
-                    "The private staging directory contains an unexpected entry \"{name}\"; it is retained."
-                ))
-            })?;
+        let (exchange, entry) = journaled_entry(operation, steps, name).ok_or_else(|| {
+            WorkbenchError::Conflict(format!(
+                "The private staging directory contains an unexpected entry \"{name}\"; it is retained."
+            ))
+        })?;
         let replacement = operation
             .application
             .replacements
@@ -254,12 +246,18 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
             })?;
         let file = files::open_child(&directory, name, false)?;
         let metadata = file.metadata()?;
-        if !metadata.is_file() || metadata.nlink() != 1 {
+        if !metadata.is_file() || platform::link_count(&file)? != 1 {
             return Err(WorkbenchError::Conflict(format!(
                 "Staging entry \"{name}\" is not a private ordinary file; it is retained."
             )));
         }
-        if !owned_stage(&directory, name, exchange, replacement, operation, steps)? {
+        let owned = match entry {
+            StagingEntry::Stage => {
+                owned_stage(&directory, name, exchange, replacement, operation, steps)?
+            }
+            StagingEntry::Original => owned_original(&directory, name, exchange, operation, steps)?,
+        };
+        if !owned {
             return Err(WorkbenchError::Conflict(format!(
                 "Staging entry \"{name}\" holds bytes this operation did not write or displace; it is retained."
             )));
@@ -272,15 +270,74 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
         }
         files::remove_entry(&directory, name, false)?;
     }
-    directory.sync_all()?;
+    platform::sync_directory(&directory)?;
     if files::identity(&files::open_child(&container, &operation.id, true)?)? != identity {
         return Err(WorkbenchError::Conflict(
             "The private staging directory changed; its contents are retained.".into(),
         ));
     }
     files::remove_entry(&container, &operation.id, true)?;
-    container.sync_all()?;
+    platform::sync_directory(&container)?;
     Ok(())
+}
+
+/// Which journaled name of an exchange a staging entry is.
+#[derive(Clone, Copy)]
+enum StagingEntry {
+    /// The stage name its `StageIntent` row recorded.
+    Stage,
+    /// The original slot its `OriginalMoveIntent` row recorded (move-aside path).
+    Original,
+}
+
+/// The exchange and kind of entry that the journal attributes `name` to, if any.
+fn journaled_entry<'a>(
+    operation: &'a SourceOperation,
+    steps: &Steps,
+    name: &str,
+) -> Option<(&'a Exchange, StagingEntry)> {
+    operation.exchanges.iter().find_map(|exchange| {
+        let path = Some(exchange.relative_path.as_str());
+        let stage = steps
+            .last(StepKind::StageIntent, path)
+            .and_then(|step| step.observed.stage_name.as_deref());
+        if exchange.stage_name == name && stage == Some(name) {
+            return Some((exchange, StagingEntry::Stage));
+        }
+        let original = steps
+            .last(StepKind::OriginalMoveIntent, path)
+            .and_then(|step| step.observed.original_name.as_deref());
+        (original == Some(name)).then_some((exchange, StagingEntry::Original))
+    })
+}
+
+/// An original slot entry is the operation's own when it holds the reviewed before bytes under
+/// the reviewed identity or the identity its `OriginalMoved` row observed.
+fn owned_original(
+    directory: &File,
+    name: &str,
+    exchange: &Exchange,
+    operation: &SourceOperation,
+    steps: &Steps,
+) -> Result<bool, WorkbenchError> {
+    let current = files::read_verified_file_with_cancellation(
+        directory,
+        &SpecPath::name(name)?,
+        files::ASSET_LIMIT,
+        &Cancellation::new(),
+    )?;
+    let moved = steps
+        .last(StepKind::OriginalMoved, Some(&exchange.relative_path))
+        .and_then(|step| step.observed.identity.as_deref());
+    let before = operation
+        .application
+        .inventory
+        .iter()
+        .find(|entry| entry.relative_path == exchange.relative_path);
+    Ok(before.is_some_and(|before| {
+        before.digest == files::digest(&current.bytes)
+            && (before.identity == current.identity || moved == Some(current.identity.as_str()))
+    }))
 }
 
 /// A stage entry is the operation's own when it is the staged file (its `Staged` identity and
@@ -303,7 +360,7 @@ fn owned_stage(
     };
     let current = files::read_verified_file_with_cancellation(
         directory,
-        &files::relative_path(name)?,
+        &SpecPath::name(name)?,
         files::ASSET_LIMIT,
         &Cancellation::new(),
     )?;

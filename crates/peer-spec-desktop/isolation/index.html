@@ -1,0 +1,14 @@
+<!doctype html>
+<!--
+  Tauri's Isolation application (tauri.conf.json `app.security.pattern`, SPEC-008 D24). Tauri loads it in a
+  hidden frame of every application window and passes each IPC message of the main frame through it, where it
+  is encrypted with a key created at launch; the host refuses messages it cannot decrypt.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Peer Spec isolation</title>
+  <script src="isolation.js"></script>
+</head>
+<body></body>
+</html>

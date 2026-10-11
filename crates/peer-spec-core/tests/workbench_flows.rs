@@ -13,11 +13,13 @@ impl Fixture {
         let root = std::env::temp_dir().join(format!("peer-spec-flow-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         Self {
-            root: std::fs::canonicalize(root).unwrap(),
+            root: canonical(root),
         }
     }
+    /// The native path of a `/`-separated fixture path, as the core reports paths.
     fn path(&self, name: &str) -> PathBuf {
-        self.root.join(name)
+        name.split('/')
+            .fold(self.root.clone(), |path, name| path.join(name))
     }
     fn write(&self, name: &str, bytes: &[u8]) {
         let path = self.path(name);
@@ -37,6 +39,16 @@ fn text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
+/// The canonical spelling the core reports for an existing fixture folder: `realpath`, without
+/// the Windows verbatim prefix (temporary fixture folders always have an ordinary spelling).
+fn canonical(path: impl AsRef<Path>) -> PathBuf {
+    let path = std::fs::canonicalize(path).unwrap();
+    match path.to_str().and_then(|text| text.strip_prefix(r"\\?\")) {
+        Some(ordinary) => PathBuf::from(ordinary),
+        None => path,
+    }
+}
+
 #[test]
 fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
     let fixture = Fixture::new();
@@ -44,14 +56,17 @@ fn discovers_both_roots_filters_cached_catalog_and_reopens_exact_source() {
     fixture.write("project/.specs/Retry policy/README.md", source.as_bytes());
     fixture.write("project/specs/Accounts/design.markdown", b"# Accounts\n");
     fixture.write("outside/Secret/README.md", b"# Outside\n");
-    std::os::unix::fs::symlink(
+    symlink(
         fixture.path("outside"),
         fixture.path("project/.specs/linked"),
-    )
-    .unwrap();
+    );
     let app = fixture.app();
     let added = app
-        .add_project(text(&fixture.path("project")), "Páyments")
+        .add_project(
+            text(&fixture.path("project")),
+            "Páyments",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(added.catalog.projects[0].specifications.len(), 2);
     assert_eq!(
@@ -101,7 +116,11 @@ fn catalog_search_matches_projects_and_specifications_without_rescanning_source(
     fixture.write("standalone/Retry notes/README.md", b"# Notes\n");
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Páyments")
+        .add_project(
+            text(&fixture.path("project")),
+            "Páyments",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap()
         .catalog
         .projects
@@ -299,13 +318,21 @@ fn captures_and_resolves_anchors_only_with_verified_file_identity() {
 fn preserves_identity_across_aliases_replacement_and_explicit_locate() {
     let fixture = Fixture::new();
     fixture.write("project/specs/One/README.md", b"# Original\n");
-    std::os::unix::fs::symlink(fixture.path("project"), fixture.path("alias")).unwrap();
+    symlink(fixture.path("project"), fixture.path("alias"));
     let app = fixture.app();
     let first = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let alias = app
-        .add_project(text(&fixture.path("alias")), "Alias")
+        .add_project(
+            text(&fixture.path("alias")),
+            "Alias",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(first.project_id, alias.project_id);
     let old = first.catalog.projects[0].specifications[0].clone();
@@ -344,7 +371,11 @@ fn creation_requires_current_parent_preview_and_never_overwrites() {
     std::fs::create_dir(fixture.path("project")).unwrap();
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let preview = app
         .preview_creation(&project.project_id, ".specs", "New")
@@ -407,7 +438,11 @@ fn empty_specification_locations_disable_discovery_without_blocking_open() {
     fixture.write("standalone/README.md", b"# Standalone\n");
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert_eq!(project.catalog.projects[0].specifications.len(), 1);
 
@@ -471,7 +506,11 @@ fn restart_registers_a_failed_published_creation_once() {
         std::fs::create_dir(fixture.path("project")).unwrap();
         let app = fixture.app();
         let project = app
-            .add_project(text(&fixture.path("project")), "Project")
+            .add_project(
+                text(&fixture.path("project")),
+                "Project",
+                peer_spec_core::ProjectTrust::Trusted,
+            )
             .unwrap();
         let preview = app
             .preview_creation(&project.project_id, ".specs", "Created")
@@ -538,7 +577,11 @@ fn missing_root_retains_history_and_locate_rejects_overlapping_authority() {
     fixture.write("enclosing/README.md", b"# Other specification\n");
     let app = fixture.app();
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let original = project.catalog.projects[0].specifications[0].clone();
     std::fs::rename(fixture.path("project/specs"), fixture.path("moved-root")).unwrap();
@@ -580,12 +623,19 @@ fn branch_removal_and_return_preserve_history_without_missing_root_warnings() {
     fixture.write("project/.specs/Feature/README.md", b"# Feature\n");
     let app = fixture.app();
     let added = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert!(added.catalog.projects[0].warnings.is_empty());
     let original = added.catalog.projects[0].specifications[0].clone();
     let draft = app
-        .start_chat_draft(&original.id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &peer_spec_core::conversations::DiscussionOwner::specification(&original.id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     app.save_draft(&draft.id, draft.revision, "Review", "Retain this draft")
         .unwrap();
@@ -669,7 +719,11 @@ fn specification_folder_names_refresh_until_explicitly_renamed() {
     fixture.write("project/specs/Original/README.md", b"# Source\n");
     let app = fixture.app();
     let added = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let original = added.catalog.projects[0].specifications[0].clone();
     let source = app.read_document(&original.id, "README.md").unwrap();
@@ -743,7 +797,11 @@ fn standalone_name_follows_verified_locate_and_created_title_remains_manual() {
     assert_eq!(moved.title, "Moved");
     assert_eq!(moved.id, original.id);
     let project = app
-        .add_project(text(&fixture.path("project")), "Project")
+        .add_project(
+            text(&fixture.path("project")),
+            "Project",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
         .unwrap();
     let preview = app
         .preview_creation(&project.project_id, "specs", "Folder")
@@ -768,4 +826,17 @@ fn standalone_name_follows_verified_locate_and_created_title_remains_manual() {
         refreshed.projects[0].specifications[0].title,
         "Chosen title"
     );
+}
+
+/// Creates a symbolic link at `link` to `target` (a directory link on Windows when the target
+/// is a directory; Windows needs Developer Mode or the symbolic-link privilege).
+fn symlink(target: impl AsRef<std::path::Path>, link: impl AsRef<std::path::Path>) {
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    if target.as_ref().is_dir() {
+        std::os::windows::fs::symlink_dir(target, link).unwrap();
+    } else {
+        std::os::windows::fs::symlink_file(target, link).unwrap();
+    }
 }

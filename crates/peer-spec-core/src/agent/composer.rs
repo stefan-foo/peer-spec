@@ -13,6 +13,12 @@
 //! draft's specification and saved composer mode (an unposted chat has no waiting request and no
 //! turn in progress). A reply draft of a posted discussion answers as its discussion.
 //!
+//! **Project discussions** (SPEC-014 T5). A project discussion has no specification editing
+//! state: its turns are never queued (T4b), which is how a Parallel sessions specification admits
+//! them, and its provider readiness is read for the project's repository root. Agent mode there
+//! proposes a new specification for review (a creation proposal, SPEC-014 T6–T8), so it is
+//! offered as in a specification's discussion.
+//!
 //! **No process starts.** Provider readiness comes from the discovery cache
 //! ([`ProviderCache::advertised_models`](super::provider_cache::ProviderCache::advertised_models)
 //! for the specification's working directory, which a project-level Codex configuration can make
@@ -28,13 +34,15 @@
 //! (`require_editing_admission`), so a stale state can enable a send that is then refused with
 //! the matching typed error, never the other way round.
 use super::{
-    AgentConfiguration, AgentModel, choice, persistence, policy,
+    AgentConfiguration, AgentModel, ClaudeCodeSettings, CodexSettings, ModelRef, ProviderKind,
+    choice, persistence,
+    providers::codex::executable,
     repository::RepositoryContext,
     scheduling::{EditingMode, options_at},
 };
 use crate::{
     Workbench, WorkbenchError,
-    conversations::{ComposerPreferences, DiscussionComposerMode},
+    conversations::{ComposerPreferences, DiscussionComposerMode, DiscussionOwner},
 };
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -43,6 +51,7 @@ use std::path::Path;
 /// What the editing composer mode does with a submission: it starts an agent turn, or hands the
 /// draft to the specification's worker ("Submit work").
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum EditingAction {
     Agent,
     SubmitWork,
@@ -51,24 +60,28 @@ pub enum EditingAction {
 /// The model and reasoning effort the composer's next submission would use: the discussion's saved
 /// choice, else (for a Single worker submission) the worker override, else the Settings defaults.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerSelection {
-    pub model: String,
+    pub model: ModelRef,
     pub reasoning_effort: String,
 }
 
 /// Why the composer cannot send now. Interfaces map each reason to text and, where it applies, to
 /// the action that resolves it; none is a transient interface state.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SendUnavailableReason {
-    /// No provider settings were saved: configure Codex in Settings.
+    /// No default model was saved: choose one in Settings.
     ProviderNotConfigured,
     /// The configured executable cannot be used (it is missing, not absolute or unsupported here).
     ProviderUnavailable { detail: String },
     /// The selection names no model.
     ModelMissing,
-    /// The selected model is not among the models the provider advertises.
+    /// The selected model is not among the models its provider advertises. `model` is the
+    /// provider's model identifier.
     ModelNotAdvertised { model: String },
-    /// The model does not support the selected reasoning effort.
+    /// The model does not support the selected reasoning effort. `model` is the provider's model
+    /// identifier.
     EffortUnsupported { model: String, effort: String },
     /// The specification's selected editing mode is not effective yet and this discussion has no
     /// waiting request to update; finish or resolve existing editing work first. Ask remains
@@ -78,6 +91,7 @@ pub enum SendUnavailableReason {
 
 /// The composer of one discussion: its next submission and whether it can be sent.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ComposerState {
     /// The persisted composer mode, which the question below assumes.
     pub mode: DiscussionComposerMode,
@@ -93,6 +107,10 @@ pub struct ComposerState {
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
     pub send_unavailable: Option<SendUnavailableReason>,
+    /// The composer offers Agent mode. Every discussion offers it: a specification's proposes
+    /// edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
+    /// offer from the core rather than assume it.
+    pub agent_mode_available: bool,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -106,13 +124,16 @@ pub(super) enum Readiness {
     Discovered(Vec<AgentModel>),
 }
 
-/// The saved provider settings and the readiness of the configured provider.
+/// The saved provider settings and the readiness of every registered provider, so a selection
+/// of any provider is judged by its own provider (D22).
 #[derive(Clone, Debug)]
 pub(super) enum Provider {
+    /// Every provider is turned off in Settings (SPEC-010 E14); nothing can send until one is on.
+    NoneEnabled,
     NotConfigured,
     Configured {
         configuration: AgentConfiguration,
-        readiness: Readiness,
+        readiness: Vec<(ProviderKind, Readiness)>,
     },
 }
 
@@ -122,7 +143,7 @@ pub(super) struct ComposerFacts {
     pub preferences: ComposerPreferences,
     pub selected_mode: EditingMode,
     pub effective_mode: EditingMode,
-    pub worker_override: Option<(String, String)>,
+    pub worker_override: Option<(ModelRef, String)>,
     pub waiting_job_id: Option<String>,
     /// The discussion has a personal provider turn in progress (a Single worker's runs do not count).
     pub has_active_personal_run: bool,
@@ -138,12 +159,12 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let mode_change_pending = facts.selected_mode != facts.effective_mode;
     let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
-        Provider::NotConfigured => None,
+        Provider::NoneEnabled | Provider::NotConfigured => None,
         Provider::Configured { configuration, .. } => {
             let worker = is_worker_submission
                 .then_some(facts.worker_override.as_ref())
                 .flatten()
-                .map(|(model, effort)| (model.as_str(), effort.as_str()));
+                .map(|(model, effort)| (model, effort.as_str()));
             let (model, reasoning_effort) = choice::select_model(
                 None,
                 facts.preferences.model.as_ref(),
@@ -179,6 +200,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         waiting_job_id: facts.waiting_job_id.clone(),
         selection,
         send_unavailable,
+        agent_mode_available: true,
     }
 }
 
@@ -186,7 +208,19 @@ fn provider_reason(
     provider: &Provider,
     selection: Option<&ComposerSelection>,
 ) -> Option<SendUnavailableReason> {
+    if matches!(provider, Provider::NoneEnabled) {
+        return Some(SendUnavailableReason::ProviderUnavailable {
+            detail: "No agent provider is turned on. Turn on Codex or Claude Code in Settings."
+                .into(),
+        });
+    }
     let (Provider::Configured { readiness, .. }, Some(selection)) = (provider, selection) else {
+        return Some(SendUnavailableReason::ProviderNotConfigured);
+    };
+    let Some((_, readiness)) = readiness
+        .iter()
+        .find(|(kind, _)| *kind == selection.model.provider)
+    else {
         return Some(SendUnavailableReason::ProviderNotConfigured);
     };
     let models = match readiness {
@@ -198,13 +232,13 @@ fn provider_reason(
         Readiness::Undiscovered => None,
         Readiness::Discovered(models) => Some(models),
     };
-    if selection.model.is_empty() {
+    if selection.model.model_id.is_empty() {
         return Some(SendUnavailableReason::ModelMissing);
     }
     let models = models?;
-    let Some(model) = models.iter().find(|model| model.id == selection.model) else {
+    let Some(model) = models.iter().find(|model| model.is(&selection.model)) else {
         return Some(SendUnavailableReason::ModelNotAdvertised {
-            model: selection.model.clone(),
+            model: selection.model.model_id.clone(),
         });
     };
     if !model
@@ -212,7 +246,7 @@ fn provider_reason(
         .contains(&selection.reasoning_effort)
     {
         return Some(SendUnavailableReason::EffortUnsupported {
-            model: selection.model.clone(),
+            model: selection.model.model_id.clone(),
             effort: selection.reasoning_effort.clone(),
         });
     }
@@ -221,11 +255,11 @@ fn provider_reason(
 
 /// The rows the composer rules read, in one consistent read.
 struct Rows {
-    specification_id: String,
+    owner: DiscussionOwner,
     preferences: ComposerPreferences,
     selected_mode: EditingMode,
     effective_mode: EditingMode,
-    worker_override: Option<(String, String)>,
+    worker_override: Option<(ModelRef, String)>,
     waiting_job_id: Option<String>,
     has_active_personal_run: bool,
 }
@@ -247,22 +281,38 @@ fn read_conversation_rows(
     let (active_run_id, _) = super::personal_run_ids(connection, conversation_id)?;
     read_rows(
         connection,
-        &conversation.specification_id,
+        conversation.owner()?,
         crate::conversations::preferences::for_conversation(connection, conversation_id)?,
         waiting_job_id,
         active_run_id.is_some(),
     )
 }
 
-/// The rows shared by both targets: the specification's editing state around the given
-/// discussion-specific facts.
+/// The rows shared by both targets: the owner's editing state around the given
+/// discussion-specific facts. A project has no editing state: its turns are admitted directly,
+/// as in Parallel sessions, and it has no worker override.
 fn read_rows(
     connection: &Connection,
-    specification_id: &str,
+    owner: DiscussionOwner,
     preferences: ComposerPreferences,
     waiting_job_id: Option<String>,
     has_active_personal_run: bool,
 ) -> Result<Rows, WorkbenchError> {
+    let specification_id = match &owner {
+        DiscussionOwner::Specification { specification_id } => specification_id.clone(),
+        DiscussionOwner::Project { .. } => {
+            return Ok(Rows {
+                owner,
+                preferences,
+                selected_mode: EditingMode::ParallelSessions,
+                effective_mode: EditingMode::ParallelSessions,
+                worker_override: None,
+                waiting_job_id,
+                has_active_personal_run,
+            });
+        }
+    };
+    let specification_id = specification_id.as_str();
     let (selected, effective): (String, String) = connection.query_row(
         "SELECT selected_mode,effective_mode FROM editing_specs WHERE specification_id=?1",
         [specification_id],
@@ -273,7 +323,7 @@ fn read_rows(
     };
     let options = options_at(connection, Some(specification_id))?.0;
     Ok(Rows {
-        specification_id: specification_id.to_owned(),
+        owner,
         preferences,
         selected_mode: decode(selected)?,
         effective_mode: decode(effective)?,
@@ -326,22 +376,17 @@ impl Workbench {
         if let Some(conversation_id) = &draft.conversation_id {
             return self.composer_state(conversation_id);
         }
+        let owner = draft.owner()?;
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_rows(
-                &transaction,
-                &draft.specification_id,
-                draft.composer_preferences,
-                None,
-                false,
-            )?
+            read_rows(&transaction, owner, draft.composer_preferences, None, false)?
         };
         self.compose_rows(rows)
     }
 
     fn compose_rows(&self, rows: Rows) -> Result<ComposerState, WorkbenchError> {
-        let provider = self.provider_facts(&rows.specification_id)?;
+        let provider = self.provider_facts(&rows.owner)?;
         Ok(compose(&ComposerFacts {
             preferences: rows.preferences,
             selected_mode: rows.selected_mode,
@@ -353,49 +398,106 @@ impl Workbench {
         }))
     }
 
-    /// The saved provider settings and what the discovery cache knows of the configured provider:
-    /// the discovery from the specification's working directory, which is what its admission
-    /// validates against (a project-level Codex configuration can change the models), else any
-    /// discovery for the same executable and configuration.
-    fn provider_facts(&self, specification_id: &str) -> Result<Provider, WorkbenchError> {
-        let Some(configuration) =
-            persistence::configuration_at(self.core.directory(), || self.core.reads())?
-        else {
+    /// The saved provider settings and what is known of every registered provider.
+    fn provider_facts(&self, owner: &DiscussionOwner) -> Result<Provider, WorkbenchError> {
+        let settings = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        if !settings.codex.enabled && !settings.claude.enabled {
+            return Ok(Provider::NoneEnabled);
+        }
+        let Some(saved) = settings.configuration else {
             return Ok(Provider::NotConfigured);
         };
-        let readiness = match policy::verify_binary(Path::new(&configuration.executable_path)) {
-            Err(WorkbenchError::Unavailable(detail)) => Readiness::Unavailable(detail),
-            Err(error) => return Err(error),
-            Ok(()) => {
-                let cache = self.core.provider_cache();
-                let working_directory = self.working_directory(specification_id)?;
-                match cache
-                    .advertised_models(&configuration, &working_directory)
-                    .or_else(|| cache.known_models(&configuration))
-                {
-                    Some(models) => Readiness::Discovered(models),
-                    None => Readiness::Undiscovered,
-                }
-            }
-        };
+        let (configuration, unresolved) = resolve_for_composer(saved.clone(), |saved| {
+            persistence::resolved(saved, &settings.codex)
+        })?;
+        let readiness = ProviderKind::all()
+            .iter()
+            .map(|&kind| {
+                Ok((
+                    kind,
+                    match (kind, &unresolved) {
+                        (ProviderKind::Codex, Some(detail)) if settings.codex.enabled => {
+                            Readiness::Unavailable(detail.clone())
+                        }
+                        _ => self.readiness(
+                            kind,
+                            &configuration,
+                            &settings.codex,
+                            &settings.claude,
+                            owner,
+                        )?,
+                    },
+                ))
+            })
+            .collect::<Result<_, WorkbenchError>>()?;
         Ok(Provider::Configured {
             configuration,
             readiness,
         })
     }
 
-    /// The provider working directory of a specification: its canonical folder, resolved the way
-    /// an admission resolves it.
-    fn working_directory(
+    /// What is known of `provider` without starting it. For Codex: the discovery from the owner's
+    /// working directory (the specification's folder, or a project's repository root), which is
+    /// what its admission validates against (a project-level Codex configuration can change the
+    /// models), else any discovery for the same executable and configuration. For Claude Code:
+    /// its allowlist while it is turned on; installation and sign-in are checked when a turn
+    /// starts, because checking them here would start a process.
+    fn readiness(
         &self,
-        specification_id: &str,
-    ) -> Result<std::path::PathBuf, WorkbenchError> {
-        let project = {
-            let reads = self.core.reads()?;
-            RepositoryContext::registered_project(&reads, specification_id)?
-        };
-        let path = crate::specification(&self.core.catalog(), specification_id)?.path;
-        Ok(RepositoryContext::resolve(project, Path::new(&path))?.working_directory)
+        provider: ProviderKind,
+        configuration: &AgentConfiguration,
+        codex: &CodexSettings,
+        claude: &ClaudeCodeSettings,
+        owner: &DiscussionOwner,
+    ) -> Result<Readiness, WorkbenchError> {
+        match provider {
+            ProviderKind::Codex if !codex.enabled => Ok(Readiness::Unavailable(
+                "Codex is turned off. Turn it on in Settings, or choose another model.".into(),
+            )),
+            ProviderKind::Codex => {
+                match executable::verify_binary(Path::new(&configuration.executable_path)) {
+                    Err(WorkbenchError::Unavailable(detail)) => Ok(Readiness::Unavailable(detail)),
+                    Err(error) => Err(error),
+                    Ok(()) => {
+                        let cache = self.core.provider_cache();
+                        let working_directory =
+                            RepositoryContext::resolve_owner(&self.core, owner)?.working_directory;
+                        Ok(
+                            match cache
+                                .advertised_models(configuration, &working_directory)
+                                .or_else(|| cache.known_models(configuration))
+                            {
+                                Some(models) => Readiness::Discovered(models),
+                                None => Readiness::Undiscovered,
+                            },
+                        )
+                    }
+                }
+            }
+            ProviderKind::ClaudeCode if claude.enabled => Ok(Readiness::Discovered(
+                super::providers::claude::models::models(),
+            )),
+            ProviderKind::ClaudeCode => Ok(Readiness::Unavailable(
+                "Claude Code is turned off. Turn it on in Settings, or choose another model."
+                    .into(),
+            )),
+            #[cfg(test)]
+            ProviderKind::Fake => Ok(Readiness::Discovered(super::providers::fake::models())),
+        }
+    }
+}
+
+/// The configuration the composer judges: `saved` with its executable resolved by `resolve`.
+/// A saved path that cannot be resolved keeps the saved configuration and returns the typed
+/// reason, which the composer shows as Codex being unavailable instead of failing.
+fn resolve_for_composer(
+    saved: AgentConfiguration,
+    resolve: impl FnOnce(AgentConfiguration) -> Result<AgentConfiguration, WorkbenchError>,
+) -> Result<(AgentConfiguration, Option<String>), WorkbenchError> {
+    match resolve(saved.clone()) {
+        Ok(resolved) => Ok((resolved, None)),
+        Err(WorkbenchError::Unavailable(detail)) => Ok((saved, Some(detail))),
+        Err(error) => Err(error),
     }
 }
 

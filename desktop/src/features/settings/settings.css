@@ -1,0 +1,689 @@
+/*
+ * Settings panel, after the native Settings window (desktop/design/swift-reference/app-shell.md
+ * §7: left navigation 175 wide, content padding 24; 208 here so "Storage and diagnostics" fits one line) and the design tokens. The panel is 720 x 560
+ * and never taller than the window minus 48 (the window minimum is 900 x 600, so it is 552 high there), so the page content
+ * scrolls inside the panel and nothing clips.
+ */
+
+.settings-dialog {
+  box-sizing: border-box;
+  width: min(720px, calc(100vw - 2 * var(--space-6)));
+  height: min(560px, calc(100vh - 2 * var(--space-6)));
+  padding: 0;
+  overflow: hidden;
+}
+
+.settings-dialog[open] {
+  display: flex;
+}
+
+.settings-nav {
+  display: flex;
+  flex: 0 0 208px;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: var(--color-sidebar);
+  border-right: 1px solid var(--color-separator);
+}
+
+/* The list is the focus target, so it fills the navigation to its bottom edge. */
+.settings-nav .ps-list {
+  flex: 1 1 auto;
+  padding-block: var(--space-4);
+  background: transparent;
+}
+
+.settings-nav-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-body);
+}
+
+/* One line; a title too long for a narrower navigation is cut with an ellipsis and has a tooltip. */
+.settings-nav-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-content {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.settings-header {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-6) var(--space-6) var(--space-5);
+}
+
+.settings-header h2 {
+  margin: 0;
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* One page: the scrolling content, then the footer of a page with a draft. */
+.settings-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.settings-page[hidden] {
+  display: none;
+}
+
+.settings-page-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--space-6) var(--space-6);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.settings-page-scroll:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.settings-pane-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  font-size: var(--font-size-body);
+}
+
+.settings-lead,
+.settings-body,
+.settings-caption,
+.settings-note {
+  margin: 0;
+}
+
+.settings-lead,
+.settings-secondary,
+.settings-caption {
+  color: var(--color-text-secondary);
+}
+
+.settings-caption {
+  font-size: var(--font-size-caption);
+}
+
+.settings-note {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.settings-rule {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--color-separator);
+}
+
+.settings-heading {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.settings-heading h3,
+.settings-subheading {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-3) var(--space-5);
+  margin: 0;
+}
+
+.settings-facts dt {
+  color: var(--color-text-secondary);
+}
+
+.settings-facts dd {
+  margin: 0;
+  min-width: 0;
+  user-select: text;
+}
+
+/* A path is one line: its start is shortened first and the last two segments stay (PathText). */
+.settings-path {
+  display: flex;
+  min-width: 0;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-callout);
+  white-space: pre;
+  user-select: text;
+}
+
+.settings-path-head,
+.settings-path-tail {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.settings-path-head {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+/* The tail keeps its full text unless it alone is wider than the line. */
+.settings-path-tail {
+  flex: 0 0 auto;
+  max-width: 100%;
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding-left: var(--space-5);
+  user-select: text;
+}
+
+.settings-actions {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.settings-spacer {
+  flex: 1 1 auto;
+}
+
+.storage-totals {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.storage-total {
+  font-size: var(--font-size-title2);
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.storage-table th,
+.storage-table td {
+  padding: var(--space-2) var(--space-4) var(--space-2) 0;
+  text-align: start;
+}
+
+.storage-table th {
+  font-weight: var(--font-weight-semibold);
+}
+
+.storage-number {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Appearance cards: height 88, inner radius 8, outer ring radius 12 (2 accent when selected). */
+.appearance-choices {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-5);
+}
+
+.appearance-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  align-items: stretch;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 0;
+  cursor: default;
+}
+
+.appearance-card {
+  display: block;
+  padding: 4px;
+  border: 1px solid light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.25));
+  border-radius: 12px;
+}
+
+.appearance-choice[data-selected="true"] .appearance-card {
+  border: 2px solid var(--color-accent);
+  padding: 3px;
+}
+
+.appearance-choice:focus-visible .appearance-card {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.appearance-label {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  justify-content: center;
+  font-size: var(--font-size-callout);
+}
+
+.appearance-choice[data-selected="true"] .appearance-label .ps-icon {
+  color: var(--color-accent);
+}
+
+.appearance-preview {
+  position: relative;
+  display: block;
+  height: 88px;
+  overflow: hidden;
+  border-radius: 8px;
+}
+
+.appearance-window {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.appearance-window[data-preview="light"] {
+  --preview-bar: #e8e8e8;
+  --preview-sidebar: #f0f0f0;
+  --preview-page: #ffffff;
+  --preview-line: #c9c9c9;
+}
+
+.appearance-window[data-preview="dark"] {
+  --preview-bar: #3a3a3a;
+  --preview-sidebar: #2a2a2a;
+  --preview-page: #1e1e1e;
+  --preview-line: #555555;
+}
+
+.appearance-window-bar {
+  flex: 0 0 14px;
+  background: var(--preview-bar);
+}
+
+.appearance-window-body {
+  display: flex;
+  flex: 1 1 auto;
+}
+
+.appearance-window-sidebar {
+  flex: 0 0 28%;
+  background: var(--preview-sidebar);
+}
+
+.appearance-window-page {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  background: var(--preview-page);
+}
+
+.appearance-window-page span {
+  display: block;
+  height: 5px;
+  background: var(--preview-line);
+  border-radius: 2px;
+}
+
+.appearance-window-page span:last-child {
+  width: 60%;
+}
+
+/* The System card shows the light window with the dark one on its right half. */
+.appearance-preview-dark-half {
+  position: absolute;
+  inset: 0;
+  clip-path: inset(0 0 0 50%);
+}
+
+.settings-export-result {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.settings-export-result .settings-path {
+  flex: 1 1 auto;
+}
+
+/* A live region that is empty adds no height: it takes back the gap above it. */
+.settings-status {
+  margin: 0;
+}
+
+.settings-status p {
+  margin: 0;
+}
+
+.settings-status:empty {
+  margin-top: calc(-1 * var(--space-4));
+}
+
+/*
+ * A setting row: label, control, info column (20) and a status column of fixed width, so a status
+ * appearing never moves the control. A failed write adds a notice with Retry under the row.
+ */
+.settings-row {
+  display: grid;
+  /*
+   * The label takes its full width (one line) while the window allows, and wraps at its longest
+   * word before it would overflow; the control column shrinks, so the two never overlap.
+   */
+  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr) 20px 56px;
+  column-gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-row-height);
+}
+
+.settings-row-label {
+  min-width: 0;
+}
+
+.settings-row-control {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/*
+ * The pop-up of a row is 250 wide, so the pop-ups of a page line up. Only a direct child: the model
+ * and reasoning pop-ups nested in a model pair size themselves (.agent-model-choice).
+ */
+.settings-row-control > .ps-popup {
+  flex: 0 0 250px;
+  width: 250px;
+}
+
+/* A text field of a row, like the dialogs' fields and as wide as a row's pop-up. */
+.settings-text-input {
+  box-sizing: border-box;
+  flex: 0 0 250px;
+  width: 250px;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+}
+
+.settings-text-input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.settings-row-info {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.settings-row-status {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: flex-end;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.settings-row-notice {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: var(--space-3);
+  align-items: flex-start;
+  margin-top: var(--space-3);
+}
+
+.settings-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--color-text-tertiary);
+  border-top-color: var(--color-text-secondary);
+  border-radius: 50%;
+  animation: settings-spin 0.8s linear infinite;
+}
+
+@keyframes settings-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-spinner {
+    animation: none;
+  }
+}
+
+/* The protection line: the weakest label and policy on the left, the check button on the right. */
+.settings-protection-line {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-row-height);
+}
+
+.settings-details > summary {
+  width: fit-content;
+  padding: var(--space-1) 0;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  cursor: default;
+}
+
+.settings-details > summary:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+/* The matrix reads as part of the page; the run details' own height limit does not apply. */
+.settings-protection-details {
+  max-height: none;
+  margin-top: var(--space-2);
+  overflow-y: visible;
+}
+
+/* The footer of a page with a text draft. */
+.settings-footer {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-6);
+  border-top: 1px solid var(--color-separator);
+}
+
+.settings-footer-bar {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.settings-footer-state {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.settings-dirty-dot {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  background: var(--color-accent);
+  border-radius: 50%;
+}
+
+/* A short state tag after a row's label, such as "Not sandboxed" (D19). */
+.settings-tag {
+  display: inline-block;
+  margin-inline-start: var(--space-3);
+  padding: 0 var(--space-2-5);
+  font-size: var(--font-size-caption);
+  color: var(--color-warning);
+  white-space: nowrap;
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+  border-radius: var(--radius-small);
+}
+
+/*
+ * Agent page: one section per provider, the same for each. A header (name, state, Check, the on
+ * switch) and, while the provider is on, aligned detail rows for its program and models.
+ */
+.agent-provider {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
+}
+
+.agent-provider-line {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-control-height);
+}
+
+.agent-provider-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.agent-provider-state {
+  color: var(--color-text-secondary);
+}
+
+.agent-provider-state[data-state="unavailable"] {
+  color: var(--color-warning);
+}
+
+/* A detail row: label, value (shrinks, one line), then its buttons. */
+.agent-provider-detail {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-callout);
+}
+
+.agent-provider-label {
+  color: var(--color-text-secondary);
+}
+
+.agent-provider-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The program row keeps the whole width for its path: the buttons sit under it. */
+.agent-provider-detail[data-stacked="true"] .agent-provider-actions {
+  grid-column: 2 / -1;
+}
+
+.agent-provider-actions {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: center;
+}
+
+/*
+ * The model and reasoning pop-ups of a model row; the model one gets the room. The model pop-up
+ * has flex-basis 0 and shrinks (min-width 0) up to its maximum width; the reasoning one keeps room
+ * for its value ("Medium", "Choose...") and gives up little of it, so a narrow window never
+ * pushes the pair over the info and status columns.
+ */
+.agent-model-choice {
+  display: flex;
+  flex: 1 1 0;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  max-width: calc(152px + 96px + var(--space-3));
+}
+
+.agent-model-choice > .ps-popup:nth-last-child(2) {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 152px;
+}
+
+.agent-model-choice > .ps-popup:last-child {
+  flex: 0 1 96px;
+  min-width: 88px;
+}
+
+.agent-model-warning {
+  display: inline-flex;
+  color: var(--color-warning);
+}
+
+/* Offered under an unset row, at the control's edge. */
+.agent-model-copy {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: calc(-1 * var(--space-2));
+}
+
+@media (forced-colors: active) {
+  .settings-dirty-dot {
+    background: Highlight;
+    forced-color-adjust: none;
+  }
+
+  .settings-spinner {
+    border-color: GrayText;
+    border-top-color: ButtonText;
+  }
+
+  .settings-tag {
+    color: ButtonText;
+    border-color: ButtonText;
+  }
+
+  .agent-model-warning {
+    color: ButtonText;
+  }
+}

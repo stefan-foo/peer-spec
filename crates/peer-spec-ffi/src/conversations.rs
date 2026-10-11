@@ -2,6 +2,21 @@
 use crate::{Workbench, WorkbenchError, run};
 use peer_spec_core::{Lane, conversations as core};
 
+/// The specification of a value the core may own by a project (SPEC-014 DD-16). The native app
+/// shows specification and block discussions only, so its records keep a required
+/// `specification_id` and a project-owned value (no specification) is refused with
+/// `Unavailable` instead of being shown under a made-up specification.
+pub(crate) fn owning_specification(
+    specification_id: Option<String>,
+) -> Result<String, WorkbenchError> {
+    specification_id.ok_or_else(|| {
+        peer_spec_core::WorkbenchError::Unavailable(
+            "Project discussions are available in the desktop app.".into(),
+        )
+        .into()
+    })
+}
+
 /// Restored behavior for the next explicit submission; reading preferences never starts a turn.
 #[derive(uniffi::Enum)]
 pub enum DiscussionComposerMode {
@@ -31,7 +46,7 @@ impl From<core::ComposerPreferences> for ComposerPreferences {
             model: value
                 .model
                 .map(|model| crate::preferences::InlineChatDefaults {
-                    model: model.model,
+                    model: model.model.into(),
                     reasoning_effort: model.reasoning_effort,
                 }),
         }
@@ -58,7 +73,7 @@ impl Workbench {
                     },
                     model: preferences.model.map(|model| {
                         peer_spec_core::preferences::InlineChatDefaults {
-                            model: model.model,
+                            model: model.model.into(),
                             reasoning_effort: model.reasoning_effort,
                         }
                     }),
@@ -151,18 +166,20 @@ pub struct Draft {
     pub title: String,
     pub body: String,
 }
-impl From<core::Draft> for Draft {
-    fn from(value: core::Draft) -> Self {
-        Self {
+impl TryFrom<core::Draft> for Draft {
+    type Error = WorkbenchError;
+    /// Refuses a project draft ([`owning_specification`]).
+    fn try_from(value: core::Draft) -> Result<Self, Self::Error> {
+        Ok(Self {
             composer_preferences: value.composer_preferences.into(),
             scope: value.scope.into(),
             id: value.id,
-            specification_id: value.specification_id,
+            specification_id: owning_specification(value.specification_id)?,
             conversation_id: value.conversation_id,
             revision: value.revision,
             title: value.title,
             body: value.body,
-        }
+        })
     }
 }
 
@@ -181,20 +198,22 @@ pub struct Conversation {
     /// Global committed message order, independent of read and resolution changes.
     pub latest_message_ordinal: Option<i64>,
 }
-impl From<core::Conversation> for Conversation {
-    fn from(value: core::Conversation) -> Self {
-        Self {
+impl TryFrom<core::Conversation> for Conversation {
+    type Error = WorkbenchError;
+    /// Refuses a project discussion ([`owning_specification`]).
+    fn try_from(value: core::Conversation) -> Result<Self, Self::Error> {
+        Ok(Self {
             scope: value.scope.into(),
             read_message_version: value.read_message_version,
             id: value.id,
-            specification_id: value.specification_id,
+            specification_id: owning_specification(value.specification_id)?,
             title: value.title,
             ordinal: value.ordinal,
             message_version: value.message_version,
             resolution_version: value.resolution_version,
             resolved: value.resolved,
             latest_message_ordinal: value.latest_message_ordinal,
-        }
+        })
     }
 }
 
@@ -254,10 +273,13 @@ impl Workbench {
     ) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
         let result = run(Lane::Mutation, move |_| {
-            inner.start_chat_draft(&specification_id, &draft_id)
+            inner.start_chat_draft(
+                &core::DiscussionOwner::specification(specification_id),
+                &draft_id,
+            )
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn start_reply_draft(
         &self,
@@ -269,12 +291,12 @@ impl Workbench {
             inner.start_reply_draft(&conversation_id, &draft_id)
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn read_draft(&self, draft_id: String) -> Result<Draft, WorkbenchError> {
         let inner = self.inner.clone();
         let result = run(Lane::Interactive, move |_| inner.read_draft(&draft_id)).await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn list_drafts(
         &self,
@@ -283,10 +305,13 @@ impl Workbench {
     ) -> Result<Vec<Draft>, WorkbenchError> {
         let inner = self.inner.clone();
         let result = run(Lane::Interactive, move |_| {
-            inner.list_drafts(&specification_id, &after_id)
+            inner.list_drafts(
+                &core::DiscussionOwner::specification(specification_id),
+                &after_id,
+            )
         })
         .await?;
-        Ok(result.into_iter().map(Into::into).collect())
+        result.into_iter().map(TryInto::try_into).collect()
     }
     pub async fn save_draft(
         &self,
@@ -300,7 +325,7 @@ impl Workbench {
             inner.save_draft(&draft_id, expected_revision, &title, &body)
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     /// Returns a complete bounded Markdown transcript for an explicit copy action.
     pub async fn export_discussion(
@@ -323,7 +348,7 @@ impl Workbench {
             inner.read_conversation(&conversation_id)
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     /// Renames a discussion after comparing the title currently shown to the user.
     pub async fn rename_conversation(
@@ -337,7 +362,7 @@ impl Workbench {
             inner.rename_conversation(&conversation_id, &expected_title, &title)
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     /// Reads the latest human comment for posted-thread actions without walking transcript pages.
     pub async fn latest_human_message(
@@ -398,10 +423,10 @@ impl Workbench {
         let inner = self.inner.clone();
         let result = run(Lane::Mutation, move |_| {
             let targets = targets.into_iter().map(Into::into).collect::<Vec<_>>();
-            inner.resolve_discussions(&specification_id, scope.into(), &targets)
+            inner.resolve_discussions(&specification_id, Some(scope.into()), &targets)
         })
         .await?;
-        Ok(result.into_iter().map(Into::into).collect())
+        result.into_iter().map(TryInto::try_into).collect()
     }
 
     pub async fn set_conversation_resolved(
@@ -421,7 +446,7 @@ impl Workbench {
             )
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
 }
 
@@ -546,7 +571,7 @@ impl Workbench {
             )
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn read_discussion_anchor(
         &self,
@@ -575,7 +600,7 @@ impl Workbench {
             inner.list_discussions(&specification_id, scope.into(), after)
         })
         .await?;
-        Ok(result.into_iter().map(Into::into).collect())
+        result.into_iter().map(TryInto::try_into).collect()
     }
     pub async fn mark_conversation_read(
         &self,
@@ -587,7 +612,7 @@ impl Workbench {
             inner.mark_conversation_read(&conversation_id, observed_message_version)
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn start_inline_discussion_draft(
         &self,
@@ -605,7 +630,7 @@ impl Workbench {
             )
         })
         .await?;
-        Ok(result.into())
+        result.try_into()
     }
     pub async fn reattach_discussion(
         &self,
@@ -630,5 +655,63 @@ impl Workbench {
         })
         .await?;
         Ok(result.into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn draft(specification_id: Option<&str>, project_id: Option<&str>) -> core::Draft {
+        core::Draft {
+            composer_preferences: core::ComposerPreferences::default(),
+            scope: core::DiscussionScope::Global,
+            id: "d".into(),
+            specification_id: specification_id.map(str::to_owned),
+            project_id: project_id.map(str::to_owned),
+            conversation_id: None,
+            revision: 1,
+            title: String::new(),
+            body: String::new(),
+        }
+    }
+
+    fn conversation(
+        specification_id: Option<&str>,
+        project_id: Option<&str>,
+    ) -> core::Conversation {
+        core::Conversation {
+            scope: core::DiscussionScope::Global,
+            read_message_version: 0,
+            id: "c".into(),
+            specification_id: specification_id.map(str::to_owned),
+            project_id: project_id.map(str::to_owned),
+            title: "t".into(),
+            ordinal: 1,
+            message_version: 0,
+            resolution_version: 0,
+            resolved: false,
+            latest_message_ordinal: None,
+        }
+    }
+
+    fn assert_refused_as_project_discussion<T>(result: Result<T, WorkbenchError>) {
+        match result {
+            Err(WorkbenchError::Unavailable { message, .. }) => {
+                assert!(message.contains("Project discussions"), "{message}")
+            }
+            Err(other) => panic!("expected Unavailable, got {other}"),
+            Ok(_) => panic!("a project-owned value must be refused"),
+        }
+    }
+
+    #[test]
+    fn specification_values_convert_and_project_values_are_refused() {
+        let converted = Draft::try_from(draft(Some("s"), None)).unwrap();
+        assert_eq!(converted.specification_id, "s");
+        let converted = Conversation::try_from(conversation(Some("s"), None)).unwrap();
+        assert_eq!(converted.specification_id, "s");
+        assert_refused_as_project_discussion(Draft::try_from(draft(None, Some("p"))));
+        assert_refused_as_project_discussion(Conversation::try_from(conversation(None, Some("p"))));
     }
 }

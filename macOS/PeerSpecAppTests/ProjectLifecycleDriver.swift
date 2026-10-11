@@ -13,7 +13,8 @@ struct ProjectLifecycleDriver {
             return
         }
         // Without an explicit directory the core chooses it; the app never computes a default.
-        precondition(try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"]).dataDirectory == nil)
+        let defaultLaunch = try WorkbenchLaunchConfiguration(arguments: ["PeerSpec"])
+        precondition(defaultLaunch.dataDirectory == nil)
         let fixture = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
             .appendingPathComponent("peer-spec-native-projects-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: fixture) }
@@ -28,8 +29,8 @@ struct ProjectLifecycleDriver {
         // The core allows one workbench per data directory, so seed it in a scope that ends before the model opens it.
         let (addedAlpha, addedBeta) = try await { () async throws -> (AddProjectResult, AddProjectResult) in
             let setup = try await Workbench(dataDirectory: storage, interface: "ProjectLifecycleDriver setup")
-            return (try await setup.addProject(operationId: UUID().uuidString, path: alpha.path, label: "Alpha"),
-                    try await setup.addProject(operationId: UUID().uuidString, path: beta.path, label: "Beta"))
+            return (try await setup.addProject(operationId: UUID().uuidString, path: alpha.path, label: "Alpha", trust: .trusted),
+                    try await setup.addProject(operationId: UUID().uuidString, path: beta.path, label: "Beta", trust: .trusted))
         }()
         let model = WorkbenchViewModel(arguments: ["ProjectLifecycleDriver", "--data-directory", storage])
         await model.start()

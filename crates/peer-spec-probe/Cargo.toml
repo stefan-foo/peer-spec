@@ -1,0 +1,17 @@
+[package]
+name = "peer-spec-probe"
+version = "0.1.0"
+description = "Peer Spec containment probe: run inside the provider's sandbox, it reports what each check observed (SPEC-008 T1.24)"
+edition.workspace = true
+license-file.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+# Standard library only: the probe ships with both apps and runs inside the provider's sandbox.
+# The library is the probe's argument and report format, shared with the core.
+[lib]
+name = "peer_spec_probe"
+
+[[bin]]
+name = "peer-spec-probe"
+path = "src/main.rs"

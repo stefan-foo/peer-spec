@@ -1,5 +1,5 @@
 # macOS continuous integration (SPEC-007 REQ-072.1, design section 9).
-# The scripts need Apple Silicon, so this stays on macos-14. SPEC-004 extends
+# The scripts need Apple Silicon, so this stays on macos-14. SPEC-008 extends
 # CI to the other targets.
 name: macOS
 

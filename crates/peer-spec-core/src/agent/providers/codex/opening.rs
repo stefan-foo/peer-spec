@@ -1,0 +1,108 @@
+//! Opens a verified provider session; shared by discussion turns and prompt refinement (P-08,
+//! REQ-054.4, design §5.1).
+//!
+//! The sequence is: discovery with the turn's integration switches (cached), model and effort
+//! validation against the advertised list, the prompt-protocol contract (cached), the enforcement
+//! probe of the session's containment policy with the shipped `peer-spec-probe` (cached, giving
+//! the enforcement matrix), the policy's overrides, the
+//! provider process with its `initialize` handshake, and the integration settings read on that
+//! process. Every phase observes one [`StopCheckpoint`].
+//!
+//! Callers keep their differences: a turn then resumes or starts a persistent thread under
+//! continuity (`thread::open_thread`); a refinement starts an ephemeral thread without continuity.
+//! Dependency direction: this module uses `policy`, `provider_cache` and `transport`; it knows
+//! nothing about runs, captures or storage.
+use super::{
+    policy,
+    provider_cache::{ProtocolContract, ProviderCache},
+    transport::Transport,
+};
+use crate::WorkbenchError;
+use crate::agent::policy::{ContainmentPolicy, IntegrationRecord, PropertyRecord};
+use crate::agent::{AgentConfiguration, choice, probe, stop::StopCheckpoint};
+use serde_json::Value;
+use std::path::Path;
+
+/// Where and how a session runs.
+pub(in crate::agent) struct SessionTarget<'a> {
+    pub configuration: &'a AgentConfiguration,
+    /// The provider's working directory (the specification folder inside its repository).
+    pub working_directory: &'a Path,
+    pub repository_root: &'a Path,
+    /// The run's application-owned capture directory, readable by the provider.
+    pub capture: &'a Path,
+    /// The only writable directory of the provider.
+    pub scratch: &'a Path,
+    pub contract: ProtocolContract,
+    /// The containment policy of the session: the context's recorded version for a turn, the
+    /// current version for a refinement.
+    pub policy: &'a ContainmentPolicy,
+}
+
+/// A provider process that passed every setup check, ready for `thread/start` or
+/// `thread/resume`.
+pub(in crate::agent) struct OpenedSession {
+    pub transport: Transport,
+    /// The exact `-c` overrides the process was started with (continuity records them).
+    pub overrides: Vec<(String, String)>,
+    /// The redacted integration settings the process reported (`config/read`).
+    pub integration_settings: Value,
+    /// The enforcement matrix that passed the probe, for the run's containment record.
+    pub properties: Vec<PropertyRecord>,
+    /// The integrations the process reported, for the run's containment record (D19).
+    pub integrations: Vec<IntegrationRecord>,
+}
+
+/// Runs the setup sequence of the module documentation. Fails without starting a thread when a
+/// check fails or `stop` observes a stop.
+pub(in crate::agent) fn open(
+    cache: &ProviderCache,
+    target: &SessionTarget<'_>,
+    stop: &StopCheckpoint,
+) -> Result<OpenedSession, WorkbenchError> {
+    let configuration = target.configuration;
+    let executable = Path::new(&configuration.executable_path);
+    stop.check()?;
+    let models = cache.discovery(
+        configuration,
+        target.working_directory,
+        target.scratch,
+        stop,
+    )?;
+    stop.check()?;
+    choice::validate_selection(configuration, &models)?;
+    cache.protocol(configuration, target.contract, target.scratch, stop)?;
+    stop.check()?;
+    let properties = cache.runtime(
+        configuration,
+        target.policy,
+        &probe::program()?,
+        target.scratch,
+        stop,
+    )?;
+    stop.check()?;
+    let overrides = policy::run_overrides(
+        policy::base_overrides(),
+        target.capture,
+        target.repository_root,
+        target.scratch,
+        configuration,
+        target.policy,
+    )?;
+    let mut transport = Transport::spawn(
+        executable,
+        target.working_directory,
+        target.scratch,
+        &overrides,
+        stop,
+        configuration.debug_diagnostics,
+    )?;
+    let settings = policy::verify_integrations(&mut transport, target.working_directory)?;
+    Ok(OpenedSession {
+        transport,
+        overrides,
+        integration_settings: settings.boundary,
+        properties,
+        integrations: settings.integrations,
+    })
+}

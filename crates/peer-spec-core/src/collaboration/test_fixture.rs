@@ -1,0 +1,315 @@
+use super::host::CommitNotifier;
+use super::identity::KeyPin;
+use super::protocol::command::{CommandEnvelope, Receipt, ReceiptState};
+use super::protocol::control::ErrorCategory;
+use super::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
+use super::protocol::hello::ProtocolVersion;
+use super::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
+use super::share::{
+    LinkState, MemberIdentity, PresenceEntry, ReplicaFailure, ReplicaSink, SessionAuthority,
+};
+use super::trust::MemberRole;
+use crate::Workbench;
+use serde_json::{Map, Value};
+use std::collections::HashMap;
+use std::ops::Deref;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// An enabled, provider-free installation kept alive for a real collaboration test.
+pub(super) struct Installation {
+    workbench: Workbench,
+    path: PathBuf,
+}
+
+impl Installation {
+    pub(super) fn new() -> Self {
+        let path =
+            std::env::temp_dir().join(format!("peer-lan-installation-{}", uuid::Uuid::new_v4()));
+        let workbench = Workbench::open(Some(path.to_str().unwrap()), "LAN test").unwrap();
+        workbench.set_collaboration_enabled(true).unwrap();
+        Self { workbench, path }
+    }
+}
+
+impl Deref for Installation {
+    type Target = Workbench;
+    fn deref(&self) -> &Workbench {
+        &self.workbench
+    }
+}
+
+impl Drop for Installation {
+    fn drop(&mut self) {
+        self.workbench.close().unwrap();
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+/// The chained digest of a record over its exact encoded bytes.
+pub(super) fn record_digest(record: &EventRecord) -> Sha256Digest {
+    record.chain_digest().unwrap()
+}
+
+/// An in-memory session authority: a hash-chained log, roles by key, objects by digest. Every
+/// command appends one record and commits a receipt; a retry returns the stored receipt.
+pub(super) struct FakeAuthority {
+    pub(super) session: WireUuid,
+    pub(super) epoch: WireUuid,
+    /// Explicit roles; keys not listed have [`Self::DEFAULT_ROLE`].
+    roles: Mutex<HashMap<KeyPin, Option<MemberRole>>>,
+    log: Mutex<Vec<EventRecord>>,
+    receipts: Mutex<HashMap<WireUuid, Receipt>>,
+    objects: Mutex<HashMap<Sha256Digest, Vec<u8>>>,
+    notifier: Mutex<Option<CommitNotifier>>,
+    /// Commands executed (not retries).
+    pub(super) executed: AtomicUsize,
+}
+
+impl FakeAuthority {
+    pub(super) const DEFAULT_ROLE: MemberRole = MemberRole::Editor;
+
+    pub(super) fn new() -> Self {
+        Self {
+            session: WireUuid(uuid::Uuid::new_v4()),
+            epoch: WireUuid(uuid::Uuid::new_v4()),
+            roles: Mutex::new(HashMap::new()),
+            log: Mutex::new(Vec::new()),
+            receipts: Mutex::new(HashMap::new()),
+            objects: Mutex::new(HashMap::new()),
+            notifier: Mutex::new(None),
+            executed: AtomicUsize::new(0),
+        }
+    }
+
+    pub(super) fn set_notifier(&self, notifier: CommitNotifier) {
+        *self.notifier.lock().unwrap() = Some(notifier);
+    }
+
+    pub(super) fn set_role(&self, pin: KeyPin, role: Option<MemberRole>) {
+        self.roles.lock().unwrap().insert(pin, role);
+    }
+
+    pub(super) fn add_object(&self, bytes: Vec<u8>) -> Sha256Digest {
+        let digest = sha256(&bytes);
+        self.objects.lock().unwrap().insert(digest, bytes);
+        digest
+    }
+
+    /// Commits a host record with `padding` filler bytes in its body and wakes delivery.
+    pub(super) fn commit(&self, padding: usize) -> EventRecord {
+        let record = self.append(Actor::Host, padding);
+        self.notify();
+        record
+    }
+
+    pub(super) fn records(&self) -> Vec<EventRecord> {
+        self.log.lock().unwrap().clone()
+    }
+
+    fn notify(&self) {
+        if let Some(notifier) = self.notifier.lock().unwrap().as_ref() {
+            notifier.notify_committed();
+        }
+    }
+
+    fn append(&self, actor: Actor, padding: usize) -> EventRecord {
+        let mut log = self.log.lock().unwrap();
+        let (seq, prev_hash) = match log.last() {
+            Some(last) => (last.seq.0 + 1, record_digest(last)),
+            None => (0, Sha256Digest::ZERO),
+        };
+        let mut body = Map::new();
+        body.insert("n".into(), Value::from(seq));
+        body.insert("padding".into(), Value::from("p".repeat(padding)));
+        let record = EventRecord {
+            v: ProtocolVersion,
+            session: self.session,
+            epoch: self.epoch,
+            seq: Sequence(seq),
+            event_id: WireUuid(uuid::Uuid::new_v4()),
+            prev_hash,
+            kind: EventKind::Known(KnownEventKind::MessagePosted),
+            actor,
+            recorded_at_ms: Sequence(1),
+            body,
+        };
+        log.push(record.clone());
+        record
+    }
+}
+
+impl SessionAuthority for FakeAuthority {
+    fn role(&self, pin: &KeyPin) -> Option<MemberRole> {
+        self.roles
+            .lock()
+            .unwrap()
+            .get(pin)
+            .copied()
+            .unwrap_or(Some(Self::DEFAULT_ROLE))
+    }
+
+    fn command(&self, member: &MemberIdentity, command: &CommandEnvelope) -> Receipt {
+        if let Some(receipt) = self.receipts.lock().unwrap().get(&command.op) {
+            return receipt.clone();
+        }
+        self.executed.fetch_add(1, Ordering::SeqCst);
+        let record = self.append(Actor::Member(member.member), 0);
+        let receipt = Receipt {
+            op: command.op,
+            state: ReceiptState::Committed,
+            through_seq: Some(record.seq),
+            result: None,
+            failure: None,
+        };
+        self.receipts
+            .lock()
+            .unwrap()
+            .insert(command.op, receipt.clone());
+        self.notify();
+        receipt
+    }
+
+    fn events_after(
+        &self,
+        after: Option<Sequence>,
+        limit: usize,
+    ) -> Result<Vec<EventRecord>, ErrorCategory> {
+        Ok(self
+            .log
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| after.is_none_or(|after| record.seq > after))
+            .take(limit)
+            .cloned()
+            .collect())
+    }
+
+    fn object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
+        self.objects.lock().unwrap().get(digest).cloned()
+    }
+}
+
+pub(super) fn sha256(bytes: &[u8]) -> Sha256Digest {
+    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
+    let mut out = [0; 32];
+    out.copy_from_slice(digest.as_ref());
+    Sha256Digest(out)
+}
+
+/// An in-memory replica: applies only the next record of its chain (anything else is
+/// `Diverged`, so a duplicate fails visibly), stores verified objects and keeps an outbox.
+#[derive(Default)]
+pub(super) struct FakeSink {
+    applied: Mutex<Vec<EventRecord>>,
+    last: Mutex<Option<(Sequence, Sha256Digest)>>,
+    missing: Mutex<Vec<Sha256Digest>>,
+    objects: Mutex<HashMap<Sha256Digest, Vec<u8>>>,
+    outbox: Mutex<Vec<CommandEnvelope>>,
+    receipts: Mutex<Vec<Receipt>>,
+    states: Mutex<Vec<LinkState>>,
+    presence: Mutex<Vec<PresenceEntry>>,
+}
+
+impl FakeSink {
+    /// A replica that claims to have applied `seq` with `hash`.
+    pub(super) fn at(seq: Sequence, hash: Sha256Digest) -> Self {
+        let sink = Self::default();
+        *sink.last.lock().unwrap() = Some((seq, hash));
+        sink
+    }
+
+    pub(super) fn applied(&self) -> Vec<EventRecord> {
+        self.applied.lock().unwrap().clone()
+    }
+
+    pub(super) fn submit(&self, command: CommandEnvelope) {
+        self.outbox.lock().unwrap().push(command);
+    }
+
+    pub(super) fn want(&self, digest: Sha256Digest) {
+        self.missing.lock().unwrap().push(digest);
+    }
+
+    pub(super) fn object(&self, digest: &Sha256Digest) -> Option<Vec<u8>> {
+        self.objects.lock().unwrap().get(digest).cloned()
+    }
+
+    pub(super) fn receipts(&self) -> Vec<Receipt> {
+        self.receipts.lock().unwrap().clone()
+    }
+
+    pub(super) fn states(&self) -> Vec<LinkState> {
+        self.states.lock().unwrap().clone()
+    }
+
+    pub(super) fn last_presence(&self) -> Vec<PresenceEntry> {
+        self.presence.lock().unwrap().clone()
+    }
+}
+
+impl ReplicaSink for FakeSink {
+    fn last_applied(&self) -> Option<(Sequence, Sha256Digest)> {
+        *self.last.lock().unwrap()
+    }
+
+    fn apply(&self, records: &[EventRecord]) -> Result<(), ReplicaFailure> {
+        let mut last = self.last.lock().unwrap();
+        let mut position = *last;
+        for record in records {
+            let (next, prev) = match position {
+                Some((seq, hash)) => (seq.0 + 1, hash),
+                None => (0, Sha256Digest::ZERO),
+            };
+            if record.seq.0 != next || record.prev_hash != prev {
+                return Err(ReplicaFailure::Diverged);
+            }
+            position = Some((record.seq, record_digest(record)));
+        }
+        *last = position;
+        self.applied.lock().unwrap().extend_from_slice(records);
+        Ok(())
+    }
+
+    fn missing_objects(&self) -> Vec<Sha256Digest> {
+        self.missing.lock().unwrap().clone()
+    }
+
+    fn store_object(&self, digest: &Sha256Digest, bytes: Vec<u8>) -> Result<(), ReplicaFailure> {
+        if sha256(&bytes) != *digest {
+            return Err(ReplicaFailure::Invalid);
+        }
+        self.missing
+            .lock()
+            .unwrap()
+            .retain(|wanted| wanted != digest);
+        self.objects.lock().unwrap().insert(*digest, bytes);
+        Ok(())
+    }
+
+    fn outgoing(&self) -> Vec<CommandEnvelope> {
+        self.outbox.lock().unwrap().clone()
+    }
+
+    fn receipt(&self, receipt: &Receipt) {
+        self.outbox
+            .lock()
+            .unwrap()
+            .retain(|command| command.op != receipt.op);
+        self.receipts.lock().unwrap().push(receipt.clone());
+    }
+
+    fn resends_exhausted(&self, receipt: &Receipt) {
+        self.receipt(receipt);
+    }
+
+    fn link_state(&self, state: LinkState) {
+        self.states.lock().unwrap().push(state);
+    }
+
+    fn presence(&self, entries: Vec<PresenceEntry>) {
+        *self.presence.lock().unwrap() = entries;
+    }
+}

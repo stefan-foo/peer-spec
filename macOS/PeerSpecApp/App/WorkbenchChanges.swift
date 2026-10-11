@@ -35,6 +35,18 @@ struct ChangeHandlers {
         case .operationSettled:
             // Long operations are awaited by the call that started them; nothing displays a settled operation.
             break
+        case .operationProgressed:
+            // Git progress is not displayed yet; native adoption is SPEC-008 T1.27.
+            break
+        case .followUpsChanged:
+            // Follow-ups are not shown natively yet (SPEC-008 D42); adoption is listed in mac-session.md.
+            break
+        case .settingsChanged:
+            // Settings are re-read when their page opens; follow-up is listed in mac-session.md.
+            break
+        case .discussionAttentionChanged:
+            // The navigator does not show attention yet; adoption is listed in mac-session.md.
+            break
         case .resync:
             resync?()
         }

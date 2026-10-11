@@ -8,6 +8,7 @@ use crate::review::test_support::ProposalFixture;
 
 fn model(id: &str, efforts: &[&str]) -> AgentModel {
     AgentModel {
+        provider: ProviderKind::Codex,
         id: id.into(),
         display_name: id.into(),
         description: String::new(),
@@ -19,7 +20,7 @@ fn model(id: &str, efforts: &[&str]) -> AgentModel {
 fn configuration() -> AgentConfiguration {
     AgentConfiguration {
         executable_path: "/usr/bin/codex".into(),
-        model: "default-model".into(),
+        model: crate::agent::ModelRef::codex("default-model"),
         reasoning_effort: "medium".into(),
         mcp_servers_enabled: true,
         plugins_enabled: true,
@@ -31,11 +32,14 @@ fn configuration() -> AgentConfiguration {
 fn discovered() -> Provider {
     Provider::Configured {
         configuration: configuration(),
-        readiness: Readiness::Discovered(vec![
-            model("default-model", &["medium", "high"]),
-            model("saved-model", &["low"]),
-            model("worker-model", &["xhigh"]),
-        ]),
+        readiness: vec![(
+            ProviderKind::Codex,
+            Readiness::Discovered(vec![
+                model("default-model", &["medium", "high"]),
+                model("saved-model", &["low"]),
+                model("worker-model", &["xhigh"]),
+            ]),
+        )],
     }
 }
 
@@ -57,7 +61,7 @@ fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts 
 
 fn saved(model: &str, effort: &str) -> Option<InlineChatDefaults> {
     Some(InlineChatDefaults {
-        model: model.into(),
+        model: ModelRef::codex(model),
         reasoning_effort: effort.into(),
     })
 }
@@ -71,7 +75,10 @@ fn a_comment_needs_no_provider() {
         Provider::NotConfigured,
         Provider::Configured {
             configuration: configuration(),
-            readiness: Readiness::Unavailable("missing".into()),
+            readiness: vec![(
+                ProviderKind::Codex,
+                Readiness::Unavailable("missing".into()),
+            )],
         },
     ] {
         let mut facts = facts(Comment, SequentialSessions);
@@ -168,6 +175,50 @@ fn a_turn_in_progress_is_steered_without_a_provider_check() {
     );
 }
 
+/// A saved executable that cannot be resolved (the installed Codex app packages cannot be listed)
+/// is Codex being unavailable, with the core's reason, not a failed composer state; any other
+/// failure is still an error.
+#[test]
+fn an_unresolvable_saved_executable_is_a_provider_reason_not_an_error() {
+    let (judged, unresolved) = resolve_for_composer(configuration(), |_| {
+        Err(WorkbenchError::Unavailable(
+            "The installed Codex app packages could not be listed: denied".into(),
+        ))
+    })
+    .unwrap();
+    assert_eq!(
+        judged,
+        configuration(),
+        "the saved selection is kept as saved"
+    );
+    let detail = unresolved.expect("the reason is kept");
+    let mut facts = facts(Ask, ParallelSessions);
+    facts.provider = Provider::Configured {
+        configuration: judged,
+        readiness: vec![(ProviderKind::Codex, Readiness::Unavailable(detail.clone()))],
+    };
+    assert_eq!(
+        compose(&facts).send_unavailable,
+        Some(SendUnavailableReason::ProviderUnavailable { detail })
+    );
+
+    let moved = AgentConfiguration {
+        executable_path: "/resolved/codex".into(),
+        ..configuration()
+    };
+    let resolved = moved.clone();
+    assert_eq!(
+        resolve_for_composer(configuration(), move |_| Ok(resolved)).unwrap(),
+        (moved, None)
+    );
+    assert!(
+        resolve_for_composer(configuration(), |_| Err(WorkbenchError::Closed(
+            "closed".into()
+        )))
+        .is_err()
+    );
+}
+
 #[test]
 fn provider_reasons_follow_the_native_order() {
     let reason = |provider, saved_selection| {
@@ -184,7 +235,10 @@ fn provider_reasons_follow_the_native_order() {
         reason(
             Provider::Configured {
                 configuration: configuration(),
-                readiness: Readiness::Unavailable("Choose an installed Codex.".into())
+                readiness: vec![(
+                    ProviderKind::Codex,
+                    Readiness::Unavailable("Choose an installed Codex.".into())
+                )]
             },
             None
         ),
@@ -196,7 +250,7 @@ fn provider_reasons_follow_the_native_order() {
         reason(
             Provider::Configured {
                 configuration: configuration(),
-                readiness: Readiness::Undiscovered
+                readiness: vec![(ProviderKind::Codex, Readiness::Undiscovered)]
             },
             None
         ),
@@ -224,10 +278,13 @@ fn provider_reasons_follow_the_native_order() {
 fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
     let mut facts = facts(Ask, ParallelSessions);
     let mut empty = configuration();
-    empty.model = String::new();
+    empty.model.model_id = String::new();
     facts.provider = Provider::Configured {
         configuration: empty,
-        readiness: Readiness::Discovered(vec![model("default-model", &["medium"])]),
+        readiness: vec![(
+            ProviderKind::Codex,
+            Readiness::Discovered(vec![model("default-model", &["medium"])]),
+        )],
     };
     assert_eq!(
         compose(&facts).send_unavailable,
@@ -239,33 +296,33 @@ fn an_empty_default_model_is_reported_before_the_model_list_is_consulted() {
 fn the_selection_prefers_the_saved_choice_then_the_worker_override_for_worker_submissions() {
     let selection = |facts: &ComposerFacts| compose(facts).selection.unwrap();
     let mut facts = facts(Agent, SingleWorker);
-    facts.worker_override = Some(("worker-model".into(), "xhigh".into()));
+    facts.worker_override = Some((ModelRef::codex("worker-model"), "xhigh".into()));
     // A worker submission with no saved choice uses the worker override.
     assert_eq!(
         selection(&facts),
         ComposerSelection {
-            model: "worker-model".into(),
+            model: crate::agent::ModelRef::codex("worker-model"),
             reasoning_effort: "xhigh".into()
         }
     );
     assert_eq!(compose(&facts).send_unavailable, None);
     // The discussion's explicit choice wins over the override.
     facts.preferences.model = saved("saved-model", "low");
-    assert_eq!(selection(&facts).model, "saved-model");
+    assert_eq!(selection(&facts).model, ModelRef::codex("saved-model"));
     // A non-worker submission ignores the override and uses the defaults.
     facts.preferences.model = None;
     facts.preferences.mode = Ask;
     assert_eq!(
         selection(&facts),
         ComposerSelection {
-            model: "default-model".into(),
+            model: crate::agent::ModelRef::codex("default-model"),
             reasoning_effort: "medium".into()
         }
     );
     facts.preferences.mode = Agent;
     facts.effective_mode = SequentialSessions;
     facts.selected_mode = SequentialSessions;
-    assert_eq!(selection(&facts).model, "default-model");
+    assert_eq!(selection(&facts).model, ModelRef::codex("default-model"));
 }
 
 #[test]
@@ -315,15 +372,18 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     assert_eq!(
         state.selection,
         Some(ComposerSelection {
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into()
         })
     );
 
     // A usable executable without a cached discovery gives no provider-model reason and starts
     // nothing: the admission validates against a discovery it runs itself.
-    let executable = fixture.root.join("fake-codex");
-    std::fs::write(&executable, b"#!/bin/sh\nexit 1\n").unwrap();
+    let executable = crate::test_support::fake_provider::install(
+        &fixture.root,
+        "composer-provider",
+        &serde_json::json!({"start": [{"exit": 1}]}),
+    );
     fixture
         .database()
         .execute(
@@ -336,7 +396,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     assert_eq!(
         state.selection,
         Some(ComposerSelection {
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into()
         })
     );
@@ -360,7 +420,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
 
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":"retired","reasoning_effort":"high"}}"#,
+        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"retired"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -370,7 +430,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
     );
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":"other","reasoning_effort":"high"}}"#,
+        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"other"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -382,12 +442,17 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
 
     // A discovery from the specification's working directory, which its admission validates
     // against, answers before any other discovery, including one whose directory sorts first.
-    let working_directory = app.working_directory(&fixture.specification_id).unwrap();
+    let working_directory = RepositoryContext::resolve_owner(
+        &app.core,
+        &DiscussionOwner::specification(&fixture.specification_id),
+    )
+    .unwrap()
+    .working_directory;
     app.core
         .provider_cache()
         .record_discovery(
             &configuration,
-            std::path::Path::new("/"),
+            std::path::Path::new(&crate::test_support::absolute("/")),
             &[model("fixture", &["high"])],
         )
         .unwrap();
@@ -401,7 +466,7 @@ fn composer_state_reads_the_provider_from_settings_and_the_discovery_cache_only(
         .unwrap();
     set_composer_preferences(
         &fixture,
-        r#"{"mode":"ask","model":{"model":"project-only","reasoning_effort":"high"}}"#,
+        r#"{"mode":"ask","model":{"model":{"provider":"Codex","model_id":"project-only"},"reasoning_effort":"high"}}"#,
     );
     assert_eq!(
         app.composer_state(conversation).unwrap().send_unavailable,
@@ -430,8 +495,11 @@ fn composer_state_for_an_unposted_chat_applies_the_same_rules_before_the_first_p
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let draft_id = uuid::Uuid::new_v4().to_string();
-    app.start_chat_draft(&fixture.specification_id, &draft_id)
-        .unwrap();
+    app.start_chat_draft(
+        &crate::conversations::DiscussionOwner::specification(&fixture.specification_id),
+        &draft_id,
+    )
+    .unwrap();
 
     // A new chat is a comment until another mode is chosen.
     let state = app.composer_state_for_draft(&draft_id).unwrap();

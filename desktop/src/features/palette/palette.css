@@ -1,0 +1,155 @@
+/*
+ * The command palette: a compact modal near the top of the window with one field and a result
+ * list, after the system search overlays. Colors are the design tokens (src/theme/tokens.css).
+ */
+
+.command-palette {
+  --palette-width: 560px;
+
+  box-sizing: border-box;
+  width: min(var(--palette-width), calc(100vw - 2 * var(--space-6)));
+  max-height: min(440px, 72vh);
+  padding: 0;
+  margin: 12vh auto auto;
+  overflow: hidden;
+  background: var(--color-popover);
+  box-shadow: var(--shadow-menu);
+  animation: command-palette-in var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.command-palette[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The durations are 0 ms while Reduce Motion is on (tokens.css), which ends the fade at once. */
+@keyframes command-palette-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.command-palette-field {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.command-palette-field-icon {
+  position: absolute;
+  left: var(--space-4);
+  display: inline-flex;
+  color: var(--color-text-secondary);
+  pointer-events: none;
+}
+
+.command-palette-input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 var(--space-4) 0 36px;
+  margin: 0;
+  font: inherit;
+  font-size: var(--font-size-title3);
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  outline: none;
+  appearance: none;
+}
+
+.command-palette-input::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.command-palette-results {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  padding: var(--space-3);
+  overflow-y: auto;
+}
+
+.command-palette-heading {
+  padding: var(--space-3) var(--space-3-5) var(--space-1);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  user-select: none;
+}
+
+.command-palette-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-row-height);
+  padding: 0 var(--space-3-5);
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  cursor: default;
+  user-select: none;
+  border-radius: var(--radius-medium);
+}
+
+.command-palette-row[data-selected="true"] {
+  background: var(--color-selection-active);
+}
+
+.command-palette-row-icon {
+  display: inline-flex;
+  flex: 0 0 16px;
+  justify-content: center;
+  color: var(--color-text-secondary);
+}
+
+/* The label and the detail clip with an ellipsis; the shortcut keeps its width at the end. */
+.command-palette-row-label,
+.command-palette-row-detail {
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.command-palette-row-label {
+  flex: 0 1 auto;
+}
+
+.command-palette-row-detail {
+  flex: 1 1 0;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.command-palette-row-shortcut {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.command-palette-empty {
+  padding: var(--space-5) var(--space-3-5);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+@media (forced-colors: active) {
+  .command-palette-row[data-selected="true"] {
+    color: HighlightText;
+    background: Highlight;
+  }
+
+  .command-palette-row[data-selected="true"] .command-palette-row-icon,
+  .command-palette-row[data-selected="true"] .command-palette-row-detail,
+  .command-palette-row[data-selected="true"] .command-palette-row-shortcut {
+    color: inherit;
+  }
+}

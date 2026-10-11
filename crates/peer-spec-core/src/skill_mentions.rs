@@ -115,6 +115,41 @@ pub fn decode(body: &str) -> Result<Vec<SkillMention>, WorkbenchError> {
     Ok(result)
 }
 
+/// One active mention of a body as an interface receives it. The `utf8` offsets index the body's
+/// bytes and the `utf16` offsets its UTF-16 code units (JavaScript string and TextKit indices),
+/// so the interface never converts between them. Both cover the complete Markdown link.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct LocatedSkillMention {
+    pub name: String,
+    pub path: String,
+    pub digest: String,
+    pub start_utf8: u64,
+    pub end_utf8: u64,
+    pub start_utf16: u64,
+    pub end_utf16: u64,
+}
+
+/// [`decode`] with each mention located in both byte and UTF-16 offsets of `body`.
+pub fn locate(body: &str) -> Result<Vec<LocatedSkillMention>, WorkbenchError> {
+    Ok(decode(body)?
+        .into_iter()
+        .map(|mention| {
+            let utf16 = mention.utf16_range(body);
+            LocatedSkillMention {
+                start_utf8: mention.range.start as u64,
+                end_utf8: mention.range.end as u64,
+                start_utf16: utf16.start as u64,
+                end_utf16: utf16.end as u64,
+                name: mention.name,
+                path: mention.path,
+                digest: mention.digest,
+            }
+        })
+        .collect())
+}
+
 /// Orders `skills` for the completion `query`, dropping those that do not match.
 ///
 /// Folding ignores case and diacritics. An empty query keeps every skill. Matches fall into

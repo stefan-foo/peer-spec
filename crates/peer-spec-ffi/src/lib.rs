@@ -8,6 +8,7 @@ mod changes;
 mod composer_state;
 mod conversations;
 mod deletion;
+mod diagnostics;
 mod domain_rules;
 mod preferences;
 mod prompts;
@@ -124,6 +125,16 @@ pub enum WorkbenchError {
         code: String,
         message: String,
     },
+    /// The project is not trusted; agents and network Git were refused before anything started.
+    ProjectNotTrusted {
+        code: String,
+        message: String,
+    },
+    /// The provider's own sandbox setup is missing; the message names it. Nothing started.
+    ProviderSetupRequired {
+        code: String,
+        message: String,
+    },
 }
 /// How a Git command failed; `Other` is the explicit unclassified case.
 #[derive(Debug, uniffi::Enum)]
@@ -142,6 +153,29 @@ impl From<core::GitFailureKind> for GitFailureKind {
             core::GitFailureKind::Conflict => Self::Conflict,
             core::GitFailureKind::Interrupted => Self::Interrupted,
             core::GitFailureKind::Other => Self::Other,
+        }
+    }
+}
+/// Whether the user trusts a project's files (D39); the core refuses agents and network Git for
+/// an untrusted project.
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum ProjectTrust {
+    Trusted,
+    Untrusted,
+}
+impl From<core::ProjectTrust> for ProjectTrust {
+    fn from(trust: core::ProjectTrust) -> Self {
+        match trust {
+            core::ProjectTrust::Trusted => Self::Trusted,
+            core::ProjectTrust::Untrusted => Self::Untrusted,
+        }
+    }
+}
+impl From<ProjectTrust> for core::ProjectTrust {
+    fn from(trust: ProjectTrust) -> Self {
+        match trust {
+            ProjectTrust::Trusted => Self::Trusted,
+            ProjectTrust::Untrusted => Self::Untrusted,
         }
     }
 }
@@ -166,9 +200,6 @@ pub enum StoreRefusal {
         reason: String,
     },
     NetworkFilesystem {
-        path: String,
-    },
-    CloudProviderRoot {
         path: String,
     },
     /// Offer Start fresh, which archives the directory beside itself.
@@ -199,7 +230,6 @@ impl From<core::StoreRefusal> for StoreRefusal {
             },
             core::StoreRefusal::NotWritable { path, reason } => Self::NotWritable { path, reason },
             core::StoreRefusal::NetworkFilesystem { path } => Self::NetworkFilesystem { path },
-            core::StoreRefusal::CloudProviderRoot { path } => Self::CloudProviderRoot { path },
             core::StoreRefusal::NeedsFreshStart { path } => Self::NeedsFreshStart { path },
             core::StoreRefusal::NotADataDirectory { path } => Self::NotADataDirectory { path },
             core::StoreRefusal::CreatedByNewerVersion { path } => {
@@ -231,7 +261,9 @@ impl std::fmt::Display for WorkbenchError {
             | Self::ModeChangePending { message, .. }
             | Self::AgentCapacity { message, .. }
             | Self::SteeringTargetEnded { message, .. }
-            | Self::Closed { message, .. } => message,
+            | Self::Closed { message, .. }
+            | Self::ProjectNotTrusted { message, .. }
+            | Self::ProviderSetupRequired { message, .. } => message,
         };
         f.write_str(message)
     }
@@ -270,6 +302,10 @@ impl From<core::WorkbenchError> for WorkbenchError {
                 Self::SteeringTargetEnded { code, message }
             }
             core::WorkbenchError::Closed(_) => Self::Closed { code, message },
+            core::WorkbenchError::ProjectNotTrusted(_) => Self::ProjectNotTrusted { code, message },
+            core::WorkbenchError::ProviderSetupRequired(_) => {
+                Self::ProviderSetupRequired { code, message }
+            }
         }
     }
 }
@@ -290,6 +326,8 @@ pub struct ProjectRow {
     pub warnings: Vec<String>,
     /// Must accompany Rename/Remove commands so stale native presentation cannot change a reopened project.
     pub catalog_generation: u64,
+    /// Whether agents and network Git may run for this project (D39).
+    pub trust: ProjectTrust,
 }
 /// The core-selected identity to focus after idempotent project registration.
 #[derive(uniffi::Record)]
@@ -408,6 +446,7 @@ impl From<core::ProjectRow> for ProjectRow {
             specifications: v.specifications.into_iter().map(Into::into).collect(),
             warnings: v.warnings,
             catalog_generation: v.catalog_generation,
+            trust: v.trust.into(),
         }
     }
 }
@@ -610,14 +649,28 @@ impl Workbench {
         operation_id: String,
         path: String,
         label: String,
+        trust: ProjectTrust,
     ) -> Result<AddProjectResult, WorkbenchError> {
         let inner = self.inner.clone();
         Ok(self
             .run_operation(Lane::External, operation_id, move |cancellation| {
-                inner.add_project_with_cancellation(&path, &label, &cancellation)
+                inner.add_project_with_cancellation(&path, &label, trust.into(), &cancellation)
             })
             .await?
             .into())
+    }
+    /// Records whether the user trusts the project's files (D39); work already running continues.
+    pub async fn set_project_trust(
+        &self,
+        project_id: String,
+        trust: ProjectTrust,
+    ) -> Result<CatalogSnapshot, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Mutation, move |_| {
+            inner.set_project_trust(&project_id, trust.into())
+        })
+        .await?
+        .into())
     }
     pub async fn refresh_project(
         &self,

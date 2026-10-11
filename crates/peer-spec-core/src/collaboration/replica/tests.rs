@@ -1,0 +1,1042 @@
+//! Deterministic replica tests: host records are fed straight into the sink, the outbox follower
+//! runs one pass at a time and receipts are settled directly, with no network.
+use super::materialize;
+use super::outbox::{follow_once, outgoing, settle_exhausted_resends, settle_receipt};
+use super::runtime::LiveStatus;
+use super::sink::Sink;
+use crate::collaboration::protocol::command::{CommandKind, Receipt, ReceiptState};
+use crate::collaboration::protocol::control::ErrorCategory;
+use crate::collaboration::protocol::events::{Actor, EventKind, EventRecord, KnownEventKind};
+use crate::collaboration::protocol::hello::ProtocolVersion;
+use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
+use crate::collaboration::share::{
+    DiscussionCreatedBody, DiscussionRef, GenesisBody, LinkTarget, ManifestFile,
+    MemberAdmittedBody, MessagePostedBody, ReplicaFailure, ReplicaSink, Scope, SourceRevisionBody,
+    Space,
+};
+use crate::collaboration::test_fixture::{record_digest, sha256};
+use crate::conversations::MessageSync;
+use crate::review::test_support::ProposalFixture;
+use crate::{ProjectTrust, Workbench, WorkbenchError, files};
+use rusqlite::params;
+use serde::Serialize;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+const HOST_PIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const OTHER_PIN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn uuid() -> WireUuid {
+    WireUuid(uuid::Uuid::new_v4())
+}
+
+/// A guest installation with one replica sink and the host's record chain for it.
+struct Replica {
+    app: Workbench,
+    root: PathBuf,
+    sink: Sink,
+    records: Vec<EventRecord>,
+}
+
+impl Replica {
+    fn new(role: &str) -> Self {
+        let root = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-replica-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        let target = LinkTarget {
+            session: uuid(),
+            epoch: uuid(),
+            member: uuid(),
+            host_pin: HOST_PIN.into(),
+            host_name: "Host".into(),
+            data_address: "127.0.0.1:1".parse().unwrap(),
+            role: role.into(),
+        };
+        let sink = Sink {
+            core: Arc::clone(&app.core),
+            target,
+            status: LiveStatus::new(),
+            join: None,
+            materializing: Mutex::new(()),
+        };
+        Self {
+            app,
+            root,
+            sink,
+            records: Vec::new(),
+        }
+    }
+
+    fn target(&self) -> &LinkTarget {
+        &self.sink.target
+    }
+
+    /// The host's next record, chained onto the previous one.
+    fn record(&mut self, kind: KnownEventKind, actor: Actor, body: impl Serialize) -> EventRecord {
+        let (seq, prev_hash) = match self.records.last() {
+            Some(last) => (last.seq.0 + 1, record_digest(last)),
+            None => (0, Sha256Digest::ZERO),
+        };
+        let serde_json::Value::Object(body) = serde_json::to_value(body).unwrap() else {
+            panic!("record bodies are objects");
+        };
+        let record = EventRecord {
+            v: ProtocolVersion,
+            session: self.target().session,
+            epoch: self.target().epoch,
+            seq: Sequence(seq),
+            event_id: uuid(),
+            prev_hash,
+            kind: EventKind::Known(kind),
+            actor,
+            recorded_at_ms: Sequence(1_000 + seq),
+            body,
+        };
+        self.records.push(record.clone());
+        record
+    }
+
+    /// Genesis plus the own member's admission with the target's role.
+    fn joined(&mut self) -> String {
+        self.joined_sharing(None)
+    }
+
+    /// [`Self::joined`] with the host's repository identity in Genesis.
+    fn joined_sharing(&mut self, repository_identity: Option<String>) -> String {
+        let genesis = self.record(
+            KnownEventKind::Genesis,
+            Actor::Host,
+            GenesisBody {
+                specification_title: "Shared plan".into(),
+                specification_folder: "shared-plan".into(),
+                project_label: "Host project".into(),
+                host_pin: HOST_PIN.into(),
+                host_label: "Ana".into(),
+                repository_identity,
+            },
+        );
+        let own = MemberAdmittedBody {
+            member: self.target().member,
+            pin: OTHER_PIN.replace('b', "c"),
+            label: "Me".into(),
+            role: self.target().role.clone(),
+        };
+        let admitted = self.record(KnownEventKind::MemberAdmitted, Actor::Host, own);
+        self.sink.apply(&[genesis, admitted]).unwrap();
+        self.specification_id()
+    }
+
+    fn specification_id(&self) -> String {
+        self.sink
+            .specification_id()
+            .expect("genesis registered the replica")
+    }
+
+    /// A host discussion in the specification with one host message.
+    fn host_discussion(&mut self) -> (WireUuid, WireUuid) {
+        let conversation = uuid();
+        let message = uuid();
+        let created = self.record(
+            KnownEventKind::DiscussionCreated,
+            Actor::Host,
+            DiscussionCreatedBody {
+                conversation,
+                space: Space::Specification,
+                scope: Scope::Global,
+                title: Some("Scope".into()),
+                anchor: None,
+                resolved: false,
+            },
+        );
+        let posted = self.record(
+            KnownEventKind::MessagePosted,
+            Actor::Host,
+            MessagePostedBody {
+                conversation,
+                message,
+                body: "Is the scope right?".into(),
+                agent: None,
+            },
+        );
+        self.sink.apply(&[created, posted]).unwrap();
+        (conversation, message)
+    }
+
+    /// The person's reply typed into a replica discussion.
+    fn reply(&self, conversation: WireUuid, body: &str) -> String {
+        let conversation = conversation.to_string();
+        let draft = self
+            .app
+            .start_reply_draft(&conversation, &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        let draft = self
+            .app
+            .save_draft(&draft.id, draft.revision, &draft.title, body)
+            .unwrap();
+        self.app
+            .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap()
+            .message_id
+    }
+
+    fn follow(&self) -> bool {
+        follow_once(&self.app.core, self.target().session).unwrap()
+    }
+
+    fn outbox(&self) -> Vec<crate::collaboration::protocol::command::CommandEnvelope> {
+        outgoing(&self.app.core.reads().unwrap(), self.target()).unwrap()
+    }
+
+    fn message(&self, id: &str) -> (String, MessageSync) {
+        self.app
+            .core
+            .reads()
+            .unwrap()
+            .query_row(
+                "SELECT person_id,sync FROM messages WHERE id=?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    }
+
+    fn query<T: rusqlite::types::FromSql>(&self, sql: &str, id: &str) -> T {
+        self.app
+            .core
+            .reads()
+            .unwrap()
+            .query_row(sql, [id], |row| row.get(0))
+            .unwrap()
+    }
+
+    fn folder(&self) -> PathBuf {
+        materialize::replica_root(self.app.core.directory(), self.target().session)
+            .join("shared-plan")
+    }
+}
+
+impl Drop for Replica {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+#[test]
+fn records_become_rows_with_their_people_and_committed_sync() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let other = uuid();
+    let admitted = replica.record(
+        KnownEventKind::MemberAdmitted,
+        Actor::Host,
+        MemberAdmittedBody {
+            member: other,
+            pin: OTHER_PIN.into(),
+            label: "Ben".into(),
+            role: "commenter".into(),
+        },
+    );
+    replica.sink.apply(&[admitted]).unwrap();
+    let (conversation, host_message) = replica.host_discussion();
+    let other_message = uuid();
+    let posted = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Member(other),
+        MessagePostedBody {
+            conversation,
+            message: other_message,
+            body: "Looks right to me.".into(),
+            agent: None,
+        },
+    );
+    replica.sink.apply(&[posted]).unwrap();
+
+    let reads = replica.app.core.reads().unwrap();
+    let host = crate::people::by_pin(
+        &reads,
+        &crate::collaboration::identity::KeyPin::parse(HOST_PIN).unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    let ben = crate::people::by_pin(
+        &reads,
+        &crate::collaboration::identity::KeyPin::parse(OTHER_PIN).unwrap(),
+    )
+    .unwrap()
+    .unwrap();
+    drop(reads);
+    assert_eq!(
+        replica.message(&host_message.to_string()),
+        (host.as_str().to_owned(), MessageSync::Committed)
+    );
+    assert_eq!(
+        replica.message(&other_message.to_string()),
+        (ben.as_str().to_owned(), MessageSync::Committed)
+    );
+    let owner: String = replica.query(
+        "SELECT specification_id FROM conversations WHERE id=?1",
+        &conversation.to_string(),
+    );
+    assert_eq!(owner, specification_id);
+    let applied: i64 = replica.query(
+        "SELECT last_seq FROM replica_bindings WHERE specification_id=?1",
+        &specification_id,
+    );
+    // Genesis, two admissions, the discussion and its two messages.
+    assert_eq!(applied, 5);
+    // Nothing the host sent is sent back.
+    assert!(!replica.follow());
+    assert!(replica.outbox().is_empty());
+}
+
+#[test]
+fn a_resolution_applied_after_messages_stays_resolved() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let posted = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Host,
+        MessagePostedBody {
+            conversation,
+            message: uuid(),
+            body: "Settled.".into(),
+            agent: None,
+        },
+    );
+    let resolved = replica.record(
+        KnownEventKind::DiscussionResolved,
+        Actor::Host,
+        DiscussionRef { conversation },
+    );
+    replica.sink.apply(&[posted, resolved]).unwrap();
+    assert!(!replica.follow());
+    let resolved: bool = replica.query(
+        "SELECT resolved FROM conversations WHERE id=?1",
+        &conversation.to_string(),
+    );
+    assert!(resolved);
+    assert!(replica.outbox().is_empty());
+}
+
+#[test]
+fn a_diverged_chain_is_refused_without_moving_the_position() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let mut forged = replica.record(
+        KnownEventKind::DiscussionResolved,
+        Actor::Host,
+        DiscussionRef {
+            conversation: uuid(),
+        },
+    );
+    forged.prev_hash = Sha256Digest::ZERO;
+    assert_eq!(replica.sink.apply(&[forged]), Err(ReplicaFailure::Diverged));
+    let applied: i64 = replica.query(
+        "SELECT last_seq FROM replica_bindings WHERE specification_id=?1",
+        &specification_id,
+    );
+    assert_eq!(applied, 1);
+}
+
+#[test]
+fn complete_objects_become_exact_files_and_a_removed_file_is_deleted() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let readme = b"# Plan\r\nCaf\xc3\xa9\r\n".to_vec();
+    let notes = b"notes\n".to_vec();
+    let file = |path: &str, bytes: &[u8]| ManifestFile {
+        relative_path: path.into(),
+        digest: files::digest(bytes),
+        size: bytes.len() as u64,
+    };
+    let first = replica.record(
+        KnownEventKind::SourceRevisionPublished,
+        Actor::Host,
+        SourceRevisionBody {
+            files: vec![file("README.md", &readme), file("docs/notes.md", &notes)],
+            proposal: None,
+            agent: None,
+        },
+    );
+    replica.sink.apply(&[first]).unwrap();
+    assert_eq!(replica.sink.missing_objects().len(), 2);
+    assert!(!replica.folder().join("README.md").exists());
+    replica
+        .sink
+        .store_object(&sha256(&readme), readme.clone())
+        .unwrap();
+    replica
+        .sink
+        .store_object(&sha256(&notes), notes.clone())
+        .unwrap();
+    assert_eq!(
+        std::fs::read(replica.folder().join("README.md")).unwrap(),
+        readme
+    );
+    assert_eq!(
+        std::fs::read(replica.folder().join("docs/notes.md")).unwrap(),
+        notes
+    );
+    let state: String = replica.query(
+        "SELECT state FROM replica_bindings WHERE specification_id=?1",
+        &specification_id,
+    );
+    assert_eq!(state, "active");
+
+    let second = replica.record(
+        KnownEventKind::SourceRevisionPublished,
+        Actor::Host,
+        SourceRevisionBody {
+            files: vec![file("README.md", &readme)],
+            proposal: None,
+            agent: None,
+        },
+    );
+    replica.sink.apply(&[second]).unwrap();
+    assert!(replica.folder().join("README.md").exists());
+    assert!(!replica.folder().join("docs/notes.md").exists());
+    assert!(!replica.folder().join("docs").exists());
+}
+
+#[test]
+fn an_own_post_is_sent_pending_and_committed_by_its_receipt() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    assert!(replica.follow());
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Pending)
+    );
+    let outbox = replica.outbox();
+    assert_eq!(outbox.len(), 1);
+    assert_eq!(outbox[0].kind, CommandKind::PostMessage);
+    assert_eq!(
+        outbox[0]
+            .input
+            .get("message")
+            .and_then(|value| value.as_str()),
+        Some(message.as_str())
+    );
+    // A second pass sends nothing again.
+    assert!(!replica.follow());
+
+    // The host's record of the post keeps the own author.
+    let posted = replica.record(
+        KnownEventKind::MessagePosted,
+        Actor::Member(replica.target().member),
+        MessagePostedBody {
+            conversation,
+            message: WireUuid(message.parse().unwrap()),
+            body: "Add the export step.".into(),
+            agent: None,
+        },
+    );
+    replica.sink.apply(&[posted]).unwrap();
+    settle_receipt(
+        &replica.app.core,
+        replica.target(),
+        &Receipt {
+            op: outbox[0].op,
+            state: ReceiptState::Committed,
+            through_seq: Some(Sequence(5)),
+            result: None,
+            failure: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Committed)
+    );
+    assert!(replica.outbox().is_empty());
+    assert!(!replica.follow());
+}
+
+#[test]
+fn a_failed_receipt_rejects_the_post_with_its_reason() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    assert!(replica.follow());
+    let op = replica.outbox()[0].op;
+    settle_receipt(
+        &replica.app.core,
+        replica.target(),
+        &Receipt {
+            op,
+            state: ReceiptState::Failed,
+            through_seq: None,
+            result: None,
+            failure: Some(ErrorCategory::RoleDenied),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Rejected)
+    );
+    assert!(replica.outbox().is_empty());
+    let refusal: String = replica.query(
+        "SELECT refusal FROM replica_sent WHERE op=?1",
+        &op.to_string(),
+    );
+    assert_eq!(refusal, "Your role does not allow this change.");
+}
+
+fn failed(op: WireUuid, category: ErrorCategory) -> Receipt {
+    Receipt {
+        op,
+        state: ReceiptState::Failed,
+        through_seq: None,
+        result: None,
+        failure: Some(category),
+    }
+}
+
+#[test]
+fn a_transient_failure_keeps_the_post_pending_and_queued_under_its_operation() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    assert!(replica.follow());
+    let op = replica.outbox()[0].op;
+    for category in [
+        ErrorCategory::StorageUnavailable,
+        ErrorCategory::RecoveryRequired,
+        ErrorCategory::SourceReserved,
+    ] {
+        settle_receipt(&replica.app.core, replica.target(), &failed(op, category)).unwrap();
+        assert_eq!(
+            replica.message(&message),
+            ("self".into(), MessageSync::Pending)
+        );
+        let outbox = replica.outbox();
+        assert_eq!(outbox.len(), 1);
+        assert_eq!(outbox[0].op, op);
+    }
+    // Nothing is queued twice.
+    assert!(!replica.follow());
+    assert_eq!(replica.outbox().len(), 1);
+}
+
+#[test]
+fn members_with_the_same_name_keep_their_own_device_identity() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let (first, second) = (uuid(), uuid());
+    let third_pin = "d".repeat(64);
+    let admitted: Vec<EventRecord> = [(first, OTHER_PIN), (second, third_pin.as_str())]
+        .into_iter()
+        .map(|(member, pin)| {
+            replica.record(
+                KnownEventKind::MemberAdmitted,
+                Actor::Host,
+                MemberAdmittedBody {
+                    member,
+                    pin: pin.into(),
+                    label: "Ben".into(),
+                    role: "commenter".into(),
+                },
+            )
+        })
+        .collect();
+    replica.sink.apply(&admitted).unwrap();
+
+    let pin = |text: &str| crate::collaboration::identity::KeyPin::parse(text).unwrap();
+    let reads = replica.app.core.reads().unwrap();
+    let session = replica.target().session;
+    assert_eq!(
+        super::member_person(&reads, session, first).unwrap(),
+        ("Ben".to_owned(), Some(pin(OTHER_PIN)))
+    );
+    assert_eq!(
+        super::member_person(&reads, session, second).unwrap(),
+        ("Ben".to_owned(), Some(pin(&third_pin)))
+    );
+    drop(reads);
+    let status = replica
+        .app
+        .replica_status(&specification_id)
+        .unwrap()
+        .unwrap();
+    let bens: Vec<_> = status
+        .people
+        .iter()
+        .filter(|person| person.person.label == "Ben")
+        .map(|person| person.pin)
+        .collect();
+    assert_eq!(bens, vec![Some(pin(OTHER_PIN)), Some(pin(&third_pin))]);
+    let host = status
+        .people
+        .iter()
+        .find(|person| person.role == super::ReplicaRole::Owner);
+    assert_eq!(host.and_then(|host| host.pin), Some(pin(HOST_PIN)));
+}
+
+#[test]
+fn a_post_whose_resends_stopped_shows_not_sent_and_can_be_retried() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    assert!(replica.follow());
+    let first = replica.outbox()[0].op;
+    settle_exhausted_resends(
+        &replica.app.core,
+        replica.target(),
+        &failed(first, ErrorCategory::StorageUnavailable),
+    )
+    .unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Rejected)
+    );
+    assert!(replica.outbox().is_empty());
+
+    replica.app.retry_message(&message).unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Pending)
+    );
+    let outbox = replica.outbox();
+    assert_eq!(outbox.len(), 1);
+    assert_ne!(outbox[0].op, first);
+}
+
+#[test]
+fn retry_sends_a_rejected_post_again_under_a_new_operation() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, host_message) = replica.host_discussion();
+    let message = replica.reply(conversation, "Add the export step.");
+    // Only a rejected own message can be retried.
+    assert!(matches!(
+        replica.app.retry_message(&uuid().to_string()),
+        Err(crate::WorkbenchError::Unavailable(_))
+    ));
+    assert!(matches!(
+        replica.app.retry_message(&host_message.to_string()),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    assert!(replica.follow());
+    assert!(matches!(
+        replica.app.retry_message(&message),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    let first = replica.outbox()[0].op;
+    settle_receipt(
+        &replica.app.core,
+        replica.target(),
+        &failed(first, ErrorCategory::OperationConflict),
+    )
+    .unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Rejected)
+    );
+
+    replica.app.retry_message(&message).unwrap();
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Pending)
+    );
+    let outbox = replica.outbox();
+    assert_eq!(outbox.len(), 1);
+    assert_ne!(outbox[0].op, first);
+    assert_eq!(outbox[0].kind, CommandKind::PostMessage);
+    assert_eq!(
+        outbox[0]
+            .input
+            .get("message")
+            .and_then(|value| value.as_str()),
+        Some(message.as_str())
+    );
+    let refusal: Option<String> = replica.query(
+        "SELECT refusal FROM replica_sent WHERE local_key=?1",
+        &format!("message:{message}"),
+    );
+    assert_eq!(refusal, None);
+    assert!(!replica.follow());
+}
+
+#[test]
+fn only_the_host_deletes_a_shared_discussion() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let conversation = conversation.to_string();
+    assert!(matches!(
+        replica.app.preview_discussion_deletion(&conversation),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    assert!(matches!(
+        replica.app.delete_discussion(&conversation, "any token"),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    let messages: i64 = replica.query(
+        "SELECT count(*) FROM messages WHERE conversation_id=?1",
+        &conversation,
+    );
+    assert_eq!(messages, 1);
+}
+
+#[test]
+fn a_viewer_post_is_rejected_locally_and_never_sent() {
+    let mut replica = Replica::new("viewer");
+    replica.joined();
+    let (conversation, _) = replica.host_discussion();
+    let message = replica.reply(conversation, "Can I add this?");
+    assert!(!replica.follow());
+    assert_eq!(
+        replica.message(&message),
+        ("self".into(), MessageSync::Rejected)
+    );
+    assert!(replica.outbox().is_empty());
+    let refusal: Option<String> = replica.query(
+        "SELECT refusal FROM replica_sent WHERE local_key=?1",
+        &format!("message:{message}"),
+    );
+    assert!(refusal.is_some());
+}
+
+#[test]
+fn a_replica_agent_edit_is_sent_to_the_host_and_writes_no_file() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let session = uuid();
+    {
+        let state = app.writer().unwrap();
+        let (root, identity) = files::canonical_directory(&fixture.root.join("spec")).unwrap();
+        let project_id = crate::projects::register_project(
+            &state.store,
+            &root,
+            &identity,
+            "Host project",
+            ProjectTrust::Trusted,
+        )
+        .unwrap();
+        let target = LinkTarget {
+            session,
+            epoch: uuid(),
+            member: uuid(),
+            host_pin: HOST_PIN.into(),
+            host_name: "Host".into(),
+            data_address: "127.0.0.1:1".parse().unwrap(),
+            role: "editor".into(),
+        };
+        state
+            .store
+            .connection
+            .execute(
+                "INSERT INTO replica_bindings(specification_id,project_id,session,link_target,host_label,role,state)
+                 VALUES(?1,?2,?3,?4,'Ana','editor','active')",
+                params![
+                    fixture.specification_id,
+                    project_id,
+                    session.to_string(),
+                    serde_json::to_string(&target).unwrap()
+                ],
+            )
+            .unwrap();
+    }
+    let readme = std::fs::read(fixture.root.join("spec/README.md")).unwrap();
+    let proposal = fixture.propose(&app);
+    fixture.accept(&app, &proposal).unwrap();
+
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+        readme
+    );
+    let database = fixture.database();
+    let (kind, input): (String, String) = database
+        .query_row(
+            "SELECT kind,input FROM replica_outbox WHERE session=?1",
+            [session.to_string()],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        CommandKind::from_name(&kind),
+        Some(CommandKind::PublishProposal)
+    );
+    let input: serde_json::Value = serde_json::from_str(&input).unwrap();
+    assert_eq!(input["proposal"], proposal.summary.proposal_id.as_str());
+    assert_eq!(input["edits"].as_array().unwrap().len(), 2);
+    let operations: i64 = database
+        .query_row("SELECT count(*) FROM source_operations", [], |row| {
+            row.get(0)
+        })
+        .unwrap();
+    assert_eq!(operations, 0);
+}
+
+#[test]
+fn the_replica_upgrade_adds_its_tables_and_keeps_existing_rows() {
+    let root = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-replica-upgrade-{}", uuid::Uuid::new_v4()));
+    let specification = root.join("spec");
+    std::fs::create_dir_all(&specification).unwrap();
+    std::fs::write(specification.join("README.md"), "# Plan\n").unwrap();
+    let state = root.join("state");
+    let specification_id = {
+        let app = Workbench::new(state.to_str().unwrap()).unwrap();
+        app.open_specification(specification.to_str().unwrap())
+            .unwrap()
+            .id
+    };
+    // The same store at schema 21: before the replica tables (schema 22). Later steps run again
+    // over their own (already upgraded) tables.
+    {
+        let database = rusqlite::Connection::open(state.join("workbench.sqlite")).unwrap();
+        database
+            .execute_batch(
+                "DROP TABLE replica_checkouts;
+                 DROP TABLE replica_sent; DROP TABLE replica_outbox; DROP TABLE replica_files;
+                 DROP TABLE replica_members; DROP TABLE replica_bindings;
+                 PRAGMA user_version=21;",
+            )
+            .unwrap();
+    }
+    let app = Workbench::new(state.to_str().unwrap()).unwrap();
+    let reads = app.core.reads().unwrap();
+    let version: i64 = reads
+        .pragma_query_value(None, "user_version", |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, crate::storage::SCHEMA_VERSION);
+    let tables: i64 = reads
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
+             ('replica_bindings','replica_members','replica_files','replica_outbox','replica_sent')",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(tables, 5);
+    let kept: i64 = reads
+        .query_row(
+            "SELECT count(*) FROM specifications WHERE id=?1",
+            [&specification_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(kept, 1);
+    drop(reads);
+    drop(app);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// D16: only a checkout of the host's repository (same root commit) can be linked; the linked
+/// checkout becomes the replica's agent code context through the same repository resolution
+/// the capture uses, and unlinking returns the agents to the replica folder.
+#[test]
+fn a_linked_checkout_must_be_the_hosts_repository_and_becomes_the_agents_code_context() {
+    use crate::agent::repository::RepositoryContext;
+    use crate::conversations::DiscussionOwner;
+    use crate::test_support::git;
+
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-checkouts-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(
+        &same,
+        &[(".specs/plan/README.md", "# Plan\n"), ("src/lib.rs", "")],
+    );
+    let other = checkouts.join("other");
+    git::repository(&other, &[("README.md", "# Other\n")]);
+    let plain = checkouts.join("plain");
+    std::fs::create_dir_all(&plain).unwrap();
+
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let app = &replica.app;
+    let owner = DiscussionOwner::specification(&specification_id);
+    let replica_root = RepositoryContext::resolve_owner(&app.core, &owner)
+        .unwrap()
+        .root;
+
+    let refused = app.link_replica_checkout(&specification_id, other.to_str().unwrap());
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+    let refused = app.link_replica_checkout(&specification_id, plain.to_str().unwrap());
+    assert!(
+        matches!(refused, Err(WorkbenchError::InvalidInput(_))),
+        "{refused:?}"
+    );
+    let status = app.replica_status(&specification_id).unwrap().unwrap();
+    assert!(status.host_shares_repository);
+    assert_eq!(status.linked_checkout, None);
+
+    // Any folder in the checkout of a trusted local project links its repository root.
+    app.add_project(same.to_str().unwrap(), "Same", ProjectTrust::Trusted)
+        .unwrap();
+    app.link_replica_checkout(&specification_id, same.join("src").to_str().unwrap())
+        .unwrap();
+    let canonical = crate::platform::canonicalize(&same).unwrap();
+    let status = app.replica_status(&specification_id).unwrap().unwrap();
+    assert_eq!(
+        status.linked_checkout.as_deref(),
+        Some(files::path_string(&canonical).unwrap().as_str())
+    );
+    // The capture's resolution: the specification's locator, then the live repository.
+    let specification = crate::specification(&app.core.catalog(), &specification_id).unwrap();
+    let locator =
+        RepositoryContext::registered_project(&app.core.reads().unwrap(), &specification_id)
+            .unwrap();
+    let context =
+        RepositoryContext::resolve(locator, std::path::Path::new(&specification.path)).unwrap();
+    assert_eq!(context.root, canonical);
+    assert_eq!(context.working_directory, canonical);
+    context.verify().unwrap();
+    assert_eq!(
+        RepositoryContext::resolve_owner(&app.core, &owner)
+            .unwrap()
+            .root,
+        canonical
+    );
+
+    app.unlink_replica_checkout(&specification_id).unwrap();
+    assert_eq!(
+        app.replica_status(&specification_id)
+            .unwrap()
+            .unwrap()
+            .linked_checkout,
+        None
+    );
+    assert_eq!(
+        RepositoryContext::resolve_owner(&app.core, &owner)
+            .unwrap()
+            .root,
+        replica_root
+    );
+    let _ = std::fs::remove_dir_all(&checkouts);
+}
+
+/// A host that shares no repository leaves nothing to link and suggests nothing.
+#[test]
+fn without_the_hosts_repository_no_checkout_can_be_linked() {
+    let mut replica = Replica::new("viewer");
+    let specification_id = replica.joined();
+    let app = &replica.app;
+    assert!(
+        !app.replica_status(&specification_id)
+            .unwrap()
+            .unwrap()
+            .host_shares_repository
+    );
+    assert_eq!(
+        app.suggested_replica_checkouts(&specification_id).unwrap(),
+        Vec::new()
+    );
+    let refused = app.link_replica_checkout(&specification_id, replica.root.to_str().unwrap());
+    assert!(
+        matches!(refused, Err(WorkbenchError::Conflict(_))),
+        "{refused:?}"
+    );
+}
+
+/// The project trust gate (D39) applies to a linked checkout (D16): a folder that is no opened
+/// local project's checkout, or only an untrusted one's, cannot be linked; a linked checkout's
+/// agents are refused once its project is untrusted or closed, and again allowed when trusted.
+#[test]
+fn a_linked_checkout_goes_through_the_project_trust_gate() {
+    use crate::projects::require_trusted_specification;
+    use crate::test_support::git;
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-checkout-trust-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(&same, &[(".specs/plan/README.md", "# Plan\n")]);
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let app = &replica.app;
+    let path = same.to_str().unwrap();
+    let not_trusted = |result: Result<(), WorkbenchError>| {
+        assert!(
+            matches!(result, Err(WorkbenchError::ProjectNotTrusted(_))),
+            "{result:?}"
+        );
+    };
+    let gate = || require_trusted_specification(&app.core.reads().unwrap(), &specification_id);
+
+    // Not a registered project: refused, nothing linked.
+    not_trusted(app.link_replica_checkout(&specification_id, path));
+    let project_id = app
+        .add_project(path, "Same", ProjectTrust::Untrusted)
+        .unwrap()
+        .project_id;
+    // Registered but untrusted: refused, nothing linked.
+    not_trusted(app.link_replica_checkout(&specification_id, path));
+    let status = app.replica_status(&specification_id).unwrap().unwrap();
+    assert_eq!(status.linked_checkout, None);
+    gate().unwrap();
+
+    app.set_project_trust(&project_id, ProjectTrust::Trusted)
+        .unwrap();
+    app.link_replica_checkout(&specification_id, path).unwrap();
+    gate().unwrap();
+    // Withdrawing trust refuses the joined specification's agents, as for the project's own.
+    app.set_project_trust(&project_id, ProjectTrust::Untrusted)
+        .unwrap();
+    not_trusted(gate());
+    app.set_project_trust(&project_id, ProjectTrust::Trusted)
+        .unwrap();
+    gate().unwrap();
+    // A checkout linked before schema 26 names no project and is refused until linked again.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE replica_checkouts SET project_id=NULL WHERE specification_id=?1",
+            [&specification_id],
+        )
+        .unwrap();
+    not_trusted(gate());
+    app.link_replica_checkout(&specification_id, path).unwrap();
+    gate().unwrap();
+    // Closing the project refuses too.
+    let generation = app
+        .core
+        .catalog()
+        .projects
+        .iter()
+        .find(|project| project.id == project_id)
+        .unwrap()
+        .catalog_generation;
+    app.remove_project(&project_id, generation).unwrap();
+    not_trusted(gate());
+    let _ = std::fs::remove_dir_all(&checkouts);
+}
+
+/// Projects of the same repository are suggested by repository root; others are not.
+#[test]
+fn projects_of_the_hosts_repository_are_suggested() {
+    use crate::test_support::git;
+    let checkouts = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-suggested-{}", uuid::Uuid::new_v4()));
+    let same = checkouts.join("same");
+    let identity = git::repository(&same, &[(".specs/plan/README.md", "# Plan\n")]);
+    let other = checkouts.join("other");
+    git::repository(&other, &[(".specs/x/README.md", "# X\n")]);
+    let mut replica = Replica::new("viewer");
+    let specification_id = replica.joined_sharing(Some(identity));
+    let app = &replica.app;
+    for (path, label) in [(&same, "Same"), (&other, "Other")] {
+        app.add_project(path.to_str().unwrap(), label, ProjectTrust::Trusted)
+            .unwrap();
+    }
+    let suggested = app.suggested_replica_checkouts(&specification_id).unwrap();
+    assert_eq!(suggested.len(), 1, "{suggested:?}");
+    assert_eq!(suggested[0].project_label, "Same");
+    assert_eq!(
+        suggested[0].path,
+        files::path_string(&crate::platform::canonicalize(&same).unwrap()).unwrap()
+    );
+    let _ = std::fs::remove_dir_all(&checkouts);
+}

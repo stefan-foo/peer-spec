@@ -1,10 +1,12 @@
 //! Personal presentation and agent edit approval live beside the database, owned by the core.
-use crate::{Workbench, WorkbenchError};
+use crate::agent::ModelRef;
+use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 
 /// Personal edit approval, captured at run admission; missing settings retain explicit review.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentEditPreferences {
     pub automatically_apply: bool,
 }
@@ -19,17 +21,54 @@ pub(crate) fn agent_edit_preferences(
     Ok(serde_json::from_slice(&std::fs::read(path)?)?)
 }
 
+/// The person's name in shared specifications: what hosts and guests see in the Share dialog,
+/// the people list and discussion authors. Absent until the person chooses one; interfaces
+/// suggest a name (the operating-system user) rather than the core inventing it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct CollaborationProfile {
+    pub display_name: Option<String>,
+}
+
+impl CollaborationProfile {
+    /// A saved name is a label of 1 to 128 bytes that is not only whitespace, as the peers
+    /// of a share are shown it ([`MAX_LABEL_BYTES`](crate::collaboration::trust::MAX_LABEL_BYTES)).
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        match &self.display_name {
+            Some(name)
+                if name.trim().is_empty()
+                    || name.len() > crate::collaboration::trust::MAX_LABEL_BYTES =>
+            {
+                Err(WorkbenchError::InvalidInput(
+                    "Enter a name of at most 128 bytes.".into(),
+                ))
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
 /// Model and effort used for initial defaults or an explicit discussion selection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct InlineChatDefaults {
-    pub model: String,
+    pub model: ModelRef,
     pub reasoning_effort: String,
 }
 
 impl InlineChatDefaults {
+    /// Reads a saved selection file. A file written before schema 12 names a bare Codex model,
+    /// which is read as that Codex model ([`legacy_model`](crate::agent::legacy_model)).
+    fn read_stored(path: &std::path::Path) -> Result<Self, WorkbenchError> {
+        let mut value: serde_json::Value = serde_json::from_slice(&std::fs::read(path)?)?;
+        crate::agent::legacy_model(&mut value, "/model");
+        Ok(serde_json::from_value(value)?)
+    }
+
     pub(crate) fn validate(&self) -> Result<(), WorkbenchError> {
-        if self.model.trim().is_empty() || self.reasoning_effort.trim().is_empty() {
+        if self.model.model_id.trim().is_empty() || self.reasoning_effort.trim().is_empty() {
             return Err(WorkbenchError::InvalidInput(
                 "Inline chat defaults require a model and reasoning effort.".into(),
             ));
@@ -40,6 +79,7 @@ impl InlineChatDefaults {
 
 /// Saved presentation choices; absence of the file selects the initial platform defaults.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PresentationPreferences {
     pub appearance: String,
     pub external_application_path: String,
@@ -138,10 +178,10 @@ impl Workbench {
         preferences: AgentEditPreferences,
     ) -> Result<(), WorkbenchError> {
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "agent-edits.json",
             &serde_json::to_vec_pretty(&preferences)?,
+            SettingsArea::AgentEdits,
         )
     }
 
@@ -152,7 +192,7 @@ impl Workbench {
         if !path.try_exists()? {
             return Ok(None);
         }
-        let defaults: InlineChatDefaults = serde_json::from_slice(&std::fs::read(path)?)?;
+        let defaults = InlineChatDefaults::read_stored(&path)?;
         defaults.validate()?;
         Ok(Some(defaults))
     }
@@ -164,10 +204,10 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "diagram-repair-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
+            SettingsArea::DiagramRepairDefaults,
         )
     }
 
@@ -179,7 +219,7 @@ impl Workbench {
         if !path.try_exists()? {
             return Ok(None);
         }
-        let defaults: InlineChatDefaults = serde_json::from_slice(&std::fs::read(path)?)?;
+        let defaults = InlineChatDefaults::read_stored(&path)?;
         defaults.validate()?;
         Ok(Some(defaults))
     }
@@ -191,10 +231,37 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         defaults.validate()?;
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "inline-chat-defaults.json",
             &serde_json::to_vec_pretty(&defaults)?,
+            SettingsArea::InlineChatDefaults,
+        )
+    }
+
+    /// Reads the person's name for shared specifications; none is saved until they choose one.
+    pub fn collaboration_profile(&self) -> Result<CollaborationProfile, WorkbenchError> {
+        let state = self.writer()?;
+        let path = state.store.directory.join("collaboration-profile.json");
+        if !path.try_exists()? {
+            return Ok(CollaborationProfile::default());
+        }
+        let profile: CollaborationProfile = serde_json::from_slice(&std::fs::read(path)?)?;
+        profile.validate()?;
+        Ok(profile)
+    }
+
+    /// Atomically replaces the name used in shared specifications. Names already given to hosts
+    /// of joined specifications are not changed; the next share or join uses the new one.
+    pub fn save_collaboration_profile(
+        &self,
+        profile: CollaborationProfile,
+    ) -> Result<(), WorkbenchError> {
+        profile.validate()?;
+        let state = self.writer()?;
+        state.save_personal_settings(
+            "collaboration-profile.json",
+            &serde_json::to_vec_pretty(&profile)?,
+            SettingsArea::Collaboration,
         )
     }
 
@@ -217,10 +284,10 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         preferences.validate()?;
         let state = self.writer()?;
-        crate::storage::write_personal_settings(
-            &state.store.directory,
+        state.save_personal_settings(
             "presentation.json",
             &serde_json::to_vec_pretty(&preferences)?,
+            SettingsArea::Presentation,
         )
     }
 }
@@ -242,7 +309,7 @@ mod tests {
         app.save_presentation_preferences(PresentationPreferences::default())
             .unwrap();
         app.save_inline_chat_defaults(InlineChatDefaults {
-            model: "fixture".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
             reasoning_effort: "high".into(),
         })
         .unwrap();
@@ -265,11 +332,35 @@ mod tests {
     }
 
     #[test]
+    fn collaboration_name_is_absent_until_saved_and_validated() {
+        let root = std::env::temp_dir().join(format!("peer-profile-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.collaboration_profile().unwrap().display_name, None);
+        for invalid in ["", "   ", &"x".repeat(129)] {
+            assert!(
+                app.save_collaboration_profile(CollaborationProfile {
+                    display_name: Some(invalid.into()),
+                })
+                .is_err()
+            );
+        }
+        let profile = CollaborationProfile {
+            display_name: Some("Alex".into()),
+        };
+        app.save_collaboration_profile(profile.clone()).unwrap();
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.collaboration_profile().unwrap(), profile);
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn inline_chat_defaults_survive_restart_and_appearance_saves() {
         let root =
             std::env::temp_dir().join(format!("peer-chat-defaults-{}", uuid::Uuid::new_v4()));
         let defaults = InlineChatDefaults {
-            model: "gpt-5.6-terra".into(),
+            model: crate::agent::ModelRef::codex("gpt-5.6-terra"),
             reasoning_effort: "high".into(),
         };
         {
@@ -283,7 +374,7 @@ mod tests {
         assert_eq!(app.inline_chat_defaults().unwrap(), Some(defaults.clone()));
         assert!(
             app.save_inline_chat_defaults(InlineChatDefaults {
-                model: " ".into(),
+                model: crate::agent::ModelRef::codex(" "),
                 ..defaults.clone()
             })
             .is_err()
@@ -296,6 +387,16 @@ mod tests {
             .is_err()
         );
         assert_eq!(app.inline_chat_defaults().unwrap(), Some(defaults));
+        // A file saved before schema 12 names a bare Codex model.
+        std::fs::write(
+            root.join("inline-chat-defaults.json"),
+            b"{\"model\":\"gpt-5.6-terra\",\"reasoning_effort\":\"high\"}",
+        )
+        .unwrap();
+        assert_eq!(
+            app.inline_chat_defaults().unwrap().unwrap().model,
+            crate::agent::ModelRef::codex("gpt-5.6-terra")
+        );
         std::fs::write(
             root.join("inline-chat-defaults.json"),
             b"{\"model\":\"model\"}",
@@ -311,7 +412,7 @@ mod tests {
         let root =
             std::env::temp_dir().join(format!("peer-diagram-repair-{}", uuid::Uuid::new_v4()));
         let selection = InlineChatDefaults {
-            model: "repair-model".into(),
+            model: crate::agent::ModelRef::codex("repair-model"),
             reasoning_effort: "high".into(),
         };
         {
@@ -319,7 +420,7 @@ mod tests {
             assert_eq!(app.diagram_repair_defaults().unwrap(), None);
             app.save_diagram_repair_defaults(selection.clone()).unwrap();
             app.save_inline_chat_defaults(InlineChatDefaults {
-                model: "chat-model".into(),
+                model: crate::agent::ModelRef::codex("chat-model"),
                 reasoning_effort: "low".into(),
             })
             .unwrap();
@@ -421,12 +522,13 @@ mod tests {
 
     #[test]
     fn preferences_are_isolated_durable_and_reject_invalid_data() {
+        let a = crate::test_support::absolute;
         let root = std::env::temp_dir().join(format!("peer-preferences-{}", uuid::Uuid::new_v4()));
         let first = root.join("first");
         let second = root.join("second");
         let preferences = PresentationPreferences {
             appearance: "dark".into(),
-            external_application_path: "/Applications/TextEdit.app".into(),
+            external_application_path: a("/Applications/TextEdit.app"),
             ..PresentationPreferences::default()
         };
         {

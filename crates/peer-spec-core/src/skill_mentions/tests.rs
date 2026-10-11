@@ -19,23 +19,24 @@ fn paths<'a>(ranked: &[&'a AgentSkill]) -> Vec<&'a str> {
 
 #[test]
 fn encoded_mentions_round_trip_exact_paths_and_ranges() {
+    let a = crate::test_support::absolute;
     let digest = "a".repeat(64);
     // A name Markdown reads as emphasis keeps its underscores.
     for name in ["_draft_", "__strict__", "a_b_c"] {
-        let mention = encode(name, "/p/SKILL.md", &digest).unwrap();
+        let mention = encode(name, &a("/p/SKILL.md"), &digest).unwrap();
         assert_eq!(decode(&format!("Use {mention} now")).unwrap()[0].name, name);
     }
     for path in [
-        "/project/.agents/skills/review/SKILL.md",
-        "/tmp/a space/#percent%/навигација/SKILL.md",
-        "/tmp/Café 🚀/(x)/SKILL.md",
+        &a("/project/.agents/skills/review/SKILL.md"),
+        &a("/tmp/a space/#percent%/навигација/SKILL.md"),
+        &a("/tmp/Café 🚀/(x)/SKILL.md"),
     ] {
         let mention = encode("review", path, &digest).unwrap();
         let body = format!("Café 🚀 {mention} after");
         let decoded = decode(&body).unwrap();
         assert_eq!(decoded.len(), 1);
         assert_eq!(decoded[0].name, "review");
-        assert_eq!(decoded[0].path, path);
+        assert_eq!(&decoded[0].path, path);
         assert_eq!(decoded[0].digest, digest);
         assert_eq!(&body[decoded[0].range.clone()], mention);
         let units: Vec<u16> = body.encode_utf16().collect();
@@ -47,15 +48,40 @@ fn encoded_mentions_round_trip_exact_paths_and_ranges() {
 #[test]
 fn only_active_markdown_links_decode_and_damaged_selections_are_errors() {
     let digest = "b".repeat(64);
-    let mention = encode("test", "/p/SKILL.md", &digest).unwrap();
-    let body = format!("{mention}\n\n`{mention}`\n\n```\n{mention}\n```\n\n> {mention}\n");
+    let mention = encode(
+        "test",
+        &crate::test_support::absolute("/p/SKILL.md"),
+        &digest,
+    )
+    .unwrap();
+    let body = format!(
+        "{mention}
+
+`{mention}`
+
+```
+{mention}
+```
+
+> {mention}
+"
+    );
     assert_eq!(decode(&body).unwrap().len(), 1);
     assert!(decode("Just $test and $HOME").unwrap().is_empty());
-    assert!(decode("[$test](</p/SKILL.md#peer-skill=bad>)").is_err());
-    assert!(decode(&format!("[test](</p/SKILL.md{MARKER}{digest}>)")).is_err());
-    assert!(decode(&format!("[$test](</p/%ZZ/SKILL.md{MARKER}{digest}>)")).is_err());
-    assert!(decode(&format!("[$test](</p/%+f/SKILL.md{MARKER}{digest}>)")).is_err());
-    assert!(decode(&format!("[$test](</p/SKILL.md{MARKER}{}>)", "A".repeat(64))).is_err());
+    // The encoded absolute folder `/p`, so each case below fails only for its stated defect.
+    let p = encode_path(&crate::test_support::absolute("/p"));
+    assert!(decode(&format!("[$test](<{p}/SKILL.md#peer-skill=bad>)")).is_err());
+    assert!(decode(&format!("[test](<{p}/SKILL.md{MARKER}{digest}>)")).is_err());
+    assert!(decode(&format!("[$test](<{p}/%ZZ/SKILL.md{MARKER}{digest}>)")).is_err());
+    assert!(decode(&format!("[$test](<{p}/%+f/SKILL.md{MARKER}{digest}>)")).is_err());
+    assert!(
+        decode(&format!(
+            "[$test](<{p}/SKILL.md{MARKER}{}>)",
+            "A".repeat(64)
+        ))
+        .is_err()
+    );
+    assert!(decode(&format!("[$test](<{p}/SKILL.md{MARKER}{digest}>)")).is_ok());
 }
 
 #[test]

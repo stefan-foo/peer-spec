@@ -1,0 +1,248 @@
+import { useEffect } from "react";
+
+import { listenAppCommands } from "../ipc/appCommands";
+import { type Shortcut, currentPlatform, shortcutLabel } from "../theme/platform";
+
+/**
+ * The application's commands and their one keymap (T2.7, D36). The primary modifier is Cmd on
+ * macOS and Ctrl elsewhere. A command runs the same handler whether it came from the keyboard, the
+ * host's application menu (`crates/peer-spec-desktop/src/menu.rs`, which lists the same
+ * accelerators) or a click on the control that registered it, so every route behaves alike.
+ */
+export type AppCommand =
+  | "add_project"
+  | "add_specification"
+  | "join_specification"
+  | "rename_project"
+  | "close_project"
+  | "refresh_project"
+  | "search_projects"
+  | "toggle_sidebar"
+  | "toggle_discussions"
+  | "show_notifications"
+  | "show_activity"
+  | "find_in_document"
+  | "find_next"
+  | "find_previous"
+  | "read_mode"
+  | "source_mode"
+  | "next_file"
+  | "previous_file"
+  | "zoom_in"
+  | "zoom_out"
+  | "zoom_actual"
+  | "open_settings"
+  | "open_palette"
+  | "quit";
+
+/** The shortcut of each command. Change it together with `menu.rs`. */
+export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
+  add_project: { key: "o", shift: true },
+  add_specification: { key: "n" },
+  join_specification: { key: "j", shift: true },
+  rename_project: { key: "r", shift: true },
+  close_project: { key: "delete", shift: true },
+  refresh_project: { key: "r" },
+  search_projects: { key: "f", alt: true },
+  toggle_sidebar: { key: "s", alt: true },
+  // The panel commands are keyboard-only until `menu.rs` lists them.
+  toggle_discussions: { key: "d", shift: true },
+  show_notifications: { key: "n", shift: true },
+  show_activity: { key: "a", shift: true },
+  find_in_document: { key: "f" },
+  find_next: { key: "g" },
+  find_previous: { key: "g", shift: true },
+  read_mode: { key: "1" },
+  source_mode: { key: "2" },
+  // The Control key on every OS: Cmd+Tab is the macOS app switcher.
+  next_file: { key: "tab", control: true },
+  previous_file: { key: "tab", control: true, shift: true },
+  zoom_in: { key: "=" },
+  zoom_out: { key: "-" },
+  zoom_actual: { key: "0" },
+  open_settings: { key: "," },
+  // Keyboard-only until `menu.rs` lists it under View.
+  open_palette: { key: "k" },
+  quit: { key: "q" },
+};
+
+/** The name of each command in the command palette, as the menus spell it (sentence case). */
+export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
+  add_project: "Add project…",
+  add_specification: "Add specification…",
+  join_specification: "Join shared specification…",
+  rename_project: "Rename project…",
+  close_project: "Close project",
+  refresh_project: "Refresh project",
+  search_projects: "Search projects and specifications",
+  toggle_sidebar: "Show or hide sidebar",
+  toggle_discussions: "Show document or discussions",
+  show_notifications: "Show agent status",
+  show_activity: "Show edit history",
+  find_in_document: "Find in document",
+  find_next: "Find next",
+  find_previous: "Find previous",
+  read_mode: "Read",
+  source_mode: "Source",
+  next_file: "Next file",
+  previous_file: "Previous file",
+  zoom_in: "Zoom in",
+  zoom_out: "Zoom out",
+  zoom_actual: "Actual size",
+  open_settings: "Settings",
+  open_palette: "Command palette",
+  quit: "Quit Peer Spec",
+};
+
+/**
+ * A second key that triggers a command: Zoom in is Ctrl+= and also Ctrl++, which a keyboard types
+ * with Shift (the shortcut label shows the unshifted one, as menus do).
+ */
+const alternativeKeys: Readonly<Partial<Record<AppCommand, string>>> = { zoom_in: "+" };
+
+const commands = Object.keys(appCommandShortcuts) as AppCommand[];
+
+/** The shortcut of `command` as this platform spells it (`Ctrl+Shift+O`, `⇧⌘O`). */
+export function commandShortcutLabel(command: AppCommand): string {
+  return shortcutLabel(appCommandShortcuts[command], currentPlatform);
+}
+
+function isAppCommand(id: string): id is AppCommand {
+  return (commands as readonly string[]).includes(id);
+}
+
+/** The command a key press triggers, or `undefined` when it triggers none. */
+export function commandForKeyboardEvent(event: KeyboardEvent): AppCommand | undefined {
+  // AltGr reports Ctrl and Alt on Windows; it types characters and is not a shortcut.
+  if (event.getModifierState("AltGraph") || !(event.ctrlKey || event.metaKey)) {
+    return undefined;
+  }
+  return commands.find((command) => {
+    const shortcut = appCommandShortcuts[command];
+    // A Control-key shortcut is not the primary modifier of the platform (Cmd on macOS).
+    if (shortcut.control === true && !(event.ctrlKey && !event.metaKey)) {
+      return false;
+    }
+    if (event.key === alternativeKeys[command] && !event.altKey) {
+      return true;
+    }
+    return (
+      event.shiftKey === (shortcut.shift === true) &&
+      event.altKey === (shortcut.alt === true) &&
+      // The key or its physical position: Alt can change the character a key types.
+      (event.key.toLowerCase() === shortcut.key ||
+        event.code === `Key${shortcut.key.toUpperCase()}` ||
+        // The Delete key of a Mac keyboard reports Backspace.
+        (shortcut.key === "delete" && event.key === "Backspace" && currentPlatform === "macos"))
+    );
+  });
+}
+
+const handlers = new Map<AppCommand, () => void>();
+
+/** Where a command came from. */
+type CommandSource = "keyboard" | "menu" | "interface";
+
+/**
+ * A native accelerator can reach the interface twice, as the menu action and as the key press
+ * itself. The same command from the keyboard and the menu within this many milliseconds is one
+ * request.
+ */
+const SAME_REQUEST_MILLISECONDS = 120;
+let lastRequest: { command: AppCommand; source: CommandSource; at: number } | null = null;
+
+/** Makes `handler` the one that runs `command`, until the returned function is called. */
+function register(command: AppCommand, handler: () => void): () => void {
+  handlers.set(command, handler);
+  return () => {
+    if (handlers.get(command) === handler) {
+      handlers.delete(command);
+    }
+  };
+}
+
+/**
+ * Whether a modal dialog (a sheet, Settings, the command palette) is open. Every dialog of the
+ * interface is a modal `<dialog>`, which owns the keyboard while it is open.
+ */
+function modalDialogOpen(): boolean {
+  return document.querySelector("dialog[open]") !== null;
+}
+
+function run(requested: AppCommand, source: CommandSource): void {
+  // A modal dialog suspends the application's shortcuts and menu commands, so nothing acts behind
+  // it. Quit still works: it asks about unsaved work in a dialog of its own. The dialog's own
+  // controls (the palette running a command it was asked for) are `interface` requests.
+  if (source !== "interface" && requested !== "quit" && modalDialogOpen()) {
+    return;
+  }
+  // As in the native app, Find searches the projects while the project tree (the only tree) has focus.
+  const inCatalogTree = (document.activeElement?.closest('[role="tree"]') ?? null) !== null;
+  const command = requested === "find_in_document" && inCatalogTree ? "search_projects" : requested;
+  const at = performance.now();
+  const duplicate =
+    lastRequest !== null &&
+    lastRequest.command === command &&
+    lastRequest.source !== source &&
+    at - lastRequest.at < SAME_REQUEST_MILLISECONDS;
+  lastRequest = { command, source, at };
+  if (!duplicate) {
+    handlers.get(command)?.();
+  }
+}
+
+/** Runs `command` for a control of the interface (a menu entry) that has no handler of its own. */
+export function runAppCommand(command: AppCommand): void {
+  run(command, "interface");
+}
+
+/** Whether a mounted, enabled control handles `command` now; the palette lists only such commands. */
+export function isAppCommandAvailable(command: AppCommand): boolean {
+  return handlers.has(command);
+}
+
+/**
+ * Registers `handler` for `command` while the calling component is mounted and `enabled`; the
+ * latest registration wins. A command that cannot act now (no project selected, one file only) is
+ * not registered, so the palette does not offer it and its shortcut does nothing.
+ */
+export function useAppCommand(command: AppCommand, handler: () => void, enabled = true): void {
+  useEffect(() => (enabled ? register(command, handler) : undefined), [command, handler, enabled]);
+}
+
+/**
+ * Starts delivering commands from the keyboard and from the host menu. Mount once, in the main
+ * window. A shortcut is always taken (for example Ctrl+R must not reload the web view), whether or
+ * not a control handles it right now.
+ */
+export function useAppCommandSources(): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      const command = commandForKeyboardEvent(event);
+      if (command !== undefined) {
+        event.preventDefault();
+        run(command, "keyboard");
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+
+    let stopListening: (() => void) | null = null;
+    let active = true;
+    void listenAppCommands((id) => {
+      if (isAppCommand(id)) {
+        run(id, "menu");
+      }
+    }).then((stop) => {
+      if (active) {
+        stopListening = stop;
+      } else {
+        stop();
+      }
+    });
+    return () => {
+      active = false;
+      window.removeEventListener("keydown", onKeyDown);
+      stopListening?.();
+    };
+  }, []);
+}

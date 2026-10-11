@@ -726,6 +726,37 @@ struct ConversationSessionDriver {
         try await workbench.prepareShutdown().requiresAgentStop
     }
 
+    /// A mutation must wait for the re-read requested during an older notice refresh, rather than navigating
+    /// with the older snapshot or finishing before the committed state is published.
+    @MainActor
+    private static func checkAwaitedCatalogRefresh() async throws {
+        var reads = 0
+        var release: CheckedContinuation<Void, Never>?
+        let refresh = CoalescedRefresh {
+            reads += 1
+            await withCheckedContinuation { release = $0 }
+        }
+        refresh.request()
+        try await waitUntil { reads == 1 && release != nil }
+        var isAwaiting = false
+        var finished = false
+        let mutation = Task {
+            isAwaiting = true
+            await refresh.refresh()
+            finished = true
+        }
+        try await waitUntil { isAwaiting }
+        release?.resume()
+        release = nil
+        try await waitUntil { reads == 2 && release != nil }
+        guard !finished else { fatalError("Mutation returned before its catalog re-read finished") }
+        release?.resume()
+        release = nil
+        await mutation.value
+        guard finished && reads == 2 else { fatalError("Mutation did not await the coalesced catalog refresh") }
+        print("NATIVE_AWAITED_CATALOG_REFRESH=PASS")
+    }
+
     /// The composer answer follows the saved choices: wait for the autosave, then read the core's answer.
     @MainActor
     private static func settleComposer(_ session: ConversationSession) async throws {
@@ -787,7 +818,7 @@ struct ConversationSessionDriver {
         for mode in [EditingMode.parallelSessions, .sequentialSessions, .singleWorker] {
             var options = try await workbench.editingOptions()
             options.defaultMode = mode
-            options.workerModel = "unavailable-worker-model"
+            options.workerModel = .codex("unavailable-worker-model")
             options.workerReasoning = "high"
             try await workbench.saveEditingOptions(options: options)
             let directory = root.appendingPathComponent(mode.label)
@@ -832,16 +863,16 @@ struct ConversationSessionDriver {
                 }
             }
             if mode == .singleWorker {
-                // The core applies the specification's worker override to a worker submission and reports its
-                // choice; the discussion's own saved choice takes precedence over it.
+                // Posting the seed comment saved the chat's personal choice. The composer keeps that choice;
+                // the core resolves the worker override separately when it dispatches the queued job.
                 guard session.composerState?.editingAction == .submitWork,
-                      session.composerState?.selection?.model == "unavailable-worker-model" else {
+                      session.composerState?.selection?.model.modelId == "unavailable-worker-model" else {
                     fatalError("Submit work must report the worker override as its choice until the chat picks its own model")
                 }
                 session.selectModel(providerModel.id)
                 session.selectReasoningEffort(providerModel.defaultReasoningEffort)
                 try await settleComposer(session)
-                guard session.composerState?.selection?.model == providerModel.id,
+                guard session.composerState?.selection?.model.modelId == providerModel.id,
                       session.canSubmitComposerMessage == (session.composerState?.sendUnavailable?.blockingMessage == nil) else {
                     fatalError("A chat's own valid model must take precedence over the worker override")
                 }
@@ -879,7 +910,7 @@ struct ConversationSessionDriver {
             // of the unavailable-model regression above.
             if mode == .singleWorker, let snapshot = session.editingActivity.snapshot {
                 var options = snapshot.options
-                options.workerModel = providerModel.id
+                options.workerModel = .codex(providerModel.id)
                 options.workerReasoning = providerModel.defaultReasoningEffort
                 _ = try await workbench.saveSpecificationEditingOptions(specificationId: specification.id, options: options,
                                                                        revision: snapshot.revision)
@@ -900,8 +931,9 @@ struct ConversationSessionDriver {
             }
             session.composerMode = .proposeChanges
             try await settleComposer(session)
-            guard !session.canResumeAgentAction, mode != .singleWorker || !session.showsResumeAction else {
-                fatalError("Pending mode must block editing resume; an empty worker draft must never reuse a posted comment")
+            guard !session.canResumeAgentAction,
+                  session.showsResumeAction == (session.composerState?.editingAction != .submitWork) else {
+                fatalError("Pending mode must block editing resume and follow the selected editing action")
             }
             session.activateComposerAction()
             guard session.messages.count == 2, session.agent.latestRun == nil else {
@@ -995,6 +1027,7 @@ struct ConversationSessionDriver {
                 await session.refreshComposerState()
                 session.composerMode = .discuss
                 session.body = "Another immediate Ask"
+                try await settleComposer(session)
                 try await waitUntil { !session.agent.hasActiveRun }
                 guard session.composerMode == .discuss, !session.showsAskModeWarning, session.canSubmitComposerMessage, !session.hasComposerActiveRun,
                       session.editingActivity.queuePosition(conversationID: conversation.id) == 1 else {
@@ -1007,7 +1040,7 @@ struct ConversationSessionDriver {
             guard await session.prepareToClose() else { fatalError("Agent send fixture must flush its retained draft") }
         }
         try await checkQueuedSessionComposer(workbench: workbench, changes: changes, root: root, window: window, providerModel: providerModel)
-        try await checkSessionQueueControls(workbench: workbench, root: root, window: window, providerModel: providerModel)
+        try await checkSessionQueueControls(workbench: workbench, changes: changes, root: root, window: window, providerModel: providerModel)
         if retainUIFixture {
             let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
             await workspace.agentSettings.loadConfiguration()
@@ -1155,7 +1188,7 @@ struct ConversationSessionDriver {
     /// Checks originating-session Ask warnings and Stop/Continue through the mounted production composer.
     /// Synthetic owned turns exercise cancellation receipts and real deadlines without starting a provider.
     @MainActor
-    private static func checkSessionQueueControls(workbench: Workbench, root: URL, window: NSWindow, providerModel: AgentModel) async throws {
+    private static func checkSessionQueueControls(workbench: Workbench, changes: WorkbenchChanges, root: URL, window: NSWindow, providerModel: AgentModel) async throws {
         func elements(_ node: NSObject, depth: Int = 0) -> [NSObject] {
             guard depth < 35 else { return [] }
             let children = node.responds(to: NSSelectorFromString("accessibilityChildren"))
@@ -1166,6 +1199,14 @@ struct ConversationSessionDriver {
             elements(window).first { $0.responds(to: NSSelectorFromString("accessibilityIdentifier"))
                 && $0.value(forKey: "accessibilityIdentifier") as? String == identifier }
         }
+        func askConfirmationWindow() -> NSWindow? {
+            NSApp.windows.first { candidate in
+                candidate.isVisible && elements(candidate).contains { node in
+                    node.responds(to: NSSelectorFromString("accessibilityLabel"))
+                        && node.value(forKey: "accessibilityLabel") as? String == "Remove job and send"
+                }
+            }
+        }
         for mode in [EditingMode.sequentialSessions, .singleWorker] {
             let directory = root.appendingPathComponent("Session controls \(mode.label)")
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -1174,7 +1215,7 @@ struct ConversationSessionDriver {
             var view = try await workbench.editingActivity(specificationId: spec.id)
             view = try await workbench.selectEditingMode(specificationId: spec.id, mode: mode, revision: view.revision)
             try await holdEditingQueue(workbench: workbench, root: root, specificationID: spec.id, revision: view.revision)
-            let settings = AgentSettings(workbench: workbench)
+            let settings = AgentSettings(workbench: workbench, changes: changes)
             await settings.loadConfiguration()
             settings.discover()
             try await waitUntil { !settings.isDiscovering }
@@ -1194,44 +1235,51 @@ struct ConversationSessionDriver {
             window.contentView = NSHostingView(rootView: AgentComposer(session: session, settings: settings, agent: session.agent, compact: mode == .singleWorker).padding(12))
             if mode == .sequentialSessions {
                 session.selectComposerMode(.discuss)
+                try await settleComposer(session)
                 try await waitUntil { element("composer-send-unavailable") != nil }
                 guard session.composerMode == .discuss, !session.showsAskModeWarning,
-                      session.canSubmitComposerMessage, window.sheets.isEmpty,
+                      session.canSubmitComposerMessage, askConfirmationWindow() == nil,
                       activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Selecting Ask must show its notice without withdrawing work or opening confirmation") }
                 session.selectComposerMode(.proposeChanges)
+                try await settleComposer(session)
                 try await waitUntil { element("composer-send-unavailable") == nil }
                 guard activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Returning to Agent must hide the notice and retain the job") }
                 session.selectComposerMode(.discuss)
-                _ = element("post-comment")?.perform(NSSelectorFromString("accessibilityPerformPress"))
-                try await waitUntil { !window.sheets.isEmpty }
+                try await settleComposer(session)
+                try await waitUntil { element("post-comment")?.value(forKey: "accessibilityEnabled") as? Bool == true }
+                guard let send = element("post-comment") else { fatalError("Ask Send is not mounted") }
+                _ = send.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { askConfirmationWindow() != nil }
                 guard session.composerMode == .discuss, activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Ask Send confirmation must precede withdrawal") }
-                let cancel = elements(window.sheets[0]).first { $0.responds(to: NSSelectorFromString("accessibilityLabel")) && $0.value(forKey: "accessibilityLabel") as? String == "Cancel" }
+                guard let confirmation = askConfirmationWindow() else { fatalError("Missing native Ask confirmation") }
+                let cancel = elements(confirmation).first { $0.responds(to: NSSelectorFromString("accessibilityLabel")) && $0.value(forKey: "accessibilityLabel") as? String == "Cancel" }
                 guard let cancel else { fatalError("Ask Send warning must provide a native cancel action") }
                 _ = cancel.perform(NSSelectorFromString("accessibilityPerformPress"))
-                try await waitUntil { window.sheets.isEmpty }
+                try await waitUntil { askConfirmationWindow() == nil && !session.showsAskModeWarning }
                 guard session.body == "Retained unsent draft", session.composerMode == .discuss,
                       activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Cancelled Ask Send must preserve selection, queue and draft") }
-                // Configuration fails before any provider turn; confirmation still posts exactly one Ask.
-                let executable = settings.executablePath
-                settings.executablePath = root.appendingPathComponent("no-provider-executable").path
-                let messageCount = session.messages.count
-                session.activateComposerAction()
-                try await waitUntil { !window.sheets.isEmpty }
-                guard let confirm = elements(window.sheets[0]).first(where: { $0.responds(to: NSSelectorFromString("accessibilityLabel")) && $0.value(forKey: "accessibilityLabel") as? String == "Remove job and send" }) else { fatalError("Missing dequeue/send confirmation") }
+                // The atomic common-core submission posts one Ask after confirmed withdrawal.
+                let messageCount = session.messages.filter { $0.author.isLocalHuman }.count
+                try await settleComposer(session)
+                try await waitUntil { element("post-comment")?.value(forKey: "accessibilityEnabled") as? Bool == true }
+                _ = element("post-comment")?.perform(NSSelectorFromString("accessibilityPerformPress"))
+                try await waitUntil { askConfirmationWindow() != nil }
+                guard let confirmation = askConfirmationWindow(), let confirm = elements(confirmation).first(where: { $0.responds(to: NSSelectorFromString("accessibilityLabel")) && $0.value(forKey: "accessibilityLabel") as? String == "Remove job and send" }) else { fatalError("Missing dequeue/send confirmation") }
                 _ = confirm.perform(NSSelectorFromString("accessibilityPerformPress"))
-                try await waitUntil { !session.isDequeuingForAsk && !session.isPosting && session.hasPendingAgentAction && !session.isAdmittingAgentAction }
+                try await waitUntil { !session.isDequeuingForAsk && !session.isPosting && session.body.isEmpty && !session.hasPendingMessageSubmission }
                 guard activity.queuePosition(conversationID: conversationID) == nil,
-                      session.messages.count == messageCount + 1, session.messages.last?.body == "Retained unsent draft",
-                      session.body.isEmpty else { fatalError("Confirmed Ask must dequeue before posting exactly one message") }
-                session.retirePendingAgentAction()
-                settings.executablePath = executable
+                      session.messages.filter({ $0.author.isLocalHuman }).count == messageCount + 1,
+                      session.messages.filter({ $0.body == "Retained unsent draft" }).count == 1 else { fatalError("Confirmed Ask must dequeue before posting exactly one message") }
+                try await waitUntil { !session.agent.hasActiveRun }
                 session.body = "Editing instruction"
             } else {
                 session.selectComposerMode(.discuss)
+                try await settleComposer(session)
                 guard session.composerMode == .discuss, !session.showsAskModeWarning, session.canSubmitComposerMessage,
                       activity.queuePosition(conversationID: conversationID) == 1 else { fatalError("Single worker must allow Ask without dequeue or warning") }
             }
             session.composerMode = .proposeChanges
+            try await settleComposer(session)
             session.activateComposerAction()
             try await waitUntil { !session.isPosting && !session.hasPendingAgentAction }
             await activity.refresh()
@@ -1249,8 +1297,10 @@ struct ConversationSessionDriver {
                 session.body = "Draft survives stopping"
                 if mode == .singleWorker {
                     session.selectComposerMode(.discuss)
+                    try await settleComposer(session)
                     guard !session.hasComposerActiveRun, session.canSubmitComposerMessage, !session.showsAskModeWarning else { fatalError("Ask must not expose the worker's Stop as a personal Stop") }
                     session.selectComposerMode(.proposeChanges)
+                    try await settleComposer(session)
                 }
                 try await waitUntil { session.hasComposerActiveRun && element("stop-codex") != nil }
                 _ = element("stop-codex")?.perform(NSSelectorFromString("accessibilityPerformPress"))
@@ -1258,6 +1308,11 @@ struct ConversationSessionDriver {
                 guard session.hasComposerActiveRun else { fatalError("Unconfirmed foreign cancellation must remain active") }
                 try runSQLite(database: database, statement: "BEGIN; UPDATE agent_runs SET snapshot=json_set(snapshot,'$.status','Stopped') WHERE id='\(job.jobId)'; DELETE FROM agent_reservations WHERE run_id='\(job.jobId)'; UPDATE editing_specs SET revision=revision+1 WHERE specification_id='\(spec.id)'; COMMIT;")
                 Darwin.close(descriptor); descriptor = -1
+                // Direct SQL emits no notice. Commit the unchanged options through the core to wake
+                // the dispatcher, standing in for the real worker's terminal publication.
+                let settled = try await workbench.editingActivity(specificationId: spec.id)
+                _ = try await workbench.saveSpecificationEditingOptions(specificationId: spec.id,
+                    options: settled.usesAppDefault ? nil : settled.options, revision: settled.revision)
                 await activity.refresh()
                 session.agent.observeEditingQueue(conversationID: conversationID)
                 try await waitUntil { session.stoppedEditingJob != nil && element("post-comment") != nil }
@@ -1266,7 +1321,10 @@ struct ConversationSessionDriver {
                     try await waitUntil { !activity.isSaving && activity.queuedJob(conversationID: conversationID) != nil }
                     guard activity.queuedJob(conversationID: conversationID)?.jobId != job.jobId else { fatalError("Continue must retain stopped history and create one explicit continuation") }
                 } else {
-                    try await waitUntil { activity.snapshot?.jobs.first(where: { $0.jobId == job.jobId })?.state == .skipped }
+                    try await waitUntil {
+                        let stopped = activity.snapshot?.jobs.first { $0.jobId == job.jobId }
+                        return stopped?.state == EditingJobState.skipped
+                    }
                     guard session.stoppedEditingJob == nil, !session.hasComposerActiveRun else { fatalError("Elapsed stop must remove Continue and Stop") }
                 }
                 guard activity.snapshot?.paused == true, session.body == "Draft survives stopping" else { fatalError("Session controls must preserve explicit queue pause and unsent input") }
@@ -1373,10 +1431,10 @@ struct ConversationSessionDriver {
             first.body = "A correction while this chat waits"
             first.composerMode = .discuss
             try await settleComposer(first)
-            guard first.canSubmitComposerMessage, first.composerSendUnavailableReason == nil else { fatalError("Ask must remain immediate for a queued chat") }
             if mode == .sequentialSessions {
-            guard first.composerMode == .discuss, !first.showsAskModeWarning, first.canSubmitComposerMessage, first.composerSendUnavailableReason == first.askModeWarning else { fatalError("Queued Ask selection must retain work and show its pre-send notice") }
-            first.showsAskModeWarning = false
+                guard first.composerMode == .discuss, !first.showsAskModeWarning, first.canSubmitComposerMessage,
+                      first.composerSendUnavailableReason == first.askModeWarning else { fatalError("Queued Ask selection must retain work and show its pre-send notice") }
+                first.showsAskModeWarning = false
             } else {
                 guard first.composerMode == .discuss, !first.showsAskModeWarning, first.canSubmitComposerMessage else { fatalError("Single worker Ask must remain immediate") }
             }
@@ -1606,7 +1664,7 @@ struct ConversationSessionDriver {
         let workbench = try await Workbench(dataDirectory: state.path, interface: "ConversationSessionDriver")
         let changes = WorkbenchChanges(workbench: workbench)
         defer { changes.stop() }
-        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Bulk resolution validation")
+        _ = try await workbench.addProject(operationId: UUID().uuidString, path: repo.path, label: "Bulk resolution validation", trust: .trusted)
         let specification = try await workbench.openSpecification(path: specURL.path)
         let snapshot = try await workbench.readDocument(operationId: UUID().uuidString, specificationId: specification.id, relativePath: "README.md")
         var globals: [Conversation] = []
@@ -1697,6 +1755,10 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--catalog-refresh-only") {
+            try await checkAwaitedCatalogRefresh()
+            return
+        }
         if CommandLine.arguments.contains("--agent-send-ui-fixture") {
             try await checkAgentSendAvailability(retainUIFixture: true)
             return
@@ -1779,6 +1841,7 @@ struct ConversationSessionDriver {
         let workbench = try await Workbench(dataDirectory: fixture.appendingPathComponent("state").path, interface: "ConversationSessionDriver")
         let changes = WorkbenchChanges(workbench: workbench)
         defer { changes.stop() }
+        try await checkAwaitedCatalogRefresh()
         checkQuestionLiveness(workbench: workbench)
         try await DiscussionDeletionChecks.run()
         try await checkSkillCompletion()
@@ -2223,7 +2286,7 @@ struct ConversationSessionDriver {
         guard let notificationConversation = blockDraft.conversation else { fatalError("notification discussion was not posted") }
         var notificationRun = AgentRun(runId: UUID().uuidString, conversationId: notificationConversation.id,
             specificationId: modelSpecification.id, capturedMessageVersion: notificationConversation.messageVersion,
-            contextId: UUID().uuidString, status: .running, requestedModel: "fixture", requestedReasoningEffort: "high",
+            contextId: UUID().uuidString, status: .running, requestedModel: .codex("fixture"), requestedReasoningEffort: "high",
             effectiveModel: nil, effectiveReasoningEffort: nil, provisionalText: "", error: nil,
             questionRequest: nil, capture: .pending)
         let answerOutcome = AgentActionOutcome(action: AgentAction(intent: .answer,
@@ -2259,7 +2322,7 @@ struct ConversationSessionDriver {
         notificationRun.runId = UUID().uuidString
         let suggestion = ProposalSummary(ordinal: 1, proposalId: UUID().uuidString, predecessorId: nil,
             conversationId: notificationConversation.id, specificationId: modelSpecification.id,
-            runId: notificationRun.runId, rationale: "Fixture", groupDigest: "fixture", baseRevision: "fixture",
+            origin: .localRun(runId: notificationRun.runId), rationale: "Fixture", groupDigest: "fixture", baseRevision: "fixture",
             affectedPaths: ["README.md"], status: .pending, operationStatus: nil, diagnostic: nil, afterMessageId: nil,
             placementMessageId: notificationRun.runId, isOutstanding: true)
         let editOutcome = AgentActionOutcome(action: AgentAction(intent: .requestEdit,
@@ -2323,7 +2386,7 @@ struct ConversationSessionDriver {
                 questions: [question], isBlocking: blocking, isAsyncMessage: false)
             var run = AgentRun(runId: UUID().uuidString, conversationId: "fixture",
                 specificationId: "fixture", capturedMessageVersion: 1, contextId: "fixture",
-                status: blocking ? .waitingForAnswers : .running, requestedModel: "fixture",
+                status: blocking ? .waitingForAnswers : .running, requestedModel: .codex("fixture"),
                 requestedReasoningEffort: "high", effectiveModel: nil, effectiveReasoningEffort: nil,
                 provisionalText: "", error: nil, questionRequest: nil, capture: .pending)
             var draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,
@@ -2380,7 +2443,7 @@ struct ConversationSessionDriver {
             questions: questions, isBlocking: true, isAsyncMessage: false)
         let run = AgentRun(runId: UUID().uuidString, conversationId: "fixture", specificationId: "fixture",
             capturedMessageVersion: 1, contextId: "fixture", status: .waitingForAnswers,
-            requestedModel: "fixture", requestedReasoningEffort: "high", effectiveModel: nil,
+            requestedModel: .codex("fixture"), requestedReasoningEffort: "high", effectiveModel: nil,
             effectiveReasoningEffort: nil, provisionalText: "", error: nil, questionRequest: nil, capture: .pending)
         let draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,
             answers: [], submitted: false, isLive: true, delivery: nil, answerMessageId: nil)
@@ -2418,7 +2481,7 @@ struct ConversationSessionDriver {
                 questions: [question], isBlocking: true, isAsyncMessage: false)
             let run = AgentRun(runId: UUID().uuidString, conversationId: "layout",
                 specificationId: "layout", capturedMessageVersion: 1, contextId: "layout",
-                status: .waitingForAnswers, requestedModel: "fixture", requestedReasoningEffort: "high",
+                status: .waitingForAnswers, requestedModel: .codex("fixture"), requestedReasoningEffort: "high",
                 effectiveModel: nil, effectiveReasoningEffort: nil, provisionalText: "", error: nil,
                 questionRequest: nil, capture: .pending)
             let draft = AgentQuestionDraft(runId: run.runId, request: request, revision: 0,

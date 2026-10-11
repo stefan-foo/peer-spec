@@ -43,7 +43,38 @@ impl From<core::SourceOperationStatus> for SourceOperationStatus {
         }
     }
 }
-/// A paged immutable version row links review back to its originating discussion and run.
+/// Where a proposal came from: a local agent run, or a shared specification member's agent edit
+/// received by this host (SPEC-009 D12). Shown as "‹provider› · ‹person›'s agent".
+#[derive(uniffi::Enum)]
+pub enum ProposalOrigin {
+    LocalRun {
+        run_id: String,
+    },
+    PeerPublication {
+        person_id: String,
+        person_label: String,
+        agent_provider: String,
+        agent_model: String,
+        session: String,
+        operation: String,
+    },
+}
+impl From<core::ProposalOrigin> for ProposalOrigin {
+    fn from(value: core::ProposalOrigin) -> Self {
+        match value {
+            core::ProposalOrigin::LocalRun { run_id } => Self::LocalRun { run_id },
+            core::ProposalOrigin::PeerPublication { publication } => Self::PeerPublication {
+                person_id: publication.person_id,
+                person_label: publication.person_label,
+                agent_provider: publication.agent_provider,
+                agent_model: publication.agent_model,
+                session: publication.session,
+                operation: publication.operation,
+            },
+        }
+    }
+}
+/// A paged immutable version row links review back to its originating discussion and origin.
 #[derive(uniffi::Record)]
 pub struct ProposalSummary {
     pub ordinal: i64,
@@ -51,7 +82,7 @@ pub struct ProposalSummary {
     pub predecessor_id: Option<String>,
     pub conversation_id: String,
     pub specification_id: String,
-    pub run_id: String,
+    pub origin: ProposalOrigin,
     pub rationale: String,
     pub group_digest: String,
     pub base_revision: String,
@@ -77,7 +108,7 @@ impl From<core::ProposalSummary> for ProposalSummary {
             predecessor_id: v.predecessor_id,
             conversation_id: v.conversation_id,
             specification_id: v.specification_id,
-            run_id: v.run_id,
+            origin: v.origin.into(),
             rationale: v.rationale,
             group_digest: v.group_digest,
             base_revision: v.base_revision,

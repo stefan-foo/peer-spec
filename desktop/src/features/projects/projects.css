@@ -1,0 +1,718 @@
+/*
+ * Projects sidebar, tree and dialogs, after the native source-list sidebar
+ * (desktop/design/swift-reference/main-window.md, projects.md) and the design tokens
+ * (src/theme/tokens.css). Menus are the shared MenuButton.
+ */
+
+.projects-sidebar {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-sidebar);
+}
+
+.projects-sidebar > .ps-notice {
+  width: auto;
+  margin: 0 var(--space-3) var(--space-2);
+}
+
+/* Header: "Projects" as a quiet section title, then search, actions and add (24 px items). */
+.sidebar-header {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-1) var(--space-3) var(--space-2) var(--space-5);
+}
+
+.sidebar-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+/* Search: the native rounded search field with the magnifier inside and a clear button. */
+.sidebar-search-row {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: 0 var(--space-3) var(--space-3);
+}
+
+.search-field {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-field-icon {
+  position: absolute;
+  left: 7px;
+  display: inline-flex;
+  color: var(--color-text-secondary);
+  pointer-events: none;
+}
+
+.search-field-input {
+  width: 100%;
+  min-width: 0;
+  height: var(--size-control-height);
+  margin: 0;
+  padding: 0 24px;
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  outline: none;
+  appearance: none;
+}
+
+.search-field-input::-webkit-search-cancel-button {
+  appearance: none;
+}
+
+.search-field-input::placeholder {
+  color: var(--color-text-secondary);
+}
+
+.search-field-input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.search-field-clear {
+  position: absolute;
+  right: 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  cursor: default;
+}
+
+.search-field-clear:hover {
+  color: var(--color-text);
+}
+
+.search-field-clear:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+}
+
+.sidebar-search-count:empty {
+  position: absolute;
+}
+
+.sidebar-search-count {
+  padding: 0 var(--space-2);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.sidebar-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 0 var(--space-3);
+  overflow: auto;
+}
+
+.sidebar-placeholder {
+  margin: var(--space-6) 0;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.sidebar-empty {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-7);
+  padding: 0 var(--space-5);
+  text-align: center;
+}
+
+.sidebar-empty-icon {
+  display: inline-flex;
+  margin-bottom: var(--space-1);
+  color: var(--color-text-tertiary);
+}
+
+.sidebar-empty-title {
+  margin: 0;
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.sidebar-empty-text {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+.sidebar-empty-hint {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* Footer: one row under the tree, behind a hairline: Settings (Windows, Linux) and the Git control. */
+.sidebar-footer {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  padding: var(--space-1) var(--space-2);
+  border-top: 1px solid var(--color-separator);
+}
+
+.sidebar-footer-button {
+  display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  height: 28px;
+  margin: 0;
+  padding: 0 var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  cursor: default;
+}
+
+.sidebar-footer-button:hover:not(:disabled) {
+  color: var(--color-text);
+  background: var(--color-row-hover);
+}
+
+.sidebar-footer-button:disabled {
+  color: var(--color-text-disabled);
+}
+
+.sidebar-footer-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * Tree: source-list rows inset 8 px with a rounded selection, 28 px tall, 36 px with a path line.
+ * Each level indents 16 px (`--tree-level`, set per row).
+ */
+.catalog-tree,
+.catalog-tree ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.catalog-tree [role="treeitem"] {
+  outline: none;
+}
+
+/* Reordering projects: the dragged row dims and a line marks the gap where it will land. */
+.catalog-tree {
+  position: relative;
+}
+
+.catalog-tree[data-dragging="true"],
+.catalog-tree[data-dragging="true"] .tree-row {
+  cursor: grabbing;
+}
+
+.tree-row[data-dragging="true"] {
+  opacity: 0.5;
+}
+
+.tree-insertion-line {
+  position: absolute;
+  right: var(--space-3);
+  left: var(--space-3);
+  height: 2px;
+  margin-top: -1px;
+  background: var(--color-accent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.catalog-tree [role="treeitem"]:focus-visible > .tree-row {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.tree-row {
+  display: flex;
+  gap: var(--space-2-5);
+  align-items: center;
+  min-height: var(--size-row-height);
+  margin: 0 var(--space-3);
+  padding: 0 var(--space-1) 0 calc(var(--space-1) + (var(--tree-level, 1) - 1) * 16px);
+  border-radius: var(--radius-medium);
+  cursor: default;
+  user-select: none;
+}
+
+.tree-row[data-two-line="true"] {
+  min-height: var(--size-row-height-two-line);
+}
+
+.tree-row:hover:not(.tree-row-selected, .tree-row-section) {
+  background: var(--color-row-hover);
+}
+
+.tree-row-selected {
+  background: var(--color-selection-inactive);
+}
+
+.catalog-tree:focus-within .tree-row-selected {
+  background: var(--color-selection-active);
+}
+
+/* Forced colors turn the selection into Highlight, so its text and glyphs must be HighlightText. */
+@media (forced-colors: active) {
+  .tree-row-selected,
+  .tree-row-selected .tree-icon,
+  .tree-row-selected .tree-disclosure,
+  .tree-row-selected .tree-secondary,
+  .tree-row-selected .tree-trust-badge,
+  .tree-row-selected .tree-row-actions .ps-button {
+    color: HighlightText;
+  }
+}
+
+.tree-row-section {
+  margin-top: var(--space-3);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.tree-row-specification[data-available="false"] .tree-icon,
+.tree-row-specification[data-available="false"] .tree-label,
+.tree-row-notice {
+  color: var(--color-text-secondary);
+}
+
+.tree-row-notice {
+  font-size: var(--font-size-caption);
+}
+
+.tree-disclosure {
+  display: inline-flex;
+  flex: 0 0 auto;
+  justify-content: center;
+  width: 12px;
+  color: var(--color-text-secondary);
+  transition: transform var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.tree-disclosure[data-expanded="true"] {
+  transform: rotate(90deg);
+}
+
+.tree-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+}
+
+.tree-label-stack {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.tree-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-secondary {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-row-more {
+  min-height: 24px;
+}
+
+/* A project the user does not trust (D39): a short caption beside its name. */
+.tree-trust-badge {
+  flex: 0 0 auto;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.tree-link {
+  padding-left: calc(14px + var(--space-2-5));
+  font-size: var(--font-size-callout);
+  color: var(--color-link);
+}
+
+/* Row actions: shown on hover, keyboard focus, selection and while the menu is open. */
+.tree-row-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  visibility: hidden;
+}
+
+.tree-row:hover > .tree-row-actions,
+.tree-row-selected > .tree-row-actions,
+.tree-row-actions[data-open="true"],
+.tree-row:focus-within > .tree-row-actions,
+.catalog-tree [role="treeitem"]:focus-visible > .tree-row > .tree-row-actions {
+  visibility: visible;
+}
+
+/* Without hover (touch, pen) the actions stay visible. */
+@media (hover: none) {
+  .tree-row-actions {
+    visibility: visible;
+  }
+}
+
+.tree-row-actions .ps-button {
+  color: var(--color-text-secondary);
+}
+
+.tree-progress {
+  display: inline-flex;
+}
+
+.tree-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border: 1.5px solid var(--color-text-tertiary);
+  border-top-color: var(--color-text-secondary);
+  border-radius: 50%;
+  animation: tree-spin 0.8s linear infinite;
+}
+
+@keyframes tree-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tree-spinner {
+    animation: none;
+  }
+}
+
+/* Dialog contents; the sheet itself is components/ModalDialog. */
+
+.add-project-dialog {
+  --modal-width: 400px;
+}
+
+.archive-dialog {
+  --modal-width: 680px;
+  min-height: 360px;
+}
+
+.dialog-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dialog-field-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.dialog-field > label:first-child,
+.dialog-field > span:first-child {
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+}
+
+/* Text fields: the native rounded-border field, 22 px. */
+.dialog-field input,
+.location-field input {
+  flex: 1;
+  min-width: 0;
+  height: var(--size-control-height);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: inherit;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.dialog-field input {
+  box-shadow: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+}
+
+.dialog-field input:focus-visible,
+.location-field input:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+/* Dialog subtitle: the project's name with its info popover. */
+.dialog-subtitle {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: calc(-1 * var(--space-2));
+  color: var(--color-text-secondary);
+}
+
+.dialog-subtitle-text {
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * Scrolling lists clip at the padding box, which cuts the focus ring (width plus its 1 px offset)
+ * of the controls at their edge. `--ring-room` is that space as padding, taken back with an equal
+ * negative margin, so the layout does not move.
+ */
+.location-list,
+.visibility-list,
+.archive-list {
+  --ring-room: calc(var(--size-focus-ring) + 1px);
+}
+
+/* Specification locations: one field per row with its remove button; Tab choices open in a popup. */
+.location-list {
+  max-height: 240px;
+  margin: calc(-1 * var(--ring-room));
+  padding: var(--ring-room);
+  overflow: auto;
+  list-style: none;
+}
+
+.location-row {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-1) 0;
+}
+
+.location-empty {
+  padding: var(--space-2) 0;
+  color: var(--color-text-secondary);
+}
+
+.location-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+/* Fixed and placed under the field by useAnchoredOverlay, so the scrolling list cannot clip it. */
+.location-choices {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 1000;
+  box-sizing: border-box;
+  max-height: 160px;
+  margin: 0;
+  padding: var(--space-1);
+  overflow: auto;
+  list-style: none;
+  background: var(--color-window);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-control);
+}
+
+.location-choices li {
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-small);
+}
+
+.location-choices li[data-highlighted="true"] {
+  color: var(--color-accent-text);
+  background: var(--color-accent);
+}
+
+/* Add specification: the core's destination plan. */
+.destination-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+.destination-hint {
+  margin: 0;
+  color: var(--color-text-secondary);
+}
+
+.destination-heading {
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.destination-path {
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.destination-parents {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.destination-parents li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  color: var(--color-text-secondary);
+}
+
+/* Visible specifications: checkbox rows. */
+.dialog-check {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+}
+
+.visibility-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 240px;
+  margin: calc(-1 * var(--ring-room));
+  padding: var(--ring-room);
+  overflow: auto;
+  list-style: none;
+}
+
+.visibility-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.archive-list {
+  list-style: none;
+  margin: calc(var(--space-4) - var(--ring-room)) calc(-1 * var(--ring-room));
+  padding: var(--ring-room);
+  max-height: 50vh;
+  overflow: auto;
+}
+
+.archive-entry {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  border: none;
+  border-radius: var(--radius-medium);
+  background: transparent;
+}
+
+.archive-entry:hover {
+  background: var(--color-row-hover);
+}
+
+.archive-entry .ps-icon {
+  color: var(--color-text-secondary);
+}
+
+.archive-entry-text {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+/* The trailing chevron of the native archive rows: choosing one opens its retained history. */
+.archive-entry-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.archive-entry-path {
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* Reader placeholder for the selection */
+
+.reader-selection {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: center;
+}
+
+.reader-selection-title {
+  overflow-wrap: anywhere;
+  margin: 0;
+  font-size: var(--font-size-title1);
+  font-weight: var(--font-weight-semibold);
+}
+
+.reader-selection-detail {
+  margin: 0;
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}

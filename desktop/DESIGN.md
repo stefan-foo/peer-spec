@@ -1,0 +1,1189 @@
+# Desktop design system
+
+The native macOS app (`macOS/PeerSpecApp`) is the visual reference for the desktop app on every OS
+(SPEC-008 D36, D10, REQ-057.1). This file records the reference and how `src/theme`,
+`src/components` and the shell (`src/app`) implement it.
+
+**Principle (user, 2026-10-05).** The app is a general, cross-platform desktop app, not a macOS
+clone. The Swift app supplies the foundation: its density, hierarchy, quiet chrome and polish. On
+top of that each OS keeps its own conventions (window controls, menus, shortcuts, system font), and
+improvements to layout, hierarchy and flows are welcome wherever they make the app better. Each
+deliberate improvement is listed under "Improvements over the Swift app" with its reason. The
+current look of the Swift app is recorded in `design/swift-reference/main-window.md` and its
+screenshot; the code-derived inventories beside it hold sizes, icon mappings and UX suggestions.
+
+Sources of the values below:
+
+- **Swift source** (`macOS/PeerSpecApp/**`): layout constants, SwiftUI text styles, notice colors,
+  corner radii, paddings, motion. Marked _(Swift)_.
+- **Screenshots** (`.specs/SPEC-001-local-macos-workbench/evidence/screenshots/**`, Retina captures,
+  so pixel distances are halved): colors sampled from the pixels, control proportions. Marked _(shot)_.
+- **macOS system values** for what SwiftUI takes from AppKit semantic colors (label colors, accent).
+  Marked _(system)_.
+- Anything else is a decision of this port and is called out under "Deliberate deviations".
+
+## Window layout
+
+One window: a full-height sidebar and the content column under one unified title-bar toolbar
+(Swift: `WorkbenchView`, `NavigationSplitView`, `.unified(showsTitle: false)`).
+
+```
++-[toggle]-------------+-Peer Spec | repo > spec ---- [panels] [open v] [Read|Source] [zoom] [outline][...] [_][#][X]-+ 40
+| Projects    [Q][..][+]| (banners)                                                                             |
+| > project          ...|                                                                                       |
+|   spec title          |  Reader (document, discussion rail)                       | Outline / inspector       |
+|   .specs/path         |                                                           | 340-600, ideal 420        |
+|   Show more           |                                                                                       |
+| [branch] footer       |                                                                                       |
++-----------------------+---------------------------------------------------------------------------------------+
+```
+
+- **Title bar** (`src/app/WindowToolbar.tsx`), 40 tall. The sidebar column owns its part (the
+  sidebar toggle, on the sidebar material), so the sidebar divider runs the full window height as in
+  the native window. The content part shows the app name in headline weight, a 14 tall hairline,
+  the specification's title as one plain label, the document tabs and switcher (`FileStrip.tsx`, improvement 66),
+  then the tools: panels (discussions, notifications, activity), and, only while a document is
+  shown, the Read | Source segmented control and the View menu (`…`: zoom, Open in editor,
+  Reveal). On Home only the app name and the panels remain. A tool appears only when it works:
+  the earlier rule that unbuilt tools stay as disabled placeholders "so the layout is final" is
+  dropped (improvement 66).
+- **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
+  system title bar; the toolbar drags the window (`data-tauri-drag-region="deep"`, double click
+  maximizes) and ends with the caption buttons (`WindowControls.tsx`: 46 px wide, full bar height,
+  Segoe Fluent Icons glyphs, red close hover). macOS uses a transparent title bar with the native
+  traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
+  environment's title bar above the toolbar.
+- **Narrow windows**: the toolbar drops whole parts by container width instead of an overflow menu
+  hiding arbitrary items: the app name below 860 px, the title below 780, presentation below 660
+  (improvement 73). The document switcher ends a long file name in an ellipsis as it narrows
+  (improvement 66); the specification title shrinks first, to 5rem.
+- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The sidebar never gives
+  way to discussions: the Discussions view takes the content column's place, not a column beside
+  the reader, and is one column below 760 px of content (improvement 67; the earlier sidebar
+  ejection for the beside-the-reader pane is gone). `src/app/windowLayout.ts` keeps the widths.
+
+- **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_,
+  resizable with the split view divider, hidden with the toolbar toggle (Ctrl+Alt+S, Cmd+Option+S)
+  while staying mounted. Header: "Projects" as an 11 px semibold secondary section title, then
+  search, the projects menu and add, as 24 px toolbar items with 15 px glyphs. Source-list rows
+  inset 8 px with a radius 6 selection: projects 28 tall, specifications 36 with the title and the
+  relative path in 11 px secondary; 16 px indentation per level; a rotating disclosure chevron.
+  "Show more" in accent after five specifications. Row `…` menus appear on hover, focus and
+  selection. Footer: the repository control (a disabled placeholder until the Git work).
+- **Reader**: min 360 wide, takes the remaining space; the Discussions view replaces it over the
+  whole content column (improvement 67). Reading modes Read and Source are a 150 wide
+  segmented control in the toolbar.
+- **Inspector / outline** (right): min 340, ideal 420, max 600, a list with 10 px indentation per
+  heading level. The discussions column sits between reader and inspector in the Swift app.
+- **Toolbar** (the Swift reference; ours is described above): Navigation group at the start (app title in headline weight, a 14 tall
+  divider, breadcrumb of repository, specification and document in subheadline secondary, the
+  document in medium weight, chevron separators in tertiary). Primary actions at the end:
+  discussions toggle, notification bell, activity button, open in editor, the presentation
+  segmented control, magnification, outline toggle. Icon buttons are 32x22 with the glyph centered;
+  the active toggle is tinted with the accent.
+- **Agent activity panel** (own window, min 640x420): a header (title "Activity" in headline, status
+  lines in caption secondary, controls at the end: pop-up menus, a play/pause icon button, a 32x22
+  settings button), a blocker strip (caption with warning icon, small buttons), a 1 px divider,
+  then a horizontal split: **request list** (min 240, ideal 290, max 320; "Requests" subheadline
+  semibold, queue arrows, count in caption secondary, 14/10 padding, a 1 px divider, then an inset
+  list) and **detail pane** (min 300, padding 16, title3 semibold state, caption secondary
+  metadata, "Submitted instruction" subheadline semibold, buttons). Request rows: caption
+  semibold secondary state (with "Queue position N" at the end), body title up to two lines,
+  caption secondary footer; vertical padding 7.
+- **Discussions column** (shot): "Discussions" headline, New and Resolve all bordered buttons, a
+  Global/Inline segmented control, "Show" caption with a pop-up, then a list whose selected row is
+  tinted. A composer at the bottom: rounded 8 field, "Refine" small button, "Comment" pop-up button
+  and a round send button.
+- **Banners**: the failure banner stacks above the split view, 12 padding, window background, the
+  notice scrolls beyond 150 height, a borderless xmark dismisses.
+
+## Metrics
+
+| Token                   | Value                                                             | Source     |
+| ----------------------- | ----------------------------------------------------------------- | ---------- |
+| `--size-toolbar-height` | 40, the unified title bar                                         | shot       |
+| `--size-toolbar-item`   | 28 hit area, 16 glyph; 24 small (sidebar header)                  | shot       |
+| `--size-caption-button` | 46 (Windows caption buttons)                                      | Windows 11 |
+| `--size-traffic-lights` | 76 (room for the macOS window buttons)                            | shot       |
+| `--size-sidebar-*`      | 250 / 310 / 440 (min, ideal, max)                                 | Swift      |
+| `--size-inspector-*`    | 340 / 420 / 600                                                   | Swift      |
+| `--size-request-list-*` | 240 / 290 / 320                                                   | Swift      |
+| `--size-detail-min`     | 300                                                               | Swift      |
+| `--size-control-height` | 22 regular, 19 small, 16 mini (`-small`, `-mini`)                 | shot       |
+| `--size-row-height`     | 28 single line, 36 with a path line (`-two-line`)                 | shot       |
+| `--size-popover-width`  | 280, padding 12, callout text                                     | Swift      |
+| `--space-*`             | 2, 4, 6, 8, 10, 12, 14, 16, 24, 32                                | Swift      |
+| `--radius-small`        | 4 (chevron pill, notice dismiss)                                  | shot       |
+| `--radius-medium`       | 6 (buttons, selection, notices, rows)                             | Swift      |
+| `--radius-field`        | 8 (text fields, segmented track, composer)                        | Swift      |
+| `--radius-large`        | 10 (popovers)                                                     | shot       |
+| `--radius-sheet`        | 12 (rails, overlays)                                              | Swift      |
+| Separators              | 1 px; split dividers `--color-divider`, lists `--color-separator` | shot       |
+
+Common paddings: sheet 16 to 18, panel header 16, list row 10 horizontal, notice 10, banner 12.
+
+## Type scale
+
+SwiftUI text styles at macOS point sizes; 1 pt = 1 CSS px at the default root size. Sizes are in
+`rem` (`--font-size-*`), so text scaling follows the root size.
+
+| Style (SwiftUI)                      | px       | Weight                               | Token                         | Use                                             |
+| ------------------------------------ | -------- | ------------------------------------ | ----------------------------- | ----------------------------------------------- |
+| title (`.title`)                     | 22       | regular                              | `--font-size-title1`          | Empty states, reader headings                   |
+| title2                               | 17       | regular                              | `--font-size-title2`          |                                                 |
+| title3 (`.title3.weight(.semibold)`) | 15       | semibold                             | `--font-size-title3`          | Detail pane title ("Queued")                    |
+| headline                             | 13       | semibold                             | `--font-size-body` + semibold | App title, panel titles, sheet titles           |
+| body                                 | 13       | regular                              | `--font-size-body`            | Rows, controls, form labels                     |
+| callout                              | 12       | regular                              | `--font-size-callout`         | Notices, popovers, sidebar header               |
+| subheadline                          | 11       | regular, semibold for section titles | `--font-size-subheadline`     | Breadcrumb, "Requests", "Submitted instruction" |
+| caption / caption2                   | 10 -> 11 | regular, semibold for row status     | `--font-size-caption`         | Row footers, status lines, counts               |
+| monospaced body                      | 13       | regular                              | `--font-family-mono`          | Source, selected text                           |
+
+Line height 1.3 for UI text, 1.45 for prose (popovers, reader).
+Font stack: `-apple-system` on macOS, `"Segoe UI Variable Text"`, `"Segoe UI"` on Windows,
+`system-ui` (then Cantarell, Noto Sans) on Linux (`src/theme/platform.css`).
+
+## Colors
+
+Defined once per token with `light-dark()`; the system preference applies unless the root has
+`data-theme="light"` or `"dark"` (set by `useAppearance`). Values were sampled from the screenshots
+where marked.
+
+| Token                           | Light                          | Dark                           | Source / macOS role                               |
+| ------------------------------- | ------------------------------ | ------------------------------ | ------------------------------------------------- |
+| `--color-window`                | `#ececec`                      | `#323232`                      | shot: windowBackground (panels, inspector)        |
+| `--color-sidebar`, `-toolbar`   | `#f0f0f0`                      | `#282828`                      | shot: sidebar and toolbar material                |
+| `--color-content`               | `#ffffff`                      | `#1e1e1e`                      | system: textBackground (reader)                   |
+| `--color-list`                  | `#fcfcfc`                      | `#262626`                      | shot: controlBackground (lists)                   |
+| `--color-field`                 | `#ffffff`                      | `rgba(255,255,255,.06)`        | system: text field fill                           |
+| `--color-popover`               | `#f6f6f6`                      | `#3a3a3a`                      | system: popover material                          |
+| `--color-separator`             | `rgba(0,0,0,.10)`              | `rgba(255,255,255,.10)`        | shot (`#d5d5d5` on window, `#464646` dark)        |
+| `--color-divider`               | `#d5d5d5`                      | `#000000`                      | shot: split divider, toolbar border               |
+| `--color-text`                  | `rgba(0,0,0,.85)`              | `rgba(255,255,255,.85)`        | system: labelColor                                |
+| `--color-text-secondary`        | `rgba(0,0,0,.60)`              | `rgba(255,255,255,.65)`        | system secondary (.50/.55) darkened, see below    |
+| `--color-text-tertiary`         | `rgba(0,0,0,.30)`              | `rgba(255,255,255,.30)`        | system: tertiaryLabel (icons, decoration)         |
+| `--color-accent`                | `#007aff`                      | `#0a84ff`                      | system accent (blue), shot: chevron pill          |
+| `--color-selection-inactive`    | `#dcdcdc`                      | `#464646`                      | shot: selected row, list not focused              |
+| `--color-selection-active`      | `#bcc6da`                      | `#3f4a5e`                      | shot: selected row, list focused (tinted)         |
+| `--color-control`               | `#ffffff`                      | `rgba(255,255,255,.25)`        | shot: bordered button fill (`#656565` dark)       |
+| `--color-control-hover/pressed` | `#f5f5f5` / `#e4e4e4`          | `.32` / `.40` white            | derived                                           |
+| `--shadow-control`              | `0 .5px 1.5px rgba(0,0,0,.25)` | `0 .5px 1.5px rgba(0,0,0,.35)` | shot: raised control edge                         |
+| `--color-segment-track`         | `rgba(0,0,0,.07)`              | `rgba(255,255,255,.10)`        | shot                                              |
+| `--color-segment-selected`      | `#ffffff`                      | `rgba(255,255,255,.30)`        | shot (`#6d6d6d` dark)                             |
+| `--color-error`                 | `#9e403d`                      | `#e0918c`                      | Swift: `InlineNotice` (0.62/.25/.24; .88/.57/.55) |
+| `--color-warning`               | `#885e29`                      | `#d9b06e`                      | Swift: `InlineNotice` (.53/.37/.16; .85/.69/.43)  |
+| `--color-information`           | secondary text                 | secondary text                 | Swift: `Color.secondary`                          |
+| `--color-notice-fill`           | `rgba(0,0,0,.035)`             | `rgba(255,255,255,.035)`       | Swift: `primary.opacity(0.035)`                   |
+
+Notice border: severity color at 24 percent (65 percent in increased contrast), 1 px.
+Forced colors mode (Windows high contrast) maps focus, selection and borders to system keywords.
+
+## Control styles
+
+- **Bordered button**: 22 tall (19 small, 16 mini; text 13, 11, 10), radius 6 (5 small, 4 mini), horizontal padding 10 (8 small), body text,
+  control fill and `--shadow-control`, hairline border in light mode. Hover and pressed darken the fill.
+  Disabled uses tertiary text. **Prominent**: accent fill, white text. **Borderless**: no fill;
+  hover shows a translucent fill. **Toolbar**: borderless, 28 px square hit area (24 small) around a
+  16 px glyph in secondary text that darkens on hover; a toggle that is on (`aria-pressed`) takes
+  the accent. **Icon button**: square, needs an accessible label, which is also the tooltip; an
+  optional `shortcut` is added to the tooltip in the platform's spelling (`Ctrl+Shift+O`, `⇧⌘O`).
+  **Destructive**: the bordered button with `--color-destructive` text and border (system red,
+  4.5:1 on the control in both appearances; `ButtonText` in forced colors), semibold, for the
+  confirmation of an action that cannot be undone. It is never the default focus: Cancel is.
+- **Pop-up button**: the same field as a button, text start-aligned with 8 padding, an accent pill
+  with up/down chevrons inset 2.5 on the right: 16 wide (14 small, 12 mini) (shot). The menu is the native select menu.
+- **Segmented control**: 22 tall in total (19 small), track radius 7 with 2 padding, segments radius
+  5 with 10 horizontal padding in 12 px text; the selected segment is raised (white in light,
+  translucent white in dark).
+- **Switch** (`Switch`): a 36 x 20 track with a 16 round thumb, accent track when on; a button
+  with the switch role (Space and Return toggle it, one tab stop), controlled, so a failed save
+  shows the stored state again. Forced colors: `ButtonText` outline and thumb, `Highlight` track
+  when on.
+- **Menu button** (`MenuButton`): an icon button that opens a native-style menu: a radius 8 panel
+  with a soft shadow and 5 padding, 22 tall entries in body text, accent highlight radius 4, a
+  checkmark column (radio entries), separators and right-aligned shortcuts. An entry with a
+  submenu (the sort orders of the Projects menu, as the inline pickers of the native menu) has a
+  trailing chevron and opens beside the entry, flipping at the window edge: after the pointer rests
+  on it for 250 ms, on a click, and with Right arrow or Return; Left arrow or Escape closes it back
+  to its entry. Keyboard as in the menu button pattern.
+- **Clipped single-line text** (ellipsis labels in rows, menus, captions, footers and dialogs):
+  `overflow: hidden` clips at the padding box, and a tight line box is shorter than the font's
+  ascent plus descent, so descenders (g, p, y) were cut off in Segoe UI. Every such rule adds
+  `padding-block: var(--clip-bleed)` and takes it back with `margin-block: calc(-1 * var(--clip-bleed))`
+  (`--clip-bleed` is 0.2em), which leaves row heights and density unchanged.
+- **Search field** (sidebar): a 22 tall rounded field with the magnifier inside and a filled clear
+  button; Escape clears and closes.
+- **Info button**: a 16 outlined "i" in secondary text, popover 280 wide with 12 padding in callout
+  text, radius 10, soft shadow. Opens on hover and on activation; hover alone closes after 150 ms,
+  activation keeps it open. The text is also the button's accessible description (Swift:
+  `accessibilityHint`).
+- **Selectable list**: container with list color and 8 padding; rows radius 6 with 10 padding.
+  Selection is gray while the list is not focused and tinted while it is (shot). Hover on
+  unselected rows shows a faint fill. Keyboard: arrows move and select, Home and End jump.
+- **Split view**: 1 px divider with a 9 px hit area, drag, arrow keys (10 px, Shift 50), Home and
+  End to the limits, Enter or double click for the default size.
+- **Inline notice**: icon, optional semibold title, selectable fully wrapped message, radius 6,
+  10 padding, severity color and fill as above; errors use `role="alert"`, others `role="status"`;
+  a spoken severity prefix backs up the icon and color; an optional dismiss button.
+- **Toolbar**: 40 tall, toolbar color, 1 px divider below; groups spaced 8, controls spaced 12.
+- **Focus ring**: solid accent outline, 3 px on macOS and 2 px on Windows and Linux, offset 1 px,
+  shown for keyboard focus only (`:focus-visible`). The macOS ring is translucent in AppKit; the
+  solid ring keeps a 3:1 contrast against both appearances.
+- **Sentence case** for all labels, menus, buttons and headings ("Last update time", "Open in
+  browser"); a trailing ellipsis (U+2026) where an action opens further input.
+
+## Motion
+
+Durations `--motion-duration-short` 120 ms for hover and press, `-medium` 180 ms and `-long`
+220 ms for panels sliding in and out, easing ease-in-out (Swift: `.easeInOut(duration: 0.18)` and
+`0.22`). Slides use opacity only when motion is reduced: the media query
+`prefers-reduced-motion: reduce` sets all three durations to 0 ms, matching the Swift app's
+`accessibilityReduceMotion` handling (opacity-only transitions, no animation).
+
+## Per-OS conventions
+
+The design is identical on every OS. These conventions differ, selected by `data-platform`
+(`src/theme/platform.ts`) and by the host:
+
+| Convention      | macOS                    | Windows                              | Linux                             |
+| --------------- | ------------------------ | ------------------------------------ | --------------------------------- |
+| System font     | `-apple-system` (SF Pro) | `Segoe UI Variable Text`, `Segoe UI` | `system-ui`, Cantarell, Noto Sans |
+| Monospace       | SF Mono, Menlo           | Cascadia Mono, Consolas              | DejaVu Sans Mono                  |
+| Focus ring      | 3 px                     | 2 px                                 | 2 px                              |
+| Shortcuts       | Cmd                      | Ctrl                                 | Ctrl                              |
+| Menus           | Menu bar at the top      | Window menus (T2.7)                  | Window menus (T2.7)               |
+| Window controls | Traffic lights at start  | Caption buttons at end               | Per desktop environment           |
+
+Pop-up menus open as the OS draws them (the native select), so their look follows the OS; the
+control that opens them follows this design.
+
+## Deliberate deviations from the Swift app
+
+- **Secondary text** is `rgba(0,0,0,.60)` and `rgba(255,255,255,.65)` instead of the system .50 and
+  .55, to reach 4.5:1 contrast for small text on the window colors (WCAG 2.2 AA). Tertiary stays at
+  the system value and is used only for decoration and disabled states.
+- **Caption size** is 11 px instead of SwiftUI's 10 pt, for legibility on non-Retina Windows and
+  Linux displays.
+- **Control height** is 22 px as on macOS; WCAG 2.2 AA asks for 24 px targets. Accepted for parity;
+  revisit with the touch and high-DPI work.
+- **Accent fill with white text** (prominent buttons, the chevron pill) is 4:1 on `#007aff`, as in
+  macOS; the label is bold-weight body text in practice. Revisit if the audit asks for 4.5:1.
+- **Focus ring** is solid, not the translucent AppKit ring, for contrast (see above).
+- **Window-inactive states** (dimmed controls, gray selection when the window is in the background)
+  are not reproduced; the gray "unfocused list" selection is.
+- **Icons** are Phosphor glyphs, because SF Symbols are not redistributable to other platforms
+  (see Icons).
+- **Reader canvas** uses the content token (`#ffffff` / `#1e1e1e`) in the shared renderer as well
+  as the source view and find bar. The app's chosen color scheme selects it; semantic text and
+  highlight colors remain system keywords.
+- **Body text** in the reader is 13 px (the native body size) in the platform UI font stack that
+  the theme names (`--font-family-ui`), sent to the frame with the appearance; code uses
+  `--font-family-mono`. The frame follows the appearance the app chose (light, dark or system), not
+  the system's.
+
+## Icons
+
+Screens name icons by meaning (`<Icon name="discussions" />`, `src/components/icons/Icon.tsx`),
+never by glyph. The one map there says which glyph stands for which meaning and which SF Symbol it
+replaces, so the set can be swapped in one file. Sizes: 16 in the toolbar, 15 in the sidebar
+header, 14 in rows and the breadcrumb, 12 or less in small controls.
+
+**Choice: Phosphor (regular, and fill where SF uses a `.fill` symbol), vendored.** Phosphor
+(`@phosphor-icons/react` 2.1.10) and Lucide (`lucide-react` 1.52.0, stroke 1.5, and 1.25 at 16)
+were rendered side by side for 31 toolbar and sidebar meanings at 13, 14 and 16 px in Chromium
+(the Vite development page; the real app's CEF window did not paint at the time, see Verification
+status). Phosphor is closer to SF Symbols:
+
+- its outlines are filled shapes on a 256 grid, which at 13 to 16 px give the light, even, about
+  1 px strokes of SF's regular weight; Lucide's strokes look heavier;
+- it has a filled weight for the states SF draws filled (pin, notices, the clear button);
+- its metaphors match more often: two speech bubbles for discussions (`Chats`), a single clockwise
+  arrow for refresh, a dashed file for unavailable, carets like SF chevrons, magnifiers with plus
+  and minus for zoom.
+
+Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
+no release since 2025-05, so instead of a dependency the geometry of the 52 glyphs in use is copied
+unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
+(`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
+add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
+
+## Improvements over the Swift app
+
+Each is a deliberate departure, with its reason:
+
+1. **Row actions on hover, focus and selection** (projects.md §15.1). An always-visible `…` on
+   every row adds noise at 310 px. The menu stays reachable by keyboard (context-menu key,
+   Shift+F10), stays visible without hover (touch and pen) and while it is open.
+2. _(Superseded by 65: the breadcrumb is gone.)_ **Clickable breadcrumb** (app-shell.md §9.13).
+   Each segment selected its project, specification or shown document; in Swift the title is
+   display only. The path was the tooltip (the document's inventory-relative path, without
+   constructing an operating-system path); it is now the file tab's tooltip.
+3. **Toolbar groups that drop by width** (app-shell.md §9.1). Whole groups leave in a fixed order
+   as the content column narrows, instead of the system overflow hiding arbitrary items (the
+   document switcher truncates its file name, improvement 66).
+4. **Shortcuts in tooltips and menus** (app-shell.md §9.12, §9.10). Tooltips and menu entries show
+   the shortcut in the platform's spelling, and the empty sidebar shows the Add project shortcut.
+5. **Search result count** (projects.md §15.7). While searching, the field says how many
+   specifications match, announced politely to screen readers.
+6. **Project path as the project row tooltip** (projects.md §15.2). In Swift the path is only in
+   the Git footer tooltip.
+7. **Sentence case throughout** (app-shell.md §9.2), including the sidebar ("Add project…", "No
+   projects").
+8. **Windows caption buttons that follow Windows 11** (D36). The unified toolbar is kept on
+   Windows, with the system's caption glyphs, sizes and red close hover at the right, instead of a
+   system title bar above a second toolbar.
+9. **Settings as an in-window panel** (T2.11, user feedback 2026-10-05; pages and size
+   2026-10-06, `design/settings-proposal.md`). The native Settings window becomes a modal panel
+   with a left navigation of seven pages in groups (General | Agent, Agent edits, Agent safety,
+   Prompts | Storage and diagnostics, About), opened with Ctrl+, (Cmd+, from the macOS app menu)
+   and, on Windows and Linux, from a gear icon at the start of the sidebar's footer row, left of
+   the Git control. The panel is 720 x 560 (the native window is 720 x 480) and never taller than
+   the window minus 48 (the window minimum is 900 x 600, as in the native app): the page content scrolls inside
+   the panel, the header and a draft footer stay. Pages that are not built yet say so in one
+   sentence and have no controls. Choice controls save when changed, with a row status (spinner,
+   "Saved" for 2 s, or the stored value back with the failure and Retry); text drafts use a footer
+   with Revert and Save, a dot on the page in the navigation, and Save / Discard / Cancel when
+   closing with unsaved text. The toolbar has no View options menu: Appearance lives in Settings. The navigation is 208 wide (175 in the native window) so that "Storage and diagnostics" stays on one line at the default font size, and the empty reasoning pop-up of a model row reads "Choose…" instead of "Choose reasoning" (the pop-up is 96 wide).
+10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
+    520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
+    across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs
+    such as the archive keep their room.
+11. **Find shows "n of m" and highlights every match** (reader.md §4, §17 item 1). The native bar
+    says only "No matches". Matches use the colours of the native discussion find (`#ffd65a`, the
+    selected one `#ff9632`). Both views (rendered and source) do the same. Previous and next are
+    the same chevron turned over, so no new glyph is vendored.
+12. **Line numbers in the source view** (reader.md §11 says the native view has none). Requested
+    for T2.9; the source view is read-only CodeMirror 6 with markdown highlighting, in the
+    interface's own tokens.
+13. **Reading position kept through zoom** (reader.md §5). Changing the magnification keeps the
+    same fraction of the document at the top, instead of the same pixel offset.
+14. **Unavailable images say so** (reader.md §8). An image the asset protocol refuses, or the core
+    left without a reference, is a bordered "Image unavailable: <alternative text>" block, not the
+    engine's broken-image glyph.
+15. **Images and zoom** (reader.md §8). An image document is shown by the content frame, scaled to
+    fit the reader's width and magnified with the rest of the reader; the native viewer shows the
+    actual size in a two-axis scroll view.
+16. **Diagram zoom controls follow the visible part** (reader.md §3). The three controls sit at
+    the top-right of the part of the diagram that is on screen, so they stay reachable while a
+    tall diagram scrolls; they are not scaled by the document zoom.
+17. **Ctrl+F finds in the shown document** and Ctrl+= (also Ctrl++), Ctrl+- and Ctrl+0 zoom, from
+    the keyboard, the View menu and the toolbar alike (one command table, `appCommands.ts`). The
+    same table carries the native shortcuts: Ctrl+N adds a specification, Ctrl+Shift+R renames and
+    Ctrl+Shift+Delete closes the selected project, Ctrl+G and Ctrl+Shift+G step through find
+    matches, Ctrl+1 and Ctrl+2 switch between Read and Source. While the project tree has focus,
+    Ctrl+F searches the projects, as in the native app.
+18. **Resolve all counts first** (conversations-review.md §19.11). A dialog says how many open discussions
+    of the scope will be resolved, including unloaded pages, before it resolves them; the native
+    button resolves at once.
+19. **An unattached passage is a visible warning** (conversations-review.md §3). The warning, the core's
+    reason and Reattach are above the transcript; the native app keeps them in a collapsed
+    disclosure.
+20. **Message actions sit in the discussion header** (conversations-review.md §5, §19.1). The
+    transcript is one content surface, so Edit comment (the last, still editable comment) and Copy
+    complete discussion are header actions, not a menu on each message card.
+21. **Mode placeholders in the composer** (conversations-review.md §19.2). The empty input says what the next
+    message will do ("Add a comment", "Ask Codex about this", "Describe the change you want"); the native
+    input has none.
+22. **Skill suggestions open on the first `$`, not when the composer opens** (conversations-review.md §7,
+    REQ-057.5). Discovering the catalog starts the provider's metadata discovery, so it waits for an
+    explicit act; the native app does it quietly when a composer appears. Rows also highlight under the
+    pointer (§19.7).
+23. **Skill names are tinted, not accent-colored** (conversations-review.md §7). The input is one native text
+    area; a layer behind it tints each `$name` (accent at 18 percent with a hairline), which keeps selection,
+    spelling, IME and accessibility the browser's.
+24. **Unposted discussions show their text in the list** with a Saving state, so a draft is recognizable
+    (conversations-review.md §2).
+25. **A separator above the composer** and, in the pane and window, the empty note above it for an
+    unposted discussion; the native composer floats on the pane's background.
+26. _(Superseded by 67: the Discussions view replaces the reader, so the sidebar never gives way.)_
+27. **Delayed "Loading…" status** (`LoadingStatus`) for the startup gate, the first reading of a
+    document and a detached discussion window: nothing for 400 ms, so quick loads do not flash a
+    message, then a polite status line. The native app shows a spinner or nothing.
+28. **Focus is kept through work and closing.** A control that is disabled while work runs (dialog
+    fields and buttons, Resolve) gets focus back when the work ends (`useFocusAfterBusy`); closing
+    a find bar or the rename field returns focus to what opened it (`useReturnFocusOnClose`) and
+    Escape in a thread of the Discussions view returns focus to its list (67). The composer's text stays focusable
+    (read-only) while a message is sent, as the native text view does, and takes focus again
+    afterwards. Row `…` actions stay visible while focus is in the row.
+29. **Accent as text uses `--color-link`** (4.5:1: `#0062cc` light, `#5aaaff` dark; `LinkText` in
+    forced colors) where `--color-accent` (about 3.5:1 on the sidebar) would carry text, as on the
+    sidebar's "Show more" link.
+30. **Transient "Copied"** beside Copy complete discussion, and Resolve and Reopen disabled while
+    the core saves; the native buttons show neither.
+31. **A run's last state stays as one quiet line** (agent.md §5, T3.3). The native composer shows
+    the run line only while the turn is active. The desktop composer keeps one caption line for the
+    discussion's newest run after it ended (state, model and effort, **Run details**), so the
+    enforcement matrix and weakest label of a finished turn (REQ-053.8, SCN-185) stay reachable on
+    a computer where a turn can end before anyone opens its details.
+32. **The weakest label sits in the run line, and Run details shows the whole matrix** with each
+    row's label, whether the probe checked it, the integrations, what each label means and the
+    documented residual risk. The native app has no such view yet.
+33. **Send stays beside Stop while a turn runs and a steering message is typed**; the native Send is
+    replaced by Stop and only Enter steers. The settled steering lines have **Dismiss**.
+34. **Continue conversation names its target.** The tooltip says "your latest comment" because the
+    desktop has no comment picker (the native default selection is the newest comment of a person).
+35. **Secret answers are masked.** A question the provider marks secret gets a password field; the
+    native form shows a plain field.
+36. **The provisional answer follows its end** while it streams, until the reader scrolls up; it is
+    a keyboard-reachable region and is not announced word by word (the state line is, politely).
+37. **Pause, Resume and Options are text buttons** in the Activity header (the native ones are icon-only
+    `pause.fill`, `play.fill` and `slider.horizontal.3`, which the vendored glyph set does not have); the
+    tooltips keep the native wording.
+38. **The Agent mode pop-up is in the Activity header**, the same component as Settings → Agent edits
+    (`AgentModePicker`), so the mode can be changed where its queue is shown; the native Activity only
+    names the mode. The pending caption and the failure notices are shared too.
+39. _(Superseded by 60: the desktop app no longer reorders the queue or offers Run now.)_
+    **A waiting request moves by keyboard and with a visible drop line.** Alt+Up and Alt+Down in the
+    request list move the selected request (the native app only has the arrows and drag), the arrows
+    carry their shortcut in the tooltip, the new place is announced politely, and a drag shows an
+    insertion line. Whether a move keeps every prerequisite first stays the core's flag on each request.
+40. **Activity puts focus where the work is.** The list takes focus when the popover opens; Revise and
+    resubmit selects the revised request and keeps focus in the panel; Escape closes the panel and
+    returns focus to the toolbar button, and the Run now warning (Cancel first, as the native alert)
+    returns focus to the control that opened it.
+41. **The receipt and the toolbar say a little more.** Above the composer a request that is not waiting
+    shows its state (the native receipt only offers Show activity), a paused queue says "Paused", the
+    toolbar button gets a warning dot while a request needs attention, a request's prerequisite is named
+    by the start of its instruction (not the first eight characters of an identifier), and a worker
+    whose provider cannot compact says so beside the disabled Compact entry.
+42. **Activity settings is a panel inside the popover** (Cancel and Save, "Use app default"), not a second
+    native popover, because a nested popover would need its own dismissal rules in a 720 px panel.
+43. **Suggestions follow the transcript** (conversations-review.md §11.1, T4.1). The transcript is one
+    content surface, so a discussion's suggestion cards sit in one scrolling region between the
+    transcript and the composer (at most 45 % of the thread, 200 px in the inline card), in creation
+    order, instead of between the messages they follow. The core's `starts_collapsed` still collapses
+    a suggestion the discussion has moved on from.
+44. **Full review is a modal panel** (§11.4) of 880 x 680 at most with a Close button, not a second
+    window; it cannot close while a decision is in flight, as the native window. The Preview view
+    (rendered after-document) and the Cmd-/Cmd+ zoom shortcuts are not there yet (the zoom buttons
+    are). The Activity request detail opens the same panel (native **Full review**).
+45. **Accepting says why it is unavailable** (SCN-217, REQ-045.4). When the core refuses an acceptance
+    as `unavailable` (a volume without persistent identity), the suggestion shows "Accepting is
+    unavailable" with the core's reason, Accept all and every block Accept turn disabled with that
+    reason as their tooltip, and Reject stays available. Refresh asks the core again. The native app
+    only shows "Decision not confirmed".
+46. **Full review's glyph** is `openExternally` (Phosphor ArrowSquareOut) for the native
+    `arrow.up.left.and.arrow.down.right`: the matching Phosphor glyph (ArrowsOut) is not vendored, and
+    glyphs are only copied from the package, never drawn.
+47. **A recovery confirmation shows what the core found** (T4.2, `RecoveryBlockerViews.swift`). The
+    native confirmation only explains the action; the desktop panel also shows the blocker's
+    diagnostic under "What Peer Spec found" (which files were installed, moved aside or not
+    installed), so the person confirms against the core's own observation, not a summary.
+48. **Every action that changes or releases files starts on Cancel.** Revert, Discard and also Abandon
+    (keep files), which cannot be undone and can leave a specification mixing old and new content,
+    never make the action the default button; Complete does. The confirmation stays open, and
+    cannot be dismissed, until the core answered (native: the dialog closes and the notice shows a
+    spinner); the blocker then shows the core's refusal or disappears when the core no longer
+    reports it.
+49. **Wording that holds for the Windows move-aside steps** (REQ-048.8, SCN-221). A partly applied
+    change says "An accepted change was interrupted part way" (native: "Some files ... were
+    installed", untrue when an original was only moved aside), and Complete, Revert and Abandon
+    say what happens to an original moved into the private staging folder (installed over, moved
+    back, or left there with the file missing from the specification).
+50. **Blockers are placed by the core's scope, and their badges are spoken.** A specification's
+    blockers sit in a bar above its document or under its summary, a project's under its summary
+    and in Add specification, a discussion's at the top of its composer; the caution symbol on a
+    project or specification row adds "Needs recovery" to the row's accessible name (the name
+    replaces the row's content). A failure to read the blockers shows in the reader (native: an
+    alert).
+51. **Git commands show Git's progress and their own Cancel** (T4.3, `RepositoryControls.swift`). Fetch
+    and branch switch show the phase and percentage Git reports (`Receiving objects 45%`, a bar that is
+    determinate while Git knows the total) from the core's `OperationProgressed` notices, read through
+    the window's cache and its one change feed (the store skeleton re-reads snapshots; a progress
+    sample carries its own payload, so the hook observes the cache's notices directly, before the
+    command starts, and nothing polls). The native sheets show an indeterminate spinner until T1.27.
+    Cancel and Escape stop the command; Done is disabled while it runs. A stopped Git command is
+    shown as the core's `git_interrupted` message as it is (it names leftover `index.lock` and ref
+    locks), not as a quiet cancellation.
+52. **The Git dialog is 520 px wide** (native 600) so Switch branch, New worktree… and the selection's
+    name share one row; the worktree sheet is 560 px. Fetch branches has no arrow glyph: `arrow.down`
+    has no vendored Phosphor equivalent.
+53. **Source branch is a native pop-up** (type-ahead, local branches first, remote after), not the
+    native searchable popover. The Branches tab's search and selection still lead into the sheet, so a
+    long remote list is filtered there; a searchable popover can replace the pop-up when a shared
+    popover component exists.
+54. **Delete worktree asks the core before it asks you.** The confirmation opens only after
+    `preview_repository_worktree_deletion` accepted the target (local data, unreachable commits and
+    running agents refuse there), shows the folder and what is kept, starts on Cancel, and the delete
+    then runs in the Git dialog with progress and Cancel (native: an alert over the sheet).
+55. **Not yet carried over from the native sheets (T4.3):** the freezing of reading and drafts across a
+    branch switch or deletion (`repositoryMembership`, `prepareToRemove`, `beginRepositoryCheckout`).
+    The core still refuses a switch or deletion while an agent turn or a creation runs, and a
+    discussion's composer saves its draft after a pause; unsaved correction or question input
+    is not flushed first, and an open reader is not paused while Git rewrites files. Closing a
+    project already works the same way. Needs `repository_membership` in the host and a
+    window-level checkout state.
+56. **The reader, not its frame, scrolls, so the inline card is locked to its block** (2026-10-06,
+    user report; conversations-review.md §4, T2.4, T3.2). _Problem:_ the inline discussion card
+    wobbled while the document scrolled. The sandboxed content frame scrolled itself on the
+    compositor, reported its block's rectangle once per animation frame through `postMessage`, the
+    core checked each report over IPC, and only then did the host move the card: always one or more
+    frames behind the text. _Chosen:_ the content surface owns vertical scrolling. The frame is sized
+    to its document (`documentHeight`, sent by `hosts/tauri.js` when the layout changes, never on
+    scroll; `tauri.html` hides the frame's vertical overflow and drops the document's `100vh`
+    minimum), and the frame, the card and the diagram controls share one scroll container
+    (`.content-surface-scroller`), with the card at the block's document coordinates. The compositor
+    moves them together and no script runs while scrolling (the reading position is stored from the
+    scroll offset; the frame is told the visible range, `setReaderViewport`, 100 ms after scrolling
+    rests). Every scroll the renderer makes (restoring a reading position, a heading, Show in
+    document, find, magnification, selection-edge scrolling, keyboard scrolling inside the frame)
+    goes through `peerSpecHost.viewport` to the surface; the native app supplies none and keeps its
+    window-scrolled renderer unchanged. The room after the last block (one view while a card is
+    open, shrinking as the reader leaves it) and the card's opening reveal moved from the renderer
+    to the surface (`hostScrolling.ts`). The diagram controls ride the same container and stick to
+    the top of a tall diagram (`position: sticky`), so item 16 holds without per-frame reports.
+    _Rejected:_ (b) a read-only placeholder of the card's size in the frame's flow, with the live
+    card hidden while scrolling and shown again at rest: no lag while moving, but the card's content
+    blinks out on every scroll and the first scrolled frame still shows the stale card; (c) the host
+    intercepts wheel and keys and scrolls frame and card by the same delta: the frame's scroll still
+    lands after a `postMessage` hop (and CEF composites the frame separately), so it is not lockstep,
+    and wheel events over the frame never reach the host; (d) the card docks to the view's edge with
+    a connector while its block scrolls: no wobble, but it breaks the required "locked to the block"
+    behaviour of the native app; prediction or smoothing of the reports, and polling per animation
+    frame: still behind the compositor by construction. _Cost:_ a frame as tall as its document
+    (CEF rasterizes only the visible part), a 1 to 2 frame window when a different document opens in
+    which the new text can show at the old offset before the surface applies the restored one, and
+    keyboard scrolling with focus inside the frame is the shim's (lines of 40 px, pages of 87.5 % of
+    the view, Home and End; Shift extends a selection instead, except Shift+Space, and nothing
+    scrolls while text is selected), not the engine's. The frame's own scroll requests are its
+    offset until the surface reports having applied the latest (`setReaderViewport`'s
+    `scrollSequence`), so a held key does not jump back; the card still follows a horizontal
+    scroll of a wide document by report.
+
+57. **Queued requests are pending items by the composer, and a paused queue says so everywhere**
+    (T4.5, SPEC-008 D41). Modelled on Claude Code's queued messages: a discussion's waiting requests
+    sit right above its composer as compact items ("Queued · n") with **Edit**, which takes the
+    request out of the queue and puts its text back into the draft (before anything already typed),
+    and **Remove**; neither pauses the queue, and they run in order on their own. A paused queue has a
+    persistent indicator in Activity and in every discussion it affects (one with a waiting request
+    or a blocking one): the core's typed reason as its title ("Queue paused: a request failed",
+    "Queue paused after restart"), how to continue, and **Show request**, **Retry** (when the core
+    allows it) and **Resume** (which skips the requests holding the queue). The toolbar's warning dot
+    stays while the queue is paused. A request that no longer waits gets a status line with Retry and
+    Show activity. The agent modes are called **At the same time** and **One at a time**; a
+    specification another app put in Single worker shows that mode as a disabled entry with a line
+    saying how to switch. Reorder (arrows, Alt+Up and Alt+Down, drag), Run now, the prerequisite
+    picker, the worker context menu and the Single worker settings are not offered in this app; the
+    core keeps them, so the choice can be reversed. Native app: Parallel, Sequential and Single
+    worker, queue controls in Activity only, Skip and resume.
+
+58. **UX fixes from the 2026-10-06 audit** (small and settled; each is a departure from the native
+    app).
+    - _Read means seen._ A discussion is acknowledged as read when the end of its transcript has
+      been in view in a focused window for 0.8 s, not when it is selected: arrowing through the list
+      (selection follows focus) reads nothing, and the version acknowledged is the one that was
+      shown, so a message that arrives later stays unread until it is seen
+      (`useReadAcknowledgement.ts`). The core call is unchanged.
+    - _Message times carry the day_ when the message is not from today ("Yesterday 14:05", "3 Oct
+      14:05", with the year when it is not this year); the full date and time stays the tooltip.
+      Day separators in the transcript are not added: the transcript's styles belong to the shared
+      renderer.
+    - _Disabled placeholders say why._ Open in editor, Choose an editor and Show outline stay
+      (the layout is final, window layout above) with the tooltip "… (not available yet)" and the
+      description "Not available yet", so they do not read as faults.
+    - _Panel shortcuts._ Ctrl+Shift+D (Cmd+Shift+D) shows or hides Discussions, Ctrl+Shift+N
+      Notifications and Ctrl+Shift+A Activity, shown in the buttons' tooltips. They are
+      keyboard-only until `menu.rs` lists them.
+    - _Accept all names what it accepts_ when it is more than one change: "Accept all 12 changes in
+      3 files", from the displayed evidence. There is no extra confirmation.
+    - _Destructive buttons._ Delete (discussion), Delete worktree and the recovery actions that
+      discard work use the destructive variant; Cancel keeps the default focus.
+    - _Edit comment_ is the title of the dialog the Edit comment action opens (it was "Edit message").
+    - _Notification rows_ show the specification and how long ago the result finished (the full date
+      is the tooltip), and each has Dismiss in addition to Clear all.
+
+59. **Large documents stay responsive without leaving any block out of the page** (2026-10-06, user
+    request). _Measured_ in headless Chrome with the Tauri shim and a 2 MB specification (30,621
+    spans, 134 tables, 200 code blocks, 50 diagrams;
+    `.specs/SPEC-008-tauri-desktop/evidence/reader-performance.md`). _Problem:_ turning on the block
+    start controls, which the app does for every shown document, took 134 s (10 s for a quarter of
+    that), and re-ran on every layout change: each control looked its block up with a document-wide
+    query and forced a layout. A refresh took 5 s: Mermaid ran again for every diagram, and each
+    diagram viewport forced its own layout. _Chosen_ (shared renderer, so the native app gets it
+    too): an index of source spans, rebuilt after the content changes and checked on every hit;
+    markers and start controls read every rectangle before they move anything, and are inserted in
+    one fragment; `peerSpecDiagramViewports.installAll` measures all of a document's diagrams in one
+    layout; a cache of 64 rendered diagrams (appearance and definition, document renders only, each
+    taken once per render so SVG ids stay unique) makes a refresh or a return to a document copy
+    them. Start controls 134 s → 0.8 s, refresh 5.0 s → 2.1 s (medium 2.2 s → 0.7 s), first find
+    0.4 s → 0.25 s; opening a new document is unchanged (4.2 s; Mermaid at about 0.1 s a diagram,
+    one full layout, sanitizing). `documentHeight` already coalesces (one report per layout change,
+    two while opening), so it was left alone. _Rejected:_ `content-visibility: auto` on blocks (the
+    first layout drops from 0.74 s to 0.11 s, but every rectangle the renderer, find and the start
+    controls read lays out its block again: find took 22 s; and the frame's height, which the host
+    scrolls by, becomes an estimate that changes while reading); windowing that removes blocks
+    (breaks find, selection, anchors and reading positions); rendering diagrams after the document
+    is shown (their heights change content above the reader, which the host-owned scroll cannot
+    absorb without a visible jump, and a saved position would land elsewhere); DOMPurify returning a
+    fragment (no measurable gain). _Cost:_ up to 64 detached SVGs kept per frame; a new document
+    still waits for its diagrams before it replaces the shown one.
+
+60. **Discussion rows explain themselves, and Needs attention filters them** (2026-10-06,
+    `discussions-direction.md` items 3 and 4, under SPEC-008). A posted row has two lines at one
+    fixed height: the title with a compact last-activity time trailing (tabular digits; the full
+    date and time in the tooltip and spoken label; one shared minute clock, no per-row timers),
+    then "Resolved" or an inline passage's problem when there is one, followed by the newest
+    message as a single truncated line ("Codex: " only before an agent's message, since who spoke
+    last decides the next step). A trailing caption badge, a 12px icon in a semantic color, names
+    what the discussion needs: Question and Review (accent), Paused (warning), Failed (error). The
+    unread dot and queue badge stay where they were. Rows always keep the second line ("No
+    messages" when the core has no preview), so a badge or preview never shifts the list. The
+    Show menu gains **Needs attention** right after All. Open, attached and unread are no longer
+    words on the row (icon, tone and dot carry them) but stay in the row's spoken text. The empty
+    list names its filter's state and offers New discussion with an inline-discussion hint. The
+    core derives preview, time and attention per discussion (`DiscussionSummary`), so a later
+    shared-discussion peer computes the same. Native app: a status line ("Open · Unread ·
+    Attached") and no attention or time on rows.
+
+61. **Messages written while Codex works wait for the next turn, or steer it now** (SPEC-008 D42).
+    Modelled on Claude Code and Codex CLI: while the discussion's own turn runs, **Enter** keeps an
+    Ask or Agent message as a follow-up and **Ctrl+Enter** (⌘Return) steers the running turn now
+    (the prominent Send is "Queue for next turn"; a small **Steer now** button sits beside it). A
+    quiet hint line under the input says so ("Enter to queue · Ctrl+Enter to steer", or "Esc to
+    stop · ↑ to edit queued" while the input is empty). Follow-ups are pending items right above
+    the input, the same rows as queued requests (57): "Queued · Ask" or a **Held** badge with its
+    reason (turn stopped, turn failed, Codex asked a question, app restarted, not sent), and
+    **Edit** (back into the composer, after what is typed), **Steer now** or **Send now**, and
+    **Remove**. The core keeps them and batches text with the same mode and model into the last
+    waiting one, so the row shows exactly what will be posted; it sends the first when the turn
+    completes and never sends anything automatically after a stop, failure, question or restart.
+    **Up** in the empty composer edits the newest follow-up; **Esc** in the empty composer stops
+    the turn (only when no skill suggestions are open). A steer that arrives after the turn ended
+    starts the next turn instead of failing. Native app: Send steers only, and a late steer fails.
+
+62. **Home, and one discussion list per specification** (2026-10-08, `discussions-direction.md`
+    items 1 and 2, under SPEC-008; the larger chat-first work is SPEC-014).
+    - _Home._ While nothing is selected the reader's place shows **Start a discussion**: a chip "In
+      [specification]" (a small pop-up over the open projects' specifications, then the opened
+      standalone ones, in the sidebar's order, "Title — Project"; unavailable ones disabled) and the
+      usual composer (mode, model, effort, Refine, `$` skills) with the prompt "Start a
+      discussion…". Enter posts through the composer's own path and opens the new discussion in its
+      specification, in the Discussions pane. The chip shows the specification viewed last in this
+      window; with none (a fresh launch) it says "Choose a specification" and nothing can be sent,
+      instead of guessing one. Each specification keeps its own Home composer for the window's
+      lifetime (an unposted global discussion, saved by the core once it has text), so navigation
+      and switching the chip keep every text. **New specification…** opens the existing Add
+      specification dialog (disabled while no project has a location). _Reason:_ an obvious start
+      before choosing where to read. _Not built:_ the cross-specification "Needs attention" and
+      recent list below the composer, because the core has no query across specifications
+      (SPEC-014); reopening the last specification on launch, which needs a saved preference.
+      Native app: an empty reader.
+    - _One list._ _(The selection behaviour below is superseded by 67: every row opens its thread
+      in the Discussions view, and Show in document goes to the passage.)_ The Global and Inline
+      segmented control is gone: the core lists both scopes in one
+      order (`DiscussionListScope::All`), the row icon is the kind, and an inline row's second line
+      names where the core finds its passage ("requirements.md · Lines 21–28", the lines counted by
+      the core) before the newest message. The Show filter applies across both. Selecting an inline
+      discussion whose passage is located opens its document, scrolls to the block and opens its
+      card there; the thread column then says "Open at its passage in …" with **Show in document**
+      and **Open here**, instead of repeating the thread. An inline discussion that cannot be
+      located opens in the pane, where it can be reattached. Resolve all resolves the open
+      discussions of both scopes ("Resolve all discussions?"). _Reason:_ a reviewer sweeps one list,
+      and selecting no longer flips a scope toggle. _Cost:_ arrowing over inline rows moves the
+      reader with the selection. Native app: the Global/Inline toggle, a thread for every row.
+63. **Live reader refresh keeps the reading position** (2026-10-08, T2.9). Unlike Swift's changed
+    document banner and Reload action, the read-only desktop reader adopts changed saved bytes
+    automatically. The same document's rendering retains its position, and unchanged revisions
+    keep the existing view. Window-scoped registration also watches the source of a shown inline
+    discussion, including in a detached window, so leaving the reader does not stop its updates.
+64. **A compact document opening menu** (2026-10-08, T2.9). The toolbar's split control opens the
+    shown file through the system association and offers Reveal in Explorer / Finder / file
+    manager. Core-rejected actions show a failure sheet; launcher types only reveal.
+    The Swift app's installed-editor and Other application choices remain a later Settings task.
+    The menu names the actions that work today and keeps the existing toolbar footprint.
+    _(The split control is superseded by 66: both actions now sit in the View menu.)_
+65. **Home is a start page: "Waiting for you", a Home row and the last specification**
+    (2026-10-08, SPEC-014 D6 and REQ-076, REQ-078.1; replaces the Home part of item 62).
+    - _Home._ While nothing is selected the reader's place shows a calm column: the title "Home",
+      **New specification…** at its right (the existing Add specification dialog, disabled while no
+      project has a location) and **Waiting for you**. _(Superseded for the composer by 76: Home
+      now has a start composer with a project menu.)_ Home has no composer, destination pop-ups
+      or skill suggestions: a specification-wide discussion exists only inside a selected
+      specification, so its start field belongs to that specification's discussions view. The strip
+      lists up to five open discussions across the catalog from the first page of the core's inbox
+      (`discussion_inbox`): those that need input or are ready for review, then unread ones, in the
+      core's order. Each row has a kind icon, title, the attention badge (Question,
+      Review, Failed, Paused) or the unread dot, the specification's name as secondary text and the
+      relative time. **Show all N** expands the strip in place (**Show fewer** collapses it). With
+      nothing waiting the strip is not drawn at all. Choosing a row opens the discussion in its
+      specification's Discussions view (67), a block discussion at its passage card in Document (in
+      the Discussions view when the core cannot locate it). The rows are one roving list: one tab stop, arrow keys, Home and End move, Enter or
+      Space opens. Below 560 px of content the specification name is dropped before the title.
+    - _Sidebar._ A **Home** row sits above the Projects header, selected while Home is shown, and
+      carries a count badge ("99+" beyond 99; tooltip "Waiting for you"). Choosing it clears the
+      selection. The badge is the inbox's Waiting for you count (needs input plus ready for review);
+      it and the strip come from one read of the core that follows the change feed
+      (`DiscussionGroupChanged`, catalog changes) and never polls.
+    - _Start._ A window reopens the specification it last showed when the catalog still lists it
+      and its folder is available, and shows Home otherwise, with no message. The id is a
+      presentation preference of the window, kept by the host beside the window geometry
+      (`window-selection.json`, keyed by window label), not domain state. The remembered
+      specification is forgotten only when the catalog no longer lists it; one that is listed but
+      cannot be shown now (its folder is briefly unavailable, or it is archived) stays remembered
+      while the window is on Home, and the next specification the person shows replaces it. A
+      restored (or linked) specification is shown inside its project, which expands for it; the
+      expansion of other rows is not remembered across restarts.
+    - _Icon._ Home uses the start-page glyph until Phosphor's `House` is vendored (the registry
+      entry `home` then changes to it).
+      _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
+      session that continues where it stopped. Native app: an empty reader and no Home row; it starts
+      with nothing selected.
+66. **Title bar: a file strip and a View menu** (2026-10-08, `design/experience-direction-2026-10-08.md`
+    Direction D, increment 1). The breadcrumb is replaced by what the person needs to know and use:
+    - _Title and files._ The selected specification's title is one plain label (its folder is the
+      tooltip) that never shares its room with a path. Beside it the **file strip** lists the
+      specification's documents in the order the core's inventory returns them (today alphabetical
+      by relative path, so Design, Requirements, Tasks), each Markdown file as a 22 px text tab
+      labelled by its stem in sentence case without `.md` ("Requirements"; the relative path is the
+      tooltip). Markdown files in a subfolder are one menu tab named after the folder ("ADRs ▾",
+      `adrs` is spelled as the project does); files that are not Markdown (configuration, images,
+      scripts) are in a trailing "More ▾" menu by file name. The shown file is the selected tab
+      (`role="tab"` in a `tablist` named "Files"; Left and Right arrow, Home and End move the focus,
+      Enter or Space opens, Down arrow opens a menu tab). When the strip does not fit, the trailing
+      tabs collapse into More, never a label cut mid-word: it is measured against a hidden copy of
+      every tab with a `ResizeObserver`. **Ctrl+Tab and Ctrl+Shift+Tab** (the Control key on every
+      OS, because Cmd+Tab is the macOS app switcher) move to the next and previous file, in the
+      strip's order and wrapping, and are listed in the host's View menu and the command palette.
+    - _View menu._ One `…` button (tooltip "View") replaces the zoom group and the Open split
+      button: **Zoom** (the current value, as a title row), **Zoom out**, **Zoom in** and **Actual
+      size** (they keep the menu open so a step can be repeated, and show their shortcuts),
+      **Open in editor** and **Reveal in Explorer / Finder / file manager**. It is drawn only while
+      a document is shown, together with Read | Source; on Home the bar holds only "Peer Spec", the
+      panel tools and the window controls.
+    - _Departures._ The "layout is final" rule of the Window layout section (unbuilt tools stay as
+      disabled placeholders) is dropped: the permanently disabled Outline is gone, and a tool
+      appears when it works. The sidebar still lists the files under the selected specification
+      (they leave in a later increment, with the Direction A work). _Reason:_ at 1200 px the five
+      tool groups left the breadcrumb ~120 px, so every segment ended in an ellipsis, on Home the
+      same disabled tools implied a document, and the breadcrumb repeated the sidebar. _Cost:_ a
+      shown file that has collapsed into More is marked on More and checked in its menu, not named
+      in the bar; the strip lists the core's order, not the conventional Requirements, Design,
+      Tasks (a core-owned order would fix that). Native app: the breadcrumb, the zoom group and the
+      Open split button (see `mac-session.md` §25).
+    - _Amended 2026-10-08, same day: a document switcher replaces the tabs._ One tab per Markdown
+      file, labelled by its stem, assumed every specification has Requirements, Design and Tasks;
+      specifications come from different skills and formats and may have many files (`api.md`,
+      `data-model.md`, `adrs/…`), and alphabetical tabs with "More" showed an arbitrary subset. The
+      strip is now, after the title: **quick tabs** for those of top-level `requirements.md`,
+      `design.md` and `tasks.md` that exist, in that order (labels "Requirements", "Design",
+      "Tasks"); one **Documents** pop-up tab that lists every document from the core's inventory by
+      real file name, grouped as top-level Markdown (conventional ones first, then inventory order),
+      one labelled section per folder, and "Other files" for what is not Markdown, the shown one
+      checked, with a type-to-filter field above eight documents; and the Discussions tab (item 67).
+      A shown file with no quick tab is named on the pop-up (relative path inside a folder; full path
+      as the tooltip). The conventional order is a presentation default, not a requirement: a
+      specification with none of those files shows only the pop-up, and nothing is hidden or implied
+      when one is absent. No label prettifying and no overflow measuring remain (the pop-up ends a
+      long path in an ellipsis). Ctrl+Tab and Ctrl+Shift+Tab step through the pop-up's order. The
+      sidebar still lists the files.
+67. **Document and Discussions: two whole views of a specification** (2026-10-08,
+    `design/discussions-layout-2026-10-08.md` Option 1, increment 1; SPEC-014 D8, D9 and T2.2).
+    Replaces the Discussions pane beside the reader (items 26, 62 and the window minimum notes).
+    - _Two views._ A selected specification has two views of the content column: **Document**, the
+      reader at full width with its block markers and inline card, and **Discussions**, which
+      replaces the reader entirely. The **Discussions** tab at the end of the title-bar file strip
+      (after a hairline, never collapsed into More, with an accent pill counting the discussions
+      that need the person: the core's `NeedsAttention` rows, "N+" when it has more pages) and
+      **Ctrl+Shift+D** (⇧⌘D) switch between them; choosing a file tab returns to Document. Each
+      specification keeps the view it was left in. Both views stay mounted once shown, and the
+      hidden one is only invisible and inert at the same size, so switching twice returns the reader
+      to the same position and the Discussions view to its selection, list scroll and transcript.
+      Read | Source and the View menu belong to Document and are not drawn in Discussions. The
+      separate toolbar Discussions toggle is gone.
+    - _One list of every discussion._ The list column (300 px, 340 px from 1100 px of content,
+      resizable 260 to 480) starts with the field **Start a discussion about this specification…**,
+      the only place a specification-wide discussion starts (D8); it opens the unposted composer in
+      the thread column. Then **Needs you** (the core's `NeedsAttention` filter), **Open** (unposted
+      composers, then the core's `Open` filter without the discussions already under Needs you,
+      de-duplicated by id only) and, when **Show** is "Open and resolved", **Resolved**. Block and
+      specification-wide discussions of every file share the rows of item 60 (kind icon, location,
+      badge, unread dot). **Resolve all…** stays beside Show. The view selects the first row when
+      nothing is selected, so the thread column is never an empty "Choose a discussion". Up and
+      Down select and show a thread without moving the document; Enter moves to its composer.
+    - _Thread._ The thread column is the standard thread. A block discussion's thread starts with
+      its passage: the quoted `selected_source` (three lines, then a fade), its location and **Show
+      in document** (Alt+Enter, ⌥Return), which switches to Document, scrolls to the block and opens
+      its card. The card's "Show in Discussions pane" is **Open in Discussions**. The two views are
+      exclusive, so a thread is never on screen twice and no intermediate "Open at its passage"
+      state exists. Reattach switches to Document, where the new passage is chosen. An agent's reply
+      streams in place and never switches views or takes the focus.
+    - _Text measure._ The reader's text column and a thread's text are each at most 720 px wide
+      (the layout document's budget), centred in their view: the reader's document frame is
+      capped in `renderer/hosts/tauri.html` (the shared renderer's own 980 px cap stays for the
+      native app); in the thread the header, passage, transcript and composer share one gutter
+      (`--thread-gutter`) so their text aligns while the separators run the column's width.
+      While a modal dialog or the command palette is open, the app's shortcuts and menu commands
+      are suspended (Quit still works), so nothing acts behind it.
+    - _Entries._ The bell, the Activity popover and Home's "Waiting for you" open a discussion in its
+      specification's Discussions view with it selected; a located block discussion from Home or the
+      palette still opens at its passage card in Document.
+    - _Narrow._ Below 760 px of content the view is one column: the list, and Enter or a click shows
+      the thread with **Back to list** (Escape too). The sidebar never gives way.
+      _Reason:_ the pane left a ~320 px text column and an empty column at 1500 px; if discussions take
+      space they may as well take all of it, and one list of every discussion replaces the per-file
+      views. _Cost:_ a specification-wide thread cannot be read beside the text (the passage quote,
+      Show in document and the detached window cover most of it). _Not built yet:_ the list's file
+      filter, Ctrl+Tab into Discussions, Ctrl+1/Ctrl+2 returning to Document, F6 between list and
+      thread, and the scroll-bar marks (increment 2). Native app: a per-file rail beside the reader
+      (`ReaderDiscussionRail.swift`; see `mac-session.md` §28). _Later (SPEC-014 D10):_ Document
+      gained that rail as the in-document overview beside the text (item 71); this view stays the
+      full list of every discussion.
+
+68. **Suggestions live in the document, with a specification review bar** (2026-10-08,
+    experience direction increment 3). Core-placed markup appears after its source block in Read;
+    compact 22 px host buttons share the inline discussion card's coordinate system. Accept carries
+    the displayed block evidence when offered, otherwise the whole suggestion's; Reject acts on
+    the whole suggestion because the core has no block rejection. In discussion opens its record.
+    The pinned bar names outstanding core preview changes per file, Previous/Next traverses spans
+    in document inventory order, and Accept all/Reject all explicitly act on this specification.
+    Unplaceable suggestions keep an exact-source review action. Source has no slots and offers
+    Show in Read. The thread keeps one publication line and Show in document, rather than a second
+    expanded diff. Slot changes use the renderer's live-refresh anchor (item 63). This brings the
+    desktop to Swift's in-place review and adds the review bar, which Swift lacks. Bracket shortcuts
+    work in host reader controls, excluding text fields; forwarding them from the sandboxed document
+    frame needs a protocol change. Detached threads retain exact-source review; cross-window document
+    navigation is not available. Focused validation, from `desktop/`:
+    `npx vitest run src/features/review src/features/reader src/features/discussions`.
+    Real-window appearance, resizing and focus remain unverified.
+
+69. **Where things are: overview marks and file-strip change dots** (2026-10-08, experience direction
+    increment 5 and discussions layout increment 2, SPEC-014 T2.2). The core reads a specification's
+    outstanding proposals directly (`Workbench::outstanding_proposals`: current Pending or Conflicted
+    versions, resolved discussions included, and the files they still change, from one read
+    snapshot without reading source; host command `outstanding_proposals`). The review collector
+    discovers suggestions from it instead of discussions whose attention is Review, so a suggestion
+    in a resolved discussion is still collected. The title-bar file strip shows a small change dot
+    on each file the core lists, on its folder tab and on More (whose menu names it). The Document
+    view draws a 14 px overview track beside the reader's scroll bar from the shared renderer's
+    `scrollOverview` extents (enabled with each passage's last span, as Swift does): an accent bar
+    per open block discussion (a dot when it needs the person, the core's NeedsInput or
+    ReadyForReview group) and a warning-coloured diamond per placed suggestion slot. Marks are
+    buttons named by their discussion or suggestion, the track's label counts both, a click reveals
+    the card or slot through the existing reveal path (no animation), and a wheel over the track
+    scrolls the reader. Swift instead replaces its scroller with the overview and has no
+    suggestion marks or file change dots. Running the review scenario for the first time found
+    two defects of item 68, fixed with it: inline slot ids were JSON text, which the renderer's
+    identifier alphabet refuses (no slot was placed), and envelopes of message frames removed
+    after posting were shown as rejected messages. Not built: per-file discussion counts on the
+    strip's tabs. Focused validation: `npx vitest run src/features/review src/features/reader src/app`
+    in `desktop/`, `node scripts/e2e/run.mjs review`.
+70. **One agent status, from durable inbox state** (2026-10-08, SPEC-014 T3 / REQ-078,
+    experience direction C). One trailing title-bar item replaces both the bell and Activity:
+    a quiet glyph while idle, Working with the core's Working count, or an accent "N need you"
+    pill from the inbox's `waiting_for_you_count` (NeedsInput + ReadyForReview), Home's count.
+    Its popover shares Home's row component and Question / Review / Failed / Paused wording:
+    Needs you, Working (Stop on active runs), and unread agent Replies. Mark replies read sends
+    displayed message versions in one core transaction; later replies stay unread. No session
+    completion list or Clear all. A reply never opens a discussion or takes focus. Reduce Motion
+    substitutes a static glyph for the spinner. Rows use Home's existing destination path,
+    including block discussions at their passage. For the shown specification only, the footer
+    offers Agent mode, Pause / Resume and Edit history…; the existing queue, history, options
+    and job details are retained in a dialog, and Settings retains mode and pause controls.
+    Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
+    Seen on screen only empty (toolbar e2e).
+71. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
+    take much space on macOS, and it clearly shows where discussions are and gives easy access to
+    them"). The shown file's block discussions sit in the margin right of the 720 px text column,
+    each **level with its block** and stacked below the one before when they would overlap. The rail
+    lies in the content surface's scroll content like the inline card (item 56), so it scrolls with
+    the text without any script. It reads the same `scrollOverview` report as the overview track
+    (item 69): one report, one parser (`scrollOverview.ts`), placed at each extent's start; enabling
+    reporting now reports at once, since the frame never scrolls itself. An
+    entry is the kind or attention glyph (Question, Review, Failed, Paused in their tones; a check
+    when resolved), the title cut to one line and a 6 px unread dot (Swift's rail row: radius 7,
+    accent 14 % when its card is open). Hovering or focusing an entry shows the whole title and
+    "Line 12 · Open". Click, Enter or Space opens the discussion's card at its block (the same
+    path as the block marker; again closes it) without moving the reading position; the entries
+    are one tab stop in document order (Up, Down, Home, End), Escape closes the open card. Where the
+    margin is narrower than 164 px (a 140 px rail with 12 px gaps; about 1200 x 800 at 100 %, or
+    magnified) the rail narrows to 24 px markers (glyph and dot), as Swift's 28 px overview strip; it
+    never moves or narrows the text. A sticky toggle at the rail's top (Swift's `sidebar.right` /
+    `text.bubble`) hides it for the window; it is shown by default and only drawn for a file with
+    block discussions. Reduce Motion drops the fade. _Departures from Swift:_ Swift's list is a
+    220 px floating or docked panel in document order but not level with the blocks, with a status
+    filter, a pin and a separate card; here the entries follow their blocks and open the existing
+    inline card, so there is no filter, pin, docking, separate card or rail resize (Swift resizes
+    only its card, as the inline card already does here). Not shown: queue position and the
+    working spinner per entry, "Show in document" on double-click (the entry is already at its
+    block). Specification-wide discussions stay in the Discussions view (item 67).
+    Focused validation, from `desktop/`:
+    `npx vitest run src/features/reader src/features/discussions`; on screen:
+    `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
+72. **The discussion rail as cards beside their passages, and the overview left of the scroll bar**
+    (2026-10-08, user: the rail was inferior to the native one, and "the discussion mark is right of
+    the scroll bar instead of left"; refines items 69 and 71). Compared with Swift's row (title, then
+    "Line 12 · Open", accent 14 % when open, 6 px unread dot, radius 7) the first rail was a one-line
+    chip that dropped the location and state. An entry is now a two-line card of 44 px on the list
+    colour with a hairline and the control shadow (radius 8): glyph and title in callout medium, a
+    caption with the line and state, the unread dot, hover and open fills, the whole title as the
+    tooltip. In the narrow margin the markers keep their hover detail, the only place it is still
+    needed. _Improvement over Swift:_ a 2 px bar in the 6 px gap beside the text spans each
+    discussion's passage (from the same extents), accent while its card is open and tinted while it
+    needs the person, so a card that stacked below another still points at its block (the first
+    rail only aligned the top). The overview track (14 px) is no longer a column after the scroller,
+    right of its scroll bar: the scroller keeps a 14 px strip at its end and the track lies in it,
+    positioned by the bar's measured width (none for an overlay bar), so it sits between the text and
+    the scroll bar as the native overview sits beside its scroller. Because the strip is in the
+    scroller, the frame, the rail and the card layer are 14 px narrower, which moves no text (the
+    column is centred and its trailing padding is 24 to 64 px). Seen on screen in the discussions
+    scenario (`05a-1500-rail*.png`, `01b-1200-rail*.png`, dark and light).
+73. **Title bar: tabs that read as navigation, quiet app name, whole parts that leave**
+    (2026-10-08, user: "the current navbar doesn't look ideal"; refines item 66). The title,
+    the tabs and the tools ran together as one line of similar grey text. Now: the app name is
+    secondary text (it names the window; the specification is what the bar is about); the title is
+    callout semibold in primary text and may shrink first (flex-shrink 8, to 5 rem); hairlines
+    separate app name, title and tabs; the document tabs are as tall as the bar with 7 px padding,
+    primary text for the shown one and an accent underline on the bar's lower edge (a rounded hover
+    fill inside the tab), so navigation (underlined tabs) differs from view controls (the Read | Source
+    track, the View and agent buttons). Narrow content columns drop whole parts in a fixed order
+    instead of overlapping: app name below 860 px (only while a title takes its place), title below
+    780, Read | Source below 660 (was 540: at 590 px the tabs and the control overlapped); while
+    the agent status is a pill the three leave at 1000, 880 and 820; the tabs, View menu and agent
+    status stay. The tabs keep whole labels (they shorten only below 720 px: a label shrunk by a
+    fraction of a pixel already lost four letters to its ellipsis). At the default 1200 px window the column is 890 px and everything
+    is drawn. Not done: an icon before the title (it cost 20 px of the 890), moving Read | Source into
+    the View menu when narrow (done in item 81), and the app name on Home below 860 px stays. Selectors and accessible names the
+    scenarios use are unchanged; the toolbar scenario now also checks 1200, 1000 and 900 px, dark and
+    light, for overflow and overlap (`08-toolbar-*.png`).
+74. **Rounder corners where a discussion is started** (2026-10-08, user: "round some edges in the
+    dialogue for creating discussions"). The specification-wide start field was a 4 px square-ish box
+    with a 1 px line on the content colour; it is now a field as the composer and search fields
+    (radius 8, field fill, 0.5 px field border). In the inline card the messages sat in an inset with
+    square corners between the rounded card and the rounded composer; the inset clips to radius 8.
+    Seen in `00a-new-block-discussion.png`, `00b-new-discussion.png`, `01b-1200-rail-card.png`.
+75. **The worktree list keeps its rows apart, shows locations that tell them apart and drops the
+    hand-drawn glyph** (2026-10-08, user screenshot: a broken glyph, a path cut from its start, rows
+    running into each other). Cause of the overlap: selectable lists are flex columns with their
+    own scrolling and rows could shrink below their content, so with many worktrees (this repository
+    has ~35) rows overlapped; rows (and group headings and dividers) are now `flex: none` in
+    `SelectableList.css`, and the list scrolls. The linked-worktree mark (two small arrows drawn
+    in code) read as a "◁" at 13 px and was the only hand-drawn glyph (see Icons: nothing is
+    hand-drawn); every worktree, the sidebar footer and the project badge now use the Phosphor
+    branch glyph, and the wording ("Linked worktree", "Current") says which is which. A worktree
+    inside the main worktree's folder (`.claude/worktrees/<name>`) shows its location from the main
+    folder's name (`peer-spec\.claude\worktrees\agent-…`) instead of a path cut at the start;
+    the full path is the tooltip. Rows use a tighter inset. Seen in the repository scenario (16
+    linked worktrees: `.build/e2e/repository/01-worktrees.png`, scrolled `02-…`).
+
+<!-- Items 72 to 78 are reserved for concurrent work; keep 79 numbered as is. -->
+
+76. **Home's start composer, with a project menu** (2026-10-08, SPEC-014 D11 and T5, REQ-076.3,
+    076.4; supersedes "Home has no composer" in item 65; user: "similar to the Claude Code or Codex
+    select for project … I don't want recent … also have Open project…"). Under Home's title row
+    sits the discussion composer as a card (radius 10, a hairline border, the composer's own field
+    and control row): Comment and Ask, the model and effort, Refine and the chosen project's `$`
+    skills, prompt "Start a discussion…". The **first control of its row** is the project: a compact
+    borderless 22 px pop-up with the folder glyph, the project's name (cut with an ellipsis at
+    220 px, its folder as the tooltip) and a chevron, reading **Choose project** in a new window.
+    Its menu (the shared `MenuPopup`) lists every loaded project in the sidebar's order as radio
+    items, the chosen one checked, then after a separator **Open project…**, which runs Add project
+    (the sidebar then selects the added project, which shows its page, item 77). There is no
+    Recent section and no "No project" entry. Without a project the field still takes text, Send
+    is disabled and a quiet caption beside it (also its tooltip and accessible description) says
+    "Choose a project to send"; choosing a project moves the text into that project's composer.
+    Choosing in the menu stays on Home. Each project keeps its own unsent start text: the core's
+    unposted project draft (the first unposted one `list_drafts` returns, else a new
+    `start_chat_draft`), so it survives navigation and restart; which project was chosen does not
+    survive a restart. Agent mode is offered only where the core says so
+    (`ComposerState.agent_mode_available`, false in a project discussion until creation proposals,
+    T6); a saved Agent choice stays listed. Posting opens the new discussion on its project page (item 78).
+    _Departures:_ Codex and Claude Code put a "No folder" entry first; a project discussion needs
+    a project, so the menu has none. No keyboard shortcut opens the menu (none requested while the
+    core is unfinished). Native app: no Home composer (adoption in SPEC-011).
+77. **A project's page: Home scoped to the project** (2026-10-08, SPEC-014 D11, REQ-076.5). Choosing
+    a project row in the sidebar (not one of its specifications) selects it with the sidebar's
+    selection highlight, chooses it in Home's composer and shows its page in the content column:
+    the project's name as the title (its folder as the tooltip) with **New specification…** (the
+    existing Add specification dialog, for this project), the start composer with this project
+    chosen, and **Discussions**: the project's open discussions from the core's inbox limited to
+    the project (`discussion_inbox(project)`, its project discussions and its specifications'
+    discussions in the core's order, what needs the person first), in Home's row component with
+    Show all N and "No open discussions in this project" when there are none. Choosing another
+    project in the page's composer menu shows that project's page; the Home row returns to Home
+    and keeps the composer's last project. The title bar names the project, as before. _Replaces_
+    the project placeholder (name, folder and specification count) that a selected project showed;
+    its recovery summary stays under the title. While the catalog is read again the composer keeps
+    its card's height and says nothing rather than "Choose project" for a moment.
+    _D13:_ rows keep their owner and attention fields; nothing about other people is shown.
+78. **Project discussions open on their project page** (2026-10-08, SPEC-014 T5, REQ-079.2,
+    REQ-078.3). A project discussion's thread takes the project page's whole width, as the
+    Discussions view's thread column does for a specification: **Back to <project>** in a bar on
+    top, then the standard thread (title with Rename, Copy, Open in window, Resolve or Reopen,
+    Delete, the 720 px text measure, find, the transcript and its composer with Comment and Ask).
+    Posting from the start composer, a row of the project page, a row of Home's Waiting for you
+    and an Agent Status row all open it there (previously such a row opened nothing). The thread's
+    selection is the window's discussion selection keyed by owner, so it is kept while Home or
+    another page is shown. A project discussion also opens in its own window. The discussions
+    state, drafts and composer sessions are keyed by owner (`DiscussionOwner`) instead of a
+    specification; the composer reads its send gating, skills, refinement and validation for the
+    owner, and only a specification's composer follows its editing queue. _Not built:_ a project
+    discussion's window does not close itself when its project is closed (a specification's does;
+    done in item 81); a project page's list has no Resolved filter. Escape does not leave the thread (the composer
+    uses Escape). Focused validation, from `desktop/`:
+    `npx vitest run src/features/home src/features/composer src/features/discussions`; on screen:
+    `node scripts/e2e/run.mjs home project-discussions`.
+79. **Codex models are ready when the app opens** (2026-10-08, SPEC-014 D12, overriding SPEC-008
+    REQ-057.5 for the desktop app). The host starts one model discovery after the workbench opens
+    (also after Retry and Start fresh), on the core's external lane; quitting cancels it. Every
+    window adopts that result through `latest_agent_setup`, waiting while it runs ("Loading
+    models…") without starting a provider process of its own, and a window opened later reads it.
+    So the first composer shows the models instead of a "Choose model" step. A Codex that cannot
+    start shows its reason in the composer as before; Refresh models stays a manual action and its
+    result becomes the one later windows read. Swift discovers when a composer appears. The same
+    change makes every core path judge the executable discovery resolves: a saved Codex app path
+    whose version an update replaced no longer reads "Codex is unavailable" while the models list
+    loads. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery`,
+    from `desktop/` `npx vitest run src/features/composer`.
+
+80. **Creation proposals are cards and a modal review** (2026-10-08, SPEC-014 T8, REQ-080.5,
+    REQ-081.3). No Swift reference exists (the native app refuses project discussions), so this
+    reuses the existing review language rather than improving on it. A project discussion's
+    proposed specifications are one-line cards in the suggestions region (item 43): title, revision, file
+    count and state, with Review (bordered, Pending) or Show (borderless, decided).
+    Review is the modal panel of item 44 at 1000 x 720: header (title, revision, state, short
+    identity) and the agent's rationale, the proposed files in a list grouped like the document
+    switcher beside the chosen file as Read or Source, then for a Pending proposal an editable
+    folder name under the discovery root with the core's destination check (resolved path, parent
+    folders, conflict naming the folder; the field shares Add specification's styles). Create
+    specification (prominent) is enabled only from a current plan; Reject and Close sit beside it.
+    After Create the window selects the new specification at `requirements.md` (else its first
+    Markdown file) with the moved discussion selected in its list. Decided proposals stay read-only
+    cards. Focused validation, from `desktop/`: `npx vitest run src/features/review`; on screen:
+    `node scripts/e2e/run.mjs creation-review`. Item 81 is not used.
+
+81. **Review fixes: own posts are read, project discussion windows close, Read | Source in View**
+    (2026-10-09, batch review). (a) The core counts the author's own message or correction as read
+    when it is posted, in the posting transaction, unless an unseen agent reply is waiting (then the
+    acknowledgement stays behind it), so the rail, the inbox and the tabs no longer show a person's
+    own post as unread; the interface's read marking is unchanged. (b) A project discussion's
+    window closes when its project is closed, as a specification discussion's does: the window asks
+    the complete catalog whether the discussion's owner (a specification, or an opened project) is
+    still in it (`useOwnerRegistered`); its drafts are saved on page hide as before. (c) The View
+    menu lists **Read** and **Source** first (current mode checked, Ctrl+1 and Ctrl+2) so the mode
+    stays reachable below 660 px, where the Read | Source control leaves the bar; it is listed at
+    every width, like the macOS View menu, so no width measurement leaves the stylesheet. The Git
+    dialog's backdrop was checked too: it is the shared modal sheet and dims the page (dark and
+    light, from the footer and the project menu; the `repository` scenario asserts it). Focused
+    validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --test discussion_rules`, from
+    `desktop/` `npx vitest run src/app src/ipc src/features/discussions`; on screen,
+    `node scripts/e2e/run.mjs toolbar repository project-discussion-window`.
+
+82. **Sharing in the title bar, the Share and Join dialogs, attributed discussions** (2026-10-10,
+    SPEC-009 revision 2026-10-10, WP-D, D10 to D13; the Swift app has no counterpart yet). (a) A
+    group before the agent status: for a local specification with Collaboration on a bordered
+    small **Share** button (a person glyph, because the vendored icon set has no share glyph and
+    nothing is hand-drawn), with the avatar row while it is shared (22 px circles overlapping by
+    6 px, a dot on connected people, the tooltip `‹Name› · viewing ‹file›`, the person in the
+    accent color); for a joined specification `Shared by ‹host›` with the link state, the avatar
+    row, **Reconnect** and **Leave**. Nothing is drawn for a specification that is neither, so the
+    single-user bar is unchanged. The bar is already full at the default 890 px column, so the
+    group is compact and gives way in the narrow-window order of improvement 73. Host: the avatar
+    row shows the people with access (the host alone as themselves), the Share label goes below
+    960 px (icon only, named by `aria-label`), the avatar row below 820 px, and two or more avatars
+    take the room of Read | Source between 820 and 1000 px (the View menu keeps both). Guest: other
+    people's avatars go below 1100 px; below 1000 px the host's name (a tooltip keeps it), the
+    state label of a healthy link (the dot stays) and the Reconnect and Leave buttons (one menu
+    holds them) go. (b) **Share "‹specification›"** is the shared modal
+    sheet at 520 px with a scrolling body; **Stop sharing** asks inline ("Stop sharing for
+    everyone?") instead of opening a second sheet. In a Secured share **Admit** stays disabled
+    until **Show code** was used and the code shows with `Do these codes match?`; the core
+    decides, the sheet only reads `needs_code` and `comparison_code`. Join mode is chosen at the
+    first share and shown read-only afterwards because the core does not change it for a running
+    session. (c) **Join a shared specification** (File menu with Ctrl/Cmd+Shift+J, the command
+    palette, and a borderless button in Home's heading while Collaboration is on) searches nearby
+    only while it is open and asks `join_status` only while a join is in progress. (d) Message
+    authors read `You`, `‹Name›`, `‹Agent›` for the own agent and `‹Agent› · ‹Name›'s agent` for
+    another person's; a joined specification's message says **Sending…** or **Not sent** after its
+    time (the text shares the renderer's time element, so the shared renderer stays unchanged).
+    **Not sent** has no Retry yet: the core exposes no retry command for a refused message. A
+    Viewer of a joined specification sees a short note instead of every composer and
+    new-discussion control. Focused validation: from `desktop/` `npx vitest run
+src/features/collaboration src/features/discussions src/features/settings`; on screen
+    `node scripts/e2e/run.mjs share share-join`.
+83. **Different code is a warning under the title bar; the checkout link is in the sidebar footer**
+    (2026-10-10, SPEC-009 D16, WP-G; no Swift counterpart). The title bar has no room for a
+    sentence, so a shared or joined specification whose people work from different code shows a
+    dismissible warning `InlineNotice` under it (`Different code: ‹Name› is on ‹branch› @‹commit›
+    · you are on …`) with an info icon saying why it matters and that nothing is blocked;
+    dismissing hides that wording until the divergence changes. Avatar tooltips add
+    `‹branch› @‹commit›` and `uncommitted code changes`. A joined specification's app-owned folder
+    has no Git control, so the sidebar footer shows its linked checkout's branch in that place, or
+    **Link your checkout…**; its menu lists the local projects of the host's repository first,
+    then **Choose folder…**, and shows the linked path with **Unlink**. Nothing is drawn when
+    nothing is shared or the host shares no repository. The core decides what matches; the
+    interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
+run src/features/collaboration`.
+84. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
+    SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
+    (Zed's and Cursor's per-provider layout): name, state with version, the on switch; while it
+    is on, a Program row (the path on one line, **Find automatically** or **Reset to automatic**,
+    **Choose…** opening the native file dialog, an info popover) and a Models row; a warning
+    notice carries sign-in or install guidance. Both providers look alike and either can be off.
+    (b) The title bar's Read | Source segmented control is **one** toolbar icon toggle that shows
+    the view it switches to (the source icon in the rendered view, the preview icon in the source
+    view), as VS Code's preview toggle does. It is named by the action ("Show source", "Show
+    rendered document"), carries `aria-pressed` while the source is shown and has that tooltip.
+    Its two icons are drawn inline (`app/ReaderModeIcon.tsx`, 16 unit grid, 1.25 stroke,
+    `currentColor`) because the vendored Phosphor set has no matching glyphs; the View menu keeps
+    Read and Source with their shortcuts. (c) Home's sidebar row uses Phosphor's `House`
+    (vendored now, replacing the start-page stand-in of improvement 65). (d) In the composer,
+    Send and Stop are round 19 px primary buttons (as tall as the small pop-ups), Refine is a
+    small bordered button with a sparkle. Keyboard behavior is unchanged. Focused validation:
+    from `desktop/` `npx vitest run src/features/settings src/features/composer src/app`; on
+    screen `node scripts/e2e/run.mjs agent-providers`.
+
+## Implementation map
+
+| File                                          | Role                                                                                                                                                       |
+| --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/theme/tokens.css`                        | Color, type, spacing, radii, layout, motion tokens; light, dark, system; reduced motion                                                                    |
+| `src/theme/platform.css`, `platform.ts`       | Per-OS font stack and focus ring; `applyPlatform(root, userAgent)`                                                                                         |
+| `src/theme/appearance.ts`, `useAppearance.ts` | Preference (system, light, dark) and `data-theme`                                                                                                          |
+| `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, Switch, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
+| `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
+| `src/components/localTime.ts`                 | Local calendar days, "Yesterday" and short dates for every relative time, with formatters built once; `useMinuteClock.ts`, the window's one minute clock   |
+| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
+| `src/features/discussions/`                   | The Discussions view (one list beside one thread), thread, inline card, transcript markup, dialogs, anchors and markers (T3.1, improvement 67)             |
+
+| `src/features/composer/` | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |
+| `src/features/home/` | Home: the specification chip, the window's Home composers, the view shown while nothing is selected (2026-10-08) |
+| `src/features/agent/` | Agent runs in the composer: run line, details and enforcement matrix, question form, steering, retained action, notification bell (T3.3) |
+| `src/features/review/` | Proposal review: the discussion's shared review model, suggestion cards, the shared diff block, the full review panel (T4.1) |
+| `src/features/recovery/` | Recovery blockers: the window's shared blocker store, wording and request mapping, the notices, confirmation and catalog badge (T4.2) |
+| `src/features/editing/` | Editing coordination: the shared activity model, the Activity popover and its options, receipt, queue badges, the shared Agent mode control (T3.4) |
+| `src/components/Gallery.tsx` | Non-routed gallery in the workbench layout; dev URL `/src/components/gallery.html` |
+
+The shell uses the design tokens directly; the old alias tokens are gone. `main.tsx` applies the
+platform layer (`data-platform`) before the first render.
+
+### React Aria Components
+
+Not used. The controls are small, built on the native elements that carry most of the behavior
+(`button`, `select`, `hr`), and follow the WAI-ARIA authoring patterns for what the browser does
+not provide: radio group (segmented control), listbox with `aria-activedescendant` (selectable
+list), window splitter (split view) and a hover and activation popover with its text as the
+accessible description (info button). React Aria has no split view, pulls a large dependency tree,
+and its popover, menu and combobox are better judged when a feature needs them (menus for T2.7,
+the skill completion combobox, dialogs). Add it then, with an approval record, behind these same
+component names.
+
+## Verification status
+
+The Windows comparison used CEF, dark appearance and 125 % scaling. It covered the projects list, breadcrumb, caption buttons and More menu. The header, rows, Show more action and footer followed the Swift layout.
+
+**TODO, open:**
+
+- The CEF window painted nothing on this machine (a Chrome-style browser that never attached its
+  page; with the Alloy style, a page that never painted). The comparison used two
+  local, uncommitted changes: the Alloy runtime style and `--disable-gpu`. That needs its own
+  investigation and a decision.
+- Not captured in the real app: light appearance (checked only in Chromium on the development
+  page), narrow widths, hover and focus states, the search row, maximize and snap behaviour;
+  macOS and Linux entirely. Windows Snap layouts on the maximize button are not available with
+  drawn caption buttons.
+
+Tokens and components are covered by Vitest component tests (keyboard selection, popover,
+splitter and pane collapse, notice roles, theme switching, shortcut spelling). The visual comparison against the screenshots is a
+manual check on the gallery (`/src/components/gallery.html` in development, or the same page in the
+packaged app); see the T2.6 status in `.specs/SPEC-008-tauri-desktop/tasks.md` for what has been
+verified on which OS.

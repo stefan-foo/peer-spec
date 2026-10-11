@@ -1,0 +1,118 @@
+# Collaboration
+
+In the Tauri app, **Settings → General → Collaboration** has an **Enable collaboration** switch
+and **Your name**.
+It is off for a fresh installation and works without Codex or another configured agent. Its info
+icon opens the app's accessible help popover. The section shows Off, Ready, Active, Turning off,
+or a visible failure. Sharing a specification and joining one are described under
+[Sharing and joining](#sharing-and-joining) below.
+
+Enabling saves the choice and makes the capability ready. It starts no session, listener,
+discovery browser, connection or provider. Restart keeps the choice and starts idle. Turning it
+off fences callbacks and stops registered hosting, joined connections, discovery and retries.
+Re-enabling never restarts those resources. Local copies, history, drafts, source recovery and
+device identity remain available.
+
+A failed preference commit leaves the runtime off with an error; the previously committed
+choice may still be read after restart. Retry the setting before restarting. Missing or invalid
+stored state is a typed failure, never treated as a fresh default.
+The Retry button repeats the original choice, including a failed turn-off whose switch now
+shows Off.
+
+Schema 17 upgrades schema 16 transactionally and preserves local data. Older builds cannot open
+the upgraded store. The identity namespace now uses the installation UUID, so moving the data
+directory retains it. P0's old path-based credential entries are not reused: one-time re-pairing
+is required. Copying/restoring an installation is not a supported authority resume.
+
+The SQLite known-people/known-hosts adapters are bounded to 1,000 entries each and borrow the
+owning security transaction. Durable session admission, membership and the independent restore
+fence remain P0/P2 integration work; these tables alone do not authorize restored sessions.
+
+## Sharing and joining
+
+With Collaboration on, up to five people (the host and four guests) work in one specification
+over the local network (SPEC-009 revision 2026-10-10). Nothing is shared, searched or announced
+until someone chooses it. A window with Collaboration off, and a specification that is neither
+shared nor joined, shows no sharing controls.
+
+**Your name** (Settings → General → Collaboration) is what the others see in the people list and
+as the author of your messages. Until you choose one the field suggests your operating-system
+user name; the Share and Join dialogs use the same name and save it.
+
+**Share.** A specification with Collaboration on has a **Share** button in the title bar, next to
+the agent status. It opens **Share "‹specification›"**:
+
+- Before the first share: **Your name**, **General access** (`Only people with access` or
+  `Anyone nearby can ask to join`), **Join mode** (Secured by default, or Open; the info icon
+  explains the code), **Apply agent edits automatically** (on by default), **Include existing
+  discussions**, and **Start sharing**.
+- While shared: **People with access** (you as Owner, then each person with a Viewer, Commenter
+  or Editor role, a connected dot, the file they have open, and **Remove**), **Asking to join**
+  (the person's name, their key fingerprint, the warning `Not the device you know as ‹name›`
+  when another device uses a known name, **Show code**, the code with `Do these codes match?`,
+  a role, **Admit** and **Decline**), **General access**, the fixed Join mode, **Apply agent
+  edits automatically**, **Copy invite link** (valid for 10 minutes and one device) and **Stop
+  sharing**, which asks first. In a Secured share **Admit** is available only after **Show
+  code**.
+- A share that was active when the app closed, or Collaboration turned off, is **paused**: the
+  dialog offers **Resume sharing** and **Stop sharing**; nothing resumes by itself.
+
+While a specification is shared its title bar shows an avatar row (initials, a dot for people
+connected now; the tooltip reads `‹Name› · viewing ‹file›`) before the Share button; it lists the
+people with access, and you alone only while nobody else has access. In narrower windows the Share
+button keeps its icon, then the avatar row leaves.
+
+**Join.** **File → Join shared specification…** (Ctrl+Shift+J, Cmd+Shift+J), the command palette
+and Home (with Collaboration on) open **Join a shared specification**: **Your name**, the shares
+found **Nearby** (searched only while the dialog is open) and **Join with link**. A join shows
+Connecting, `Check that ‹host› sees the same code: 123 456` with **Codes differ** (cancels),
+`Waiting for ‹host› to admit you…`, then opens the specification. A failed join says whether the
+host could not be reached, its key changed, it declined or the request expired.
+
+A joined specification is an ordinary specification in the sidebar whose files only the host
+changes. Its title bar shows `Shared by ‹host›` with the link state (Connected, Reconnecting…,
+Paused, Sharing ended), the avatar row, **Reconnect** while the link is paused or the person left,
+and **Leave**. A Viewer reads: the composers and the new-discussion controls are replaced by a
+short note.
+
+**Discussions.** A message shows its author: `You`, `‹Name›`, `‹Agent›` for your own agent
+(Codex, Claude Code) and `‹Agent› · ‹Name›'s agent` for another person's. In a joined
+specification a message shows **Sending…** until the host confirms it and **Not sent** if the host
+refused it; **Retry** under the messages sends your own refused message again. When the host only
+could not store it right now (for example its storage was unavailable), the message stays
+**Sending…** and is sent again on its own after a short wait. Only the host deletes the
+discussions of a shared specification: a joined specification offers no Delete.
+
+**Same code for everyone's agents.** The specification files are the host's, so they are the same
+for everyone; the code each person's agents read comes from their own checkout. The host shares
+its repository's identity (its root commit, never a remote URL or path). Everyone's branch, commit
+and whether they have uncommitted code changes travel with their presence and are never stored.
+Avatar tooltips add `‹branch› @‹commit›` and `uncommitted code changes`. When people's code
+differs, a warning under the title bar names who is on what, for example `Different code: Ana is
+on feature/x @abc1234 · you are on main @def5678`, with an info icon explaining why; nothing is
+blocked. Code matches when the commits are equal, whatever the branch names (a new branch from
+`dev` with no commits of its own matches `dev`); uncommitted changes count only outside the
+project's specification roots, so editing specification files never warns. In a joined
+specification the sidebar footer shows **Link your checkout…** (your local projects of the same
+repository first, then **Choose folder…**); once linked it shows the checkout's branch, and its
+menu shows the path with **Unlink**. A different repository is refused, and so is a folder that is
+not the checkout of a local project you trust: add it as a project and trust it first. Your agents
+then read the linked checkout as their read-only code; without a link they read no code. They stop
+when that project is no longer trusted or is closed, as for the project itself. The state is read off
+the agent lanes, at most every 10 seconds and after file changes.
+
+The interface holds no sharing rules: roles, access, codes, presence, code context and message
+states are the core's. The title bar reports the file you have open so the others' avatars can
+show it.
+
+Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/settings
+src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib` (commands and
+bindings); code context: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration repository
+storage`; on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs
+share share-join` (the second needs two apps on one computer and the host's listener allowed by
+the firewall).
+
+Validation of the settings switch: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- storage collaboration change_feed
+wire`; `pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store`; in `desktop/`,
+`npx vitest run src/features/settings`, `npm run typecheck`, `npm run lint`. Native Swift Settings
+adoption and real app visual checks are tracked in SPEC-008's mac-session record, section 35.

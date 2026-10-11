@@ -1,0 +1,435 @@
+//! Composers: unposted and reply drafts and their autosave, the composer's choices and send
+//! availability, the idempotent submission and its receipt, prompt refinement, model discovery and
+//! the skill mention catalog. The core owns every rule (draft revisions, the send gating in
+//! `composer_state`, submission identity and receipts, refinement, the skill codec and ranking);
+//! these commands only forward its calls on the lane the native app's FFI uses. Long operations
+//! run as cancellable operations under an interface-chosen identifier (`cancel_operation`).
+
+use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
+use peer_spec_core::agent::{
+    AgentConfiguration, AgentSetup, ComposerState, FollowUpDelivery, FollowUpList, FollowUpReceipt,
+    FollowUpRequest, SubmitReceipt, SubmitRequest,
+};
+use peer_spec_core::anchors::{AnchorKind, Utf16Range};
+use peer_spec_core::conversations::{ComposerPreferences, DiscussionOwner, Draft};
+use peer_spec_core::discussions::DiscussionAnchor;
+use peer_spec_core::skill_mentions::{self, LocatedSkillMention};
+use peer_spec_core::{DocumentSelection, Lane, WorkbenchFailure};
+use tauri::State;
+
+use super::{run_operation, submit, workbench};
+use crate::state::LaunchedWorkbench;
+
+/// Opens an empty composer of a new specification-wide or project discussion of `owner` without
+/// creating durable data. Repeating a `draft_id` (a UUID) returns the same live composer.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_chat_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    owner: DiscussionOwner,
+    draft_id: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.start_chat_draft(&owner, &draft_id)
+    })
+    .await
+}
+
+/// Opens a reply composer bound to a posted discussion. Repeating a `draft_id` returns the same
+/// composer.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_reply_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+    draft_id: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.start_reply_draft(&conversation_id, &draft_id)
+    })
+    .await
+}
+
+/// Opens a composer for a new inline discussion on the resolved `selection` of `relative_path` at
+/// the displayed `expected_revision`; the core captures the source evidence. Repeating a
+/// `draft_id` with the same input returns the same composer.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn start_inline_discussion_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    draft_id: String,
+    relative_path: String,
+    expected_revision: String,
+    selection: DocumentSelection,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.start_inline_discussion_draft(
+            &specification_id,
+            &draft_id,
+            &relative_path,
+            &expected_revision,
+            Utf16Range::new(selection.start_utf16, selection.end_utf16),
+            AnchorKind::from(selection.kind),
+        )
+    })
+    .await
+}
+
+/// The latest live or saved input of a composer.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn read_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.read_draft(&draft_id)).await
+}
+
+/// At most 50 saved composers of a specification or project after `after_id` (empty for the
+/// first page): unposted ones first, then discussions' by latest message.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_drafts(
+    launched: State<'_, LaunchedWorkbench>,
+    owner: DiscussionOwner,
+    after_id: String,
+) -> Result<Vec<Draft>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.list_drafts(&owner, &after_id)
+    })
+    .await
+}
+
+/// The source evidence of an unposted inline composer (or, once posted, of its discussion) and
+/// where the core finds it now; `null` for a composer without one.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn read_draft_anchor(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+) -> Result<Option<DiscussionAnchor>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.read_discussion_anchor(&draft_id, None)
+    })
+    .await
+}
+
+/// Saves the draft's text when `expected_revision` is still its head; the returned draft carries
+/// the new revision. A stale revision conflicts.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    expected_revision: i64,
+    title: String,
+    body: String,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_draft(&draft_id, expected_revision, &title, &body)
+    })
+    .await
+}
+
+/// Saves the composer's mode and model choice without touching its text or the provider defaults.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_composer_preferences(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+    preferences: ComposerPreferences,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_composer_preferences(&draft_id, preferences)
+    })
+    .await
+}
+
+/// What a posted discussion's composer offers and why a send is unavailable. Starts no provider.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn composer_state(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<ComposerState, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.composer_state(&conversation_id)
+    })
+    .await
+}
+
+/// The same answer for an unposted composer, from its draft. Starts no provider.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn composer_state_for_draft(
+    launched: State<'_, LaunchedWorkbench>,
+    draft_id: String,
+) -> Result<ComposerState, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.composer_state_for_draft(&draft_id)
+    })
+    .await
+}
+
+/// Posts a saved draft revision and acts on it (post only, ask, request edits or steer) in one
+/// idempotent command. The same `submission_id` and digest return the stored receipt; after an
+/// `outcome_unknown` failure the interface asks `submission_receipt` before submitting again.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn submit_and_act(
+    launched: State<'_, LaunchedWorkbench>,
+    request: SubmitRequest,
+) -> Result<SubmitReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| workbench.submit_and_act(request)).await
+}
+
+/// The stored receipt of `submission_id`; `null` means nothing was posted under this identity.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn submission_receipt(
+    launched: State<'_, LaunchedWorkbench>,
+    submission_id: String,
+) -> Result<Option<SubmitReceipt>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.submission_receipt(&submission_id)
+    })
+    .await
+}
+
+/// Keeps a saved reply-draft revision as a follow-up of the discussion's running turn (appended
+/// to the last waiting one with the same mode and choice), or submits it now when nothing runs or
+/// waits; idempotent by `submission_id` like `submit_and_act`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn queue_follow_up(
+    launched: State<'_, LaunchedWorkbench>,
+    request: FollowUpRequest,
+) -> Result<FollowUpReceipt, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| workbench.queue_follow_up(request)).await
+}
+
+/// A discussion's follow-ups in delivery order, at the version `FollowUpsChanged` names.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn list_follow_ups(
+    launched: State<'_, LaunchedWorkbench>,
+    conversation_id: String,
+) -> Result<FollowUpList, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.list_follow_ups(&conversation_id)
+    })
+    .await
+}
+
+/// Takes a follow-up back into the discussion's reply draft (after its text) and returns the
+/// saved draft.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn edit_follow_up(
+    launched: State<'_, LaunchedWorkbench>,
+    follow_up_id: String,
+    expected_version: i64,
+    draft_id: String,
+    expected_draft_revision: i64,
+) -> Result<Draft, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.edit_follow_up(
+            &follow_up_id,
+            expected_version,
+            &draft_id,
+            expected_draft_revision,
+        )
+    })
+    .await
+}
+
+/// Removes a follow-up; nothing is posted.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn remove_follow_up(
+    launched: State<'_, LaunchedWorkbench>,
+    follow_up_id: String,
+    expected_version: i64,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.remove_follow_up(&follow_up_id, expected_version)
+    })
+    .await
+}
+
+/// Sends a follow-up now: steers the running turn, else posts and acts on it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn send_follow_up_now(
+    launched: State<'_, LaunchedWorkbench>,
+    follow_up_id: String,
+    expected_version: i64,
+) -> Result<FollowUpDelivery, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.send_follow_up_now(&follow_up_id, expected_version)
+    })
+    .await
+}
+
+/// Rewrites an unsent draft of a discussion of `owner` with the person's global refinement
+/// instructions and model in a fresh provider thread, where that discussion's turns run. Posts
+/// nothing and changes no draft. Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn refine_prompt(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+    owner: DiscussionOwner,
+    draft: String,
+) -> Result<String, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.refine_prompt(&owner, &draft, &cancellation),
+    )
+    .await
+}
+
+/// The saved provider selection (the Settings defaults); no discovery, no provider process.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn agent_configuration(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Option<AgentConfiguration>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.agent_configuration()).await
+}
+
+/// Discovers the models the provider advertises, which also fills the core's discovery cache.
+/// Starts the provider's metadata discovery only, never a turn. Cancellable under `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn discover_agent(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+) -> Result<AgentSetup, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.discover_agent_with_cancellation(&cancellation),
+    )
+    .await
+}
+
+/// The latest model discovery's setup for a window that opens (SPEC-014 D12): the launch's
+/// discovery, waited for while it runs, or a later Refresh models. `None` when none ran or the
+/// launch's discovery produced no setup. Starts nothing and holds no lane thread while it waits.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn latest_agent_setup(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Option<AgentSetup>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    Ok(workbench.latest_agent_setup().await)
+}
+
+/// The skills selectable in the discussions of `owner` (a specification's folder, or a project
+/// discussion's repository root), discovered without a model turn. Cancellable under
+/// `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn discover_skills(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+    owner: DiscussionOwner,
+) -> Result<SkillCatalog, WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| workbench.discover_skills(&owner, &cancellation),
+    )
+    .await
+}
+
+/// Refuses a body whose pinned skill selections changed or became unavailable. Cancellable under
+/// `operation_id`.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn validate_skill_mentions(
+    launched: State<'_, LaunchedWorkbench>,
+    operation_id: String,
+    owner: DiscussionOwner,
+    body: String,
+) -> Result<(), WorkbenchFailure> {
+    run_operation(
+        workbench(&launched)?,
+        Lane::External,
+        operation_id,
+        move |workbench, cancellation| {
+            workbench.validate_skill_mentions(&owner, &body, &cancellation)
+        },
+    )
+    .await
+}
+
+/// The discovered `skills` that match the completion `query`, best first (the core's ranking).
+#[tauri::command(rename_all = "snake_case")]
+pub async fn rank_skills(
+    launched: State<'_, LaunchedWorkbench>,
+    skills: Vec<AgentSkill>,
+    query: String,
+) -> Result<Vec<AgentSkill>, WorkbenchFailure> {
+    let _ = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        Ok(skill_mentions::rank(&skills, &query)
+            .into_iter()
+            .cloned()
+            .collect())
+    })
+    .await
+}
+
+/// The active skill mentions of `body` in source order, located in UTF-8 and UTF-16 offsets; a
+/// damaged selection is an error.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn locate_skill_mentions(
+    launched: State<'_, LaunchedWorkbench>,
+    body: String,
+) -> Result<Vec<LocatedSkillMention>, WorkbenchFailure> {
+    let _ = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| skill_mentions::locate(&body)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use peer_spec_core::agent::{SubmitMode, SubmitRequest};
+    use peer_spec_core::conversations::{ComposerPreferences, DiscussionComposerMode};
+    use serde_json::json;
+
+    /// The interface sends the composer's choices and a submission as JSON in the core's wire
+    /// format (D28): the mode as its snake_case name, an absent value as `null`.
+    #[test]
+    fn arguments_use_the_core_wire_format() {
+        let preferences: ComposerPreferences = serde_json::from_value(json!({
+            "mode": "agent",
+            "model": {
+                "model": {"provider": "Codex", "model_id": "m"},
+                "reasoning_effort": "high"
+            }
+        }))
+        .unwrap();
+        assert_eq!(preferences.mode, DiscussionComposerMode::Agent);
+        assert_eq!(preferences.automatically_apply_edits, None);
+        assert!(
+            serde_json::from_value::<ComposerPreferences>(json!({"mode": "Agent", "model": null}))
+                .is_err()
+        );
+        let request: SubmitRequest = serde_json::from_value(json!({
+            "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",
+            "mode": "Post", "target_run": null, "choice": null, "refinement_id": null
+        }))
+        .unwrap();
+        assert_eq!(request.mode, SubmitMode::Post);
+        // A dropped field is an error, not a silent default.
+        assert!(
+            serde_json::from_value::<SubmitRequest>(json!({
+                "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",
+                "mode": "Post"
+            }))
+            .is_err()
+        );
+    }
+}

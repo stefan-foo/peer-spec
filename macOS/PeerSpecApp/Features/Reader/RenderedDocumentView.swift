@@ -120,6 +120,7 @@ enum RendererWebKitHost {
     /// Main-frame user scripts, in injection order, that define `window.peerSpecProtocol` and
     /// `window.peerSpecHost` before any renderer script runs.
     /// - Throws: The file read error when the packaged shim is missing or unreadable.
+    @MainActor
     static func userScripts(rendererURL: URL, rendererProtocol: RendererProtocol) throws -> [WKUserScript] {
         let shim = try String(contentsOf: shimURL(rendererURL: rendererURL), encoding: .utf8)
         return [rendererProtocol.definitionScript, shim].map {

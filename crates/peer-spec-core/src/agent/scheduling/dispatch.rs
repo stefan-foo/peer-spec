@@ -13,8 +13,8 @@
 //!   the round-robin order of the other specifications.
 //!
 //! The fallback covers changes no commit of this workbench signals. No dispatcher starts when the
-//! workbench opens. Explicit application activation starts retained eligible queues; error holds
-//! remain in force. Reading activity or the queue revision never starts or wakes a dispatcher.
+//! workbench opens: activation pauses every queue that holds unsettled work, and such a queue stays
+//! paused until Resume. Reading activity or the queue revision never starts or wakes a dispatcher.
 use super::*;
 use std::time::Duration;
 
@@ -26,9 +26,23 @@ const FALLBACK_RECHECK: Duration = Duration::from_secs(5);
 const FALLBACK_RECHECK: Duration = Duration::from_secs(60);
 
 /// Core owns only explicitly authorized live queue lifetimes; drop cancels and joins dispatchers.
-#[derive(Default)]
+///
+/// The workbench owns the runtime. Threads that act for the workbench after a command returned
+/// (queue dispatchers, and run workers settling a discussion's follow-ups) hold a
+/// [`Self::shared`] handle on the same dispatchers: a queue they wake is started in, stopped with
+/// and joined by the owner, and dropping a handle stops or joins nothing.
 pub(crate) struct SchedulingRuntime {
-    tasks: Mutex<HashMap<String, QueueTask>>,
+    tasks: Arc<Mutex<HashMap<String, QueueTask>>>,
+    /// Only the owner cancels and joins the dispatchers when it is dropped.
+    owner: bool,
+}
+impl Default for SchedulingRuntime {
+    fn default() -> Self {
+        Self {
+            tasks: Arc::default(),
+            owner: true,
+        }
+    }
 }
 /// One dispatcher retains a specification OS lease; it exits when paused, empty or blocked.
 struct QueueTask {
@@ -208,7 +222,7 @@ impl Drop for DispatcherExit<'_> {
 }
 
 /// The outcome of one short claim transaction on a queue head.
-enum HeadClaim {
+pub(super) enum HeadClaim {
     /// Nothing to dispatch now; the dispatcher exits (paused, empty or blocked).
     Idle,
     /// The head waits for a running job, review, capacity or its round-robin turn.
@@ -218,6 +232,14 @@ enum HeadClaim {
 }
 
 impl SchedulingRuntime {
+    /// A handle on this runtime's dispatchers that never stops or joins them when dropped.
+    pub(crate) fn shared(&self) -> Self {
+        Self {
+            tasks: self.tasks.clone(),
+            owner: false,
+        }
+    }
+
     /// Dispatchers this runtime started and has not yet joined.
     #[cfg(test)]
     pub(super) fn dispatchers(&self) -> usize {
@@ -273,41 +295,48 @@ impl Drop for SchedulingRuntime {
     /// Cancels and joins every dispatcher, also after a panic poisoned the task map: dispatchers
     /// write to the store, so none is ever detached.
     fn drop(&mut self) {
-        let tasks = self
-            .tasks
-            .get_mut()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        for task in tasks.values() {
+        if self.owner {
+            self.shut_down();
+        }
+    }
+}
+impl SchedulingRuntime {
+    /// Whether this is the workbench's own runtime rather than a [`Self::shared`] handle.
+    pub(crate) fn is_owner(&self) -> bool {
+        self.owner
+    }
+
+    /// Cancels and joins every dispatcher now, also after a panic poisoned the task map:
+    /// dispatchers write to the store, so none is ever detached. The owning workbench calls it
+    /// when it is dropped, before it joins the run workers, so no dispatcher admits a turn after
+    /// that join.
+    pub(crate) fn shut_down(&self) {
+        // Taken out of the map first, so a shared handle never waits for the map while a join runs.
+        let tasks: Vec<QueueTask> = crate::execution::recover_lock(&self.tasks)
+            .drain()
+            .map(|(_, task)| task)
+            .collect();
+        for task in &tasks {
             task.cancellation.cancel();
             task.signal.raise();
         }
-        for (_, task) in tasks.drain() {
+        for task in tasks {
             // A dispatcher that panicked has nothing left to stop; joining only reaps it.
             let _ = task.thread.join();
         }
     }
 }
 impl Workbench {
-    /// Starts retained queues after application setup, including queued submissions from earlier launches.
-    /// Error holds remain durable. Dispatch rechecks ownership, source safety and uncertain provider outcomes.
-    /// Repeated calls reuse each specification's owned lifetime and never replay a completed admission.
-    pub fn start_editing_queues(&self) -> Result<(), WorkbenchError> {
-        let ids = {
-            let state = self.writer()?;
-            state.store.connection.prepare(
-                "SELECT e.specification_id FROM editing_specs e WHERE EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND (j.session_stop_until IS NOT NULL OR j.state IN('Queued','Running','WaitingForReview','NeedsResubmission','RecoveryRequired','Failed','Rejected','NeedsClarification'))) AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0)",
-            )?.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
-        };
-        for id in ids {
-            self.wake_editing_queue(&id)?;
-        }
-        Ok(())
-    }
     /// Starts the dispatcher of `id`, or wakes the running one. Called only by commands that
-    /// authorize dispatch (admission and resume).
+    /// authorize dispatch (admission and resume). Once the workbench is closing no dispatcher
+    /// starts: the queued job stays queued, and the queue is paused when the store opens again.
     pub(in crate::agent) fn wake_editing_queue(&self, id: &str) -> Result<(), WorkbenchError> {
         // Entries are revalidated below (exited dispatchers are joined), so a poisoned map is usable.
         let mut tasks = crate::execution::recover_lock(&self.scheduling.tasks);
+        // Checked under the task map: closing is set before the owner drains it.
+        if self.agents.is_closing() {
+            return Ok(());
+        }
         if tasks.get(id).is_some_and(|task| task.signal.raise()) {
             return Ok(());
         }
@@ -332,6 +361,7 @@ impl Workbench {
         }
         let core = self.core.clone();
         let agents = self.agents.clone();
+        let scheduling = self.scheduling.shared();
         let data_directory = self.data_directory.clone();
         let spec = id.to_owned();
         let cancellation = Cancellation::new();
@@ -345,7 +375,7 @@ impl Workbench {
                 let app = Workbench {
                     core,
                     agents,
-                    scheduling: SchedulingRuntime::default(),
+                    scheduling,
                     data_directory,
                 };
                 app.run_dispatcher(&spec, &stop, &thread_signal);
@@ -375,7 +405,8 @@ impl Workbench {
         let reads = self.core.reads()?;
         let remaining: Option<f64> = reads.query_row(
             "SELECT MIN((session_stop_until-julianday('now'))*86400.0) FROM editing_jobs WHERE specification_id=?1 AND session_stop_until IS NOT NULL",
-            [specification_id], |row| row.get(0),
+            [specification_id],
+            |row| row.get(0),
         )?;
         match remaining {
             None => Ok(FALLBACK_RECHECK),
@@ -527,33 +558,64 @@ impl Workbench {
                 publish_editing(&state, id)?;
                 return Ok(true);
             }
-            tx.execute(
-                "UPDATE editing_jobs SET state='Failed',diagnostic=?2,version=version+1 WHERE id=?1",
-                params![job.job_id, error.to_string()],
-            )?;
-            bump_revision(&tx, id)?;
-            if let Some(mut run) = persistence::load(&tx, &job.job_id)? {
-                if run.status == AgentRunStatus::Queued {
-                    run.status = AgentRunStatus::Failed;
-                    run.error = Some(error.to_string());
-                    persistence::save(&tx, &run)?;
-                }
-            }
+            // The request failed to start: it records why and pauses the queue for Retry or
+            // Resume, as a request that failed while running does.
+            fail_unstarted_job(&tx, &job.job_id, &error.to_string())?;
+            pause_queue(&tx, id, QueuePauseReason::RequestFailed)?;
             tx.commit()?;
             persistence::publish_run(&state, &job.job_id)?;
-            return Err(error);
+            publish_editing(&state, id)?;
+            return Ok(false);
         }
         Ok(true)
     }
 }
 
+/// Marks a job that never started `Failed` with `diagnostic`, and its run too while it is still
+/// queued, and advances the queue revision. The caller commits, pauses and publishes.
+fn fail_unstarted_job(
+    tx: &rusqlite::Connection,
+    job_id: &str,
+    diagnostic: &str,
+) -> Result<(), WorkbenchError> {
+    let specification_id: String = tx.query_row(
+        "UPDATE editing_jobs SET state='Failed',diagnostic=?2,version=version+1 WHERE id=?1 RETURNING specification_id",
+        params![job_id, diagnostic],
+        |row| row.get(0),
+    )?;
+    bump_revision(tx, &specification_id)?;
+    if let Some(mut run) = persistence::load(tx, job_id)?
+        && run.status == AgentRunStatus::Queued
+    {
+        run.status = AgentRunStatus::Failed;
+        run.error = Some(diagnostic.to_owned());
+        persistence::save(tx, &run)?;
+    }
+    Ok(())
+}
+
+/// Whether the specification can take a dispatch now. An unavailable specification, a closed
+/// project or a source operation holding the specification are temporary: the head waits for
+/// the next pass instead of pausing the queue. Other errors are returned.
+fn dispatch_available(state: &WriterSection<'_>, id: &str) -> Result<bool, WorkbenchError> {
+    match require_available(state, id) {
+        Ok(()) => {}
+        Err(WorkbenchError::Unavailable(_)) => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    let reserved: bool = state.store.connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    Ok(!reserved)
+}
+
 /// The claim transaction of one dispatcher pass; see [`Workbench::dispatch_editing_head`].
-fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, WorkbenchError> {
+pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, WorkbenchError> {
     generation(state, id)?;
     persistence::recover_published(state)?;
-    let stopping = session_controls::settle_stops(state, id)?;
-    let cancelled_owner_pending = release_cancelled_pause(state, id)?;
-    if stopping || cancelled_owner_pending {
+    if session_controls::settle_stops(state, id)? {
         return Ok(HeadClaim::Wait);
     }
     settle_mode_transition(&state.store, id)?;
@@ -612,46 +674,33 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
                 tx.commit()?;
                 return Ok(HeadClaim::Wait);
             }
-            if !matches!(
-                settled,
-                EditingJobState::Applied
-                    | EditingJobState::AlreadySatisfied
-                    | EditingJobState::NoChanges
-                    | EditingJobState::Cancelled
-            ) {
-                let receipt = source_receipt(state, job, settled)?;
-                tx.execute(
-                    "INSERT OR REPLACE INTO editing_worker_receipts(job_id,receipt) VALUES(?1,?2)",
-                    params![job.job_id, serde_json::to_string(&receipt)?],
-                )?;
-                pause_queue(
-                    &tx,
-                    id,
-                    &format!("Predecessor needs attention: {:?}", settled),
-                )?;
-                tx.commit()?;
-                settle_mode_transition(&state.store, id)?;
-                return Ok(HeadClaim::Idle);
-            }
-            job.state = settled;
-            tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Job settled')",params![id,job.run.run_id])?;
             let receipt = source_receipt(state, job, settled)?;
             tx.execute(
                 "INSERT OR REPLACE INTO editing_worker_receipts(job_id,receipt) VALUES(?1,?2)",
                 params![job.job_id, serde_json::to_string(&receipt)?],
             )?;
+            // A failure, a rejection, a question or a recovery pauses the queue; a stopped
+            // request (Stop, Quit) ends without a result and lets the next one start.
+            if let Some(reason) = settled.pause_reason() {
+                pause_queue(&tx, id, reason)?;
+                tx.commit()?;
+                settle_mode_transition(&state.store, id)?;
+                return Ok(HeadClaim::Idle);
+            }
+            job.state = settled;
+            let event = if settled == EditingJobState::Cancelled {
+                "Job stopped"
+            } else {
+                "Job settled"
+            };
+            tx.execute(
+                "INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,?3)",
+                params![id, job.run.run_id, event],
+            )?;
         }
     }
-    if view.jobs.iter().any(|j| {
-        matches!(
-            j.state,
-            EditingJobState::Failed
-                | EditingJobState::Rejected
-                | EditingJobState::RecoveryRequired
-                | EditingJobState::NeedsClarification
-        )
-    }) {
-        pause_queue(&tx, id, "Predecessor needs attention")?;
+    if let Some(reason) = view.jobs.iter().find_map(|j| j.state.pause_reason()) {
+        pause_queue(&tx, id, reason)?;
         tx.commit()?;
         return Ok(HeadClaim::Idle);
     }
@@ -667,11 +716,7 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
     };
     if job.mode != view.effective_mode {
         tx.execute("UPDATE editing_jobs SET state='NeedsResubmission',version=version+1 WHERE id=?1 AND state!='NeedsResubmission'",[&job.job_id])?;
-        pause_queue(
-            &tx,
-            id,
-            "Waiting request needs explicit resubmission for this editing mode",
-        )?;
+        pause_queue(&tx, id, QueuePauseReason::NeedsResubmission)?;
         tx.commit()?;
         return Ok(HeadClaim::Idle);
     }
@@ -681,15 +726,46 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
             params![required, id],
             |r| r.get(0),
         )?)?;
-        if !prerequisite.fulfilled() {
-            pause_queue(&tx, id, "A required predecessor result is not fulfilled")?;
+        if prerequisite.unsettled() {
             tx.commit()?;
+            return Ok(HeadClaim::Wait);
+        }
+        if !prerequisite.fulfilled() {
+            // The required result can no longer arrive (its request ended without one, or was
+            // removed or skipped). The request fails visibly instead of holding the queue, so
+            // Retry (without the prerequisite) or Resume is offered.
+            fail_unstarted_job(
+                &tx,
+                &job.job_id,
+                "The request it requires ended without a saved result.",
+            )?;
+            pause_queue(&tx, id, QueuePauseReason::RequestFailed)?;
+            tx.commit()?;
+            persistence::publish_run(state, &job.job_id)?;
             return Ok(HeadClaim::Idle);
         }
     }
-    require_available(state, id)?;
-    crate::conversations::deletion::require_live(&tx, &job.conversation_id)?;
-    crate::review::require_no_reservation(&state.store.connection, id)?;
+    if !dispatch_available(state, id)? {
+        tx.commit()?;
+        return Ok(HeadClaim::Wait);
+    }
+    let deleted: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=?1)",
+        [&job.conversation_id],
+        |row| row.get(0),
+    )?;
+    if deleted {
+        // A deleted discussion never returns, so its waiting request is withdrawn rather than
+        // holding the queue; the next pass takes the request after it.
+        withdraw_waiting_job(
+            &tx,
+            &job.job_id,
+            "Its discussion was deleted before it started",
+        )?;
+        tx.commit()?;
+        persistence::publish_run(state, &job.job_id)?;
+        return Ok(HeadClaim::Wait);
+    }
     let (count,busy):(i64,bool)=tx.query_row("SELECT (SELECT COUNT(*) FROM agent_reservations),EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id WHERE (r.conversation_id=?1 AND r.editing_worker=CASE WHEN (SELECT mode FROM editing_jobs WHERE id=?3)='SingleWorker' THEN 1 ELSE 0 END) OR (r.specification_id=?2 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit'))",params![job.conversation_id,id,job.job_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
     if count >= 4 || busy {
         tx.commit()?;
@@ -720,43 +796,4 @@ fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClaim, Workbenc
     bump_revision(&tx, id)?;
     tx.commit()?;
     Ok(HeadClaim::Dispatch(Box::new((job.clone(), frozen))))
-}
-
-/// Repairs only legacy automatic cancellation pauses; other intervention holds stay intact.
-/// Confirmed provider termination and released ownership precede any automatic dispatch.
-fn release_cancelled_pause(state: &WriterSection<'_>, spec: &str) -> Result<bool, WorkbenchError> {
-    let tx = state.store.connection.unchecked_transaction()?;
-    let paused_for_cancellation: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM editing_specs WHERE specification_id=?1 AND paused=1 AND reason IN('Predecessor needs attention: Cancelled','Predecessor needs attention') AND EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions' AND state='Cancelled') AND NOT EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions' AND state IN('Running','WaitingForReview','Failed','Rejected','RecoveryRequired','NeedsClarification')))",
-        [spec], |r| r.get(0),
-    )?;
-    if !paused_for_cancellation {
-        return Ok(false);
-    }
-    let source_busy: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
-        [spec],
-        |r| r.get(0),
-    )?;
-    if source_busy {
-        return Ok(false);
-    }
-
-    let ids: Vec<String> = tx.prepare("SELECT COALESCE(reconciliation_run_id,id) FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions' AND state='Cancelled'")?
-        .query_map([spec], |r| r.get(0))?.collect::<Result<_, _>>()?;
-    let mut leases = Vec::new();
-    for id in ids {
-        let run = persistence::load(&tx, &id)?.ok_or_else(stale)?;
-        if run.status != AgentRunStatus::Stopped {
-            return Err(stale());
-        }
-        let Some(lease) = ownership::RunLease::acquire(&state.store.directory, &id)? else {
-            return Ok(true);
-        };
-        leases.push(lease);
-    }
-    tx.execute("UPDATE editing_specs SET paused=0,reason=NULL,revision=revision+1 WHERE specification_id=?1", [spec])?;
-    tx.commit()?;
-    publish_editing(state, spec)?;
-    Ok(false)
 }

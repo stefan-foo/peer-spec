@@ -3,25 +3,19 @@
 //! The worker observes stops through one [`StopCheckpoint`] for the whole run: every setup phase
 //! (discovery, prompt protocol, runtime proof, process start, integration settings, thread
 //! start or resume, compaction) and the turn loop check it (REQ-054.3).
-use super::{
-    capture::Capture,
-    opening::{self, SessionTarget},
-    provider_cache::ProtocolContract,
-    stop::StopCheckpoint,
-    transport::{Transport, unavailable},
-    *,
-};
+//!
+//! Everything up to the provider's completed output is provider-specific and dispatched on the
+//! run's [`ProviderKind`] (D22); committing that output, reconciliation and the terminal snapshot
+//! are neutral.
+use super::{capture::Capture, providers, stop::StopCheckpoint, *};
 use crate::{CoreState, WorkbenchError};
 #[cfg(test)]
 use rusqlite::params;
-use serde_json::{Value, json};
+#[cfg(test)]
+use serde_json::json;
 use std::sync::{Arc, mpsc};
 #[cfg(test)]
 use std::time::{Duration, Instant};
-
-mod context;
-mod session;
-use session::drive_turn;
 
 /// Control commands are delivered only to their owning worker; cancellation has a separate signal.
 pub(super) enum Command {
@@ -66,24 +60,29 @@ pub(super) fn execute(
     let state = state
         .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-    scheduling::settle_mode_transition(&state.store, &run.specification_id)?;
+    // A project discussion's run belongs to no editing queue.
+    if let Some(specification_id) = &run.specification_id {
+        scheduling::settle_mode_transition(&state.store, specification_id)?;
+    }
     persistence::publish_run(&state, &run.run_id)
 }
 
 /// One short writer section per persisted run snapshot, published after its commit.
-fn persist(state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+pub(super) fn persist(state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
     let state = state
         .writer()
         .map_err(|_| unavailable("Workbench storage is unavailable."))?;
     persistence::save_published(&state, run)
 }
-fn finish(
+pub(super) fn finish(
     state: &Arc<CoreState>,
     run: &AgentRun,
-    output: &output::CompletedOutput,
+    output: &output::FinalOutput,
 ) -> Result<(), WorkbenchError> {
-    output::commit(state, run, output)
+    output.commit(state, run)
 }
+/// The provider turn of `run`, dispatched on its provider (D22). A requested compaction that the
+/// provider cannot perform blocks the turn before the provider starts (REQ-062.3).
 fn turn(
     state: &Arc<CoreState>,
     run: &mut AgentRun,
@@ -91,224 +90,86 @@ fn turn(
     capture: &Capture,
     stop: &StopCheckpoint,
     commands: &mpsc::Receiver<Command>,
-) -> Result<output::CompletedOutput, WorkbenchError> {
-    if configuration.debug_diagnostics {
-        // Keep the exact app-supplied input separate from transport metadata. This contains
-        // references to the retained capture, not credentials or provider-generated context.
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut context_file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(
-                capture
-                    .directory
-                    .parent()
-                    .ok_or_else(|| unavailable("Capture parent unavailable."))?
-                    .join("provider-context.json"),
+) -> Result<output::FinalOutput, WorkbenchError> {
+    let provider = configuration.model.provider;
+    if provider.compact_context() == Capability::Unavailable && capture.compact_requested()? {
+        return Err(unavailable(&format!(
+            "{} cannot compact its context. The editing job was not submitted; choose Fresh context.",
+            provider.display_name()
+        )));
+    }
+    match provider {
+        ProviderKind::Codex => {
+            // A queued job can dispatch after Codex was turned off; nothing starts then.
+            providers::codex::executable::require_enabled(
+                &persistence::saved_settings_at(state.directory(), || state.reads())?.codex,
             )?;
-        serde_json::to_writer_pretty(
-            &mut context_file,
-            &json!({
-                "version":1, "run_id":run.run_id, "conversation_id":run.conversation_id,
-                "context_id":run.context_id, "configuration":configuration,
-                "repository":capture.repository, "capture_directory":capture.directory,
-                "capture_digest":capture.digest, "scratch":capture.scratch,
-                "developer_instructions":continuity::INSTRUCTIONS, "prepared_prompt":capture.prompt,
-                "submission_evidence":"The matching transport request_sent event for turn/start records submission."
-            }),
-        )?;
-        context_file.flush()?;
-    }
-    stop.check()?;
-    let opened = opening::open(
-        state.provider_cache(),
-        &SessionTarget {
-            configuration,
-            working_directory: &capture.repository.working_directory,
-            repository_root: &capture.repository.root,
-            capture: &capture.directory,
-            scratch: &capture.scratch,
-            contract: if capture.skill_inputs.is_empty() {
-                ProtocolContract::Context
-            } else {
-                ProtocolContract::Skills
-            },
-        },
-        stop,
-    )?;
-    let mut transport = opened.transport;
-    capture.repository.verify()?;
-    stop.check()?;
-    let response = open_thread(
-        state,
-        run,
-        configuration,
-        capture,
-        &opened.overrides,
-        &opened.integration_settings,
-        &mut transport,
-    )?;
-    let thread_id = response["thread"]["id"]
-        .as_str()
-        .ok_or_else(continuity::refused)?
-        .to_owned();
-    context::maintain(state, run, capture, &thread_id, &mut transport, stop)?;
-    run.effective_model = response["model"].as_str().map(str::to_owned);
-    run.effective_reasoning_effort = response["reasoningEffort"].as_str().map(str::to_owned);
-    stop.check()?;
-    if !capture.skill_inputs.is_empty() {
-        skills::validate_mentions(
-            &capture.skill_selection_source,
-            configuration,
-            &capture.repository,
-            &capture.scratch,
-            stop.cancellation(),
-        )?;
-    }
-    let prompt = capture.turn_prompt()?;
-    let mut input = vec![json!({"type":"text","text":prompt})];
-    input.extend(capture.skill_inputs.iter().cloned());
-    let additional_context = capture.additional_context()?;
-    {
-        let guard = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::pending(&guard.store.connection, run)?;
-    }
-    let start_id = transport.begin_request(
-        "turn/start",
-        json!({"threadId":thread_id,"model":configuration.model,"effort":configuration.reasoning_effort,
-            "input":input,"additionalContext":additional_context,
-            "clientUserMessageId":run.run_id,"outputSchema":if capture.is_reconciliation()?{output::reconciliation_schema()}else{output::schema()}}),
-    )?;
-    drive_turn(
-        state, run, capture, stop, commands, transport, thread_id, start_id,
-    )
-}
-
-/// Establishes continuity before any user turn; never substitutes start for a rejected resume.
-///
-/// The continuity fence set before `thread/start` or `thread/resume` is cleared whenever that
-/// request fails before a response was processed: an explicit rejection, a stop, a timeout or a
-/// disconnect (C-09, SCN-170). No user message was submitted, so the next turn may resume the
-/// bound thread (or start one) again. A response that arrived but fails verification keeps the
-/// fence, because the provider may then hold an unverified thread. Only an unacknowledged
-/// `turn/start` (in the turn loop) and an uncertain compaction keep their fences.
-///
-/// `integration_settings` are the redacted settings read on `transport`; their digest is recorded
-/// in the requested boundary for audit and is not compared on resume.
-fn open_thread(
-    state: &Arc<CoreState>,
-    run: &AgentRun,
-    configuration: &AgentConfiguration,
-    capture: &Capture,
-    overrides: &[(String, String)],
-    integration_settings: &Value,
-    transport: &mut Transport,
-) -> Result<Value, WorkbenchError> {
-    let continuation = {
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::load(&state.store.connection, run)?
-    };
-    let mut requested = continuity::requested(configuration, capture, overrides)?;
-    requested["effectiveSettingsDigest"] = json!(crate::files::digest(&serde_json::to_vec(
-        integration_settings
-    )?));
-    if let Some(boundary) = &continuation.boundary {
-        boundary
-            .verify_requested(&requested)
-            .map_err(|_| continuity::refused())?;
-    }
-    capture.write_turn_context(
-        &continuation.sent_messages,
-        continuation.thread_id.is_some()
-            && continuation
-                .boundary
-                .as_ref()
-                .is_some_and(|b| b.input_version == 1),
-    )?;
-    let runtime_workspace_roots = policy::runtime_workspace_roots(
-        &capture.repository.root,
-        &capture.directory,
-        configuration,
-    )?;
-    let mut params = json!({"cwd":capture.repository.working_directory,"model":configuration.model,
-        "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::INSTRUCTIONS,
-        "runtimeWorkspaceRoots":runtime_workspace_roots});
-    let method = if let Some(id) = &continuation.thread_id {
-        params["threadId"] = json!(id);
-        params["excludeTurns"] = json!(true);
-        "thread/resume"
-    } else {
-        params["allowProviderModelFallback"] = json!(false);
-        params["ephemeral"] = json!(false);
-        "thread/start"
-    };
-    {
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::pending(&state.store.connection, run)?;
-    }
-    let response = match transport.request(method, params) {
-        Ok(response) => response,
-        Err(error) => {
-            let guard = state
-                .writer()
-                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-            continuity::clear_pending(&guard.store.connection, run)?;
-            return Err(error);
+            providers::codex::thread::turn(state, run, configuration, capture, stop, commands)
         }
-    };
-    let boundary =
-        continuity::Boundary::from_response(requested, &response, configuration, capture)
-            .map_err(|_| continuity::refused())?;
-    capture
-        .repository
-        .verify()
-        .map_err(|_| continuity::refused())?;
-    let thread_id = response["thread"]["id"]
-        .as_str()
-        .ok_or_else(continuity::refused)?
-        .to_owned();
-    if continuation
-        .thread_id
-        .as_ref()
-        .is_some_and(|id| id != &thread_id)
-        || continuation
-            .boundary
-            .as_ref()
-            .is_some_and(|previous| previous.effective_boundary() != boundary.effective_boundary())
-    {
-        return Err(continuity::refused());
-    }
-    {
-        let state = state
-            .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        continuity::bind(&state.store.connection, run, &thread_id, &boundary)?;
-        if let Some(name) = response["thread"]["name"].as_str() {
-            if continuity::owns_discussion(&state.store.connection, run)? {
-                crate::conversations::adopt_provider_title(
-                    &state.store.connection,
-                    &run.conversation_id,
-                    name,
-                )?;
-                crate::conversations::publish_changed(&state, &run.conversation_id)?;
-            }
+        ProviderKind::ClaudeCode => {
+            providers::claude::turn::turn(state, run, configuration, capture, stop, commands)
         }
+        #[cfg(test)]
+        ProviderKind::Fake => providers::fake::turn(state, run, capture, stop, commands),
     }
-    Ok(response)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
+
+    /// SCN-252 at run time: a Single worker job that requests compaction from a provider that
+    /// cannot compact is blocked before that provider starts; nothing is streamed or asked.
+    #[test]
+    fn a_compaction_the_provider_cannot_perform_blocks_the_turn_before_it_starts() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: ModelRef {
+                provider: ProviderKind::Fake,
+                model_id: providers::fake::MODEL.into(),
+            },
+            reasoning_effort: "standard".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let mut capture = {
+            let guard = app.writer().unwrap();
+            capture::prepare(
+                &guard,
+                &run.conversation_id,
+                run.captured_message_version,
+                &run.run_id,
+                &configuration,
+            )
+            .unwrap()
+        };
+        let mut manifest: serde_json::Value = serde_json::from_str(&capture.manifest).unwrap();
+        manifest["compact_worker_context"] = json!(true);
+        capture.manifest = manifest.to_string();
+        run.status = AgentRunStatus::Running;
+        let before = run.provisional_text.clone();
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let (_commands, receiver) = mpsc::sync_channel(1);
+        let refused = turn(
+            &app.core,
+            &mut run,
+            &configuration,
+            &capture,
+            &stop,
+            &receiver,
+        )
+        .err()
+        .unwrap();
+        assert!(refused.to_string().contains("cannot compact"), "{refused}");
+        assert_eq!(run.provisional_text, before);
+        assert!(run.question_request.is_none());
+    }
 
     /// Exercises durable cancellation and commit fencing with a synthetic retained run; no provider starts.
     #[test]
@@ -335,7 +196,7 @@ mod tests {
             json!({"answer":"Late synthetic answer", "proposal":null}),
         )
         .unwrap();
-        assert!(finish(&app.core, &run, &result).is_err());
+        assert!(finish(&app.core, &run, &output::FinalOutput::Edits(result)).is_err());
         assert_eq!(app.list_messages(&run.conversation_id, 0).unwrap().len(), 1);
         assert_eq!(
             database
@@ -389,11 +250,3 @@ mod tests {
         assert!(requested.elapsed() <= Duration::from_secs(1));
     }
 }
-
-#[cfg(test)]
-#[path = "continuity_tests.rs"]
-mod continuity_tests;
-
-#[cfg(test)]
-#[path = "session_protocol_tests.rs"]
-mod session_protocol_tests;

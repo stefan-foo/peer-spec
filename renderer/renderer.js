@@ -10,7 +10,24 @@
   }
   const limits = protocol.limits;
   const references = protocol.references;
-  const mermaidConfiguration = /^\s*%%\s*\{\s*(?:init|config)\s*:/im;
+  // Mermaid configuration embedded in a diagram can change security settings or inject document-wide styles
+  // (`themeCSS`), so a diagram that carries any is rejected before Mermaid is loaded (REQ-056.3, SCN-174):
+  // an `%%{init}%%`, `%%{initialize}%%` or `%%{config}%%` directive anywhere (Mermaid finds directives
+  // anywhere in the text), or front matter with anything but a plain one-line `title` or `displayMode`.
+  const mermaidDirective = /%%\s*\{\s*(?:init|initialize|config)\b/i;
+  const mermaidFrontMatter = /^\s*---[^\S\r\n]*\r?\n([\s\S]*?)\r?\n\s*---[^\S\r\n]*(?:\r?\n|$)/;
+  const permittedFrontMatterLine = /^(?:title|displayMode)[^\S\r\n]*:[^\S\r\n]*[^\s{[|>&*!%@`#][^\r\n]*$/;
+  function carriesMermaidConfiguration(definition) {
+    if (mermaidDirective.test(definition)) return true;
+    const frontMatter = mermaidFrontMatter.exec(definition);
+    if (!frontMatter) return /^\s*---/.test(definition);
+    return frontMatter[1].split(/\r?\n/)
+      .some(line => line.trim() !== "" && !permittedFrontMatterLine.test(line));
+  }
+  // Mermaid is loaded on first use, only for a document that contains a diagram, from the same packaged
+  // directory as the other vendored scripts (index.html and hosts/tauri.html do not load it).
+  const mermaidScriptPath = "vendor/mermaid.js";
+  let mermaidLoading = null;
   const maximumDiagrams = limits.maximumDiagrams;
   const maximumDiagramCharacters = limits.maximumDiagramCharacters;
   const maximumInlineSlots = limits.maximumInlineSlots;
@@ -53,7 +70,14 @@
     [references.citation.attribute, { tag: "a", valid: validReferencePath }],
     [references.citation.lineAttribute, { tag: "a", valid: value => /^[1-9][0-9]{0,9}$/.test(value) }]
   ]);
+  const contentDataAttributes = ["data-ps-source", ...referenceRules.keys()];
   const appearance = window.matchMedia("(prefers-color-scheme: dark)");
+  // A host's explicit theme takes precedence over the system appearance (Tauri Settings).
+  function isDarkAppearance() {
+    const explicit = document.documentElement.dataset.appearance;
+    return explicit === "dark" || (explicit !== "light" && appearance.matches);
+  }
+  let displayedAppearance = isDarkAppearance();
   let renderGeneration = 0;
   let diagramRenderOrdinal = 0;
   let appearanceGeneration = 0;
@@ -82,8 +106,33 @@
   // update their reservation without rebuilding message DOM or Mermaid diagrams.
   const renderedInlineSlotMarkup = new Map();
 
-  if (!documentRoot || typeof DOMPurify === "undefined" || typeof mermaid === "undefined") {
+  if (!documentRoot || typeof DOMPurify === "undefined") {
     throw new Error("Packaged renderer dependencies are unavailable.");
+  }
+
+  // The reader's viewport. By default the window scrolls the document. A host that owns scrolling sizes the
+  // frame to the document and supplies peerSpecHost.viewport (see host-bridge.js): the frame then never
+  // scrolls vertically, client rectangles are document coordinates, and the viewport's offset and height are
+  // the host's. Every scroll the renderer makes goes through these functions.
+  const hostViewport = window.peerSpecHost && window.peerSpecHost.viewport ? window.peerSpecHost.viewport : null;
+  function viewportOffset() {
+    return hostViewport ? hostViewport.offset() : { x: window.scrollX, y: window.scrollY };
+  }
+  function viewportHeight() {
+    return hostViewport ? hostViewport.height() : window.innerHeight;
+  }
+  // A client y coordinate, measured from the top of the reader's viewport instead of the frame's.
+  function viewportY(clientY) {
+    return hostViewport ? clientY + window.scrollY - hostViewport.offset().y : clientY;
+  }
+  function scrollViewportTo(x, y) {
+    if (hostViewport) hostViewport.scrollTo(x, y);
+    else window.scrollTo(x, y);
+  }
+  // Brings an element to the top of the reader's viewport.
+  function revealAtTop(element) {
+    if (hostViewport) hostViewport.scrollTo(viewportOffset().x, element.getBoundingClientRect().top + window.scrollY);
+    else element.scrollIntoView({ block: "start", inline: "nearest" });
   }
 
   DOMPurify.addHook("uponSanitizeAttribute", function (node, data) {
@@ -116,9 +165,9 @@
       suppressErrorRendering: true,
       maxTextSize: maximumDiagramCharacters,
       flowchart: { useMaxWidth: true, htmlLabels: false },
-      theme: appearance.matches ? "dark" : "base"
+      theme: isDarkAppearance() ? "dark" : "base"
     };
-    if (!appearance.matches) {
+    if (!isDarkAppearance()) {
       configuration.themeVariables = {
         background: "#ffffff",
         primaryColor: "#e7f0ff",
@@ -129,20 +178,89 @@
         fontFamily: "-apple-system, BlinkMacSystemFont, sans-serif"
       };
     }
-    mermaid.initialize(configuration);
+    window.mermaid.initialize(configuration);
   }
 
-  configureMermaid();
+  // Resolves once `window.mermaid` is defined. A failed load is reported by the diagram that needed it and
+  // retried by the next one, since nothing else can recover it.
+  function loadMermaid() {
+    if (window.mermaid !== undefined) return Promise.resolve();
+    if (mermaidLoading === null) {
+      mermaidLoading = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = mermaidScriptPath;
+        script.addEventListener("load", () => {
+          if (window.mermaid !== undefined) resolve();
+          else reject(new Error("The packaged Mermaid script did not define Mermaid."));
+        });
+        script.addEventListener("error", () => reject(new Error("The packaged Mermaid script could not be loaded.")));
+        document.head.appendChild(script);
+      }).catch(error => {
+        mermaidLoading = null;
+        throw error;
+      });
+    }
+    return mermaidLoading;
+  }
+
+  // Mermaid scopes the rules it generates to the diagram's SVG id. Any other rule in a diagram `<style>`
+  // element (an unscoped selector, `@import`, `@font-face`, `@media` or another at-rule) could restyle the
+  // document, so only id-scoped style rules are kept, and the element is removed when the SVG has no id
+  // (S-05). `@keyframes` stay: they style nothing unless a kept, scoped rule names them. A sibling combinator
+  // (`+`, `~`) applied to the compound that names the SVG would select document content beside it, so it is
+  // not kept either; after a descendant or child combinator every match lies inside the SVG.
+  function scopeDiagramStyles(svg) {
+    const styles = svg.querySelectorAll("style");
+    if (styles.length === 0) return;
+    const scope = svg.id ? "#" + CSS.escape(svg.id) : null;
+    const scoped = selector => {
+      const part = selector.trim();
+      if (scope === null || !part.startsWith(scope)) return false;
+      if (part.length > scope.length && !/^[\s>+~.:[]/.test(part.slice(scope.length))) return false;
+      // The end of the compound that starts with the SVG's id: the first combinator outside brackets and strings.
+      let depth = 0;
+      let index = scope.length;
+      for (; index < part.length; index++) {
+        const character = part[index];
+        if (character === "\\") index++;
+        else if (character === "\"" || character === "'") {
+          for (index++; index < part.length && part[index] !== character; index++) {
+            if (part[index] === "\\") index++;
+          }
+        } else if (character === "[" || character === "(") depth++;
+        else if (character === "]" || character === ")") depth--;
+        else if (depth === 0 && /[\s>+~]/.test(character)) break;
+      }
+      const combinator = part.slice(index).trimStart().charAt(0);
+      return combinator !== "+" && combinator !== "~";
+    };
+    styles.forEach(style => {
+      if (scope === null) {
+        style.remove();
+        return;
+      }
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(style.textContent);
+      const kept = Array.from(sheet.cssRules).filter(rule =>
+        (rule instanceof CSSStyleRule && rule.selectorText.split(",").every(scoped))
+        || rule instanceof CSSKeyframesRule);
+      style.textContent = kept.map(rule => rule.cssText).join("\n");
+    });
+  }
 
   function sanitizeDocument(markup) {
     return DOMPurify.sanitize(markup, {
       USE_PROFILES: { html: true },
       FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "select", "svg", "math", "audio", "video"],
       FORBID_ATTR: ["style", "srcset", "formaction", "download", "target"],
-      // Core source-map spans arrive as inert data attributes. Native resolution still
-      // validates every reported span and offset before it can create a discussion.
-      ALLOW_DATA_ATTR: true,
-      ADD_ATTR: ["data-ps-source"],
+      // Content carries only the data attributes the core emits: source-map spans (validated again natively
+      // before they can create a discussion) and the protocol's references (validated by the hook above).
+      // Renderer-owned attributes (`data-peer-spec-*`, `data-discussion-marker-id`) are never accepted from
+      // content, so content cannot pose as a marker, slot or control (S-06).
+      // They are inert text, not URLs, so ALLOWED_URI_REGEXP does not apply to their values.
+      ALLOW_DATA_ATTR: false,
+      ADD_ATTR: contentDataAttributes,
+      ADD_URI_SAFE_ATTR: contentDataAttributes,
       SANITIZE_DOM: true,
       ALLOWED_URI_REGEXP: /^#/
     });
@@ -228,19 +346,22 @@
     source.appendChild(sourceCode);
     container.append(heading, explanation, source);
     code.parentElement.replaceWith(container);
+    invalidateSourceElementsUnder(container);
   }
 
   // Mermaid embeds theme colors in SVG. Only that SVG needs replacement when appearance changes.
   async function themedDiagramSVG(definition) {
     for (;;) {
-      const dark = appearance.matches;
+      const dark = isDarkAppearance();
+      await loadMermaid();
       configureMermaid();
-      const result = await mermaid.render("peer-spec-diagram-" + (++diagramRenderOrdinal), definition);
-      if (dark !== appearance.matches) continue;
+      const result = await window.mermaid.render("peer-spec-diagram-" + (++diagramRenderOrdinal), definition);
+      if (dark !== isDarkAppearance()) continue;
       const template = document.createElement("template");
       template.innerHTML = sanitizeSVG(result.svg);
       const svg = template.content.querySelector("svg");
       if (!svg) throw new Error("The generated diagram did not contain a safe SVG.");
+      scopeDiagramStyles(svg);
       return { svg, appearance: dark ? "dark" : "light" };
     }
   }
@@ -265,13 +386,42 @@
     }
   }
 
-  async function renderDiagram(code, index, generation, diagramID, pendingViewports) {
+  // Document diagrams Mermaid rendered, as sanitized and scoped SVG, by appearance and definition, least
+  // recently used first. Rendering a document again (a change on disk, a marker refresh, returning to it)
+  // copies each diagram it rendered before instead of running Mermaid again, which costs about 0.1 s a diagram.
+  // A copy keeps the id it was rendered with, so a document render takes each entry at most once (a second equal
+  // diagram renders anew); the document that showed the original is replaced before the copy is shown, and
+  // inline slots neither take nor add entries, so ids stay unique.
+  const maximumCachedDiagrams = 64;
+  const cachedDiagrams = new Map();
+  function diagramCacheKey(definition, diagramAppearance) {
+    return `${diagramAppearance}\n${definition}`;
+  }
+  function cacheDiagram(definition, result) {
+    const key = diagramCacheKey(definition, result.appearance);
+    cachedDiagrams.delete(key);
+    cachedDiagrams.set(key, result.svg.cloneNode(true));
+    while (cachedDiagrams.size > maximumCachedDiagrams) cachedDiagrams.delete(cachedDiagrams.keys().next().value);
+  }
+  function cachedDiagramSVG(definition, taken) {
+    const current = isDarkAppearance() ? "dark" : "light";
+    const key = diagramCacheKey(definition, current);
+    const svg = cachedDiagrams.get(key);
+    if (!svg || taken.has(key)) return null;
+    taken.add(key);
+    cachedDiagrams.delete(key);
+    cachedDiagrams.set(key, svg);
+    return { svg: svg.cloneNode(true), appearance: current };
+  }
+
+  // `takenDiagrams` is given for a document render only: the cache entries this render already took.
+  async function renderDiagram(code, index, generation, diagramID, pendingViewports, takenDiagrams) {
     const definition = code.textContent;
     if (definition.length > maximumDiagramCharacters) {
       replaceWithLimitation(code, `This Mermaid diagram exceeds the ${maximumDiagramCharacters.toLocaleString("en-US")} character renderer limit.`, "diagram-limit");
       return;
     }
-    if (mermaidConfiguration.test(definition)) {
+    if (carriesMermaidConfiguration(definition)) {
       replaceWithLimitation(code, "Mermaid configuration directives are not supported. The source remains visible below.", "diagram-error");
       return;
     }
@@ -281,7 +431,11 @@
     container.setAttribute("role", "img");
     container.setAttribute("aria-label", "Mermaid diagram");
     try {
-      const result = await themedDiagramSVG(definition);
+      let result = takenDiagrams ? cachedDiagramSVG(definition, takenDiagrams) : null;
+      if (result === null) {
+        result = await themedDiagramSVG(definition);
+        if (takenDiagrams) cacheDiagram(definition, result);
+      }
       if (generation !== renderGeneration) {
         return;
       }
@@ -289,6 +443,7 @@
       container.dataset.peerSpecAppearance = result.appearance;
       diagramSources.set(container, definition);
       code.parentElement.replaceWith(container);
+      invalidateSourceElementsUnder(container);
       if (pendingViewports) {
         pendingViewports.push({ container, diagramID, definition });
       } else if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
@@ -306,7 +461,7 @@
     }
   }
 
-  async function renderDiagramsIn(root, generation, pendingViewports) {
+  async function renderDiagramsIn(root, generation, pendingViewports, takenDiagrams) {
     const diagrams = Array.from(root.querySelectorAll("pre > code.language-mermaid"));
     for (let index = 0; index < diagrams.length; index += 1) {
       if (generation !== renderGeneration) {
@@ -321,7 +476,7 @@
         continue;
       }
       const owner = root === documentRoot || pendingViewports ? "document" : `slot:${root.dataset.peerSpecInlineSlotId}`;
-      await renderDiagram(diagrams[index], index, generation, `${owner}:${index}`, pendingViewports);
+      await renderDiagram(diagrams[index], index, generation, `${owner}:${index}`, pendingViewports, takenDiagrams);
     }
   }
 
@@ -344,16 +499,16 @@
 
   function captureRefreshPosition() {
     const blocks = renderedSourceBlocks.map(block => ({
-      key: block.key, top: block.node.getBoundingClientRect().top,
-      bottom: block.node.getBoundingClientRect().bottom
+      key: block.key, top: viewportY(block.node.getBoundingClientRect().top),
+      bottom: viewportY(block.node.getBoundingClientRect().bottom)
     }));
     // Prefer the visible passage, then the next unchanged block, then a preceding block.
     const following = blocks.filter(block => block.bottom > 0);
     const preceding = blocks.filter(block => block.bottom <= 0).reverse();
     const counts = new Map();
     blocks.forEach(block => counts.set(block.key, (counts.get(block.key) || 0) + 1));
-    return { x: window.scrollX, y: window.scrollY,
-      blocks: following.concat(preceding).filter(block => counts.get(block.key) === 1) };
+    const { x, y } = viewportOffset();
+    return { x, y, blocks: following.concat(preceding).filter(block => counts.get(block.key) === 1) };
   }
 
   function restoreRefreshPosition(position) {
@@ -366,10 +521,10 @@
     for (const block of position.blocks) {
       const nodes = matches.get(block.key);
       if (nodes?.length !== 1) continue;
-      window.scrollTo(position.x, window.scrollY + nodes[0].getBoundingClientRect().top - block.top);
+      scrollViewportTo(position.x, viewportOffset().y + viewportY(nodes[0].getBoundingClientRect().top) - block.top);
       return;
     }
-    window.scrollTo(position.x, position.y);
+    scrollViewportTo(position.x, position.y);
   }
 
   window.peerSpecRender = async function (markup, generationID, discussionMarkers, preservePosition = false, savedPosition = null) {
@@ -390,7 +545,7 @@
     highlightSwift(stage);
     const pendingViewports = [];
     // Keep the current document visible until all bounded Mermaid work finishes.
-    await renderDiagramsIn(stage, generation, pendingViewports);
+    await renderDiagramsIn(stage, generation, pendingViewports, new Set());
     if (generation !== renderGeneration) return { generation, superseded: true };
     const retainedView = retainsSelection ? captureReadingState() : null;
     const retainedPosition = preservePosition && renderedMarkup !== null ? captureRefreshPosition() : null;
@@ -413,9 +568,10 @@
     const content = document.createDocumentFragment();
     while (stage.firstChild) content.appendChild(stage.firstChild);
     documentRoot.replaceChildren(content);
-    pendingViewports.forEach(({ container, diagramID, definition }) => {
-      if (!window.peerSpecDiagramViewports.install(container, diagramID, definition, sourceGeneration)) {
-        container.title = "Diagram zoom is unavailable because its rendered dimensions are missing.";
+    invalidateSourceElements();
+    window.peerSpecDiagramViewports.installAll(pendingViewports, sourceGeneration).forEach((installed, index) => {
+      if (!installed) {
+        pendingViewports[index].container.title = "Diagram zoom is unavailable because its rendered dimensions are missing.";
       }
     });
     installDiscussionMarkers(renderedDiscussionMarkers);
@@ -423,7 +579,7 @@
     installDiscussionCreationControls();
     if (retainedView) restoreReadingState(retainedView);
     else if (retainedPosition) restoreRefreshPosition(retainedPosition);
-    else if (savedPosition) window.scrollTo(savedPosition.x, savedPosition.y);
+    else if (savedPosition) scrollViewportTo(savedPosition.x, savedPosition.y);
     await slots;
     if (generation !== renderGeneration) return { generation, superseded: true };
     if (retainedView && focusedDiscussionMarkerID) window.peerSpecSetFocusedDiscussion(focusedDiscussionMarkerID);
@@ -437,7 +593,7 @@
     const selection = window.getSelection();
     const range = selection?.rangeCount === 1 ? selection.getRangeAt(0) : null;
     return {
-      x: window.scrollX, y: window.scrollY,
+      ...viewportOffset(),
       start: range ? sourceEndpoint(range.startContainer, range.startOffset) : null,
       end: range ? sourceEndpoint(range.endContainer, range.endOffset) : null,
       diagram: documentRoot.querySelector(".diagram-selected")?.getAttribute("data-ps-source")
@@ -469,7 +625,7 @@
     if (state.diagram !== undefined) {
       sourceElementForSpan(Number(state.diagram))?.classList.add("diagram-selected");
     }
-    window.scrollTo(state.x, state.y);
+    scrollViewportTo(state.x, state.y);
     reportReaderGeometry();
   }
 
@@ -534,9 +690,40 @@
     return result;
   }
 
+  // The first document element of each source span, outside application-owned inline slots, by span index.
+  // Markers, start controls and slots look their blocks up once per block on every layout change, so a
+  // document-wide query per lookup made positioning quadratic in the document's size. The index is built on
+  // the first lookup after the document's content changed (`invalidateSourceElements`); an entry whose element
+  // left the document or changed rebuilds it once, so a stale entry is never returned.
+  const ownedInlineSlotSelector = ".peer-spec-inline-slot[data-peer-spec-inline-slot-owned=\"true\"]";
+  let sourceElementIndex = null;
+  function invalidateSourceElements() {
+    sourceElementIndex = null;
+  }
+  // After replacing a node: only a change in the shown document can stale the index. A document render changes
+  // its detached stage and invalidates once the stage is shown.
+  function invalidateSourceElementsUnder(node) {
+    if (documentRoot.contains(node)) invalidateSourceElements();
+  }
+  function indexSourceElements() {
+    sourceElementIndex = new Map();
+    documentRoot.querySelectorAll("[data-ps-source]").forEach(candidate => {
+      const key = candidate.getAttribute("data-ps-source");
+      if (!sourceElementIndex.has(key) && !candidate.closest(ownedInlineSlotSelector)) {
+        sourceElementIndex.set(key, candidate);
+      }
+    });
+  }
   function sourceElementForSpan(spanIndex) {
-    const candidates = documentRoot.querySelectorAll(`[data-ps-source="${spanIndex}"]`);
-    return Array.from(candidates).find(candidate => !candidate.closest(".peer-spec-inline-slot[data-peer-spec-inline-slot-owned=\"true\"]")) || null;
+    const key = String(spanIndex);
+    if (sourceElementIndex === null) indexSourceElements();
+    let element = sourceElementIndex.get(key);
+    if (element && !(documentRoot.contains(element)
+        && element.getAttribute("data-ps-source") === key && !element.closest(ownedInlineSlotSelector))) {
+      indexSourceElements();
+      element = sourceElementIndex.get(key);
+    }
+    return element || null;
   }
 
   function sourceBlockElement(source) {
@@ -663,9 +850,13 @@
     if (String(generationID) !== sourceGeneration) return false;
     const definitions = normalizedInlineSlots(slots);
     if (!definitions) return false;
+    // Slots change flow above the reader. Retain the same source-block anchor as a live refresh.
+    const position = captureRefreshPosition();
+    const generation = sourceGeneration;
     inlineSlotsGeneration = sourceGeneration;
     inlineSlotDefinitions = definitions;
     await synchronizeInlineSlots();
+    if (sourceGeneration === generation && inlineSlotDefinitions === definitions) restoreRefreshPosition(position);
     return true;
   };
 
@@ -743,9 +934,18 @@
     return discussionCreationSelectionForSources(discussionCreationSources(block));
   }
 
+  // Each block's first marker in document order, in one pass over the markers.
+  function discussionMarkersByBlock() {
+    const markers = new Map();
+    documentRoot.querySelectorAll('.discussion-marker[data-peer-spec-discussion-marker-owned="true"]').forEach(marker => {
+      const block = discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId));
+      if (!markers.has(block)) markers.set(block, marker);
+    });
+    return markers;
+  }
+
   function discussionMarkerForBlock(block) {
-    return Array.from(documentRoot.querySelectorAll('.discussion-marker[data-peer-spec-discussion-marker-owned="true"]'))
-      .find(marker => discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId)) === block) || null;
+    return discussionMarkersByBlock().get(block) || null;
   }
 
   function setDiscussionStartVisibility(control, visible) {
@@ -772,7 +972,7 @@
       && event.clientY <= Math.max(blockRect.bottom, controlRect.bottom) + 4;
   }
 
-  function discussionStartDescription(block, ordinal) {
+  function discussionStartDescription(block, ordinal, parent) {
     const text = block.matches(".mermaid-diagram") ? "Mermaid diagram"
       : block.textContent.replace(/\s+/g, " ").trim().slice(0, 160);
     const description = document.createElement("span");
@@ -786,7 +986,7 @@
     }
     description.id = identifier;
     description.textContent = text ? `Source block: ${text}` : "Source block";
-    documentRoot.appendChild(description);
+    parent.appendChild(description);
     return identifier;
   }
 
@@ -805,6 +1005,8 @@
       sourcesByBlock.set(block, sources);
     });
     let blockOrdinal = 0;
+    // One insertion for every control and description: a document has a control per block.
+    const controls = document.createDocumentFragment();
     sourcesByBlock.forEach((sources, block) => {
       const selection = discussionCreationSelectionForSources(sources);
       if (!selection) return;
@@ -815,7 +1017,7 @@
       control.dataset.peerSpecDiscussionCreationOwned = "true";
       control.dataset.peerSpecDiscussionCreationFirstSpan = String(selection.startSpan);
       control.setAttribute("aria-label", "Start discussion on block");
-      control.setAttribute("aria-describedby", discussionStartDescription(block, blockOrdinal));
+      control.setAttribute("aria-describedby", discussionStartDescription(block, blockOrdinal, controls));
       control.title = "Start discussion on block";
       control.appendChild(discussionStartIcon());
       control.addEventListener("click", event => {
@@ -851,38 +1053,54 @@
       }
       control.addEventListener("pointerenter", () => setDiscussionStartVisibility(control, true));
       control.addEventListener("pointerleave", () => setDiscussionStartVisibility(control, false));
-      documentRoot.appendChild(control);
+      controls.appendChild(control);
       discussionCreationControlsByBlock.set(block, control);
       discussionCreationBlocksByControl.set(control, block);
     });
+    documentRoot.appendChild(controls);
     positionDiscussionCreationControls();
   }
 
+  // Every rectangle is read before any control moves, and the moved controls are measured once, so a document
+  // with a control per block takes a few layouts here instead of one or two per block.
   function positionDiscussionCreationControls() {
+    const controls = Array.from(documentRoot.querySelectorAll("button.discussion-start-control[data-peer-spec-discussion-creation-owned=\"true\"]"));
+    if (controls.length === 0) return;
     const documentPadding = Number.parseFloat(getComputedStyle(documentRoot).paddingLeft);
     const baseGutter = Number.isFinite(documentPadding) ? Math.max(0, documentPadding - 32) : 0;
-    documentRoot.querySelectorAll("button.discussion-start-control[data-peer-spec-discussion-creation-owned=\"true\"]").forEach(control => {
+    const enabled = discussionCreationEnabled && discussionCreationGeneration === sourceGeneration;
+    const markers = enabled ? discussionMarkersByBlock() : new Map();
+    const rootRect = documentRoot.getBoundingClientRect();
+    const placements = controls.map(control => {
       const firstSpan = Number(control.dataset.peerSpecDiscussionCreationFirstSpan);
-      const block = discussionCreationBlock(sourceElementForSpan(firstSpan));
-      if (!discussionCreationEnabled || discussionCreationGeneration !== sourceGeneration || !block) {
-        control.hidden = true;
-        return;
-      }
-      const rootRect = documentRoot.getBoundingClientRect();
+      const block = enabled ? discussionCreationBlock(sourceElementForSpan(firstSpan)) : null;
+      if (!block) return null;
       const rect = block.getBoundingClientRect();
-      if (![rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite)) {
-        control.hidden = true;
-        return;
-      }
-      control.hidden = false;
-      const marker = discussionMarkerForBlock(block);
+      if (![rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite)) return null;
+      return { top: Math.max(0, rect.top - rootRect.top), markerRect: markers.get(block)?.getBoundingClientRect() };
+    });
+    let measured = null;
+    controls.forEach((control, index) => {
+      const placement = placements[index];
+      control.hidden = placement === null;
+      if (placement === null) return;
       // Creation stays just left of the base content edge even when lists or quotes indent their content.
       control.style.left = `${baseGutter}px`;
-      control.style.top = `${Math.max(0, rect.top - rootRect.top)}px`;
-      const controlRect = control.getBoundingClientRect();
-      const markerRect = marker?.getBoundingClientRect();
-      if (markerRect && controlRect.left < markerRect.right && markerRect.left < controlRect.right
-        && controlRect.top < markerRect.bottom && markerRect.top < controlRect.bottom) {
+      control.style.top = `${placement.top}px`;
+      measured ||= { control, placement };
+    });
+    if (measured === null) return;
+    // The controls share one class, so they have one size and one offset from their position: measuring one
+    // gives every control's rectangle.
+    const reference = measured.control.getBoundingClientRect();
+    const left = reference.left;
+    const offsetY = reference.top - measured.placement.top;
+    controls.forEach((control, index) => {
+      const markerRect = placements[index]?.markerRect;
+      if (!markerRect) return;
+      const top = placements[index].top + offsetY;
+      if (left < markerRect.right && markerRect.left < left + reference.width
+        && top < markerRect.bottom && markerRect.top < top + reference.height) {
         control.style.top = `${Math.max(0, markerRect.bottom - rootRect.top + 4)}px`;
       }
     });
@@ -1002,19 +1220,17 @@
     const rootRect = documentRoot.getBoundingClientRect();
     const documentPadding = Number.parseFloat(getComputedStyle(documentRoot).paddingLeft);
     const baseGutter = Number.isFinite(documentPadding) ? Math.max(0, documentPadding - 32) : 0;
-    documentRoot.querySelectorAll(".discussion-marker[data-peer-spec-discussion-marker-owned=\"true\"]").forEach(marker => {
-      const markerID = marker.dataset.discussionMarkerId;
-      const block = discussionHighlightElement(discussionSourceElement(markerID));
-      if (!block) {
-        marker.hidden = true;
-        return;
-      }
-      const rect = block.getBoundingClientRect();
-      if (![rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite)) {
-        marker.hidden = true;
-        return;
-      }
-      marker.hidden = false;
+    // Reads before writes: one layout for every marker.
+    const markers = Array.from(documentRoot.querySelectorAll(".discussion-marker[data-peer-spec-discussion-marker-owned=\"true\"]"));
+    const rects = markers.map(marker => {
+      const block = discussionHighlightElement(discussionSourceElement(marker.dataset.discussionMarkerId));
+      const rect = block?.getBoundingClientRect();
+      return rect && [rect.left, rect.top, rootRect.left, rootRect.top].every(Number.isFinite) ? rect : null;
+    });
+    markers.forEach((marker, index) => {
+      const rect = rects[index];
+      marker.hidden = rect === null;
+      if (rect === null) return;
       marker.style.left = `${baseGutter}px`;
       marker.style.top = `${Math.max(0, rect.top - rootRect.top)}px`;
     });
@@ -1115,8 +1331,17 @@
     if (!focused) return false;
     const source = discussionSourceElement(markerID);
     if (!source) return false;
-    source.scrollIntoView({ block: "start", inline: "nearest" });
+    revealAtTop(source);
     scheduleFocusedDiscussionPlacement();
+    return true;
+  };
+
+  // The host's card returns keyboard focus to the marker it opened from when it closes.
+  window.peerSpecFocusDiscussionMarker = function (markerID, generationID) {
+    if (String(generationID) !== sourceGeneration || typeof markerID !== "string") return false;
+    const marker = discussionMarkerForBlock(discussionHighlightElement(discussionSourceElement(markerID)));
+    if (!marker || marker.hidden) return false;
+    marker.focus({ preventScroll: true });
     return true;
   };
 
@@ -1184,6 +1409,7 @@
   }
 
   // Keep drag selection moving at viewport edges. No animation frame runs outside an active edge drag.
+  // The pointer's y is kept in reader-viewport coordinates, so it stays at the edge while the content moves.
   let selectionDrag = null;
   let selectionScrollFrame = null;
   function stopSelectionScroll() {
@@ -1192,9 +1418,10 @@
     selectionDrag = null;
   }
   function selectionScrollDirection(y) {
-    const edge = Math.min(48, window.innerHeight / 4);
+    const height = viewportHeight();
+    const edge = Math.min(48, height / 4);
     if (y < edge) return -Math.min(1, (edge - y) / edge);
-    if (y > window.innerHeight - edge) return Math.min(1, (y - window.innerHeight + edge) / edge);
+    if (y > height - edge) return Math.min(1, (y - height + edge) / edge);
     return 0;
   }
   function scrollSelection(now) {
@@ -1209,12 +1436,13 @@
     drag.previous = now;
     const speed = 240 + 720 * direction * direction;
     const acceleration = Math.min(1.8, 1 + (now - drag.started) / 1500);
-    const oldY = window.scrollY;
-    window.scrollBy(0, Math.sign(direction) * speed * acceleration * elapsed / 1000);
-    if (window.scrollY === oldY) return;
+    const old = viewportOffset();
+    scrollViewportTo(old.x, old.y + Math.sign(direction) * speed * acceleration * elapsed / 1000);
+    if (viewportOffset().y === old.y) return;
+    const visibleY = Math.max(1, Math.min(viewportHeight() - 2, drag.y));
     const caret = document.caretRangeFromPoint(
       Math.max(1, Math.min(window.innerWidth - 1, drag.x)),
-      Math.max(1, Math.min(window.innerHeight - 2, drag.y)));
+      visibleY - viewportY(0));
     if (caret && sourceEndpoint(caret.startContainer, caret.startOffset)) {
       selection.setBaseAndExtent(selection.anchorNode, selection.anchorOffset, caret.startContainer, caret.startOffset);
     }
@@ -1226,7 +1454,7 @@
     if (event.button !== 0 || documentRoot.querySelector(":scope > .discussion-transcript")
       || !target?.closest("[data-ps-source]")
       || target.closest("button, a, .mermaid-container, .peer-spec-inline-slot")) return;
-    selectionDrag = { pointerID: event.pointerId, x: event.clientX, y: event.clientY,
+    selectionDrag = { pointerID: event.pointerId, x: event.clientX, y: viewportY(event.clientY),
       started: performance.now(), previous: performance.now(), generation: sourceGeneration };
     // Capture only an actual pressed pointer; synthetic fixtures don't have an active capture target.
     if (event.isTrusted) documentRoot.setPointerCapture(event.pointerId);
@@ -1236,8 +1464,8 @@
     if (!(event.buttons & 1)) { stopSelectionScroll(); return; }
     const oldDirection = Math.sign(selectionScrollDirection(selectionDrag.y));
     selectionDrag.x = event.clientX;
-    selectionDrag.y = event.clientY;
-    const direction = Math.sign(selectionScrollDirection(event.clientY));
+    selectionDrag.y = viewportY(event.clientY);
+    const direction = Math.sign(selectionScrollDirection(selectionDrag.y));
     if (oldDirection !== direction) selectionDrag.started = performance.now();
     if (direction && selectionScrollFrame === null) {
       selectionDrag.previous = performance.now();
@@ -1267,7 +1495,10 @@
   });
 
   // Shrink trailing space only as the reader scrolls out of it, so dismiss/delete never clamps scrollY.
+  // A host that owns scrolling reserves this space after the frame itself: padding measured in the frame's
+  // own viewport units would grow a frame that is sized to its document.
   function updateDiscussionScrollSpace() {
+    if (hostViewport) return;
     if (focusedDiscussionMarkerID && reservesDiscussionScrollSpace) {
       if (!documentRoot.style.paddingBottom) {
         restingDiscussionPadding = parseFloat(getComputedStyle(documentRoot).paddingBottom);
@@ -1348,6 +1579,9 @@
     overviewBoundsDirty = true;
     overviewScrollingEnabled = enabled === true;
     document.documentElement.classList.toggle("reader-overview-scrolling", overviewScrollingEnabled);
+    // New marker extents are reported at once: a host that scrolls the frame itself (hosts/tauri.js) sends no
+    // scroll that would report them.
+    if (overviewScrollingEnabled) scheduleReaderGeometry(true);
   };
   window.peerSpecScrollOverview = function (value, generationID, requestID = null) {
     if (!overviewScrollingEnabled || String(generationID) !== sourceGeneration
@@ -1422,7 +1656,8 @@
       positionDiscussionMarkers();
       positionDiscussionCreationControls();
     }
-    scheduleFocusedDiscussionPlacement();
+    // A scroll reports the placement itself (`scrolled`), in the frame that scrolled, not one later.
+    if (layoutChanged) scheduleFocusedDiscussionPlacement();
     scheduleInlineSlotGeometry();
     if (layoutChanged && overviewScrollingEnabled) {
       resizeBlocks = renderedSourceBlocks.map(({ node }) => {
@@ -1442,10 +1677,15 @@
     });
   }).observe(documentRoot);
 
-  window.addEventListener("scroll", () => scheduleReaderGeometry(false), { passive: true });
+  function scrolled() {
+    scheduleReaderGeometry(false);
+    scheduleFocusedDiscussionPlacement();
+  }
+
+  window.addEventListener("scroll", scrolled, { passive: true });
   window.addEventListener("resize", () => scheduleReaderGeometry(true));
   window.addEventListener("peer-spec-diagram-resize", () => scheduleReaderGeometry(true));
-  window.visualViewport?.addEventListener("scroll", () => scheduleReaderGeometry(false), { passive: true });
+  window.visualViewport?.addEventListener("scroll", scrolled, { passive: true });
   window.visualViewport?.addEventListener("resize", () => scheduleReaderGeometry(true));
 
   window.peerSpecRevealAnchor = function (anchor) {
@@ -1456,13 +1696,23 @@
     if (!target) {
       return false;
     }
-    target.scrollIntoView({ block: "start", inline: "nearest" });
+    revealAtTop(target);
     return true;
   };
 
-  appearance.addEventListener("change", function () {
+  // Themed diagrams follow the effective appearance: the system's, or the host's explicit
+  // `data-appearance` on the root element, so a host only sets the attribute.
+  function refreshAppearance() {
+    const current = isDarkAppearance();
+    if (displayedAppearance === current) return;
+    displayedAppearance = current;
     if (renderedMarkup !== null) {
       void refreshDiagramAppearance();
     }
+  }
+  appearance.addEventListener("change", refreshAppearance);
+  new MutationObserver(refreshAppearance).observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-appearance"]
   });
 }());

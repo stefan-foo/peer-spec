@@ -1,12 +1,20 @@
-//! Durable macOS object identities, read through held descriptors rather than mount-local device numbers.
+//! Durable object identities, read through held descriptors or handles rather than mount-local
+//! device numbers (SPEC-008 design §4.2).
+//!
+//! Recorded formats: `macos-v1:<volume-uuid>:<file-id>` (unchanged) and
+//! `windows-v1:<volume-serial-hex16>:<file-id-hex32>`. Every format parses on every target, and
+//! values of different formats never compare equal.
 use crate::WorkbenchError;
+use crate::platform::{self, IdentityUnavailable, ObjectIdentity};
 use std::fs::File;
-use std::os::fd::AsRawFd;
 
-/// A persistent macOS volume and file identity used to verify source ownership.
+/// A persistent volume and file identity used to verify source ownership.
 #[derive(Debug, Eq, PartialEq)]
 pub(crate) enum RecordedIdentity {
+    /// `macos-v1`: volume UUID and persistent 64-bit object ID.
     Stable { volume: uuid::Uuid, file_id: u64 },
+    /// `windows-v1`: volume serial number and 128-bit file ID of the opened handle.
+    Windows { volume_serial: u64, file_id: u128 },
 }
 
 impl RecordedIdentity {
@@ -21,19 +29,33 @@ impl RecordedIdentity {
                 .ok()
                 .filter(|parsed| parsed.to_string() == value)
         };
+        let lower_hex = |value: &str, length: usize| {
+            value.len() == length
+                && value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        };
         match parts.as_slice() {
-            ["macos-v1", volume, file_id]
-                if volume.len() == 32
-                    && volume
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()) =>
-            {
+            ["macos-v1", volume, file_id] if lower_hex(volume, 32) => {
                 if let (Ok(volume), Some(file_id)) =
                     (uuid::Uuid::parse_str(volume), number(file_id))
                     && !volume.is_nil()
                     && file_id != 0
                 {
                     return Ok(Self::Stable { volume, file_id });
+                }
+            }
+            ["windows-v1", volume, file_id] if lower_hex(volume, 16) && lower_hex(file_id, 32) => {
+                if let (Ok(volume_serial), Ok(file_id)) = (
+                    u64::from_str_radix(volume, 16),
+                    u128::from_str_radix(file_id, 16),
+                ) && volume_serial != 0
+                    && file_id != 0
+                {
+                    return Ok(Self::Windows {
+                        volume_serial,
+                        file_id,
+                    });
                 }
             }
             _ => {}
@@ -47,6 +69,23 @@ impl RecordedIdentity {
     pub(crate) fn require_stable(value: &str) -> Result<Self, WorkbenchError> {
         Self::parse(value)
     }
+
+    /// The recorded form of an identity the platform read.
+    fn from_platform(identity: ObjectIdentity) -> Self {
+        match identity {
+            ObjectIdentity::Macos { volume, file_id } => Self::Stable {
+                volume: uuid::Uuid::from_bytes(volume),
+                file_id,
+            },
+            ObjectIdentity::Windows {
+                volume_serial,
+                file_id,
+            } => Self::Windows {
+                volume_serial,
+                file_id,
+            },
+        }
+    }
 }
 
 impl std::fmt::Display for RecordedIdentity {
@@ -55,131 +94,25 @@ impl std::fmt::Display for RecordedIdentity {
             Self::Stable { volume, file_id } => {
                 write!(formatter, "macos-v1:{}:{file_id}", volume.simple())
             }
+            Self::Windows {
+                volume_serial,
+                file_id,
+            } => write!(formatter, "windows-v1:{volume_serial:016x}:{file_id:032x}"),
         }
     }
 }
 
-/// Exact Darwin attribute layout for RETURNED_ATTRS followed by FILEID (four-byte attribute packing).
-#[repr(C)]
-struct ObjectAttributes {
-    length: u32,
-    returned: libc::attribute_set_t,
-    file_id: u64,
-}
-
-/// Exact Darwin attribute layout for RETURNED_ATTRS, volume capabilities and volume UUID.
-#[repr(C)]
-struct VolumeAttributes {
-    length: u32,
-    returned: libc::attribute_set_t,
-    capabilities: libc::vol_capabilities_attr_t,
-    uuid: [u8; 16],
-}
-
-fn empty_attributes() -> libc::attribute_set_t {
-    libc::attribute_set_t {
-        commonattr: 0,
-        volattr: 0,
-        dirattr: 0,
-        fileattr: 0,
-        forkattr: 0,
-    }
-}
-
-fn request(commonattr: u32, volattr: u32) -> libc::attrlist {
-    libc::attrlist {
-        bitmapcount: libc::ATTR_BIT_MAP_COUNT,
-        reserved: 0,
-        commonattr,
-        volattr,
-        dirattr: 0,
-        fileattr: 0,
-        forkattr: 0,
-    }
-}
-
+/// Reads the durable identity of an open file or directory in its recorded format.
 pub(crate) fn read(file: &File) -> Result<String, WorkbenchError> {
-    let mut object = ObjectAttributes {
-        length: 0,
-        returned: empty_attributes(),
-        file_id: 0,
-    };
-    let mut object_request = request(libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_FILEID, 0);
-    // SAFETY: file owns the live FD. Both outputs are initialized, correctly aligned C-layout
-    // buffers for the exact requested Darwin attributes; lengths and returned masks are checked below.
-    let status = unsafe {
-        libc::fgetattrlist(
-            file.as_raw_fd(),
-            (&mut object_request as *mut libc::attrlist).cast(),
-            (&mut object as *mut ObjectAttributes).cast(),
-            std::mem::size_of::<ObjectAttributes>(),
-            libc::FSOPT_REPORT_FULLSIZE,
-        )
-    };
-    if status != 0 {
-        return Err(attribute_error());
+    match platform::object_identity(file) {
+        Ok(identity) => Ok(RecordedIdentity::from_platform(identity).to_string()),
+        Err(IdentityUnavailable::Query(error)) => Err(WorkbenchError::Unavailable(format!(
+            "The filesystem could not provide a persistent volume/object identity: {error}."
+        ))),
+        Err(IdentityUnavailable::Unsupported(reason)) => {
+            Err(WorkbenchError::Unavailable(reason.into()))
+        }
     }
-    let mut volume = VolumeAttributes {
-        length: 0,
-        returned: empty_attributes(),
-        capabilities: libc::vol_capabilities_attr_t {
-            capabilities: [0; 4],
-            valid: [0; 4],
-        },
-        uuid: [0; 16],
-    };
-    let mut volume_request = request(
-        libc::ATTR_CMN_RETURNED_ATTRS,
-        libc::ATTR_VOL_INFO | libc::ATTR_VOL_CAPABILITIES | libc::ATTR_VOL_UUID,
-    );
-    // SAFETY: the same held FD anchors the volume query; the initialized output matches the
-    // fixed attribute order. No returned pointer, offset or kernel-provided size is dereferenced.
-    let status = unsafe {
-        libc::fgetattrlist(
-            file.as_raw_fd(),
-            (&mut volume_request as *mut libc::attrlist).cast(),
-            (&mut volume as *mut VolumeAttributes).cast(),
-            std::mem::size_of::<VolumeAttributes>(),
-            libc::FSOPT_REPORT_FULLSIZE,
-        )
-    };
-    if status != 0 {
-        return Err(attribute_error());
-    }
-    validated(&object, &volume).map(|identity| identity.to_string())
-}
-
-fn attribute_error() -> WorkbenchError {
-    WorkbenchError::Unavailable(format!(
-        "The filesystem could not provide a persistent volume/object identity: {}.",
-        std::io::Error::last_os_error()
-    ))
-}
-
-fn validated(
-    object: &ObjectAttributes,
-    volume: &VolumeAttributes,
-) -> Result<RecordedIdentity, WorkbenchError> {
-    let required = libc::VOL_CAP_FMT_PERSISTENTOBJECTIDS | libc::VOL_CAP_FMT_64BIT_OBJECT_IDS;
-    let format = libc::VOL_CAPABILITIES_FORMAT;
-    if object.length as usize != std::mem::size_of::<ObjectAttributes>()
-        || volume.length as usize != std::mem::size_of::<VolumeAttributes>()
-        || object.returned.commonattr & libc::ATTR_CMN_FILEID == 0
-        || volume.returned.volattr & (libc::ATTR_VOL_CAPABILITIES | libc::ATTR_VOL_UUID)
-            != libc::ATTR_VOL_CAPABILITIES | libc::ATTR_VOL_UUID
-        || volume.capabilities.valid[format] & required != required
-        || volume.capabilities.capabilities[format] & required != required
-        || object.file_id == 0
-        || volume.uuid == [0; 16]
-    {
-        return Err(WorkbenchError::Unavailable(
-            "This filesystem did not return a valid volume UUID and persistent 64-bit object identity.".into(),
-        ));
-    }
-    Ok(RecordedIdentity::Stable {
-        volume: uuid::Uuid::from_bytes(volume.uuid),
-        file_id: object.file_id,
-    })
 }
 
 #[cfg(test)]
@@ -187,43 +120,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn malformed_or_unsupported_attribute_evidence_cannot_become_a_durable_identity() {
-        let mut object = ObjectAttributes {
-            length: 32,
-            returned: empty_attributes(),
+    fn recorded_identities_keep_the_macos_v1_format_and_refuse_malformed_values() {
+        let identity = RecordedIdentity::Stable {
+            volume: uuid::Uuid::from_bytes([1; 16]),
             file_id: 17,
         };
-        object.returned.commonattr = libc::ATTR_CMN_RETURNED_ATTRS | libc::ATTR_CMN_FILEID;
-        let mut volume = VolumeAttributes {
-            length: 72,
-            returned: empty_attributes(),
-            capabilities: libc::vol_capabilities_attr_t {
-                capabilities: [0; 4],
-                valid: [0; 4],
-            },
-            uuid: [1; 16],
-        };
-        volume.returned.volattr = libc::ATTR_VOL_CAPABILITIES | libc::ATTR_VOL_UUID;
-        let capabilities =
-            libc::VOL_CAP_FMT_PERSISTENTOBJECTIDS | libc::VOL_CAP_FMT_64BIT_OBJECT_IDS;
-        volume.capabilities.valid[0] = capabilities;
-        volume.capabilities.capabilities[0] = capabilities;
         assert_eq!(
-            validated(&object, &volume).unwrap().to_string(),
+            identity.to_string(),
             "macos-v1:01010101010101010101010101010101:17"
         );
-        volume.capabilities.valid[0] = 0;
-        assert!(validated(&object, &volume).is_err());
-        volume.capabilities.valid[0] = capabilities;
-        volume.uuid = [0; 16];
-        assert!(validated(&object, &volume).is_err());
-        volume.uuid = [1; 16];
-        object.length = 24;
-        assert!(validated(&object, &volume).is_err());
+        assert_eq!(
+            RecordedIdentity::parse(&identity.to_string()).unwrap(),
+            identity
+        );
         assert!(RecordedIdentity::parse("macos-v1:bad:17").is_err());
         assert!(RecordedIdentity::parse("12:+17").is_err());
         assert!(RecordedIdentity::parse("012:17").is_err());
         assert!(RecordedIdentity::parse("macos-v1:01010101010101010101010101010101:017").is_err());
         assert!(RecordedIdentity::require_stable("12:17").is_err());
+    }
+
+    #[test]
+    fn platform_identities_are_recorded_in_their_own_versioned_format() {
+        let macos = RecordedIdentity::from_platform(ObjectIdentity::Macos {
+            volume: [
+                0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0, 1, 2, 3, 4, 5, 6, 7,
+            ],
+            file_id: 42,
+        });
+        assert_eq!(
+            macos.to_string(),
+            "macos-v1:123456789abcdef00001020304050607:42"
+        );
+        let windows = RecordedIdentity::from_platform(ObjectIdentity::Windows {
+            volume_serial: 0x1234_abcd,
+            file_id: 0x0102_0304_0506_0708_090a_0b0c_0d0e_0f10,
+        });
+        assert_eq!(
+            windows.to_string(),
+            "windows-v1:000000001234abcd:0102030405060708090a0b0c0d0e0f10"
+        );
+        assert_eq!(
+            RecordedIdentity::parse(&windows.to_string()).unwrap(),
+            windows
+        );
+        assert_ne!(macos.to_string(), windows.to_string());
+        for malformed in [
+            "windows-v1:1234abcd:0102030405060708090a0b0c0d0e0f10",
+            "windows-v1:000000001234ABCD:0102030405060708090a0b0c0d0e0f10",
+            "windows-v1:0000000000000000:0102030405060708090a0b0c0d0e0f10",
+            "windows-v1:000000001234abcd:00000000000000000000000000000000",
+            "windows-v1:000000001234abcd:42",
+        ] {
+            assert!(RecordedIdentity::parse(malformed).is_err(), "{malformed}");
+        }
     }
 }

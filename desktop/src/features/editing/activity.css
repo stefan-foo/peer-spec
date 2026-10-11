@@ -1,0 +1,538 @@
+/*
+ * Editing coordination: the edit-history dialog, the receipt above a
+ * composer, the queue badge, the per-specification options and the shared agent-mode note.
+ * Spacing and type follow the notification popover and the composer; a caption is 11 px.
+ */
+
+/* Explicitly opened dialog retaining the existing queue and history layout. */
+.activity-panel {
+  box-sizing: border-box;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  width: min(720px, calc(100vw - 16px));
+  height: min(520px, calc(100vh - 56px));
+  overflow: hidden;
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.18),
+    0 1px 3px rgba(0, 0, 0, 0.12);
+}
+
+.activity-panel:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.activity-panel-close {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.activity-header {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-6);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding: var(--space-6);
+}
+
+.activity-header-text {
+  display: flex;
+  flex: 1 1 220px;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.activity-title {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.activity-caption {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.activity-header-controls {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: flex-end;
+}
+
+.activity-mode {
+  display: inline-flex;
+  gap: var(--space-3);
+  align-items: center;
+  font-size: var(--font-size-caption);
+}
+
+.activity-header-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.activity-rule {
+  flex: 0 0 auto;
+  width: 100%;
+  height: 0;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--color-separator);
+}
+
+.activity-pane-spacer {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* The request list on the left, the selected request on the right. */
+.activity-body {
+  display: grid;
+  flex: 1 1 0;
+  grid-template-columns: minmax(var(--size-request-list-min), var(--size-request-list-width)) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.activity-requests {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-inline-end: 1px solid var(--color-separator);
+}
+
+.activity-requests .ps-list {
+  flex: 1 1 0;
+}
+
+.activity-pane-header {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.activity-pane-title {
+  margin: 0;
+  font-size: var(--font-size-subheadline);
+  font-weight: var(--font-weight-semibold);
+}
+
+.activity-count {
+  margin-inline-start: var(--space-2);
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-secondary);
+}
+
+.activity-row {
+  min-width: 0;
+  border-radius: var(--radius-small);
+}
+
+.activity-row-state {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.activity-row[data-attention="true"] .activity-row-state {
+  color: var(--color-warning);
+}
+
+.activity-detail {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.activity-detail:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.activity-detail-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-6);
+}
+
+.activity-detail-header {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+}
+
+.activity-detail-state {
+  margin: 0;
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.activity-section-title {
+  margin: 0;
+  font-size: var(--font-size-subheadline);
+  font-weight: var(--font-weight-semibold);
+}
+
+.activity-instruction {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.activity-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.activity-revise {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.activity-textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 100px;
+  padding: var(--space-3);
+  font: inherit;
+  color: var(--color-text);
+  resize: vertical;
+  background: var(--color-field);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-field);
+}
+
+.activity-textarea:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.activity-events {
+  padding-inline-start: var(--space-6);
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-size-caption);
+  user-select: text;
+}
+
+.activity-empty {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-7);
+  color: var(--color-text-secondary);
+  text-align: center;
+}
+
+.activity-empty p {
+  margin: 0;
+}
+
+.activity-empty-title {
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.activity-notices {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: 0 var(--space-5);
+}
+
+.activity-notices:not(:empty) {
+  padding-block: var(--space-4);
+  border-top: 1px solid var(--color-separator);
+}
+
+.editing-failures {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.editing-failures:empty {
+  display: none;
+}
+
+/* The changes a request retained. */
+.activity-changes {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.activity-file {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.activity-file-path {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0;
+  font-size: var(--font-size-caption);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.activity-source pre:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -1px;
+}
+
+.activity-source summary {
+  font-size: var(--font-size-caption);
+  cursor: default;
+}
+
+.activity-source pre {
+  box-sizing: border-box;
+  height: 180px;
+  padding: var(--space-3);
+  margin: var(--space-2) 0 0;
+  overflow: auto;
+  font-family: var(--font-family-mono);
+  font-size: 12px;
+  user-select: text;
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+/* Activity settings: an overlay panel inside the popover, as the native second popover. */
+.activity-options {
+  position: absolute;
+  top: var(--space-6);
+  right: var(--space-6);
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  width: min(560px, calc(100% - 2 * var(--space-6)));
+  max-height: calc(100% - 2 * var(--space-6));
+  padding: var(--space-6);
+  overflow-y: auto;
+  background: var(--color-popover);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-large);
+  box-shadow:
+    0 8px 24px rgba(0, 0, 0, 0.22),
+    0 1px 3px rgba(0, 0, 0, 0.14);
+}
+
+.activity-options-header,
+.activity-options-source,
+.activity-options-footer {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.activity-options-title {
+  flex: 1 1 auto;
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}
+
+.activity-options-source {
+  justify-content: space-between;
+}
+
+/* The agent mode's note, in Settings and Activity. */
+.agent-mode-note {
+  margin: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+/* The receipt above a composer. */
+/* What a composer shows about its agent requests: the paused indicator, the pending items and
+   the status line, stacked above the input. */
+.editing-receipt-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+/* The paused-queue indicator, in Activity and above an affected composer (DESIGN.md 60). */
+.queue-paused {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-caption);
+}
+
+.activity-panel > .queue-paused {
+  flex: 0 0 auto;
+  margin: 0 var(--space-6) var(--space-4);
+}
+
+.queue-paused-icon {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--color-warning);
+}
+
+.queue-paused-text {
+  display: flex;
+  flex: 1 1 200px;
+  flex-direction: column;
+  min-width: 0;
+  /* The caption keeps Segoe UI's descenders inside its line box. */
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.queue-paused-title {
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.queue-paused-detail {
+  color: var(--color-text-secondary);
+}
+
+.queue-paused-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: var(--space-2);
+  align-items: center;
+  margin-inline-start: auto;
+}
+
+/* A discussion's waiting requests, as pending items above its composer (DESIGN.md 60). */
+.pending-requests {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pending-request {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-4);
+  border: 1px dashed var(--color-separator);
+  border-radius: var(--radius-small);
+  font-size: var(--font-size-caption);
+}
+
+.pending-request-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.pending-request-position {
+  flex: 0 0 auto;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+/* A held follow-up waits for the person: its reason is a badge, shaped like the queue badge. */
+.pending-request-position[data-held="true"] {
+  padding: 0 6px;
+  font-weight: var(--font-weight-medium);
+  line-height: 16px;
+  color: var(--color-text);
+  background: color-mix(in srgb, var(--color-text-secondary) 14%, transparent);
+  border-radius: 8px;
+}
+
+.editing-receipt {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.editing-receipt-text {
+  /* The caption keeps Segoe UI's descenders inside its line box. */
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+/* The position of a waiting request on a discussion row or tab. */
+.queue-badge {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  font-variant-numeric: tabular-nums;
+  line-height: 18px;
+  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--color-text-secondary) 14%, transparent);
+  border-radius: 9px;
+}
+
+@media (forced-colors: active) {
+  .activity-panel,
+  .activity-options,
+  .queue-badge,
+  .pending-request-position[data-held="true"] {
+    border: 1px solid CanvasText;
+  }
+
+  .activity-row[data-drop-target="true"] {
+    box-shadow: 0 -2px 0 0 Highlight;
+  }
+}

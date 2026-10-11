@@ -27,6 +27,13 @@ final class CoalescedRefresh {
         }
     }
 
+    /// Requests a re-read and waits until it and any requests coalesced with it have finished.
+    /// Mutation callers use this before presenting state that depends on the committed change.
+    func refresh() async {
+        request()
+        await task?.value
+    }
+
     /// Drops a pending repeat and lets the running re-read finish.
     func cancel() {
         isRequested = false

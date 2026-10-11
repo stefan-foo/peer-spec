@@ -76,12 +76,67 @@ pub struct DiscussionSummary {
     pub resolved: bool,
     pub latest_message_ordinal: Option<i64>,
     pub is_unread: bool,
+    pub has_unread_agent_reply: bool,
+    /// First commit time of the newest message (UTC ISO 8601); absent without a message.
+    pub last_activity_at: Option<String>,
+    pub preview: Option<DiscussionPreview>,
+    pub attention: Option<DiscussionAttention>,
+    pub group: Option<DiscussionGroup>,
 }
-impl From<core::DiscussionSummary> for DiscussionSummary {
-    fn from(value: core::DiscussionSummary) -> Self {
-        Self {
+
+/// The newest message of a discussion as one bounded line, with its author.
+#[derive(uniffi::Record)]
+pub struct DiscussionPreview {
+    pub author: MessageActor,
+    pub text: String,
+}
+
+/// What a discussion needs from the person, most urgent first; derived by the core.
+#[derive(uniffi::Enum)]
+pub enum DiscussionAttention {
+    Question,
+    Review,
+    RunFailed,
+    QueuePaused,
+}
+impl From<core::DiscussionAttention> for DiscussionAttention {
+    fn from(value: core::DiscussionAttention) -> Self {
+        match value {
+            core::DiscussionAttention::Question => Self::Question,
+            core::DiscussionAttention::Review => Self::Review,
+            core::DiscussionAttention::RunFailed => Self::RunFailed,
+            core::DiscussionAttention::QueuePaused => Self::QueuePaused,
+        }
+    }
+}
+
+/// Exclusive inbox group derived by the core; resolved discussions have none.
+#[derive(uniffi::Enum)]
+pub enum DiscussionGroup {
+    NeedsInput,
+    ReadyForReview,
+    Working,
+    Unread,
+    Recent,
+}
+impl From<core::DiscussionGroup> for DiscussionGroup {
+    fn from(value: core::DiscussionGroup) -> Self {
+        match value {
+            core::DiscussionGroup::NeedsInput => Self::NeedsInput,
+            core::DiscussionGroup::ReadyForReview => Self::ReadyForReview,
+            core::DiscussionGroup::Working => Self::Working,
+            core::DiscussionGroup::Unread => Self::Unread,
+            core::DiscussionGroup::Recent => Self::Recent,
+        }
+    }
+}
+impl TryFrom<core::DiscussionSummary> for DiscussionSummary {
+    type Error = crate::WorkbenchError;
+    /// Refuses a project discussion ([`crate::conversations::owning_specification`]).
+    fn try_from(value: core::DiscussionSummary) -> Result<Self, Self::Error> {
+        Ok(Self {
             id: value.id,
-            specification_id: value.specification_id,
+            specification_id: crate::conversations::owning_specification(value.specification_id)?,
             scope: value.scope.into(),
             title: value.title,
             ordinal: value.ordinal,
@@ -91,7 +146,15 @@ impl From<core::DiscussionSummary> for DiscussionSummary {
             resolved: value.resolved,
             latest_message_ordinal: value.latest_message_ordinal,
             is_unread: value.is_unread,
-        }
+            has_unread_agent_reply: value.has_unread_agent_reply,
+            last_activity_at: value.last_activity_at,
+            preview: value.preview.map(|preview| DiscussionPreview {
+                author: preview.author.into(),
+                text: preview.text,
+            }),
+            attention: value.attention.map(Into::into),
+            group: value.group.map(Into::into),
+        })
     }
 }
 
@@ -103,33 +166,44 @@ pub struct DiscussionPage {
     pub next_cursor: Option<String>,
     pub has_more: bool,
 }
-impl From<core::DiscussionPage> for DiscussionPage {
-    fn from(value: core::DiscussionPage) -> Self {
-        Self {
-            items: value.items.into_iter().map(Into::into).collect(),
+impl TryFrom<core::DiscussionPage> for DiscussionPage {
+    type Error = crate::WorkbenchError;
+    fn try_from(value: core::DiscussionPage) -> Result<Self, Self::Error> {
+        Ok(Self {
+            items: value
+                .items
+                .into_iter()
+                .map(TryInto::try_into)
+                .collect::<Result<_, _>>()?,
             next_cursor: value.next_cursor.map(|cursor| cursor.as_str().to_owned()),
             has_more: value.has_more,
-        }
+        })
     }
 }
 
 /// A conversation with the message a person may still correct and its personal runs: the newest in
 /// progress and the newest of any status. A Single worker's runs are never either.
+///
+/// `newer_containment_policy` is present when the discussion's agent context runs under an older
+/// containment policy than a new context would (D20); starting a new agent context applies it.
 #[derive(uniffi::Record)]
 pub struct ConversationSnapshot {
     pub conversation: Conversation,
     pub editable_message_id: Option<String>,
     pub active_run_id: Option<String>,
     pub latest_run_id: Option<String>,
+    pub newer_containment_policy: Option<crate::agent::ContainmentPolicyNotice>,
 }
-impl From<core::ConversationSnapshot> for ConversationSnapshot {
-    fn from(value: core::ConversationSnapshot) -> Self {
-        Self {
-            conversation: value.conversation.into(),
+impl TryFrom<core::ConversationSnapshot> for ConversationSnapshot {
+    type Error = crate::WorkbenchError;
+    fn try_from(value: core::ConversationSnapshot) -> Result<Self, Self::Error> {
+        Ok(Self {
+            conversation: value.conversation.try_into()?,
             editable_message_id: value.editable_message_id,
             active_run_id: value.active_run_id,
             latest_run_id: value.latest_run_id,
-        }
+            newer_containment_policy: value.newer_containment_policy.map(Into::into),
+        })
     }
 }
 
@@ -202,17 +276,17 @@ impl Workbench {
     ) -> Result<DiscussionPage, WorkbenchError> {
         let inner = self.inner.clone();
         let cursor = cursor.map(core::DiscussionCursor::new);
-        Ok(run(Lane::Interactive, move |_| {
+        run(Lane::Interactive, move |_| {
             inner.discussion_summaries(
                 &specification_id,
-                scope.into(),
+                Some(scope.into()),
                 filter.into(),
                 sort.into(),
                 cursor.as_ref(),
             )
         })
         .await?
-        .into())
+        .try_into()
     }
 
     /// A conversation with its editable message, read in one consistent snapshot.
@@ -221,11 +295,11 @@ impl Workbench {
         conversation_id: String,
     ) -> Result<ConversationSnapshot, WorkbenchError> {
         let inner = self.inner.clone();
-        Ok(run(Lane::Interactive, move |_| {
+        run(Lane::Interactive, move |_| {
             inner.conversation_snapshot(&conversation_id)
         })
         .await?
-        .into())
+        .try_into()
     }
 
     /// One transcript page after the message with ordinal `after` (0 for the first page).

@@ -8,7 +8,7 @@ use crate::review::test_support::ProposalFixture;
 
 fn choice(model: &str, effort: &str) -> AgentChoice {
     AgentChoice {
-        model: model.into(),
+        model: ModelRef::codex(model),
         reasoning_effort: effort.into(),
         integrations: Some(AgentIntegrations {
             mcp_servers_enabled: false,
@@ -20,7 +20,10 @@ fn choice(model: &str, effort: &str) -> AgentChoice {
 
 fn new_discussion(app: &Workbench, specification_id: &str, text: &str) -> String {
     let draft = app
-        .start_chat_draft(specification_id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(specification_id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = app
         .save_draft(&draft.id, draft.revision, "Discussion", text)
@@ -41,10 +44,8 @@ fn select_mode(app: &Workbench, specification_id: &str, mode: EditingMode) {
     let activity = app
         .select_editing_mode(specification_id, mode, activity.revision)
         .unwrap();
-    assert_eq!(app.writer().unwrap().store.connection.execute(
-        "UPDATE editing_specs SET paused=1,reason='Test requires manual intervention',revision=revision+1 WHERE specification_id=?1 AND revision=?2",
-        rusqlite::params![specification_id, activity.revision],
-    ).unwrap(), 1);
+    app.pause_editing_queue(specification_id, activity.revision)
+        .unwrap();
 }
 
 #[test]
@@ -72,10 +73,10 @@ fn concurrent_discussions_freeze_their_own_choices_and_never_write_settings() {
         );
     }
     for (run, (model, effort)) in runs.iter().zip([("model-a", "low"), ("model-b", "max")]) {
-        assert_eq!(run.requested_model, model);
+        assert_eq!(run.requested_model, ModelRef::codex(model));
         assert_eq!(run.requested_reasoning_effort, effort);
         let frozen = admitted_configuration(&app, &run.run_id);
-        assert_eq!(frozen.model, model);
+        assert_eq!(frozen.model, ModelRef::codex(model));
         assert_eq!(frozen.reasoning_effort, effort);
         assert!(!frozen.mcp_servers_enabled && frozen.plugins_enabled && !frozen.skills_enabled);
     }
@@ -100,7 +101,7 @@ fn concurrent_discussions_freeze_their_own_choices_and_never_write_settings() {
             Some(choice("model-c", "high")),
         )
         .unwrap();
-    assert_eq!(replay.requested_model, "model-a");
+    assert_eq!(replay.requested_model, ModelRef::codex("model-a"));
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))
             .unwrap()
@@ -118,7 +119,7 @@ fn saved_discussion_choice_precedes_the_settings_default() {
         crate::conversations::ComposerPreferences {
             mode: crate::conversations::DiscussionComposerMode::Ask,
             model: Some(crate::preferences::InlineChatDefaults {
-                model: "chat-model".into(),
+                model: crate::agent::ModelRef::codex("chat-model"),
                 reasoning_effort: "medium".into(),
             }),
             automatically_apply_edits: None,
@@ -141,7 +142,7 @@ fn saved_discussion_choice_precedes_the_settings_default() {
             None,
         )
         .unwrap();
-    assert_eq!(run.requested_model, "chat-model");
+    assert_eq!(run.requested_model, ModelRef::codex("chat-model"));
     assert_eq!(run.requested_reasoning_effort, "medium");
     await_terminal(&app, &run.run_id);
     assert!(
@@ -173,12 +174,12 @@ fn single_worker_jobs_take_the_worker_selection_at_dispatch_and_persist_it() {
             Some(choice("chat-model", "high")),
         )
         .unwrap();
-    assert_eq!(job.requested_model, "chat-model");
+    assert_eq!(job.requested_model, ModelRef::codex("chat-model"));
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
     app.save_specification_editing_options(
         &fixture.specification_id,
         Some(EditingOptions {
-            worker_model: Some("worker-model".into()),
+            worker_model: Some(crate::agent::ModelRef::codex("worker-model")),
             worker_reasoning: Some("low".into()),
             ..activity.options.clone()
         }),
@@ -198,10 +199,13 @@ fn single_worker_jobs_take_the_worker_selection_at_dispatch_and_persist_it() {
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
     let dispatched = app.agent_run(&job.run_id).unwrap();
-    assert_eq!(dispatched.requested_model, "worker-model");
+    assert_eq!(dispatched.requested_model, ModelRef::codex("worker-model"));
     let frozen = admitted_configuration(&app, &job.run_id);
     assert_eq!(
-        (frozen.model.as_str(), frozen.reasoning_effort.as_str()),
+        (
+            frozen.model.model_id.as_str(),
+            frozen.reasoning_effort.as_str()
+        ),
         ("worker-model", "low"),
         "recovery reads the input that was dispatched"
     );
@@ -213,7 +217,7 @@ fn single_worker_jobs_take_the_worker_selection_at_dispatch_and_persist_it() {
 }
 
 #[test]
-fn shutdown_lists_work_and_preserves_eligible_queues_without_cancelling() {
+fn shutdown_lists_running_and_queued_work_and_pauses_queues_without_cancelling() {
     let fixture = ProposalFixture::new();
     configure(&fixture);
     let app = fixture.app();
@@ -242,16 +246,6 @@ fn shutdown_lists_work_and_preserves_eligible_queues_without_cancelling() {
         );
     }
     app.scheduling.stop_and_join().unwrap();
-    fixture
-        .database()
-        .execute(
-            "UPDATE editing_specs SET paused=0,reason=NULL WHERE specification_id=?1",
-            [&fixture.specification_id],
-        )
-        .unwrap();
-    let lease = ownership::RunLease::acquire(&fixture.root.join("state"), &fixture.run_id)
-        .unwrap()
-        .unwrap();
     // A running turn of another discussion, as its reservation records it.
     fixture.database().execute(
         "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id) VALUES(?1,?2,?3,'fixture-owner')",
@@ -269,14 +263,18 @@ fn shutdown_lists_work_and_preserves_eligible_queues_without_cancelling() {
 
     app.stop_all_agents().unwrap();
     let activity = app.editing_activity(&fixture.specification_id).unwrap();
-    assert!(!activity.paused);
-    assert_eq!(activity.reason, None);
+    assert!(activity.paused);
+    // The person had paused the queue (`select_mode`); shutdown keeps that reason (D41).
+    assert_eq!(
+        activity.pause_reason,
+        Some(scheduling::QueuePauseReason::User)
+    );
     for job in &queued {
         let job = activity.jobs.iter().find(|j| &j.job_id == job).unwrap();
         assert_eq!(
             job.state,
             scheduling::EditingJobState::Queued,
-            "retained for explicit startup activation"
+            "paused, not cancelled"
         );
     }
     assert!(app.prepare_shutdown().unwrap().running_turns[0].stop_requested);
@@ -285,25 +283,13 @@ fn shutdown_lists_work_and_preserves_eligible_queues_without_cancelling() {
         .database()
         .execute("DELETE FROM agent_reservations", [])
         .unwrap();
-    drop(lease);
     app.close().unwrap();
     drop(app);
     let reopened = fixture.app();
     let activity = reopened
         .editing_activity(&fixture.specification_id)
         .unwrap();
-    assert!(
-        !activity.paused,
-        "shutdown introduces no durable error hold"
-    );
-    assert_eq!(
-        activity
-            .jobs
-            .iter()
-            .filter(|j| j.state == scheduling::EditingJobState::Queued)
-            .count(),
-        2
-    );
+    assert!(activity.paused, "the queue stays paused after restart");
 }
 
 #[test]
@@ -369,10 +355,19 @@ fn close_releases_the_directory_and_wakes_pending_waits_while_references_remain(
     std::thread::scope(|scope| {
         let waiter = scope.spawn(|| {
             let started = Instant::now();
-            let result = crate::execution::tests::block_on(
-                app.wait_for_changes(after, Duration::from_secs(30)),
-            );
-            (result, started.elapsed())
+            // Closing announces the collaboration state first; the wait then ends as closed.
+            let mut after = after;
+            loop {
+                let result = crate::execution::tests::block_on(
+                    app.wait_for_changes(after, Duration::from_secs(30)),
+                );
+                match &result {
+                    Ok(notices) if !notices.is_empty() => {
+                        after = notices.last().unwrap().sequence;
+                    }
+                    _ => return (result, started.elapsed()),
+                }
+            }
         });
         // Let the wait register before closing; an early close is also refused at once.
         std::thread::sleep(Duration::from_millis(200));

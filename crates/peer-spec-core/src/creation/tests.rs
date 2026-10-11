@@ -22,9 +22,13 @@ impl Fixture {
     }
 
     fn project(&self, app: &Workbench) -> String {
-        app.add_project(self.root.join("project").to_str().unwrap(), "Project")
-            .unwrap()
-            .project_id
+        app.add_project(
+            self.root.join("project").to_str().unwrap(),
+            "Project",
+            crate::ProjectTrust::Trusted,
+        )
+        .unwrap()
+        .project_id
     }
 
     fn create(
@@ -80,6 +84,57 @@ enum Expected {
     Abandoned,
     /// The folder was (or is now) published and registered.
     Registered,
+}
+
+#[test]
+fn an_interrupted_schema_15_readme_creation_recovers_after_the_manifest_upgrade() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let project = fixture.project(&app);
+    let crash = faults::arm(
+        app.data_directory(),
+        StepKind::PublishIntent,
+        Phase::AfterRecord,
+        1,
+    );
+    assert!(
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            || fixture.create(&app, &project, "Old")
+        ))
+        .is_err()
+    );
+    assert!(crash.fired());
+    drop(app);
+    let db = rusqlite::Connection::open(fixture.root.join("state/workbench.sqlite")).unwrap();
+    db.execute_batch(
+        "BEGIN IMMEDIATE;
+        DROP TRIGGER operation_steps_no_delete;
+        DELETE FROM operation_steps WHERE kind='Verified';
+        CREATE TRIGGER operation_steps_no_delete BEFORE DELETE ON operation_steps
+        BEGIN SELECT RAISE(ABORT,'Operation steps are append-only.'); END;
+        ALTER TABLE creation_operations ADD COLUMN readme_digest TEXT NOT NULL DEFAULT '';
+        UPDATE creation_operations SET readme_digest=json_extract(manifest,'$[0].digest');
+        ALTER TABLE creation_operations DROP COLUMN manifest;
+        ALTER TABLE creation_operations DROP COLUMN creation_proposal_id;
+        ALTER TABLE creation_operations DROP COLUMN specification_id;
+        ALTER TABLE agent_result_receipts DROP COLUMN creation_proposal_id;
+        DROP TABLE creation_proposals;
+        DROP TABLE collaboration_capability; DROP TABLE known_people; DROP TABLE known_hosts;
+        ALTER TABLE editing_jobs DROP COLUMN session_stop_until;
+        PRAGMA user_version=15; COMMIT;",
+    )
+    .unwrap();
+    drop(db);
+    let app = fixture.app();
+    assert_eq!(fixture.state(), ["complete"]);
+    assert_eq!(
+        std::fs::read(fixture.root.join("project/specs/Old/README.md")).unwrap(),
+        b"# Old\n"
+    );
+    assert_eq!(
+        app.list_catalog().unwrap().projects[0].specifications.len(),
+        1
+    );
 }
 
 const CRASH_POINTS: [(StepKind, Phase, Expected); 16] = [
@@ -255,6 +310,52 @@ fn a_failed_creation_is_offered_for_discard_and_blocks_neither_creation_nor_remo
 }
 
 #[test]
+fn os_metadata_does_not_block_cleanup_or_publication_of_an_owned_stage() {
+    for (kind, expected) in [
+        (StepKind::Staged, Expected::Abandoned),
+        (StepKind::PublishIntent, Expected::Registered),
+    ] {
+        let fixture = Fixture::new();
+        let app = fixture.app();
+        let project = fixture.project(&app);
+        let crash = faults::arm(app.data_directory(), kind, Phase::AfterRecord, 1);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                fixture.create(&app, &project, "Created")
+            }))
+            .is_err()
+        );
+        assert!(crash.fired());
+        drop(app);
+        let stage = fixture.stages().remove(0);
+        for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+            std::fs::write(stage.join(name), "OS metadata").unwrap();
+        }
+        let app = fixture.app();
+        assert!(fixture.stages().is_empty());
+        assert!(app.recovery_blockers().unwrap().is_empty());
+        match expected {
+            Expected::Abandoned => assert_eq!(fixture.state(), ["abandoned"]),
+            Expected::Registered => {
+                assert_eq!(fixture.state(), ["complete"]);
+                let target = fixture.root.join("project/specs/Created");
+                assert_eq!(
+                    std::fs::read(target.join("README.md")).unwrap(),
+                    b"# Created\n"
+                );
+                for name in [".DS_Store", "Thumbs.db", "Desktop.INI"] {
+                    assert_eq!(
+                        std::fs::read_to_string(target.join(name)).unwrap(),
+                        "OS metadata"
+                    );
+                }
+            }
+            Expected::NotAdmitted => unreachable!(),
+        }
+    }
+}
+
+#[test]
 fn a_bad_creation_journal_opens_with_a_discardable_blocker() {
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -264,8 +365,8 @@ fn a_bad_creation_journal_opens_with_a_discardable_blocker() {
     let operation = uuid::Uuid::new_v4().to_string();
     database
         .execute(
-            "INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest)
-             VALUES(?1,?2,'specs/Broken','specs/.peer-spec-create-x','preparing','not json','Broken','digest')",
+            "INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,manifest)
+             VALUES(?1,?2,'specs/Broken','specs/.peer-spec-create-x','preparing','not json','Broken','[]')",
             rusqlite::params![operation, project],
         )
         .unwrap();

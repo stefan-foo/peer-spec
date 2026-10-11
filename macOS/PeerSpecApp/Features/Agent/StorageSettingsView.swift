@@ -69,7 +69,7 @@ final class StorageSettings: ObservableObject {
     }
 
     /// Runs one storage request under an operation identifier that `cancel` can reach.
-    private func perform<Value>(_ request: (String) async throws -> Value) async throws -> Value {
+    private func perform<Value>(_ request: @MainActor (String) async throws -> Value) async throws -> Value {
         let id = UUID().uuidString
         operationID = id
         defer { if operationID == id { operationID = nil } }

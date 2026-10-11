@@ -11,6 +11,7 @@ pub struct ProposedEdit {
 
 /// A decision does not resolve its originating conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ProposalStatus {
     Pending,
     Accepted,
@@ -26,6 +27,7 @@ pub enum ProposalStatus {
 /// `Applied` (every file installed), `Failed` (no file changed), `Reverted` (installed files were
 /// swapped back) and `Abandoned` (released by the user with every file kept as found).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceOperationStatus {
     Preparing,
     Applied,
@@ -37,6 +39,7 @@ pub enum SourceOperationStatus {
 
 /// Why an operation needs a decision, which also fixes the actions it offers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceRecoveryKind {
     /// Some files were installed and others not, or an installed file no longer verifies:
     /// Complete, Revert and Abandon (keep files) apply.
@@ -62,6 +65,7 @@ impl SourceRecoveryKind {
 
 /// A user-confirmed resolution of an operation that needs recovery (REQ-049.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SourceRecoveryAction {
     /// Install the remaining files, then settle `Applied`.
     Complete,
@@ -73,13 +77,17 @@ pub enum SourceRecoveryAction {
 
 /// Bounded history rows retain the exact immutable version and acceptance-group identity.
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalSummary {
     pub ordinal: i64,
     pub proposal_id: String,
     pub predecessor_id: Option<String>,
     pub conversation_id: String,
     pub specification_id: String,
-    pub run_id: String,
+    /// Who proposed it. Flattened so that a local run's summary keeps its original `run_id`
+    /// field in retained evidence and admission inputs.
+    #[serde(flatten)]
+    pub origin: ProposalOrigin,
     pub rationale: String,
     pub group_digest: String,
     pub base_revision: String,
@@ -92,8 +100,72 @@ pub struct ProposalSummary {
     pub after_message_id: Option<String>,
 }
 
+/// Where an immutable proposal came from (SPEC-009 design, "Persistence and compatibility").
+///
+/// Serialized without a tag: a local run is the original `{"run_id": …}` shape of every proposal
+/// retained before schema 23, and a peer publication is `{"publication": {…}}`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProposalOrigin {
+    /// An agent run on this device (`proposals.run_id`, a real `agent_runs` row).
+    LocalRun { run_id: String },
+    /// An Editor's agent edit that the host of a shared specification received (D12). No local
+    /// run exists; the submitter is authenticated, the agent is the submitter's claim.
+    PeerPublication { publication: PeerPublication },
+}
+
+impl ProposalOrigin {
+    /// The originating local run, `None` for a peer publication.
+    pub fn run_id(&self) -> Option<&str> {
+        match self {
+            Self::LocalRun { run_id } => Some(run_id),
+            Self::PeerPublication { .. } => None,
+        }
+    }
+
+    /// The peer publication, `None` for a local run.
+    pub fn publication(&self) -> Option<&PeerPublication> {
+        match self {
+            Self::LocalRun { .. } => None,
+            Self::PeerPublication { publication } => Some(publication),
+        }
+    }
+}
+
+/// The evidence of a peer publication: the authenticated submitter as recorded when the host
+/// received it, the agent the submitter claims wrote the edit, and the shared session operation
+/// that carried it. Interfaces show the proposer as "‹provider› · ‹person›'s agent"; whoever
+/// decides it on this device is the acceptor.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct PeerPublication {
+    /// The submitter (`people.id`), never the own person.
+    pub person_id: String,
+    /// The submitter's name when the host received the edit.
+    pub person_label: String,
+    /// Claimed agent provider (stored provider id, for example `codex`).
+    pub agent_provider: String,
+    /// Claimed agent model.
+    pub agent_model: String,
+    /// The shared session (UUID) and the submitter's operation (UUID) that carried the edit.
+    pub session: String,
+    pub operation: String,
+}
+
+/// Current proposal versions and remaining affected files of one specification, from one database
+/// snapshot. Includes resolved discussions and blocked decisions; excludes superseded versions.
+/// File paths come from retained replacements, so discovery never reads canonical source.
+#[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct OutstandingProposals {
+    pub proposals: Vec<ProposalSummary>,
+    pub affected_paths: Vec<String>,
+}
+
 /// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalFile {
     pub relative_path: String,
     pub before_source: String,
@@ -107,6 +179,7 @@ pub struct ProposalFile {
 /// One contiguous line edit in the displayed preview, identified by its exact bytes and offsets.
 /// Context rows are presentation only; acceptance revalidates the ID and complete preview digest.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalBlock {
     pub id: String,
     pub before_start: u64,
@@ -117,6 +190,7 @@ pub struct ProposalBlock {
 
 /// A review reads retained objects even when the canonical folder is unavailable or has changed.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalDetail {
     pub summary: ProposalSummary,
     pub files: Vec<ProposalFile>,
@@ -130,6 +204,7 @@ pub struct ProposalDetail {
 
 /// First stable conflict observation retains raw bytes, including invalid UTF-8 or an absent file.
 #[derive(Clone, Debug, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalCurrentFile {
     pub relative_path: String,
     pub bytes: Option<Vec<u8>>,

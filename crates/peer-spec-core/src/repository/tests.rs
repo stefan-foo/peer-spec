@@ -1,5 +1,5 @@
 use super::*;
-use std::{path::PathBuf, process::Command};
+use std::path::PathBuf;
 
 /// Disposable real repository; fixtures never modify the developer's checkout or global Git config.
 struct Fixture {
@@ -28,9 +28,10 @@ impl Fixture {
         )
     }
     fn new() -> Self {
-        let base = std::env::temp_dir().join(format!("peer-git-{}", uuid::Uuid::new_v4()));
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-git-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&base).unwrap();
-        let base = base.canonicalize().unwrap();
+        let base = crate::platform::canonicalize(&base).unwrap();
         let repo = base.join("repository with spaces");
         std::fs::create_dir_all(repo.join(".specs/shared")).unwrap();
         std::fs::write(
@@ -58,7 +59,11 @@ impl Fixture {
         git(&repo, &["switch", "main"]);
         let app = Workbench::new(base.join("state").to_str().unwrap()).unwrap();
         let project_id = app
-            .add_project(repo.to_str().unwrap(), "Repository")
+            .add_project(
+                repo.to_str().unwrap(),
+                "Repository",
+                crate::ProjectTrust::Trusted,
+            )
             .unwrap()
             .project_id;
         Self {
@@ -218,7 +223,7 @@ fn repository_managed_worktrees_refuse_redirected_or_unavailable_storage() {
     std::fs::remove_file(&managed).unwrap();
     let outside = f.base.join("outside");
     std::fs::create_dir(&outside).unwrap();
-    std::os::unix::fs::symlink(&outside, &managed).unwrap();
+    crate::platform::symlink(&outside, &managed).unwrap();
     assert!(matches!(create(), Err(WorkbenchError::Conflict(_))));
     assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
     assert_eq!(f.snapshot().worktrees.len(), 1);
@@ -380,7 +385,11 @@ fn deletion_preserves_unreferenced_detached_commits_and_application_state() {
     let preview = f.deletion_preview(&path).unwrap();
     let nested_state = Workbench::new(path.join("app-state").to_str().unwrap()).unwrap();
     let source = nested_state
-        .add_project(f.repo.to_str().unwrap(), "Source")
+        .add_project(
+            f.repo.to_str().unwrap(),
+            "Source",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert!(
         nested_state
@@ -393,6 +402,13 @@ fn deletion_preserves_unreferenced_detached_commits_and_application_state() {
     );
     drop(nested_state);
     std::fs::remove_dir_all(path.join("app-state")).unwrap();
+    // Where Start fresh needs a sibling lock (Windows, SPEC-008 T1.14), it is application state
+    // in the worktree too.
+    match std::fs::remove_file(path.join("app-state.start-fresh.lock")) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => panic!("{error}"),
+    }
     f.delete(&preview).unwrap();
     assert!(!git(&f.repo, &["rev-parse", "saved-detached-work"]).is_empty());
 }
@@ -407,7 +423,7 @@ fn deletion_refuses_pending_creation_in_an_affected_project() {
     let preview = f.deletion_preview(&path).unwrap();
     {
         let state = f.app().writer().unwrap();
-        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES('pending-delete',?1,'target','stage','preparing','[]','Title','digest')", [&added.project_id]).unwrap();
+        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,manifest) VALUES('pending-delete',?1,'target','stage','preparing','[]','Title',json_array(json_object('relative_path','README.md','digest','digest')))", [&added.project_id]).unwrap();
     }
     assert!(matches!(
         f.delete(&preview),
@@ -429,19 +445,8 @@ impl Drop for Fixture {
     }
 }
 fn git(root: &Path, args: &[&str]) -> String {
-    let out = Command::new("/usr/bin/git")
-        .args([
-            "-c",
-            "user.name=Peer Spec",
-            "-c",
-            "user.email=test@example.invalid",
-            "-c",
-            "commit.gpgsign=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-C",
-        ])
-        .arg(root)
+    let out = crate::test_support::git::command(root)
+        .args(["-c", "core.hooksPath=/dev/null"])
         .args(args)
         .output()
         .unwrap();
@@ -454,6 +459,7 @@ fn git(root: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim_end().into()
 }
 
+#[cfg_attr(not(unix), ignore = "a newline in a folder name is Unix-only")]
 #[test]
 fn repository_worktrees_keep_distinct_specs_and_history_and_reopen_without_duplicates() {
     let mut f = Fixture::new();
@@ -548,6 +554,7 @@ fn repository_switch_reconciles_inventory_and_invalidates_previews() {
             &old.revision,
             "refs/heads/feature/review",
             None,
+            &test_operation(),
             &Cancellation::new(),
         )
         .unwrap();
@@ -589,6 +596,7 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
                 &old.revision,
                 "refs/heads/feature/review",
                 None,
+                &test_operation(),
                 &Cancellation::new()
             )
             .is_err()
@@ -607,6 +615,7 @@ fn repository_dirty_refusal_and_stale_revision_preserve_source() {
             &old.revision,
             "refs/heads/main",
             None,
+            &test_operation(),
             &Cancellation::new()
         ),
         Err(WorkbenchError::Conflict(_))
@@ -644,6 +653,7 @@ fn repository_checked_out_branch_refuses_reuse_and_explicit_detached_copy_works(
                 &f.snapshot().revision,
                 "refs/heads/feature/review",
                 None,
+                &test_operation(),
                 &Cancellation::new()
             )
             .is_err()
@@ -694,7 +704,11 @@ fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     let f = Fixture::new();
     let sub = f
         .app()
-        .add_project(f.repo.join(".specs").to_str().unwrap(), "Specifications")
+        .add_project(
+            f.repo.join(".specs").to_str().unwrap(),
+            "Specifications",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     f.app()
         .set_project_roots(&sub.project_id, vec!["shared".into()])
@@ -735,6 +749,48 @@ fn repository_subdirectory_projects_copy_configured_discovery_roots_only() {
     );
 }
 
+/// SCN-229: a worktree that Git recorded in another spelling (letter case on Windows) is matched
+/// by identity, opens as the canonical folder, and can be deleted.
+#[test]
+fn a_worktree_recorded_in_another_spelling_is_matched_by_identity() {
+    let f = Fixture::new();
+    let feature = f.base.join("feature spelling");
+    let recorded = crate::platform::fixtures::alternate_spelling(&f.base).join("feature spelling");
+    git(
+        &f.repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            recorded.to_str().unwrap(),
+            "feature/review",
+        ],
+    );
+    let snapshot = f.snapshot();
+    let tree = snapshot
+        .worktrees
+        .iter()
+        .find(|w| Path::new(&w.path).file_name() == feature.file_name())
+        .unwrap();
+    // Reported paths use the platform's separators, whatever spelling Git printed.
+    assert!(Path::new(&tree.path).is_absolute());
+    let opened = f
+        .app()
+        .open_repository_worktree(&f.project_id, &tree.path, &Cancellation::new())
+        .unwrap();
+    let row = opened
+        .catalog
+        .projects
+        .iter()
+        .find(|p| p.id == opened.project_id)
+        .unwrap();
+    assert_eq!(row.path, feature.to_str().unwrap());
+    let preview = f.deletion_preview(Path::new(&tree.path)).unwrap();
+    assert_eq!(preview.root, feature.to_str().unwrap());
+    f.delete(&preview).unwrap();
+    assert!(!feature.exists());
+}
+
 #[test]
 fn repository_non_git_and_unborn_head_remain_explicit() {
     let f = Fixture::new();
@@ -742,7 +798,11 @@ fn repository_non_git_and_unborn_head_remain_explicit() {
     std::fs::create_dir(&folder).unwrap();
     let added = f
         .app()
-        .add_project(folder.to_str().unwrap(), "Plain")
+        .add_project(
+            folder.to_str().unwrap(),
+            "Plain",
+            crate::ProjectTrust::Trusted,
+        )
         .unwrap();
     assert!(
         f.app()
@@ -902,7 +962,7 @@ fn repository_fetch_and_remote_tracking_checkout_do_not_change_the_original_feat
     git(&f.repo, &["branch", "-D", "feature/review"]);
     let fetched = f
         .app()
-        .fetch_repository_branches(&f.project_id, &Cancellation::new())
+        .fetch_repository_branches(&f.project_id, &test_operation(), &Cancellation::new())
         .unwrap();
     assert_eq!(fetched.branch.as_deref(), Some("main"));
     assert!(
@@ -934,7 +994,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
     let before = f.snapshot();
     {
         let state = f.app().writer().unwrap();
-        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest) VALUES('pending',?1,'target','stage','preparing','[]','Title','digest')", [&f.project_id]).unwrap();
+        state.store.connection.execute("INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,manifest) VALUES('pending',?1,'target','stage','preparing','[]','Title',json_array(json_object('relative_path','README.md','digest','digest')))", [&f.project_id]).unwrap();
     }
     assert!(matches!(
         f.app().switch_repository_branch(
@@ -943,6 +1003,7 @@ fn repository_pending_creation_blocks_checkout_and_cancelled_commands_do_not_cre
             &before.revision,
             "refs/heads/feature/review",
             None,
+            &test_operation(),
             &Cancellation::new()
         ),
         Err(WorkbenchError::RecoveryRequired(_))
@@ -989,7 +1050,10 @@ fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails(
         .clone();
     let draft = f
         .app()
-        .start_chat_draft(&spec.id, &uuid::Uuid::new_v4().to_string())
+        .start_chat_draft(
+            &crate::conversations::DiscussionOwner::specification(&spec.id),
+            &uuid::Uuid::new_v4().to_string(),
+        )
         .unwrap();
     let draft = f
         .app()
@@ -1034,6 +1098,7 @@ fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails(
                 &before.revision,
                 "refs/heads/feature/review",
                 None,
+                &test_operation(),
                 &Cancellation::new(),
             )
         });
@@ -1075,7 +1140,8 @@ fn checkout_reservation_refuses_agent_admission_and_is_released_after_git_fails(
 }
 
 /// SCN-216: a fetch whose remote cannot be reached is a network failure, not a conflict or
-/// recovery. The remote is a local port that was just released, so nothing listens on it.
+/// recovery. The remote is a local port that was just released, so nothing listens on it. It
+/// uses HTTP because the policy refuses `git://` on every invocation (P7).
 #[test]
 fn fetch_from_an_unreachable_remote_is_a_network_failure() {
     let f = Fixture::new();
@@ -1090,12 +1156,12 @@ fn fetch_from_an_unreachable_remote_is_a_network_failure() {
             "remote",
             "add",
             "origin",
-            &format!("git://127.0.0.1:{port}/repository.git"),
+            &format!("http://127.0.0.1:{port}/repository.git"),
         ],
     );
     let error = f
         .app()
-        .fetch_repository_branches(&f.project_id, &Cancellation::new())
+        .fetch_repository_branches(&f.project_id, &test_operation(), &Cancellation::new())
         .unwrap_err();
     assert!(
         matches!(
@@ -1206,9 +1272,136 @@ fn switch_cancels_scans_under_its_checkout_root() {
             &old.revision,
             "refs/heads/feature/review",
             None,
+            &test_operation(),
             &Cancellation::new(),
         )
         .unwrap();
     assert!(nested.is_cancelled());
     assert!(!sibling.is_cancelled());
+}
+
+/// The identifier a user Git command is registered under in these tests.
+fn test_operation() -> OperationId {
+    OperationId::new("test-operation").unwrap()
+}
+
+/// The progress notices published so far for `operation`.
+fn progress_notices(app: &Workbench, operation: &OperationId) -> Vec<OperationProgress> {
+    crate::execution::tests::block_on(app.wait_for_changes(0, std::time::Duration::ZERO))
+        .unwrap()
+        .into_iter()
+        .filter_map(|notice| match notice.kind {
+            ChangeKind::OperationProgressed {
+                operation_id,
+                progress,
+            } if operation_id == operation.as_str() => Some(progress),
+            _ => None,
+        })
+        .collect()
+}
+
+/// DR-18: a fetch publishes Git's `--progress` output as progress notices of its operation, and
+/// the progress lines stay out of the result.
+#[test]
+fn fetch_publishes_git_progress_for_its_operation() {
+    let f = Fixture::new();
+    // A remote with objects the repository lacks, so the fetch transfers (and reports) them.
+    let remote = f.base.join("remote");
+    std::fs::create_dir_all(&remote).unwrap();
+    git(&remote, &["init", "--initial-branch=main"]);
+    for index in 0..20 {
+        std::fs::write(remote.join(format!("{index}.md")), format!("# {index}\n")).unwrap();
+    }
+    git(&remote, &["add", "."]);
+    git(&remote, &["commit", "-m", "Remote"]);
+    git(
+        &f.repo,
+        &["remote", "add", "origin", remote.to_str().unwrap()],
+    );
+    let operation = test_operation();
+    let fetched = f
+        .app()
+        .fetch_repository_branches(&f.project_id, &operation, &Cancellation::new())
+        .unwrap();
+    assert!(
+        fetched
+            .branches
+            .iter()
+            .any(|b| b.reference == "refs/remotes/origin/main")
+    );
+    let progress = progress_notices(f.app(), &operation);
+    assert!(
+        progress
+            .iter()
+            .any(|p| p.total.is_some_and(|total| p.completed == total)),
+        "a finished phase is always reported: {progress:?}"
+    );
+}
+
+/// REQ-055.2–055.3, REQ-060.5: a fetch that hangs on its remote is not ended by a time limit;
+/// the user's cancel stops Git, the result is an interruption that names the fetch and
+/// reports the lock file present in the repository, and the lock file is left in place.
+/// The remote is a listener that never answers, so the fetch waits until it is stopped.
+#[test]
+fn cancelling_a_hanging_fetch_interrupts_git_and_reports_leftover_locks() {
+    let f = Fixture::new();
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    git(
+        &f.repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            &format!("http://127.0.0.1:{port}/repository.git"),
+        ],
+    );
+    // Stands in for the index lock of an earlier Git that was killed while writing.
+    let lock = f.repo.join(".git").join("index.lock");
+    std::fs::write(&lock, "").unwrap();
+    let cancellation = Cancellation::new();
+    // Cancels once Git's request reached the remote and has waited a while, holding the
+    // connection open without answering.
+    let cancel = {
+        let cancellation = cancellation.clone();
+        std::thread::spawn(move || {
+            // Bounded, so a fetch that fails before connecting fails the test instead of
+            // hanging it.
+            listener.set_nonblocking(true).unwrap();
+            let waiting = std::time::Instant::now();
+            let connection = loop {
+                match listener.accept() {
+                    Ok((connection, _)) => break Some(connection),
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && waiting.elapsed() < std::time::Duration::from_secs(60) =>
+                    {
+                        std::thread::sleep(std::time::Duration::from_millis(20));
+                    }
+                    Err(_) => break None,
+                }
+            };
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            let stopping = std::time::Instant::now();
+            cancellation.cancel();
+            (connection, stopping)
+        })
+    };
+    let error = f
+        .app()
+        .fetch_repository_branches(&f.project_id, &test_operation(), &cancellation)
+        .unwrap_err();
+    let (connection, stopping) = cancel.join().unwrap();
+    assert!(stopping.elapsed() < std::time::Duration::from_secs(15));
+    let WorkbenchError::GitFailed {
+        kind: crate::GitFailureKind::Interrupted,
+        detail,
+    } = &error
+    else {
+        panic!("{error:?}");
+    };
+    assert!(detail.starts_with("Fetch was cancelled"), "{detail}");
+    assert!(detail.contains(&lock.display().to_string()), "{detail}");
+    assert!(lock.exists(), "lock files are reported, never deleted");
+    drop(connection);
 }

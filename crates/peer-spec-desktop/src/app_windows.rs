@@ -1,0 +1,385 @@
+//! Application windows and their labels. Capabilities (`capabilities/main.json`) grant commands
+//! by label, so every application window is created here with a label they name: the main window
+//! and detached discussion windows (`discussion-<id>`, T3.1). The content frame
+//! ([`crate::content`]) is not a window and is never named.
+//!
+//! Application windows show the packaged interface only: navigation away from the application
+//! origin is cancelled and pop-up windows are denied, because CEF otherwise allows both.
+//!
+//! Window chrome (D36, `desktop/DESIGN.md`): the interface draws one unified title-bar toolbar.
+//! On Windows the window has no system decorations and the interface draws the caption buttons
+//! (`capabilities/window-chrome-windows.json` grants exactly the window commands they need); on
+//! macOS the title bar is transparent over the interface and the traffic lights stay native
+//! (`window-chrome-macos.json`); Linux keeps the desktop environment's decorations. The interface
+//! mirrors this choice in `desktop/src/app/windowChrome.ts`. A detached discussion window keeps the
+//! system title bar on every OS, like the native app's discussion window: it shows the discussion's
+//! title, has no toolbar to draw and needs no window command beyond closing itself and setting its
+//! title (`capabilities/window-discussion.json`).
+//!
+//! The main window is the application window: when it is destroyed the application exits, and
+//! with it every detached discussion window. Closing it quits on Windows and Linux and hides it on
+//! macOS ([`on_main_window_event`]).
+
+use tauri::webview::NewWindowResponse;
+use tauri::{
+    App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Runtime, Url, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder, WindowEvent,
+};
+
+use crate::state::LaunchedWorkbench;
+use crate::window_state::{self, Area, WindowStateTracker};
+
+/// Label of the main window.
+pub(crate) const MAIN: &str = "main";
+
+/// Label prefix of detached discussion windows; `capabilities/main.json` names `discussion-*`.
+const DISCUSSION_PREFIX: &str = "discussion-";
+
+/// The query parameter of a detached discussion window's address that carries the discussion's id.
+/// The interface reads it at startup (`desktop/src/app/windowRoute.ts`); change both together.
+const DISCUSSION_QUERY: &str = "discussion";
+
+/// The size a detached discussion window opens at, as in the native app (680x700 points).
+const DISCUSSION_SIZE: (f64, f64) = (680.0, 700.0);
+
+/// The smallest the main window can be, as in the native app (900x600 points). The reader (360)
+/// and the open Discussions pane (480) fit side by side; the interface hides the sidebar while
+/// they would not fit beside it (`desktop/src/app/discussionsRoom.ts`).
+const MAIN_MINIMUM_SIZE: (f64, f64) = (900.0, 600.0);
+
+/// The smallest a detached discussion window can be: room for the thread's header actions and a
+/// few lines of transcript.
+const DISCUSSION_MINIMUM_SIZE: (f64, f64) = (420.0, 320.0);
+
+/// Creates the main window showing the packaged interface, at the geometry the data directory
+/// remembers ([`window_state`]).
+pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
+    let development_server = development_server(app);
+    let saved = app
+        .state::<LaunchedWorkbench>()
+        .opened_data_directory()
+        .and_then(|directory| window_state::load(&directory));
+    let monitors: Vec<Area> = app
+        .available_monitors()?
+        .iter()
+        .map(|monitor| {
+            let work = monitor.work_area();
+            Area {
+                x: work.position.x,
+                y: work.position.y,
+                width: work.size.width,
+                height: work.size.height,
+            }
+        })
+        .collect();
+    let restored = saved.and_then(|state| window_state::placement(state, &monitors));
+    app.manage(WindowStateTracker::starting_at(restored));
+
+    let builder = WebviewWindowBuilder::new(app, MAIN, WebviewUrl::App("index.html".into()))
+        .title("Peer Spec")
+        .inner_size(1200.0, 800.0)
+        .min_inner_size(MAIN_MINIMUM_SIZE.0, MAIN_MINIMUM_SIZE.1)
+        .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        // The CEF runtime injects its file drag-and-drop script into every document a custom
+        // protocol serves, subframes included, and adds the script's hash to their CSP. Without
+        // the handler the content frame (crate::content) receives no script but its own.
+        .disable_drag_drop_handler();
+    let window = with_application_chrome(builder).build()?;
+    if let Some(area) = restored {
+        // Position first: moving onto a monitor with another scale factor rescales the window,
+        // so the saved physical size is applied once the window is on its monitor.
+        window.set_position(PhysicalPosition::new(area.x, area.y))?;
+        window.set_size(PhysicalSize::new(area.width, area.height))?;
+    }
+    if saved.is_some_and(|state| state.maximized) {
+        window.maximize()?;
+    }
+    Ok(())
+}
+
+/// The development server that replaces the packaged interface in development builds.
+fn development_server<M: Manager<R>, R: Runtime>(manager: &M) -> Option<Url> {
+    tauri::is_dev()
+        .then(|| manager.config().build.dev_url.clone())
+        .flatten()
+}
+
+/// Brings the main window to the front, restoring it when it is minimized. A second launch for the
+/// same data directory ends in this call (D25).
+pub(crate) fn focus_main<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window(MAIN) else {
+        return Ok(());
+    };
+    bring_forward(&window)
+}
+
+fn bring_forward<R: Runtime>(window: &WebviewWindow<R>) -> tauri::Result<()> {
+    if window.is_minimized()? {
+        window.unminimize()?;
+    }
+    window.show()?;
+    window.set_focus()
+}
+
+/// Whether `label` names an application window (the main window or a detached discussion window,
+/// `discussion-<id>`): the windows that show the content surface and may load its protocols.
+pub(crate) fn is_application_window(label: &str) -> bool {
+    label == MAIN || label.starts_with(DISCUSSION_PREFIX)
+}
+
+/// The label of the detached window of discussion `conversation_id`. Conversation ids are UUIDs,
+/// which a label may contain, so one discussion has one label and so one window.
+fn discussion_label(conversation_id: &str) -> String {
+    format!("{DISCUSSION_PREFIX}{conversation_id}")
+}
+
+/// Opens the detached window of a discussion, or brings its window forward when it is already
+/// open. The window loads the same packaged interface as the main window; the interface reads the
+/// discussion's id from the address ([`DISCUSSION_QUERY`]) and shows that discussion's page.
+/// `title` is the window's title until the interface sets the discussion's current one.
+pub(crate) fn open_discussion<R: Runtime>(
+    app: &AppHandle<R>,
+    conversation_id: &str,
+    title: &str,
+) -> tauri::Result<()> {
+    let label = discussion_label(conversation_id);
+    if let Some(window) = app.get_webview_window(&label) {
+        return bring_forward(&window);
+    }
+    let development_server = development_server(app);
+    let address = format!("index.html?{DISCUSSION_QUERY}={conversation_id}");
+    let built = WebviewWindowBuilder::new(app, &label, WebviewUrl::App(address.into()))
+        .title(if title.trim().is_empty() {
+            "Untitled discussion"
+        } else {
+            title
+        })
+        .inner_size(DISCUSSION_SIZE.0, DISCUSSION_SIZE.1)
+        .min_inner_size(DISCUSSION_MINIMUM_SIZE.0, DISCUSSION_MINIMUM_SIZE.1)
+        .center()
+        .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
+        .on_new_window(|_, _| NewWindowResponse::Deny)
+        // As for the main window: the content frame must receive no script but its own.
+        .disable_drag_drop_handler()
+        .build();
+    match built {
+        Ok(_) => Ok(()),
+        // A second request for the same discussion can arrive while the first window is created.
+        Err(error) => match app.get_webview_window(&label) {
+            Some(window) => bring_forward(&window),
+            None => Err(error),
+        },
+    }
+}
+
+/// Applies each OS's rule for closing the main window (T3.5).
+///
+/// - Windows and Linux: closing the main window quits. The interface takes the close request
+///   (`desktop/src/app/QuitFlow.tsx` listens for it, so Tauri keeps the window open) and runs the
+///   quit flow, which exits through `release_and_quit`. A window whose interface does not take it
+///   (a refused launch, or an interface that has not started) closes, and its destruction exits.
+/// - macOS: closing the last window keeps the application running with its menu bar, as the
+///   native app does. The main window is hidden, not destroyed, so its drafts, selection and
+///   reading positions stay; the Dock icon ([`reopen`]) and any menu command bring it back, and
+///   Quit (Cmd+Q) runs the quit flow.
+///
+/// On every OS the destruction of the main window ends the application, so that no detached
+/// discussion window keeps the process running without it.
+pub(crate) fn on_main_window_event<R: Runtime>(window: &tauri::Window<R>, event: &WindowEvent) {
+    if window.label() != MAIN {
+        return;
+    }
+    match event {
+        #[cfg(target_os = "macos")]
+        WindowEvent::CloseRequested { api, .. } => {
+            api.prevent_close();
+            if let Err(error) = window.hide() {
+                crate::log::warning(
+                    "desktop.window",
+                    format_args!("could not hide its window: {error}"),
+                );
+            }
+        }
+        WindowEvent::Destroyed => window.app_handle().exit(0),
+        _ => {}
+    }
+}
+
+/// macOS: a click on the Dock icon while no window is visible shows the main window again.
+#[cfg(target_os = "macos")]
+pub(crate) fn reopen<R: Runtime>(app: &AppHandle<R>, has_visible_windows: bool) {
+    if has_visible_windows {
+        return;
+    }
+    if let Err(error) = focus_main(app) {
+        crate::log::warning(
+            "desktop.window",
+            format_args!("could not show its window: {error}"),
+        );
+    }
+}
+
+/// Windows: no system title bar; the interface draws the toolbar and caption buttons, and the
+/// shadow keeps the system border, rounded corners and resize edges of Windows 11.
+#[cfg(target_os = "windows")]
+fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder.decorations(false).shadow(true)
+}
+
+/// macOS: a transparent title bar over the interface's toolbar, with the native traffic lights.
+#[cfg(target_os = "macos")]
+fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+}
+
+/// Linux: the desktop environment's own decorations.
+#[cfg(target_os = "linux")]
+fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
+    builder: WebviewWindowBuilder<'a, R, M>,
+) -> WebviewWindowBuilder<'a, R, M> {
+    builder
+}
+
+/// Whether `url` is served by the application: Tauri's packaged-asset origin (`tauri://localhost`,
+/// or `http(s)://tauri.localhost` on Windows) or, in development builds, the development server.
+fn is_application_origin(url: &Url, development_server: Option<&Url>) -> bool {
+    let packaged = match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),
+        "http" | "https" => url.host_str() == Some("tauri.localhost"),
+        _ => false,
+    };
+    packaged || development_server.is_some_and(|server| server.origin() == url.origin())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn url(text: &str) -> Url {
+        Url::parse(text).expect("test URL is valid")
+    }
+
+    /// The permissions a capability file grants, the windows it names and the platforms it is
+    /// limited to (none when it applies to every platform).
+    fn capability(json: &str) -> (Vec<String>, Vec<String>, Vec<String>) {
+        let capability: serde_json::Value =
+            serde_json::from_str(json).expect("the capability is JSON");
+        let strings = |key: &str| -> Vec<String> {
+            capability[key]
+                .as_array()
+                .unwrap_or_else(|| panic!("the capability lists {key}"))
+                .iter()
+                .map(|value| value.as_str().expect("a string").to_owned())
+                .collect()
+        };
+        let platforms = if capability["platforms"].is_null() {
+            Vec::new()
+        } else {
+            strings("platforms")
+        };
+        (strings("permissions"), strings("windows"), platforms)
+    }
+
+    /// The drawn title bar gets exactly the window commands it uses, on its own platform and for
+    /// the main window only; every other window command stays denied.
+    #[test]
+    fn window_chrome_capabilities_grant_only_the_title_bar_commands() {
+        let (windows_permissions, windows_windows, windows_platforms) =
+            capability(include_str!("../capabilities/window-chrome-windows.json"));
+        assert_eq!(
+            windows_permissions,
+            [
+                "core:window:allow-start-dragging",
+                "core:window:allow-internal-toggle-maximize",
+                "core:window:allow-minimize",
+                "core:window:allow-toggle-maximize",
+                "core:window:allow-is-maximized",
+                "core:window:allow-close",
+            ]
+        );
+        assert_eq!(windows_windows, [MAIN]);
+        assert_eq!(windows_platforms, ["windows"]);
+
+        let (macos_permissions, macos_windows, macos_platforms) =
+            capability(include_str!("../capabilities/window-chrome-macos.json"));
+        assert_eq!(
+            macos_permissions,
+            [
+                "core:window:allow-start-dragging",
+                "core:window:allow-internal-toggle-maximize",
+            ]
+        );
+        assert_eq!(macos_windows, [MAIN]);
+        assert_eq!(macos_platforms, ["macOS"]);
+    }
+
+    /// A detached discussion window has the system title bar, so it gets only the two window
+    /// commands it uses itself (set its title, close itself), and the menu events the main window
+    /// listens to; its labels are exactly those the application capability names.
+    #[test]
+    fn discussion_windows_get_only_their_own_window_commands() {
+        let (permissions, windows, platforms) =
+            capability(include_str!("../capabilities/window-discussion.json"));
+        assert_eq!(
+            permissions,
+            ["core:window:allow-set-title", "core:window:allow-close"]
+        );
+        assert_eq!(windows, ["discussion-*"]);
+        assert!(platforms.is_empty());
+
+        let (_, application_windows, _) = capability(include_str!("../capabilities/main.json"));
+        assert_eq!(application_windows, [MAIN, "discussion-*"]);
+        let (_, listening_windows, _) =
+            capability(include_str!("../capabilities/app-commands.json"));
+        assert_eq!(listening_windows, [MAIN, "discussion-*"]);
+
+        let label = discussion_label("0b9e9f0e-2a39-4f43-8d52-3f1d4f7f2c11");
+        assert_eq!(label, "discussion-0b9e9f0e-2a39-4f43-8d52-3f1d4f7f2c11");
+        assert!(is_application_window(&label));
+        assert!(!is_application_window("discussionless"));
+    }
+
+    #[test]
+    fn packaged_origins_are_application_origins() {
+        for allowed in [
+            "tauri://localhost/index.html",
+            "http://tauri.localhost/index.html",
+            "https://tauri.localhost/",
+        ] {
+            assert!(is_application_origin(&url(allowed), None), "{allowed}");
+        }
+    }
+
+    #[test]
+    fn other_origins_are_refused() {
+        for refused in [
+            "https://example.com/",
+            "http://tauri.localhost.example.com/",
+            "http://127.0.0.1:5173/",
+            "file:///C:/Windows/win.ini",
+            "about:blank",
+        ] {
+            assert!(!is_application_origin(&url(refused), None), "{refused}");
+        }
+    }
+
+    #[test]
+    fn the_development_server_is_allowed_only_when_given() {
+        let server = url("http://127.0.0.1:5173");
+        assert!(is_application_origin(
+            &url("http://127.0.0.1:5173/src/main.tsx"),
+            Some(&server)
+        ));
+        assert!(!is_application_origin(
+            &url("http://127.0.0.1:5174/"),
+            Some(&server)
+        ));
+    }
+}

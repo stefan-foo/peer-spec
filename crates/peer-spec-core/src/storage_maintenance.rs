@@ -6,12 +6,11 @@
 //! temporary-files lease, and objects by the object store's sweep fence and grace period. Only
 //! the orphan captured-asset rows, the page reclamation and the log checkpoint are short writer
 //! sections.
+use crate::platform::{self, AccessMode, FileCreation, OpenGuard, OpenRefusal};
 use crate::{Cancellation, CoreState, Workbench, WorkbenchError};
 use rusqlite::Connection;
 use std::collections::HashSet;
-use std::fs::{File, OpenOptions};
-use std::os::fd::AsRawFd;
-use std::os::unix::fs::OpenOptionsExt;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -27,6 +26,7 @@ const MAXIMUM_DEPTH: usize = 128;
 /// Finite storage groups; run working files, provider temporary files and unreferenced saved
 /// objects are disposable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum StorageCategory {
     AgentRuns,
     TemporaryFiles,
@@ -38,6 +38,7 @@ pub enum StorageCategory {
 
 /// Summed file lengths in one group, including the subset eligible for explicit cleanup.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StorageUsageRow {
     pub category: StorageCategory,
     pub bytes: u64,
@@ -48,6 +49,7 @@ pub struct StorageUsageRow {
 
 /// A point-in-time inventory; new activity may reduce eligibility before cleanup begins.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StorageUsage {
     pub rows: Vec<StorageUsageRow>,
     pub total_bytes: u64,
@@ -57,6 +59,7 @@ pub struct StorageUsage {
 
 /// Confirmed removed file lengths and an independently refreshed inventory after cleanup.
 #[derive(Clone, Debug, serde::Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StorageCleanupResult {
     pub removed_bytes: u64,
     pub removed_items: u64,
@@ -70,32 +73,28 @@ pub(crate) struct TemporaryFilesLease {
 }
 impl TemporaryFilesLease {
     fn acquire(directory: &Path, exclusive: bool) -> Result<Option<Self>, WorkbenchError> {
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(directory.join("temporary-files.lock"))?;
+        let file = platform::create_file(
+            &directory.join("temporary-files.lock"),
+            FileCreation::Lease,
+            AccessMode::OWNER_READ_WRITE,
+        )?;
         if !file.metadata()?.is_file() {
             return Err(WorkbenchError::RecoveryRequired(
                 "The temporary storage lease is not a regular file.".into(),
             ));
         }
-        let mode = if exclusive {
-            libc::LOCK_EX
+        // This guard owns the open file throughout the advisory lock's lifetime. Closing it
+        // releases the lock; the lease handle is never inherited by provider processes
+        // (close-on-exec on Unix, non-inheritable handles on Windows).
+        let locked = if exclusive {
+            file.try_lock()
         } else {
-            libc::LOCK_SH
+            file.try_lock_shared()
         };
-        // SAFETY: this guard owns the live descriptor throughout the advisory lock's lifetime.
-        // Closing the descriptor releases the lock; O_CLOEXEC prevents provider inheritance.
-        if unsafe { libc::flock(file.as_raw_fd(), mode | libc::LOCK_NB) } != 0 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock {
-                return Ok(None);
-            }
-            return Err(error.into());
+        match locked {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => return Ok(None),
+            Err(TryLockError::Error(error)) => return Err(error.into()),
         }
         Ok(Some(Self { _file: file }))
     }
@@ -105,8 +104,8 @@ impl TemporaryFilesLease {
 ///
 /// Sources (each a text column scanned for 64-hex-digit digests): discussion anchors and
 /// reattachments, proposals, proposal conflicts and source-operation journals; agent admissions
-/// and captures of runs that are active, queued or reserved; and inputs of editing jobs that
-/// are not finally settled. Captured-asset rows are not references: no record refers to them.
+/// and captures of runs that are active, queued or reserved; inputs of editing jobs that are
+/// not finally settled; and the source manifests of shared-specification event logs. Captured-asset rows are not references: no record refers to them.
 /// The sweep is skipped entirely while a source operation or a capture preparation is active.
 struct ObjectSweep {
     referenced: HashSet<String>,
@@ -155,12 +154,16 @@ fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
 }
 
 /// Every text column that can name an object, as described on [`ObjectSweep`].
-const REFERENCE_QUERIES: [&str; 6] = [
+const REFERENCE_QUERIES: [&str; 9] = [
     "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
     "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
     "SELECT evidence FROM proposals",
+    "SELECT evidence FROM creation_proposals",
+    "SELECT manifest FROM creation_operations",
     "SELECT inventory FROM proposal_conflicts",
     "SELECT journal FROM source_operations",
+    // Shared source manifests: guests fetch their objects from the host (SPEC-009).
+    "SELECT CAST(record AS TEXT) FROM share_events",
     "SELECT input FROM editing_jobs
         WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped')",
 ];
@@ -521,22 +524,23 @@ fn remove_directory(path: &Path) -> Result<(), WorkbenchError> {
         Err(error) => return Err(error.into()),
         Ok(_) => require_directory(path)?,
     }
-    // Rust's Unix remove_dir_all does not follow symlinks, including links inside scratch.
+    // Rust's remove_dir_all does not follow symbolic links (nor, on Windows, junctions),
+    // including links inside scratch.
     std::fs::remove_dir_all(path)?;
     Ok(())
 }
 
 /// Streams a directory tree's file lengths without following links. Only depth is bounded.
 fn measure(path: &Path, depth: usize, cancellation: &Cancellation) -> Result<u64, WorkbenchError> {
-    let file = match OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
-        .open(path)
-    {
+    let file = match platform::open_guarded(
+        OpenOptions::new().read(true),
+        path,
+        OpenGuard::NoFollowNonBlocking,
+    ) {
         Ok(file) => file,
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
-                || error.raw_os_error() == Some(libc::ELOOP) =>
+                || platform::open_refusal(&error) == Some(OpenRefusal::Link) =>
         {
             return Ok(0);
         }
@@ -565,14 +569,31 @@ fn measure_opened(
     }
     let mut bytes: u64 = 0;
     for name in crate::files::names_with_cancellation(file, cancellation)? {
-        let child = match crate::files::open_child(file, &name, false) {
+        let skipped = |error: &std::io::Error| {
+            error.kind() == std::io::ErrorKind::NotFound
+                || platform::open_refusal(error) == Some(OpenRefusal::Link)
+        };
+        // Metadata first: files that another process holds exclusively (the web view keeps its
+        // profile in the data directory) refuse a read open on Windows but not this one.
+        let child = match platform::open_child_metadata(file, name.as_ref()) {
             Ok(child) => child,
-            Err(error)
-                if error.kind() == std::io::ErrorKind::NotFound
-                    || error.raw_os_error() == Some(libc::ELOOP) =>
-            {
-                continue;
-            }
+            Err(error) if skipped(&error) => continue,
+            Err(error) => return Err(error.into()),
+        };
+        let metadata = child.metadata()?;
+        if !metadata.is_dir() {
+            bytes = bytes
+                .checked_add(if metadata.is_file() {
+                    metadata.len()
+                } else {
+                    0
+                })
+                .ok_or_else(|| WorkbenchError::Limit("Storage size overflow.".into()))?;
+            continue;
+        }
+        let child = match crate::files::open_child(file, &name, true) {
+            Ok(child) => child,
+            Err(error) if skipped(&error) => continue,
             Err(error) => return Err(error.into()),
         };
         let size = measure_opened(&child, depth + 1, cancellation)?;

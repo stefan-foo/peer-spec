@@ -35,7 +35,7 @@ fn global_settings_round_trip_without_changing_chat_defaults_and_reject_corrupti
     let settings = PromptRefinementSettings {
         instructions: "Preserve intent. Use concise technical English.".into(),
         model: Some(InlineChatDefaults {
-            model: "refinement-model".into(),
+            model: crate::agent::ModelRef::codex("refinement-model"),
             reasoning_effort: "low".into(),
         }),
     };
@@ -74,22 +74,34 @@ fn bounds_and_cancellation_fail_before_provider_execution() {
     let root = std::env::temp_dir().join(format!("peer-refinement-{}", uuid::Uuid::new_v4()));
     let app = Workbench::new(root.to_str().unwrap()).unwrap();
     assert!(
-        app.refine_prompt("missing", " ", &Cancellation::new())
-            .unwrap_err()
-            .to_string()
-            .contains("blank")
+        app.refine_prompt(
+            &DiscussionOwner::specification("missing"),
+            " ",
+            &Cancellation::new()
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("blank")
     );
     assert!(
-        app.refine_prompt("missing", &"x".repeat(TEXT_LIMIT + 1), &Cancellation::new())
-            .is_err()
+        app.refine_prompt(
+            &DiscussionOwner::specification("missing"),
+            &"x".repeat(TEXT_LIMIT + 1),
+            &Cancellation::new()
+        )
+        .is_err()
     );
     let cancelled = Cancellation::new();
     cancelled.cancel();
     assert!(
-        app.refine_prompt("missing", "Rewrite", &cancelled)
-            .unwrap_err()
-            .to_string()
-            .contains("cancelled")
+        app.refine_prompt(
+            &DiscussionOwner::specification("missing"),
+            "Rewrite",
+            &cancelled
+        )
+        .unwrap_err()
+        .to_string()
+        .contains("cancelled")
     );
     assert!(!root.join("prompt-refinements").exists());
     assert!(app.discover_refinement_skills(None, &cancelled).is_err());

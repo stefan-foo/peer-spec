@@ -6,13 +6,36 @@ Codex integration, prompts, skills, refinement, diagram repair and proposal revi
 
 Provider model discovery begins at app startup, while agent turns still require Ask agent or Request edit.
 
+In the desktop app (SPEC-014 D12) the app starts one model discovery when it opens (and after Retry or Start fresh), in the background; quitting cancels it. Every window uses that result: a composer opened while it runs shows "Loading models…" and then the models, without a Choose model step and without starting Codex a second time, and a window opened later has them at once. When Codex cannot start, the composer shows the reason as before. **Refresh models** stays manual, and its result is what later windows show. Opening a view never starts a discovery. Focused validation: `pwsh scripts/test-core.ps1 -p peer-spec-core launch_discovery` (Windows), and from `desktop/` `npx vitest run src/features/composer`.
+
 ## Codex executable discovery
 
-Codex executable discovery checks the app process’s `PATH`, `$CODEX_INSTALL_DIR/codex`, `~/.local/bin/codex`, `/opt/homebrew/bin/codex`, `/usr/local/bin/codex`, the Codex app bundle, and finally the ChatGPT app bundle. Both bundles support the current `Contents/Resources/codex-cli/bin/codex` entrypoint and the legacy `Contents/Resources/codex` location. Candidates must be absolute executable files. Saved paths take precedence; a missing saved app-bundle binary first follows the relocated entrypoint in the same app before searching other installations during setup. Custom paths remain authoritative, including when unavailable. Discovery updates the setup selection; the normal configure action persists it.
+Codex executable discovery runs without a shell, in a fixed order: the saved path, `$CODEX_INSTALL_DIR/codex`, the official installer locations, the app process’s `PATH`, package-manager locations, then the npm package layout.
+
+- **macOS:** the official locations are `~/.local/bin/codex`, the Codex app bundle and then the ChatGPT app bundle. Both bundles support the current `Contents/Resources/codex-cli/bin/codex` entrypoint and the legacy `Contents/Resources/codex` location. The package-manager locations are `/opt/homebrew/bin/codex` and `/usr/local/bin/codex`. Candidates must be absolute executable files.
+- **Windows:** the official location is the Codex desktop app’s package (`app\resources\codex.exe`), newest installed version first. Only `codex.exe` counts on `PATH`. For an npm install (`%APPDATA%\npm` or `NPM_CONFIG_PREFIX`), the native `codex.exe` is found through the `@openai/codex` package’s own metadata. The `codex.cmd`, `codex.bat`, `codex.ps1` and extensionless npm launchers are never run or read, and a saved path naming one is refused. A candidate must be a native executable for the computer’s architecture.
+
+Saved paths take precedence. A missing saved app-bundle binary first follows the relocated entrypoint in the same app; a saved path inside a Codex desktop app package that an update replaced is searched again. Other custom paths remain authoritative, including when unavailable. Discovery, the composer's send check, agent turns, skill listing and prompt refinement all use the executable this resolution finds, so a composer no longer reports "Codex is unavailable" for a moved Codex that discovery found. The saved path in `settings.toml` is not rewritten; the normal configure action persists a new one.
+
+When the selected Codex cannot load your Codex configuration (for example a `config.toml` written by a newer Codex), discovery and agent turns are refused with guidance to update Codex or choose a newer executable; a newer installation further down the order is not used automatically. Focused validation: `./scripts/test-core.sh -p peer-spec-core agent::executable` (macOS) or `cargo test -p peer-spec-core --lib -- agent::executable platform::windows::programs readers_resolve_a_moved_saved_executable` (Windows).
+
+## Optional providers
+
+Every provider is optional, Codex included (SPEC-010 increment 2). Settings → Agent → Providers lists Codex and Claude Code the same way: an on switch; the state (Ready with the version, Not installed, Not signed in, Too old, Unavailable, Off); the program, found automatically (**Find** checks again and says so when no program is found) or chosen with the native file dialog (**Choose…**, then **Reset to automatic**); the models it offers; and, when it cannot run turns, what resolves that (sign-in always happens in the provider itself, never in Peer Spec). Codex is on for every existing installation. A provider that is off starts no program, discovery or check, its models are not offered in the composer, and a turn that names it is refused ("Codex is turned off"); saved choices that name it are kept. With none on, reading and discussions work and the composer says to turn a provider on. The launch loads the status of the providers that are on in the background, so the first window never waits; Settings shows "Checking…" until it is known. Focused validation: `./scripts/test-core.sh -p peer-spec-core provider_settings` and, on Windows, `node scripts/e2e/run.mjs agent-providers`.
+
+## Claude Code provider (first increment)
+
+Claude Code can answer Ask and Request edit turns beside Codex (SPEC-010 increment 1). It is off until you turn it on in Settings → Agent → Providers; Codex keeps its settings unchanged. Peer Spec runs your own installed and signed-in Claude Code; it never installs, updates or signs in to it and never reads your credentials. Settings finds the native `claude` program without a shell (the saved path, `~/.local/bin`, the `PATH`, then Homebrew or WinGet links; launcher scripts are never run). **Check** runs `claude --version` and `claude auth status` and shows Ready, Not installed, Not signed in or Too old (the oldest supported version is 2.1.293); only the sign-in state and method are read, never the account. While Claude Code is on, its models (Claude Opus 5.5, Sonnet 5.5, Haiku 5.5, efforts low to max) appear in the same model pickers as Codex models; a model stays with its provider.
+
+Each turn starts one Claude Code process with read-only file tools (Read, Grep, Glob), restricted mode (no command or web tools, no user or project settings, hooks or MCP servers), an explicit `dontAsk` permission mode, deny rules for the credential locations of [agent file access](#agent-file-access), and telemetry and error reporting off. If Claude Code reports another model, extra tools, an MCP server or a non-built-in plugin at session start (for example from managed settings), the turn is refused with what was found. Answers stream; Stop interrupts the turn; the next turn in the discussion resumes the same Claude Code session. Request edit returns replacements or full text for review, as with Codex. Each run records a provider-enforced matrix (file tools and integrations; there is no shell). Not yet available with Claude Code: steering (refused with a notice), question forms (Claude asks in its answer), `$` skills, prompt refinement, compaction, reconciliation and usage reporting. A discussion whose context belongs to Codex needs Start new agent context before it uses a Claude model. Claude Code keeps its own session transcripts under `~/.claude/projects/`.
+
+Focused validation (Windows): `cargo build -p peer-spec-core --bin fake-claude` then `cargo test -p peer-spec-core --lib -- agent::providers::claude agent::persistence`; from `desktop/` `npx vitest run src/features/settings src/features/composer`.
 
 ## Agent file access
 
-Codex agents can read any local file accessible to your macOS account, including other checkouts and uncommitted files, without manual context selection. macOS permissions still apply; only managed agent scratch is writable through provider tools. Runs start from the specification directory and use Codex's normal AGENTS.md discovery. Ask and Request edit keep repository files read-only; exact specification captures still protect reviewed proposal acceptance. Codex continuity persists across Ask actions and provider processes. After upgrading from repository-only reads, use the discussion menu’s Start new agent context once for each existing discussion. The discussion menu also offers Start new agent context when an explicit replacement is needed; unavailable or incompatible threads never fall back automatically. The instruction toggle remains removed.
+Codex agents can read local files your account can read, including other checkouts and uncommitted files, without manual context selection, except credential locations: SSH and GPG keys, cloud, container and package-registry credentials, Git credential stores, browser profiles, OS credential stores, provider authentication files, other agents' transcripts, shell histories, and Peer Spec's own database and settings. Only the run's scratch folder is writable, agent commands have no network access, and their temporary folders (`TMPDIR`, `TEMP`, `TMP`) point to the run's scratch folder. Peer Spec does not filter the environment: commands get what Codex builds from your own Codex configuration, so set `shell_environment_policy` there if you want fewer variables. The deny list depends on the OS. You can add to it in `containment.json` in the data folder: `{"version": 1, "denied_reads": ["~/secrets", "D:\\keys"]}`. Paths are absolute or start with `~/`. A malformed file, including one with an `environment` list from an earlier development build, refuses agent turns until you fix it. Codex enforces these rules with its own sandbox, which whoever installs Codex sets up; Peer Spec never runs that setup. On Windows, the rules need Codex's elevated sandbox. In unelevated mode, turns are refused with guidance to set up the elevated sandbox in Codex. Windows commands can still reach services on 127.0.0.1, and each run records this limit. Before a session starts, Peer Spec runs its containment probe (`peer-spec-probe`, shipped beside the app) through Codex's sandbox against disposable files: denied reads, writes outside scratch and an outbound connection must be refused, and integrations you switched off must be off. If one of these fails, the turn is refused with the name of the failed property. Known case: Codex 0.160.0 keeps the MCP servers of your Codex configuration enabled when the MCP switch is off, so such turns are refused until this is resolved. The result is reused until Codex, its configuration, the policy version, the probe or the OS release changes. Each run records its enforcement matrix (one row per tool class and property, with its label) and the weakest label; Codex's file tools (`apply_patch`, `view_image`) are labelled provider-enforced. Linux is not verified. Validation: `cargo test -p peer-spec-core -p peer-spec-probe -- probe policy provider_cache persistence`; on Windows with Codex's elevated sandbox, `cargo build -p peer-spec-probe` then `cargo test -p peer-spec-core --lib -- real_windows_probe_passes_on_fixtures --include-ignored`. MCP servers, plugins and skills keep their switches in Settings → Agent safety, which work before you choose a default model, and web search follows your Codex configuration. In the desktop app, **Check protection** on that page shows the weakest expected label, the policy version, Codex's sandbox state and, under Details, the matrix and the integrations Codex reports; it asks Codex for its settings only and starts no turn. A setting saved in one desktop window updates the others. Discovery, skill listing and schema checks use the same switches as turns. Each run records which integrations were enabled, and those that run outside the command sandbox (MCP servers, plugins, apps, web search, image generation) are labelled not sandboxed. The rules are versioned. An existing discussion context keeps the version it started with, and its discussion shows that newer protection is available until you choose Start new agent context. Runs start from the specification directory and use Codex's normal AGENTS.md discovery. Ask and Request edit keep repository files read-only; exact specification captures still protect reviewed proposal acceptance. Codex continuity persists across Ask actions and provider processes. After upgrading from repository-only reads, use the discussion menu’s Start new agent context once for each existing discussion. The discussion menu also offers Start new agent context when an explicit replacement is needed; unavailable or incompatible threads never fall back automatically. The instruction toggle remains removed.
+
+Focused validation: `./scripts/test-core.sh -p peer-spec-core agent::policy agent::continuity providers::codex` (macOS) or `cargo test -p peer-spec-core --lib -- agent::policy agent::continuity providers::codex` (Windows). The Windows sandbox check with the installed Codex runs on test folders only: `cargo test -p peer-spec-core --lib -- --ignored real_windows_proof_passes_on_fixtures`.
 
 ## Prompt templates
 
@@ -41,6 +64,8 @@ Type **`$`** in any discussion composer to choose a Codex skill. Opening the com
 ## Draft refinement
 
 Discussion composers include a small native **Refine** button for rewriting an unsent draft in place. Settings → Prompt refiner configures global instructions, the same `$` skill picker, and an independent model/reasoning choice. Personal skills are available even without an open specification. Use `{{comment}}` to place the draft in the prompt, or omit it to append the draft once; duplicate placeholders are rejected. Refinement runs in a separate background turn, preserves the draft on errors or cancellation, and cancels if you type or send. Undo refinement remains available until the draft changes. Review and send the replacement yourself. Configuration is stored in `prompt-refinement.json` in the app data directory; no conversation or database migration is required.
+
+In the desktop app the composer's **Refine** works the same way (a spinner and a cancel while it runs, **Undo refinement** until you edit) through the core's `refine_prompt` operation; the desktop Settings do not configure it yet, so it uses what the native app saved. The composer also sends through the core's idempotent `submit_and_act` with a submission identity and, after an uncertain outcome, reads `submission_receipt` before sending again; whether Send is available comes from `composer_state`. See [Discussions in the desktop app](discussions.md#discussions-in-the-desktop-app).
 
 ## Diagram repair
 
@@ -82,7 +107,7 @@ Each specification has its own **Activity** dropdown anchored below the toolbar 
 
 ## Activity history and queue control
 
-The dropdown shows inline retained changes for the selected request alongside submitted instructions, dates/times, original chats, questions, source outcomes and review decisions, with newest submissions first. Queue position remains explicit and independent of chronological history. **Go to chat** opens attached inline discussions at their document passage; unattached discussions remain in the browser. The composer receipt offers **Show activity**, plus **Run now** for eligible queued Sequential work; historical diagnostics belong in the inspector. Waiting requests can be reordered with the selected item’s up/down arrows beside the Requests count, revised or removed; revision retains the original input. Review and partial acceptance hold subsequent requests. Failed/rejected/cancelled work pauses the queue and identifies the request needing attention; **Skip and resume** does not satisfy a declared prerequisite. Restored queues require **Resume**. Admission is limited to 100 unsettled requests and 8 MiB of retained input per specification. Waiting requests consume no provider slots.
+The dropdown shows inline retained changes for the selected request alongside submitted instructions, dates/times, original chats, questions, source outcomes and review decisions, with newest submissions first. Queue position remains explicit and independent of chronological history. **Go to chat** opens attached inline discussions at their document passage; unattached discussions remain in the browser. The composer receipt offers **Show activity**, plus **Run now** for eligible queued Sequential work; historical diagnostics belong in the inspector. Waiting requests can be reordered with the selected item’s up/down arrows beside the Requests count, revised or removed; revision retains the original input. Review and partial acceptance hold subsequent requests. Failed or rejected work pauses the queue and identifies the request needing attention (removed and stopped work no longer does; see [Blocked queues](#blocked-queues)); **Skip and resume** does not satisfy a declared prerequisite. Restored queues require **Resume**. Admission is limited to 100 unsettled requests and 8 MiB of retained input per specification. Waiting requests consume no provider slots.
 
 ## Activity settings and conflict handling
 
@@ -98,7 +123,9 @@ Activity uses a compact description of the specification's execution mode. Its s
 
 ## Blocked queues
 
-If a queued request blocks later work, Activity identifies the blocking status and offers **Show request**. **Skip and resume** marks the listed blockers as skipped and resumes other queued work; requests depending on them remain blocked. Old parallel-session failures remain in history and do not trigger this queue warning. The core decides the blocker: a request that needs attention, needs recovery, or needs resubmission each blocks the queue with its own explanation, and **Skip and resume** is offered only for requests that need attention.
+If a queued request blocks later work, Activity identifies the blocking status and offers **Show request**. **Skip and resume** marks the listed blockers as skipped and resumes other queued work. Old parallel-session failures remain in history and do not trigger this queue warning. The core decides the blocker: a request that needs attention, needs recovery, or needs resubmission each blocks the queue with its own explanation, and **Skip and resume** is offered only for requests that need attention.
+
+Only a failure, a rejected result, a request that needs your answer or a source recovery pauses the queue (since 2026-10-06, SPEC-008 D41). Removing a waiting request skips it ("Removed before it started"), and stopping a running one (Stop, or Quit) ends it as stopped; neither pauses, and the next request starts. A failed, rejected, stopped or unanswered request can be retried (`retry_editing_job`): the same instruction runs again at the same place, and the queue resumes when nothing else holds it and you did not pause it. A request whose required result can no longer arrive (its prerequisite was removed, skipped or ended without a result) fails with that reason when it reaches the head, so Retry (without the prerequisite) or Skip and resume is offered instead of a silent hold. An unavailable specification, a closed project or a source change in progress makes the next request wait rather than pause; a waiting request whose discussion was deleted is withdrawn. The pause carries a typed reason (paused by you, after a restart, the queue could not be restored, a request failed, a result was rejected, a request needs an answer, recovery, resubmission, or a dispatch failure with its diagnostic), and a restart or quit keeps an earlier reason. Resuming a queue also clears "The editing queue could not be restored". Run `./scripts/test-core.sh -p peer-spec-core agent::scheduling` for these rules.
 
 ## Agent mode selector and quit warning
 
@@ -123,6 +150,126 @@ A new chat shows the same notices before its first post. The core answers for th
 
 The model and effort are the chat's own choice; the core adds the Settings defaults and, for Single worker jobs, the specification's worker override when it dispatches the job, so an unavailable worker model fails that job rather than disabling Send. The composer's **Continue conversation** button, which asks Codex about an already posted comment, still sends that comment's own action. Run `./scripts/test-core.sh -p peer-spec-core composer` for the core's rules, including a new chat's answer and Settings-only discovery, and Run `scripts/test-native-conversations.sh --agent-send-only` and `scripts/test-native-proposals.sh --sequential-run-now-only` after building.
 
+## Agent runs in the desktop app
+
+The desktop app (`desktop/`, [Discussions in the desktop app](discussions.md#discussions-in-the-desktop-app)) shows Codex's work in the composer of every presentation (the Discussions view, the inline card and the detached window); everything shown is the core's, delivered by `RunChanged` and `SteeringChanged` notices, never polled.
+
+- **Run line.** While a turn is active: a spinner and **Preparing Codex**, **Codex is working**, **Waiting for your answer** or **Applying changes** (announced politely when it changes), the model and effort in the tooltip, and the run's weakest containment label (for example **Containment Partial**). The streamed answer so far is a selectable scroll box of at most 150 px (a keyboard-reachable region named "Codex provisional response", not announced word by word) until the run is **Completed**; a run's error is a notice, and a completed **Agent** (Request edit) turn that published nothing says "No changes were suggested". After the turn ends the line stays as one quiet caption (**Completed**, **Stopped**, **Failed**, **Interrupted** or **Queued**, the model and effort), so its details remain reachable.
+- **Run details.** **Run details** opens the model and effort (and what was requested, if different), the enforcement matrix the core recorded when the provider session opened (each tool class and property with its label and whether the probe checked it), the integrations and their labels, the weakest label, and what each label means: OS-enforced, Partial (the documented gap, for example commands on Windows can still reach services on 127.0.0.1), Provider-enforced (only Codex's own checks; the residual risk is documented under Agent file access above), Unverified and Not sandboxed. A run that never opened its session (a refused turn) has no record and says so. The labels and the weakest label are read from the core; the interface only names them.
+- **Questions.** A turn that asks shows the question form: **Answer to continue**, **Answer when ready · agent is continuing** or **Answer requested**, one question at a time with **Previous**, **Next** and "Question n of m", the provider's options (choosing one advances) and an answer field where the question allows one (Enter advances only a nonempty answer, and never during IME composition). Answers are saved after a 150 ms pause through the core and kept through navigation; **Retry save** appears after a failed save. **Send answers** (or **Post answers**, when the turn ended and an asynchronous question's answers become a comment) sends exactly the saved revision, **Stop** stops the turn, and the caption says where the answers stand (queued, delivered, delivery uncertain, posted).
+- **Stop and steering.** While the discussion's own turn runs, **Stop Codex** replaces Send (Send stays beside it while there is text); Enter keeps an Ask or Agent message as a follow-up for the next turn (see Follow-ups below), and **Steer now** or Ctrl+Enter (⌘Return) sends a steering message to a turn that is working; a steer that reaches the turn after it ended starts the next turn instead of failing. The composer then shows **Steering comment #n: ...**, **Steering: Queued, Sending, Delivered to Codex, Rejected** or **Delivery uncertain — check before another action**, and **Check steering delivery**, which reads the same request and never resends it. A refused Stop shows the core's reason.
+- **Continue conversation.** With an empty draft, an **Ask** or **Agent** composer offers **Continue conversation** (a play button): it asks Codex about the newest comment of a person without posting another message, under its own run identity. If the core did not acknowledge it, **Agent action pending** stays with **Retry agent action** (the same identity, so no second run starts) and, once the core is known not to have it, **Retire agent action**.
+- **Refusals.** A turn the core refuses is shown with its text and never retried around: Codex not set up, an untrusted project, or the property of the containment policy that failed its probe. On Windows a real turn passes containment only with Codex's elevated sandbox (see Agent file access).
+- **Agent status (SPEC-014 T3).** One trailing toolbar item replaces the bell and Activity button. It is a quiet glyph when idle, Working (with the core's Working count when more than one), or an accent **N need you** pill when attention waits. The popover lists **Needs you** (Question, Review, Failed, Paused), **Working** (Stop for active runs), and **Replies** (unread agent replies), using Home's row component and wording. Selecting a row opens the discussion where it lives: a project discussion on its project page, a specification discussion selected in its specification's Discussions view, or a block discussion at its passage card in Document. Replies only refresh state; they never open anything or steal focus. Reduce Motion uses a static glyph.
+
+Not in the desktop app yet: refining a suggestion, the Start new agent context entry and the newer-protection notice, and Settings' containment section. Validate with `npm test` in `desktop/` (`runPresentation.test.ts`, `questionSession.test.ts`, `agentStatusModel.test.ts`, `AgentStatus.test.ts`, `composerAdvice.test.ts`, `entityCache.test.ts`), `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings) and `cargo test -p peer-spec-core --lib wire`; none of it has been checked on screen.
+
+## Agent runs in project discussions
+
+A discussion owned by a project (SPEC-014, no specification yet) takes Ask and Agent turns. The desktop app starts one from Home's start composer or a project's page (SPEC-014 T5).
+
+- **Working directory.** The run starts in the repository root: the Git root above the project folder, or the project folder when it is not in a Git repository. The containment policy is unchanged; the repository is read-only, and the agent is told that the discussion belongs to the project, that no specification exists yet and that source paths are repository-relative.
+- **Trust.** An untrusted project refuses the turn with "Trust project" guidance before anything is posted and before any provider starts; skill discovery for it is refused the same way. A removed project refuses new turns until it is added again.
+- **Capture.** The run's capture freezes the discussion, the project, its identity and its configured specification roots; it copies no source. Runs are never applied automatically and never enter an editing queue.
+- **Turn lifecycle.** Questions, Stop, steering (a steer after the turn ended starts a new Ask turn), follow-ups, provider titles and restart recovery work as in a specification discussion.
+- **Skills.** Discovery runs at the repository root, so Codex lists that repository's skills (labelled with the project's name) and the personal ones; a `$` mention is validated and pinned at send as usual.
+- **Citations.** A cited path is repository-relative (an absolute path inside the repository also works); a file inside a registered specification of the same project opens in that specification. Paths outside the repository, excluded directories and symbolic links are refused; bare filenames are not searched in a specification.
+- **Agent mode.** An Agent turn there may end with a creation proposal (see below); it never edits a project file, and a worker request is refused. The composer offers Agent in a project discussion and words its empty input "Describe the specification you want".
+- **Inbox and Agent Status.** A project run's question, failure, work and unread reply place its discussion in the same groups as a specification discussion's, announced by a group notice that names the project and no specification (SPEC-014 T4c).
+
+Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent::project_run_tests agent::repository` and `pwsh scripts/test-core.ps1 -p peer-spec-core --test project_trust --test references` (macOS: `./scripts/test-core.sh -p peer-spec-core project_run_tests`).
+
+## Follow-ups: send after this turn
+
+While Codex works on a discussion's turn you can keep writing (SPEC-008 D42, `desktop/DESIGN.md` 61). In the desktop app **Enter** keeps the message as a follow-up for the next turn and **Ctrl+Enter** (⌘Return) steers the running turn now. Follow-ups belong to the discussion, not to the window: the core keeps them in order across navigation and windows.
+
+- **Batching.** A message with the same mode (Ask or Agent) and model as the last waiting follow-up is added to it after a blank line, so the pending row shows exactly what will be posted. A discussion keeps at most 20 follow-ups of at most 64 KiB each. With no turn running and nothing waiting, Enter sends as usual.
+- **Delivery.** When the turn completes, the first waiting follow-up is posted as your message and acted on as its mode says (Ask starts a turn; Agent follows the specification's agent mode and may wait in its queue); the others wait for that turn. When the turn is stopped, fails, ends with a question for you, or Peer Spec restarts, waiting follow-ups are **Held** with the reason and are never sent automatically; a delivery the core refuses (for example all agent slots busy, an untrusted project or a pending mode change) is held with the refusal.
+- **Actions.** Each follow-up is a row above the composer with **Edit** (takes it back into the composer, after what you typed), **Steer now** (while the turn runs) or **Send now**, and **Remove**. **Up** in the empty composer edits the newest one; **Esc** in the empty composer stops the turn.
+
+The Swift app does not show follow-ups yet. Validate with `cargo test -p peer-spec-core --lib -- follow_ups` (macOS: `./scripts/test-core.sh -p peer-spec-core follow_ups`) and, in `desktop/`, `npx vitest run src/features/composer`; nothing has been checked on screen.
+
+## Editing coordination in the desktop app
+
+After an interrupted application step, restart releases the abandoned run and dispatcher leases, pauses the queue, and marks the interrupted ordered request as **Recovery required**. It retains its captured input and leaves subsequent requests queued; it does not replay the interrupted edit. Focused core check: `./scripts/test-core.sh -p peer-spec-core scn_251` (on Windows, use the MSVC and reviewed SQLite core-test wrapper).
+
+The desktop app shows a specification's agent mode and request queue in Activity and beside each composer; every eligibility value (which request may be revised, retried or removed, why the queue is paused, whether it needs attention) is a field the core returns, and the view follows `EditingChanged` and `RecoveryChanged` notices (and the runs of its requests) without polling. Since 2026-10-06 (SPEC-008 D41, `desktop/DESIGN.md` 60) the desktop queue works like Claude Code's queued messages.
+
+- **Agent mode.** **At the same time** (each discussion's agent edits independently; the default) or **One at a time** (Agent requests wait in a queue and run in order, each after the previous result is reviewed). Ask always runs at once. A specification another app put in Single worker shows that mode read-only, with a line saying to choose one of the two to switch. The pending caption reads "Current: ... Existing work will finish before switching."
+- **Pending requests.** A discussion's waiting requests appear right above its composer as compact items ("Queued · n") that run on their own when the queue reaches them. **Edit** takes a request out of the queue and puts its text back into the composer (before anything already typed), ready to change and send again; **Remove** takes it out of the queue. Neither pauses anything; the posted comment stays in the discussion. A request that no longer waits gets a status line (for example **Running**, **Failed**, **Stopped**) with **Retry** when the core allows it and **Show activity** (not in a detached window, which has no Activity). A waiting request's position is also a small badge on its row in the discussion list and on its tab on a block.
+- **Paused queue.** A failure, a rejected result, a question, a recovery, a restart or your Pause pauses the queue. The indicator stays in Activity and above every composer the pause affects, with the reason ("Queue paused: a request failed", "Queue paused after restart", …), how to continue, **Show request**, **Retry** (the failed or rejected request runs again; the queue resumes) and **Resume** (continue; the requests holding the queue are marked skipped). Agent Status counts discussions held by the queue in Needs you; a voluntary Pause without a blocking request is shown in the specification footer. Stop on a running request does not pause the queue.
+- **Edit history.** The shown specification's Agent Status footer has **Agent mode**, **Pause** / **Resume** and **Edit history…**. Edit history opens the existing queue and history in a 720 by 520 dialog, with Options, paused reasons, job instructions, streamed output, retained changes, questions, Retry, revision, Stop, Remove and Go to chat. Receipts and Ctrl+Shift+A open the same dialog. Close or Escape dismisses it. On Home there is no specification footer.
+- **Options.** **Options** opens Activity settings for the specification: conflict handling. Changes are a draft until **Save**; **Cancel** discards them and **Use app default** removes the override.
+- **Settings.** Settings → Agent edits begins with **This specification**: the shown specification's **Agent mode** (the same control and state as Activity), the pending caption, and, in an untrusted project, a warning with **Trust project**; then the approval and conflict defaults.
+
+Not offered in the desktop app (the core keeps them, and the native app still has them): reordering the queue, Run now, choosing a prerequisite, Single worker with its worker context and settings, and sending a live update to a running request. Validate with `npm test` in `desktop/` (`editingModel.test.ts`, `editingStore.test.ts`, `PendingRequests.test.ts`, `composerSession.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen.
+
+## Reviewing suggestions in the desktop app
+
+A discussion's suggestions appear under its transcript, above the composer, in every presentation (the Discussions view, the inline card and the detached window), oldest first;
+**More suggestions** loads the rest of a long history. The thread keeps a compact publication
+record, such as “Suggested 4 changes in 2 files · Show in document”, and its Pending, Accepted,
+Rejected or Conflict state. **Show in document** opens the affected document and scrolls to the
+first core-placed change. **In discussion** beside a change opens and focuses its proposing record.
+Detached discussion windows retain exact-source review; they have no cross-window document
+navigation. A diagnostic or failed decision stays visible. Resolving a discussion remains separate
+from deciding its source changes.
+
+In **Read**, outstanding suggestions from the specification's Review-attention discussions appear
+at the blocks the core placed them on. Placement must name the exact shown document revision;
+outdated or unplaceable passages offer **Review exact source** instead. Compact buttons accept
+one block when the core offers that decision, otherwise the whole suggestion. **Reject** beside
+a block rejects its whole suggestion across all files; already accepted blocks stay. The core has
+no block-rejection operation. Inserting and removing slots uses the reader's live-refresh anchor
+to retain the reading position. Source mode has no slots.
+
+The desktop finds a specification's suggestions through the core's `outstanding_proposals` read
+(current pending or conflicted versions and the files they still change, including resolved
+discussions, from one database snapshot and without reading source), not through discussion
+attention. The same read puts the change dots on the title bar's file strip. Focused check:
+`pwsh scripts/test-core.ps1 -p peer-spec-core outstanding_proposals`.
+
+The pinned review bar names core preview changes by file, for example “4 changes in requirements.md
+· 2 changes in design.md”. **Previous** and **Next** move through core span order within document
+inventory order, opening another document when needed. `[` and `]` do the same when focus is in
+host reader controls and outside a text field; today's sandboxed document frame cannot forward
+those shortcuts. **Accept all N** names all outstanding changes and files in this specification;
+**Reject all** names its outstanding suggestions. These are sequential existing core decisions,
+not one transaction: a refusal stops the remaining decisions and stays visible. **Show in Read**
+switches out of Source. Controls use 22 px host sizing, semantic buttons and polite decision
+announcements, with no review animation.
+
+**Review exact source** opens today's Full review: the suggestion's state, “Revised suggestion”
+for a reconciliation successor, rationale, file pop-up, Changes, Before, After and (when retained)
+Current, zoom, block acceptance, Reject, Refresh and Accept all. Activity's Full review remains
+available as well.
+
+Which decisions are possible, and why not, comes from the core (`proposal_presentation`); every
+decision carries the exact evidence shown, and the core checks it again. After a decision the
+suggestion is read again. A failed decision is reconciled by reading it again, but never advances
+review navigation or continues bulk decisions. When the core refuses an acceptance because the
+volume cannot be written safely, accepting is unavailable with its reason; Reject stays available
+and exact-source Refresh asks again. Not in the desktop app yet: the Preview view of Full review,
+cross-window Show in document, frame-focused bracket shortcuts, and write availability before
+an acceptance is tried (SPEC-008 T1.8).
+
+Focused validation, from `desktop/`: `npm run typecheck`, `npm run lint`, and
+`npx vitest run src/features/review src/features/reader src/features/discussions`. No app or e2e
+harness was run for this increment; light/dark appearance, narrow windows, focus, accessibility
+and reading-position behavior still need a mounted check. The `review` e2e scenario uses the
+repository's scripted fake Codex executable, with no real provider; see
+[the harness prerequisites](../../scripts/e2e/README.md).
+
+## Quitting the desktop app
+
+The desktop app asks the core what is in flight before it quits, as the native app does (see [the quit warning](#agent-mode-selector-and-quit-warning)): the same warning lines, **Keep working** (the default) and **Stop sessions and quit** or **Quit anyway**. Confirming stops every agent (queues are paused, not cancelled), saves the window's drafts and answers, stops again for a message admitted meanwhile, then releases the data folder within the core's bound and quits. If draft text could not be saved, **Quit without saving** or **Keep working** is offered; if Codex has not confirmed it stopped, the app stays open; if the data folder could not be released, **Quit anyway** (quitting releases it) or **Keep working**. With nothing in flight the app quits at once.
+
+- **What starts it.** **Quit Peer Spec** in the menu and Ctrl+Q (Cmd+Q on macOS) everywhere. On Windows and Linux, closing the main window (its close button or Alt+F4) quits through the same flow. While the window is still loading or shows a startup refusal screen, Ctrl+Q and the menu's Quit release the data folder and quit at once: nothing can be in flight yet.
+- **Bounded exit.** Once the data folder is released, the app ends its process if the web engine has not finished closing within 5 s, and logs it (`desktop.exit`). Quitting while the launch's model discovery waits on Codex cancels it and ends the Codex process tree. On macOS, closing the window keeps the app running in the menu bar, as the native app does; the window comes back from the Dock icon or any menu command, with its selection and drafts.
+- **Not part of it.** Closing a detached discussion window closes only that window. Signing out of or shutting down the OS ends the app without the flow (the web engine reports no session end); the core recovers interrupted work at the next launch. A detached window's drafts are saved by its own 200 ms autosave and when it closes, not by the quit flow.
+
+Validate with `npm test` in `desktop/` (`quitFlow.test.ts`, `StartupGate.test.ts`), `cargo test -p peer-spec-desktop` (the shutdown commands, the release of the data folder, the exit deadline, capabilities and generated bindings) and `node scripts/e2e/run.mjs quit` (quitting a relaunched window while its discovery waits on a provider that does not answer); the warning dialogs have not been checked on screen.
+
 ## Recovery blockers
 
 If a source change or a specification creation is interrupted and the core cannot settle it by itself, Peer Spec shows a persistent notice instead of failing silently. It never blocks the window.
@@ -132,3 +279,62 @@ If a source change or a specification creation is interrupted and the core canno
 - **A Codex run could not be recovered** appears in the discussion's composer and **The editing queue could not be restored** on the specification. Neither offers an action: Peer Spec tries again at the next launch, and the queue stays paused until you resume it in Activity (**Show activity** opens it).
 
 Every action asks for confirmation and explains what it does to the files. A refused action keeps its notice and shows the core's reason. Notices update from the core's recovery and catalog changes and disappear when the core settles the operation. Run `scripts/test-native-proposals.sh` for the wording and action checks and `scripts/test-native-projects.sh` for the project surfaces after building. The interruptions themselves are covered by the core's recovery tests (`./scripts/test-core.sh -p peer-spec-core recovery`); a mounted check of an interrupted operation on screen is not automated.
+
+### Recovery blockers in the desktop app
+
+The desktop app shows the same blockers from the core's `recovery_blockers`, re-read on recovery and catalog changes and after missed notices, never polled. Each failed record is isolated to its own place, so the window opens and every other specification keeps working:
+
+- A specification's blockers sit in a bar above its document (or under its summary when no document is open), and its row in the sidebar shows a caution symbol that is also part of the row's spoken name.
+- A project's failed creation sits under the project's summary, in the **Add specification** dialog, and as a caution symbol on the project row.
+- A discussion's unrecovered run sits at the top of its composer, in every presentation.
+
+Each blocker shows the core's diagnostic (which files were installed, moved aside or not installed) and buttons for exactly the actions the core offers. On Windows, where a file is replaced by moving the original into the specification's private staging folder and then installing the new file, an interruption between the two steps is a partly applied change: **Complete** installs the new file, **Revert** moves the original back, and **Abandon (keep files)** leaves the original in the staging folder, so the file can be missing from the specification. Each action opens a confirmation with what Peer Spec found and what the action does; Revert, Abandon and Discard start on **Cancel**. The confirmation stays until the core answers; a refusal keeps the blocker with the core's reason, and a blocker disappears only when the core no longer reports it.
+
+Validate with `npm test` in `desktop/` (`recoveryModel.test.ts`) and `cargo test -p peer-spec-desktop` (the command list, capabilities and generated bindings); none of it has been checked on screen, and no interrupted operation has been resolved through the desktop app.
+
+## Creation proposals from project discussions (core and host)
+
+An Agent turn in a trusted, open project discussion can propose a new specification under a
+configured discovery root. The provider returns a single-line title, a new folder name and
+Markdown or supported configuration text files. Paths are relative to that folder; subfolders
+such as `adrs/` are allowed. Limits are 2 MiB per file, 4 MiB total and 2,000 files, with at least
+one Markdown file. Invalid output fails the run without publishing an answer or proposal.
+
+The core retains exact object bytes and digest-verified evidence. Review reads source and rendered
+Markdown, and previews the live destination with an optional folder override. Conflicts name the
+folder and keep the proposed source readable. A revision must name the Pending version captured
+by that turn; it supersedes that version atomically. Reject records a decision and keeps evidence.
+Pending creations appear in Ready for review and the durable bell. **Creation is always reviewed**,
+including when automatic edit approval is enabled: no project folder or file is written by a run.
+
+Core/host APIs: `list_creation_proposals`, `read_creation_proposal`,
+`preview_creation_proposal`, `reject_creation_proposal`, `create_specification_from_proposal`.
+
+**Creation review in the desktop app (SPEC-014 T8).** Between a project discussion's transcript and
+its composer, each proposal is a one-line card: the proposed title, its revision, file count and
+state (Waiting for review, Replaced by a newer revision, Rejected, Created). **Review** (**Show**
+for a decided one) opens the review: every proposed file listed as the document switcher groups
+a specification (folders such as `adrs/` as sections), shown rendered (Read) or as exact text
+(Source), the agent's rationale, and for a Pending proposal the destination: an editable folder
+name under the discovery root, checked again by the core as you type (resolved path, parent
+folders it would create, a conflict naming the folder) with Create specification available only
+while the core's plan is current. **Reject** records the decision; nothing is written to the project
+by viewing, previewing or rejecting, and no proposal is ever created automatically. **Create
+specification** writes the folder and files, registers the specification and moves the discussion
+into it; the window then selects the new specification at `requirements.md` (else its first
+Markdown file) with the moved discussion selected first in its list, its card now Created. Errors
+(a destination that appeared meanwhile, a failed write) stay in the review, and the plan is checked
+again. Decided proposals stay read-only history.
+Schema 16 preserves schema 15 data in one transaction; older builds refuse the upgraded store.
+Focused Windows validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::creation
+agent::output agent::capture creation storage conversations::summaries change_feed wire`, and
+`pwsh scripts/test-core.ps1 -p peer-spec-core --test baseline_store --test agent_runs`.
+On macOS run `./scripts/test-core.sh -p peer-spec-core review::creation`; native adoption is pending. The review in the desktop app: from `desktop/`, `npx vitest run src/features/review src/features/composer` (interface checks), and on screen `node scripts/e2e/run.mjs creation-review` (needs `pwsh scripts/run-desktop.ps1 -BuildOnly` first).
+
+## Durable agent status in the desktop app
+
+The popover reads `Workbench::bell` from the same durable state as the inbox. Attention is **NeedsInput + ReadyForReview**, also Home's count; unread human comments do not count as agent replies. Pending review and unread agent replies survive reopening the same data directory. Attention disappears when its cause is resolved; **Mark replies read** acknowledges the displayed versions atomically, so a newer reply remains unread. Resolved discussions never appear. Nothing is dismissed just by opening the status popover.
+
+The selected specification's mode and Pause / Resume also remain in Settings → Agent edits. Queue/history details are available through **Edit history…**. No new dependency or schema upgrade is needed. Swift retains its previous controls until the native follow-up in [mac-session §31](../../.specs/SPEC-008-tauri-desktop/mac-session.md#31-2026-10-08-durable-bell-and-one-agent-status-spec-014-t3-direction-c).
+
+Focused Windows checks: the session's `core-test-a.ps1 -p peer-spec-core --lib conversations::`, `core-test-a.ps1 -p peer-spec-core --lib change_feed`, `core-test-a.ps1 -p peer-spec-core --lib wire`; `desktop-cargo-a.ps1 test -p peer-spec-desktop --lib` and `desktop-cargo-a.ps1 check -p peer-spec-ffi`; in desktop, `npm run typecheck`, `npm run lint`, `npx vitest run src/features/agent src/features/editing src/features/home src/app`. On screen: `node scripts/e2e/run.mjs toolbar` shows the idle item and empty popover; rows and restart persistence not seen.

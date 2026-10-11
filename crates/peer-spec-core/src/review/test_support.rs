@@ -2,6 +2,7 @@
 use super::*;
 use crate::agent::{AgentRun, AgentRunStatus};
 use crate::anchors::Utf16Range;
+use crate::spec_path::SpecPath;
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -23,7 +24,8 @@ impl ProposalFixture {
     }
 
     fn new_with_inline_discussion(inline: bool) -> Self {
-        let root = std::env::temp_dir().join(format!("peer-spec-review-{}", uuid::Uuid::new_v4()));
+        let root = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-spec-review-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("spec")).unwrap();
         std::fs::write(root.join("spec/README.md"), "# Original\r\nCafé 🚀\r\n").unwrap();
         std::fs::write(root.join("spec/rules.yaml"), "enabled: false\n").unwrap();
@@ -46,7 +48,11 @@ impl ProposalFixture {
             )
             .unwrap()
         } else {
-            app.start_chat_draft(&spec.id, &draft_id).unwrap()
+            app.start_chat_draft(
+                &crate::conversations::DiscussionOwner::specification(&spec.id),
+                &draft_id,
+            )
+            .unwrap()
         };
         let draft = app
             .save_draft(&draft.id, draft.revision, "Review", "Suggest exact changes")
@@ -65,7 +71,7 @@ impl ProposalFixture {
         for name in ["README.md", "rules.yaml"] {
             let file = files::read_verified_file_with_cancellation(
                 &descriptor,
-                &files::relative_path(name).unwrap(),
+                &SpecPath::name(name).unwrap(),
                 files::TEXT_LIMIT,
                 &Cancellation::new(),
             )
@@ -82,11 +88,12 @@ impl ProposalFixture {
         let run = AgentRun {
             run_id: run_id.clone(),
             conversation_id: receipt.conversation_id.clone(),
-            specification_id: spec.id.clone(),
+            specification_id: Some(spec.id.clone()),
+            project_id: None,
             captured_message_version: 1,
             context_id: uuid::Uuid::new_v4().to_string(),
             status: AgentRunStatus::Completed,
-            requested_model: "fixture".into(),
+            requested_model: crate::agent::ModelRef::codex("fixture"),
             requested_reasoning_effort: "high".into(),
             effective_model: None,
             effective_reasoning_effort: None,
@@ -170,6 +177,33 @@ impl ProposalFixture {
 }
 impl Drop for ProposalFixture {
     fn drop(&mut self) {
-        std::fs::remove_dir_all(&self.root).unwrap();
+        // A failed test can leave its provider running, and Windows cannot delete a running
+        // executable; a second panic here would abort the whole test binary.
+        if let Err(error) = std::fs::remove_dir_all(&self.root)
+            && !std::thread::panicking()
+        {
+            panic!("{}: {error}", self.root.display());
+        }
+    }
+}
+
+/// The journal step that starts replacing one file on this platform: the exchange intent, or the
+/// original-move intent of the move-aside path.
+pub(crate) fn replacement_intent() -> crate::journal::StepKind {
+    match crate::platform::SOURCE_REPLACEMENT {
+        crate::platform::SourceReplacement::Exchange => crate::journal::StepKind::SwapIntent,
+        crate::platform::SourceReplacement::MoveAsideThenInstall => {
+            crate::journal::StepKind::OriginalMoveIntent
+        }
+    }
+}
+
+/// The completion row recorded once one file is installed on this platform.
+pub(crate) fn installed_completion() -> crate::journal::StepKind {
+    match crate::platform::SOURCE_REPLACEMENT {
+        crate::platform::SourceReplacement::Exchange => crate::journal::StepKind::Swapped,
+        crate::platform::SourceReplacement::MoveAsideThenInstall => {
+            crate::journal::StepKind::Installed
+        }
     }
 }
