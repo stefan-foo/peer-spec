@@ -1,4 +1,5 @@
 import type { DiscussionSummary, EditingJob } from "../../generated/bindings";
+import { ordinal, sessionJobLabel } from "../editing/oneSessionModel";
 
 /**
  * The agent status a Discussions panel row reads in words (SPEC-015 REQ-089.3, D3, D14). Every
@@ -17,33 +18,10 @@ export interface RowAgentStatus {
   tone: RowAgentStatusTone;
 }
 
-/** "1st", "2nd", "3rd", "4th", "11th", "21st". */
-export function ordinal(value: number): string {
-  const tens = value % 100;
-  if (tens >= 11 && tens <= 13) return `${String(value)}th`;
-  switch (value % 10) {
-    case 1:
-      return `${String(value)}st`;
-    case 2:
-      return `${String(value)}nd`;
-    case 3:
-      return `${String(value)}rd`;
-    default:
-      return `${String(value)}th`;
-  }
-}
-
 /** Where a waiting request stands in its specification's queue, in the words of its mode. */
 function waitingStatus(job: EditingJob): RowAgentStatus {
-  if (job.mode === "SingleWorker") {
-    return {
-      text:
-        job.queue_position === null
-          ? "In session · in line"
-          : `In session · ${ordinal(job.queue_position)} in line`,
-      tone: "quiet",
-    };
-  }
+  if (job.mode === "SingleWorker")
+    return { text: sessionJobLabel(job) ?? "In session · in line", tone: "quiet" };
   if (job.requires_job_id !== null) return { text: "Waits for an earlier edit", tone: "quiet" };
   if (job.queue_position === 1) return { text: "Edit queued · next", tone: "quiet" };
   return {
@@ -80,7 +58,11 @@ export function rowAgentStatus(
   const own = jobs.filter((job) => job.conversation_id === summary.id);
   const running = own.find((job) => job.state === "Running");
   if (running !== undefined) {
-    return { text: running.mode === "SingleWorker" ? "In session · editing" : "Editing", tone: "working" };
+    return {
+      text:
+        running.mode === "SingleWorker" ? (sessionJobLabel(running) ?? "In session · working") : "Editing",
+      tone: "working",
+    };
   }
   const waiting = own
     .filter((job) => job.state === "Queued")
