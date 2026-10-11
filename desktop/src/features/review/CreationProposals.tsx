@@ -2,6 +2,7 @@ import { type ReactElement, useEffect, useState } from "react";
 
 import { Button, Icon, InlineNotice } from "../../components";
 import type { CreationProposalSummary } from "../../generated/bindings";
+import type { ThreadPresentation } from "../discussions/DiscussionThread";
 import { creationProposer, creationStatusLabels, isDecidable, revisionNumbers } from "./creationModel";
 import { CreationReviewDialog } from "./CreationReviewDialog";
 import { type DiscussionCreations, useDiscussionCreations } from "./creationStore";
@@ -20,7 +21,7 @@ export function CreationProposals({
   presentation,
 }: {
   conversationId: string;
-  presentation: "pane" | "inline" | "page";
+  presentation: ThreadPresentation;
 }): ReactElement | null {
   const view = useDiscussionCreations(conversationId);
   const [reviewing, setReviewing] = useState<string | null>(null);

@@ -10,7 +10,7 @@ import {
   useState,
 } from "react";
 
-import { Icon, type MenuAction, MenuButton } from "../../components";
+import { Icon, type MenuAction, MenuButton, pluralize } from "../../components";
 import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../../generated/bindings";
 import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
 import { SpecificationMarkView } from "./SpecificationMarkView";
@@ -420,7 +420,7 @@ export function CatalogTree({
         const name = [
           project.label,
           ...state,
-          expanded ? null : count === 1 ? "1 specification" : `${String(count)} specifications`,
+          expanded ? null : pluralize(count, "specification"),
           busy ? "Working" : null,
         ]
           .filter((part): part is string => part !== null)
