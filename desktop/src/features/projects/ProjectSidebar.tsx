@@ -633,6 +633,14 @@ export function ProjectSidebar({
     projectToRefresh !== undefined,
   );
   useAppCommand("add_specification", startCreation, ready && canStartCreation);
+  // The title bar's app menu opens the selected project's Git dialog; a folder outside Git has none.
+  useAppCommand(
+    "show_repositories",
+    () => {
+      if (selectedProject !== undefined) setDialog({ kind: "repository", projectId: selectedProject.id });
+    },
+    ready && selectedProject !== undefined && selectedRepository?.snapshot !== null,
+  );
   useAppCommand(
     "rename_project",
     () => {

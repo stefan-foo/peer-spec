@@ -22,7 +22,8 @@ import { type HostState, loadHostState } from "../ipc/appInfo";
 import type { DiscussionInboxRow, DiscussionOwner, SubmitReceipt } from "../generated/bindings";
 import { currentPlatform } from "../theme/platform";
 import type { AppearanceModel } from "../theme/useAppearance";
-import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
+import { DocumentBar } from "./DocumentBar";
+import { SidebarTitleBar, TitleBar } from "./TitleBar";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { readerMinimum, sidebarMaximum, sidebarMinimum } from "./windowLayout";
@@ -34,9 +35,9 @@ import { OpenDocumentNotice, OpenDocumentsProvider } from "./OpenDocuments";
 const chrome = windowChromeFor(currentPlatform);
 
 /**
- * The main window (T2.7): a full-height projects sidebar and the content column under one unified
- * title-bar toolbar, as in the native app. The sidebar column carries its own part of the title
- * bar (the sidebar toggle), so the divider runs through the whole window height; the content
+ * The main window (T2.7): a full-height projects sidebar and the content column under the title
+ * bar and, for a specification, the document bar. The sidebar column carries its own part of the
+ * title bar (the sidebar toggle), so the divider runs through the whole window height; the content
  * column carries the location and the document controls. Hiding the sidebar keeps it mounted, so
  * the tree keeps its expansion, search and width. `appearance` is the saved appearance the
  * startup gate already applied; Settings changes it.
@@ -200,6 +201,12 @@ function Workbench({
     },
     [onSelectionChange],
   );
+  const selectSpecification = useCallback(
+    (specificationId: string) => {
+      selectFromSidebar({ kind: "specification", id: specificationId });
+    },
+    [selectFromSidebar],
+  );
   const started = useCallback(
     (projectId: string, receipt: SubmitReceipt) => {
       showProjectDiscussion(projectId, receipt.conversation_id);
@@ -274,15 +281,18 @@ function Workbench({
             minSize: readerMinimum,
             content: (
               <div className="shell-content">
-                <WindowToolbar
+                <TitleBar
                   chrome={chrome}
-                  sidebarVisible={sidebarVisible}
+                  showNavigatorToggle={!sidebarVisible}
                   onToggleSidebar={toggleSidebar}
+                  home={selection === null}
                   selected={shownEntry}
-                  onSelect={onSelectionChange}
                   needsYou={needsYou}
+                  onSelectSpecification={selectSpecification}
+                  onShowProject={showProject}
                   onOpenAgentDiscussion={openWaiting}
                 />
+                <DocumentBar selected={shownEntry} onSelect={onSelectionChange} />
                 <OpenDocumentNotice />
                 <CodeContextNotice
                   specificationId={shownEntry?.kind === "specification" ? shownEntry.specification.id : null}

@@ -15,7 +15,7 @@ export const name = "share-join";
 export const description =
   "share the fixture specification, join it from a second app by the invite link, compare the codes, admit as Commenter and exchange comments with attributed authors";
 
-const DISCUSSIONS_TAB = ".titlebar-content .file-strip-discussions";
+const DISCUSSIONS_TAB = ".titlebar-content .titlebar-panel-toggle button";
 const THREAD = ".discussions-view-thread";
 
 /** Types `text` into the composer inside `scope` and sends it as a comment, so posting needs no agent. */
@@ -99,7 +99,7 @@ export async function run(app) {
     await guest.screenshot("04-guest-joined");
     // A document shown adds the presentation tools: the sharing group must still fit the bar.
     await guest.clickByName("requirements.md", { role: "treeitem" });
-    await guest.waitForSelector(".titlebar-content [data-presentation=toggle]", { timeout: 20_000 });
+    await guest.waitForSelector(".document-bar [role=radiogroup]", { timeout: 20_000 });
     await guest.screenshot("04b-guest-document");
     await assertTitleBarFits(guest, "in the guest's window with a document");
     const guestGroup = await sharingGroup(guest);
