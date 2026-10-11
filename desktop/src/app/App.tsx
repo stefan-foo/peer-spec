@@ -54,6 +54,16 @@ const edgeHoverMilliseconds = 300;
  * already applied; Settings changes it.
  */
 export function App({ appearance }: { appearance: AppearanceModel }) {
+  // Above the layout, which follows saved presentation changes through the workbench's change feed.
+  return (
+    <WorkbenchDataProvider>
+      <WindowContent appearance={appearance} />
+    </WorkbenchDataProvider>
+  );
+}
+
+/** The window under the workbench's data: the layout, the discussions state and the workbench. */
+function WindowContent({ appearance }: { appearance: AppearanceModel }) {
   const [selection, setSelection] = useState<CatalogSelection | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<SelectedEntry | null>(null);
 
@@ -100,36 +110,34 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
   );
 
   return (
-    <WorkbenchDataProvider>
-      <OpenDocumentsProvider>
-        <AppearanceSync appearance={appearance} />
-        <DiscussionsProvider
-          owner={discussionsOwner}
-          openDocument={openDocument}
-          openSpecification={openSpecification}
-          showPanel={layout.openPanel}
-        >
-          <HomeProvider>
-            <ReaderControlsProvider document={readerDocument}>
-              <ActivityPresenterProvider>
-                <Workbench
-                  appearance={appearance}
-                  layout={layout}
-                  navigatorRegion={navigatorRegion}
-                  mainRegion={mainRegion}
-                  panelRegion={panelRegion}
-                  selection={selection}
-                  onSelectionChange={setSelection}
-                  onSelectedEntryChange={setSelectedEntry}
-                  shownEntry={shownEntry}
-                  onOpenDocument={openDocument}
-                />
-              </ActivityPresenterProvider>
-            </ReaderControlsProvider>
-          </HomeProvider>
-        </DiscussionsProvider>
-      </OpenDocumentsProvider>
-    </WorkbenchDataProvider>
+    <OpenDocumentsProvider>
+      <AppearanceSync appearance={appearance} />
+      <DiscussionsProvider
+        owner={discussionsOwner}
+        openDocument={openDocument}
+        openSpecification={openSpecification}
+        showPanel={layout.openPanel}
+      >
+        <HomeProvider>
+          <ReaderControlsProvider document={readerDocument}>
+            <ActivityPresenterProvider>
+              <Workbench
+                appearance={appearance}
+                layout={layout}
+                navigatorRegion={navigatorRegion}
+                mainRegion={mainRegion}
+                panelRegion={panelRegion}
+                selection={selection}
+                onSelectionChange={setSelection}
+                onSelectedEntryChange={setSelectedEntry}
+                shownEntry={shownEntry}
+                onOpenDocument={openDocument}
+              />
+            </ActivityPresenterProvider>
+          </ReaderControlsProvider>
+        </HomeProvider>
+      </DiscussionsProvider>
+    </OpenDocumentsProvider>
   );
 }
 
