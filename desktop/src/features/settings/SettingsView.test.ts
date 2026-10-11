@@ -1,17 +1,53 @@
 // @vitest-environment happy-dom
-import { createElement as h, useState } from "react";
+import { act, createElement as h, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, fire, mount, pressKey, query, queryOf } from "../../components/mountForTest";
 import { SettingsView } from "./SettingsView";
+import { useDraft } from "./drafts";
+import { MenuButton } from "../../components";
 
-vi.mock("./GeneralSettings", () => ({ GeneralSettings: () => null }));
+vi.mock("./GeneralSettings", () => ({ GeneralSettings: () => h(SettingsMenu) }));
 vi.mock("./AgentPage", () => ({ AgentPage: () => null }));
-vi.mock("./PromptsSettings", () => ({ PromptsSettings: () => null }));
+vi.mock("./PromptsSettings", () => ({ PromptsSettings: () => h(DraftPage) }));
 vi.mock("./StorageSettings", () => ({ StorageSettings: () => null }));
 vi.mock("./AboutSettings", () => ({ AboutSettings: () => null }));
 vi.mock("../../app/TitleBar", () => ({ dragRegion: () => ({}) }));
 vi.mock("../../app/WindowControls", () => ({ WindowControls: () => null }));
+
+function SettingsMenu() {
+  const [open, setOpen] = useState(false);
+  return h(MenuButton, {
+    label: "Settings actions",
+    icon: h("span", null, "…"),
+    open,
+    onOpenChange: setOpen,
+    actions: [{ label: "Example action", onSelect: vi.fn() }],
+  });
+}
+
+function DraftPage() {
+  const [text, setText] = useState("stored");
+  useDraft("prompts", {
+    dirty: text !== "stored",
+    save: () => Promise.resolve(false),
+    revert: () => {
+      setText("stored");
+    },
+  });
+  return h("input", {
+    "aria-label": "Prompt draft",
+    value: text,
+    onChange: (event) => {
+      setText(event.currentTarget.value);
+    },
+  });
+}
+
+function enterText(input: HTMLInputElement, text: string) {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, text);
+  fire(input, "input");
+}
 
 function Harness() {
   const [open, setOpen] = useState(false);
@@ -41,14 +77,13 @@ function Harness() {
 }
 
 describe("full-window Settings", () => {
-  it("lives outside workspace layout, keeps it mounted and inert, and restores focus and the draft on Back", () => {
+  it("keeps the workspace mounted and inert, and restores focus and the draft on Back", () => {
     const view = mount(h(Harness));
     const entry = query(view.container, "button");
     const draft = queryOf(view.container, "input", HTMLInputElement);
     entry.focus();
     click(entry);
-    expect(view.container.querySelector(".settings-view")).toBeNull();
-    expect(query(document.body, ".settings-view").parentElement).toBe(document.body);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Settings sections");
     expect(view.container.inert).toBe(true);
     expect(queryOf(view.container, "input", HTMLInputElement)).toBe(draft);
     click(query(document.body, 'button[aria-label="Back"]'));
@@ -63,15 +98,59 @@ describe("full-window Settings", () => {
     const view = mount(h(Harness));
     click(query(view.container, "button"));
     const search = queryOf(document.body, 'input[aria-label="Search settings"]', HTMLInputElement);
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "models");
-    fire(search, "input");
-    expect([...document.querySelectorAll(".settings-nav-title")].map((entry) => entry.textContent)).toEqual([
+    enterText(search, "models");
+    expect([...document.querySelectorAll('[role="option"]')].map((entry) => entry.textContent)).toEqual([
       "Agent",
     ]);
     pressKey(search, "Escape");
     expect(search.value).toBe("");
     expect(document.querySelector(".settings-view")).not.toBeNull();
     pressKey(search, "Escape");
+    expect(document.querySelector(".settings-view")).toBeNull();
+    view.unmount();
+  });
+
+  it("keeps a dirty draft through a search with no results and reveals it when Save fails", async () => {
+    const view = mount(h(Harness));
+    click(query(view.container, "button"));
+    const prompts = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      (option) => option.textContent === "Prompts",
+    );
+    if (prompts === undefined) throw new Error("No Prompts section");
+    click(prompts);
+    const draft = queryOf(document.body, 'input[aria-label="Prompt draft"]', HTMLInputElement);
+    enterText(draft, "Unsent prompt");
+    const search = queryOf(document.body, 'input[aria-label="Search settings"]', HTMLInputElement);
+    enterText(search, "no matching setting");
+    expect(query(document.body, '[role="status"]').textContent).toContain("No settings match");
+    expect(queryOf(document.body, 'input[aria-label="Prompt draft"]', HTMLInputElement)).toBe(draft);
+    click(query(document.body, 'button[aria-label="Back"]'));
+    const dialog = query(document.body, "dialog[open]");
+    const save = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Save");
+    if (save === undefined) throw new Error("No Save button");
+    await act(async () => {
+      save.click();
+      await Promise.resolve();
+    });
+    expect(search.value).toBe("");
+    expect(query(document.body, "h2").textContent).toBe("Prompts");
+    expect(draft.closest("[hidden]")).toBeNull();
+    expect(draft.value).toBe("Unsent prompt");
+    view.unmount();
+  });
+
+  it("uses Escape to dismiss a Settings menu and its focus tooltip before leaving the page", () => {
+    const view = mount(h(Harness));
+    click(query(view.container, "button"));
+    click(query(document.body, 'button[aria-label="Settings actions"]'));
+    pressKey(query(document.body, '[role="menuitem"]'), "Escape");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.querySelector(".settings-view")).not.toBeNull();
+    expect(document.querySelector('[role="tooltip"]')).not.toBeNull();
+    pressKey(query(document.body, 'button[aria-label="Settings actions"]'), "Escape");
+    expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    expect(document.querySelector(".settings-view")).not.toBeNull();
+    pressKey(query(document.body, 'button[aria-label="Settings actions"]'), "Escape");
     expect(document.querySelector(".settings-view")).toBeNull();
     view.unmount();
   });

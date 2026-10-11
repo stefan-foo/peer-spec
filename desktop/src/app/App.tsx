@@ -266,7 +266,10 @@ function Workbench({
     if (edgeTimer.current !== null) window.clearTimeout(edgeTimer.current);
     edgeTimer.current = null;
   }, []);
-  useEffect(() => clearEdgeTimer, [clearEdgeTimer]);
+  useEffect(() => {
+    if (settingsOpen) clearEdgeTimer();
+    return clearEdgeTimer;
+  }, [clearEdgeTimer, settingsOpen]);
 
   // Choosing a project row in the sidebar also chooses it in Home's start composer (SPEC-014 D11);
   // Home, a specification or a document keep the composer's last project.

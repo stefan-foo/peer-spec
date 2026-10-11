@@ -33,6 +33,10 @@ reasoning level of a shown model. A composer with one model and one level shows 
 text label; hidden saved choices are not offered again in its menu. Focused frontend checks:
 `npx vitest run src/features/settings src/features/composer/ComposerOptions.test.ts src/app/appCommands.test.ts`.
 
+A search with no matches preserves unsaved Settings drafts. If Save fails while closing, Settings
+clears the search and shows the page whose draft failed. A discussion with a hidden saved reasoning
+level can choose the remaining shown level from its model menu, even when there is only one.
+
 ## Diagnostics export and application log
 
 Peer Spec sends no telemetry and no crash reports. Settings → Storage and diagnostics has **Export diagnostics…** (desktop app) to write one file you can attach to a report. The button shows a busy state, then the file's path and **Show in folder**; a failure keeps its text with **Retry**. The bundle is `<data directory>/diagnostics/peer-spec-diagnostics-<UTC time>.json` and holds:

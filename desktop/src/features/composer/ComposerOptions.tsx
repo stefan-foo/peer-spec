@@ -2,12 +2,10 @@ import { type ReactElement, useCallback, useRef, useState } from "react";
 
 import { Icon, type MenuAction, MenuPopup } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
-import { agentModelKey, modelKey } from "../settings/agentChoice";
+import { agentModelKey, capitalized, modelKey } from "../settings/agentChoice";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
-
-const capitalized = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
 
 /** What the message's provider session may use: the Settings switches, which a message does not override. */
 function integrationsText(configuration: {
@@ -36,7 +34,7 @@ export function ComposerOptions({
   busy: composerBusy,
 }: {
   session: ComposerSession;
-  /** Shows the model chip; without it the menu holds only the prompt refinement. */
+  /** Shows the model chip for modes that use an agent. */
   agentControls: boolean;
   hasText: boolean;
   /** A message is being recorded: nothing about the draft changes meanwhile. */
@@ -49,6 +47,8 @@ export function ComposerOptions({
   const close = useCallback(() => {
     setOpen(false);
   }, []);
+
+  if (!agentControls) return <></>;
 
   const modelsBusy =
     models.discovering ||
@@ -84,59 +84,56 @@ export function ComposerOptions({
     selected.reasoning_efforts[0] === effort;
   const refining = snapshot.refinement.kind === "running";
   const actions: MenuAction[] = [];
-  if (agentControls) {
-    if (available === null) {
+  if (available === null) {
+    actions.push({
+      label: "Load available models",
+      disabled: modelsBusy,
+      onSelect: () => {
+        models.discover();
+      },
+    });
+  } else {
+    for (const model of onlyModel ? [] : available) {
       actions.push({
-        label: "Load available models",
+        id: `model:${agentModelKey(model)}`,
+        label: model.display_name,
+        checked: agentModelKey(model) === modelValue,
         disabled: modelsBusy,
         onSelect: () => {
-          models.discover();
+          choose(model, model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort);
         },
       });
-    } else {
-      for (const model of onlyModel ? [] : available) {
+    }
+    if (selected !== undefined) {
+      const levels = selected.reasoning_efforts;
+      if (levels.length > 1 || !levels.includes(effort)) {
         actions.push({
-          id: `model:${agentModelKey(model)}`,
-          label: model.display_name,
-          checked: agentModelKey(model) === modelValue,
+          label: "Reasoning effort",
+          separated: true,
           disabled: modelsBusy,
-          onSelect: () => {
-            choose(model, model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort);
-          },
+          submenu: levels.map((level) => ({
+            id: `effort:${level}`,
+            label: capitalized(level),
+            checked: level === effort,
+            onSelect: () => {
+              choose(selected, level);
+            },
+          })),
         });
       }
-      if (selected !== undefined) {
-        const levels = selected.reasoning_efforts;
-        const offered = levels;
-        if (offered.length > 1) {
-          actions.push({
-            label: "Reasoning effort",
-            separated: true,
-            disabled: modelsBusy,
-            submenu: offered.map((level) => ({
-              id: `effort:${level}`,
-              label: capitalized(level),
-              checked: level === effort,
-              onSelect: () => {
-                choose(selected, level);
-              },
-            })),
-          });
-        }
-      }
-      actions.push({
-        label: "Refresh models",
-        separated: true,
-        disabled: modelsBusy,
-        onSelect: () => {
-          models.discover();
-        },
-      });
     }
-    const integrations = models.configuration;
-    if (integrations !== undefined && integrations !== null) {
-      actions.push({ label: integrationsText(integrations), disabled: true, onSelect: close });
-    }
+    actions.push({
+      label: "Refresh models",
+      separated: true,
+      disabled: modelsBusy,
+      onSelect: () => {
+        models.discover();
+      },
+    });
+  }
+  const integrations = models.configuration;
+  if (integrations !== undefined && integrations !== null) {
+    actions.push({ label: integrationsText(integrations), disabled: true, onSelect: close });
   }
   actions.push({
     label: "Refine prompt",
@@ -151,7 +148,6 @@ export function ComposerOptions({
   const [first, ...rest] = actions;
   const menu: MenuAction[] = first === undefined ? [] : [{ ...first, separated: false }, ...rest];
 
-  if (!agentControls) return <></>;
   if (onlyModel && onlyEffort && !models.discovering) {
     return (
       <span className="composer-options">

@@ -1,10 +1,10 @@
-import { type ReactElement, type RefObject, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type ReactElement, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { dragRegion } from "../../app/TitleBar";
 import { WindowControls } from "../../app/WindowControls";
 import { windowChromeFor } from "../../app/windowChrome";
-import { Icon, IconButton, type IconName, SelectableList } from "../../components";
+import { Icon, IconButton, SelectableList } from "../../components";
 import type { HostState } from "../../ipc/appInfo";
 import { currentPlatform } from "../../theme/platform";
 import type { AppearanceModel } from "../../theme/useAppearance";
@@ -32,7 +32,6 @@ interface SectionContext {
 interface SectionDefinition {
   id: string;
   title: string;
-  icon: IconName;
   /** Draws a separator above this section in the list. */
   startsGroup?: boolean;
   /** The names of its settings, which the search matches besides the title. */
@@ -45,10 +44,10 @@ const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "general",
     title: "General",
-    icon: "settings",
     names: [
       "Appearance",
       "Theme",
+      "System",
       "Light",
       "Dark",
       "Reading",
@@ -65,7 +64,6 @@ const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "agent",
     title: "Agent",
-    icon: "agent",
     startsGroup: true,
     names: [
       ...providersSearchTerms,
@@ -92,14 +90,12 @@ const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "prompts",
     title: "Prompts",
-    icon: "inlineDiscussion",
     names: ["Comment prompts", "Ask", "Request edit", "Steer", "Prompt refiner instructions"],
     content: () => <PromptsSettings />,
   },
   {
     id: "storage",
     title: "Storage and diagnostics",
-    icon: "storage",
     startsGroup: true,
     names: ["Local storage", "Diagnostics", "Debug diagnostics", "Diagnostics bundle", "Export"],
     content: ({ host }) => (
@@ -109,35 +105,10 @@ const sections: ReadonlyArray<SectionDefinition> = [
   {
     id: "about",
     title: "About",
-    icon: "information",
     names: ["Version", "What Peer Spec connects to", "Network"],
     content: ({ host }) => <AboutSettings host={host} />,
   },
 ];
-
-/**
- * Makes the view's siblings inert while it is mounted, so the workspace underneath (still mounted,
- * keeping its state) receives no focus or pointer input. Modal dialogs are left alone: they sit in
- * the top layer above the view and must stay usable.
- */
-function useInertSiblings(view: RefObject<HTMLElement | null>): void {
-  useEffect(() => {
-    const own = view.current;
-    const parent = own?.parentElement;
-    if (own == null || parent == null) return;
-    const made = [...parent.children].filter(
-      (child): child is HTMLElement =>
-        child instanceof HTMLElement &&
-        child !== own &&
-        !(child instanceof HTMLDialogElement) &&
-        !child.inert,
-    );
-    for (const child of made) child.inert = true;
-    return () => {
-      for (const child of made) child.inert = false;
-    };
-  }, [view]);
-}
 
 /** Whether an Escape press belongs to a dialog or an open menu rather than to leaving Settings. */
 function escapeBelongsToOverlay(event: KeyboardEvent): boolean {
@@ -168,9 +139,11 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
   const [pageId, setPageId] = useState("general");
   const [search, setSearch] = useState("");
   const registry = useDraftRegistry();
-  const guard = useDirtyGuard(registry, onClose, setPageId);
+  const guard = useDirtyGuard(registry, onClose, (failedPageId) => {
+    setSearch("");
+    setPageId(failedPageId);
+  });
   const query = normalizedQuery(search);
-  useInertSiblings(viewRef);
 
   const listed = useMemo(
     () => sections.filter((section) => sectionMatches(query, section.title, section.names)),
@@ -178,11 +151,21 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
   );
   const current = listed.find((section) => section.id === pageId) ?? listed[0];
 
-  // Focus moves into the section list and returns to what had it when the view closes.
+  // Capture focus before making the workspace inert: Chromium can blur an inert control.
+  // Modal dialogs stay usable in the top layer, including the draft and Quit questions.
   useEffect(() => {
     const previous = document.activeElement;
+    const made = [...document.body.children].filter(
+      (child): child is HTMLElement =>
+        child instanceof HTMLElement &&
+        child !== viewRef.current &&
+        !(child instanceof HTMLDialogElement) &&
+        !child.inert,
+    );
+    for (const child of made) child.inert = true;
     viewRef.current?.querySelector<HTMLElement>(".settings-nav .ps-list")?.focus();
     return () => {
+      for (const child of made) child.inert = false;
       if (previous instanceof HTMLElement) previous.focus();
     };
   }, []);
@@ -267,27 +250,23 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
               No settings match “{search.trim()}”.
             </p>
           ) : (
-            <>
-              <header className="settings-header">
-                <h2>{current.title}</h2>
-              </header>
-              <DraftRegistryContext value={registry}>
-                {sections.map((section) => {
-                  // A page with an unsaved draft stays mounted while another page is shown.
-                  const shown = section.id === current.id;
-                  return shown || registry.dirtyIds.has(section.id) ? (
-                    <div key={section.id} className="settings-page" hidden={!shown}>
-                      <SettingsSearchContext
-                        value={{ query, titleMatches: matchesQuery(query, section.title) }}
-                      >
-                        {section.content({ appearance, host })}
-                      </SettingsSearchContext>
-                    </div>
-                  ) : null;
-                })}
-              </DraftRegistryContext>
-            </>
+            <header className="settings-header">
+              <h2>{current.title}</h2>
+            </header>
           )}
+          <DraftRegistryContext value={registry}>
+            {sections.map((section) => {
+              // A page with an unsaved draft stays mounted while another page is shown.
+              const shown = section.id === current?.id;
+              return shown || registry.dirtyIds.has(section.id) ? (
+                <div key={section.id} className="settings-page" hidden={!shown}>
+                  <SettingsSearchContext value={{ query, titleMatches: matchesQuery(query, section.title) }}>
+                    {section.content({ appearance, host })}
+                  </SettingsSearchContext>
+                </div>
+              ) : null;
+            })}
+          </DraftRegistryContext>
         </section>
       </div>
       {guard.question}
