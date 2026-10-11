@@ -1,15 +1,9 @@
 import { type ReactElement, useEffect, useState } from "react";
 
-import { useSettingsRevision } from "../../app/useSettingsChanged";
+import { usePresentationPreferences } from "../../app/usePresentationPreferences";
 import { InlineNotice, PopUpButton, SegmentedControl } from "../../components";
 import type { ReaderFont, ReaderLineSpacing, ReaderMeasure } from "../../generated/bindings";
-import {
-  type ReadingPreferences,
-  presentationPreferences,
-  readingPreferencesOf,
-  updateReadingPreferences,
-} from "../../ipc/catalog";
-import { describeFailure, hasHost } from "../../ipc/host";
+import { type ReadingPreferences, readingPreferencesOf, updateReadingPreferences } from "../../ipc/catalog";
 import { readerFontChoices, readerFontStack, themeFonts } from "../reader/readingPresentation";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
@@ -43,8 +37,6 @@ const previewText =
  */
 export function ReadingSettings(): ReactElement {
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
-  // Another window saved the presentation preferences.
-  const settingsRevision = useSettingsRevision("Presentation");
   const font = useSavedChoice<ReaderFont>((value) => updateReadingPreferences({ reader_font: value }));
   const size = useSavedChoice<number>((value) => updateReadingPreferences({ reader_size: value }));
   const measure = useSavedChoice<ReaderMeasure>((value) =>
@@ -69,26 +61,15 @@ export function ReadingSettings(): ReactElement {
     setMoving(null);
   }, [moving, sizeBusy, savedSize, chooseSize]);
 
-  useEffect(() => {
-    if (!hasHost()) return;
-    let current = true;
-    presentationPreferences()
-      .then((saved) => {
-        if (!current) return;
-        const reading: ReadingPreferences = readingPreferencesOf(saved);
-        setLoadFailure(null);
-        loadFont(reading.reader_font);
-        loadSize(reading.reader_size);
-        loadMeasure(reading.reader_measure);
-        loadSpacing(reading.reader_line_spacing);
-      })
-      .catch((error: unknown) => {
-        if (current) setLoadFailure(describeFailure(error));
-      });
-    return () => {
-      current = false;
-    };
-  }, [settingsRevision, loadFont, loadSize, loadMeasure, loadSpacing]);
+  // Reads again when another window saved the presentation preferences.
+  usePresentationPreferences((saved) => {
+    const reading: ReadingPreferences = readingPreferencesOf(saved);
+    setLoadFailure(null);
+    loadFont(reading.reader_font);
+    loadSize(reading.reader_size);
+    loadMeasure(reading.reader_measure);
+    loadSpacing(reading.reader_line_spacing);
+  }, setLoadFailure);
 
   const shownSize = moving?.size ?? size.value;
   const releaseSize = (): void => {
