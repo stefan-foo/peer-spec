@@ -34,7 +34,7 @@ export async function run(app) {
   await app.restart();
   let { window } = app;
   await window.waitForSelector("main.home", { timeout: 20_000 });
-  await window.waitForText("Nothing needs you");
+  await window.waitForText("Nothing needs your attention");
   assertHomeTitleBar(await titleBarContents(window));
   await window.screenshot("01-home");
   if (!(await homeSelected(window))) throw new StepFailure("the sidebar's Home row is not selected on Home");
