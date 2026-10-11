@@ -13,7 +13,7 @@ import {
 import type { EditingJob } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { conversationSnapshot } from "../../ipc/discussions";
-import { useDiscussions } from "../discussions/DiscussionsContext";
+import { useDiscussionActions, useDiscussionScope } from "../discussions/DiscussionsContext";
 import { ActivityOptions } from "./ActivityOptions";
 import { AgentModeNote, AgentModePicker, EditingFailures } from "./AgentModePicker";
 import { useActivityPresenter } from "./ActivityPresenter";
@@ -28,7 +28,7 @@ import "./activity.css";
 /** Today's queue and history as a dialog, opened explicitly from Agent Status or a receipt. */
 export function ActivityPanel() {
   const presenter = useActivityPresenter();
-  const { specificationId } = useDiscussions();
+  const { specificationId } = useDiscussionScope();
   const editing = useSpecificationEditing(specificationId);
   const toggleActivity = useCallback(() => {
     presenter?.toggle();
@@ -48,7 +48,7 @@ function ActivityDialog({
   specificationId: string;
 }): ReactElement | null {
   const presenter = useActivityPresenter();
-  const discussions = useDiscussions();
+  const discussions = useDiscussionActions();
   const popover = useRef<HTMLDialogElement>(null);
   const detail = useRef<HTMLDivElement>(null);
   const titleId = useId();

@@ -4,7 +4,7 @@ import { InlineNotice } from "../../components";
 import type { Draft, SubmitReceipt } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
 import { Composer, type ComposerPresentation } from "../composer/Composer";
-import { useDiscussions } from "./DiscussionsContext";
+import { useDiscussionScope, useOwnerDrafts } from "./DiscussionsContext";
 
 /**
  * The reply composer under a posted discussion's thread, in every presentation (pane, inline card,
@@ -21,7 +21,8 @@ export function ThreadComposer({
   /** Called once the core recorded a message; the thread reads the discussion again. */
   onPosted: (receipt: SubmitReceipt) => void;
 }) {
-  const { drafts, canComment } = useDiscussions();
+  const drafts = useOwnerDrafts();
+  const { canComment } = useDiscussionScope();
   const [reply, setReply] = useState<
     { conversationId: string; draft: Draft } | { conversationId: string; failure: string } | null
   >(null);

@@ -2,7 +2,11 @@ import { useRef, useState } from "react";
 
 import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useMinuteClock } from "../../components";
 import type { DiscussionInboxRow, ProjectRow, SubmitReceipt } from "../../generated/bindings";
-import { useDiscussions } from "../discussions/DiscussionsContext";
+import {
+  useDiscussionActions,
+  useDiscussionScope,
+  useDiscussionSelection,
+} from "../discussions/DiscussionsContext";
 import { DiscussionThread } from "../discussions/DiscussionThread";
 import { useCatalog } from "../projects/useCatalog";
 import { useSpecificationMarks } from "../projects/useSpecificationMarks";
@@ -101,15 +105,16 @@ export function ProjectPage({
   project: ProjectRow;
   projectActions: ProjectActionsOf;
 } & Omit<HomeActions, "onOpenDocument">) {
-  const discussions = useDiscussions();
+  const { owner } = useDiscussionScope();
+  const { selectedId } = useDiscussionSelection();
+  const { select } = useDiscussionActions();
   const catalog = useCatalog("");
   const marks = useSpecificationMarks();
   const listed = useProjectDiscussions(project.id);
   const now = useMinuteClock();
   const [menuOpen, setMenuOpen] = useState(false);
   const own = projectDiscussionRows(listed.items);
-  const shownThread =
-    discussions.owner !== null && "Project" in discussions.owner ? discussions.selectedId : null;
+  const shownThread = owner !== null && "Project" in owner ? selectedId : null;
 
   if (shownThread !== null) {
     return (
@@ -117,7 +122,7 @@ export function ProjectPage({
         project={project}
         conversationId={shownThread}
         onBack={() => {
-          discussions.select(null);
+          select(null);
         }}
       />
     );
