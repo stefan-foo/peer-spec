@@ -84,7 +84,7 @@ pub struct DiscussionInboxRow {
 }
 
 /// Counts of all open discussions in the requested catalog/project scope, independent of paging
-/// and of the visibility filter. Waiting for you is `needs_input + ready_for_review` (REQ-078.1).
+/// and of the visibility filter. Waiting for you counts NeedsInput only (REQ-078.1, REQ-091.1).
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(serde::Deserialize))]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -267,7 +267,7 @@ impl Workbench {
         };
         Ok(DiscussionInboxPage {
             items,
-            waiting_for_you_count: counts.needs_input + counts.ready_for_review,
+            waiting_for_you_count: counts.needs_input,
             counts,
             next_cursor,
             has_more,
