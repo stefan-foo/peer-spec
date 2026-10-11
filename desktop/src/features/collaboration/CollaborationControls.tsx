@@ -183,7 +183,7 @@ function GuestControls({
       <span title={avatarNote === null ? undefined : `Your open file is not shown: ${avatarNote}`}>
         <AvatarRow entries={withCode(guestAvatars(replica), context)} />
       </span>
-      {/* Reconnect and Leave as buttons, or in one menu where the bar is narrow (WindowToolbar.css). */}
+      {/* Reconnect and Leave as buttons, or in one menu where the bar is narrow (TitleBar.css). */}
       <span className="shared-actions-inline">
         {reconnect && (
           <Button size="small" disabled={busy} onClick={reconnectNow}>

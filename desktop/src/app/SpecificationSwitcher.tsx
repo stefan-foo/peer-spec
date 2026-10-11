@@ -1,0 +1,239 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+
+import { Icon, type MenuAction, MenuPopup, useTooltip } from "../components";
+import type { ProjectRow, SpecificationRow } from "../generated/bindings";
+import { commandShortcutLabel, isAppCommandAvailable, runAppCommand, useAppCommand } from "./appCommands";
+
+const switchShortcut = commandShortcutLabel("switch_specification");
+
+/** A specification of another project the switcher offers under "Recent in other projects". */
+export interface RecentSpecification {
+  specificationId: string;
+  title: string;
+  /** The label of the specification's project; `null` for an opened (standalone) specification. */
+  projectLabel: string | null;
+}
+
+const noRecent: readonly RecentSpecification[] = [];
+
+interface SpecificationSwitcherProps {
+  /** The specification the window shows. */
+  specification: SpecificationRow;
+  /** Its project, whose specifications the switcher lists; `null` for an opened (standalone) specification. */
+  project: ProjectRow | null;
+  /** Recently shown specifications of other projects, most recent first; none are listed when empty. */
+  recent?: readonly RecentSpecification[];
+  /**
+   * A short state mark for a listed specification, shown at the end of its row ("Needs you",
+   * "Changes to review"); `undefined` for no mark. Without it the rows show names only.
+   */
+  stateMark?: (specification: SpecificationRow) => string | undefined;
+  onSelectSpecification: (specificationId: string) => void;
+  onShowProject: (projectId: string) => void;
+}
+
+function matches(text: string, needle: string): boolean {
+  return text.toLowerCase().includes(needle);
+}
+
+/**
+ * The title bar's breadcrumb for a shown specification, `project › specification`, whose
+ * specification part opens the switcher (Ctrl+P): a filter field, the project's specifications in
+ * the catalog's order with the shown one checked, recent specifications of other projects, and the
+ * project's actions. The actions run the navigator's own commands (Add specification…, Refresh
+ * project) and Open project page, so the navigator stays the one owner of project behavior. The
+ * specification name ends in an ellipsis when the bar is short; the project label keeps its room.
+ */
+export function SpecificationSwitcher({
+  specification,
+  project,
+  recent = noRecent,
+  stateMark,
+  onSelectSpecification,
+  onShowProject,
+}: SpecificationSwitcherProps) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const show = useCallback(() => {
+    setOpen(true);
+  }, []);
+  const close = useCallback(() => {
+    setOpen(false);
+    setQuery("");
+  }, []);
+  useAppCommand("switch_specification", show);
+  const tooltip = useTooltip(buttonRef, { label: "Switch specification", shortcut: switchShortcut });
+
+  const needle = query.trim().toLowerCase();
+  const actions = useMemo(
+    () =>
+      switcherActions({
+        specification,
+        project,
+        recent,
+        stateMark,
+        needle,
+        onSelectSpecification,
+        onShowProject,
+      }),
+    [specification, project, recent, stateMark, needle, onSelectSpecification, onShowProject],
+  );
+
+  return (
+    <span className="titlebar-crumb">
+      {project !== null && (
+        <>
+          <span className="titlebar-crumb-project" title={project.path}>
+            {project.label}
+          </span>
+          <Icon name="breadcrumbSeparator" size={12} />
+        </>
+      )}
+      <button
+        ref={buttonRef}
+        type="button"
+        className="titlebar-crumb-specification"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-describedby={tooltip.describedBy}
+        onClick={() => {
+          if (open) close();
+          else show();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            show();
+          }
+        }}
+      >
+        <span className="titlebar-crumb-name">{specification.title}</span>
+        <Icon name="menu" size={10} />
+      </button>
+      {tooltip.bubble}
+      {open && (
+        <MenuPopup
+          label="Switch specification"
+          actions={actions}
+          filter={{ label: "Filter specifications", query, onQueryChange: setQuery }}
+          anchor={buttonRef}
+          align="start"
+          onDismiss={close}
+          onCloseAll={() => {
+            close();
+            buttonRef.current?.focus();
+          }}
+        />
+      )}
+    </span>
+  );
+}
+
+interface SwitcherActionsInput extends Pick<SpecificationSwitcherProps, "specification" | "project"> {
+  stateMark: SpecificationSwitcherProps["stateMark"] | undefined;
+  recent: readonly RecentSpecification[];
+  /** The filter, lowercased and trimmed. */
+  needle: string;
+  onSelectSpecification: (specificationId: string) => void;
+  onShowProject: (projectId: string) => void;
+}
+
+/** The menu entries: the project's specifications, recent ones of other projects, then the project's actions. */
+function switcherActions({
+  specification,
+  project,
+  recent,
+  stateMark,
+  needle,
+  onSelectSpecification,
+  onShowProject,
+}: SwitcherActionsInput): MenuAction[] {
+  const projectSpecifications = project === null ? [specification] : project.specifications;
+  const listed: MenuAction[] = projectSpecifications
+    .filter((candidate) => matches(candidate.title, needle))
+    .map((candidate) => ({
+      id: `specification:${candidate.id}`,
+      label: candidate.title,
+      detail: candidate.available ? stateMark?.(candidate) : "Unavailable",
+      checked: candidate.id === specification.id,
+      onSelect: () => {
+        onSelectSpecification(candidate.id);
+      },
+    }));
+  const others: MenuAction[] = recent
+    .filter((entry) => entry.specificationId !== specification.id && matches(entry.title, needle))
+    .map((entry) => ({
+      id: `recent:${entry.specificationId}`,
+      label: entry.title,
+      ...(entry.projectLabel === null ? {} : { detail: entry.projectLabel }),
+      onSelect: () => {
+        onSelectSpecification(entry.specificationId);
+      },
+    }));
+
+  const entries: MenuAction[] = [];
+  if (listed.length > 0) {
+    entries.push(
+      ...(project === null
+        ? listed
+        : [
+            { id: "heading:project", label: project.label, disabled: true, onSelect: () => undefined },
+            ...listed,
+          ]),
+    );
+  }
+  if (others.length > 0) {
+    entries.push(
+      {
+        id: "heading:recent",
+        label: "Recent in other projects",
+        disabled: true,
+        ...(entries.length > 0 ? { separated: true } : {}),
+        onSelect: () => undefined,
+      },
+      ...others,
+    );
+  }
+  if (entries.length === 0) {
+    entries.push({
+      id: "none",
+      label: "No matching specifications",
+      disabled: true,
+      onSelect: () => undefined,
+    });
+  }
+
+  const projectActions: MenuAction[] = [];
+  if (project !== null) {
+    projectActions.push({
+      id: "project:open",
+      label: "Open project page",
+      onSelect: () => {
+        onShowProject(project.id);
+      },
+    });
+  }
+  projectActions.push({
+    id: "project:add-specification",
+    label: "Add specification…",
+    shortcut: commandShortcutLabel("add_specification"),
+    disabled: !isAppCommandAvailable("add_specification"),
+    onSelect: () => {
+      runAppCommand("add_specification");
+    },
+  });
+  if (project !== null) {
+    projectActions.push({
+      id: "project:refresh",
+      label: "Refresh project",
+      shortcut: commandShortcutLabel("refresh_project"),
+      disabled: !isAppCommandAvailable("refresh_project"),
+      onSelect: () => {
+        runAppCommand("refresh_project");
+      },
+    });
+  }
+  const [first, ...rest] = projectActions;
+  return [...entries, ...(first === undefined ? [] : [{ ...first, separated: true }, ...rest])];
+}

@@ -362,4 +362,4 @@
   font-size: var(--font-size-title1);
 }
 
-/* Narrow windows: the avatar row leaves first, then the labels shrink (see WindowToolbar.css). */
+/* Narrow windows: the avatar row leaves first, then the labels shrink (see TitleBar.css). */
