@@ -801,10 +801,11 @@ fn specification_input(
         &state.store.connection,
         conversation_id,
     )?;
+    let options = super::scheduling::options(&state.store, Some(specification_id))?.0;
     let automatically_apply_edits = intent == AgentActionIntent::RequestEdit
         && match preferences.automatically_apply_edits {
             Some(approval) => approval,
-            None => crate::preferences::agent_edit_preferences(&state.store)?.automatically_apply,
+            None => super::scheduling::automatically_apply_edits(&state.store, &options)?,
         };
     let project_opened: Option<bool> = state.store.connection.query_row(
         "SELECT p.opened FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
@@ -821,9 +822,7 @@ fn specification_input(
         |r| r.get(0),
     )?;
     Ok(OwnerInput {
-        conflict_policy: super::scheduling::options(&state.store, Some(specification_id))?
-            .0
-            .conflict_policy,
+        conflict_policy: options.conflict_policy,
         editing_generation: state.store.connection.query_row(
             "SELECT generation FROM editing_specs WHERE specification_id=?1",
             [specification_id],
@@ -1539,6 +1538,139 @@ mod prompt_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn specification_auto_accept_overrides_inherits_and_captures_effective_approval() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let capture = |intent| {
+            freeze(
+                &app.writer().unwrap(),
+                &fixture.conversation_id,
+                1,
+                &configuration,
+                None,
+                (intent, &selected.id),
+            )
+            .unwrap()
+        };
+        let save = |approval| {
+            let mut activity = app.editing_activity(&fixture.specification_id).unwrap();
+            activity.options.automatically_apply_edits = approval;
+            app.save_specification_editing_options(
+                &fixture.specification_id,
+                Some(activity.options),
+                activity.revision,
+            )
+            .unwrap()
+        };
+        assert!(
+            !capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        assert!(save(Some(true)).automatically_apply_edits);
+        let frozen = capture(AgentActionIntent::RequestEdit);
+        assert!(frozen.identity().automatically_apply_edits);
+        assert!(
+            !capture(AgentActionIntent::Answer)
+                .identity()
+                .automatically_apply_edits
+        );
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        assert!(!save(Some(false)).automatically_apply_edits);
+        assert!(
+            !capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        assert!(save(None).automatically_apply_edits);
+        assert!(
+            capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
+            .unwrap();
+        assert!(
+            !capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        assert!(frozen.identity().automatically_apply_edits);
+        save(Some(false));
+        let mut choices = app
+            .read_draft(&fixture.draft_id)
+            .unwrap()
+            .composer_preferences;
+        choices.automatically_apply_edits = Some(true);
+        app.save_composer_preferences(&fixture.draft_id, choices)
+            .unwrap();
+        assert!(
+            capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+    }
+
+    #[test]
+    fn specification_auto_accept_persists_and_legacy_options_follow_default() {
+        let fixture = ProposalFixture::new();
+        {
+            let app = fixture.app();
+            let activity = app.editing_activity(&fixture.specification_id).unwrap();
+            let mut options = activity.options;
+            options.automatically_apply_edits = Some(true);
+            app.save_specification_editing_options(
+                &fixture.specification_id,
+                Some(options),
+                activity.revision,
+            )
+            .unwrap();
+        }
+        let app = fixture.app();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(activity.options.automatically_apply_edits, Some(true));
+        assert!(activity.automatically_apply_edits);
+        app.save_specification_editing_options(&fixture.specification_id, None, activity.revision)
+            .unwrap();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(activity.options.automatically_apply_edits, None);
+        assert!(!activity.automatically_apply_edits);
+        let legacy: super::super::scheduling::EditingOptions = serde_json::from_str(
+            r#"{"default_mode":"ParallelSessions","conflict_policy":"CurrentBehavior","fresh_context":false,"worker_model":null,"worker_reasoning":null}"#).unwrap();
+        assert_eq!(legacy.automatically_apply_edits, None);
+        for value in [None, Some(false), Some(true)] {
+            let options = super::super::scheduling::EditingOptions {
+                automatically_apply_edits: value,
+                ..legacy.clone()
+            };
+            let text = serde_json::to_string(&options).unwrap();
+            assert_eq!(
+                serde_json::from_str::<super::super::scheduling::EditingOptions>(&text).unwrap(),
+                options
+            );
+        }
+        let mut invalid = legacy;
+        invalid.automatically_apply_edits = Some(true);
+        assert!(app.save_editing_options(invalid).is_err());
     }
 
     #[test]

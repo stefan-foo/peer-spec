@@ -105,6 +105,7 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
     const id = this.specificationId;
     const stopEditing = this.cache.subscribe(entityKeys.editing(id), refresh);
     const stopRecovery = this.cache.subscribe(entityKeys.recovery(id), refresh);
+    const stopDefaults = this.cache.subscribe(entityKeys.settings("AgentEdits"), refresh);
     const stopRuns = this.followNotices((notice) => {
       const { kind } = notice;
       if (typeof kind !== "object" || !("RunChanged" in kind)) return false;
@@ -114,6 +115,7 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
     return () => {
       stopEditing();
       stopRecovery();
+      stopDefaults();
       stopRuns();
     };
   }
@@ -191,6 +193,12 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
   /** Saves the specification's own options, or `null` to use the app defaults again. */
   saveOptions(options: EditingOptions | null): Promise<boolean> {
     return this.command((shown) => this.api.saveOptions(this.specificationId, options, shown.revision));
+  }
+
+  /** Changes only approval in the core's displayed options snapshot, guarded by its revision. */
+  setAutoAccept(value: boolean | null): Promise<boolean> {
+    return this.command((shown) => this.api.saveOptions(this.specificationId,
+      { ...shown.options, automatically_apply_edits: value }, shown.revision));
   }
 
   /** Chooses the context One session gives its next request: compacted, or fresh. */

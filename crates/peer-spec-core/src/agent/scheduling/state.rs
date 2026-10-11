@@ -53,6 +53,17 @@ pub(crate) fn options(
 ) -> Result<(EditingOptions, bool), WorkbenchError> {
     options_at(&store.connection, specification_id)
 }
+
+/// Resolves specification approval at admission; existing captures retain their authority.
+pub(crate) fn automatically_apply_edits(
+    store: &Store,
+    options: &EditingOptions,
+) -> Result<bool, WorkbenchError> {
+    match options.automatically_apply_edits {
+        Some(value) => Ok(value),
+        None => Ok(crate::preferences::agent_edit_preferences(store)?.automatically_apply),
+    }
+}
 /// [`options`] through any connection, so a read can resolve a specification's effective options
 /// without the writer.
 pub(crate) fn options_at(
@@ -500,6 +511,7 @@ pub(super) fn activity(
         |r| r.get(0),
     )?;
     let (options, uses_app_default) = options(&state.store, Some(id))?;
+    let automatically_apply_edits = automatically_apply_edits(&state.store, &options)?;
     let compact_context = worker_provider(&state.store, &options)?.map(|p| p.compact_context());
     let effective_mode: EditingMode = decoded(effective.clone())?;
     let blocker = super::presentation::annotate(
@@ -531,6 +543,7 @@ pub(super) fn activity(
         mode_change_pending: effective != selected,
         options,
         uses_app_default,
+        automatically_apply_edits,
         jobs,
         blocker,
         context_events,
