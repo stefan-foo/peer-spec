@@ -1230,7 +1230,7 @@ function homePage() {
   const ir = (k, t, m, a) => `<div class="irow"><span class="k">${k}</span><span class="t">${t}</span><span class="m">${m}</span><span class="a">${a}</span></div>`;
   return `<div class="pagewrap"><div class="pg">
     <div><h2>Home</h2><div class="sub">2 need you · 2 working</div></div>
-    <div class="startc"><div class="ta">Start a discussion… describe an idea, a change, or a question</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("home")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="startc"><div class="ta">Tell Codex what you need, e.g. "Draft a spec for cash-out limits" or "Which specs still use offset paging?"</div><div class="rowc"><span class="chip">peer-spec ${ic("down")}</span><span class="grow"></span>${modelChip("home")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     <div class="cols">
       <div style="display:grid;gap:20px;align-content:start">
         <div class="sect"><h3>Needs you <span class="n">2</span></h3>
@@ -1255,7 +1255,7 @@ function projectPage() {
   const rows = [["SPEC-014-chat-first-discussions", "12 min ago", "2", "3"], ["SPEC-013-desktop-updater", "5 h ago", "", ""], ["SPEC-012-session-context-provider-usage", "15 h ago", "", ""], ["SPEC-010-claude-code-provider", "2 d ago", "", "2"], ["SPEC-009-lan-collaboration", "3 d ago", "", ""], ["SPEC-008-tauri-desktop", "6 d ago", "", ""]];
   return `<div class="pagewrap"><div class="pg">
     <div class="phead"><div><h2>peer-spec</h2><div class="sub mono" style="font-size:12px">C:\\dev\\peer-spec · .specs</div></div><span class="grow"></span><span class="chip">${ic("branch")} main · uncommitted changes</span><button class="btn">Branches and worktrees…</button><button class="btn">Locations…</button><button class="btn primary">New specification</button></div>
-    <div class="startc"><div class="ta">Start a project discussion… an idea that may become a specification</div><div class="rowc"><span class="mode"><span>Comment</span><span class="on">Ask</span><span>Edit</span></span><span class="grow"></span>${modelChip("project")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
+    <div class="startc"><div class="ta">Tell Codex what you need in peer-spec, e.g. "Draft a spec for usage limits"</div><div class="rowc"><span class="grow"></span>${modelChip("project")}<button class="send" aria-label="Send">${ic("send")}</button></div></div>
     <div class="sect"><h3>Specifications <span class="n">10</span></h3><table class="ptable"><thead><tr><th>Name</th><th>Last activity</th><th>Needs you</th><th>Changes to review</th></tr></thead><tbody>
       ${rows.map(([n, a, q, c]) => `<tr data-act="open-spec" style="cursor:pointer"><td class="n">${n}</td><td style="color:var(--t3)">${a}</td><td>${q ? `<span class="st q">${q}</span>` : ""}</td><td>${c ? `<span class="st r">${c}</span>` : ""}</td></tr>`).join("")}
     </tbody></table></div>
