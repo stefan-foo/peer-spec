@@ -405,10 +405,10 @@ in the renderer and the interface.
   threads at one spot stack as a count.
 - **Highlights**: anchored ranges are tinted quietly; the open thread's range is tinted strongly. Element anchors tint
   the element.
-- **Pointer mode before selecting**: C, A or E (without a selection) enters Commenting, Asking or Editing; the one
-  document-bar button shows the current mode by name and colour, the target box takes the same colour, and a click
-  opens the composer in that mode. Pressing the current key again or Esc leaves the mode. No three-way selector in
-  the bar.
+- **Pointer mode before selecting**: C, A or E (without a selection) chooses comment, ask or edit. The document bar
+  shows a minimal control: the comment icon followed by three small key caps, C A E. The active key turns blue and the
+  icon turns blue; no mode names appear. The target box is blue in every mode. A click opens the composer in that
+  mode. Pressing the active key again, clicking it, or Esc leaves the mode.
 - **Target animation**: one box follows the pointer and glides between words and elements (transform and size,
   110 ms, `cubic-bezier(0.2, 0, 0, 1)`), fading in and out over 120 ms; under reduced motion it jumps and only fades.
 - **Exit**: Esc cancels the draft, a second Esc leaves comment mode. Comment mode never activates on its own.

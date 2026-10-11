@@ -467,10 +467,6 @@ p { margin: 0; }
 .tbox { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; border-radius: 4px; border: 1.5px dashed var(--acc); background: color-mix(in srgb, var(--acc) 7%, transparent); opacity: 0; transition: transform 110ms cubic-bezier(0.2, 0, 0, 1), width 110ms cubic-bezier(0.2, 0, 0, 1), height 110ms cubic-bezier(0.2, 0, 0, 1), opacity 120ms, border-radius 110ms; will-change: transform; }
 .tbox.in { opacity: 1; }
 .tbox.word { border-style: solid; border-radius: 3px; background: color-mix(in srgb, var(--acc) 18%, transparent); }
-.tbox[data-mode="ask"] { border-color: #7b61c9; background: color-mix(in srgb, #7b61c9 9%, transparent); }
-.tbox[data-mode="ask"].word { background: color-mix(in srgb, #7b61c9 20%, transparent); }
-.tbox[data-mode="edit"] { border-color: #2f8f5a; background: color-mix(in srgb, #2f8f5a 8%, transparent); }
-.tbox[data-mode="edit"].word { background: color-mix(in srgb, #2f8f5a 20%, transparent); }
 @media (prefers-reduced-motion: reduce) { .tbox { transition: opacity 120ms; } }
 .adv { margin-top: 26px; border-top: 1px solid var(--line); padding-top: 12px; }
 .adv summary { cursor: pointer; color: var(--t2); list-style: none; display: flex; gap: 6px; align-items: center; }
@@ -510,6 +506,14 @@ p { margin: 0; }
 .qf { display: flex; gap: 6px; padding-top: 4px; }
 .qf .grow { flex: 1; }
 .qopts { display: grid; gap: 2px; font-size: 12.5px; color: var(--t2); }
+.cmt-ctl { display: inline-flex; align-items: center; gap: 1px; margin-right: 8px; padding: 2px; border-radius: 8px; }
+.cmt-ctl.on { background: var(--acc-soft); }
+.cmt-ic { width: 26px; height: 24px; border: 0; background: transparent; border-radius: 6px; display: grid; place-items: center; color: var(--t2); cursor: pointer; }
+.cmt-ic:hover { background: var(--hover); color: var(--t1); }
+.cmt-ctl.on .cmt-ic { color: var(--acc); }
+.cmt-k { width: 20px; height: 20px; border: 1px solid var(--line); border-radius: 5px; background: transparent; color: var(--t3); font: 600 10.5px/1 var(--f-app); cursor: pointer; display: grid; place-items: center; }
+.cmt-k:hover { color: var(--t1); border-color: var(--t3); }
+.cmt-k.on { background: var(--acc); border-color: var(--acc); color: #fff; }
 /* comment anywhere */
 .pin { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font: 600 9px/1 var(--f-app); letter-spacing: .02em; background: #7b61c9; color: #fff; vertical-align: 1px; margin-left: 4px; cursor: pointer; box-shadow: 0 0 0 2px var(--paper); user-select: none; text-indent: 0; transition: transform 120ms var(--ease-move); }
 .pin.p2 { background: #2f8f7a; }
@@ -1141,7 +1145,7 @@ function documentView() {
       <div class="dtab" title="Analysis, ADR-001">More ${ic("down")}</div>
       <div class="tab-ind" id="tabind"></div>
       <div style="flex:1"></div>
-      ${review ? "" : `<button class="cmt-btn" data-act="cmode" data-mode="${S.cmode || ""}" aria-pressed="${!!S.cmode}" title="C comment · A ask · E edit, then point at the text">${ic("chat")}${S.cmode ? { comment: "Commenting", ask: "Asking", edit: "Editing" }[S.cmode] : "Comment"}<kbd>${S.cmode ? "Esc" : "C"}</kbd></button>`}
+      ${review ? "" : `<div class="cmt-ctl${S.cmode ? " on" : ""}" role="group" aria-label="Point at the text to comment, ask or edit"><button class="cmt-ic" data-act="cmode" aria-pressed="${!!S.cmode}" title="${S.cmode ? "Leave · Esc" : "Comment · C"}">${ic("chat")}</button>${[["comment", "C", "Comment"], ["ask", "A", "Ask"], ["edit", "E", "Edit"]].map(([m, k, l]) => `<button class="cmt-k${S.cmode === m ? " on" : ""}" data-act="setmode" data-m="${m}" title="${l} · ${k}" aria-pressed="${S.cmode === m}">${k}</button>`).join("")}</div>`}
       <div class="mseg"><span class="on">Read</span><span>Source</span></div><span class="zoom">100%</span>
       <button class="ib" title="View: outline, find, open in editor">${ic("more")}</button>
     </div>
@@ -1584,7 +1588,7 @@ function render() {
   placeTabIndicator();
   const n = [];
   if (notes.length) n.push(`At ${S.width} px: <b>${notes.join(", ")}</b> to keep the document at least ${DOC_MIN} px wide. The saved pins are unchanged.`);
-  if (S.cmode && !S.draft) n.push(`${{ comment: "Commenting", ask: "Asking", edit: "Editing" }[S.cmode]} (C, A, E switch; Esc leaves):`);
+  if (S.cmode && !S.draft) n.push(`Pointer mode ${S.cmode} (C, A, E switch; Esc leaves):`);
   if (false) n.push("Comment mode: hover a word to target it, empty space targets the element (paragraph, list item, heading, cell), or drag to select. Click to comment. Esc leaves the mode.");
   if (S.scene === "review") n.push("Review: J/K move between changes, A accepts, R rejects, Ctrl+Z or Undo restores.");
   if (S.scene === "thread" && !n.length) n.push("Thread open in the panel: the passage is highlighted in the document. Esc goes back to the list.");
@@ -1688,6 +1692,7 @@ mock.addEventListener("click", (e) => {
   else if (a === "model") { S.modelMenu = S.modelMenu === t.dataset.k ? null : t.dataset.k; keepDraft(render); }
   else if (a === "pick-model") { S.model = t.dataset.v; S.modelMenu = null; keepDraft(render); }
   else if (a === "pick-effort") { S.effort = t.dataset.v; S.modelMenu = null; keepDraft(render); }
+  else if (a === "setmode") { S.cmode = S.cmode === t.dataset.m ? false : t.dataset.m; S.draft = null; render(); mock.focus({ preventScroll: true }); }
   else if (a === "cmode") { S.cmode = S.cmode ? false : "comment"; S.draft = null; render(); mock.focus({ preventScroll: true }); }
   else if (a === "fc-cancel") { S.draft = null; render(); }
   else if (a === "fc-send") sendDraft();
