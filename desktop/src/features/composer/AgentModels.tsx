@@ -144,7 +144,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     setDiscoveredAt(new Date());
     // A turned-off Codex is not a failure: Settings says it is off and the composer explains.
     const codexOff = result.providers.some((status) => status.provider === "Codex" && !status.enabled);
-    setFailure(result.available || codexOff ? null : (result.diagnostic ?? "Codex is unavailable."));
+    setFailure(result.available || codexOff ? null : (result.diagnostic ?? "The agent is unavailable."));
     setRevision((count) => count + 1);
   }, []);
 
