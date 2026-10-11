@@ -293,10 +293,10 @@ async function checkAppMenu(window) {
   if (JSON.stringify(labels) !== JSON.stringify(expected)) throw new StepFailure(`The app menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")}.`);
   await window.screenshot("11-app-menu");
   await window.click(".ps-menu li:nth-child(1) .ps-menu-item");
-  await window.waitForSelector("dialog[open]");
+  await window.waitForSelector(".settings-view");
   await window.screenshot("12-settings-from-app-menu");
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog[open]") === null`));
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
   await window.press("b", { ctrl: true });
   await window.waitUntil("the navigator to show", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Show sidebar"]') === null`));
   return true;
@@ -317,8 +317,8 @@ export async function run(app) {
   await window.click(".titlebar-content .agent-status-button");
   await window.waitForSelector(".agent-status-popover footer");
   const sections = await window.evaluate(`[...document.querySelectorAll(".agent-status-popover h3")].map((heading) => heading.textContent)`);
-  if (JSON.stringify(sections) !== JSON.stringify(["Needs you", "Working", "Replies"])) {
-    throw new StepFailure(`The agent status lists ${sections.join(" · ")}; expected Needs you · Working · Replies.`);
+  if (JSON.stringify(sections) !== JSON.stringify(["Needs you", "Ready for review", "Working", "Replies"])) {
+    throw new StepFailure(`The agent status lists ${sections.join(" · ")}; expected Needs you · Ready for review · Working · Replies.`);
   }
   await window.screenshot("01b-agent-status");
   await window.press("Escape");
