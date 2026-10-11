@@ -1008,6 +1008,17 @@ export type DocumentInventory = {
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
 export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText";
 
+/**
+ *  Where the person last read one document: the Read view's scroll position as a share of the
+ *  document, so that it survives a changed text size or window width.
+ */
+export type DocumentReading = {
+	specification_id: string,
+	relative_path: string,
+	/**  From 0 (top) to 10000 (end), in ten-thousandths of the scrollable height. */
+	scroll_position: number,
+};
+
 /**  Verified source coordinates ready for a separately revision-checked discussion creation. */
 export type DocumentSelection = {
 	start_utf16: number,
@@ -1327,6 +1338,12 @@ export type ImageDocument = {
 	revision: string,
 };
 
+/**
+ *  The anchor of one inline discussion, or why it could not be read; one unreadable anchor does
+ *  not hide the others of its specification.
+ */
+export type InlineAnchorRead = ({ Read: DiscussionAnchor }) & { Failed?: never } | ({ Failed: WorkbenchFailure }) & { Read?: never };
+
 /**  Model and effort used for initial defaults or an explicit discussion selection. */
 export type InlineChatDefaults = {
 	model: ModelRef,
@@ -1589,6 +1606,17 @@ export type ModelRef = {
 	model_id: string,
 };
 
+/**
+ *  Which models and reasoning levels the model pickers offer (REQ-094.4, D12), saved in
+ *  `model-visibility.json` beside the other agent choices. `None` offers every discovered choice,
+ *  so newly discovered models appear; `Some` offers only the listed ones, at least one each.
+ *  Pickers intersect the list with what discovery reports.
+ */
+export type ModelVisibility = {
+	shown_models: ModelRef[] | null,
+	shown_reasoning_efforts: string[] | null,
+};
+
 export type NearbyJoinMode = 
 /**  A first-time pairing compares a code on both screens. */
 "Secured" | 
@@ -1717,16 +1745,43 @@ export type PersonRef = {
 	is_self: boolean,
 };
 
-/**  Saved presentation choices; absence of the file selects the initial platform defaults. */
+/**
+ *  Saved presentation choices; absence of the file selects the initial platform defaults.
+ *  Fields added later read their default from older files.
+ * 
+ *  The Discussions panel (SPEC-015 DD-03) keeps the earlier inline chat rail's fields and
+ *  serialized names: `inline_chat_rail_docked` is whether the panel is pinned and
+ *  `inline_chat_rail_expanded` whether it is open.
+ */
 export type PresentationPreferences = {
 	appearance: string,
 	external_application_path: string,
 	inline_discussion_tab_layout?: string,
+	/**  Whether the Discussions panel is pinned beside the document. */
 	inline_chat_rail_docked?: boolean,
+	/**  Whether the Discussions panel is open. */
 	inline_chat_rail_expanded?: boolean,
 	project_sort?: string,
 	specification_sort?: string,
 	manual_project_order?: string[],
+	/**  Whether the navigator is pinned; an unpinned one opens over the content. */
+	navigator_pinned?: boolean,
+	/**  The pinned navigator's width in pixels, 200 to 480 ([`NAVIGATOR_WIDTH`]). */
+	navigator_width?: number,
+	/**  The pinned Discussions panel's width in pixels, 300 to 720 ([`DISCUSSIONS_PANEL_WIDTH`]). */
+	discussions_panel_width?: number,
+	/**
+	 *  The ids of the projects collapsed in the navigator; every other project is expanded, so a
+	 *  newly added project starts expanded. Collapse all lists every open project and expand
+	 *  all clears the list. Ids of closed projects may remain; at most
+	 *  1000 ([`MAX_COLLAPSED_PROJECTS`]), each once.
+	 */
+	collapsed_projects?: string[],
+	reader_font?: ReaderFont,
+	/**  The reading text size in pixels, 12 to 22 ([`READER_SIZE`]). */
+	reader_size?: number,
+	reader_measure?: ReaderMeasure,
+	reader_line_spacing?: ReaderLineSpacing,
 };
 
 /**  A registered project and its configured discovery scope. */
@@ -2056,6 +2111,29 @@ export type QueuePauseReason =
 export type ReadTarget = {
 	conversation_id: string,
 	message_version: number,
+};
+
+/**
+ *  The reading font of documents and discussion messages (REQ-094.3). Interfaces map each to
+ *  their platform's family.
+ */
+export type ReaderFont = "system_sans" | "system_serif" | "monospace" | "charter";
+
+/**  The reading line spacing. */
+export type ReaderLineSpacing = "compact" | "comfortable";
+
+/**  The reading line width: narrow 60, medium 70 or wide 90 characters. */
+export type ReaderMeasure = "narrow" | "medium" | "wide";
+
+/**
+ *  The documents the person read most recently, newest first, one entry per document and at
+ *  most 200 ([`MAX_READ_DOCUMENTS`], SPEC-015 Q2). Saved in `reading-history.json`, separate from
+ *  `presentation.json` so that recording a position rewrites neither the layout choices nor
+ *  races with their whole-snapshot saves. The newest entry of a specification is its last open
+ *  document; the specifications in order of their newest entry are the recent specifications.
+ */
+export type ReadingHistory = {
+	documents: DocumentReading[],
 };
 
 /**
@@ -2599,6 +2677,16 @@ export type SourceSpan = {
 
 /**  A renderer location is either text with UTF-16 endpoints or a complete diagram source block. */
 export type SourceSpanKind = "Text" | "Diagram";
+
+/**
+ *  One posted inline discussion of a specification with its anchor, as
+ *  [`Workbench::discussion_anchors`] lists it.
+ */
+export type SpecificationDiscussionAnchor = {
+	/**  The discussion as a list row shows it (title, resolved, unread). */
+	summary: DiscussionSummary,
+	anchor: InlineAnchorRead,
+};
 
 /**  Immutable first source history of a specification created from a project discussion. */
 export type SpecificationOrigin = {

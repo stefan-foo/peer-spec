@@ -1,4 +1,5 @@
 //! Personal presentation and agent edit approval live beside the database, owned by the core.
+//! Every file here is a whole snapshot written atomically under the serialized writer.
 use crate::agent::ModelRef;
 use crate::{SettingsArea, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
@@ -77,7 +78,100 @@ impl InlineChatDefaults {
     }
 }
 
+/// Which models and reasoning levels the model pickers offer (REQ-094.4, D12), saved in
+/// `model-visibility.json` beside the other agent choices. `None` offers every discovered choice,
+/// so newly discovered models appear; `Some` offers only the listed ones, at least one each.
+/// Pickers intersect the list with what discovery reports.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ModelVisibility {
+    pub shown_models: Option<Vec<ModelRef>>,
+    pub shown_reasoning_efforts: Option<Vec<String>>,
+}
+
+/// The most entries either list of [`ModelVisibility`] keeps.
+pub const MAX_SHOWN_CHOICES: usize = 64;
+
+impl ModelVisibility {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        fn valid<T: Eq + std::hash::Hash>(
+            choices: &Option<Vec<T>>,
+            blank: impl Fn(&T) -> bool,
+        ) -> bool {
+            choices.as_ref().is_none_or(|choices| {
+                !choices.is_empty()
+                    && choices.len() <= MAX_SHOWN_CHOICES
+                    && !choices.iter().any(blank)
+                    && choices
+                        .iter()
+                        .collect::<std::collections::HashSet<_>>()
+                        .len()
+                        == choices.len()
+            })
+        }
+        if !valid(&self.shown_models, |model| model.model_id.trim().is_empty())
+            || !valid(&self.shown_reasoning_efforts, |effort| {
+                effort.trim().is_empty()
+            })
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Show at least one model and one reasoning level, each listed once.".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// The reading font of documents and discussion messages (REQ-094.3). Interfaces map each to
+/// their platform's family.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ReaderFont {
+    #[default]
+    SystemSans,
+    SystemSerif,
+    Monospace,
+    Charter,
+}
+
+/// The reading line width: narrow 60, medium 70 or wide 90 characters.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ReaderMeasure {
+    Narrow,
+    #[default]
+    Medium,
+    Wide,
+}
+
+/// The reading line spacing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ReaderLineSpacing {
+    Compact,
+    #[default]
+    Comfortable,
+}
+
+/// The pixel range of [`PresentationPreferences::navigator_width`].
+pub const NAVIGATOR_WIDTH: std::ops::RangeInclusive<u32> = 200..=480;
+/// The pixel range of [`PresentationPreferences::discussions_panel_width`].
+pub const DISCUSSIONS_PANEL_WIDTH: std::ops::RangeInclusive<u32> = 300..=720;
+/// The pixel range of [`PresentationPreferences::reader_size`].
+pub const READER_SIZE: std::ops::RangeInclusive<u32> = 12..=22;
+/// The most projects [`PresentationPreferences::collapsed_projects`] names.
+pub const MAX_COLLAPSED_PROJECTS: usize = 1000;
+
 /// Saved presentation choices; absence of the file selects the initial platform defaults.
+/// Fields added later read their default from older files.
+///
+/// The Discussions panel (SPEC-015 DD-03) keeps the earlier inline chat rail's fields and
+/// serialized names: `inline_chat_rail_docked` is whether the panel is pinned and
+/// `inline_chat_rail_expanded` whether it is open.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct PresentationPreferences {
@@ -85,8 +179,10 @@ pub struct PresentationPreferences {
     pub external_application_path: String,
     #[serde(default = "default_inline_discussion_tab_layout")]
     pub inline_discussion_tab_layout: String,
+    /// Whether the Discussions panel is pinned beside the document.
     #[serde(default)]
     pub inline_chat_rail_docked: bool,
+    /// Whether the Discussions panel is open.
     #[serde(default)]
     pub inline_chat_rail_expanded: bool,
     #[serde(default = "default_project_sort")]
@@ -95,6 +191,30 @@ pub struct PresentationPreferences {
     pub specification_sort: String,
     #[serde(default)]
     pub manual_project_order: Vec<String>,
+    /// Whether the navigator is pinned; an unpinned one opens over the content.
+    #[serde(default = "default_navigator_pinned")]
+    pub navigator_pinned: bool,
+    /// The pinned navigator's width in pixels, 200 to 480 ([`NAVIGATOR_WIDTH`]).
+    #[serde(default = "default_navigator_width")]
+    pub navigator_width: u32,
+    /// The pinned Discussions panel's width in pixels, 300 to 720 ([`DISCUSSIONS_PANEL_WIDTH`]).
+    #[serde(default = "default_discussions_panel_width")]
+    pub discussions_panel_width: u32,
+    /// The ids of the projects collapsed in the navigator; every other project is expanded, so a
+    /// newly added project starts expanded. Collapse all lists every open project and expand
+    /// all clears the list. Ids of closed projects may remain; at most
+    /// 1000 ([`MAX_COLLAPSED_PROJECTS`]), each once.
+    #[serde(default)]
+    pub collapsed_projects: Vec<String>,
+    #[serde(default)]
+    pub reader_font: ReaderFont,
+    /// The reading text size in pixels, 12 to 22 ([`READER_SIZE`]).
+    #[serde(default = "default_reader_size")]
+    pub reader_size: u32,
+    #[serde(default)]
+    pub reader_measure: ReaderMeasure,
+    #[serde(default)]
+    pub reader_line_spacing: ReaderLineSpacing,
 }
 fn default_project_sort() -> String {
     "manual".into()
@@ -104,6 +224,18 @@ fn default_inline_discussion_tab_layout() -> String {
 }
 fn default_specification_sort() -> String {
     "alphabetical_ascending".into()
+}
+fn default_navigator_pinned() -> bool {
+    true
+}
+fn default_navigator_width() -> u32 {
+    248
+}
+fn default_discussions_panel_width() -> u32 {
+    360
+}
+fn default_reader_size() -> u32 {
+    15
 }
 impl Default for PresentationPreferences {
     fn default() -> Self {
@@ -116,8 +248,21 @@ impl Default for PresentationPreferences {
             project_sort: default_project_sort(),
             specification_sort: default_specification_sort(),
             manual_project_order: Vec::new(),
+            navigator_pinned: default_navigator_pinned(),
+            navigator_width: default_navigator_width(),
+            discussions_panel_width: default_discussions_panel_width(),
+            collapsed_projects: Vec::new(),
+            reader_font: ReaderFont::default(),
+            reader_size: default_reader_size(),
+            reader_measure: ReaderMeasure::default(),
+            reader_line_spacing: ReaderLineSpacing::default(),
         }
     }
+}
+/// Whether `ids` are distinct project ids.
+fn distinct_project_ids(ids: &[String]) -> bool {
+    !ids.iter().any(|id| uuid::Uuid::parse_str(id).is_err())
+        && ids.iter().collect::<std::collections::HashSet<_>>().len() == ids.len()
 }
 impl PresentationPreferences {
     fn validate(&self) -> Result<(), WorkbenchError> {
@@ -128,16 +273,7 @@ impl PresentationPreferences {
             self.specification_sort.as_str(),
             "last_update" | "last_activity" | "alphabetical_ascending" | "alphabetical_descending"
         ) || self.manual_project_order.len() > 100
-            || self
-                .manual_project_order
-                .iter()
-                .any(|id| uuid::Uuid::parse_str(id).is_err())
-            || self
-                .manual_project_order
-                .iter()
-                .collect::<std::collections::HashSet<_>>()
-                .len()
-                != self.manual_project_order.len()
+            || !distinct_project_ids(&self.manual_project_order)
         {
             return Err(WorkbenchError::InvalidInput(
                 "Invalid catalog ordering preference.".into(),
@@ -163,9 +299,127 @@ impl PresentationPreferences {
                 "The external application path must be absolute.".into(),
             ));
         }
+        if !NAVIGATOR_WIDTH.contains(&self.navigator_width)
+            || !DISCUSSIONS_PANEL_WIDTH.contains(&self.discussions_panel_width)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The navigator or Discussions panel width is out of range.".into(),
+            ));
+        }
+        if self.collapsed_projects.len() > MAX_COLLAPSED_PROJECTS
+            || !distinct_project_ids(&self.collapsed_projects)
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Invalid collapsed projects preference.".into(),
+            ));
+        }
+        if !READER_SIZE.contains(&self.reader_size) {
+            return Err(WorkbenchError::InvalidInput(
+                "The reading text size must be 12 to 22 pixels.".into(),
+            ));
+        }
         Ok(())
     }
 }
+
+/// Where the person last read one document: the Read view's scroll position as a share of the
+/// document, so that it survives a changed text size or window width.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct DocumentReading {
+    pub specification_id: String,
+    pub relative_path: String,
+    /// From 0 (top) to 10000 (end), in ten-thousandths of the scrollable height.
+    pub scroll_position: u32,
+}
+
+/// The documents the person read most recently, newest first, one entry per document and at
+/// most 200 ([`MAX_READ_DOCUMENTS`], SPEC-015 Q2). Saved in `reading-history.json`, separate from
+/// `presentation.json` so that recording a position rewrites neither the layout choices nor
+/// races with their whole-snapshot saves. The newest entry of a specification is its last open
+/// document; the specifications in order of their newest entry are the recent specifications.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReadingHistory {
+    pub documents: Vec<DocumentReading>,
+}
+
+/// The most documents [`ReadingHistory`] keeps.
+pub const MAX_READ_DOCUMENTS: usize = 200;
+/// [`DocumentReading::scroll_position`] at the end of a document.
+pub const SCROLL_POSITION_END: u32 = 10_000;
+
+impl DocumentReading {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        crate::spec_path::SpecPath::parse(&self.relative_path)?;
+        if uuid::Uuid::parse_str(&self.specification_id).is_err()
+            || self.scroll_position > SCROLL_POSITION_END
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Invalid reading position.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn is_same_document(&self, other: &Self) -> bool {
+        self.specification_id == other.specification_id && self.relative_path == other.relative_path
+    }
+}
+
+impl ReadingHistory {
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        for (index, reading) in self.documents.iter().enumerate() {
+            reading.validate()?;
+            if self.documents[..index]
+                .iter()
+                .any(|earlier| earlier.is_same_document(reading))
+            {
+                return Err(WorkbenchError::InvalidInput(
+                    "The reading history lists a document twice.".into(),
+                ));
+            }
+        }
+        if self.documents.len() > MAX_READ_DOCUMENTS {
+            return Err(WorkbenchError::InvalidInput(
+                "The reading history is longer than its limit.".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Puts `reading` first, replacing the document's earlier entry, and forgets the oldest
+    /// documents beyond the limit.
+    fn record(&mut self, reading: DocumentReading) {
+        self.documents
+            .retain(|earlier| !earlier.is_same_document(&reading));
+        self.documents.insert(0, reading);
+        self.documents.truncate(MAX_READ_DOCUMENTS);
+    }
+
+    /// The newest entry of each specification, newest first.
+    fn latest_per_specification(&self) -> Vec<DocumentReading> {
+        let mut seen = std::collections::HashSet::new();
+        self.documents
+            .iter()
+            .filter(|reading| seen.insert(reading.specification_id.as_str()))
+            .cloned()
+            .collect()
+    }
+}
+
+fn reading_history(store: &crate::storage::Store) -> Result<ReadingHistory, WorkbenchError> {
+    let path = store.directory.join("reading-history.json");
+    if !path.try_exists()? {
+        return Ok(ReadingHistory::default());
+    }
+    let history: ReadingHistory = serde_json::from_slice(&std::fs::read(path)?)?;
+    history.validate()?;
+    Ok(history)
+}
+
 impl Workbench {
     /// Reads approval independently of provider and presentation choices; corrupt settings fail.
     pub fn agent_edit_preferences(&self) -> Result<AgentEditPreferences, WorkbenchError> {
@@ -262,6 +516,67 @@ impl Workbench {
             "collaboration-profile.json",
             &serde_json::to_vec_pretty(&profile)?,
             SettingsArea::Collaboration,
+        )
+    }
+
+    /// Reads which models and reasoning levels pickers offer; a missing file offers all.
+    /// Invalid saved data is reported rather than replaced.
+    pub fn model_visibility(&self) -> Result<ModelVisibility, WorkbenchError> {
+        let state = self.writer()?;
+        let path = state.store.directory.join("model-visibility.json");
+        if !path.try_exists()? {
+            return Ok(ModelVisibility::default());
+        }
+        let visibility: ModelVisibility = serde_json::from_slice(&std::fs::read(path)?)?;
+        visibility.validate()?;
+        Ok(visibility)
+    }
+
+    /// Atomically replaces the picker choices after validating that at least one model and one
+    /// reasoning level stay shown. Publishes the Agent settings notice.
+    pub fn save_model_visibility(&self, visibility: ModelVisibility) -> Result<(), WorkbenchError> {
+        visibility.validate()?;
+        let state = self.writer()?;
+        state.save_personal_settings(
+            "model-visibility.json",
+            &serde_json::to_vec_pretty(&visibility)?,
+            SettingsArea::Agent,
+        )
+    }
+
+    /// The documents read most recently, newest first. Invalid saved data is reported.
+    pub fn reading_history(&self) -> Result<ReadingHistory, WorkbenchError> {
+        reading_history(&self.writer()?.store)
+    }
+
+    /// The last document read in each registered specification, newest first: the recent
+    /// specifications and where each was left. Specifications no longer registered are left out.
+    pub fn recent_specifications(&self) -> Result<Vec<DocumentReading>, WorkbenchError> {
+        let latest = reading_history(&self.writer()?.store)?.latest_per_specification();
+        let reads = self.core.reads()?;
+        let mut registered = reads.prepare("SELECT 1 FROM specifications WHERE id=?1")?;
+        let mut recent = Vec::with_capacity(latest.len());
+        for reading in latest {
+            if registered.exists([&reading.specification_id])? {
+                recent.push(reading);
+            }
+        }
+        Ok(recent)
+    }
+
+    /// Records where a document of a registered specification was read, making it the newest
+    /// entry of the reading history. Interfaces call it when scrolling rests and when a document
+    /// is left. Publishes no change notice: only the window that reads records positions.
+    pub fn record_document_reading(&self, reading: DocumentReading) -> Result<(), WorkbenchError> {
+        reading.validate()?;
+        crate::storage::spec_identity(&*self.core.reads()?, &reading.specification_id)?;
+        let state = self.writer()?;
+        let mut history = reading_history(&state.store)?;
+        history.record(reading);
+        crate::storage::write_personal_settings(
+            &state.store.directory,
+            "reading-history.json",
+            &serde_json::to_vec(&history)?,
         )
     }
 
@@ -557,6 +872,197 @@ mod tests {
         assert!(reopened.presentation_preferences().is_err());
         drop(reopened);
         drop(isolated);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn layout_and_reading_preferences_default_round_trip_and_reject_out_of_range_values() {
+        let root = std::env::temp_dir().join(format!("peer-layout-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        // A file written before these fields existed reads their defaults.
+        std::fs::write(
+            root.join("presentation.json"),
+            br#"{"appearance":"dark","external_application_path":""}"#,
+        )
+        .unwrap();
+        let mut preferences = app.presentation_preferences().unwrap();
+        assert!(preferences.navigator_pinned);
+        assert_eq!(
+            (
+                preferences.navigator_width,
+                preferences.discussions_panel_width
+            ),
+            (248, 360)
+        );
+        assert!(preferences.collapsed_projects.is_empty());
+        assert_eq!(preferences.reader_font, ReaderFont::SystemSans);
+        assert_eq!(preferences.reader_size, 15);
+        assert_eq!(preferences.reader_measure, ReaderMeasure::Medium);
+        assert_eq!(
+            preferences.reader_line_spacing,
+            ReaderLineSpacing::Comfortable
+        );
+
+        preferences.navigator_pinned = false;
+        preferences.navigator_width = 200;
+        preferences.discussions_panel_width = 720;
+        preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
+        preferences.reader_font = ReaderFont::Charter;
+        preferences.reader_size = 22;
+        preferences.reader_measure = ReaderMeasure::Wide;
+        preferences.reader_line_spacing = ReaderLineSpacing::Compact;
+        app.save_presentation_preferences(preferences.clone())
+            .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("presentation.json")).unwrap())
+                .unwrap();
+        assert_eq!(saved["reader_font"], "charter");
+        assert_eq!(saved["reader_line_spacing"], "compact");
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.presentation_preferences().unwrap(), preferences);
+
+        let refused: [fn(&mut PresentationPreferences); 6] = [
+            |p| p.navigator_width = 199,
+            |p| p.discussions_panel_width = 721,
+            |p| p.reader_size = 11,
+            |p| p.reader_size = 23,
+            |p| p.collapsed_projects.push(p.collapsed_projects[0].clone()),
+            |p| p.collapsed_projects.push("not-an-id".into()),
+        ];
+        for change in refused {
+            let mut invalid = preferences.clone();
+            change(&mut invalid);
+            assert!(matches!(
+                app.save_presentation_preferences(invalid),
+                Err(WorkbenchError::InvalidInput(_))
+            ));
+        }
+        assert_eq!(app.presentation_preferences().unwrap(), preferences);
+        let mut unknown = serde_json::to_value(&preferences).unwrap();
+        unknown["reader_measure"] = serde_json::json!("enormous");
+        std::fs::write(
+            root.join("presentation.json"),
+            serde_json::to_vec(&unknown).unwrap(),
+        )
+        .unwrap();
+        assert!(app.presentation_preferences().is_err());
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn model_visibility_keeps_one_choice_of_each_and_survives_restart() {
+        let root = std::env::temp_dir().join(format!("peer-visibility-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.model_visibility().unwrap(), ModelVisibility::default());
+        let visibility = ModelVisibility {
+            shown_models: Some(vec![crate::agent::ModelRef::codex("astra")]),
+            shown_reasoning_efforts: Some(vec!["low".into()]),
+        };
+        app.save_model_visibility(visibility.clone()).unwrap();
+        for invalid in [
+            ModelVisibility {
+                shown_models: Some(Vec::new()),
+                ..visibility.clone()
+            },
+            ModelVisibility {
+                shown_reasoning_efforts: Some(Vec::new()),
+                ..visibility.clone()
+            },
+            ModelVisibility {
+                shown_reasoning_efforts: Some(vec!["low".into(), "low".into()]),
+                ..visibility.clone()
+            },
+            ModelVisibility {
+                shown_models: Some(vec![crate::agent::ModelRef::codex(" ")]),
+                ..visibility.clone()
+            },
+        ] {
+            assert!(app.save_model_visibility(invalid).is_err());
+        }
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.model_visibility().unwrap(), visibility);
+        std::fs::write(
+            root.join("model-visibility.json"),
+            br#"{"shown_models":[],"shown_reasoning_efforts":null}"#,
+        )
+        .unwrap();
+        assert!(app.model_visibility().is_err());
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn reading_history_keeps_the_newest_position_per_document_within_its_limit() {
+        let root = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-reading-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(root.join("first")).unwrap();
+        std::fs::create_dir_all(root.join("second")).unwrap();
+        std::fs::write(root.join("first/README.md"), "# First\n").unwrap();
+        std::fs::write(root.join("second/README.md"), "# Second\n").unwrap();
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let first = app
+            .open_specification(root.join("first").to_str().unwrap())
+            .unwrap()
+            .id;
+        let second = app
+            .open_specification(root.join("second").to_str().unwrap())
+            .unwrap()
+            .id;
+        let reading = |specification_id: &str, path: &str, scroll_position: u32| DocumentReading {
+            specification_id: specification_id.into(),
+            relative_path: path.into(),
+            scroll_position,
+        };
+        assert!(app.reading_history().unwrap().documents.is_empty());
+        app.record_document_reading(reading(&first, "README.md", 2500))
+            .unwrap();
+        app.record_document_reading(reading(&second, "README.md", 5000))
+            .unwrap();
+        app.record_document_reading(reading(&first, "design.md", 0))
+            .unwrap();
+        app.record_document_reading(reading(&first, "README.md", 7500))
+            .unwrap();
+        drop(app);
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        // One entry per document, newest first; a specification's newest is where it was left.
+        assert_eq!(
+            app.reading_history().unwrap().documents,
+            [
+                reading(&first, "README.md", 7500),
+                reading(&first, "design.md", 0),
+                reading(&second, "README.md", 5000),
+            ]
+        );
+        assert_eq!(
+            app.recent_specifications().unwrap(),
+            [
+                reading(&first, "README.md", 7500),
+                reading(&second, "README.md", 5000),
+            ]
+        );
+        for invalid in [
+            reading(&first, "README.md", SCROLL_POSITION_END + 1),
+            reading(&first, "../outside.md", 0),
+            reading(&uuid::Uuid::new_v4().to_string(), "README.md", 0),
+        ] {
+            assert!(app.record_document_reading(invalid).is_err());
+        }
+        for index in 0..MAX_READ_DOCUMENTS {
+            app.record_document_reading(reading(&second, &format!("{index}.md"), 0))
+                .unwrap();
+        }
+        let documents = app.reading_history().unwrap().documents;
+        assert_eq!(documents.len(), MAX_READ_DOCUMENTS);
+        assert_eq!(documents[0], reading(&second, "199.md", 0));
+        // The first specification's entries were the oldest and are forgotten.
+        assert_eq!(
+            app.recent_specifications().unwrap(),
+            [reading(&second, "199.md", 0)]
+        );
+        drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }
 }
