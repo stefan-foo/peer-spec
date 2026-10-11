@@ -1864,15 +1864,6 @@
     return true;
   };
 
-  // The host's card returns keyboard focus to the marker it opened from when it closes.
-  window.peerSpecFocusDiscussionMarker = function (markerID, generationID) {
-    if (String(generationID) !== sourceGeneration || typeof markerID !== "string") return false;
-    const marker = discussionMarkerForBlock(discussionHighlightElement(discussionSourceElement(markerID)));
-    if (!marker || marker.hidden) return false;
-    marker.focus({ preventScroll: true });
-    return true;
-  };
-
   // Reveal the measured native card once on opening, without moving its source attachment.
   window.peerSpecRevealDiscussionCard = function (markerID, generationID, height, viewportHeight) {
     if (String(generationID) !== sourceGeneration || markerID !== focusedDiscussionMarkerID
