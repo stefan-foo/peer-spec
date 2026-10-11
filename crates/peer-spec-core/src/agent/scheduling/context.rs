@@ -24,21 +24,7 @@ pub(crate) fn worker_context(
     let frozen = persistence::admission(&state.store.connection, run_id)?;
     let desired = serde_json::to_string(configuration)?;
     let (context,saved):(Option<String>,Option<String>)=state.store.connection.query_row("SELECT worker_context_id,worker_configuration FROM editing_specs WHERE specification_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?)))?;
-    let idle = if let (Some(minutes), Some(current)) =
-        (frozen.worker_idle_minutes(), context.as_ref())
-    {
-        state.store.connection.query_row("SELECT EXISTS(SELECT 1 FROM agent_runs WHERE json_extract(snapshot,'$.context_id')=?1) AND COALESCE((SELECT MAX(ordinal) FROM agent_runs WHERE json_extract(snapshot,'$.context_id')=?1),0)>0 AND (julianday('now')-julianday((SELECT MAX(recorded_at) FROM editing_context_events WHERE specification_id=?2)))*1440>=?3",params![current,id,minutes],|r|r.get::<_,bool>(0))?
-    } else {
-        false
-    };
-    let completed_jobs: i64 = match &context {
-        Some(current) => state.store.connection.query_row("SELECT COUNT(*) FROM editing_context_events e JOIN agent_runs r ON r.id=e.run_id WHERE e.kind='Job settled' AND json_extract(r.snapshot,'$.context_id')=?1",[current],|r|r.get(0))?,
-        None => 0,
-    };
-    let rotates = frozen.fresh_worker_context()
-        || saved.as_ref() != Some(&desired)
-        || idle
-        || completed_jobs >= 20;
+    let rotates = frozen.fresh_worker_context() || saved.as_ref() != Some(&desired);
     if rotates
         && !frozen.fresh_worker_context()
         && let Some(current) = &context
@@ -61,10 +47,6 @@ pub(crate) fn worker_context(
                 run_id,
                 if frozen.fresh_worker_context() {
                     "Fresh context requested"
-                } else if idle {
-                    "Fresh context after inactivity"
-                } else if completed_jobs >= 20 {
-                    "Fresh context after 20 jobs"
                 } else {
                     "Fresh context for configuration"
                 }

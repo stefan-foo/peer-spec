@@ -46,6 +46,8 @@
 - [ ] **T10 Agent status and work steps** (L). REQ-091, DD-06.
 - [ ] **T11 Review triage keys** (S). REQ-092.
 - [ ] **T18 One session mode** (L). REQ-099, DD-10. Core: route Ask to the worker context in this mode with origin routing, queue removal before read, mode switch rules; interface: third mode in the ⋯ menu and Settings, row states, session strip. Focused core tests for ordering, routing and mode switching; scenario `one-session`.
+  - Core decision: reuse `SingleWorker` for One session, preserving wire/enum values and the database schema. Ask and Edit retain separate FIFO jobs with origin routing; `session_position` includes the active request.
+  - Core validation passed: `pwsh scripts/test-core.ps1 -p peer-spec-core <filter> --lib` for `agent::scheduling` (68 passed, 2 ignored), `agent::submission` (6), `agent::composer` (15), `agent::turn_tests` (6), using `peerspec-target-015core`. Desktop build, bindings and real-provider/UI checks are deferred to integration.
 - [ ] **T12 Context meter** (M). REQ-095, DD-07, after SPEC-012's core reads exist.
 
 ## Phase 3 — Pages and sharing
