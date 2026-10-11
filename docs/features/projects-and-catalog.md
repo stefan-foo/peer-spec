@@ -6,23 +6,16 @@ Projects, specification discovery, catalog search, sorting, renaming and the spe
 
 The selected specification's document inventory refreshes on catalog changes, changes to its
 open documents, missed change notices, and manual Refresh. The previous list stays visible while
-the new inventory loads. The title bar's file strip lists the same inventory (see
-[Reader](reader.md)). **Add specification…** is available from
-the Projects menu and Ctrl+N (Cmd+N on macOS), as well as the native File menu on macOS and Linux.
+the new inventory loads. The document bar's tabs and **Documents** pop-up list the same inventory
+(see [Reader](reader.md)); the navigator lists no documents. **Add specification…** is available from
+the navigator's project actions menu, a project's ⋯ menu and Ctrl+N (Cmd+N on macOS), as well as the
+native File menu on macOS and Linux.
 Focused checks from `desktop/`: `npx vitest run src/app/entityCache.test.ts
 src/app/fileStripModel.test.ts src/app/appCommands.test.ts`.
 
-## Command palette (desktop)
+## Command palette and switcher (desktop)
 
-Ctrl+K (Cmd+K on macOS) opens a compact palette with one field. Type to find, ranked best first, a
-command (its shortcut shown at the right), a specification (with its project) or a discussion of the
-shown specification; every typed word must match, and letters typed in order also match. Up and Down
-move through the results, Return runs or opens the highlighted one, Escape closes, and focus goes
-back to where it was. A command runs only when the control that handles it is on screen, so
-unavailable ones are not listed; Quit is never listed. The palette reads the catalog and discussion
-list the app already keeps and starts no scan or agent. It is keyboard-only for now: the native
-menu does not list it yet, and the Swift app has no palette. Focused checks from `desktop/`:
-`npx vitest run src/features/palette src/app/appCommands.test.ts`.
+The title bar's search field, or Ctrl+K (Cmd+K on macOS), opens a compact palette with one field. Type to find, ranked best first, a command (its shortcut shown at the right), a specification (with its project) or a discussion of the shown specification; every typed word must match, and letters typed in order also match. Up and Down move through the results, Return runs or opens the highlighted one, Escape closes, and focus goes back to where it was. A command runs only when the control that handles it is on screen, so unavailable ones are not listed; Quit is never listed. The palette reads the catalog and discussion list the app already keeps and starts no scan or agent. The native menu does not list it yet, and the Swift app has no palette. **Ctrl+P** opens the specification switcher from the title bar's breadcrumb: a filter, the project's specifications with their state marks, recent specifications of other projects, and the project's actions. Focused checks from `desktop/`: `npx vitest run src/features/palette src/app/SpecificationSwitcher.test.ts src/app/appCommands.test.ts`; on screen, `node scripts/e2e/run.mjs toolbar`.
 
 ## Create specification from a proposal
 
@@ -78,7 +71,11 @@ The core file-event source checks configured watch roots every second and re-arm
 
 The Projects menu saves **Sort projects** (Last update time, Last activity, Manual order) and **Sort specifications** (Last update time, Last activity, alphabetical ascending/descending) in `presentation.json`. Manual order supports native project dragging. Each project initially shows five specifications and a Show more row. Show less restores the compact list while keeping the selected specification visible; search includes every specification. Update time comes from the latest filesystem modification time within each specification, collected by the existing bounded discovery walk. Activity comes from posted comments, corrections, agent replies and resolution changes; reading and drafts do not affect it. Project dates are the latest dates of their available specifications.
 
-In the desktop app the navigator is quiet: a project header is its name, with a caret on hover (kept while the project is collapsed, when the header shows its specification count) and a **⋯** menu on hover, focus or selection (New specification…, Open project page, Branches and worktrees…, Specification locations…, Visible specifications…, Rename…, trust, Reveal in the file manager, Close project). A specification is one line with at most one mark at its end: an amber dot when something needs you (a question waits for your answer, a run failed, or the editing queue is paused on a request), a blue dot when changes await your review, or a spinner while the agent works; the tooltip gives the counts. Selecting a specification adds no document rows; the document bar lists its documents. **Collapse all projects** / **Expand all projects** in the navigator header collapses or expands every project, and the collapsed projects are remembered across restarts. A project is shown while it holds the selected specification without changing what was saved. Focused validation: `node scripts/e2e/run.mjs navigator` (Windows) and `pwsh scripts/test-core.ps1 -p peer-spec-core conversations::marks`.
+## Navigator (desktop)
+
+The desktop app (Windows and Linux) has one navigator on the left for projects and specifications; it is the only navigation column, and the Discussions panel is on the right (see [Discussions](discussions.md#discussions-in-the-desktop-app)). **Ctrl+B** or the title bar's toggle hides and shows it. The title bar's pin button pins it (it takes layout width) or unpins it (it opens over the content on demand: the shortcut, the toggle, or hovering the window's left edge for 300 ms; it closes on Escape, a click outside or focus leaving it). Its width is changed by dragging its divider (200 to 480 px; double-click restores 248). Pinned or not, its width and whether it is open are saved with the panel's in the core's presentation preferences and survive restart. When the window is too narrow to leave the document 560 px, a pinned navigator first narrows to 200 px and then opens over the content instead, without changing the saved choice; see the width priority under Discussions.
+
+The navigator is quiet. A project header is its name, a **⋯** menu on hover, focus or selection (**New specification…**, **Open project page**, **Branches and worktrees…**, **Specification locations…**, **Visible specifications…**, **Rename…**, **Trust project** or **Stop trusting project**, **Reveal in** the file manager, **Close project**), and a caret on hover that stays visible while the project is collapsed, when the header shows its specification count. A specification is one line with at most one mark at its end: an amber dot when something needs you (a question waits for your answer, a run failed, or the editing queue is paused on a request), a blue dot when changes await your review, or a spinner while the agent works; the tooltip gives the counts. Selecting a specification adds no document rows; the document bar lists its documents. **Collapse all projects** / **Expand all projects** in the navigator header collapses or expands every project, and the collapsed projects are remembered across restarts. A project is shown while it holds the selected specification without changing what was saved. The header also has the search field (**Ctrl+Shift+F**, or **Ctrl+F** with the project tree focused), the project actions menu (sort, archive, Add specification…) and **Add project…**; the **Home** row is above the projects. The earlier **Ctrl+Alt+S** and **Ctrl+Alt+F** shortcuts no longer exist. Focused validation: `node scripts/e2e/run.mjs navigator` (Windows), `npx vitest run src/features/projects src/app/windowLayout.test.ts` in `desktop/` and `pwsh scripts/test-core.ps1 -p peer-spec-core conversations::marks`.
 
 ## Rename specifications
 
