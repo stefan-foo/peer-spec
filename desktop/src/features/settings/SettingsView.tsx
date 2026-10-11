@@ -12,8 +12,10 @@ import { AgentPage } from "./AgentPage";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { GeneralSettings } from "./GeneralSettings";
+import { providersSearchTerms } from "./AgentSettings";
 import { PromptsSettings } from "./PromptsSettings";
 import { SettingsSearchContext, matchesQuery, normalizedQuery, sectionMatches } from "./settingsSearch";
+import { protectionSearchTerms } from "./ProtectionStatus";
 import { StorageSettings } from "./StorageSettings";
 
 import "./settings.css";
@@ -65,10 +67,7 @@ const sections: ReadonlyArray<SectionDefinition> = [
     icon: "agent",
     startsGroup: true,
     names: [
-      "Providers",
-      "Codex",
-      "Claude Code",
-      "Refresh models",
+      ...providersSearchTerms,
       "Models",
       "Discussions",
       "Prompt refiner",
@@ -85,7 +84,7 @@ const sections: ReadonlyArray<SectionDefinition> = [
       "Plugins",
       "Skills",
       "Web search",
-      "Protection",
+      ...protectionSearchTerms,
     ],
     content: () => <AgentPage />,
   },

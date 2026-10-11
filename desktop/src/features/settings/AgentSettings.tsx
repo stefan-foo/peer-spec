@@ -25,6 +25,7 @@ import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
 import { ProviderSection } from "./ProviderSection";
+import { Searchable } from "./Searchable";
 import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 import { applyVisibility, defaultAfterHiding } from "./modelVisibility";
 
@@ -89,6 +90,9 @@ function useProviderSettings<T>(
   );
   return [value, save];
 }
+
+/** What the Settings search matches the providers card by. */
+export const providersSearchTerms = ["Providers", "Codex", "Claude Code", "Refresh models"] as const;
 
 /**
  * The provider and model sections of the Agent page: each provider's state, program and models
@@ -193,46 +197,48 @@ export function AgentSettings(): ReactElement {
 
   return (
     <>
-      <div className="settings-heading">
-        <h3>Providers</h3>
-        <InfoButton title="About providers" details={providersInfo} />
-        <span className="settings-spacer" />
-        {models.discoveredAt !== null && (
-          <span className="settings-caption">{updatedText(models.discoveredAt)}</span>
+      <Searchable terms={providersSearchTerms}>
+        <div className="settings-heading">
+          <h3>Providers</h3>
+          <InfoButton title="About providers" details={providersInfo} />
+          <span className="settings-spacer" />
+          {models.discoveredAt !== null && (
+            <span className="settings-caption">{updatedText(models.discoveredAt)}</span>
+          )}
+          {models.discovering ? <Button onClick={models.cancelDiscovery}>Cancel</Button> : null}
+          <Button disabled={models.discovering} onClick={models.discover}>
+            {models.discovering ? "Checking…" : "Refresh models"}
+          </Button>
+        </div>
+        {models.refusal !== null && (
+          <InlineNotice severity="warning" title="Agents cannot start turns on this computer yet">
+            {models.refusal.message}
+          </InlineNotice>
         )}
-        {models.discovering ? <Button onClick={models.cancelDiscovery}>Cancel</Button> : null}
-        <Button disabled={models.discovering} onClick={models.discover}>
-          {models.discovering ? "Checking…" : "Refresh models"}
-        </Button>
-      </div>
-      {models.refusal !== null && (
-        <InlineNotice severity="warning" title="Agents cannot start turns on this computer yet">
-          {models.refusal.message}
-        </InlineNotice>
-      )}
-      {providerKinds.map((provider) => (
-        <ProviderSection
-          key={provider}
-          provider={provider}
-          settings={provider === "Codex" ? codex : claude}
-          status={setup?.providers.find((status) => status.provider === provider)}
-          checking={models.discovering}
-          modelNames={(loaded ?? [])
-            .filter((model) => model.provider === provider)
-            .map((model) => model.display_name)}
-          onSave={provider === "Codex" ? saveCodex : saveClaude}
-          onCheck={models.discover}
-        />
-      ))}
-      {models.failure !== null && models.failure !== setup?.diagnostic && (
-        <InlineNotice>{models.failure}</InlineNotice>
-      )}
-      {codex?.enabled === false && claude?.enabled === false && (
-        <InlineNotice severity="warning" title="No provider is on">
-          Reading and discussions work, but no agent can answer or propose changes. Turn on Codex or Claude
-          Code above.
-        </InlineNotice>
-      )}
+        {providerKinds.map((provider) => (
+          <ProviderSection
+            key={provider}
+            provider={provider}
+            settings={provider === "Codex" ? codex : claude}
+            status={setup?.providers.find((status) => status.provider === provider)}
+            checking={models.discovering}
+            modelNames={(loaded ?? [])
+              .filter((model) => model.provider === provider)
+              .map((model) => model.display_name)}
+            onSave={provider === "Codex" ? saveCodex : saveClaude}
+            onCheck={models.discover}
+          />
+        ))}
+        {models.failure !== null && models.failure !== setup?.diagnostic && (
+          <InlineNotice>{models.failure}</InlineNotice>
+        )}
+        {codex?.enabled === false && claude?.enabled === false && (
+          <InlineNotice severity="warning" title="No provider is on">
+            Reading and discussions work, but no agent can answer or propose changes. Turn on Codex or Claude
+            Code above.
+          </InlineNotice>
+        )}
+      </Searchable>
       <hr className="settings-rule" />
       <div className="settings-heading">
         <h3>Models</h3>
