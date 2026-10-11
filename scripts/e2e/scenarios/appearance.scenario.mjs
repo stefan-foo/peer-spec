@@ -11,7 +11,7 @@ export async function run(app) {
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
   for (const appearance of ["Light", "Dark"]) {
     await window.press(",", { ctrl: true });
-    await window.waitForSelector("dialog.settings-dialog");
+    await window.waitForSelector(".settings-view");
     await window.clickByName("General", { role: "option" });
     await window.clickByName(appearance, { role: "radio" });
     const theme = appearance.toLowerCase();
@@ -20,7 +20,7 @@ export async function run(app) {
     );
     await window.screenshot(`settings-${theme}`);
     await window.press("Escape");
-    await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+    await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
     await window.screenshot(`reader-${theme}`);
   }
 }

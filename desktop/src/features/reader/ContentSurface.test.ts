@@ -15,6 +15,14 @@ vi.mock("../../ipc/content", () => ({
   rendererDocumentUrl: () => "about:blank",
 }));
 vi.mock("../../theme/useResolvedTheme", () => ({ useResolvedTheme: () => "light" }));
+vi.mock("./useReadingPreferences", () => ({
+  useReadingPreferences: () => ({
+    reader_font: "charter",
+    reader_size: 18,
+    reader_measure: "wide",
+    reader_line_spacing: "compact",
+  }),
+}));
 vi.mock("./contentFrame", () => ({
   ContentFrameChannel: class {
     generation = "0";
@@ -85,6 +93,11 @@ describe("reader inline slot wiring", () => {
       await Promise.resolve();
     });
     expect(mocks.call).toHaveBeenCalledWith("setOverviewScrolling", { enabled: true, endSpans: { c1: 5 } });
+    // The reading preferences reach the frame with the theme, for documents and messages alike.
+    expect(mocks.call).toHaveBeenCalledWith(
+      "setPresentation",
+      expect.objectContaining({ appearance: "light", fontSize: 18, measure: "wide", lineSpacing: "compact" }),
+    );
     act(() => {
       mocks.events?.rendererMessage("scrollOverview", {
         generation: "1",

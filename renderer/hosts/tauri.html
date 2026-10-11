@@ -15,8 +15,9 @@
   <style>
     /* The host's theme (peerSpecSetPresentation). reader.css names the macOS system font and monospace stack,
        which no other engine knows, so without these the text falls back to the engine's serif default.
-       The default reading size is 15px/1.6 (SPEC-015, REQ-097.2). */
-    :root { font: 15px/1.6 var(--host-font-family, system-ui, sans-serif); }
+       The reading size, line spacing and line width are the user's (SPEC-015, REQ-094.3); the defaults are
+       15px/1.6 and 70ch (REQ-097.1). */
+    :root { font: var(--host-font-size, 15px)/var(--host-line-height, 1.6) var(--host-font-family, system-ui, sans-serif); }
     /* The document surface is the design's paper (desktop/src/theme/tokens.css --surface-paper). */
     :root { --content-canvas: light-dark(#ffffff, #1b1c1f); }
     code, pre { font-family: var(--host-monospace-family, ui-monospace, Consolas, monospace); }
@@ -31,14 +32,14 @@
        ::-webkit-scrollbar from applying. */
     html.reader-overview-scrolling { scrollbar-width: thin; }
     #document { min-height: 0; }
-    /* The prose column is at most 720 px wide (desktop/design/discussions-layout-2026-10-08.md); the
-       document's own padding (64 px at the left for the block markers, 24 to 64 px at the right) comes on top. */
+    /* The prose column is at most the chosen line width wide (--host-measure, default 70ch); the document's own
+       padding (64 px at the left for the block markers, 24 to 64 px at the right) comes on top. */
     #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) {
-      width: min(100%, calc(720px + 64px + clamp(24px, 5vw, 64px)));
+      width: min(100%, calc(var(--host-measure, 70ch) + 64px + clamp(24px, 5vw, 64px)));
     }
-    /* A discussion's transcript is at most 720 px wide too, centred like the rest of the thread column
-       (discussions.css, --thread-gutter). */
-    #document:has(> .discussion-transcript) { width: min(100%, 720px); }
+    /* A discussion's transcript is as wide as the chosen line width too, centred like the rest of the thread
+       column (discussions.css, --thread-gutter). */
+    #document:has(> .discussion-transcript) { width: min(100%, var(--host-measure, 70ch)); }
     /* A find match, and the selected one (the colours of the native discussion find). */
     ::highlight(peer-spec-find) { background-color: #ffd65a; color: #151515; }
     ::highlight(peer-spec-find-current) { background-color: #ff9632; color: #151515; }

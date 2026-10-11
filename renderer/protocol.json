@@ -407,10 +407,26 @@
           "limit": "maximumIdentifierBytes",
           "name": "monospaceFamily",
           "type": "string"
+        },
+        {
+          "limit": "maximumReaderSize",
+          "minimum": 0,
+          "name": "fontSize",
+          "type": "number"
+        },
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "measure",
+          "type": "string"
+        },
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "lineSpacing",
+          "type": "string"
         }
       ],
       "function": "peerSpecSetPresentation",
-      "purpose": "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system."
+      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium` or `wide`) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system."
     },
     "setReaderViewport": {
       "arguments": [
@@ -496,12 +512,14 @@
     "maximumInlineSlotMarkupCharacters": 1000000,
     "maximumInlineSlots": 128,
     "maximumPlacementSequence": 9007199254740991,
+    "maximumReaderSize": 22,
     "maximumReferencePathBytes": 4096,
     "maximumRepairErrorBytes": 4096,
     "maximumRepairErrorCharacters": 1024,
     "maximumSpanIndex": 65535,
     "maximumTextOffset": 2097152,
-    "minimumDiagramScale": 1
+    "minimumDiagramScale": 1,
+    "minimumReaderSize": 12
   },
   "messages": {
     "commentTarget": {

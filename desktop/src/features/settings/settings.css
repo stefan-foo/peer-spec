@@ -1,29 +1,93 @@
 /*
- * Settings panel, after the native Settings window (desktop/design/swift-reference/app-shell.md
- * §7: left navigation 175 wide, content padding 24; 208 here so "Storage and diagnostics" fits one line) and the design tokens. The panel is 720 x 560
- * and never taller than the window minus 48 (the window minimum is 900 x 600, so it is 552 high there), so the page content
- * scrolls inside the panel and nothing clips.
+ * The Settings view (desktop/design/v1-redesign/proposal.md 6.6): a full-window view above the
+ * workspace with its own title bar, a section list (220 wide, with the search field) and the chosen
+ * section's content, left-aligned and at most 720 wide. The content scrolls inside the view and nothing clips.
  */
 
-.settings-dialog {
-  box-sizing: border-box;
-  width: min(720px, calc(100vw - 2 * var(--space-6)));
-  height: min(560px, calc(100vh - 2 * var(--space-6)));
-  padding: 0;
-  overflow: hidden;
+.settings-view {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  flex-direction: column;
+  color: var(--color-text);
+  background: var(--color-content);
 }
 
-.settings-dialog[open] {
+.settings-titlebar {
+  background: var(--color-toolbar);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.settings-view[data-chrome="overlay"] .settings-titlebar {
+  padding-left: var(--size-traffic-lights);
+}
+
+.settings-titlebar-content {
   display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+.settings-title {
+  margin: 0;
+  font-size: var(--font-size-callout);
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Back points left: the disclosure chevron mirrored. */
+.settings-back-icon {
+  display: inline-flex;
+  transform: scaleX(-1);
+}
+
+.settings-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
 }
 
 .settings-nav {
   display: flex;
-  flex: 0 0 208px;
+  flex: 0 0 220px;
   flex-direction: column;
   box-sizing: border-box;
   background: var(--color-sidebar);
   border-right: 1px solid var(--color-separator);
+}
+
+.settings-search {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  height: var(--size-control-height);
+  margin: var(--space-4) var(--space-4) 0;
+  padding: 0 var(--space-2-5);
+  color: var(--color-text-tertiary);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-inset);
+}
+
+.settings-search:focus-within {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.settings-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  outline: 0;
 }
 
 /* The list is the focus target, so it fills the navigation to its bottom edge. */
@@ -63,8 +127,13 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
+  max-width: calc(720px + 2 * var(--space-6));
   padding: var(--space-6) var(--space-6) var(--space-5);
+}
+
+.settings-empty {
+  margin: var(--space-6);
+  color: var(--color-text-secondary);
 }
 
 .settings-header h2 {
@@ -99,6 +168,7 @@
 }
 
 .settings-pane-body {
+  max-width: 720px;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -686,4 +756,79 @@
   .agent-model-warning {
     color: ButtonText;
   }
+}
+
+/* Reading: the size slider and the live preview. */
+.settings-size {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  width: 250px;
+}
+
+.settings-slider {
+  flex: 1 1 auto;
+  min-width: 0;
+  accent-color: var(--color-accent);
+}
+
+.settings-size-value {
+  flex: 0 0 auto;
+  min-width: 4ch;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.settings-reading-preview {
+  margin: 0;
+  padding: var(--space-4) var(--space-5);
+  overflow-wrap: break-word;
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+}
+
+/* Agent > Advanced: a disclosure and its checkbox rows. */
+.settings-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settings-disclosure {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  width: fit-content;
+  padding: var(--space-1) 0;
+  font: inherit;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  cursor: default;
+  background: transparent;
+  border: 0;
+}
+
+.settings-disclosure:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 2px;
+}
+
+.settings-advanced-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settings-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-5);
+  justify-content: flex-end;
+}
+
+.settings-check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
 }

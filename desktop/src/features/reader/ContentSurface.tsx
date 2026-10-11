@@ -32,7 +32,9 @@ import {
 import type { DocumentKey, ReadingPositions } from "./readerState";
 import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
 import { ReaderOverview, type OverviewMark } from "./ReaderOverview";
+import { framePresentation, themeFonts } from "./readingPresentation";
 import { parseScrollOverview, type ScrollOverviewReport } from "./scrollOverview";
+import { useReadingPreferences } from "./useReadingPreferences";
 
 /** Diagnostics kept on screen; older ones are dropped. */
 const shownDiagnostics = 3;
@@ -173,15 +175,6 @@ function sequenceField(result: unknown, name: string): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-/** The theme's font stacks, which the frame cannot read from the page's CSS variables. */
-function themeFonts(): { fontFamily: string; monospaceFamily: string } {
-  const style = getComputedStyle(document.documentElement);
-  return {
-    fontFamily: style.getPropertyValue("--font-family-ui").trim(),
-    monospaceFamily: style.getPropertyValue("--font-family-mono").trim(),
-  };
-}
-
 /**
  * The content surface (SPEC-008 T2.4, T2.9): the shared renderer in an opaque-origin iframe
  * (`sandbox="allow-scripts"`), loaded from the host's renderer protocol. The surface, not the frame,
@@ -250,6 +243,13 @@ export function ContentSurface({
   const report = useCallback((diagnostic: FrameDiagnostic) => {
     setDiagnostics((shown) => [...shown, diagnostic].slice(-shownDiagnostics));
   }, []);
+  const reportReadingFailure = useCallback(
+    (message: string) => {
+      report({ kind: "failed", message });
+    },
+    [report],
+  );
+  const reading = useReadingPreferences(reportReadingFailure);
 
   // The room after the document while a card hangs in it (`trailingSpace`).
   const trailing = useRef(0);
@@ -451,14 +451,18 @@ export function ContentSurface({
     if (ready) syncViewport();
   }, [ready, syncViewport]);
 
-  // The theme: appearance and fonts. Sent before the first render and again when the theme changes.
+  // The theme and the reading preferences (font, size, line width, line spacing), for documents and
+  // messages alike. Sent before the first render and again when either changes. Until the saved
+  // reading preferences are read the frame keeps its defaults.
   useEffect(() => {
     const channel = channelRef.current;
-    if (!ready || channel === null) return;
-    channel.call("setPresentation", { appearance: theme, ...themeFonts() }).catch((error: unknown) => {
-      report({ kind: "failed", message: `The document theme could not be applied: ${String(error)}` });
-    });
-  }, [ready, theme, report]);
+    if (!ready || channel === null || reading === null) return;
+    channel
+      .call("setPresentation", { appearance: theme, ...framePresentation(reading, themeFonts()) })
+      .catch((error: unknown) => {
+        report({ kind: "failed", message: `The document theme could not be applied: ${String(error)}` });
+      });
+  }, [ready, theme, reading, report]);
 
   useEffect(() => {
     const channel = channelRef.current;

@@ -56,7 +56,7 @@
 ## Phase 3 — Pages and sharing
 
 - [ ] **T13 Sharing interface** (L). REQ-093, after G3; auto-accept part after G2.
-- [ ] **T14 Settings page** (L). REQ-094, DD-09; scenario `settings-page`.
+- [x] **T14 Settings page** (L). REQ-094, DD-09; scenario `settings-page`. Built: full-window `SettingsView` (Back, search, five sections), Reading (font, size, line width, line spacing, live preview; applied to documents and messages through `setPresentation`, whose protocol gained `fontSize`, `measure`, `lineSpacing`), Agent > Advanced model visibility with picker filtering and plain text for one choice, Edits with the default mode including One session. Validated: `renderer_protocol` core test, `tsc`, ESLint, Prettier and vitest. Not run: the end-to-end scenarios `settings-page` and `settings` (the integrator runs them).
 - [ ] **T15 Home and project page** (M). REQ-096.
 - [ ] **T16 Overview track** (M). REQ-097.5.
 - [ ] **T17 Documentation and evidence** (M). Update `docs/features/*` and `desktop/DESIGN.md`; record what was and was not validated.
