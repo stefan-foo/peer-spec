@@ -30,6 +30,14 @@ export { useFocusAfterBusy } from "./useFocusAfterBusy";
 export { useMinuteClock } from "./useMinuteClock";
 export { useReturnFocusOnClose } from "./useReturnFocusOnClose";
 export { Separator, type SeparatorProps } from "./Separator";
+export {
+  Tooltip,
+  tooltipHoverDelayMilliseconds,
+  useTooltip,
+  type TooltipBinding,
+  type TooltipContent,
+  type TooltipProps,
+} from "./Tooltip";
 export { SplitView, type SplitPaneSpec, type SplitViewProps } from "./SplitView";
 export { Switch, type SwitchProps } from "./Switch";
 export { Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarTitle, type ToolbarProps } from "./Toolbar";

@@ -45,7 +45,6 @@ describe("ViewMenu", () => {
   it("is a View button that lists Read and Source, the zoom value, the zoom steps, Open and Reveal", () => {
     const view = mountMenu();
     const button = query(view.container, 'button[aria-label="View"]');
-    expect(button.title).toBe("View");
     click(button);
     expect(entries().map((entry) => entry.querySelector(".ps-menu-label")?.textContent)).toEqual([
       "Read",
