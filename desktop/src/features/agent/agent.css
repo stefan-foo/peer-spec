@@ -253,25 +253,10 @@
   padding: 0 4px;
 }
 
-.agent-question-nav {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  justify-content: space-between;
-}
-
 .agent-question-position {
   font-size: var(--font-size-caption);
   color: var(--text-3);
   font-weight: 400;
-}
-
-.agent-question-arrow {
-  display: inline-flex;
-}
-
-.agent-question-arrow[data-direction="previous"] {
-  transform: scaleX(-1);
 }
 
 /* Ordinary questions show whole; a tall one scrolls inside the form (320 in Swift, less in a short window). */
@@ -317,7 +302,6 @@
   background: transparent;
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
-  border-radius: var(--radius-medium);
 }
 
 .agent-question-option:hover:not(:disabled) {

@@ -40,7 +40,8 @@ The resolved preference contracts, typed upgrades, core ownership and focused va
 Design alignment 2 (2026-10-11):
 - Covers the 24 audit findings against the prototype, with the user's decisions: the prototype's
   title bar order, the Agent work groups, the bold-weight icon approximation and a per-specification
-  **Auto-accept edits** owned by the core (no schema change).
+  **Auto-accept edits** owned by the core (its own `editing_specs` column, schema 27, independent of
+  the specification's options).
 - The evidence note marks each finding as fixed, partly or not done, with reasons and compatibility
   notes: [design alignment 2](evidence/design-alignment-2.md).
 - Not done:
@@ -48,8 +49,12 @@ Design alignment 2 (2026-10-11):
   - the prototype's footer in the switcher and Agent work
   - element-level comment target names
   - prose-level change diffs
-  - the 360/520 width maximums (owned by the core preferences)
 - Not run: the real-window scenarios.
+
+Correctness review (2026-10-12) finishes the interrupted review edits and the newly authorized
+360/520 width limits with core load clamping. Independent approval, schema-26 JSON migration,
+menu/iframe focus, accelerators and simplifications are recorded in
+[design alignment 2](evidence/design-alignment-2.md), including final validation and deferred checks.
 
 After a review of the running app: the title bar reserves the agent status and panel-toggle slots so the search field
 keeps its place across agent states and between Home and a specification (toolbar scenario asserts it); the needs-you

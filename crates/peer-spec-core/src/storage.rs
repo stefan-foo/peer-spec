@@ -110,6 +110,11 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::collaboration::replica::upgrade_to_26,
         rebuilds_tables: false,
     },
+    // The specification's own "Auto-accept edits", independent of its options (SPEC-015).
+    Upgrade {
+        apply: crate::agent::scheduling::upgrade_to_27,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

@@ -10,6 +10,7 @@ import {
   retryEditingJob,
   reviseQueuedEdit,
   resumeEditingQueue,
+  saveSpecificationAutomaticEditApproval,
   saveSpecificationEditingOptions,
   selectEditingMode,
 } from "../../ipc/editingActivity";
@@ -23,6 +24,11 @@ export interface EditingApi {
   saveOptions: (
     specificationId: string,
     options: EditingOptions | null,
+    revision: number,
+  ) => Promise<EditingActivity>;
+  saveAutoAccept: (
+    specificationId: string,
+    value: boolean | null,
     revision: number,
   ) => Promise<EditingActivity>;
   selectMode: (specificationId: string, mode: EditingMode, revision: number) => Promise<EditingActivity>;
@@ -50,6 +56,7 @@ const hostApi: EditingApi = {
   activity: editingActivity,
   dispatchFailure: editingDispatchFailure,
   saveOptions: saveSpecificationEditingOptions,
+  saveAutoAccept: saveSpecificationAutomaticEditApproval,
   selectMode: selectEditingMode,
   pause: pauseEditingQueue,
   resume: resumeEditingQueue,
@@ -195,15 +202,9 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
     return this.command((shown) => this.api.saveOptions(this.specificationId, options, shown.revision));
   }
 
-  /** Changes only approval in the core's displayed options snapshot, guarded by its revision. */
+  /** Saves the specification's own "Auto-accept edits", or `null` to follow the app default again. */
   setAutoAccept(value: boolean | null): Promise<boolean> {
-    return this.command((shown) =>
-      this.api.saveOptions(
-        this.specificationId,
-        { ...shown.options, automatically_apply_edits: value },
-        shown.revision,
-      ),
-    );
+    return this.command((shown) => this.api.saveAutoAccept(this.specificationId, value, shown.revision));
   }
 
   /** Chooses the context One session gives its next request: compacted, or fresh. */
