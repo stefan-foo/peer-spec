@@ -126,7 +126,9 @@ export async function run(app) {
     await window.waitUntil("SCN-301 live work steps and elapsed time", () => window.evaluate(`(() => {
       const work = document.querySelector(${JSON.stringify(`${THREAD} .agent-work-line details`)});
       const summary = work?.querySelector('summary')?.textContent ?? '';
-      return work?.open === true && summary.startsWith('Working') && summary.includes('1 command');
+      const live = work?.querySelector('li[data-live]')?.textContent ?? '';
+      // Prototype workBlock: a running line reads "Working · 0:05" and lists the step the agent is on.
+      return work?.open === true && /^Working · \\d+:\\d{2}$/.test(summary) && live.includes('fixture reported command');
     })()`));
     await window.screenshot("00-live-agent-work");
     writeFileSync(releaseFile, "release");

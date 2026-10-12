@@ -92,24 +92,29 @@ export async function run(app) {
     async () => (await messageMode(window, POINTED_COMPOSER)) === "comment",
   );
 
-  // Shared mode segments keep their labels inside equal-width pills; empty Comment has no options
-  // ellipsis and uses the same disabled square Send as the thread and Home composers.
+  // Mode segments take their own width, as the prototype's `.mode span` does (padding 1px 8px): each
+  // label is centred with the same padding in every segment, so the pills differ only by their text.
+  // Empty Comment has no options ellipsis and uses the same disabled square Send as the thread and
+  // Home composers.
   const controls = await window.evaluate(`(() => {
     const composer = document.querySelector(${JSON.stringify(POINTED_COMPOSER)});
     const segments = [...composer.querySelectorAll('[role="radiogroup"][aria-label="Message mode"] [role="radio"]')];
     const widths = segments.map((segment) => segment.getBoundingClientRect().width);
-    const labelsFit = segments.every((segment) => {
+    const paddings = segments.map((segment) => {
       const range = document.createRange(); range.selectNodeContents(segment);
       const text = range.getBoundingClientRect(), box = segment.getBoundingClientRect();
-      return text.left >= box.left + 4 && text.right <= box.right - 4;
+      return { start: text.left - box.left, end: box.right - text.right };
     });
     const send = composer.querySelector('button[data-variant="prominent"]');
     const rect = send.getBoundingClientRect();
-    return { widths, labelsFit, options: composer.querySelector('.composer-options') !== null,
+    return { widths, paddings, options: composer.querySelector('.composer-options') !== null,
       disabled: send.disabled, square: Math.abs(rect.width - rect.height) < 1 };
   })()`);
-  if (!controls.labelsFit || Math.max(...controls.widths) - Math.min(...controls.widths) > 1 ||
-      controls.options || !controls.disabled || !controls.square) {
+  const sides = controls.paddings.flatMap(({ start, end }) => [start, end]);
+  const centred = controls.paddings.every(({ start, end }) => Math.abs(start - end) <= 1);
+  const labelsFit = sides.length === 3 * 2 && Math.min(...sides) >= 4;
+  const samePadding = Math.max(...sides) - Math.min(...sides) <= 2;
+  if (!labelsFit || !centred || !samePadding || controls.options || !controls.disabled || !controls.square) {
     throw new StepFailure(`The comment controls are misaligned: ${JSON.stringify(controls)}.`);
   }
   await window.screenshot("01b-comment-composer");

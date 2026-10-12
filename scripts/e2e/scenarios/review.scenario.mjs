@@ -69,8 +69,12 @@ export async function run(app) {
     return run.status === "Completed";
   }, { timeout: 30_000 });
   await app.window.waitForName("Review suggestions", { role: "toolbar" });
-  await app.window.waitForText("1 change in requirements.md");
-  await app.window.waitForText("1 change in design.md");
+  // The floating pill (prototype `.revbar`) shows what is left; the per-file counts are its tooltip.
+  await app.window.waitUntil("the review pill to count both files' changes", () => app.window.evaluate(`(() => {
+    const counts = document.querySelector('.reader-review-bar .reader-review-counts');
+    return counts !== null && counts.innerText.includes('2 left') &&
+      counts.title.includes('1 change in requirements.md') && counts.title.includes('1 change in design.md');
+  })()`));
   await app.window.clickByName("Next suggested change", { role: "button" });
   await app.window.waitUntil("core diff slots in requirements", () => app.window.evaluateInFrame(READER_FRAME,
     "document.querySelector('.peer-spec-inline-slot .peer-spec-proposal-diff') !== null"));
