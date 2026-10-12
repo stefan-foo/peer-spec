@@ -79,12 +79,16 @@
   border-right: 1px solid var(--color-separator);
 }
 
-.settings-search {
+.settings-nav .settings-search {
+  margin: var(--space-3-5) var(--space-3) 0;
+}
+
+.settings-search,
+.settings-table-search {
   display: flex;
   gap: var(--space-2);
   align-items: center;
   height: var(--size-toolbar-item);
-  margin: var(--space-3-5) var(--space-3) 0;
   padding: 0 var(--space-2-5);
   color: var(--color-text-tertiary);
   background: var(--color-field);
@@ -93,12 +97,14 @@
   box-shadow: var(--shadow-inset);
 }
 
-.settings-search:focus-within {
+.settings-search:focus-within,
+.settings-table-search:focus-within {
   outline: var(--size-focus-ring) solid var(--color-focus-ring);
   outline-offset: 0;
 }
 
-.settings-search input {
+.settings-search input,
+.settings-table-search input {
   flex: 1 1 auto;
   min-width: 0;
   padding: 0;
@@ -204,8 +210,41 @@
   max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-7);
   font-size: var(--font-size-body);
+}
+
+/*
+ * A section: the heading, one muted line, then its content. Rows sit flush under each other (their
+ * hairlines separate them); every other block of a section is set off from what is above it.
+ */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section > :not(.settings-section-header, .settings-section-description, .settings-row, :empty) {
+  margin-top: var(--space-4);
+}
+
+.settings-section-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-control-height);
+}
+
+.settings-section-header h3 {
+  margin: 0;
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-section-description {
+  margin: var(--space-1) 0 var(--space-3);
+  font-size: var(--font-size-caption);
+  line-height: 16px;
+  color: var(--color-text-secondary);
 }
 
 .settings-lead,
@@ -339,10 +378,6 @@
   margin: 0;
 }
 
-.settings-status:empty {
-  margin-top: calc(-1 * var(--space-4));
-}
-
 /*
  * A setting row: the label with its info icon and save status, then the control flush with the end
  * of the section, so a status appearing never moves the control. A hairline closes the row. A
@@ -391,10 +426,7 @@
   justify-content: flex-end;
 }
 
-/*
- * The pop-up of a row is 250 wide, so the pop-ups of a page line up. Only a direct child: the model
- * and reasoning pop-ups nested in a model pair size themselves (.agent-model-choice).
- */
+/* The pop-up of a row is 240 wide, so the pop-ups of a page line up. */
 .settings-row-control > .ps-popup {
   flex: 0 1 240px;
   width: 240px;
@@ -636,37 +668,12 @@
   align-items: center;
 }
 
-/*
- * The model and reasoning pop-ups of a model row; the model one gets the room. The model pop-up
- * has flex-basis 0 and shrinks (min-width 0) up to its maximum width; the reasoning one keeps room
- * for its value ("Medium", "Choose...") and gives up little of it, so a narrow window never
- * pushes the pair over the info and status columns.
- */
-.agent-model-choice {
-  display: flex;
-  flex: 1 1 0;
-  gap: var(--space-3);
-  align-items: center;
-  min-width: 0;
-  max-width: 240px;
-}
-
-.agent-model-choice > .ps-popup:nth-last-child(2),
-.agent-model-choice > .agent-model-name {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 152px;
-}
-
+/* A default model's name or level when it is the only choice: plain text, one line. */
 .agent-model-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.agent-model-choice > .ps-popup:last-child {
-  flex: 0 1 96px;
-  min-width: 72px;
 }
 
 .agent-model-warning {
@@ -769,85 +776,169 @@
   border-inline: 1px solid var(--line);
 }
 
-/* Agent > Advanced: a disclosure and its checkbox rows. */
-.settings-advanced {
+/*
+ * Tables (VS Code's Language Models list): a quiet header row, compact rows with a hover and a
+ * selected highlight, no borders between rows. The defaults table (Used for, Model, Reasoning) and
+ * the models table (show, Name, Reasoning) share them and differ only in their columns.
+ */
+.settings-table {
+  --settings-table-columns: minmax(0, 1fr) 200px 130px;
+
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  font-size: var(--font-size-body);
 }
 
-.settings-disclosure {
+.settings-table-head,
+.settings-table-row {
+  display: grid;
+  grid-template-columns: var(--settings-table-columns);
+  column-gap: var(--space-3);
+  align-items: center;
+  padding-inline: var(--space-3);
+}
+
+.settings-table-head {
+  min-height: 28px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.settings-table-row {
+  min-height: 36px;
+  border-radius: var(--radius-medium);
+}
+
+.settings-table-row:hover {
+  background: var(--color-row-hover);
+}
+
+.settings-table-row[data-selected] {
+  background: var(--color-selection-inactive);
+}
+
+/* A row that is hidden from the pickers reads quieter, its controls stay usable. */
+.settings-table-row[data-hidden] .settings-table-label {
+  color: var(--color-text-tertiary);
+}
+
+.settings-table-name {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  width: fit-content;
-  padding: var(--space-1) 0;
-  font: inherit;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
+  min-width: 0;
+}
+
+.settings-table-label {
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-table-cell {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.settings-table-cell > .ps-popup {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.settings-table-notice {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding-block: var(--space-2) var(--space-3);
+}
+
+.settings-model-table {
+  --settings-table-columns: 28px minmax(0, 1fr) minmax(0, 1.4fr);
+}
+
+.settings-table-search {
+  margin-bottom: var(--space-2);
+}
+
+/* The show toggle: a quiet round glyph, filled and in the accent while the model is shown. */
+.settings-model-eye {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--color-text-tertiary);
   cursor: default;
   background: transparent;
   border: 0;
+  border-radius: var(--radius-medium);
 }
 
-.settings-disclosure:focus-visible {
-  outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: 2px;
+.settings-model-eye[aria-pressed="true"] {
+  color: var(--color-accent);
 }
 
-.settings-advanced-body {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
+.settings-model-eye:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--color-borderless-hover);
 }
 
-.settings-model-visibility {
-  width: 100%;
-  border-collapse: collapse;
-}
-.settings-model-visibility th,
-.settings-model-visibility td {
-  padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--color-separator);
-  text-align: left;
-  font-weight: normal;
-}
-.settings-model-visibility th {
-  padding-right: var(--space-3);
-}
-.settings-model-visibility td {
-  width: 240px;
-}
-.settings-model-hidden {
-  color: var(--color-text-tertiary);
-}
-.settings-reasoning-toggles {
-  display: flex;
+/* The reasoning levels: small chips; a shown level is filled, a hidden one is muted. */
+.settings-reasoning-chips {
   flex-wrap: wrap;
-  gap: var(--space-1);
+  gap: var(--space-2);
 }
-.settings-reasoning-toggles button {
-  padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-separator);
-  border-radius: var(--radius-small);
-  background: transparent;
-  color: var(--color-text-secondary);
+
+.settings-reasoning-chip {
+  min-width: 0;
+  padding: 1px var(--space-3);
   font: inherit;
   font-size: var(--font-size-caption);
-  cursor: pointer;
+  line-height: 18px;
+  color: var(--color-text-tertiary);
+  cursor: default;
+  background: transparent;
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
 }
-.settings-reasoning-toggles button[aria-pressed="true"] {
+
+.settings-reasoning-chip[aria-pressed="true"] {
   color: var(--color-accent);
   background: var(--color-accent-soft);
-  border-color: var(--color-accent);
+  border-color: transparent;
 }
-.settings-reasoning-toggles button:disabled {
-  cursor: default;
+
+.settings-reasoning-chip:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--color-text);
+}
+
+.settings-reasoning-chip[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]) {
+  color: var(--color-accent);
+}
+
+/* Refused by the core: drawn disabled, still focusable for its tooltip. */
+.settings-model-eye[aria-disabled="true"],
+.settings-reasoning-chip[aria-disabled="true"] {
   opacity: 0.5;
 }
 
-.settings-check {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
+.settings-model-eye:focus-visible,
+.settings-reasoning-chip:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  .settings-reasoning-chip[aria-pressed="true"] {
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
+  }
 }

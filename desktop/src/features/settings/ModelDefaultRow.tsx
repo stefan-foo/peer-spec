@@ -1,10 +1,10 @@
 import { type ReactElement, useEffect } from "react";
 
-import { Icon, PopUpButton } from "../../components";
+import { Button, Icon, InfoButton, InlineNotice, PopUpButton } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
 import { type ModelPair, describeChoice, pairForModel } from "./agentChoice";
 import { useSavedChoice } from "./savedChoice";
-import { SettingsRow, type SettingsRowProps } from "./SettingsRow";
+import { RowStatusView, type SettingsRowProps } from "./SettingsRow";
 
 /** The saved choice as the row keeps it; `pair` is `null` while none is saved. */
 interface Slot {
@@ -28,7 +28,8 @@ export interface ModelDefaultRowProps {
 }
 
 /**
- * One model and reasoning pair that saves when either pop-up changes. Choosing a model resets the
+ * One row of the default models table (Used for, Model, Reasoning): a model and reasoning pair that
+ * saves when either pop-up changes. Choosing a model resets the
  * effort to the model's default, so a saved pair is always valid. A saved model the provider no
  * longer lists is marked unavailable. Auxiliary rows offer Same as Discussions first and save
  * inheritance explicitly; their reasoning follows Discussions and has no separate selection.
@@ -65,56 +66,62 @@ export function ModelDefaultRow({
     !inherit && pair !== null && !view.unavailable && models !== null && view.modelOptions.length === 1;
   const singleEffort =
     !inherited && models !== null && view.effortValue !== "" && view.effortOptions.length === 1;
-  const only = singleModel && singleEffort;
 
   return (
-    <SettingsRow label={label} info={info} status={choice.status} onRetry={choice.retry}>
-      {only ? (
-        <span className="agent-model-choice">
-          {loadedModels[0]?.display_name} · {loadedModels[0]?.reasoning_efforts[0]}
-        </span>
-      ) : (
-        <span className="agent-model-choice">
-          {view.unavailable && (
-            <span className="agent-model-warning" role="img" aria-label="Saved model unavailable">
-              <Icon name="warning" size={14} filled />
-            </span>
-          )}
-          {singleModel ? (
-            <span className="agent-model-name" title={view.modelOptions[0]?.label}>
-              {view.modelOptions[0]?.label}
-            </span>
-          ) : (
-            <PopUpButton<string>
-              label={`${label} model`}
-              options={modelOptions}
-              value={inherited ? "inherit" : view.modelValue}
-              disabled={locked}
-              onChange={(key) => {
-                if (inherit && key === "inherit") {
-                  choice.choose({ pair: null });
-                  return;
-                }
-                const next = pairForModel(loadedModels, key);
-                if (next !== undefined) choice.choose({ pair: next });
-              }}
-            />
-          )}
-          {singleEffort ? (
-            <span>{view.effortOptions[0]?.label}</span>
-          ) : (
-            <PopUpButton<string>
-              label={`${label} reasoning`}
-              options={inherited ? [{ value: "", label: "—" }] : view.effortOptions}
-              value={inherited ? "" : view.effortValue}
-              disabled={locked || pair === null || view.unavailable}
-              onChange={(effort) => {
-                if (pair !== null) choice.choose({ pair: { ...pair, reasoning_effort: effort } });
-              }}
-            />
-          )}
-        </span>
+    <div role="row" className="settings-table-row">
+      <div role="rowheader" className="settings-table-name">
+        <span className="settings-table-label">{label}</span>
+        {info !== undefined && <InfoButton title={info.title} details={info.details} />}
+        <RowStatusView status={choice.status} />
+      </div>
+      <div role="cell" className="settings-table-cell">
+        {view.unavailable && (
+          <span className="agent-model-warning" role="img" aria-label="Saved model unavailable">
+            <Icon name="warning" size={14} filled />
+          </span>
+        )}
+        {singleModel ? (
+          <span className="agent-model-name" title={view.modelOptions[0]?.label}>
+            {view.modelOptions[0]?.label}
+          </span>
+        ) : (
+          <PopUpButton<string>
+            label={`${label} model`}
+            options={modelOptions}
+            value={inherited ? "inherit" : view.modelValue}
+            disabled={locked}
+            onChange={(key) => {
+              if (inherit && key === "inherit") {
+                choice.choose({ pair: null });
+                return;
+              }
+              const next = pairForModel(loadedModels, key);
+              if (next !== undefined) choice.choose({ pair: next });
+            }}
+          />
+        )}
+      </div>
+      <div role="cell" className="settings-table-cell">
+        {singleEffort ? (
+          <span className="agent-model-name">{view.effortOptions[0]?.label}</span>
+        ) : (
+          <PopUpButton<string>
+            label={`${label} reasoning`}
+            options={inherited ? [{ value: "", label: "—" }] : view.effortOptions}
+            value={inherited ? "" : view.effortValue}
+            disabled={locked || pair === null || view.unavailable}
+            onChange={(effort) => {
+              if (pair !== null) choice.choose({ pair: { ...pair, reasoning_effort: effort } });
+            }}
+          />
+        )}
+      </div>
+      {choice.status.kind === "failed" && (
+        <div className="settings-table-notice">
+          <InlineNotice>{choice.status.message}</InlineNotice>
+          <Button onClick={choice.retry}>Retry</Button>
+        </div>
       )}
-    </SettingsRow>
+    </div>
   );
 }
