@@ -8,6 +8,8 @@ import type { ReactElement } from "react";
 
 import { type PhosphorName, phosphorGlyphs } from "./phosphor";
 
+import "./Icon.css";
+
 /** The Phosphor glyph for each meaning, with the SF Symbol of the native app it replaces. */
 const glyphs = {
   // Window and navigation
@@ -70,7 +72,6 @@ const glyphs = {
   appearance: "Palette", // paintpalette
   storage: "HardDrive", // internaldrive
   selected: "CheckCircle", // checkmark.circle(.fill)
-  unselected: "Circle", // circle
   desktop: "Desktop", // desktopcomputer
   // Notices
   information: "Info", // info.circle, info.circle.fill

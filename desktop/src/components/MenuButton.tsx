@@ -44,6 +44,8 @@ export interface MenuItemAction extends MenuEntry {
   onSelect: () => void;
   /** Shown as checked (the current choice of an order or appearance): a radio item. */
   checked?: boolean;
+  /** Checked entries are radio choices by default; independent toggles use checkbox semantics. */
+  checkKind?: "radio" | "checkbox";
   /** The shortcut as the platform spells it, shown at the end of the entry. */
   shortcut?: string | undefined;
   /** A secondary value shown before the shortcut, for example the current zoom of a "Zoom" row. */
@@ -155,6 +157,10 @@ export function MenuButton({
           // Row activation stays local; application shortcuts and Escape reach the enclosing view.
           if (event.ctrlKey || event.metaKey || event.key === "Escape") return;
           event.stopPropagation();
+          if (event.key === "ArrowDown") {
+            event.preventDefault();
+            onOpenChange(true);
+          }
         }}
       />
       {open && (
@@ -306,7 +312,11 @@ function MenuPanel({
       (filter === undefined
         ? null
         : menu?.querySelector<HTMLButtonElement>('.ps-menu-item[aria-checked="true"]')) ??
-      menu?.querySelector<HTMLButtonElement>(".ps-menu-item:not(:disabled)");
+      menu?.querySelector<HTMLElement>(
+        '.ps-menu-item:not(:disabled), .ps-menu-control [tabindex="0"]:not(:disabled)',
+      ) ??
+      filterRef.current ??
+      menu;
     first?.focus();
     // Only when the menu opens, not when the filtered entries change under the typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -449,6 +459,7 @@ function MenuPanel({
         id={id}
         className="ps-menu"
         role="menu"
+        tabIndex={-1}
         aria-label={label}
         onKeyDown={onKeyDown}
         // Up and Down leave an inline control for the entries around it; its Left and Right still
@@ -487,7 +498,7 @@ function MenuPanel({
           </li>
         )}
         {actions.map((action, index) => {
-          // Headers and inline controls are not entries: arrow keys skip them.
+          // Headers are skipped; an inline control contributes its own tab stop.
           if (isContent(action)) {
             return (
               <li
@@ -528,7 +539,13 @@ function MenuPanel({
                 aria-describedby={
                   action.description === undefined ? undefined : `${submenuId}-description-${String(index)}`
                 }
-                role={submenu || action.checked === undefined ? "menuitem" : "menuitemradio"}
+                role={
+                  submenu || action.checked === undefined
+                    ? "menuitem"
+                    : action.checkKind === "checkbox"
+                      ? "menuitemcheckbox"
+                      : "menuitemradio"
+                }
                 aria-checked={submenu ? undefined : action.checked}
                 aria-haspopup={submenu ? "menu" : undefined}
                 aria-expanded={submenu ? openSubmenu?.id === entryId(action) : undefined}
@@ -582,11 +599,12 @@ function MenuPanel({
                     {action.shortcut === undefined ? null : (
                       <span className="ps-menu-shortcut">{action.shortcut}</span>
                     )}
-                    {action.checked === true && (
-                      <span className="ps-menu-check" aria-hidden="true">
-                        <Icon name="check" size={16} />
-                      </span>
-                    )}
+                    {action.checked === true &&
+                      (action.checkKind !== "checkbox" || action.trailing === undefined) && (
+                        <span className="ps-menu-check" aria-hidden="true">
+                          <Icon name="check" size={16} />
+                        </span>
+                      )}
                   </>
                 )}
               </button>

@@ -801,11 +801,10 @@ fn specification_input(
         &state.store.connection,
         conversation_id,
     )?;
-    let options = super::scheduling::options(&state.store, Some(specification_id))?.0;
     let automatically_apply_edits = intent == AgentActionIntent::RequestEdit
         && match preferences.automatically_apply_edits {
             Some(approval) => approval,
-            None => super::scheduling::automatically_apply_edits(&state.store, &options)?,
+            None => super::scheduling::automatically_apply_edits(&state.store, specification_id)?.1,
         };
     let project_opened: Option<bool> = state.store.connection.query_row(
         "SELECT p.opened FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
@@ -822,7 +821,9 @@ fn specification_input(
         |r| r.get(0),
     )?;
     Ok(OwnerInput {
-        conflict_policy: options.conflict_policy,
+        conflict_policy: super::scheduling::options(&state.store, Some(specification_id))?
+            .0
+            .conflict_policy,
         editing_generation: state.store.connection.query_row(
             "SELECT generation FROM editing_specs WHERE specification_id=?1",
             [specification_id],
@@ -1569,11 +1570,10 @@ mod prompt_tests {
             .unwrap()
         };
         let save = |approval| {
-            let mut activity = app.editing_activity(&fixture.specification_id).unwrap();
-            activity.options.automatically_apply_edits = approval;
-            app.save_specification_editing_options(
+            let activity = app.editing_activity(&fixture.specification_id).unwrap();
+            app.save_specification_automatic_edit_approval(
                 &fixture.specification_id,
-                Some(activity.options),
+                approval,
                 activity.revision,
             )
             .unwrap()
@@ -1583,7 +1583,18 @@ mod prompt_tests {
                 .identity()
                 .automatically_apply_edits
         );
-        assert!(save(Some(true)).automatically_apply_edits);
+        let overridden = save(Some(true));
+        assert!(overridden.automatically_apply_edits);
+        assert_eq!(overridden.automatically_apply_edits_override, Some(true));
+        // The override does not pin the other options: they still follow later app defaults.
+        assert!(overridden.uses_app_default);
+        let mut defaults = app.editing_options().unwrap();
+        defaults.default_mode = super::super::scheduling::EditingMode::SequentialSessions;
+        defaults.conflict_policy = super::super::scheduling::ConflictPolicy::CleanMerge;
+        app.save_editing_options(defaults.clone()).unwrap();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(activity.uses_app_default);
+        assert_eq!(activity.options, defaults);
         let frozen = capture(AgentActionIntent::RequestEdit);
         assert!(frozen.identity().automatically_apply_edits);
         assert!(
@@ -1601,7 +1612,18 @@ mod prompt_tests {
                 .identity()
                 .automatically_apply_edits
         );
-        assert!(save(None).automatically_apply_edits);
+        let following = save(None);
+        assert!(following.automatically_apply_edits);
+        assert_eq!(following.automatically_apply_edits_override, None);
+        assert!(following.uses_app_default);
+        defaults.fresh_context = true;
+        app.save_editing_options(defaults.clone()).unwrap();
+        assert_eq!(
+            app.editing_activity(&fixture.specification_id)
+                .unwrap()
+                .options,
+            defaults
+        );
         assert!(
             capture(AgentActionIntent::RequestEdit)
                 .identity()
@@ -1631,46 +1653,86 @@ mod prompt_tests {
     }
 
     #[test]
-    fn specification_auto_accept_persists_and_legacy_options_follow_default() {
+    fn specification_auto_accept_persists_and_legacy_rows_follow_default() {
         let fixture = ProposalFixture::new();
         {
             let app = fixture.app();
             let activity = app.editing_activity(&fixture.specification_id).unwrap();
-            let mut options = activity.options;
-            options.automatically_apply_edits = Some(true);
-            app.save_specification_editing_options(
+            app.save_specification_automatic_edit_approval(
                 &fixture.specification_id,
-                Some(options),
+                Some(true),
                 activity.revision,
             )
             .unwrap();
+            assert!(
+                app.save_specification_automatic_edit_approval(
+                    &fixture.specification_id,
+                    Some(false),
+                    activity.revision,
+                )
+                .is_err(),
+                "a stale revision is refused"
+            );
         }
         let app = fixture.app();
         let activity = app.editing_activity(&fixture.specification_id).unwrap();
-        assert_eq!(activity.options.automatically_apply_edits, Some(true));
+        assert_eq!(activity.automatically_apply_edits_override, Some(true));
         assert!(activity.automatically_apply_edits);
-        app.save_specification_editing_options(&fixture.specification_id, None, activity.revision)
+        assert!(activity.uses_app_default);
+        let activity = app
+            .save_specification_automatic_edit_approval(
+                &fixture.specification_id,
+                None,
+                activity.revision,
+            )
+            .unwrap();
+        assert_eq!(activity.automatically_apply_edits_override, None);
+        assert!(!activity.automatically_apply_edits);
+
+        // Legacy options contain no approval field and remain an explicit options snapshot.
+        let legacy = r#"{"default_mode":"ParallelSessions","conflict_policy":"CleanMerge","fresh_context":false,"worker_model":null,"worker_reasoning":null}"#;
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(
+                "UPDATE editing_specs SET options=?2 WHERE specification_id=?1",
+                rusqlite::params![fixture.specification_id, legacy],
+            )
             .unwrap();
         let activity = app.editing_activity(&fixture.specification_id).unwrap();
-        assert_eq!(activity.options.automatically_apply_edits, None);
+        assert!(!activity.uses_app_default);
+        assert_eq!(activity.automatically_apply_edits_override, None);
         assert!(!activity.automatically_apply_edits);
-        let legacy: super::super::scheduling::EditingOptions = serde_json::from_str(
-            r#"{"default_mode":"ParallelSessions","conflict_policy":"CurrentBehavior","fresh_context":false,"worker_model":null,"worker_reasoning":null}"#).unwrap();
-        assert_eq!(legacy.automatically_apply_edits, None);
-        for value in [None, Some(false), Some(true)] {
-            let options = super::super::scheduling::EditingOptions {
-                automatically_apply_edits: value,
-                ..legacy.clone()
-            };
-            let text = serde_json::to_string(&options).unwrap();
-            assert_eq!(
-                serde_json::from_str::<super::super::scheduling::EditingOptions>(&text).unwrap(),
-                options
-            );
-        }
-        let mut invalid = legacy;
-        invalid.automatically_apply_edits = Some(true);
-        assert!(app.save_editing_options(invalid).is_err());
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        assert!(
+            app.editing_activity(&fixture.specification_id)
+                .unwrap()
+                .automatically_apply_edits
+        );
+        let own = activity.options.clone();
+        let overridden = app
+            .save_specification_automatic_edit_approval(
+                &fixture.specification_id,
+                Some(false),
+                activity.revision,
+            )
+            .unwrap();
+        assert_eq!(overridden.options, own);
+        assert!(!overridden.uses_app_default);
+        let inherited = app
+            .save_specification_editing_options(
+                &fixture.specification_id,
+                None,
+                overridden.revision,
+            )
+            .unwrap();
+        assert!(inherited.uses_app_default);
+        assert_eq!(inherited.automatically_apply_edits_override, Some(false));
+        assert!(!inherited.automatically_apply_edits);
     }
 
     #[test]

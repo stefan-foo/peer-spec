@@ -28,7 +28,7 @@ export async function addFixtureProject(app) {
   await window.waitForName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button", timeout: 20_000 });
 }
 
-/** The title bar's document tabs: the conventional documents' quick tabs, then the switcher (an icon, so no text, while a quick tab is shown). */
+/** The document bar's tabs: the conventional documents' quick tabs, then the Documents pop-up ("More" while a quick tab is shown). */
 export const FIXTURE_FILE_TABS = ["Requirements", "Design", "Tasks", "More"];
 
 /** The label of the document tabs' selected tab, or null while none is selected. */

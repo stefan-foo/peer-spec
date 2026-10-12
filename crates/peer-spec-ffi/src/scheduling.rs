@@ -117,8 +117,6 @@ pub struct EditingOptions {
     pub worker_model: Option<crate::agent::ModelRef>,
     pub worker_reasoning: Option<String>,
     pub idle_context_minutes: Option<u32>,
-    /// Per-specification approval; None follows the app's edit preference.
-    pub automatically_apply_edits: Option<bool>,
 }
 impl From<EditingOptions> for core::EditingOptions {
     fn from(v: EditingOptions) -> Self {
@@ -129,7 +127,6 @@ impl From<EditingOptions> for core::EditingOptions {
             worker_model: v.worker_model.map(Into::into),
             worker_reasoning: v.worker_reasoning,
             idle_context_minutes: v.idle_context_minutes,
-            automatically_apply_edits: v.automatically_apply_edits,
         }
     }
 }
@@ -142,7 +139,6 @@ impl From<core::EditingOptions> for EditingOptions {
             worker_model: v.worker_model.map(Into::into),
             worker_reasoning: v.worker_reasoning,
             idle_context_minutes: v.idle_context_minutes,
-            automatically_apply_edits: v.automatically_apply_edits,
         }
     }
 }
@@ -292,6 +288,8 @@ pub struct EditingActivity {
     pub uses_app_default: bool,
     /// Effective specification approval, before a discussion override.
     pub automatically_apply_edits: bool,
+    /// The specification's own approval; None follows the app's edit preference.
+    pub automatically_apply_edits_override: Option<bool>,
     pub jobs: Vec<EditingJob>,
     /// Why a paused ordered queue does not continue; absent otherwise.
     pub blocker: Option<QueueBlocker>,
@@ -317,6 +315,7 @@ impl From<core::EditingActivity> for EditingActivity {
             options: v.options.into(),
             uses_app_default: v.uses_app_default,
             automatically_apply_edits: v.automatically_apply_edits,
+            automatically_apply_edits_override: v.automatically_apply_edits_override,
             jobs: v.jobs.into_iter().map(Into::into).collect(),
             blocker: v.blocker.map(Into::into),
             context_events: v.context_events,
@@ -419,6 +418,20 @@ impl Workbench {
                 options.map(Into::into),
                 revision,
             )
+        })
+        .await?
+        .into())
+    }
+    /// Saves the specification's own "Auto-accept edits", or None to follow the app preference.
+    pub async fn save_specification_automatic_edit_approval(
+        &self,
+        specification_id: String,
+        value: Option<bool>,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Mutation, move |_| {
+            inner.save_specification_automatic_edit_approval(&specification_id, value, revision)
         })
         .await?
         .into())

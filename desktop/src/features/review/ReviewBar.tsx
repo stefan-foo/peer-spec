@@ -127,6 +127,8 @@ export function ReviewBar({
             />
             <Button
               variant="borderless"
+              aria-label="Reject the focused change"
+              aria-keyshortcuts="R"
               title="Reject the suggestion of the focused change (R)"
               disabled={busy || !focused.reject}
               onClick={() => {
@@ -137,6 +139,8 @@ export function ReviewBar({
             </Button>
             <Button
               variant="prominent"
+              aria-label="Accept the focused change"
+              aria-keyshortcuts="A"
               title="Accept the focused change (A)"
               disabled={busy || !focused.accept}
               onClick={() => {

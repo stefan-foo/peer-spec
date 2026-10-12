@@ -16,8 +16,9 @@ import { allowsOtherAnswer, questionTitle } from "./runPresentation";
 
 /**
  * The agent's question form (`agent.md` §5, `conversations-review.md` §8): one question at a time
- * with Previous and Next and the position, the provider's options (choosing one advances) and a
- * free-text answer where the question allows one, then the explicit Send answers (or Post
+ * with its position, the provider's options as numbered rows (choosing one marks it; Next
+ * advances), "Something else…" and a free-text answer where the question allows one, Previous and
+ * Next, then the explicit Send answers (or Post
  * answers, when the turn that asked has ended and the answers become a comment). Editing saves
  * the answers after a pause and never delivers them; the delivery caption and a failed save's
  * Retry save say where the answers stand. The form is the same session in every presentation.

@@ -22,7 +22,7 @@ export interface SegmentedControlProps<V extends string> {
   value: V | null;
   onChange: (value: V) => void;
   disabled?: boolean;
-  /** Regular (22 px) or small (19 px); mini is not a segmented size on macOS. */
+  /** Regular or small (24 px); small uses denser type and padding. */
   size?: Exclude<ControlSize, "mini">;
 }
 
