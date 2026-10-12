@@ -655,8 +655,10 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
             params![run.run_id,run.specification_id],
         )?;
     }
+    // The work steps and the context usage (SPEC-012 D2) are stored keys of the snapshot that the
+    // run's typed value does not carry; a save keeps whichever the turn recorded.
     connection.execute(
-        "UPDATE agent_runs SET snapshot=CASE WHEN json_type(snapshot,'$.work_steps') IS NULL THEN ?2 ELSE json_set(?2,'$.work_steps',json_extract(snapshot,'$.work_steps')) END WHERE id=?1",
+        "UPDATE agent_runs SET snapshot=CASE WHEN json_type(snapshot,'$.context_usage') IS NULL THEN (CASE WHEN json_type(snapshot,'$.work_steps') IS NULL THEN ?2 ELSE json_set(?2,'$.work_steps',json_extract(snapshot,'$.work_steps')) END) ELSE json_set(CASE WHEN json_type(snapshot,'$.work_steps') IS NULL THEN ?2 ELSE json_set(?2,'$.work_steps',json_extract(snapshot,'$.work_steps')) END,'$.context_usage',json_extract(snapshot,'$.context_usage')) END WHERE id=?1",
         params![run.run_id, serde_json::to_string(run)?],
     )?;
     if !run.status.is_active() {

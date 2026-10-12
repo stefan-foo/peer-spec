@@ -11,6 +11,7 @@ mod composer;
 mod continuity;
 mod follow_ups;
 mod launch_discovery;
+mod limits;
 pub(crate) mod output;
 mod ownership;
 mod persistence;
@@ -35,6 +36,7 @@ mod stop;
 mod submission;
 mod text_edits;
 mod types;
+mod usage;
 mod work_steps;
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
@@ -50,6 +52,12 @@ pub(crate) use follow_ups::{
     WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
     upgrade_to_13,
 };
+pub(crate) use limits::ProviderLimitsStore;
+pub use limits::{
+    LIMITS_FRESH_FOR, LimitBucket, LimitStatus, LimitWindow, LimitWindowSlot, LimitsFailure,
+    LimitsFailureKind, LimitsRefresh, LimitsScope, LimitsSnapshot, LimitsSource, LimitsState,
+    NonSubscriptionAuth, ProviderLimits, StaleReason,
+};
 pub(crate) use ownership::RunLease;
 #[cfg(test)]
 pub(crate) use persistence::publish_run;
@@ -63,7 +71,10 @@ pub use policy::{
 };
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
-pub use providers::{Capability, ModelRef, ProviderKind};
+pub use providers::{
+    Capability, ModelRef, ProviderKind, UsageActionSupport, UsageActionUnavailable,
+    UsageCapabilities, UsageSupport,
+};
 pub(crate) use questions::AWAITING_ANSWER;
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
@@ -82,6 +93,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
+pub use usage::{
+    ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
+};
 pub use work_steps::{ConversationRunWorkSteps, RunWorkStep, RunWorkStepKind};
 
 /// A provider, process or storage resource the agent needs is unavailable.
@@ -605,7 +619,8 @@ impl Workbench {
     /// Saves Codex's settings, keeping the model selection, the switches and Claude Code's
     /// section. A saved path must be absolute; it is checked when discovery or a turn starts.
     /// Turning Codex off does not change saved model choices that name its models: their turns are
-    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`].
+    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and
+    /// marks held account limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
     pub fn save_codex_settings(&self, settings: CodexSettings) -> Result<(), WorkbenchError> {
         if let Some(path) = &settings.executable_path
             && (path.len() > 4096 || !Path::new(path).is_absolute())
@@ -616,7 +631,10 @@ impl Workbench {
         }
         let state = self.writer()?;
         persistence::save_codex(&state.store, &settings)?;
-        state.publish_settings_changed(SettingsArea::Agent)
+        state.publish_settings_changed(SettingsArea::Agent)?;
+        drop(state);
+        self.limits_settings_changed(ProviderKind::Codex);
+        Ok(())
     }
 
     /// The saved Claude Code section of `settings.toml` (SPEC-010 E12); off when none is saved.
@@ -628,7 +646,8 @@ impl Workbench {
     /// Saves Claude Code's section, keeping the Codex selection and the switches. A saved path
     /// must be absolute; it is checked when Claude Code's status is read or a turn starts. Turning
     /// Claude Code off does not change saved model choices that name its models: their turns are
-    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`].
+    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and
+    /// marks held run-reported limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
     pub fn save_claude_code_settings(
         &self,
         settings: ClaudeCodeSettings,
@@ -642,7 +661,18 @@ impl Workbench {
         }
         let state = self.writer()?;
         persistence::save_claude(&state.store, &settings)?;
-        state.publish_settings_changed(SettingsArea::Agent)
+        state.publish_settings_changed(SettingsArea::Agent)?;
+        drop(state);
+        self.limits_settings_changed(ProviderKind::ClaudeCode);
+        Ok(())
+    }
+
+    /// Marks the provider's held account limits stale after its settings were saved: they may
+    /// belong to another executable or account (SPEC-012 D4, R5.4).
+    fn limits_settings_changed(&self, provider: ProviderKind) {
+        if self.core.provider_limits().settings_changed(provider) {
+            limits::publish(&self.core, provider);
+        }
     }
 
     /// Reads Claude Code's installation for Settings (REQ-063.2): its executable, version and
@@ -1342,6 +1372,8 @@ impl Workbench {
         }
         let deadline = Instant::now() + CLOSE_WAIT;
         self.agents.latest_discovery.cancel();
+        // A running Refresh limits ends its provider child; it writes nothing durable.
+        self.core.provider_limits().cancel_refreshes();
         // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
         // are held when the store opens again.
         self.agents.begin_closing(&self.core);

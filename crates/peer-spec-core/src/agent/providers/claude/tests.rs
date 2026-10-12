@@ -5,7 +5,8 @@
 use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
-    ClaudeCodeSettings, Enforcement, InstallState, ModelRef, ProviderKind,
+    ClaudeCodeSettings, ContextState, Enforcement, InstallState, LimitStatus, LimitsRefresh,
+    LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
 };
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
@@ -418,4 +419,99 @@ fn turned_off_or_too_old_claude_code_starts_nothing() {
         .unwrap_err();
     assert!(refused.to_string().contains("turned off"), "{refused}");
     assert_eq!(claude.invocations().len(), 0);
+}
+
+/// SPEC-012 D6, U4, U5: a Claude Code turn records the approximate footprint of its last
+/// main-conversation request against the window the result reported for its model, and the run's
+/// limit event; a sub-agent's usage and the result's aggregate are not the footprint. Claude Code
+/// limits cannot be refreshed, and refusing starts no process (REQ-068.4).
+#[test]
+fn a_claude_turn_reports_approximate_usage_and_its_limit_event() {
+    let claude = Claude::new(json!({
+        "usage": {"input_tokens": 1200, "cache_read_input_tokens": 30000,
+            "cache_creation_input_tokens": 800, "output_tokens": 300},
+        "subagent_usage": {"input_tokens": 900000, "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0},
+        "rate_limit_info": {"status": "allowed_warning", "resetsAt": 1_760_000_000,
+            "rateLimitType": "five_hour", "utilization": 0.82},
+        "result": {"usage": {"input_tokens": 5_000_000},
+            "modelUsage": {MODEL: {"contextWindow": 200000}, "claude-other": {"contextWindow": 1}}},
+    }));
+    assert_eq!(
+        claude.app.provider_limits(ProviderKind::ClaudeCode).state,
+        LimitsState::Unread
+    );
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let usage = claude
+        .app
+        .context_usage(&claude.fixture.conversation_id)
+        .unwrap();
+    assert_eq!(usage.provider, Some(ProviderKind::ClaudeCode));
+    assert_eq!(usage.percent_used, Some(16));
+    let ContextState::Reported(observation) = usage.state else {
+        panic!("the turn reported its usage: {usage:?}");
+    };
+    assert!(observation.approximate);
+    assert_eq!(observation.footprint_tokens, 32_000);
+    assert_eq!(observation.window_tokens, Some(200_000));
+    assert_eq!(observation.model, claude_model());
+    assert_eq!(observation.last.total, None);
+
+    let limits = claude.app.provider_limits(ProviderKind::ClaudeCode);
+    let LimitsState::Read(snapshot) = &limits.state else {
+        panic!("the limit event was recorded: {limits:?}");
+    };
+    assert_eq!(snapshot.source, LimitsSource::ReportedInRuns);
+    let bucket = &snapshot.buckets[0];
+    assert_eq!(bucket.id.as_deref(), Some("five_hour"));
+    assert_eq!(bucket.status, Some(LimitStatus::Warning));
+    assert_eq!(bucket.windows[0].reported_utilization, Some(0.82));
+    assert_eq!(bucket.windows[0].used_percent, None);
+    assert_ne!(limits.refresh, crate::agent::UsageActionSupport::Available);
+    let refused = claude
+        .app
+        .refresh_provider_limits(
+            ProviderKind::ClaudeCode,
+            LimitsRefresh::Requested,
+            &Cancellation::new(),
+        )
+        .unwrap_err();
+    assert!(matches!(refused, crate::WorkbenchError::InvalidInput(_)));
+    assert_eq!(claude.invocations().len(), 1, "refusing started no process");
+}
+
+/// U4: a result without the model's window leaves the percentage unknown, and unreadable usage
+/// records nothing without failing the turn.
+#[test]
+fn claude_usage_without_a_window_or_with_unknown_shapes_stays_unavailable() {
+    let claude = Claude::new(json!({
+        "usage": {"input_tokens": 10, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0},
+        "rate_limit_info": {"unknown": true},
+    }));
+    let run = claude.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    let usage = claude
+        .app
+        .context_usage(&claude.fixture.conversation_id)
+        .unwrap();
+    assert_eq!(usage.percent_used, None);
+    assert_eq!(usage.gap, Some(UsageGap::WindowUnknown));
+    assert_eq!(
+        claude.app.provider_limits(ProviderKind::ClaudeCode).state,
+        LimitsState::Unread,
+        "an unknown limit event is unavailable, not an empty bucket"
+    );
+
+    let malformed = Claude::new(json!({"usage": {"input_tokens": "many"}}));
+    let run = malformed.finished(AgentActionIntent::Answer);
+    assert_eq!(run.status, AgentRunStatus::Completed, "{:?}", run.error);
+    assert_eq!(
+        malformed
+            .app
+            .context_usage(&malformed.fixture.conversation_id)
+            .unwrap()
+            .state,
+        ContextState::NotReportedYet
+    );
 }

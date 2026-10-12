@@ -14,12 +14,15 @@ use crate::agent::providers::process::ProviderProcess;
 // A late response belongs to this request, never to an automatically retried launch.
 const SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 const THREAD_SETUP_TIMEOUT: Duration = Duration::from_secs(300);
+/// The account reads of Refresh limits are short metadata requests (SPEC-012 D5).
+const LIMITS_READ_TIMEOUT: Duration = Duration::from_secs(15);
 /// Frames processed after a deadline passed before the deadline is enforced anyway. Larger than
 /// the reader's queue, so every frame received before the deadline is processed first.
 pub(in crate::agent) const LATE_FRAME_BOUND: usize = 1024;
 fn setup_timeout(method: &str) -> Duration {
     match method {
         "thread/start" | "thread/resume" => THREAD_SETUP_TIMEOUT,
+        "account/read" | "account/rateLimits/read" => LIMITS_READ_TIMEOUT,
         _ => SETUP_TIMEOUT,
     }
 }
@@ -403,6 +406,11 @@ mod tests {
     fn deadlines_are_phase_specific_and_setup_timeout_names_each_phase() {
         assert_eq!(setup_timeout("initialize"), Duration::from_secs(30));
         assert_eq!(setup_timeout("config/read"), Duration::from_secs(30));
+        assert_eq!(setup_timeout("account/read"), Duration::from_secs(15));
+        assert_eq!(
+            setup_timeout("account/rateLimits/read"),
+            Duration::from_secs(15)
+        );
         for method in ["thread/start", "thread/resume"] {
             assert_eq!(setup_timeout(method), Duration::from_secs(300));
         }
