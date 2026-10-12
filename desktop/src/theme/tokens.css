@@ -206,11 +206,9 @@
   --size-divider-hit: 9px;
 
   /* Motion (proposal section 5.2) */
-  --dur-instant: 83ms; /* press, hover-out */
   --dur-fast: 120ms; /* hover, tooltips, popover exit */
   --dur-panel: 200ms; /* panel pin and unpin, show and hide, drill-in */
   --dur-slow: 250ms; /* expand thread, Settings page enter */
-  --dur-glide: 110ms; /* the target glide of a layout move */
   --dur-fade: 120ms; /* opacity cross-fades keep this under reduced motion */
   --ease-enter: cubic-bezier(0.2, 0, 0, 1);
   --ease-move: cubic-bezier(0.2, 0, 0, 1);
@@ -229,11 +227,9 @@
 @media (prefers-reduced-motion: reduce) {
   /* Every duration becomes 0; --dur-fade is the one cross-fade that stays */
   :root {
-    --dur-instant: 0ms;
     --dur-fast: 0ms;
     --dur-panel: 0ms;
     --dur-slow: 0ms;
-    --dur-glide: 0ms;
   }
 }
 

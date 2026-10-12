@@ -452,10 +452,6 @@
   }
 }
 
-.tree-row-actions .ps-button {
-  color: var(--color-text-secondary);
-}
-
 .tree-progress {
   display: inline-flex;
 }

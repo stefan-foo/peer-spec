@@ -35,8 +35,6 @@ const glyphs = {
   document: "FileText", // doc.text
   unavailable: "FileDashed", // doc.badge.ellipsis
   image: "Image", // photo
-  sourceText: "BracketsCurly", // curlybraces
-  unsupported: "Question", // questionmark.square.dashed
   archive: "Archive", // archivebox
   branch: "GitBranch", // arrow.triangle.branch
   refresh: "ArrowClockwise", // arrow.clockwise
@@ -44,20 +42,16 @@ const glyphs = {
   discussions: "Chats", // bubble.left.and.bubble.right
   discussion: "Chat", // bubble.left
   inlineDiscussion: "ChatText", // text.bubble
-  newDiscussion: "NotePencil", // square.and.pencil
   home: "House", // house
   rename: "PencilSimple", // pencil
-  copy: "Copy", // doc.on.doc
   delete: "Trash", // trash
   reopen: "ArrowUUpLeft", // arrow.uturn.backward
   attached: "Link", // link
   unattached: "LinkBreak", // link.badge.plus
   question: "Question", // questionmark.bubble, an agent question waiting for an answer
   review: "PencilSimple", // pencil, a suggestion waiting for review
-  showInDocument: "CrosshairSimple", // text.viewfinder
   person: "User", // person.fill
   agent: "Sparkle", // sparkles
-  notifications: "Bell", // bell, bell.badge.fill
   activity: "ListBullets", // list.bullet.rectangle
   openExternally: "ArrowSquareOut", // arrow.up.forward.app
   zoomOut: "MagnifyingGlassMinus", // minus.magnifyingglass
@@ -65,7 +59,6 @@ const glyphs = {
   outline: "TextIndent", // list.bullet.indent
   pin: "PushPin", // pin, pin.fill
   send: "ArrowUp", // arrow.up
-  moveUp: "ArrowUp", // arrow.up; drawn upside down for moving later
   model: "Cpu", // cpu
   // Settings
   settings: "Gear", // gearshape

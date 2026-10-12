@@ -41,7 +41,7 @@ export function AboutSettings({ host }: { host: HostState }) {
       <SettingsSection title="Privacy" description="Peer Spec sends no telemetry and checks for no updates.">
         <details className="settings-network">
           <summary>What Peer Spec connects to</summary>
-          <p className="settings-body">
+          <p className="settings-text">
             Peer Spec sends no telemetry or crash reports and does not check for updates; to update, install a
             newer release over the existing one. It connects to the network only for Git operations you run.
             Two kinds of traffic come from components it does not control:

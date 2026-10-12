@@ -8,7 +8,6 @@ import {
   pauseSummary,
   pendingJobsOf,
   receiptJobOf,
-  waitingJobOf,
 } from "./editingModel";
 
 describe("agent modes", () => {
@@ -33,7 +32,6 @@ describe("a discussion's requests", () => {
   it("lists the discussion's waiting requests as pending items in queue order", () => {
     expect(pendingJobsOf(snapshot, "chat").map((pending) => pending.job_id)).toEqual(["first", "second"]);
     expect(pendingJobsOf(snapshot, null)).toEqual([]);
-    expect(waitingJobOf(snapshot, "chat")?.job_id).toBe("first");
   });
 
   it("gives a status line only to the newest request that no longer waits", () => {

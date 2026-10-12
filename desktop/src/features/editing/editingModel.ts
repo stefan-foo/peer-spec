@@ -235,14 +235,6 @@ export function pendingJobsOf(activity: EditingActivity | null, conversationId: 
     .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0));
 }
 
-/** This discussion's waiting request, which is the one that holds a place in the queue. */
-export function waitingJobOf(
-  activity: EditingActivity | null,
-  conversationId: string | null,
-): EditingJob | null {
-  return pendingJobsOf(activity, conversationId)[0] ?? null;
-}
-
 /**
  * The discussion's newest request that was not skipped and is no longer waiting: the one its
  * composer shows a status line for (waiting requests are pending items instead).
