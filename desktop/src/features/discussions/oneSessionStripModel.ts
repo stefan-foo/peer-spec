@@ -1,10 +1,10 @@
-import type { DiscussionSummary, EditingActivity, EditingJob } from "../../generated/bindings";
+import type { DiscussionSummary, EditingActivity, EditingJob, ProviderKind } from "../../generated/bindings";
 
 /**
  * What the One session strip of the Discussions panel shows (SPEC-015 REQ-099.4–6), derived from
  * the specification's editing activity alone. The core reports neither what a running request
- * does (an answer or an edit) nor its target file, nor the session's context use, so none of them
- * is shown.
+ * does (an answer or an edit) nor its target file, so neither is shown. The session's context use
+ * is the context meter's own read (`features/usage`), not part of this status.
  */
 export interface OneSessionStatus {
   /** The request the session works on, or `null` while none runs. */
@@ -58,4 +58,42 @@ export function oneSessionLine(
         : "Ready";
   const line = status.waiting.length === 0 ? null : `${String(status.waiting.length)} in line`;
   return ["One session", doing, line].filter((part): part is string => part !== null).join(" · ");
+}
+
+/** The most session runs whose notices the strip's context meter follows. */
+const meterRunLimit = 8;
+
+/**
+ * What the strip's context meter reads: any discussion of the specification names the shared
+ * session in the core's `context_usage` (SPEC-012 U6), so the request the session works on or
+ * waits for is used, else any other request of the session, else the list's first discussion.
+ * `null` when the specification has no discussion at all, so no session context can exist.
+ */
+export function sessionMeterConversation(
+  activity: EditingActivity,
+  summaries: ReadonlyMap<string, DiscussionSummary>,
+): string | null {
+  const status = oneSessionStatus(activity);
+  const job =
+    status?.current ??
+    status?.waiting[0] ??
+    activity.jobs.find((candidate) => candidate.mode === "SingleWorker");
+  return job?.conversation_id ?? summaries.keys().next().value ?? null;
+}
+
+/** The newest session runs, whose notices can change the shared session's context reading. */
+export function sessionMeterRuns(activity: EditingActivity): string[] {
+  return activity.jobs
+    .filter((job) => job.mode === "SingleWorker")
+    .sort((a, b) => b.submission_order - a.submission_order)
+    .slice(0, meterRunLimit)
+    .map((job) => job.run.run_id);
+}
+
+/** The provider of the session's newest request, for the limits shown before any run reported. */
+export function sessionMeterProvider(activity: EditingActivity): ProviderKind | null {
+  const newest = activity.jobs
+    .filter((job) => job.mode === "SingleWorker")
+    .sort((a, b) => b.submission_order - a.submission_order)[0];
+  return newest === undefined ? null : (newest.run.effective_model ?? newest.run.requested_model).provider;
 }

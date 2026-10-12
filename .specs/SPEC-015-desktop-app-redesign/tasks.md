@@ -98,7 +98,8 @@ specifications.
   - Desktop interface increment: shared mode picker and app default, origin worker-run/question presentation, composer destination and queued receipt labels, SCN-305 fake-provider scenario. Discussions-row/strip integration belongs to the concurrent panel work; context reads remain gated on SPEC-012. See [agent UI evidence](evidence/agent-ui.md).
   - Core decision: reuse `SingleWorker` for One session, preserving wire/enum values and the database schema. Ask and Edit retain separate FIFO jobs with origin routing; `session_position` includes the active request.
   - Core validation passed: `pwsh scripts/test-core.ps1 -p peer-spec-core <filter> --lib` for `agent::scheduling` (68 passed, 2 ignored), `agent::submission` (6), `agent::composer` (15), `agent::turn_tests` (6), using `peerspec-target-015core`. Desktop build, bindings and real-provider/UI checks are deferred to integration.
-- [ ] **T12 Context meter** (M). REQ-095, DD-07, after SPEC-012's core reads exist.
+- [x] **T12 Context meter** (M). REQ-095, DD-07, after SPEC-012's core reads exist.
+  - Built 2026-10-12 with SPEC-012 T10 to T12 (see [that task list](../SPEC-012-session-context-provider-usage/tasks.md)): the pie beside the model chip of every agent composer of an existing discussion, the popover (used share, tokens of the window, model and report time, disabled Compact now, account limits with resets, Refresh limits), the One session strip's pie, and Settings › Agent › Usage limits. Validated in the real window with scenario `usage` plus `discussions-panel`, `one-session`, `settings-page` and `comment-anywhere` (the strip scenario changed: the strip's context menu moved into the ⋯ menu). Not validated: 1440x900 captures, Claude Code's states in a window.
 
 ## Phase 3 — Pages and sharing
 

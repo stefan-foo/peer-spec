@@ -1,21 +1,51 @@
 import { useState } from "react";
 
 import { Icon, InlineNotice, type MenuAction, type MenuItemAction, MenuButton } from "../../components";
-import type { DiscussionSummary } from "../../generated/bindings";
+import type { DiscussionSummary, EditingActivity } from "../../generated/bindings";
 import type { EditingState } from "../editing/useEditing";
+import { useAgentModels } from "../composer/AgentModels";
+import { ContextMeter } from "../usage/ContextMeter";
 import { agentModeActions } from "./agentModeMenu";
-import { oneSessionLine, oneSessionStatus, requestLabel } from "./oneSessionStripModel";
+import {
+  oneSessionLine,
+  oneSessionStatus,
+  requestLabel,
+  sessionMeterConversation,
+  sessionMeterProvider,
+  sessionMeterRuns,
+} from "./oneSessionStripModel";
 
-type OpenMenu = "options" | "context";
+type OpenMenu = "options";
+
+/**
+ * The strip's context meter: the shared session's reading, found through any discussion of the
+ * specification (the core resolves the session, SPEC-012 U6). Before a run names a provider the
+ * account limits are those of the saved default model's provider.
+ */
+function SessionMeter({
+  activity,
+  summaries,
+}: {
+  activity: EditingActivity;
+  summaries: ReadonlyMap<string, DiscussionSummary>;
+}) {
+  const models = useAgentModels();
+  return (
+    <ContextMeter
+      conversationId={sessionMeterConversation(activity, summaries)}
+      runIds={sessionMeterRuns(activity)}
+      fallbackProvider={sessionMeterProvider(activity) ?? models.configuration?.model.provider ?? null}
+    />
+  );
+}
 
 /**
  * The slim strip at the top of the Discussions panel's list while the specification runs One
  * session (SPEC-015 REQ-099.4–6): a quiet accent bar with the session's current request and how
- * many wait (a spinner while it works), the context meter and one ⋯ menu holding the requests in
- * line (each removable until the session reads it) and the agent mode. The core reports no context
- * use yet (SPEC-012), so the meter shows it as unavailable; its menu chooses the context of the
- * next request, compacted or fresh. `summaries` are the discussions the list holds, which name the
- * requests.
+ * many wait (a spinner while it works), the shared session's context meter (the same pie and
+ * popover as a composer's, SPEC-012 U6) and one ⋯ menu holding the requests in line (each
+ * removable until the session reads it), the context of the next request (compacted or fresh) and
+ * the agent mode. `summaries` are the discussions the list holds, which name the requests.
  */
 export function OneSessionStrip({
   editing,
@@ -64,6 +94,7 @@ export function OneSessionStrip({
   const line = oneSessionLine(status, summaries);
   const optionActions: MenuAction[] = [
     { label: "Requests in line", disabled: status.waiting.length === 0, submenu: queueActions },
+    { label: "Context for next request", submenu: contextActions },
     { label: "Agent mode", submenu: agentModeActions(editing) },
   ];
 
@@ -76,12 +107,7 @@ export function OneSessionStrip({
         <span className="one-session-line" title={line}>
           {line}
         </span>
-        <MenuButton
-          label="Context use unavailable"
-          icon={<span className="one-session-meter" aria-hidden="true" />}
-          actions={contextActions}
-          {...menu("context")}
-        />
+        <SessionMeter activity={activity} summaries={summaries} />
         <MenuButton
           label="Session options"
           icon={<Icon name="more" />}
