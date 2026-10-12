@@ -8,6 +8,7 @@ import { collaborationState, setCollaborationEnabled } from "../../ipc/collabora
 import { describeFailure, hasHost } from "../../ipc/host";
 import { CollaborationNameRow } from "./CollaborationNameRow";
 import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
 
 const failures: Record<CollaborationFailure, string> = {
   MissingStoredState:
@@ -94,10 +95,7 @@ export function CollaborationSettings(): ReactElement {
   const writeFailure = commandFailure ?? (retryChoice === null ? null : stateFailure);
 
   return (
-    <>
-      <div className="settings-heading">
-        <h3>Collaboration</h3>
-      </div>
+    <SettingsSection title="Collaboration" description="Share specifications with people on your network.">
       <SettingsRow
         label="Enable collaboration"
         tag={state === null ? "Unavailable" : phaseLabel(state.phase)}
@@ -135,6 +133,6 @@ export function CollaborationSettings(): ReactElement {
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
       </div>
-    </>
+    </SettingsSection>
   );
 }

@@ -1,4 +1,12 @@
-import { type KeyboardEvent, useCallback, useMemo, useRef, useState } from "react";
+import {
+  type KeyboardEvent,
+  type RefObject,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { Icon, type MenuAction, MenuPopup, nextIndexForKey } from "../components";
 import type { DocumentEntry } from "../generated/bindings";
@@ -25,7 +33,7 @@ interface FileStripProps {
   affectedPaths?: readonly string[];
 }
 
-/** The menu entries of the switcher: sections as disabled heading rows, then their documents. */
+/** The menu entries of the switcher: section headers, then their documents. */
 function switcherActions(
   documents: readonly DocumentEntry[],
   query: string,
@@ -52,10 +60,9 @@ function switcherActions(
       : [
           {
             id: `heading:${section.id}`,
+            kind: "header" as const,
             label: section.heading,
-            disabled: true,
             ...(index > 0 ? { separated: true } : {}),
-            onSelect: () => undefined,
           },
           ...entries,
         ];
@@ -65,7 +72,7 @@ function switcherActions(
 interface DocumentSwitcherProps {
   documents: readonly DocumentEntry[];
   shownPath: string | null;
-  /** The button names the shown document (no quick tab does); otherwise it is an icon, so the quick tabs keep the room. */
+  /** The button names the shown document (no quick tab does); otherwise it reads "More", so the quick tabs keep the room. */
   named: boolean;
   /** The button is the selected tab: it names the shown document and Document is shown. */
   selected: boolean;
@@ -113,7 +120,7 @@ function DocumentSwitcher({
         aria-haspopup="menu"
         aria-expanded={open}
         tabIndex={tabStop ? 0 : -1}
-        aria-label={named ? undefined : "Documents"}
+        aria-label={named ? undefined : "More documents"}
         title={named ? (shownPath ?? undefined) : "Documents"}
         onClick={() => {
           if (open) close();
@@ -126,7 +133,7 @@ function DocumentSwitcher({
           }
         }}
       >
-        {named ? <span className="file-strip-label">{shownPath}</span> : <Icon name="document" size={14} />}
+        <span className="file-strip-label">{named ? shownPath : "More"}</span>
         {marked && <span className="file-strip-change-dot" aria-label="Outstanding changes" />}
         <Icon name="menu" size={10} />
       </button>
@@ -152,10 +159,11 @@ function DocumentSwitcher({
 
 /**
  * The document tabs of the document bar (desktop/DESIGN.md, improvement 66), as a tab list in this
- * order: a quick tab for each of the conventional `requirements.md`, `design.md` and `tasks.md` the
- * specification has (none is assumed), then the Documents pop-up. The pop-up is a tab listing every
- * document, so a specification of any format and size is reachable; it names the shown document
- * unless a quick tab does. Left and Right arrow, Home and End move between tabs, Enter or Space
+ * order: a quick tab for each of the conventional `README.md`, `requirements.md`, `design.md` and
+ * `tasks.md` the specification has (none is assumed), then the Documents pop-up ("More"). The pop-up
+ * is a tab listing every document, so a specification of any format and size is reachable; it names
+ * the shown document unless a quick tab does. One indicator under the selected tab glides between
+ * tabs (prototype `.tab-ind`). Left and Right arrow, Home and End move between tabs, Enter or Space
  * opens one. Ctrl+Tab and Ctrl+Shift+Tab (the `next_file` and `previous_file` commands, also in the
  * host's View menu) move to the next and previous document in the pop-up's order.
  */
@@ -202,9 +210,15 @@ export function FileStrip({ documents, shownPath, onOpen, affectedPaths = noAffe
     tabs[next]?.focus();
   };
 
+  const strip = useRef<HTMLDivElement>(null);
+  const indicator = useTabIndicator(
+    strip,
+    `${shownPath ?? ""}|${String(switcherNamesShown)}|${String(documents.length)}`,
+  );
+
   return (
     <div className="file-strip-row" role="tablist" aria-label="Documents" onKeyDown={onKeyDown}>
-      <div className="file-strip">
+      <div ref={strip} className="file-strip">
         {quick.map((tab) => (
           <button
             key={tab.path}
@@ -237,7 +251,49 @@ export function FileStrip({ documents, shownPath, onOpen, affectedPaths = noAffe
           />
         )}
       </div>
+      {indicator}
     </div>
+  );
+}
+
+/** Inset of the indicator from each side of its tab, as the prototype's 10 px tab padding. */
+const indicatorInset = 10;
+
+/**
+ * The one sliding indicator under the selected tab of `strip`: it is measured after each layout
+ * change (`selection`, or the strip resizing) and moves by a transform, so it glides between tabs
+ * (120 ms) and jumps under reduced motion (FileStrip.css). Nothing is drawn while no tab is selected.
+ */
+function useTabIndicator(strip: RefObject<HTMLDivElement | null>, selection: string) {
+  const [place, setPlace] = useState<{ left: number; width: number } | null>(null);
+  useLayoutEffect(() => {
+    const element = strip.current;
+    if (element === null) return;
+    const measure = () => {
+      const selected = element.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+      if (selected === null || selected.offsetWidth === 0) {
+        setPlace(null);
+        return;
+      }
+      // The tabs and the indicator share the tab row as their offset parent (FileStrip.css).
+      const left = selected.offsetLeft + indicatorInset;
+      const width = Math.max(0, selected.offsetWidth - 2 * indicatorInset);
+      setPlace((current) => (current?.left === left && current.width === width ? current : { left, width }));
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [strip, selection]);
+  return place === null ? null : (
+    <span
+      className="file-strip-indicator"
+      aria-hidden="true"
+      style={{ width: `${String(place.width)}px`, transform: `translateX(${String(place.left)}px)` }}
+    />
   );
 }
 

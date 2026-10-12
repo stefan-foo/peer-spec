@@ -190,6 +190,7 @@
     "allow-editing-activity",
     "allow-editing-dispatch-failure",
     "allow-save-specification-editing-options",
+    "allow-save-specification-automatic-edit-approval",
     "allow-select-editing-mode",
     "allow-pause-editing-queue",
     "allow-resume-editing-queue",

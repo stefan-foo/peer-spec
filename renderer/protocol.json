@@ -427,7 +427,7 @@
         }
       ],
       "function": "peerSpecSetPresentation",
-      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium` or `wide`) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system."
+      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system."
     },
     "setReaderViewport": {
       "arguments": [
@@ -561,6 +561,17 @@
         }
       },
       "purpose": "The measured height of a message transcript, so the host can size its view."
+    },
+    "cycleFocus": {
+      "fields": {
+        "backward": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "string"
+        }
+      },
+      "purpose": "F6 or Shift+F6 in the Tauri frame asks the shell to focus the next or previous region. The shell owns region order; the macOS shim does not post it."
     },
     "diagramViewports": {
       "fields": {

@@ -179,6 +179,6 @@ describe("creationProposer", () => {
         operation: "operation",
       },
     };
-    expect(creationProposer(published)).toBe("Claude Code · Ana's agent");
+    expect(creationProposer(published)).toBe("Agent · Ana's agent");
   });
 });

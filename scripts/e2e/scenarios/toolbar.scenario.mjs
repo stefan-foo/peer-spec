@@ -82,8 +82,8 @@ async function checkViewMenu(window) {
   });
   const entries = await window.evaluate(viewMenuEntries);
   const labels = entries.map((entry) => entry.label);
-  const expected = ["Read", "Source", "Zoom", "Zoom out", "Zoom in", "Actual size", "Open in editor"];
-  if (JSON.stringify(labels.slice(0, 7)) !== JSON.stringify(expected) || !labels[7]?.startsWith("Reveal in ") || labels.length !== 8) {
+  const expected = ["Read", "Source", "Zoom", "Zoom out", "Zoom in", "Actual size", "Find in document", "Open in editor"];
+  if (JSON.stringify(labels.slice(0, 8)) !== JSON.stringify(expected) || !labels[8]?.startsWith("Reveal in ") || labels.length !== 9) {
     throw new StepFailure(`The View menu lists ${labels.join(" · ")}; expected ${expected.join(" · ")} · Reveal in …`);
   }
   if (entries[2].detail !== "100%") throw new StepFailure(`The View menu shows zoom ${entries[2].detail}; expected 100%.`);
@@ -132,16 +132,16 @@ function addExtraDocuments(app) {
   }
 }
 
-/** The switcher's menu entries as drawn: label, whether disabled and whether checked. */
-const switcherEntries = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
-  label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+/** The switcher's section headers and entries as drawn: label, whether disabled and whether checked. */
+const switcherEntries = `[...document.querySelectorAll(".ps-menu-item, .ps-menu-header")].map((item) => ({
+  label: item.classList.contains("ps-menu-header") ? item.textContent : item.querySelector(".ps-menu-label")?.textContent ?? "",
   disabled: item.disabled,
   checked: item.getAttribute("aria-checked") === "true",
 }))`;
 
 /** The Documents pop-up lists every document by section, filters, and opens a file named on its button. */
 async function checkSwitcher(window) {
-  await window.clickByName("Documents", { role: "tab" });
+  await window.clickByName("More documents", { role: "tab" });
   await window.waitForSelector(".ps-menu-filter-field");
   const entries = await window.evaluate(switcherEntries);
   const expected = [
@@ -183,7 +183,9 @@ const barLayout = `(() => {
     const row = document.querySelector(rowSelector);
     const edge = row.getBoundingClientRect();
     if (Math.abs(bar.getBoundingClientRect().height - height) > 0.5) problems.push(barSelector + " is " + bar.getBoundingClientRect().height + " px tall; expected " + height);
-    const boxes = [...row.children]
+    // The start and end groups flow as part of the row in a narrow bar (display: contents), so their parts count as its own.
+    const items = [...row.children].flatMap((child) => (getComputedStyle(child).display === "contents" ? [...child.children] : [child]));
+    const boxes = items
       .map((item) => ({ name: item.className || item.tagName, box: item.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 0)
       .sort((a, b) => a.box.left - b.box.left);
@@ -199,8 +201,16 @@ const barLayout = `(() => {
   const tabs = [...document.querySelectorAll('.document-bar .file-strip [role="tab"]')];
   const strip = document.querySelector(".document-bar .file-strip").getBoundingClientRect();
   for (const tab of tabs) if (tab.getBoundingClientRect().right > strip.right + 0.5) problems.push("tab " + tab.textContent + " is cut by the strip");
-  const search = document.querySelector(".titlebar-search").getBoundingClientRect().width;
+  const searchBox = document.querySelector(".titlebar-search").getBoundingClientRect();
+  const search = searchBox.width;
   if (search < 119.5) problems.push("the search field is " + search + " px wide; the minimum is 120");
+  // From 1000 px the field is centred in the toolbar, at 260 px while there is room.
+  const toolbarBox = document.querySelector(".titlebar-content .toolbar").getBoundingClientRect();
+  const toolbarStyle = getComputedStyle(document.querySelector(".titlebar-content .toolbar"));
+  const centre = (toolbarBox.left + parseFloat(toolbarStyle.paddingLeft) + toolbarBox.right - parseFloat(toolbarStyle.paddingRight)) / 2;
+  if (document.querySelector(".titlebar-content").getBoundingClientRect().width >= 1000 && Math.abs((searchBox.left + searchBox.right) / 2 - centre) > 1) {
+    problems.push("the search field is not centred in the title bar (" + (searchBox.left + searchBox.right) / 2 + " against " + centre + ")");
+  }
   const words = document.querySelector(".agent-status .agent-status-words");
   const count = document.querySelector(".agent-status .agent-status-count");
   const shown = (element) => element !== null && getComputedStyle(element).display !== "none";
@@ -213,11 +223,11 @@ const barLayout = `(() => {
   };
 })()`;
 
-/** The title bar and the document bar at 1200 x 800, 1000 x 700 and 900 x 700, dark and light: parts shorten in order, none wraps or overflows. */
+/** The title bar and the document bar at 1500 x 800 (search field centred), 1200 x 800, 1000 x 700 and 900 x 700, dark and light: parts shorten in order, none wraps or overflows. */
 async function checkNarrowTitleBar(window) {
   const theme = await window.evaluate(`document.documentElement.dataset.theme ?? "dark"`);
   try {
-    for (const [width, height] of [[1200, 800], [1000, 700], [900, 700]]) {
+    for (const [width, height] of [[1500, 800], [1200, 800], [1000, 700], [900, 700]]) {
       await viewport(window, width, height);
       await new Promise((resolve) => setTimeout(resolve, 300));
       const state = await window.evaluate(barLayout);
@@ -276,9 +286,9 @@ async function checkSearchFieldStaysPut(window) {
   return idle;
 }
 
-/** The menu's rows as drawn: label, secondary value, checked state and whether disabled. */
+/** The menu's rows as drawn: label (without a second line), secondary value, checked state and whether disabled. */
 const menuRows = `[...document.querySelectorAll(".ps-menu-item")].map((item) => ({
-  label: item.querySelector(".ps-menu-label")?.textContent ?? "",
+  label: item.getAttribute("aria-label") ?? item.querySelector(".ps-menu-label")?.textContent ?? "",
   detail: item.querySelector(".ps-menu-detail")?.textContent ?? null,
   checked: item.getAttribute("aria-checked"),
   disabled: item.disabled,
@@ -291,8 +301,10 @@ async function checkSpecificationSwitcher(window) {
   const label = await window.evaluate(`document.querySelector(".ps-menu-filter-field").getAttribute("aria-label")`);
   if (label !== "Filter specifications") throw new StepFailure(`The switcher's filter field is named ${JSON.stringify(label)}.`);
   const rows = await window.evaluate(menuRows);
+  const headers = await window.evaluate(`[...document.querySelectorAll(".ps-menu-header")].map((header) => header.textContent)`);
+  if (!headers.includes(FIXTURE_PROJECT_NAME)) throw new StepFailure(`The switcher's sections are ${headers.join(" · ")}; expected the project ${FIXTURE_PROJECT_NAME}.`);
   const labels = rows.map((row) => row.label);
-  for (const expected of [FIXTURE_PROJECT_NAME, FIXTURE_SPECIFICATION, "Open project page", "Add specification…", "Refresh project"]) {
+  for (const expected of [FIXTURE_SPECIFICATION, "Open project page", "Add specification…", "Refresh project"]) {
     if (!labels.includes(expected)) throw new StepFailure(`The switcher lists ${labels.join(" · ")}; expected it to include ${expected}.`);
   }
   if (rows.find((row) => row.checked === "true")?.label !== FIXTURE_SPECIFICATION) throw new StepFailure("The switcher does not check the shown specification.");
@@ -326,7 +338,7 @@ async function checkAppMenu(window) {
   const present = await window.evaluate(`document.querySelector('.titlebar button[aria-label="App menu"]') !== null`);
   if (!present) return false;
   await window.press("b", { ctrl: true });
-  await window.waitUntil("the navigator to hide", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Show sidebar"]') !== null`));
+  await window.waitUntil("the navigator to hide", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Toggle navigator"]') !== null`));
   await window.click('.titlebar-content button[aria-label="App menu"]');
   await window.waitForSelector(".ps-menu");
   const labels = (await window.evaluate(menuRows)).map((row) => row.label);
@@ -339,7 +351,7 @@ async function checkAppMenu(window) {
   await window.press("Escape");
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
   await window.press("b", { ctrl: true });
-  await window.waitUntil("the navigator to show", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Show sidebar"]') === null`));
+  await window.waitUntil("the navigator to show", () => window.evaluate(`document.querySelector('.titlebar-content button[aria-label="Toggle navigator"]') === null`));
   return true;
 }
 
@@ -357,9 +369,12 @@ export async function run(app) {
   // The agent status opens one popover with its sections and the shown specification's footer.
   await window.click(".titlebar-content .agent-status-button");
   await window.waitForSelector(".agent-status-popover footer");
-  const sections = await window.evaluate(`[...document.querySelectorAll(".agent-status-popover h3")].map((heading) => heading.textContent)`);
-  if (JSON.stringify(sections) !== JSON.stringify(["Needs you", "Ready for review", "Working", "Replies"])) {
-    throw new StepFailure(`The agent status lists ${sections.join(" · ")}; expected Needs you · Ready for review · Working · Replies.`);
+  // Agent work groups as the prototype does: Needs you (questions and reviews), Working, then Replies;
+  // a group is drawn only while it lists something, each in this order.
+  const sections = await window.evaluate(`[...document.querySelectorAll(".agent-status-popover section")].map((section) => section.getAttribute("aria-label"))`);
+  const order = ["Needs you", "Working", "Replies"];
+  if (sections.some((name) => !order.includes(name)) || sections.join() !== order.filter((name) => sections.includes(name)).join()) {
+    throw new StepFailure(`The agent work popover lists ${sections.join(" · ")}; expected a subset of Needs you · Working · Replies in that order.`);
   }
   await window.screenshot("01b-agent-status");
   await window.press("Escape");

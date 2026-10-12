@@ -1,6 +1,6 @@
 // Settings as a full-window page (SPEC-015 REQ-094, D5, D11, D12): it covers the whole window with
 // its own title bar and Back, the workspace is inert underneath, search filters sections and rows,
-// the reading size applies to the open document, and hiding models and levels in Agent > Advanced
+// the reading size applies to the open document, and hiding models and levels in Agent > Models
 // leaves a composer with plain text (SCN-303).
 
 import { StepFailure } from "../window.mjs";
@@ -15,7 +15,7 @@ import {
 
 export const name = "settings-page";
 export const description =
-  "open Settings as a full page with Back, search sections and rows, apply the reading size to the open document, and hide models in Advanced until a composer reads plain text";
+  "open Settings as a full page with Back, search sections and rows, apply the reading size to the open document, and hide models in the Models table until a composer reads plain text";
 
 const VIEW = ".settings-view";
 const SEARCH = `${VIEW} input[type=search]`;
@@ -30,16 +30,17 @@ const frameFontSize = (window) =>
 
 async function openSettings(window) {
   await window.focusApplicationPage();
-  await window.evaluate(`document.querySelector('.shell button[aria-label="Settings"]').focus()`);
-  await window.press(",", { ctrl: true });
+  // The navigator footer's gear (after the branch and the Theme menu) opens Settings, as Ctrl+, does.
+  await window.evaluate(`document.querySelector('.shell .sidebar-footer button[aria-label="Settings"]').focus()`);
+  await window.press("Enter");
   await window.waitForSelector(VIEW);
 }
 
 async function goBack(window) {
   await window.clickByName("Back", { role: "button" });
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));
-  const restored = await window.evaluate(`document.activeElement === document.querySelector('.shell button[aria-label="Settings"]')`);
-  if (!restored) throw new StepFailure("Back did not restore focus to the workspace Settings button.");
+  const restored = await window.evaluate(`document.activeElement === document.querySelector('.shell .sidebar-footer button[aria-label="Settings"]')`);
+  if (!restored) throw new StepFailure("Back did not restore focus to the navigator footer's Settings gear, where it was.");
 }
 
 async function checkFullPage(window) {
@@ -75,7 +76,7 @@ async function checkSearch(window) {
     throw new StepFailure(`The search left rows that do not match: ${JSON.stringify(rows)}.`);
   }
   // The Providers and Protection cards answer to the search like rows do.
-  const cards = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} .settings-heading h3`)})].map((heading) => heading.textContent)`);
+  const cards = await window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} .settings-section-header h3`)})].map((heading) => heading.textContent)`);
   if (cards.includes("Providers") || cards.includes("Protection")) {
     throw new StepFailure(`The search left cards that do not match: ${JSON.stringify(cards)}.`);
   }
@@ -90,15 +91,22 @@ async function checkSearch(window) {
 
 async function changeReadingSize(window) {
   await window.clickByName("General", { role: "option" });
-  const slider = `${VIEW} input[aria-label="Reading size"]`;
-  await window.waitForSelector(slider);
-  const before = await window.evaluate(`document.querySelector(${JSON.stringify(slider)}).value`);
-  if (before !== "15") throw new StepFailure(`The reading size starts at ${before}; the default is 15.`);
-  await window.evaluate(`document.querySelector(${JSON.stringify(slider)}).focus()`);
-  for (let step = 0; step < 3; step += 1) await window.press("ArrowRight");
-  await window.waitUntil("the saved size to read 18 px", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(`${VIEW} .settings-size-value`)}).textContent === "18 px"`),
-  );
+  const value = `${VIEW} .settings-size-value`;
+  const increase = `${VIEW} button[aria-label="Increase reading size"]`;
+  await window.waitForSelector(value);
+  const before = await window.evaluate(`document.querySelector(${JSON.stringify(value)}).textContent`);
+  if (before !== "15 px") throw new StepFailure(`The reading size starts at ${before}; the default is 15 px.`);
+  // The stepper is disabled while a size is saved, so each step waits for the previous write.
+  for (let step = 1; step <= 3; step += 1) {
+    const expected = `${String(15 + step)} px`;
+    await window.click(increase);
+    await window.waitUntil(`the saved size to read ${expected}`, () =>
+      window.evaluate(`(() => {
+        const done = document.querySelector(${JSON.stringify(value)}).textContent === ${JSON.stringify(expected)};
+        return done && document.querySelector(${JSON.stringify(increase)}).disabled === false;
+      })()`),
+    );
+  }
   const preview = await window.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(`${VIEW} .settings-reading-preview`)})).fontSize`);
   if (preview !== "18px") throw new StepFailure(`The preview is ${preview}; expected 18px.`);
   await window.screenshot("03-reading");
@@ -110,21 +118,20 @@ async function hideModels(window) {
     window.evaluate(`[...document.querySelectorAll(${JSON.stringify(`${VIEW} button`)})].some((button) => button.textContent === "Refresh models" && !button.disabled)`),
   { timeout: 60_000 });
   await window.clickByName("Refresh models", { role: "button" });
-  await window.clickByName("Advanced: models and reasoning levels in pickers", { role: "button" });
-  const toggle = (group, label) =>
+  // The Models table is always shown: a show toggle per model and a chip per reasoning level.
+  const toggle = (label) =>
     window.evaluate(`(() => {
-      const group = document.querySelector('[aria-label=${JSON.stringify(group)}]');
-      const input = [...group.querySelectorAll("label")].find((label) => label.textContent === ${JSON.stringify(label)})?.querySelector("input");
-      if (input === undefined) return false;
-      input.click();
+      const button = document.querySelector('[aria-label="Models shown in pickers"] button[aria-label=${JSON.stringify(`Show ${label}`)}]');
+      if (button === null) return false;
+      button.click();
       return true;
     })()`);
   await window.waitUntil("the discovered models to be listed", () =>
     window.evaluate(`document.querySelector('[aria-label="Models shown in pickers"]')?.textContent.includes("Borealis") === true`),
   { timeout: 60_000 });
-  if (!(await toggle("Models shown in pickers", "Borealis"))) throw new StepFailure("No Borealis checkbox.");
+  if (!(await toggle("Borealis"))) throw new StepFailure("No Borealis show toggle.");
   await window.waitUntil("Borealis to be hidden", () =>
-    window.evaluate(`[...document.querySelectorAll('[aria-label="Models shown in pickers"] label')].find((label) => label.textContent === "Borealis").querySelector("input").checked === false`),
+    window.evaluate(`document.querySelector('[aria-label="Models shown in pickers"] button[aria-label="Show Borealis"]').getAttribute("aria-pressed") === "false"`),
   );
   await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-spinner`)})`));
   await window.evaluate(`(() => {
@@ -137,13 +144,13 @@ async function hideModels(window) {
     window.evaluate(`[...document.querySelectorAll('[aria-label="Astra reasoning levels"] button')].find((button) => button.textContent === "High").getAttribute("aria-pressed") === "false"`),
   );
   await window.waitUntil("the write to finish", () => window.evaluate(`!document.querySelector(${JSON.stringify(`${VIEW} .settings-spinner`)})`));
-  // The last shown model and the last shown level cannot be turned off.
+  // The last shown model and the last shown level cannot be turned off: drawn disabled (aria-disabled keeps their tooltip).
   const locked = await window.evaluate(`({
-    model: [...document.querySelectorAll('[aria-label="Models shown in pickers"] input')].filter((input) => input.checked).every((input) => input.disabled),
-    level: [...document.querySelectorAll('[aria-label="Astra reasoning levels"] button[aria-pressed="true"]')].every((button) => button.disabled),
+    model: [...document.querySelectorAll('[aria-label="Models shown in pickers"] button[aria-label^="Show "][aria-pressed="true"]')].every((button) => button.getAttribute("aria-disabled") === "true"),
+    level: [...document.querySelectorAll('[aria-label="Astra reasoning levels"] button[aria-pressed="true"]')].every((button) => button.getAttribute("aria-disabled") === "true"),
   })`);
   if (!locked.model || !locked.level) throw new StepFailure(`The last shown choices are not disabled: ${JSON.stringify(locked)}.`);
-  await window.screenshot("04-advanced");
+  await window.screenshot("04-models");
 }
 
 export async function run(app) {
@@ -187,10 +194,10 @@ export async function run(app) {
 
   // SCN-303: one model at one level reads as plain text in a composer.
   await pointAtWord(window, "a", "small");
-  await window.waitUntil("the composer to read 'Astra · low' as plain text", () =>
+  await window.waitUntil("the composer to read 'Astra · Low' as plain text", () =>
     window.evaluate(`(() => {
       const chip = document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-chip`)});
-      return chip?.dataset.choice === "none" && chip.textContent === "Astra · low";
+      return chip?.dataset.choice === "none" && chip.textContent === "Astra · Low";
     })()`),
   { timeout: 30_000 });
   if (await window.evaluate(`document.querySelector(${JSON.stringify(`${POINTED_COMPOSER} .composer-controls select`)}) !== null`)) {

@@ -286,6 +286,10 @@ pub struct EditingActivity {
     pub mode_change_pending: bool,
     pub options: EditingOptions,
     pub uses_app_default: bool,
+    /// Effective specification approval, before a discussion override.
+    pub automatically_apply_edits: bool,
+    /// The specification's own approval; None follows the app's edit preference.
+    pub automatically_apply_edits_override: Option<bool>,
     pub jobs: Vec<EditingJob>,
     /// Why a paused ordered queue does not continue; absent otherwise.
     pub blocker: Option<QueueBlocker>,
@@ -310,6 +314,8 @@ impl From<core::EditingActivity> for EditingActivity {
             mode_change_pending: v.mode_change_pending,
             options: v.options.into(),
             uses_app_default: v.uses_app_default,
+            automatically_apply_edits: v.automatically_apply_edits,
+            automatically_apply_edits_override: v.automatically_apply_edits_override,
             jobs: v.jobs.into_iter().map(Into::into).collect(),
             blocker: v.blocker.map(Into::into),
             context_events: v.context_events,
@@ -412,6 +418,20 @@ impl Workbench {
                 options.map(Into::into),
                 revision,
             )
+        })
+        .await?
+        .into())
+    }
+    /// Saves the specification's own "Auto-accept edits", or None to follow the app preference.
+    pub async fn save_specification_automatic_edit_approval(
+        &self,
+        specification_id: String,
+        value: Option<bool>,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Mutation, move |_| {
+            inner.save_specification_automatic_edit_approval(&specification_id, value, revision)
         })
         .await?
         .into())

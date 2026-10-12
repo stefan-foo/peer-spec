@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { type SideRegionChoice, documentMinimum, draggableMaximum, effectiveLayout } from "./windowLayout";
+import {
+  type SideRegionChoice,
+  clampWidth,
+  documentMinimum,
+  draggableMaximum,
+  effectiveLayout,
+  navigatorWidth,
+  panelWidth,
+} from "./windowLayout";
 
 const navigator: SideRegionChoice = { pinned: true, open: true, width: 248 };
 const panel: SideRegionChoice = { pinned: true, open: true, width: 360 };
@@ -64,8 +72,11 @@ describe("width priority", () => {
   });
 
   it("limits a divider drag so that the document keeps its minimum", () => {
-    expect(draggableMaximum(1400, 248, { minimum: 300, maximum: 720, default: 360 })).toBe(592);
-    expect(draggableMaximum(2400, 248, { minimum: 300, maximum: 720, default: 360 })).toBe(720);
-    expect(draggableMaximum(700, 248, { minimum: 300, maximum: 720, default: 360 })).toBe(300);
+    expect(draggableMaximum(1200, 248, panelWidth)).toBe(392);
+    expect(draggableMaximum(2400, 248, panelWidth)).toBe(520);
+    expect(draggableMaximum(700, 248, panelWidth)).toBe(300);
+    expect(draggableMaximum(2400, 360, navigatorWidth)).toBe(360);
+    expect(clampWidth(480, navigatorWidth)).toBe(360);
+    expect(clampWidth(720, panelWidth)).toBe(520);
   });
 });

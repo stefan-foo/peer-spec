@@ -7,7 +7,8 @@
   flex: 0 0 auto;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-5) var(--space-4);
+  /* Prototype `.composer`: 8 px above, 10 px at the sides and below. */
+  padding: var(--space-3) var(--space-3-5) var(--space-3-5);
   border-top: 1px solid var(--color-separator);
 }
 
@@ -112,7 +113,6 @@
  */
 .composer-controls {
   display: flex;
-  flex-wrap: wrap;
   gap: var(--space-2-5);
   align-items: center;
   min-width: 0;
@@ -131,9 +131,13 @@
   background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
-/* The mode: a segmented control of 12 px items on a 20 px line, 24 px tall with its inset. */
+/*
+ * The mode: a segmented control of 12 px items on a 20 px line, 24 px tall with its inset. Its
+ * segments take their own width here (not one equal width), so the row keeps its room for the model.
+ */
 .composer-controls .ps-segmented[data-size="small"] {
   flex: none;
+  grid-auto-columns: auto;
   height: auto;
   padding: var(--space-1);
   border-radius: var(--radius-medium);
@@ -160,14 +164,20 @@
 }
 
 /* The model chip: 12 px secondary text and a small chevron, filled only on hover. */
+/*
+ * The chip shrinks, but never below a few characters of the name plus the full level and the
+ * chevron (7 rem holds "G… · Very high" and its chevron), so the row's other controls cannot squeeze
+ * the level out.
+ */
 .composer-options {
   display: inline-flex;
   flex: 0 1 auto;
-  min-width: 0;
+  min-width: 7rem;
 }
 
 .composer-chip {
   display: inline-flex;
+  flex: 1 1 auto;
   gap: var(--space-2);
   align-items: center;
   min-width: 0;
@@ -203,13 +213,23 @@
   flex: none;
 }
 
-.composer-chip-text {
-  min-width: 0;
+/*
+ * The model name gives way first, with an ellipsis (down to a few characters); the reasoning level
+ * and the chevron never shrink, so the chip always ends in its full level ("GPT-5.5 Co… · Medium").
+ */
+.composer-chip-name {
+  flex: 0 1 auto;
+  min-width: 3ch;
   max-width: 220px;
   overflow: hidden;
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
   text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-chip-level {
+  flex: none;
   white-space: nowrap;
 }
 

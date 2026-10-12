@@ -15,7 +15,9 @@
   transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
 }
 
-.ps-switch[aria-checked="true"] {
+/* A span drawn as a switch in a menu row, whose state the row states, uses data-checked. */
+.ps-switch[aria-checked="true"],
+.ps-switch[data-checked="true"] {
   background: var(--color-accent);
   border-color: transparent;
 }
@@ -32,7 +34,8 @@
   transition: transform var(--motion-duration-short) var(--motion-easing-standard);
 }
 
-.ps-switch[aria-checked="true"] .ps-switch-thumb {
+.ps-switch[aria-checked="true"] .ps-switch-thumb,
+.ps-switch[data-checked="true"] .ps-switch-thumb {
   transform: translateX(16px);
 }
 

@@ -59,6 +59,22 @@ pub async fn save_specification_editing_options(
     .await
 }
 
+/// Saves the specification's own "Auto-accept edits", or `null` to follow the app's edit approval
+/// again, without pinning its other options; `revision` is the activity revision the person saw.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_specification_automatic_edit_approval(
+    launched: State<'_, LaunchedWorkbench>,
+    specification_id: String,
+    value: Option<bool>,
+    revision: i64,
+) -> Result<EditingActivity, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_specification_automatic_edit_approval(&specification_id, value, revision)
+    })
+    .await
+}
+
 /// Selects the agent mode; the core applies it when existing editing work settles.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn select_editing_mode(
