@@ -100,7 +100,7 @@ interface ProjectSidebarProps {
   onOpenSpecificationDocument: (selection: CatalogSelection) => void;
   /** Reports the selected row as the latest presentation shows it, or `null` when it is not shown. */
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
-  /** Shown at the end of the footer row, after the Git control (the shell's Settings button). */
+  /** Shown right after the Git control in the footer row (the shell's theme menu). */
   footerTrailing?: ReactNode;
   /** Receives the project menu’s builder, so the project page offers the same menu. */
   projectActionsRef?: RefObject<ProjectActions | null>;

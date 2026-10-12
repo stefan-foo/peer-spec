@@ -42,7 +42,7 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
       aria-controls="shell-navigator"
       data-focus-key="navigator-toggle"
       shortcut={sidebarShortcut}
-      icon={<Icon name="sidebar" />}
+      icon={<Icon name="sidebar" filled={sidebarVisible} />}
       onClick={onToggle}
     />
   );
@@ -176,7 +176,10 @@ interface TitleBarProps {
 }
 
 /**
- * The content column's part of the title bar (REQ-088), one row that never wraps. From the start:
+ * The content column's part of the title bar (REQ-088), one row that never wraps. In a bar of 900 px
+ * or more the search field is centred on the bar, between the start group (navigator toggle, app
+ * menu, breadcrumb) and the end group (sharing, agent status, Discussions toggle); in a narrower bar
+ * the groups dissolve into the one flowing row below. From the start:
  * the navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux, the
  * breadcrumb `project › specification` whose specification opens the switcher, the search field that
  * opens the command palette, the sharing controls of a shared or joined specification, the agent
@@ -210,43 +213,47 @@ export function TitleBar({
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
       <div className="toolbar" role="toolbar" aria-label="Main toolbar">
-        {showNavigatorToggle && (
-          <div className="toolbar-leading">
-            <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
-          </div>
-        )}
-        {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
-        <Breadcrumb
-          home={home}
-          selected={selected}
-          onSelectSpecification={onSelectSpecification}
-          onShowProject={onShowProject}
-        />
+        <div className="toolbar-start">
+          {showNavigatorToggle && (
+            <div className="toolbar-leading">
+              <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
+            </div>
+          )}
+          {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
+          <Breadcrumb
+            home={home}
+            selected={selected}
+            onSelectSpecification={onSelectSpecification}
+            onShowProject={onShowProject}
+          />
+        </div>
         <div className="toolbar-flexible-space" />
         <SearchField />
-        <CollaborationControls specification={specification} shownPath={shownPath} />
-        <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
-        <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
-          {specification !== null && (
-            <>
-              <IconButton
-                variant="toolbar"
-                label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
-                aria-pressed={panelOpen}
-                aria-controls="shell-panel"
-                data-focus-key="panel-toggle"
-                shortcut={discussionsShortcut}
-                icon={<Icon name="panel" />}
-                onClick={onTogglePanel}
-              />
-              {needsYouCount !== null && (
-                <span className="titlebar-panel-count" aria-hidden="true">
-                  {needsYouCount}
-                </span>
-              )}
-            </>
-          )}
-        </span>
+        <div className="toolbar-end">
+          <CollaborationControls specification={specification} shownPath={shownPath} />
+          <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
+          <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
+            {specification !== null && (
+              <>
+                <IconButton
+                  variant="toolbar"
+                  label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
+                  aria-pressed={panelOpen}
+                  aria-controls="shell-panel"
+                  data-focus-key="panel-toggle"
+                  shortcut={discussionsShortcut}
+                  icon={<Icon name="panel" filled={panelOpen} />}
+                  onClick={onTogglePanel}
+                />
+                {needsYouCount !== null && (
+                  <span className="titlebar-panel-count" aria-hidden="true">
+                    {needsYouCount}
+                  </span>
+                )}
+              </>
+            )}
+          </span>
+        </div>
       </div>
       {chrome === "custom" && <WindowControls />}
     </header>

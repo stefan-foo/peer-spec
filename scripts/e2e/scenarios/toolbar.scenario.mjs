@@ -183,7 +183,9 @@ const barLayout = `(() => {
     const row = document.querySelector(rowSelector);
     const edge = row.getBoundingClientRect();
     if (Math.abs(bar.getBoundingClientRect().height - height) > 0.5) problems.push(barSelector + " is " + bar.getBoundingClientRect().height + " px tall; expected " + height);
-    const boxes = [...row.children]
+    // The start and end groups flow as part of the row in a narrow bar (display: contents), so their parts count as its own.
+    const items = [...row.children].flatMap((child) => (getComputedStyle(child).display === "contents" ? [...child.children] : [child]));
+    const boxes = items
       .map((item) => ({ name: item.className || item.tagName, box: item.getBoundingClientRect() }))
       .filter(({ box }) => box.width > 0)
       .sort((a, b) => a.box.left - b.box.left);
@@ -199,8 +201,16 @@ const barLayout = `(() => {
   const tabs = [...document.querySelectorAll('.document-bar .file-strip [role="tab"]')];
   const strip = document.querySelector(".document-bar .file-strip").getBoundingClientRect();
   for (const tab of tabs) if (tab.getBoundingClientRect().right > strip.right + 0.5) problems.push("tab " + tab.textContent + " is cut by the strip");
-  const search = document.querySelector(".titlebar-search").getBoundingClientRect().width;
+  const searchBox = document.querySelector(".titlebar-search").getBoundingClientRect();
+  const search = searchBox.width;
   if (search < 119.5) problems.push("the search field is " + search + " px wide; the minimum is 120");
+  // From 1000 px the field is centred in the toolbar, at 260 px while there is room.
+  const toolbarBox = document.querySelector(".titlebar-content .toolbar").getBoundingClientRect();
+  const toolbarStyle = getComputedStyle(document.querySelector(".titlebar-content .toolbar"));
+  const centre = (toolbarBox.left + parseFloat(toolbarStyle.paddingLeft) + toolbarBox.right - parseFloat(toolbarStyle.paddingRight)) / 2;
+  if (document.querySelector(".titlebar-content").getBoundingClientRect().width >= 1000 && Math.abs((searchBox.left + searchBox.right) / 2 - centre) > 1) {
+    problems.push("the search field is not centred in the title bar (" + (searchBox.left + searchBox.right) / 2 + " against " + centre + ")");
+  }
   const words = document.querySelector(".agent-status .agent-status-words");
   const count = document.querySelector(".agent-status .agent-status-count");
   const shown = (element) => element !== null && getComputedStyle(element).display !== "none";
@@ -213,11 +223,11 @@ const barLayout = `(() => {
   };
 })()`;
 
-/** The title bar and the document bar at 1200 x 800, 1000 x 700 and 900 x 700, dark and light: parts shorten in order, none wraps or overflows. */
+/** The title bar and the document bar at 1500 x 800 (search field centred), 1200 x 800, 1000 x 700 and 900 x 700, dark and light: parts shorten in order, none wraps or overflows. */
 async function checkNarrowTitleBar(window) {
   const theme = await window.evaluate(`document.documentElement.dataset.theme ?? "dark"`);
   try {
-    for (const [width, height] of [[1200, 800], [1000, 700], [900, 700]]) {
+    for (const [width, height] of [[1500, 800], [1200, 800], [1000, 700], [900, 700]]) {
       await viewport(window, width, height);
       await new Promise((resolve) => setTimeout(resolve, 300));
       const state = await window.evaluate(barLayout);
