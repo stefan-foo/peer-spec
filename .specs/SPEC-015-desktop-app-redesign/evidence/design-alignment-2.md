@@ -94,6 +94,8 @@ mirrored glyph stylesheet, review button names and e2e stepper selectors. No dep
    that transaction, while a JSON envelope would change the existing options representation.
 2. **Issue 2 — Width limits (fixed).** Core 200..=360 / 300..=520, matching `windowLayout.ts`;
    load clamps wider saved values, preserves other choices and rejects below-minimum widths.
+   The separate width increment covers 480/720, just-over-maximum and `u32::MAX` stored widths,
+   read-only load, subsequent save, invalid minima and rejection of oversized new saves.
 3. **Issue 3 — Menu focus (fixed).** Control-only model menus receive focus on their reasoning
    segment; horizontal arrows stay with the segments and vertical arrows navigate the menu.
    All-disabled menus receive focus so Escape stays local; ArrowDown opens the trigger.

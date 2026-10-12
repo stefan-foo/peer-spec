@@ -1823,9 +1823,9 @@ export type PresentationPreferences = {
 	manual_project_order?: string[],
 	/**  Whether the navigator is pinned; an unpinned one opens over the content. */
 	navigator_pinned?: boolean,
-	/**  The pinned navigator's width in pixels, 200 to 480 ([`NAVIGATOR_WIDTH`]). */
+	/**  The pinned navigator's width in pixels, 200 to 360 ([`NAVIGATOR_WIDTH`]). */
 	navigator_width?: number,
-	/**  The pinned Discussions panel's width in pixels, 300 to 720 ([`DISCUSSIONS_PANEL_WIDTH`]). */
+	/**  The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]). */
 	discussions_panel_width?: number,
 	/**
 	 *  The ids of the projects collapsed in the navigator; every other project is expanded, so a

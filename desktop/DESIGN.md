@@ -62,12 +62,13 @@ app; the sizes of the Swift reference below it are kept as background.
   environment's title bar above the toolbar.
 - **Regions and width priority** (`src/app/windowLayout.ts`, `useWorkspaceLayout.ts`, `RegionDivider.tsx`):
   each side region is pinned (it takes layout width) or unpinned (it floats over the content on
-  demand), and open or closed. The navigator is 200 to 480 px (248 by default); the panel 300 to 720 px
+  demand), and open or closed. The navigator is 200 to 360 px (248 by default); the panel 300 to 520 px
   (360). The document keeps at least 560 px: while pinned regions would leave it less, the panel
   narrows to its minimum, then the navigator to its minimum, then the navigator unpins, then the
   panel floats; widening reverses the order. This is derived from the window width and the saved
   choices every time, never saved. Pin, open state and widths are the core's presentation
-  preferences. Dividers write a CSS custom property while dragging and commit on release (no React
+  preferences. The core clamps wider saved widths to the current maxima on load, while rejecting
+  widths below the minima. Dividers write a CSS custom property while dragging and commit on release (no React
   state per pointer move); a double-click restores the default width. Panel and navigator moves
   animate the content with a transform (FLIP, 200 ms, `panelMotion.ts`) and are instant under
   reduced motion.
