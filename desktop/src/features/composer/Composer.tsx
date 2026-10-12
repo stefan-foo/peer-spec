@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -16,6 +16,7 @@ import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
+import { ContextMeter } from "../usage/ContextMeter";
 import { useAgentRun } from "../agent/useRunData";
 import { WorkerRunArea } from "../agent/WorkerRunArea";
 import { isActiveStatus } from "../agent/runPresentation";
@@ -177,6 +178,18 @@ export function Composer({
   const starting = presentation === "start";
   const showsAgentControls = starting || snapshot.mode !== "comment" || activeRunId !== null;
   const label = modeLabel(snapshot.mode);
+
+  // The runs whose notices can change the discussion's context reading, and its selected model's provider.
+  const latestRunId = snapshot.latestRunId;
+  const meterRuns = useMemo(
+    () => [latestRunId, activeRunId].filter((id): id is string => id !== null),
+    [latestRunId, activeRunId],
+  );
+  const selectedProvider =
+    snapshot.model?.model.provider ??
+    snapshot.state?.selection?.model.provider ??
+    models.configuration?.model.provider ??
+    null;
 
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, runStatus);
@@ -379,6 +392,13 @@ export function Composer({
           <span className="composer-session-destination" role="status" title={destination}>
             {destination}
           </span>
+        )}
+        {conversationId !== null && showsAgentControls && (
+          <ContextMeter
+            conversationId={conversationId}
+            runIds={meterRuns}
+            fallbackProvider={selectedProvider}
+          />
         )}
         <ComposerOptions session={session} agentControls={showsAgentControls} hasText={hasText} busy={busy} />
         {queues && (

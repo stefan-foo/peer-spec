@@ -1,0 +1,280 @@
+/*
+ * The context meter and the account limits (SPEC-015 REQ-095, SPEC-012 D9; prototype `.ctxring`,
+ * `.pie`, `.ctxpop`, `.cx-lim`): a small pie beside the model chip, a compact card of numbers, and
+ * the same limit rows in Settings. An unavailable figure is an empty track or the word, never a
+ * zero fill.
+ */
+.usage-meter {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.usage-meter-button {
+  display: grid;
+  place-items: center;
+  width: var(--size-toolbar-item-small);
+  height: var(--size-toolbar-item-small);
+  padding: 0;
+  color: var(--color-text-secondary);
+  background: none;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.usage-meter-button:hover,
+.usage-meter-button[aria-expanded="true"] {
+  background: var(--color-borderless-hover);
+}
+
+.usage-meter-button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.usage-pie {
+  box-sizing: border-box;
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: var(--radius-round);
+}
+
+.usage-pie[data-state="reported"] {
+  background: conic-gradient(var(--color-text-secondary) var(--usage-fill), var(--color-separator) 0);
+  box-shadow: inset 0 0 0 1px var(--color-separator);
+}
+
+.usage-pie[data-state="reported"][data-over="true"] {
+  background: var(--color-warning);
+}
+
+/* No reading: an empty outline, never a zero fill. */
+.usage-pie[data-state="unavailable"] {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.25px var(--color-text-tertiary);
+}
+
+/* An approximate reading (Claude Code) has a dashed rim. */
+.usage-pie[data-approximate="true"] {
+  outline: 1px dashed var(--color-text-tertiary);
+  outline-offset: 1.5px;
+}
+
+.usage-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--space-4);
+  width: min(300px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  padding: var(--space-4) var(--space-4-5);
+  overflow: auto;
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+  background: var(--surface-raised);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-menu);
+}
+
+.usage-popover:focus {
+  outline: none;
+}
+
+.usage-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.usage-context,
+.usage-limits-section {
+  display: grid;
+  gap: var(--space-2-5);
+  min-width: 0;
+}
+
+.usage-context p,
+.usage-limits-section p,
+.usage-limits p {
+  margin: 0;
+}
+
+.usage-context-row {
+  display: grid;
+  grid-template-columns: 96px 1fr minmax(40px, auto);
+  gap: var(--space-3);
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-context-sub {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+}
+
+.usage-muted {
+  min-width: 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.usage-limits-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-toolbar-item-small);
+}
+
+.usage-spacer {
+  flex: 1 1 auto;
+}
+
+.usage-bar {
+  display: block;
+  height: 6px;
+  overflow: hidden;
+  background: var(--surface-hover);
+  border-radius: var(--radius-hair);
+}
+
+.usage-bar > i {
+  display: block;
+  height: 100%;
+  background: var(--color-text-secondary);
+  border-radius: var(--radius-hair);
+}
+
+.usage-limits {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.usage-bucket {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.usage-bucket-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.usage-bucket-status {
+  color: var(--color-warning);
+}
+
+.usage-windows {
+  display: grid;
+  gap: var(--space-2-5);
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+
+.usage-window {
+  display: grid;
+  grid-template-columns: 96px 1fr minmax(40px, auto);
+  gap: 0 var(--space-3);
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.usage-window-value {
+  text-align: end;
+}
+
+.usage-window-reset {
+  grid-column: 2 / -1;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.usage-window-label {
+  white-space: nowrap;
+}
+
+/* An unavailable figure reads quieter than a reported one. */
+.usage-context [data-unavailable="true"],
+.usage-limits [data-unavailable="true"],
+.usage-limits-section [data-unavailable="true"] {
+  color: var(--color-text-secondary);
+}
+
+.usage-bucket-footer,
+.usage-limits-freshness {
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+}
+
+.usage-bucket-footer:empty {
+  display: none;
+}
+
+.usage-limits-freshness[data-stale="true"] {
+  color: var(--color-warning);
+}
+
+.usage-limits-failure {
+  font-size: var(--font-size-caption);
+  color: var(--color-error);
+  user-select: text;
+}
+
+.usage-spinner {
+  display: inline-block;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--color-text-tertiary);
+  border-top-color: var(--color-text-secondary);
+  border-radius: var(--radius-round);
+  animation: usage-spin 0.8s linear infinite;
+}
+
+@keyframes usage-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .usage-spinner {
+    animation: none;
+  }
+}
+
+/* Settings › Agent: one block per provider, the same rows as the popover. */
+.usage-provider {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 420px;
+  padding: var(--space-3) 0;
+}
+
+.usage-provider + .usage-provider {
+  border-top: 1px solid var(--color-separator);
+}
+
+.usage-provider-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-control-height);
+}
+
+.usage-provider-header h4 {
+  margin: 0;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-semibold);
+}

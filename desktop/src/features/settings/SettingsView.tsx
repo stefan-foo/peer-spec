@@ -13,6 +13,7 @@ import { AgentPage } from "./AgentPage";
 import { useDirtyGuard } from "./DirtyGuard";
 import { DraftRegistryContext, useDraftRegistry } from "./drafts";
 import { GeneralSettings } from "./GeneralSettings";
+import { limitsSearchTerms } from "./AgentLimitsSettings";
 import { providersSearchTerms } from "./AgentSettings";
 import { PromptsSettings } from "./PromptsSettings";
 import { SettingsSearchContext, matchesQuery, normalizedQuery, sectionMatches } from "./settingsSearch";
@@ -67,6 +68,7 @@ const sections: ReadonlyArray<SectionDefinition> = [
     startsGroup: true,
     names: [
       ...providersSearchTerms,
+      ...limitsSearchTerms,
       "Models",
       "Discussions",
       "Prompt refiner",
