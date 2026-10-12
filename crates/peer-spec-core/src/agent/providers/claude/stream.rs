@@ -6,10 +6,16 @@
 //! - `stream_event` content deltas of the main conversation (no `parent_tool_use_id`) build the
 //!   preview: the partial `answer` of the structured-output tool's JSON input, or plain text.
 //! - Main-conversation tool-use and result reports retain bounded work metadata without tool output.
+//! - Main-conversation `assistant` usage and the `result` line's `modelUsage` are kept for the
+//!   turn's context usage report, before any other handling of the line (SPEC-012 D6);
+//!   `rate_limit_event` reports a limit bucket ([`Line::RateLimit`]).
 //! - `result` ends the turn ([`Finished`]).
 //! - `control_response` acknowledges an interrupt; everything else is ignored.
 use super::invocation::{PERMISSION_MODE, TOOLS};
+use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
+use crate::agent::limits::LimitBucket;
+use crate::agent::usage::UsageReport;
 use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
 use crate::agent::{output::preview, unavailable};
 use serde_json::Value;
@@ -28,6 +34,8 @@ pub(super) enum Line {
     Preview,
     /// Reported tool invocation metadata or an explicit tool result; no thinking blocks.
     WorkSteps(Vec<StepUpdate>),
+    /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
+    RateLimit(LimitBucket),
     Finished(Finished),
     /// A control response to the request with this identity.
     ControlResponse {
@@ -72,6 +80,10 @@ pub(super) struct Stream {
     preview: String,
     /// Bounded partial tool arguments; completed assistant messages provide authoritative input.
     tools: BTreeMap<u64, ToolBlock>,
+    /// The usage of the last main-conversation request that reported a readable one.
+    request_usage: Option<RequestUsage>,
+    /// The `result` line's `modelUsage`, for the context window.
+    model_usage: Value,
 }
 
 /// One main-conversation tool block while its input JSON is arriving, never its output.
@@ -88,6 +100,8 @@ impl Stream {
         value: &Value,
         expected: &Expected<'_>,
     ) -> Result<Line, WorkbenchError> {
+        // Before the tool-line return below: most assistant messages carry tool blocks.
+        self.capture_usage(value);
         let steps = self.work_steps(value);
         if !steps.is_empty() {
             return Ok(Line::WorkSteps(steps));
@@ -104,6 +118,9 @@ impl Stream {
                 })
             }
             Some("result") => finished(value).map(Line::Finished),
+            Some("rate_limit_event") => {
+                Ok(usage::rate_limit(value).map_or(Line::Other, Line::RateLimit))
+            }
             Some("control_response") => Ok(Line::ControlResponse {
                 request_id: value["response"]["request_id"]
                     .as_str()
@@ -117,6 +134,29 @@ impl Stream {
     /// The current preview text.
     pub(super) fn preview(&self) -> &str {
         &self.preview
+    }
+
+    /// The turn's context usage: the last main-conversation request against the window the
+    /// `result` line reported for `model`; `None` when no request reported readable usage.
+    pub(super) fn usage_report(&self, model: &str) -> Option<UsageReport> {
+        self.request_usage
+            .map(|request| usage::report(request, usage::context_window(&self.model_usage, model)))
+    }
+
+    /// Keeps a main-conversation request's usage (an unreadable one keeps the previous) and the
+    /// result's `modelUsage`. Sub-agent messages belong to other contexts.
+    fn capture_usage(&mut self, value: &Value) {
+        match value["type"].as_str() {
+            Some("assistant") if value["parent_tool_use_id"].is_null() => {
+                if let Some(request) = usage::request_usage(&value["message"]["usage"]) {
+                    self.request_usage = Some(request);
+                }
+            }
+            Some("result") => {
+                self.model_usage = value["modelUsage"].clone();
+            }
+            _ => {}
+        }
     }
 
     /// Reads only named tool metadata. Argument-block stop is not tool execution completion.
@@ -514,6 +554,60 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(finished.output.as_deref().unwrap()).unwrap(),
             json!({"answer":"Blue heron","proposal":null})
+        );
+    }
+
+    /// SPEC-012 D6: usage is captured from an assistant line that is returned as work steps;
+    /// sub-agent usage is ignored; the window is the effective model's; a malformed usage keeps
+    /// the previous one; limit events become `RateLimit` and unknown ones stay `Other`.
+    #[test]
+    fn usage_is_captured_before_tool_lines_and_limit_events_are_typed() {
+        let mut stream = Stream::default();
+        assert_eq!(stream.usage_report("claude-haiku-5-5"), None);
+        let assistant = json!({"type":"assistant","parent_tool_use_id":null,"message":{
+            "content":[{"type":"tool_use","id":"toolu_1","name":"Read","input":{"file_path":"README.md"}}],
+            "usage":{"input_tokens":1200,"cache_read_input_tokens":30000,"cache_creation_input_tokens":800,"output_tokens":300}}});
+        assert!(matches!(
+            stream.line(&assistant, &expected()).unwrap(),
+            Line::WorkSteps(_)
+        ));
+        let subagent = json!({"type":"assistant","parent_tool_use_id":"toolu_1","message":{
+            "content":[{"type":"text","text":"x"}],
+            "usage":{"input_tokens":900000,"cache_read_input_tokens":0,"cache_creation_input_tokens":0}}});
+        stream.line(&subagent, &expected()).unwrap();
+        let malformed = json!({"type":"assistant","parent_tool_use_id":null,"message":{
+            "content":[{"type":"text","text":"x"}],"usage":{"input_tokens":"many"}}});
+        stream.line(&malformed, &expected()).unwrap();
+        let report = stream.usage_report("claude-haiku-5-5").unwrap();
+        assert_eq!(report.footprint_tokens, 32_000);
+        assert_eq!(
+            report.window_tokens, None,
+            "no result reported a window yet"
+        );
+        let result = json!({"type":"result","subtype":"success","is_error":false,"session_id":"s1",
+            "result":"done","usage":{"input_tokens":99999999},
+            "modelUsage":{"claude-haiku-5-5":{"contextWindow":200000},"claude-opus-5-5":{"contextWindow":1}}});
+        assert!(matches!(
+            stream.line(&result, &expected()).unwrap(),
+            Line::Finished(_)
+        ));
+        let report = stream.usage_report("claude-haiku-5-5").unwrap();
+        assert_eq!(report.window_tokens, Some(200_000));
+        assert!(report.approximate);
+        let event = json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed",
+            "resetsAt":1760000000,"rateLimitType":"five_hour"},"session_id":"s1"});
+        let Line::RateLimit(bucket) = stream.line(&event, &expected()).unwrap() else {
+            panic!("a limit event is typed");
+        };
+        assert_eq!(bucket.id.as_deref(), Some("five_hour"));
+        assert_eq!(
+            stream
+                .line(
+                    &json!({"type":"rate_limit_event","rate_limit_info":{"other":1}}),
+                    &expected()
+                )
+                .unwrap(),
+            Line::Other
         );
     }
 

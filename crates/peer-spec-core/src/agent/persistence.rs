@@ -640,6 +640,20 @@ pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>
         .map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
 }
+/// Snapshot keys the run's typed value does not carry: the work steps and the context usage
+/// (SPEC-012 D4). The turn records them; [`save`] keeps whichever exist when it rewrites the run.
+const RECORDED_KEYS: [&str; 2] = ["$.work_steps", "$.context_usage"];
+
+/// Replaces a run's snapshot with `?2`, keeping its [`RECORDED_KEYS`].
+static SAVE_SNAPSHOT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let value = RECORDED_KEYS.iter().fold("?2".to_owned(), |value, key| {
+        format!(
+            "CASE WHEN json_type(snapshot,'{key}') IS NULL THEN {value} ELSE json_set({value},'{key}',json_extract(snapshot,'{key}')) END"
+        )
+    });
+    format!("UPDATE agent_runs SET snapshot={value} WHERE id=?1")
+});
+
 pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
     let transaction = if connection.is_autocommit() {
         Some(connection.unchecked_transaction()?)
@@ -656,7 +670,7 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
         )?;
     }
     connection.execute(
-        "UPDATE agent_runs SET snapshot=CASE WHEN json_type(snapshot,'$.work_steps') IS NULL THEN ?2 ELSE json_set(?2,'$.work_steps',json_extract(snapshot,'$.work_steps')) END WHERE id=?1",
+        &SAVE_SNAPSHOT,
         params![run.run_id, serde_json::to_string(run)?],
     )?;
     if !run.status.is_active() {

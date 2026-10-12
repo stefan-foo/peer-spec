@@ -42,6 +42,7 @@
 //!
 //! Dependencies: execution (timer), the error type and the discussion attention value. Committing
 //! modules depend on this one.
+use crate::agent::ProviderKind;
 use crate::conversations::{DiscussionAttention, DiscussionGroup};
 use crate::execution::{Executor, Sleep, recover_lock};
 use crate::{Workbench, WorkbenchError};
@@ -153,6 +154,10 @@ pub enum ChangeKind {
         project_id: Option<String>,
         specification_id: Option<String>,
     },
+    /// A provider's account limits changed: a refresh started or settled, a provider update or a
+    /// limit event of a run was merged, or saved settings made them stale. Not versioned and not
+    /// tied to a commit (the limits are held in memory); re-read `Workbench::provider_limits`.
+    ProviderLimitsChanged { provider: ProviderKind },
     /// Notices were missed or cannot be described; re-read every visible snapshot.
     Resync,
 }

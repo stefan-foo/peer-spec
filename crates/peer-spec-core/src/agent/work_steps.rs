@@ -9,7 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub(super) const STEP_LIMIT: usize = 200;
 pub(super) const DETAIL_LIMIT: usize = 4096;
 const LABEL_LIMIT: usize = 256;
-const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
+/// Shortest interval between two persisted writes of a turn's evidence (work steps, context usage).
+pub(super) const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
 
 /// A provider's reported activity class. Truncated is a retention notice, never agent activity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

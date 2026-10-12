@@ -75,6 +75,10 @@ pub enum ChangeKind {
         project_id: Option<String>,
         specification_id: Option<String>,
     },
+    /// A provider's account limits changed (SPEC-012); re-read `provider_limits`. Not versioned.
+    ProviderLimitsChanged {
+        provider: crate::agent::ProviderKind,
+    },
     /// Notices were missed; re-read every visible snapshot, then continue from this notice's
     /// sequence.
     Resync,
@@ -215,6 +219,9 @@ impl From<core::ChangeKind> for ChangeKind {
             } => Self::CreationProposalChanged {
                 conversation_id,
                 proposal_id,
+            },
+            core::ChangeKind::ProviderLimitsChanged { provider } => Self::ProviderLimitsChanged {
+                provider: provider.into(),
             },
             core::ChangeKind::Resync => Self::Resync,
         }
