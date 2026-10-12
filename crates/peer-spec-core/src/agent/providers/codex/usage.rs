@@ -4,8 +4,8 @@
 //!
 //! The footprint is `tokenUsage.last.totalTokens`, the last request's total (an interpretation of
 //! the schema pending the user's real runs, U8); `tokenUsage.total` is the thread's cumulative
-//! count and never the numerator (R2.1). A null or non-positive `modelContextWindow` is unknown.
-//! A count that is present but not a non-negative integer rejects the whole report, which never
+//! count and never the numerator (R2.1). A null or zero `modelContextWindow` is unknown. A count
+//! or window that is present but not a non-negative integer rejects the whole report, which never
 //! fails the turn: the previous observation stays.
 use crate::agent::usage::{TokenCounts, UsageReport};
 use serde_json::Value;
