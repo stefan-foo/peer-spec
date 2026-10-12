@@ -441,6 +441,23 @@ fn failed_refreshes_keep_the_last_good_read_and_a_disabled_codex_starts_nothing(
     );
     assert_eq!(snapshot(&limits).stale, Some(StaleReason::RefreshFailed));
     assert_eq!(codex.spawns(), spawns, "a turned-off Codex starts nothing");
+    // Turning Codex on again is not answered with the throttled "turned off" result.
+    codex.script(signed_in_rules(55));
+    codex
+        .app
+        .save_codex_settings(CodexSettings {
+            enabled: true,
+            executable_path: Some(codex.executable.to_string_lossy().into_owned()),
+        })
+        .unwrap();
+    let limits = codex.refresh(LimitsRefresh::Opened);
+    assert_eq!(codex.spawns(), spawns + 1);
+    assert_eq!(limits.last_failure, None);
+    assert_eq!(snapshot(&limits).stale, None);
+    assert_eq!(
+        snapshot(&limits).buckets[0].windows[0].used_percent,
+        Some(55)
+    );
 }
 
 fn wait_until(mut condition: impl FnMut() -> bool) {
@@ -533,10 +550,24 @@ fn cancelling_or_closing_ends_a_refresh_without_recording_a_failure() {
         });
         wait_until(|| core.provider_limits().view(ProviderKind::Codex).refreshing);
         codex.app.close().unwrap();
+        assert!(
+            !core.provider_limits().view(ProviderKind::Codex).refreshing,
+            "closing waits for the cancelled refresh to end"
+        );
         assert!(matches!(
             running.join().unwrap(),
             Err(WorkbenchError::Cancelled(_))
         ));
     });
+    let spawns = codex.spawns();
+    assert!(matches!(
+        codex.app.refresh_provider_limits(
+            ProviderKind::Codex,
+            LimitsRefresh::Requested,
+            &Cancellation::new()
+        ),
+        Err(WorkbenchError::Closed(_))
+    ));
+    assert_eq!(codex.spawns(), spawns, "a closed workbench starts nothing");
     drop(codex.fixture);
 }
