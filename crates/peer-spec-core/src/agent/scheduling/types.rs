@@ -32,11 +32,6 @@ pub struct EditingOptions {
     pub worker_reasoning: Option<String>,
     #[serde(default)]
     pub idle_context_minutes: Option<u32>,
-    /// Per-specification "Auto-accept edits": `None` follows the app's agent edit preference
-    /// (`AgentEditPreferences`), which stays the only app-wide value; the app defaults snapshot
-    /// never holds `Some`. Absent in snapshots written before it existed, which read as `None`.
-    #[serde(default)]
-    pub automatically_apply_edits: Option<bool>,
 }
 impl Default for EditingOptions {
     fn default() -> Self {
@@ -47,7 +42,6 @@ impl Default for EditingOptions {
             worker_model: None,
             worker_reasoning: None,
             idle_context_minutes: None,
-            automatically_apply_edits: None,
         }
     }
 }
@@ -186,6 +180,9 @@ pub struct EditingActivity {
     pub uses_app_default: bool,
     /// Effective specification approval before any discussion override; resolved by the core.
     pub automatically_apply_edits: bool,
+    /// The specification's own "Auto-accept edits", or `None` while it follows the app's agent edit
+    /// preference. Independent of [`Self::options`]: setting it never pins the other options.
+    pub automatically_apply_edits_override: Option<bool>,
     pub jobs: Vec<EditingJob>,
     /// Why a paused ordered queue does not continue; absent when the queue runs, is empty of
     /// blocking jobs or the specification runs Parallel sessions.

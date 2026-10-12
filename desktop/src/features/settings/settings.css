@@ -38,12 +38,6 @@
   font-weight: 500;
 }
 
-/* Back points left: the disclosure chevron mirrored. */
-.settings-back-icon {
-  display: inline-flex;
-  transform: scaleX(-1);
-}
-
 .settings-body {
   display: flex;
   flex: 1 1 auto;
@@ -702,27 +696,7 @@
   }
 }
 
-/* Reading: the size slider and the live preview. */
-.settings-size {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  width: 240px;
-}
-
-.settings-slider {
-  flex: 1 1 auto;
-  min-width: 0;
-  accent-color: var(--color-accent);
-}
-
-.settings-size-value {
-  flex: 0 0 auto;
-  min-width: 4ch;
-  font-variant-numeric: tabular-nums;
-  text-align: end;
-}
-
+/* Reading: the size stepper (prototype `.stepper`) and the live preview. */
 .settings-reading-preview {
   margin: 14px 0 0;
   padding: 16px 20px;
@@ -770,6 +744,7 @@
 }
 .settings-size-stepper output {
   min-width: 56px;
+  font-variant-numeric: tabular-nums;
   line-height: 26px;
   text-align: center;
   font-weight: 500;

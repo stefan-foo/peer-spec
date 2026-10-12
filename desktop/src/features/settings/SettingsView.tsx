@@ -199,11 +199,7 @@ export function SettingsView({ appearance, host, onClose }: SettingsViewProps): 
             variant="toolbar"
             label="Back"
             shortcut="Esc"
-            icon={
-              <span className="settings-back-icon">
-                <Icon name="disclosure" />
-              </span>
-            }
+            icon={<Icon name="back" />}
             onClick={guard.requestClose}
           />
           <h1 id={titleId} className="settings-title">

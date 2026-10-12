@@ -48,11 +48,12 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   refresh_project: { key: "r" },
   search_projects: { key: "f", shift: true },
   toggle_sidebar: { key: "b" },
-  // The panel commands are keyboard-only until `menu.rs` lists them.
+  // These panel and navigation commands are keyboard-only until `menu.rs` lists them.
   toggle_discussions_panel: { key: "d", shift: true },
   expand_thread: { key: "enter", shift: true },
   switch_specification: { key: "p" },
   show_repositories: { key: "b", shift: true },
+  // View menu accelerators, kept in sync with `menu.rs`.
   show_notifications: { key: "a", shift: true },
   show_activity: { key: "n", shift: true },
   find_in_document: { key: "f" },

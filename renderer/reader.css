@@ -533,9 +533,11 @@ html.discussion-pins .discussion-source-focused { outline: none; background: non
 .peer-spec-proposal-number { display: inline-grid; grid-template-columns: 3ch 3ch; gap: 1ch; text-align: right; padding-inline: 0.5em; opacity: 0.55; user-select: none; }
 .peer-spec-proposal-sign { width: 1.5em; text-align: center; user-select: none; }
 .peer-spec-proposal-source { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
-.peer-spec-proposal-diff { --removed: #b42318; --removed-fill: #fdecec; --added: #17663a; --added-fill: #e7f5ec; }
-@media (prefers-color-scheme: dark) {
-  .peer-spec-proposal-diff { --removed: #ff9e95; --removed-fill: rgba(248, 96, 86, 0.15); --added: #86dca8; --added-fill: rgba(63, 185, 107, 0.16); }
+.peer-spec-proposal-diff {
+  --removed: light-dark(#b42318, #ff9e95);
+  --removed-fill: light-dark(#fdecec, rgba(248, 96, 86, 0.15));
+  --added: light-dark(#17663a, #86dca8);
+  --added-fill: light-dark(#e7f5ec, rgba(63, 185, 107, 0.16));
 }
 .peer-spec-proposal-removed { color: var(--removed); background: var(--removed-fill); }
 .peer-spec-proposal-removed .peer-spec-proposal-source { text-decoration: line-through; text-decoration-thickness: 1px; }

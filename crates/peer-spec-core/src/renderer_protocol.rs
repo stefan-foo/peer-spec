@@ -369,6 +369,11 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "cycleFocus",
+        purpose: "F6 or Shift+F6 in the Tauri frame asks the shell to focus the next or previous region. The shell owns region order; the macOS shim does not post it.",
+        fields: &[GENERATION, Field::new("backward", Kind::Boolean)],
+    },
+    Message {
         name: "diagramViewports",
         purpose: "Viewport rectangles and zoom scales of the rendered diagrams, visible ones first.",
         fields: &[
@@ -1397,10 +1402,22 @@ mod tests {
                 "3",
             )
         };
-        assert!(matches!(target("ask", "word"), FrameMessage::RendererMessage { .. }));
-        assert!(matches!(target("edit", "diagram"), FrameMessage::RendererMessage { .. }));
-        assert!(matches!(target("agent", "word"), FrameMessage::Rejected { .. }));
-        assert!(matches!(target("comment", "block"), FrameMessage::Rejected { .. }));
+        assert!(matches!(
+            target("ask", "word"),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            target("edit", "diagram"),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            target("agent", "word"),
+            FrameMessage::Rejected { .. }
+        ));
+        assert!(matches!(
+            target("comment", "block"),
+            FrameMessage::Rejected { .. }
+        ));
         let request = |mode: Value| {
             check_frame_message(
                 &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "pointerModeRequest",
@@ -1408,9 +1425,18 @@ mod tests {
                 "3",
             )
         };
-        assert!(matches!(request(json!("comment")), FrameMessage::RendererMessage { .. }));
-        assert!(matches!(request(json!(null)), FrameMessage::RendererMessage { .. }));
-        assert!(matches!(request(json!("pointer")), FrameMessage::Rejected { .. }));
+        assert!(matches!(
+            request(json!("comment")),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            request(json!(null)),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            request(json!("pointer")),
+            FrameMessage::Rejected { .. }
+        ));
     }
 
     #[test]
@@ -1451,13 +1477,14 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_thirteen_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_fourteen_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
             [
                 "commentTarget",
                 "contentHeight",
+                "cycleFocus",
                 "diagramViewports",
                 "discussionMarker",
                 "documentHeight",
@@ -1471,5 +1498,30 @@ mod tests {
                 "startDiscussion",
             ]
         );
+    }
+
+    #[test]
+    fn focus_cycling_requires_a_boolean_direction_and_current_generation() {
+        let check = |backward: Value, generation: &str| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "cycleFocus",
+                "payload": { "generation": generation, "backward": backward } }),
+                "3",
+            )
+        };
+        for backward in [json!(true), json!(false)] {
+            assert!(matches!(
+                check(backward, "3"),
+                FrameMessage::RendererMessage { .. }
+            ));
+        }
+        assert!(matches!(
+            check(json!("next"), "3"),
+            FrameMessage::Rejected { .. }
+        ));
+        assert!(matches!(
+            check(json!(false), "2"),
+            FrameMessage::Superseded { .. }
+        ));
     }
 }
