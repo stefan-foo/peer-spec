@@ -2,7 +2,6 @@ import type {
   AgentConfiguration,
   AgentSwitches,
   ClaudeCodeSettings,
-  ModelVisibility,
   ModelDefault,
   ModelPickerState,
   ModelRef,
@@ -35,14 +34,6 @@ export function saveAgentSwitches(switches: AgentSwitches): Promise<null> {
   return call("save_agent_switches", { switches });
 }
 
-/**
- * `model_visibility`: which models and reasoning levels the pickers offer; `null` lists offer
- * every discovered choice.
- */
-export function modelVisibility(): Promise<ModelVisibility> {
-  return call("model_visibility");
-}
-
 /** `model_picker_state`: filtered choices and table toggle eligibility, owned by the core. */
 export function modelPickerState(): Promise<ModelPickerState> {
   return call("model_picker_state");
@@ -51,11 +42,6 @@ export function modelPickerState(): Promise<ModelPickerState> {
 /** `toggle_model_visibility`: edits one model or its reasoning level and repairs hidden defaults. */
 export function toggleModelVisibility(model: ModelRef, effort: string | null, shown: boolean): Promise<null> {
   return call("toggle_model_visibility", { model, effort, shown });
-}
-
-/** `save_model_visibility`: saves the picker choices; the core refuses hiding every model or level. */
-export function saveModelVisibility(visibility: ModelVisibility): Promise<null> {
-  return call("save_model_visibility", { visibility });
 }
 
 /**

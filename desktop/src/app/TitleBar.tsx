@@ -50,9 +50,8 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
 
 /**
  * The navigator's part of the title bar: room for the macOS window buttons, the navigator toggle
- * and the pin (pinned: a column beside the content; unpinned: it opens over the content), on the
- * navigator material, as in the native window. While the window is too narrow for a pinned
- * navigator the pin is unavailable and the saved choice is kept.
+ * and, on Windows and Linux, the app menu, on the navigator material, as in the native window. The
+ * pin is in the navigator's header (`ProjectSidebar`).
  */
 export function SidebarTitleBar({
   chrome,

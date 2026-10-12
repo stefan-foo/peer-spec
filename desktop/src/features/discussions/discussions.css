@@ -45,12 +45,6 @@
   color: var(--color-text-tertiary);
 }
 
-/* The pin pressed: accent text on the quiet accent fill. */
-.discussions-panel-header .ps-button[aria-pressed="true"] {
-  color: var(--color-accent);
-  background: var(--color-accent-soft);
-}
-
 /* Back to the list. */
 .discussions-panel-back {
   display: inline-flex;

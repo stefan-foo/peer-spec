@@ -241,7 +241,7 @@
   color: var(--color-text-secondary);
 }
 
-.settings-body,
+.settings-text,
 .settings-caption {
   margin: 0;
 }
