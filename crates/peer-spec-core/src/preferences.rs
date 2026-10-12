@@ -226,9 +226,9 @@ pub enum ReaderLineSpacing {
 }
 
 /// The pixel range of [`PresentationPreferences::navigator_width`].
-pub const NAVIGATOR_WIDTH: std::ops::RangeInclusive<u32> = 200..=480;
+pub const NAVIGATOR_WIDTH: std::ops::RangeInclusive<u32> = 200..=360;
 /// The pixel range of [`PresentationPreferences::discussions_panel_width`].
-pub const DISCUSSIONS_PANEL_WIDTH: std::ops::RangeInclusive<u32> = 300..=720;
+pub const DISCUSSIONS_PANEL_WIDTH: std::ops::RangeInclusive<u32> = 300..=520;
 /// The pixel range of [`PresentationPreferences::reader_size`].
 pub const READER_SIZE: std::ops::RangeInclusive<u32> = 12..=22;
 /// The most projects [`PresentationPreferences::collapsed_projects`] names.
@@ -262,10 +262,10 @@ pub struct PresentationPreferences {
     /// Whether the navigator is pinned; an unpinned one opens over the content.
     #[serde(default = "default_navigator_pinned")]
     pub navigator_pinned: bool,
-    /// The pinned navigator's width in pixels, 200 to 480 ([`NAVIGATOR_WIDTH`]).
+    /// The pinned navigator's width in pixels, 200 to 360 ([`NAVIGATOR_WIDTH`]).
     #[serde(default = "default_navigator_width")]
     pub navigator_width: u32,
-    /// The pinned Discussions panel's width in pixels, 300 to 720 ([`DISCUSSIONS_PANEL_WIDTH`]).
+    /// The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]).
     #[serde(default = "default_discussions_panel_width")]
     pub discussions_panel_width: u32,
     /// The ids of the projects collapsed in the navigator; every other project is expanded, so a
@@ -643,14 +643,20 @@ impl Workbench {
         )
     }
 
-    /// Reads saved choices. Invalid or unreadable data is reported rather than replaced with defaults.
+    /// Reads saved choices, reducing widths above the current maxima without rewriting the file.
+    /// Other invalid or unreadable data, including widths below the minima, is reported.
     pub fn presentation_preferences(&self) -> Result<PresentationPreferences, WorkbenchError> {
         let state = self.writer()?;
         let path = state.store.directory.join("presentation.json");
         if !path.try_exists()? {
             return Ok(PresentationPreferences::default());
         }
-        let preferences: PresentationPreferences = serde_json::from_slice(&std::fs::read(path)?)?;
+        let mut preferences: PresentationPreferences =
+            serde_json::from_slice(&std::fs::read(path)?)?;
+        preferences.navigator_width = preferences.navigator_width.min(*NAVIGATOR_WIDTH.end());
+        preferences.discussions_panel_width = preferences
+            .discussions_panel_width
+            .min(*DISCUSSIONS_PANEL_WIDTH.end());
         preferences.validate()?;
         Ok(preferences)
     }
@@ -979,7 +985,7 @@ mod tests {
 
         preferences.navigator_pinned = false;
         preferences.navigator_width = 200;
-        preferences.discussions_panel_width = 720;
+        preferences.discussions_panel_width = 520;
         preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
         preferences.reader_font = ReaderFont::Charter;
         preferences.reader_size = 22;
@@ -996,9 +1002,11 @@ mod tests {
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert_eq!(app.presentation_preferences().unwrap(), preferences);
 
-        let refused: [fn(&mut PresentationPreferences); 6] = [
+        let refused: [fn(&mut PresentationPreferences); 8] = [
             |p| p.navigator_width = 199,
-            |p| p.discussions_panel_width = 721,
+            |p| p.navigator_width = 361,
+            |p| p.discussions_panel_width = 299,
+            |p| p.discussions_panel_width = 521,
             |p| p.reader_size = 11,
             |p| p.reader_size = 23,
             |p| p.collapsed_projects.push(p.collapsed_projects[0].clone()),
@@ -1021,6 +1029,46 @@ mod tests {
         )
         .unwrap();
         assert!(app.presentation_preferences().is_err());
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn panel_widths_clamp_on_load_and_reject_below_minimum() {
+        let root = std::env::temp_dir().join(format!("peer-widths-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        let path = root.join("presentation.json");
+        for (navigator_width, discussions_panel_width) in
+            [(480, 720), (361, 521), (u32::MAX, u32::MAX)]
+        {
+            let saved = PresentationPreferences {
+                navigator_width,
+                discussions_panel_width,
+                appearance: "dark".into(),
+                ..PresentationPreferences::default()
+            };
+            let bytes = serde_json::to_vec(&saved).unwrap();
+            std::fs::write(&path, &bytes).unwrap();
+            let loaded = app.presentation_preferences().unwrap();
+            assert_eq!(loaded.navigator_width, 360);
+            assert_eq!(loaded.discussions_panel_width, 520);
+            assert_eq!(loaded.appearance, "dark");
+            assert_eq!(std::fs::read(&path).unwrap(), bytes, "loading is read-only");
+            app.save_presentation_preferences(loaded.clone()).unwrap();
+            assert_eq!(app.presentation_preferences().unwrap(), loaded);
+        }
+        for (navigator_width, discussions_panel_width) in [(199, 720), (480, 299)] {
+            let invalid = PresentationPreferences {
+                navigator_width,
+                discussions_panel_width,
+                ..PresentationPreferences::default()
+            };
+            std::fs::write(&path, serde_json::to_vec(&invalid).unwrap()).unwrap();
+            assert!(matches!(
+                app.presentation_preferences(),
+                Err(WorkbenchError::InvalidInput(_))
+            ));
+        }
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }

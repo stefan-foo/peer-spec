@@ -8,6 +8,8 @@ import { Searchable } from "./Searchable";
 export interface SettingsRowProps {
   /** The visible label at the start of the row. */
   label: string;
+  /** A concise description where the design calls for one. */
+  description?: string;
   /** Additional setting names or choices that reveal this row in search. */
   searchTerms?: readonly string[];
   /** A short state tag after the label, such as "Not sandboxed". */
@@ -44,6 +46,7 @@ export function RowStatusView({ status }: { status: RowStatus }): ReactElement {
  */
 export function SettingsRow({
   label,
+  description,
   searchTerms = [],
   tag,
   info,
@@ -58,6 +61,7 @@ export function SettingsRow({
           <span className="settings-row-label">
             {label}
             {tag !== undefined && <span className="settings-tag">{tag}</span>}
+            {description !== undefined && <small className="settings-row-description">{description}</small>}
           </span>
           {info !== undefined && <InfoButton title={info.title} details={info.details} />}
           <RowStatusView status={status} />

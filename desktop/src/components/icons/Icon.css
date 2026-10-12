@@ -1,0 +1,4 @@
+/* A glyph drawn for the opposite side: the Discussions panel toggle and Back. */
+.ps-icon[data-mirrored] {
+  transform: scaleX(-1);
+}

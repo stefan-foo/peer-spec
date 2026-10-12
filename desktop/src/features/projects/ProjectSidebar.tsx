@@ -32,6 +32,7 @@ import {
 } from "../../ipc/projects";
 import { useStartSelection } from "../home/startSelection";
 import { readingRecords, useReadingRecords } from "../reader/readingRecords";
+import { HomeSidebarRow } from "../home/HomeSidebarRow";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
@@ -103,6 +104,9 @@ interface ProjectSidebarProps {
   footerTrailing?: ReactNode;
   /** Receives the project menu’s builder, so the project page offers the same menu. */
   projectActionsRef?: RefObject<ProjectActions | null>;
+  navigatorPinned: boolean;
+  pinDisabled: boolean;
+  onNavigatorPinnedChange: (pinned: boolean) => void;
 }
 
 type OpenDialog =
@@ -145,6 +149,9 @@ export function ProjectSidebar({
   onSelectedEntryChange,
   footerTrailing,
   projectActionsRef,
+  navigatorPinned,
+  pinDisabled,
+  onNavigatorPinnedChange,
 }: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
@@ -495,7 +502,13 @@ export function ProjectSidebar({
         separated: true,
         onSelect: () => void reveal(project),
       },
-      { label: "Close project", separated: true, disabled: busy, onSelect: () => void close(project) },
+      {
+        label: "Close project",
+        separated: true,
+        destructive: true,
+        disabled: busy,
+        onSelect: () => void close(project),
+      },
     ];
   };
 
@@ -610,6 +623,7 @@ export function ProjectSidebar({
           },
           {
             label: "Close project",
+            destructive: true,
             shortcut: closeShortcut,
             disabled: busyProjects.has(selectedProjectRow.id),
             onSelect: () => void close(selectedProjectRow),
@@ -849,9 +863,24 @@ export function ProjectSidebar({
   }
 
   return (
-    <nav className="sidebar projects-sidebar" aria-label="Projects">
+    <nav className="sidebar projects-sidebar" aria-label="Navigator">
       <div className="sidebar-header">
-        <h2 className="sidebar-heading">Projects</h2>
+        <span className="sidebar-heading">
+          <MenuButton
+            label="Projects"
+            icon={
+              <>
+                <span>Projects</span>
+                <Icon name="menu" size={12} />
+              </>
+            }
+            variant="toolbar"
+            actions={projectsMenu}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            align="start"
+          />
+        </span>
         <IconButton
           variant="toolbar"
           size="small"
@@ -877,14 +906,6 @@ export function ProjectSidebar({
           aria-pressed={searchVisible}
           onClick={searchVisible ? closeSearch : showSearch}
         />
-        <MenuButton
-          label="Project actions"
-          icon={<Icon name="more" size={15} />}
-          variant="toolbar"
-          actions={projectsMenu}
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
-        />
         <IconButton
           variant="toolbar"
           size="small"
@@ -894,6 +915,17 @@ export function ProjectSidebar({
           disabled={!ready}
           onClick={() => {
             setDialog({ kind: "add" });
+          }}
+        />
+        <IconButton
+          variant="toolbar"
+          size="small"
+          label={navigatorPinned ? "Unpin navigator" : "Pin navigator"}
+          icon={<Icon name="pin" filled={navigatorPinned} />}
+          aria-pressed={navigatorPinned}
+          disabled={pinDisabled}
+          onClick={() => {
+            onNavigatorPinnedChange(!navigatorPinned);
           }}
         />
       </div>
@@ -969,7 +1001,15 @@ export function ProjectSidebar({
       {(feed.kind === "ended" || feed.kind === "failed") && (
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
-      <div className="sidebar-content">{content}</div>
+      <div className="sidebar-content">
+        <HomeSidebarRow
+          selected={selection === null}
+          onSelect={() => {
+            onSelectionChange(null);
+          }}
+        />
+        {content}
+      </div>
       {(footerTrailing !== undefined ||
         (selectedProject !== undefined && selectedRepository !== undefined)) && (
         <div className="sidebar-footer">

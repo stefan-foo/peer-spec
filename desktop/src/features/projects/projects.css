@@ -295,6 +295,7 @@
 }
 
 .tree-row-selected {
+  font-weight: var(--font-weight-medium);
   background: var(--color-selection-inactive);
 }
 
@@ -407,6 +408,11 @@
 
 .tree-row-more {
   min-height: 24px;
+}
+
+/* Show N more is a quiet row, not a link (prototype `.more`). */
+.tree-row-more .tree-link {
+  color: var(--color-text-tertiary);
 }
 
 .tree-link {

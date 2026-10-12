@@ -341,6 +341,15 @@
   // (a page up) scrolls with Shift.
   const lineStep = 40;
   window.addEventListener("keydown", event => {
+    // Keys inside the opaque frame do not bubble to the shell. F6 is shell navigation even when
+    // a document control or a selection has focus; the core checks this frame and its generation.
+    if (event.key === "F6" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && !event.defaultPrevented) {
+      const generation = pendingRenders > 0 ? renderingGeneration : renderedGeneration;
+      if (generation !== "" && send("message", { name: "cycleFocus", payload: { generation, backward: event.shiftKey } })) {
+        event.preventDefault();
+      }
+      return;
+    }
     if (event.defaultPrevented || event.altKey || event.metaKey || event.isComposing) return;
     if (event.shiftKey && event.key !== " ") return;
     if (window.getSelection()?.isCollapsed === false) return;

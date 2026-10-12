@@ -83,7 +83,13 @@ export function CommentComposer({
           </>
         )}
       </p>
-      <Composer draft={draft} presentation="inline" focusRequest={1} onPosted={onPosted} />
+      <Composer
+        draft={draft}
+        presentation="inline"
+        placeholder={`Comment, or ask the agent about this ${targetLabels[kind]}…`}
+        focusRequest={1}
+        onPosted={onPosted}
+      />
     </div>
   );
 }

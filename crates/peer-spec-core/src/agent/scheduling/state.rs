@@ -53,6 +53,53 @@ pub(crate) fn options(
 ) -> Result<(EditingOptions, bool), WorkbenchError> {
     options_at(&store.connection, specification_id)
 }
+
+/// Schema 26 → 27: independent edit approval, in the store's transactional upgrade. Legacy rows
+/// follow the app preference; snapshots written by the earlier SPEC-015 pass move their approval
+/// field into the column without changing the remaining choices. Invalid approval is refused.
+pub(crate) fn upgrade_to_27(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    let invalid: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_specs WHERE options IS NOT NULL
+             AND json_type(options,'$.automatically_apply_edits') NOT IN('null','true','false'))
+         OR EXISTS(SELECT 1 FROM editing_defaults
+             WHERE json_type(options,'$.automatically_apply_edits') IS NOT NULL
+             AND json_type(options,'$.automatically_apply_edits') != 'null')",
+        [],
+        |r| r.get(0),
+    )?;
+    if invalid {
+        return Err(WorkbenchError::InvalidInput(
+            "Invalid stored automatic edit approval. Nothing was upgraded.".into(),
+        ));
+    }
+    connection.execute_batch(
+        "ALTER TABLE editing_specs ADD COLUMN automatically_apply_edits INTEGER CHECK(automatically_apply_edits IN(0,1));
+         UPDATE editing_specs SET automatically_apply_edits=json_extract(options,'$.automatically_apply_edits'),
+             options=json_remove(options,'$.automatically_apply_edits')
+             WHERE options IS NOT NULL AND json_type(options,'$.automatically_apply_edits') IS NOT NULL;
+         UPDATE editing_defaults SET options=json_remove(options,'$.automatically_apply_edits')
+             WHERE json_type(options,'$.automatically_apply_edits') = 'null';",
+    )?;
+    Ok(())
+}
+
+/// The specification's approval for edits admitted now: its own override, else the app's agent
+/// edit preference, as (override, effective). Existing captures retain their authority.
+pub(crate) fn automatically_apply_edits(
+    store: &Store,
+    specification_id: &str,
+) -> Result<(Option<bool>, bool), WorkbenchError> {
+    let own: Option<bool> = store.connection.query_row(
+        "SELECT automatically_apply_edits FROM editing_specs WHERE specification_id=?1",
+        [specification_id],
+        |r| r.get(0),
+    )?;
+    let effective = match own {
+        Some(value) => value,
+        None => crate::preferences::agent_edit_preferences(store)?.automatically_apply,
+    };
+    Ok((own, effective))
+}
 /// [`options`] through any connection, so a read can resolve a specification's effective options
 /// without the writer.
 pub(crate) fn options_at(
@@ -500,6 +547,8 @@ pub(super) fn activity(
         |r| r.get(0),
     )?;
     let (options, uses_app_default) = options(&state.store, Some(id))?;
+    let (automatically_apply_edits_override, automatically_apply_edits) =
+        automatically_apply_edits(&state.store, id)?;
     let compact_context = worker_provider(&state.store, &options)?.map(|p| p.compact_context());
     let effective_mode: EditingMode = decoded(effective.clone())?;
     let blocker = super::presentation::annotate(
@@ -531,6 +580,8 @@ pub(super) fn activity(
         mode_change_pending: effective != selected,
         options,
         uses_app_default,
+        automatically_apply_edits,
+        automatically_apply_edits_override,
         jobs,
         blocker,
         context_events,

@@ -59,7 +59,7 @@ describe("one agent status from core fields", () => {
     expect(agentStatusModel(bell.attention_count, page.counts.working).text).toBe("3 need you · 9 running");
     expect(agentStatusModel(0, page.counts.working).text).toBe("9 running");
   });
-  it("uses exclusive core groups and keeps row order, with attention not repeated as a reply", () => {
+  it("puts questions and reviews under Needs you in core order, with attention not repeated as a reply", () => {
     const needs = row("question", "NeedsInput", true);
     const review = row("review", "ReadyForReview");
     const working = row("working", "Working");
@@ -71,8 +71,7 @@ describe("one agent status from core fields", () => {
       attention_count: 1,
     });
     expect(sections).toEqual({
-      needsYou: [needs],
-      readyForReview: [review],
+      needsYou: [needs, review],
       working: [working],
       replies: [reply],
     });

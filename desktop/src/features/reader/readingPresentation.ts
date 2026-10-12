@@ -20,8 +20,8 @@ export function themeFonts(): ThemeFonts {
 
 /** The reading fonts in the order Settings offers them, with their names. */
 export const readerFontChoices: ReadonlyArray<{ value: ReaderFont; label: string }> = [
-  { value: "system_sans", label: "System sans" },
-  { value: "system_serif", label: "System serif" },
+  { value: "system_sans", label: "Sans" },
+  { value: "system_serif", label: "Serif" },
   { value: "monospace", label: "Monospace" },
   { value: "charter", label: "Charter" },
 ];

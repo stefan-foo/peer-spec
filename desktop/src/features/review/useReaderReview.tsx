@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Button, InlineNotice } from "../../components";
+import { InlineNotice } from "../../components";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import type { ContentSuggestions } from "../reader/ContentSurface";
 import { useReaderControls } from "../reader/ReaderControls";
@@ -247,6 +247,15 @@ export function useReaderReview(
     });
   const focusedIndex = traversable.findIndex((entry) => entry.id === selectedId);
   const position = focusedIndex < 0 ? null : { index: focusedIndex + 1, total: traversable.length };
+  const focusedEntry = traversable[focusedIndex];
+  // The bar's Accept and Reject act like A and R: only on a focused change of the shown document.
+  const focusedDecisions =
+    focusedEntry === undefined || controls.mode === "source" || held !== null
+      ? { accept: false, reject: false }
+      : {
+          accept: inlineDecision(focusedEntry, "accept") !== null,
+          reject: inlineDecision(focusedEntry, "reject") !== null,
+        };
   const toolbar = (
     <>
       {state.suggestions.length > 0 && (
@@ -257,6 +266,7 @@ export function useReaderReview(
           busy={busy}
           source={controls.mode === "source"}
           canShowRead={controls.canSwitchMode || traversable.length > 0}
+          file={path}
           position={position}
           canPrevious={adjacentPassage(traversable, selectedId, path, -1) !== null}
           canNext={adjacentPassage(traversable, selectedId, path, 1) !== null}
@@ -269,6 +279,10 @@ export function useReaderReview(
           onShowRead={() => {
             if (controls.canSwitchMode) controls.setMode("read");
             else if (traversable[0] !== undefined) go(traversable[0]);
+          }}
+          focused={focusedDecisions}
+          onDecideFocused={(kind) => {
+            decideFocused(kind);
           }}
           onDecide={(kind) => {
             void bulk(kind);
@@ -292,16 +306,18 @@ export function useReaderReview(
         />
       )}
       {held !== null && (
-        <InlineNotice severity="information">
-          {heldWording[held.kind]} in {held.entry.path}
-          <Button
-            variant="borderless"
+        <div className="reader-undo-toast" role="status">
+          <span>
+            {heldWording[held.kind]} in {held.entry.path}
+          </span>
+          <button
+            type="button"
             title={`Undo (${shortcutLabel({ key: "z" }, currentPlatform)})`}
             onClick={undo}
           >
             Undo
-          </Button>
-        </InlineNotice>
+          </button>
+        </div>
       )}
       <span className="reader-review-announcement" aria-live="polite">
         {state.suggestions.length === 0 ? announcement : ""}

@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
-import { createElement as h } from "react";
+import { createElement as h, useState } from "react";
 import { act } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { besidePosition } from "./anchoredOverlay";
 import { MenuButton } from "./MenuButton";
 import { click, mount, pressKey } from "./mountForTest";
+import { SegmentedControl } from "./SegmentedControl";
 
 function menus(container: HTMLElement): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>(".ps-menu")];
@@ -181,6 +182,97 @@ describe("MenuButton entries that keep the menu open", () => {
   });
 });
 
+describe("MenuButton content entries", () => {
+  it("exposes an independent switch as a checked menu checkbox", () => {
+    const onSelect = vi.fn();
+    const view = mount(
+      h(MenuButton, {
+        label: "Discussion actions",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange: vi.fn(),
+        actions: [
+          { label: "Auto-accept edits", checked: true, checkKind: "checkbox", keepOpen: true, onSelect },
+        ],
+      }),
+    );
+    const checkbox = view.container.querySelector('[role="menuitemcheckbox"]') as HTMLButtonElement;
+    expect(checkbox.getAttribute("aria-checked")).toBe("true");
+    click(checkbox);
+    expect(onSelect).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it("opens on an inline control when it is the only choice, preserving horizontal keys and Escape", () => {
+    const onOpenChange = vi.fn();
+    function ModelMenu() {
+      const [value, setValue] = useState("low");
+      return h(MenuButton, {
+        label: "Model",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange,
+        actions: [
+          { kind: "header", label: "Reasoning" },
+          {
+            kind: "control",
+            label: "Reasoning",
+            content: h(SegmentedControl, {
+              label: "Reasoning",
+              value,
+              onChange: setValue,
+              segments: [
+                { value: "low", label: "Low" },
+                { value: "high", label: "High" },
+              ],
+            }),
+          },
+        ],
+      });
+    }
+    const view = mount(h(ModelMenu));
+    expect(focused()).toBe("Low");
+    pressKey(document.activeElement as HTMLElement, "ArrowRight");
+    expect(focused()).toBe("High");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(focused()).toBe("High");
+    pressKey(document.activeElement as HTMLElement, "ArrowLeft");
+    expect(focused()).toBe("Low");
+    pressKey(document.activeElement as HTMLElement, "Escape");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Model");
+    view.unmount();
+  });
+
+  it("skips headers and reaches an inline control's tab stop with the arrow keys", () => {
+    const view = mount(
+      h(MenuButton, {
+        label: "Model",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange: vi.fn(),
+        actions: [
+          { kind: "header", label: "Model" },
+          { label: "Astra", checked: true, onSelect: () => undefined },
+          { kind: "header", label: "Reasoning", separated: true },
+          {
+            kind: "control",
+            label: "Reasoning",
+            content: h("button", { type: "button", tabIndex: 0, className: "level" }, "Low"),
+          },
+        ],
+      }),
+    );
+    expect(view.container.querySelectorAll(".ps-menu-header")).toHaveLength(2);
+    expect(focused()).toBe("Astra");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(document.activeElement?.className).toBe("level");
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(focused()).toBe("Astra");
+    view.unmount();
+  });
+});
+
 describe("besidePosition", () => {
   const viewport = { width: 800, height: 600 };
   const size = { width: 200, height: 100 };
@@ -208,6 +300,24 @@ describe("besidePosition", () => {
 });
 
 describe("MenuButton keyboard", () => {
+  it("keeps Escape local when every menu action is disabled", () => {
+    const onOpenChange = vi.fn();
+    const view = mount(
+      h(MenuButton, {
+        label: "Busy actions",
+        icon: h("span", null, "…"),
+        open: true,
+        onOpenChange,
+        actions: [{ label: "Save", disabled: true, onSelect: vi.fn() }],
+      }),
+    );
+    expect(document.activeElement?.getAttribute("role")).toBe("menu");
+    pressKey(document.activeElement as HTMLElement, "Escape");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Busy actions");
+    view.unmount();
+  });
+
   it("keeps activation keys from the row around it but passes application shortcuts and Escape on", () => {
     const view = mount(
       h(MenuButton, {
