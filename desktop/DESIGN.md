@@ -47,7 +47,7 @@ app; the sizes of the Swift reference below it are kept as background.
   (`SpecificationSwitcher.tsx`, Ctrl+P), the search field that opens the command palette, sharing, the
   agent status ("N need you · N running") and the Discussions toggle (Ctrl+Shift+D). Narrow bars
   shorten the search field to 120 px, then the agent status to its count, then the specification
-  name, by flex shrink weights in CSS. The navigator's pin button is in the title bar too.
+  name, by flex shrink weights in CSS. The navigator's pin button is in its header.
 - **Document bar** (`src/app/DocumentBar.tsx`), 36 tall, under the title bar while a specification
   is open: the document tabs and the Documents pop-up (`FileStrip.tsx`, improvement 66), then the
   comment control (pointer mode C, A, E), Read | Source, zoom and the View menu (`…`: zoom, Open in
@@ -73,12 +73,14 @@ app; the sizes of the Swift reference below it are kept as background.
   animate the content with a transform (FLIP, 200 ms, `panelMotion.ts`) and are instant under
   reduced motion.
 - **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`).
-- **Navigator** (`ProjectSidebar.tsx`, Ctrl+B): Home row, then a header with collapse or expand all
-  projects, search, project actions and Add project, then the projects. A project row is its name with
+- **Navigator** (`ProjectSidebar.tsx`, Ctrl+B): a header whose Projects heading opens the projects
+  menu, with collapse or expand all projects, search, Add project and the pin, then the Home row and
+  the projects. A project row is its name with
   a hover caret and a `…` menu; a specification row is one line with at most one state mark
   (amber dot, blue dot or spinner) and shows no document rows. Unpinned, it opens over the content
   from the shortcut, the toggle or a 300 ms hover at the window's left edge, and closes on Escape,
-  outside click or focus leaving. Footer: the repository control.
+  outside click or focus leaving. Footer: the repository control, the Theme menu and (Windows and
+  Linux) the Settings gear at the end.
 - **Document**: takes the remaining space (at least 560 px); the overview track (14 px) at its right
   edge replaces its scroll bar. Anchored discussions are avatar pins in the text; review changes are
   inline with a review bar.
@@ -245,7 +247,9 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
   buttons only (and form controls): icon buttons are borderless by default and cannot be bordered
   (SPEC-015 design alignment 3). **Toolbar**: borderless, 28 px square hit area (24 small) around a
   16 px glyph in secondary text that darkens on hover; a toggle that is on (`aria-pressed`) takes
-  the accent glyph on the `--color-accent-soft` fill, also while hovered. **Icon button**: square, borderless (or toolbar, or prominent for Send), needs an accessible label, which is also the tooltip; an
+  the accent glyph on the `--color-accent-soft` fill, also while hovered, except the title bar's
+  navigator and Discussions toggles, whose glyph is drawn filled in the primary text color with no
+  fill behind it (SPEC-015 design alignment 3, `TitleBar.css`). **Icon button**: square, borderless (or toolbar, or prominent for Send), needs an accessible label, which is also the tooltip; an
   optional `shortcut` is added to the tooltip in the platform's spelling (`Ctrl+Shift+O`, `⇧⌘O`).
   The tooltip (`Tooltip.tsx`, `useTooltip`) replaces the native `title`: it appears after the pointer
   rests for 500 ms and at once on keyboard focus (`:focus-visible`, so a click shows nothing); it
@@ -311,10 +315,10 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
 
 ## Motion
 
-Proposal section 5.2: `--dur-instant` 83 ms (press, hover-out), `--dur-fast` 120 ms (hover,
-tooltips, popover exit), `--dur-panel` 200 ms (panel pin and unpin, show and hide, drill-in),
-`--dur-slow` 250 ms (expand thread, Settings page), `--dur-glide` 110 ms (the target glide of a layout
-move); easings `--ease-enter` and `--ease-move` `cubic-bezier(0.2, 0, 0, 1)`.
+Proposal section 5.2: `--dur-fast` 120 ms (hover, tooltips, popover exit), `--dur-panel` 200 ms
+(panel pin and unpin, show and hide, drill-in), `--dur-slow` 250 ms (expand thread, Settings page);
+the proposal's `--dur-instant` (press) and `--dur-glide` (layout glide) are not defined because no
+control animates them; easings `--ease-enter` and `--ease-move` `cubic-bezier(0.2, 0, 0, 1)`.
 `--motion-duration-short` and `--motion-easing-standard` alias `--dur-fast` and `--ease-move`. Under
 `prefers-reduced-motion: reduce` every `--dur-*` becomes 0 ms, except opacity cross-fades, which use
 `--dur-fade` (120 ms).
@@ -387,7 +391,7 @@ status). Phosphor is closer to SF Symbols:
   and minus for zoom.
 
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
-no release since 2025-05, so instead of a dependency the geometry of the 55 glyphs in use is copied
+no release since 2025-05, so instead of a dependency the geometry of the 49 glyphs in use is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
 add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
@@ -429,6 +433,9 @@ Each is a deliberate departure, with its reason:
    "Saved" for 2 s, or the stored value back with the failure and Retry); text drafts use a footer
    with Revert and Save, a dot on the page in the navigation, and Save / Discard / Cancel when
    closing with unsaved text. The toolbar has no View options menu: Appearance lives in Settings. The navigation is 208 wide (175 in the native window) so that "Storage and diagnostics" stays on one line at the default font size, and the empty reasoning pop-up of a model row reads "Choose…" instead of "Choose reasoning" (the pop-up is 96 wide).
+   _(Superseded by 85: Settings is a full page with five sections, General, Agent (with Edits and
+   Safety), Prompts, Storage and diagnostics, and About; the panel size and page list here are
+   historical.)_
 10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
     520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
     across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs
@@ -598,7 +605,6 @@ Each is a deliberate departure, with its reason:
     is not flushed first, and an open reader is not paused while Git rewrites files. Closing a
     project already works the same way. Needs `repository_membership` in the host and a
     window-level checkout state.
-    _Superseded for the inline card by improvement 85 (SPEC-015): the card is retired, and the reader still scrolls, not its frame._
 
 56. **The reader, not its frame, scrolls, so the inline card is locked to its block** (2026-10-06,
     user report; conversations-review.md §4, T2.4, T3.2). _Problem:_ the inline discussion card
@@ -636,6 +642,7 @@ Each is a deliberate departure, with its reason:
     offset until the surface reports having applied the latest (`setReaderViewport`'s
     `scrollSequence`), so a held key does not jump back; the card still follows a horizontal
     scroll of a wide document by report.
+    _Superseded for the inline card by improvement 85 (SPEC-015): the card is retired, and the reader still scrolls, not its frame._
 
 57. **Queued requests are pending items by the composer, and a paused queue says so everywhere**
     (T4.5, SPEC-008 D41). Modelled on Claude Code's queued messages: a discussion's waiting requests
@@ -668,9 +675,9 @@ Each is a deliberate departure, with its reason:
     - _Disabled placeholders say why._ Open in editor, Choose an editor and Show outline stay
       (the layout is final, window layout above) with the tooltip "… (not available yet)" and the
       description "Not available yet", so they do not read as faults.
-    - _Panel shortcuts._ Ctrl+Shift+D (Cmd+Shift+D) shows or hides Discussions, Ctrl+Shift+N
-      Notifications and Ctrl+Shift+A Activity, shown in the buttons' tooltips. They are
-      keyboard-only until `menu.rs` lists them.
+    - _Panel shortcuts._ Ctrl+Shift+D (Cmd+Shift+D) shows or hides Discussions (keyboard only),
+      Ctrl+Shift+A opens Agent work and Ctrl+Shift+N Edit history; the last two are also in
+      `menu.rs`. The chords show in the buttons' tooltips.
     - _Accept all names what it accepts_ when it is more than one change: "Accept all 12 changes in
       3 files", from the displayed evidence. There is no extra confirmation.
     - _Destructive buttons._ Delete (discussion), Delete worktree and the recovery actions that
@@ -781,6 +788,8 @@ Each is a deliberate departure, with its reason:
     _(The split control is superseded by 66: both actions now sit in the View menu.)_
 65. **Home is a start page: "Waiting for you", a Home row and the last specification**
     (2026-10-08, SPEC-014 D6 and REQ-076, REQ-078.1; replaces the Home part of item 62).
+    _(Home's content is superseded by 85 and REQ-096: Needs you, Working, Continue and Shared with
+    you.)_
     - _Home._ While nothing is selected the reader's place shows a calm column: the title "Home",
       **New specification…** at its right (the existing Add specification dialog, disabled while no
       project has a location) and **Waiting for you**. _(Superseded for the composer by 76: Home
@@ -810,12 +819,10 @@ Each is a deliberate departure, with its reason:
       while the window is on Home, and the next specification the person shows replaces it. A
       restored (or linked) specification is shown inside its project, which expands for it; the
       expansion of other rows is not remembered across restarts.
-    - _Icon._ Home uses the start-page glyph until Phosphor's `House` is vendored (the registry
-      entry `home` then changes to it).
+    - _Icon._ Home uses Phosphor's `House` (the `home` meaning).
       _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
       session that continues where it stopped. Native app: an empty reader and no Home row; it starts
       with nothing selected.
-      _Partly superseded by improvement 85 (SPEC-015): the title bar keeps the breadcrumb, search and status; the file strip and View menu moved to the document bar._
 
 66. **Title bar: a file strip and a View menu** (2026-10-08, `design/experience-direction-2026-10-08.md`
     Direction D, increment 1). The breadcrumb is replaced by what the person needs to know and use:
@@ -865,7 +872,7 @@ Each is a deliberate departure, with its reason:
       when one is absent. No label prettifying and no overflow measuring remain (the pop-up ends a
       long path in an ellipsis). Ctrl+Tab and Ctrl+Shift+Tab step through the pop-up's order. The
       sidebar still lists the files.
-      _Superseded by improvement 85 (SPEC-015, D1): there is no Document | Discussions switch; discussions are a panel on the right._
+      _Partly superseded by improvement 85 (SPEC-015): the title bar keeps the breadcrumb, search and status; the file strip and View menu moved to the document bar._
 
 67. **Document and Discussions: two whole views of a specification** (2026-10-08,
     `design/discussions-layout-2026-10-08.md` Option 1, increment 1; SPEC-014 D8, D9 and T2.2).
@@ -919,6 +926,7 @@ Each is a deliberate departure, with its reason:
       (`ReaderDiscussionRail.swift`; see `mac-session.md` §28). _Later (SPEC-014 D10):_ Document
       gained that rail as the in-document overview beside the text (item 71); this view stays the
       full list of every discussion.
+      _Superseded by improvement 85 (SPEC-015, D1): there is no Document | Discussions switch; discussions are a panel on the right._
 
 68. **Suggestions live in the document, with a specification review bar** (2026-10-08,
     experience direction increment 3). Core-placed markup appears after its source block in Read;
@@ -979,7 +987,6 @@ Each is a deliberate departure, with its reason:
     and job details are retained in a dialog, and Settings retains mode and pause controls.
     Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
     Seen on screen only empty (toolbar e2e).
-    _Superseded by improvement 85 (SPEC-015): the in-document rail is retired; anchored discussions are pins in the text and the overview track marks them._
 
 71. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
     take much space on macOS, and it clearly shows where discussions are and gives easy access to
@@ -1009,7 +1016,7 @@ Each is a deliberate departure, with its reason:
     Focused validation, from `desktop/`:
     `npx vitest run src/features/reader src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
-    _Superseded by improvement 85 (SPEC-015) as item 71; the overview track at the scroll bar's place remains, restyled._
+    _Superseded by improvement 85 (SPEC-015): the in-document rail is retired; anchored discussions are pins in the text and the overview track marks them._
 
 72. **The discussion rail as cards beside their passages, and the overview left of the scroll bar**
     (2026-10-08, user: the rail was inferior to the native one, and "the discussion mark is right of
@@ -1029,6 +1036,7 @@ Each is a deliberate departure, with its reason:
     scroller, the frame, the rail and the card layer are 14 px narrower, which moves no text (the
     column is centred and its trailing padding is 24 to 64 px). Seen on screen in the discussions
     scenario (`05a-1500-rail*.png`, `01b-1200-rail*.png`, dark and light).
+    _Superseded by improvement 85 (SPEC-015) as item 71; the overview track at the scroll bar's place remains, restyled._
 73. **Title bar: tabs that read as navigation, quiet app name, whole parts that leave**
     (2026-10-08, user: "the current navbar doesn't look ideal"; refines item 66). The title,
     the tabs and the tools ran together as one line of similar grey text. Now: the app name is
@@ -1215,7 +1223,6 @@ src/features/collaboration src/features/discussions src/features/settings`; on s
     nothing is shared or the host shares no repository. The core decides what matches; the
     interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
 run src/features/collaboration`.
-    _Part (b), the one-icon Read and Source toggle, is superseded by improvement 85: the document bar has the Read | Source control again._
 
 84. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
     SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
@@ -1231,10 +1238,13 @@ run src/features/collaboration`.
     `currentColor`) because the vendored Phosphor set has no matching glyphs; the View menu keeps
     Read and Source with their shortcuts. (c) Home's sidebar row uses Phosphor's `House`
     (vendored now, replacing the start-page stand-in of improvement 65). (d) In the composer,
-    Send and Stop are round 19 px primary buttons (as tall as the small pop-ups), Refine is a
+    Send and Stop are round 19 px primary buttons (as tall as the small pop-ups; superseded by the
+    settings and composer alignment: Send is the prototype's 28 px rounded square and Stop a
+    labelled small button), Refine is a
     small bordered button with a sparkle. Keyboard behavior is unchanged. Focused validation:
     from `desktop/` `npx vitest run src/features/settings src/features/composer src/app`; on
     screen `node scripts/e2e/run.mjs agent-providers`.
+    _Part (b), the one-icon Read and Source toggle, is superseded by improvement 85: the document bar has the Read | Source control again._
 
 85. **The redesign: one navigator, the document, a Discussions panel** (2026-10-11, SPEC-015,
     `.specs/SPEC-015-desktop-app-redesign/`, prototype `design/v1-redesign/`). Replaces items 56
@@ -1266,8 +1276,7 @@ run src/features/collaboration`.
       Shared with you.
     - _Visual system._ Margin tokens, text roles at 4.5:1 or more, UI text at least 12 px, tooltips
       after 500 ms, motion tokens (see Colors, Elevation and layers, Motion).
-    - _Not built yet:_ the context meter (REQ-095), the sharing interface (REQ-093) and auto-accept
-      per person, and the One session strip above the discussion list (REQ-099.4).
+    - _Not built yet:_ the sharing interface (REQ-093) and auto-accept per person.
     - _Verification._ Real-window scenarios `navigator`, `toolbar`, `discussions-panel`, `discussions`,
       `comment-anywhere`, `review`, `reader`, `settings-page`, `settings`, `home`, `one-session` and
       `project-discussions` (`node scripts/e2e/run.mjs <scenario>` after `pwsh scripts/run-desktop.ps1

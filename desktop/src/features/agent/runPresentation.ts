@@ -188,11 +188,6 @@ const residualRiskTexts: Readonly<Record<ResidualRisk, string>> = {
 /** Where the documented residual risks are explained. */
 export const residualRiskDocument = "Agent file access in docs/features/agent-and-proposals.md";
 
-/** Whether the label is a caution that the person should see as such (a stronger signal than text alone). */
-export function isWeakEnforcement(enforcement: Enforcement): boolean {
-  return enforcement === "Unverified" || enforcement === "NotSandboxed";
-}
-
 export function toolClassLabel(toolClass: ToolClass): string {
   switch (toolClass) {
     case "ShellCommands":
