@@ -65,7 +65,6 @@
   align-items: baseline;
   min-width: 0;
   color: var(--color-text-secondary);
-  animation: agent-work-step-in 160ms var(--ease-enter);
 }
 
 .agent-work-verb {
@@ -103,14 +102,20 @@
   color: var(--color-text-tertiary);
 }
 
-/* The step the agent is on shimmers. */
-.agent-work-line li[data-live] code,
-.agent-work-line li[data-live] .agent-work-text {
-  color: transparent;
-  background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
-  background-size: 200% 100%;
-  background-clip: text;
-  animation: agent-work-shimmer 1.4s linear infinite;
+/* New steps slide in and the step the agent is on shimmers; Reduce Motion keeps them still. */
+@media (prefers-reduced-motion: no-preference) {
+  .agent-work-line li {
+    animation: agent-work-step-in 160ms var(--ease-enter);
+  }
+
+  .agent-work-line li[data-live] code,
+  .agent-work-line li[data-live] .agent-work-text {
+    color: transparent;
+    background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
+    background-size: 200% 100%;
+    background-clip: text;
+    animation: agent-work-shimmer 1.4s linear infinite;
+  }
 }
 
 @keyframes agent-work-shimmer {
@@ -136,14 +141,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .agent-work-line li,
-  .agent-work-line li[data-live] code,
-  .agent-work-line li[data-live] .agent-work-text {
-    color: var(--text);
-    background: none;
-    animation: none;
-  }
-
   .agent-work-chevron {
     transition: none;
   }

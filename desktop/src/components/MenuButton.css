@@ -69,9 +69,12 @@
   overflow: hidden;
 }
 .ps-menu-label small {
+  overflow: hidden;
   color: var(--text-3);
   font-size: 11.5px;
   line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ps-menu-detail,
 .ps-menu-shortcut,

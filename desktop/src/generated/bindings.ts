@@ -1102,6 +1102,11 @@ export type EditingActivity = {
 	uses_app_default: boolean,
 	/**  Effective specification approval before any discussion override; resolved by the core. */
 	automatically_apply_edits: boolean,
+	/**
+	 *  The specification's own "Auto-accept edits", or `None` while it follows the app's agent edit
+	 *  preference. Independent of [`Self::options`]: setting it never pins the other options.
+	 */
+	automatically_apply_edits_override: boolean | null,
 	jobs: EditingJob[],
 	/**
 	 *  Why a paused ordered queue does not continue; absent when the queue runs, is empty of
@@ -1195,12 +1200,6 @@ export type EditingOptions = {
 	worker_model: ModelRef | null,
 	worker_reasoning: string | null,
 	idle_context_minutes?: number | null,
-	/**
-	 *  Per-specification "Auto-accept edits": `None` follows the app's agent edit preference
-	 *  (`AgentEditPreferences`), which stays the only app-wide value; the app defaults snapshot
-	 *  never holds `Some`. Absent in snapshots written before it existed, which read as `None`.
-	 */
-	automatically_apply_edits?: boolean | null,
 };
 
 /**
@@ -1824,9 +1823,9 @@ export type PresentationPreferences = {
 	manual_project_order?: string[],
 	/**  Whether the navigator is pinned; an unpinned one opens over the content. */
 	navigator_pinned?: boolean,
-	/**  The pinned navigator's width in pixels, 200 to 480 ([`NAVIGATOR_WIDTH`]). */
+	/**  The pinned navigator's width in pixels, 200 to 360 ([`NAVIGATOR_WIDTH`]). */
 	navigator_width?: number,
-	/**  The pinned Discussions panel's width in pixels, 300 to 720 ([`DISCUSSIONS_PANEL_WIDTH`]). */
+	/**  The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]). */
 	discussions_panel_width?: number,
 	/**
 	 *  The ids of the projects collapsed in the navigator; every other project is expanded, so a

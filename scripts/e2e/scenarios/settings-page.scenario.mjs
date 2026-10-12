@@ -90,15 +90,22 @@ async function checkSearch(window) {
 
 async function changeReadingSize(window) {
   await window.clickByName("General", { role: "option" });
-  const slider = `${VIEW} input[aria-label="Reading size"]`;
-  await window.waitForSelector(slider);
-  const before = await window.evaluate(`document.querySelector(${JSON.stringify(slider)}).value`);
-  if (before !== "15") throw new StepFailure(`The reading size starts at ${before}; the default is 15.`);
-  await window.evaluate(`document.querySelector(${JSON.stringify(slider)}).focus()`);
-  for (let step = 0; step < 3; step += 1) await window.press("ArrowRight");
-  await window.waitUntil("the saved size to read 18 px", () =>
-    window.evaluate(`document.querySelector(${JSON.stringify(`${VIEW} .settings-size-value`)}).textContent === "18 px"`),
-  );
+  const value = `${VIEW} .settings-size-value`;
+  const increase = `${VIEW} button[aria-label="Increase reading size"]`;
+  await window.waitForSelector(value);
+  const before = await window.evaluate(`document.querySelector(${JSON.stringify(value)}).textContent`);
+  if (before !== "15 px") throw new StepFailure(`The reading size starts at ${before}; the default is 15 px.`);
+  // The stepper is disabled while a size is saved, so each step waits for the previous write.
+  for (let step = 1; step <= 3; step += 1) {
+    const expected = `${String(15 + step)} px`;
+    await window.click(increase);
+    await window.waitUntil(`the saved size to read ${expected}`, () =>
+      window.evaluate(`(() => {
+        const done = document.querySelector(${JSON.stringify(value)}).textContent === ${JSON.stringify(expected)};
+        return done && document.querySelector(${JSON.stringify(increase)}).disabled === false;
+      })()`),
+    );
+  }
   const preview = await window.evaluate(`getComputedStyle(document.querySelector(${JSON.stringify(`${VIEW} .settings-reading-preview`)})).fontSize`);
   if (preview !== "18px") throw new StepFailure(`The preview is ${preview}; expected 18px.`);
   await window.screenshot("03-reading");

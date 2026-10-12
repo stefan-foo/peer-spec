@@ -42,8 +42,8 @@ const previewText =
 /**
  * The Reading section of General (REQ-094.3, D11): font, size, line width and line spacing of
  * documents and discussion messages, with a live preview. Each control saves at once into the
- * presentation preferences; the size shows its value in the preview while it moves and saves when it
- * is released. The open documents and messages follow the saved values.
+ * presentation preferences; each size step updates the preview and saves immediately. The open
+ * documents and messages follow the saved values.
  */
 export function ReadingSettings(): ReactElement {
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
