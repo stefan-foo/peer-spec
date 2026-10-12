@@ -8,8 +8,14 @@ import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSes
 import { useHome } from "./HomeState";
 import { chooseProjectReason, chosenProject, projectMenuActions } from "./startComposerModel";
 
-/** The prompt of the empty start field. */
-const startPlaceholder = "Tell the agent what you need…";
+/** The prompt of the empty start field on Home: two examples of what the agent can do (prototype). */
+const homePlaceholder =
+  'Tell the agent what you need, e.g. "Draft a spec for cash-out limits" or "Which specs still use offset paging?"';
+
+/** The prompt of a project page's field. */
+function projectPlaceholder(label: string): string {
+  return `Tell the agent what you need in ${label}, e.g. "Draft a spec for usage limits"`;
+}
 
 /**
  * The start composer of Home and a project page (SPEC-014 D11, SPEC-015 D6, REQ-076.3–076.5): the
@@ -62,7 +68,7 @@ export function StartComposer({
     );
   }
   if (project === null) {
-    return <UnboundComposer selector={selector} />;
+    return <UnboundComposer selector={selector} placeholder={homePlaceholder} />;
   }
   if (start === undefined) {
     return (
@@ -87,6 +93,7 @@ export function StartComposer({
       key={start.draft.id}
       draft={start.draft}
       selector={selector}
+      placeholder={onChooseProject === undefined ? projectPlaceholder(project.label) : homePlaceholder}
       onPosted={(receipt) => {
         startDrafts.posted(project.id, start.draft.id);
         onPosted(project.id, receipt);
@@ -99,10 +106,12 @@ export function StartComposer({
 function ProjectStartComposer({
   draft,
   selector,
+  placeholder,
   onPosted,
 }: {
   draft: Draft;
   selector: ReactNode;
+  placeholder: string;
   onPosted: (receipt: SubmitReceipt) => void;
 }) {
   const { unboundText, setUnboundText } = useHome();
@@ -125,7 +134,7 @@ function ProjectStartComposer({
       <Composer
         draft={draft}
         presentation="start"
-        placeholder={startPlaceholder}
+        placeholder={placeholder}
         leading={selector}
         focusRequest={focusRequest}
         onPosted={onPosted}
@@ -139,7 +148,7 @@ function ProjectStartComposer({
  * for a project and says why in its tooltip. There is no draft yet, because a draft belongs to a project; the text
  * is kept by Home and moves into the project's composer when one is chosen.
  */
-function UnboundComposer({ selector }: { selector: ReactNode }) {
+function UnboundComposer({ selector, placeholder }: { selector: ReactNode; placeholder: string }) {
   const { unboundText, setUnboundText } = useHome();
   const reason = useId();
   return (
@@ -149,7 +158,7 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
           <textarea
             className="composer-input"
             aria-label="Message"
-            placeholder={startPlaceholder}
+            placeholder={placeholder}
             spellCheck
             rows={2}
             value={unboundText}
