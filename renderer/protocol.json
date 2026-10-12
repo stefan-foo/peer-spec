@@ -562,6 +562,17 @@
       },
       "purpose": "The measured height of a message transcript, so the host can size its view."
     },
+    "cycleFocus": {
+      "fields": {
+        "backward": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "string"
+        }
+      },
+      "purpose": "F6 or Shift+F6 in the Tauri frame asks the shell to focus the next or previous region. The shell owns region order; the macOS shim does not post it."
+    },
     "diagramViewports": {
       "fields": {
         "diagrams": {

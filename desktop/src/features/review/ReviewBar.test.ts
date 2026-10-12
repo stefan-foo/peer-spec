@@ -13,6 +13,7 @@ import { EntityCache } from "../../app/entityCache";
 describe("reader review controls", () => {
   it("names the specification-wide bulk scope and unplaced review, and announces a decision politely", () => {
     const onDecide = vi.fn();
+    const onDecideFocused = vi.fn();
     const onExactSource = vi.fn();
     const suggestion = {
       presentation: reviewPresentation(),
@@ -28,12 +29,15 @@ describe("reader review controls", () => {
       busy: false,
       source: false,
       canShowRead: true,
+      file: "requirements.md",
       position: { index: 2, total: 6 },
       canPrevious: false,
       canNext: true,
       onPrevious: vi.fn(),
       onNext: vi.fn(),
       onShowRead: vi.fn(),
+      focused: { accept: true, reject: true },
+      onDecideFocused,
       onDecide,
       onExactSource,
       canAccept: true,
@@ -42,11 +46,22 @@ describe("reader review controls", () => {
     };
     const view = mount(h(ReviewBar, props));
     expect(query(view.container, '[role="toolbar"]').getAttribute("aria-label")).toBe("Review suggestions");
-    expect(view.container.textContent).toContain("4 changes in requirements.md · 2 changes in design.md");
+    expect(query(view.container, ".reader-review-counts").title).toBe(
+      "4 changes in requirements.md · 2 changes in design.md",
+    );
+    expect(view.container.textContent).toContain("6 left · requirements.md");
     expect(view.container.textContent).toContain("1 suggestion cannot be shown in place");
     expect(query(view.container, ".reader-review-position").textContent).toBe("Change 2 of 6");
+    click(query(view.container, '[title="Accept the focused change (A)"]'));
+    expect(onDecideFocused).toHaveBeenCalledWith("accept");
     click(query(view.container, '[aria-label="Accept all 6 changes in 2 files in this specification"]'));
     expect(onDecide).toHaveBeenCalledWith("acceptAll");
+    // Reject all is the destructive entry of the ⋯ menu.
+    click(query(view.container, '[aria-label="More review actions"]'));
+    const rejectAll = query(document.body, '.ps-menu-item[data-destructive="true"]');
+    expect(rejectAll.textContent).toBe("Reject all 2 suggestions");
+    click(rejectAll);
+    expect(onDecide).toHaveBeenCalledWith("reject");
     click(query(view.container, '[aria-label="Review exact source for suggestion 1"]'));
     expect(onExactSource).toHaveBeenCalledWith(suggestion);
     expect(query(view.container, '[aria-live="polite"]').textContent).toBe("Change accepted.");
@@ -64,12 +79,15 @@ describe("reader review controls", () => {
       busy: false,
       source: false,
       canShowRead: true,
+      file: "requirements.md",
       position: { index: 1, total: 2 },
       canPrevious: false,
       canNext: true,
       onPrevious: vi.fn(),
       onNext: vi.fn(),
       onShowRead: vi.fn(),
+      focused: { accept: true, reject: true },
+      onDecideFocused: vi.fn(),
       onDecide: vi.fn(),
       onExactSource: vi.fn(),
       canAccept: true,

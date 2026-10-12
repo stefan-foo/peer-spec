@@ -26,9 +26,9 @@ export interface PopUpButtonProps<V extends string> {
 }
 
 /**
- * A pop-up button: a compact control with an accent chevron pill that opens a menu of choices.
- * It wraps the native select element, so the menu, type-ahead, arrow keys and screen reader
- * behavior are the operating system's own.
+ * A pop-up button in the prototype's combo look: a raised, bordered control with a quiet chevron
+ * at the end that opens a menu of choices. It wraps the native select element, so the menu,
+ * type-ahead, arrow keys and screen reader behavior are the operating system's own.
  */
 export function PopUpButton<V extends string>({
   label,
@@ -62,7 +62,7 @@ export function PopUpButton<V extends string>({
         ))}
       </select>
       <span className="ps-popup-chevrons">
-        <Icon name="popUp" size={size === "mini" ? 9 : 11} />
+        <Icon name="menu" size={size === "mini" ? 9 : 12} />
       </span>
     </span>
   );

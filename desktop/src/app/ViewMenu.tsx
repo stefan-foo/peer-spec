@@ -6,20 +6,22 @@ import { useReaderControls } from "../features/reader/ReaderControls";
 import { zoomLabel } from "../features/reader/readerState";
 import { useExternalOpening } from "../features/reader/useExternalOpening";
 import { currentPlatform, fileManagerLabel } from "../theme/platform";
-import { commandShortcutLabel } from "./appCommands";
+import { commandShortcutLabel, isAppCommandAvailable, runAppCommand } from "./appCommands";
 
 const readShortcut = commandShortcutLabel("read_mode");
 const sourceShortcut = commandShortcutLabel("source_mode");
 const zoomInShortcut = commandShortcutLabel("zoom_in");
 const zoomOutShortcut = commandShortcutLabel("zoom_out");
 const zoomActualShortcut = commandShortcutLabel("zoom_actual");
+const findShortcut = commandShortcutLabel("find_in_document");
 
 /**
  * The title bar's View menu (the `…` button, desktop/DESIGN.md improvements 65 and 81): the shown
  * document's presentation (Read and Source, the current one checked: the Read | Source control
  * leaves the bar in a narrow window, and this is where it stays reachable), its magnification (its
- * value, Zoom out, Zoom in, Actual size, which keep the menu open so a step can be repeated) and
- * the external actions Open in editor and Reveal in the platform's file manager. It acts through
+ * value, Zoom out, Zoom in, Actual size, which keep the menu open so a step can be repeated), Find in
+ * document (the Ctrl+F command, offered while it can act) and the external actions Open in editor
+ * and Reveal in the platform's file manager. It acts through
  * the same reader controls and the same core-checked opening as the keyboard shortcuts it lists.
  * It is drawn only while a document is shown.
  */
@@ -83,6 +85,15 @@ export function ViewMenu({ selected }: { selected: SelectedEntry | null }) {
             disabled: !reader.canZoom,
             keepOpen: true,
             onSelect: reader.zoomActual,
+          },
+          {
+            label: "Find in document",
+            shortcut: findShortcut,
+            separated: true,
+            disabled: !isAppCommandAvailable("find_in_document"),
+            onSelect: () => {
+              runAppCommand("find_in_document");
+            },
           },
           {
             label: "Open in editor",

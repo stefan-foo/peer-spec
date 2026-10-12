@@ -120,7 +120,7 @@ export function VisibleSpecificationsDialog({
           </span>
           <InfoButton
             title="About visible specifications"
-            details="Choose which specifications appear under this project in the sidebar. Hidden specifications keep their source, drafts and history. Your choices use relative paths and stay saved when branches change. Use All specifications to include newly discovered ones too."
+            details="Choose which specifications appear under this project in the navigator. Hidden specifications keep their source, drafts and history. Your choices use relative paths and stay saved when branches change. Use All specifications to include newly discovered ones too."
           />
         </div>
         {draft.kind === "loading" && <p className="dialog-note">Loading specifications…</p>}

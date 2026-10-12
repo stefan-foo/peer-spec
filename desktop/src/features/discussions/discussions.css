@@ -51,13 +51,9 @@
   background: var(--color-accent-soft);
 }
 
-/* Back: the disclosure glyph mirrored to point to the list. */
+/* Back to the list. */
 .discussions-panel-back {
   display: inline-flex;
-}
-
-.discussions-panel-back .ps-icon {
-  transform: scaleX(-1);
 }
 
 .discussions-panel-body {

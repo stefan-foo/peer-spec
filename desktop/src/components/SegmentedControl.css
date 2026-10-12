@@ -1,6 +1,6 @@
 /*
  * Segmented control: a translucent track with a raised selected segment (macOS segmented picker),
- * 22 px tall in total (19 px small).
+ * 24 px tall in total, small too (prototype `.mode`; `--size-control-height`).
  */
 .ps-segmented {
   box-sizing: border-box;

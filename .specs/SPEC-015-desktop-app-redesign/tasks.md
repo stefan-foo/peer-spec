@@ -37,6 +37,24 @@ Review fixes for `e0de801`, including draft preservation, focus ordering, hover 
 hidden reasoning recovery: [review evidence](evidence/settings-composer-review.md).
 The resolved preference contracts, typed upgrades, core ownership and focused validation:
 [model-contract evidence](evidence/settings-model-contracts.md).
+Design alignment 2 (2026-10-11):
+- Covers the 24 audit findings against the prototype, with the user's decisions: the prototype's
+  title bar order, the Agent work groups, the bold-weight icon approximation and a per-specification
+  **Auto-accept edits** owned by the core (its own `editing_specs` column, schema 27, independent of
+  the specification's options).
+- The evidence note marks each finding as fixed, partly or not done, with reasons and compatibility
+  notes: [design alignment 2](evidence/design-alignment-2.md).
+- Not done:
+  - "Done today"
+  - the prototype's footer in the switcher and Agent work
+  - element-level comment target names
+  - prose-level change diffs
+- Not run: the real-window scenarios.
+
+Correctness review (2026-10-12) finishes the interrupted review edits and the newly authorized
+360/520 width limits with core load clamping. Independent approval, schema-26 JSON migration,
+menu/iframe focus, accelerators and simplifications are recorded in
+[design alignment 2](evidence/design-alignment-2.md), including final validation and deferred checks.
 
 After a review of the running app: the title bar reserves the agent status and panel-toggle slots so the search field
 keeps its place across agent states and between Home and a specification (toolbar scenario asserts it); the needs-you
@@ -75,7 +93,7 @@ specifications.
   - Core: bounded provider-reported `RunWorkStep` / `RunWorkStepKind`, `run_work_steps(run_id)` (optional capture), stored in run snapshot JSON with `RunChanged` notices; no schema change. Observation timestamps require lifecycle reports; raw reasoning and tool/file output are excluded.
   - Integration: expose `run_work_steps` and its two types in Tauri; regenerate bindings there. Older builds can read runs but may discard this additive evidence on a run write; desktop/UI and real-provider validation remain deferred.
   - Core validation passed: `pwsh scripts/test-core.ps1 -p peer-spec-core <filter> --lib` for `work_steps`, `agent::providers::codex::session`, `agent::providers::claude::stream` and `agent::persistence`, using `peerspec-target-015core`. New tests cover reported metadata, raw-content exclusion, bounds, change notices, restart/stale-save preservation and turn ownership; formatting and diff checks passed.
-- [ ] **T11 Review triage keys** (S). REQ-092.
+- [x] **T11 Review triage keys** (S). REQ-092. Built: J/K and [/] traversal, A/R on the focused change, held decisions with Ctrl+Z undo (earlier increments). Design alignment 2 adds the floating review pill (Reject R, Accept A, Accept all, Reject all in ⋯) and the undo toast. Validated with vitest; real-window `review` scenario not run, see [design alignment 2](evidence/design-alignment-2.md).
 - [ ] **T18 One session mode** (L). REQ-099, DD-10. Core: route Ask to the worker context in this mode with origin routing, queue removal before read, mode switch rules; interface: third mode in the ⋯ menu and Settings, row states, session strip. Focused core tests for ordering, routing and mode switching; scenario `one-session`.
   - Desktop interface increment: shared mode picker and app default, origin worker-run/question presentation, composer destination and queued receipt labels, SCN-305 fake-provider scenario. Discussions-row/strip integration belongs to the concurrent panel work; context reads remain gated on SPEC-012. See [agent UI evidence](evidence/agent-ui.md).
   - Core decision: reuse `SingleWorker` for One session, preserving wire/enum values and the database schema. Ask and Edit retain separate FIFO jobs with origin routing; `session_position` includes the active request.

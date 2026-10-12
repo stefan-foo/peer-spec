@@ -7,7 +7,10 @@ import type { DiscussionInboxRow } from "../../generated/bindings";
 import type { WaitingForYou } from "../home/useWaitingForYou";
 import { AgentStatus } from "./AgentStatus";
 
-vi.mock("../../app/appCommands", () => ({ useAppCommand: vi.fn() }));
+vi.mock("../../app/appCommands", () => ({
+  useAppCommand: vi.fn(),
+  commandShortcutLabel: () => "Ctrl+Shift+A",
+}));
 vi.mock("../../app/useCoalescedRead", () => ({ useCoalescedRead: () => () => undefined }));
 vi.mock("../../app/workbenchData", () => ({
   useWorkbenchData: () => ({ cache: { subscribe: () => () => undefined } }),
@@ -100,11 +103,10 @@ describe("Agent Status popover", () => {
     expect(button.textContent).toContain("3 running");
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     click(button);
+    expect(query(mounted.container, '[role="dialog"] h2').textContent).toBe("Agent work");
     expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).toContain("Question");
-    expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).not.toContain("Review");
-    expect(query(mounted.container, 'section[aria-label="Ready for review"]').textContent).toContain(
-      "Review",
-    );
+    expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).toContain("Review");
+    expect(mounted.container.querySelector('section[aria-label="Ready for review"]')).toBeNull();
     expect(query(mounted.container, 'section[aria-label="Working"]').textContent).toContain("Working thread");
     expect(query(mounted.container, 'section[aria-label="Replies"]').textContent).toContain("Reply thread");
     expect(query(mounted.container, 'section[aria-label="Replies"]').textContent).not.toContain(

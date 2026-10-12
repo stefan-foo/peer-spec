@@ -67,13 +67,25 @@ export function unsentMessages(messages: ReadonlyArray<Message>): Message[] {
   return messages.filter((message) => message.sync === "Rejected" && message.person.is_self);
 }
 
+function workStepMarkup(step: WorkLineModel["steps"][number]): string {
+  const thought = step.kind === "ReasoningSummary";
+  const classes = [thought ? "work-thought" : "", step.live ? "work-live" : ""].filter((name) => name !== "");
+  const text = thought
+    ? `<span class="work-text">${escapeText(step.detail ?? step.label)}</span>`
+    : `<code>${escapeText(step.label)}</code>`;
+  return (
+    `<li${classes.length === 0 ? "" : ` class="${classes.join(" ")}"`}>` +
+    `<span class="work-verb">${escapeText(step.verb)}</span>${text}` +
+    (step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`) +
+    `${thought || step.detail === null ? "" : `<p>${escapeText(step.detail)}</p>`}</li>`
+  );
+}
+
+/** The work line of an agent reply: the summary, and the steps on a thin rail with a verb column. */
 function workMarkup(model: WorkLineModel): string {
   if (!model.visible) return "";
-  return `<details class="discussion-work-line"${model.active ? " data-active" : ""}><summary title="Duration of reported work, from provider step observation times">${escapeText(model.summary)}</summary><ol>${model.steps
-    .map(
-      (step) =>
-        `<li><span>${escapeText(step.label)}</span>${step.detail === null ? "" : `<p>${escapeText(step.detail)}</p>`}${step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`}</li>`,
-    )
+  return `<details class="discussion-work-line"${model.active ? " data-active open" : ""}><summary title="Duration of reported work, from provider step observation times">${escapeText(model.summary)}</summary><ol>${model.steps
+    .map(workStepMarkup)
     .join("")}</ol></details>`;
 }
 
@@ -86,16 +98,19 @@ function messageMarkup(
   const author = authorLabel(message.author, message.person);
   const agent = message.author !== "LocalHuman";
   const owner = message.person.is_self ? "you" : message.person.label;
-  const model = message.author === "LocalHuman" ? "" : ` (${message.author.Provider.model})`;
-  const authorTitle = agent ? `${author}${model} · for ${owner}` : author;
+  const model = message.author === "LocalHuman" ? null : message.author.Provider.model;
+  const authorTitle = model === null ? author : `${author} · ${model} · for ${owner}`;
   const times = messageTimes(message.recorded_at, now);
   const sync = syncText(message.sync);
   const shownTime = sync === null ? times.short : `${times.short} · ${sync.text}`;
   const timeTitle = sync === null ? times.full : `${sync.title}. ${times.full}`;
   return (
     `<article class="discussion-message"><header title="${escapeText(authorTitle)}">` +
-    `<strong>${escapeText(author)}</strong>${agent && shared ? `<span class="discussion-agent-owner">for ${escapeText(owner)}</span>` : ""}` +
-    `<span class="discussion-message-time" title="${escapeText(timeTitle)}">${escapeText(shownTime)}</span>` +
+    // The who-line (prototype `.msg .who`): "Agent", then "for you · model · 7:17" in quiet text.
+    `<strong>${escapeText(author)}</strong><span class="discussion-message-meta">` +
+    (agent && shared ? `<span class="discussion-agent-owner">for ${escapeText(owner)}</span> · ` : "") +
+    (model === null ? "" : `${escapeText(model)} · `) +
+    `<span class="discussion-message-time" title="${escapeText(timeTitle)}">${escapeText(shownTime)}</span></span>` +
     `</header><div class="discussion-message-body">${agent ? workMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime())) : ""}${message.html}</div></article>`
   );
 }
