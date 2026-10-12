@@ -80,7 +80,7 @@ export async function run(app) {
     await window.screenshot("01-thread-beside-document");
 
     // Expand: the thread takes the document area, which is inert; Escape restores it.
-    await window.clickByName("Expand", { role: "button" });
+    await window.clickByName("Expand thread", { role: "button" });
     await window.waitUntil("the thread to expand", async () => (await regions(window)).expanded);
     await settled(window);
     const expanded = await window.evaluate(`({
@@ -147,7 +147,7 @@ export async function run(app) {
     await window.press("Escape");
     await window.click(`${STRIP} button[aria-label="Session options"]`);
     await window.clickByName("Agent mode", { role: "menuitem" });
-    await window.clickByName("Separate sessions, edits at the same time", { role: "menuitemradio" });
+    await window.clickByName("Separate sessions", { role: "menuitemradio" });
     await window.waitUntil("the strip to leave with One session", () =>
       window.evaluate(`document.querySelector(${JSON.stringify(STRIP)}) === null`),
     );
@@ -166,11 +166,11 @@ export async function run(app) {
     if (unpinned.navigator !== "hidden" || unpinned.panel !== "column") {
       throw new StepFailure(`At 1000 px the navigator is ${String(unpinned.navigator)} and the panel ${String(unpinned.panel)}; expected hidden and column.`);
     }
-    await window.waitForName("Show sidebar", { role: "button" });
+    await window.waitForName("Toggle navigator", { role: "button" });
     await window.screenshot("04-navigator-unpinned-1000");
     await viewport(window, 1200, 800);
     await window.waitUntil("the navigator to return", async () => (await regions(window)).navigator === "column");
-    await window.waitForName("Unpin sidebar", { role: "button" });
+    await window.waitForName("Unpin navigator", { role: "button" });
     await window.screenshot("05-navigator-restored");
 
     // A narrow window floats the panel over the document, with Close.

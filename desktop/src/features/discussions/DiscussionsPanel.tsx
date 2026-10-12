@@ -1,10 +1,10 @@
 import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
 
-import { runAppCommand } from "../../app/appCommands";
+import { runAppCommand, useAppCommand } from "../../app/appCommands";
 import { Icon, IconButton, type MenuAction, MenuButton } from "../../components";
 import { useSpecificationEditing } from "../editing/useEditing";
 import { tokenMilliseconds } from "../../app/panelMotion";
-import { agentModeActions } from "./agentModeMenu";
+import { agentModeActions, autoAcceptActions } from "./agentModeMenu";
 import { DiscussionList } from "./DiscussionList";
 import {
   useDiscussionActions,
@@ -104,6 +104,11 @@ export function DiscussionsPanel({
   const showsThread = threadOpen && (unposted !== undefined || selectedId !== null);
   const { onExpandedChange } = placement;
   const pinned = placement.pinned && !placement.temporarilyFloating;
+  // Ctrl+Shift+Enter expands the open thread over the document, and restores it (§7.3).
+  const toggleExpanded = useCallback(() => {
+    onExpandedChange(!placement.expanded);
+  }, [onExpandedChange, placement.expanded]);
+  useAppCommand("expand_thread", toggleExpanded, showsThread && shown);
 
   // The thread slides in when the panel drills into it; focus follows the way it was opened.
   const shownThread = showsThread ? (unposted?.id ?? selectedId) : null;
@@ -156,7 +161,9 @@ export function DiscussionsPanel({
   };
 
   const menuActions: MenuAction[] = [
+    { kind: "header", label: "Agent for this specification" },
     ...agentModeActions(editing),
+    ...autoAcceptActions(editing),
     {
       label: "Resolve all…",
       separated: true,

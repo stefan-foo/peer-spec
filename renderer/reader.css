@@ -515,24 +515,33 @@ html.discussion-pins .discussion-source-focused { outline: none; background: non
   }
 }
 
-/* Suggested source remains selectable content; accept/reject controls are native siblings. */
+/*
+ * Suggested source remains selectable content; accept/reject controls are native siblings. The
+ * change reads as the prototype's change block (`.chgblk`): a 1 px ring card, removed text struck
+ * through on a red tint and added text on a green tint. The diff stays by line: the core reports
+ * changed lines, not changed words.
+ */
 .peer-spec-proposal-diff {
-  font: 0.9em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
-  border-radius: 6px;
+  font: 0.9em/1.5 ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, CanvasText 14%, transparent);
   overflow-x: auto;
   margin-block: 8px 0;
+  padding-block: 6px;
 }
 .peer-spec-proposal-row { display: flex; white-space: pre; min-width: max-content; }
-.peer-spec-proposal-number { display: inline-grid; grid-template-columns: 3ch 3ch; gap: 1ch; text-align: right; padding-inline: 0.5em; opacity: 0.65; user-select: none; }
+.peer-spec-proposal-number { display: inline-grid; grid-template-columns: 3ch 3ch; gap: 1ch; text-align: right; padding-inline: 0.5em; opacity: 0.55; user-select: none; }
 .peer-spec-proposal-sign { width: 1.5em; text-align: center; user-select: none; }
 .peer-spec-proposal-source { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
-.peer-spec-proposal-diff { --removed: #b42332; --added: #176b35; }
-@media (prefers-color-scheme: dark) {
-  .peer-spec-proposal-diff { --removed: #ff8a8a; --added: #79d99b; }
+.peer-spec-proposal-diff {
+  --removed: light-dark(#b42318, #ff9e95);
+  --removed-fill: light-dark(#fdecec, rgba(248, 96, 86, 0.15));
+  --added: light-dark(#17663a, #86dca8);
+  --added-fill: light-dark(#e7f5ec, rgba(63, 185, 107, 0.16));
 }
-.peer-spec-proposal-removed { background: color-mix(in srgb, var(--removed) 15%, Canvas); }
-.peer-spec-proposal-added { background: color-mix(in srgb, var(--added) 15%, Canvas); }
+.peer-spec-proposal-removed { color: var(--removed); background: var(--removed-fill); }
+.peer-spec-proposal-removed .peer-spec-proposal-source { text-decoration: line-through; text-decoration-thickness: 1px; }
+.peer-spec-proposal-added { color: var(--added); background: var(--added-fill); }
 .peer-spec-proposal-removed .peer-spec-proposal-sign { color: var(--removed); }
 .peer-spec-proposal-added .peer-spec-proposal-sign { color: var(--added); }
 .peer-spec-proposal-line-ending { opacity: 0.65; font-style: italic; }

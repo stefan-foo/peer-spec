@@ -1,6 +1,7 @@
 /*
- * Buttons: macOS bordered rounded button (22 px regular, 19 small, 16 mini), accent-filled
- * prominent button, borderless button and the borderless toolbar item.
+ * Buttons in the prototype's `.btn` look: 24 px, radius 6, a 1 px line border on the raised fill,
+ * weight 500, no shadow, the border darkening on hover (16 px mini); the accent-filled prominent
+ * button, the borderless button and the borderless toolbar item (`.ib`, accent when pressed).
  */
 .ps-button {
   box-sizing: border-box;
@@ -14,13 +15,14 @@
   padding: 0 var(--space-3-5);
   font: inherit;
   font-size: var(--font-size-body);
+  font-weight: 500;
   line-height: var(--line-height-tight);
   color: var(--color-text);
   white-space: nowrap;
   background: var(--color-control);
-  border: 0.5px solid var(--color-control-border);
+  border: 1px solid var(--color-control-border);
   border-radius: var(--radius-medium);
-  box-shadow: var(--shadow-control);
+  box-shadow: none;
   cursor: default;
   user-select: none;
   transition:
@@ -32,7 +34,7 @@
   min-height: var(--size-control-height-small);
   padding: 0 var(--space-3);
   font-size: var(--font-size-caption);
-  border-radius: var(--radius-small);
+  border-radius: var(--radius-medium);
 }
 
 .ps-button[data-size="mini"] {
@@ -56,7 +58,7 @@
 }
 
 .ps-button:hover:not(:disabled) {
-  background: var(--color-control-hover);
+  border-color: var(--text-3);
 }
 
 .ps-button:active:not(:disabled) {
@@ -76,11 +78,12 @@
 .ps-button[data-variant="prominent"] {
   color: var(--color-accent-text);
   background: var(--color-accent);
-  border-color: transparent;
+  border-color: var(--color-accent);
 }
 
 .ps-button[data-variant="prominent"]:hover:not(:disabled) {
   background: var(--color-accent);
+  border-color: var(--color-accent);
   filter: brightness(1.08);
 }
 
@@ -92,6 +95,7 @@
 .ps-button[data-variant="prominent"]:disabled {
   color: var(--color-text-disabled);
   background: var(--color-control);
+  border-color: var(--color-control-border);
 }
 
 /* Destructive: the bordered button with red text and border, for an action that cannot be undone. */
@@ -111,6 +115,7 @@
 .ps-button[data-variant="borderless"]:hover:not(:disabled),
 .ps-button[data-variant="toolbar"]:hover:not(:disabled) {
   background: var(--color-borderless-hover);
+  border-color: transparent;
 }
 
 .ps-button[data-variant="borderless"]:active:not(:disabled),
@@ -144,8 +149,10 @@
   color: var(--color-text);
 }
 
-.ps-button[data-variant="toolbar"][aria-pressed="true"] {
+.ps-button[data-variant="toolbar"][aria-pressed="true"],
+.ps-button[data-variant="toolbar"][aria-pressed="true"]:hover:not(:disabled) {
   color: var(--color-accent);
+  background: var(--color-accent-soft);
 }
 
 .ps-button[data-variant="toolbar"]:disabled {

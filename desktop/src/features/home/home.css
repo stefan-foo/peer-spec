@@ -45,6 +45,12 @@
   font-weight: var(--font-weight-semibold);
 }
 
+/* "2 need you · 2 working" under the title (prototype `.pg .sub`). */
+.home-subtitle {
+  margin: 2px 0 0;
+  color: var(--color-text-secondary);
+}
+
 /* The start composer: the discussion composer as a card, its project the first control of its row. */
 .home-start-composer .composer[data-presentation="start"] {
   padding: var(--space-3);
@@ -186,6 +192,15 @@
 
 .home-row-kind:empty {
   display: none;
+}
+
+/* A Working row's state: the spinner and the reported working time ("0:42"). */
+.home-row-working {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .home-row-kind[data-attention="Question"] {
@@ -491,6 +506,7 @@ td.home-table-changes {
 }
 
 .sidebar-home-row[data-selected="true"] {
+  font-weight: var(--font-weight-medium);
   background: var(--color-selection-inactive);
 }
 

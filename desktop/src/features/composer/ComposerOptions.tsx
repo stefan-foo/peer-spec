@@ -1,27 +1,18 @@
 import { type ReactElement, useCallback, useRef, useState } from "react";
 
-import { Icon, type MenuAction, MenuPopup } from "../../components";
+import { Icon, type MenuAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
 import { agentModelKey, capitalized, modelKey } from "../settings/agentChoice";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
 
-/** What the message's provider session may use: the Settings switches, which a message does not override. */
-function integrationsText(configuration: {
-  mcp_servers_enabled?: boolean;
-  plugins_enabled?: boolean;
-  skills_enabled?: boolean;
-}): string {
-  const state = (enabled: boolean | undefined): string => (enabled === false ? "off" : "on");
-  return `Integrations from Settings: MCP servers ${state(configuration.mcp_servers_enabled)}, plugins ${state(configuration.plugins_enabled)}, skills ${state(configuration.skills_enabled)}`;
-}
-
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
- * (`conversations-review.md` §6.2). The menu lists the models the provider advertises (hidden models
- * and levels of Settings > Agent > Advanced are not offered), the reasoning efforts of the chosen
- * model, Refresh models, the integrations the message uses and Refine prompt. Choosing saves the
+ * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The one menu lists, under a "Model"
+ * header, the models the provider advertises (hidden models and levels of Settings > Agent > Advanced
+ * are not offered), then under "Reasoning" the chosen model's levels as an inline segmented control,
+ * then Refresh models and Refine prompt; it carries no footnote. Choosing saves the
  * discussion's own selection and leaves the Settings defaults alone. The launch discovers the
  * models (SPEC-014 D12); until a discovery settled with models the menu offers to load them.
  * Discovery never happens because a composer rendered. A composer without agent controls (a
@@ -93,6 +84,8 @@ export function ComposerOptions({
       },
     });
   } else {
+    // A sole shown model is not a choice: its name is the chip, and the menu starts at Reasoning.
+    if (!onlyModel) actions.push({ kind: "header", label: "Model" });
     for (const model of onlyModel ? [] : available) {
       actions.push({
         id: `model:${agentModelKey(model)}`,
@@ -107,19 +100,25 @@ export function ComposerOptions({
     if (selected !== undefined) {
       const levels = selected.reasoning_efforts;
       if (levels.length > 1 || !levels.includes(effort)) {
-        actions.push({
-          label: "Reasoning effort",
-          separated: true,
-          disabled: modelsBusy,
-          submenu: levels.map((level) => ({
-            id: `effort:${level}`,
-            label: capitalized(level),
-            checked: level === effort,
-            onSelect: () => {
-              choose(selected, level);
-            },
-          })),
-        });
+        actions.push(
+          { kind: "header", label: "Reasoning", separated: !onlyModel },
+          {
+            kind: "control",
+            label: "Reasoning",
+            content: (
+              <SegmentedControl
+                label="Reasoning"
+                segments={levels.map((level) => ({ value: level, label: capitalized(level) }))}
+                value={effort}
+                disabled={modelsBusy}
+                onChange={(level) => {
+                  choose(selected, level);
+                  close();
+                }}
+              />
+            ),
+          },
+        );
       }
     }
     actions.push({
@@ -130,10 +129,6 @@ export function ComposerOptions({
         models.discover();
       },
     });
-  }
-  const integrations = models.configuration;
-  if (integrations !== undefined && integrations !== null) {
-    actions.push({ label: integrationsText(integrations), disabled: true, onSelect: close });
   }
   actions.push({
     label: "Refine prompt",

@@ -36,8 +36,9 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
   return (
     <IconButton
       variant="toolbar"
-      label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
+      label="Toggle navigator"
       aria-expanded={sidebarVisible}
+      aria-pressed={sidebarVisible}
       aria-controls="shell-navigator"
       data-focus-key="navigator-toggle"
       shortcut={sidebarShortcut}
@@ -56,35 +57,16 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
 export function SidebarTitleBar({
   chrome,
   onToggleSidebar,
-  pinned,
-  temporarilyUnpinned,
-  onPinnedChange,
   appMenuVisible = false,
 }: {
   chrome: WindowChrome;
   onToggleSidebar: () => void;
-  /** The saved choice. */
-  pinned: boolean;
-  temporarilyUnpinned: boolean;
-  onPinnedChange: (pinned: boolean) => void;
   appMenuVisible?: boolean;
 }) {
-  const pinnedNow = pinned && !temporarilyUnpinned;
   return (
     <div className="titlebar titlebar-sidebar" {...dragRegion(chrome)}>
-      {currentPlatform !== "macos" && appMenuVisible && <AppMenu />}
       <SidebarToggle onToggle={onToggleSidebar} sidebarVisible />
-      <span className="titlebar-sidebar-space" />
-      <IconButton
-        variant="toolbar"
-        label={pinnedNow ? "Unpin sidebar" : "Pin sidebar"}
-        aria-pressed={pinnedNow}
-        disabled={temporarilyUnpinned}
-        icon={<Icon name="pin" filled={pinnedNow} />}
-        onClick={() => {
-          onPinnedChange(!pinned);
-        }}
-      />
+      {currentPlatform !== "macos" && appMenuVisible && <AppMenu />}
     </div>
   );
 }
@@ -228,12 +210,12 @@ export function TitleBar({
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
       <div className="toolbar" role="toolbar" aria-label="Main toolbar">
-        {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
         {showNavigatorToggle && (
           <div className="toolbar-leading">
             <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
           </div>
         )}
+        {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
         <Breadcrumb
           home={home}
           selected={selected}
@@ -254,7 +236,7 @@ export function TitleBar({
                 aria-controls="shell-panel"
                 data-focus-key="panel-toggle"
                 shortcut={discussionsShortcut}
-                icon={<Icon name="discussions" />}
+                icon={<Icon name="panel" />}
                 onClick={onTogglePanel}
               />
               {needsYouCount !== null && (
