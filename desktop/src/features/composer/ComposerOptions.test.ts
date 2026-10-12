@@ -56,8 +56,17 @@ describe("composer model control", () => {
     ];
     const container = render();
     const chip = query(container, ".composer-chip");
-    expect(chip.textContent).toBe("Astra · low");
+    expect(chip.textContent).toBe("Astra · Low");
     expect(container.querySelector("button, [aria-haspopup], [tabindex]")).toBeNull();
+  });
+
+  it("reads the provider's display name and the capitalised level, the level apart from the shrinking name", () => {
+    state.snapshot.model.reasoning_effort = "medium";
+    const container = render();
+    const chip = query(container, "button.composer-chip");
+    expect(chip.textContent).toBe("Astra · Medium");
+    expect(query(chip, ".composer-chip-name").textContent).toBe("Astra");
+    expect(query(chip, ".composer-chip-level").textContent).toBe("· Medium");
   });
 
   it("offers only shown models and reasoning even when the saved level has become hidden", () => {

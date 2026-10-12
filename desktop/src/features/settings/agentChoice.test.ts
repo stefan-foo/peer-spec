@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentConfiguration, AgentModel, AgentSetup, AgentSwitches } from "../../generated/bindings";
-import { describeChoice, pairForModel, selectionWithDefault, updatedText, withSwitch } from "./agentChoice";
+import {
+  describeChoice,
+  pairForModel,
+  reasoningLabel,
+  selectionWithDefault,
+  updatedText,
+  withSwitch,
+} from "./agentChoice";
 
 function model(id: string, efforts: string[], fallback: string): AgentModel {
   return {
@@ -102,5 +109,16 @@ describe("saving a default model", () => {
 describe("the update time", () => {
   it("says when the models were loaded", () => {
     expect(updatedText(new Date(2026, 9, 6, 14, 2), "en-GB")).toBe("Updated 14:02");
+  });
+});
+
+describe("the reasoning labels", () => {
+  it("words each effort the way every picker does", () => {
+    expect(["low", "medium", "high", "xhigh"].map(reasoningLabel)).toEqual([
+      "Low",
+      "Medium",
+      "High",
+      "Very high",
+    ]);
   });
 });

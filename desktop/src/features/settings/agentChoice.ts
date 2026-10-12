@@ -26,9 +26,14 @@ export function agentModelKey(model: AgentModel): string {
   return modelKey({ provider: model.provider, model_id: model.id });
 }
 
-/** "high" becomes "High". */
-export function capitalized(value: string): string {
-  return value === "" ? value : `${value.charAt(0).toUpperCase()}${value.slice(1)}`;
+/**
+ * A reasoning effort as every picker words it: "high" becomes "High", and the provider's `xhigh`
+ * reads "Very high" (the prototype's label), so the chip, the menu, the defaults and the models
+ * table agree.
+ */
+export function reasoningLabel(effort: string): string {
+  if (effort === "xhigh") return "Very high";
+  return effort === "" ? effort : `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`;
 }
 
 /** The two pop-ups of a model choice: what they list and show. */
@@ -72,7 +77,7 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
       modelValue: models === null ? key : unsetValue,
       effortOptions:
         models === null
-          ? [{ value: saved.reasoning_effort, label: capitalized(saved.reasoning_effort) }]
+          ? [{ value: saved.reasoning_effort, label: reasoningLabel(saved.reasoning_effort) }]
           : [{ value: unsetValue, label: "—", disabled: true }],
       effortValue: models === null ? saved.reasoning_effort : unsetValue,
       unavailable,
@@ -80,7 +85,7 @@ export function describeChoice(saved: ModelPair | null, models: readonly AgentMo
   }
   const efforts: PopUpOption<string>[] = found.reasoning_efforts.map((effort) => ({
     value: effort,
-    label: capitalized(effort),
+    label: reasoningLabel(effort),
   }));
   if (!found.reasoning_efforts.includes(saved.reasoning_effort)) {
     efforts.unshift({ value: unsetValue, label: "Choose…", disabled: true });

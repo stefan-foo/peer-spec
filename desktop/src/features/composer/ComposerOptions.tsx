@@ -2,7 +2,7 @@ import { type ReactElement, useCallback, useRef, useState } from "react";
 
 import { Icon, type MenuAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
-import { agentModelKey, capitalized, modelKey } from "../settings/agentChoice";
+import { agentModelKey, modelKey, reasoningLabel } from "../settings/agentChoice";
 import { useAgentModels } from "./AgentModels";
 import type { ComposerSession } from "./composerSession";
 import { useComposerSnapshot } from "./ComposerSessions";
@@ -10,7 +10,7 @@ import { useComposerSnapshot } from "./ComposerSessions";
 /**
  * The model and reasoning effort of this message as a text chip, and the menu behind it
  * (`conversations-review.md` §6.2, SPEC-015 prototype `.mmenu`). The one menu lists, under a "Model"
- * header, the models the provider advertises (hidden models and levels of Settings > Agent > Advanced
+ * header, the models the provider advertises (hidden models and levels of Settings > Agent > Models
  * are not offered), then under "Reasoning" the chosen model's levels as an inline segmented control,
  * then Refresh models and Refine prompt; it carries no footnote. Choosing saves the
  * discussion's own selection and leaves the Settings defaults alone. The launch discovers the
@@ -58,7 +58,21 @@ export function ComposerOptions({
   const name =
     selected?.display_name ??
     (current === null || current.model_id === "" ? "Choose model" : current.model_id);
-  const chipText = models.discovering ? "Loading models…" : effort === "" ? name : `${name} · ${effort}`;
+  const level = reasoningLabel(effort);
+  // The text for assistive technology and the tooltip: the whole choice, never shortened.
+  const chipText = models.discovering ? "Loading models…" : level === "" ? name : `${name} · ${level}`;
+  // On screen the model name gives way first, and the reasoning level is never cut.
+  const chipLabel = (
+    <>
+      <span className="composer-chip-name">{models.discovering ? "Loading models…" : name}</span>
+      {!models.discovering && level !== "" && (
+        <>
+          {" "}
+          <span className="composer-chip-level">· {level}</span>
+        </>
+      )}
+    </>
+  );
 
   const choose = (model: AgentModel, reasoning: string) => {
     session.setModel({
@@ -108,7 +122,7 @@ export function ComposerOptions({
             content: (
               <SegmentedControl
                 label="Reasoning"
-                segments={levels.map((level) => ({ value: level, label: capitalized(level) }))}
+                segments={levels.map((level) => ({ value: level, label: reasoningLabel(level) }))}
                 value={effort}
                 disabled={modelsBusy}
                 onChange={(level) => {
@@ -149,9 +163,9 @@ export function ComposerOptions({
         <span
           className="composer-chip"
           data-choice="none"
-          title="Only this model and reasoning level are shown (Settings › Agent › Advanced)"
+          title="Only this model and reasoning level are shown (Settings › Agent › Models)"
         >
-          <span className="composer-chip-text">{chipText}</span>
+          {chipLabel}
         </span>
       </span>
     );
@@ -177,7 +191,7 @@ export function ComposerOptions({
           }
         }}
       >
-        <span className="composer-chip-text">{chipText}</span>
+        {chipLabel}
         <Icon name="menu" size={11} />
       </button>
       {open && (
