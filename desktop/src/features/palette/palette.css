@@ -100,13 +100,6 @@
   background: var(--color-selection-active);
 }
 
-.command-palette-row-icon {
-  display: inline-flex;
-  flex: 0 0 16px;
-  justify-content: center;
-  color: var(--color-text-secondary);
-}
-
 /* The label and the detail clip with an ellipsis; the shortcut keeps its width at the end. */
 .command-palette-row-label,
 .command-palette-row-detail {
@@ -147,7 +140,6 @@
     background: Highlight;
   }
 
-  .command-palette-row[data-selected="true"] .command-palette-row-icon,
   .command-palette-row[data-selected="true"] .command-palette-row-detail,
   .command-palette-row[data-selected="true"] .command-palette-row-shortcut {
     color: inherit;

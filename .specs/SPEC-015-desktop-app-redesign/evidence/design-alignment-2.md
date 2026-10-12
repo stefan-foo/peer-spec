@@ -15,13 +15,18 @@ its diff, kept what matched, fixed what did not, and finished the work.
 - **Icons.** Phosphor bold geometry is not installed, and vendoring more glyphs was not approved.
   `Icon` approximates the bold weight with an 8-unit, round-joined `currentColor` outline on the
   256 grid. `panel` and `back` are mirrored glyphs.
-- **Per-specification "Auto-accept edits"** (commit `546a2ae`):
-  - `EditingOptions.automatically_apply_edits: Option<bool>` is stored in the existing JSON
-    `editing_specs.options`. There is no schema change.
-  - The core resolves the effective value in `scheduling/state.rs` and `agent/capture.rs`, in this
-    order: discussion composer choice, then specification, then app default.
-  - `EditingActivity.automatically_apply_edits` exposes the effective value. App defaults reject an
-    override.
+- **Per-specification "Auto-accept edits"** (commit `546a2ae`, made independent in the review
+  pass below):
+  - The override is its own nullable column, `editing_specs.automatically_apply_edits` (schema 27,
+    `scheduling::upgrade_to_27`, inside the store's transactional upgrade).
+    `EditingOptions` does not carry it, so setting or clearing it never pins the specification's
+    other options.
+  - The core resolves the effective value when an edit request is admitted
+    (`scheduling::automatically_apply_edits`, used by `agent/capture.rs`), in this order:
+    discussion composer choice, then specification, then app default.
+  - `EditingActivity` exposes `automatically_apply_edits` (effective) and
+    `automatically_apply_edits_override`. The command is
+    `save_specification_automatic_edit_approval` (core, FFI and Tauri, revision-guarded).
   - Tauri bindings were regenerated with `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1`.
   - The Discussions panel ⋯ menu shows a switch row: "App default: on/off" or "Overrides the app
     default", plus "Use app default".
@@ -51,26 +56,75 @@ its diff, kept what matched, fixed what did not, and finished the work.
 | 19 | Agent work popover | Partly | 420 px, "Agent work", muted "all projects", close button, and the groups above. **Not done:** Done today and the prototype footer (concurrency limit, notifications), for which there is no core data. |
 | 20 | Icons | Partly | See Decisions. `more` and the panel glyph are fixed. The bold weight is approximated with a stroke, not true bold geometry. |
 | 21 | Command palette | Fixed | Decorative row icons removed; neutral selection. |
-| 22 | Layout | Partly | Overlay navigator radius `0 10px 10px 0`. Floating panel has radius 10, 4 px under the title bar, 8 px right and bottom. **Not done:** maximum widths 360 and 520. The core owns `NAVIGATOR_WIDTH` 200..=480 and `DISCUSSIONS_PANEL_WIDTH` 300..=720. Narrowing them would make saved preferences fail validation, which is a persistence decision. Codex's UI-only change was reverted. |
+| 22 | Layout | Fixed | Overlay navigator radius `0 10px 10px 0`. Floating panel has radius 10, 4 px under the title bar, 8 px right and bottom. The user authorized core maxima of 360/520 on 2026-10-12. Wider saved widths are reduced on load; widths below the minimum remain invalid. See the width-limit commit and focused load/save tests. |
 | 23 | Loading and empty states | Fixed | LoadingStatus appears after 300 ms. A 2 px progress line runs under the document bar after 300 ms (static under reduced motion). The empty list reads "No discussions yet". |
 | 24 | Stop, About | Fixed | A labelled "Stop" button sits beside Send while running. "Network activity" is collapsed under "What Peer Spec connects to". |
 
 ## Compatibility
 
-- **Older builds cannot read new option snapshots.** `EditingOptions` keeps
-  `serde(deny_unknown_fields)`, and the new field is always serialized, as `null` when inherited.
-  An older build reading `editing_specs.options` written by this build will reject it. Older
-  snapshots without the field read as "follows the app default".
-- **Setting an override pins the whole snapshot.** Setting the switch saves the displayed options
-  snapshot. That specification then stops following later app changes to its mode and conflict
-  defaults (`uses_app_default` becomes false). This is the existing per-specification options
-  model.
+- **Schema 27.** Older builds refuse an upgraded store as newer, unmodified. Legacy rows have
+  no override and follow the app default. The earlier alignment commits stored approval inside
+  `EditingOptions` JSON, including null in app defaults. The transactional upgrade moves that
+  specification value into the independent column and removes the obsolete JSON field from
+  specification options and app defaults. All other choices are preserved; malformed approval
+  refuses the upgrade without changes. An earlier explicitly saved options snapshot stays explicit:
+  its prior authoring intent cannot be inferred. No file format or source history changes.
 - **Shared change-block style.** The restyled change block in `renderer/reader.css` also applies in
   the macOS app.
-- **Shortcut moves.** Agent work is now Ctrl+Shift+A and Edit history is now Ctrl+Shift+N.
-  Neither is in `menu.rs`.
+- **Shortcut moves.** Agent work is Ctrl+Shift+A and Edit history is Ctrl+Shift+N, in both the
+  native View menu and the palette. Their handlers remain shared with the keyboard routes.
+- **Renderer protocol.** Additive `cycleFocus` message with generation and boolean `backward`:
+  Tauri's iframe forwards F6/Shift+F6 to the shell. Older validators reject this message. The app
+  packages its matching protocol, validator and shim together; macOS does not send it.
+- **Widths.** Same presentation JSON fields and database schema. Load clamps only above the new
+  maxima (navigator 360, panel 520); save continues to validate both bounds. Load never rewrites
+  the file. A subsequent preference save persists the reduced widths.
 
-## Validation
+## Correctness review — 2026-10-12
+
+Reviewed `c553e7e..HEAD` and the interrupted reviewer's uncommitted edits. Kept the independent
+core approval command, revision checks, UI/FFI mappings, native selects, keyboard selection priority,
+mirrored glyph stylesheet, review button names and e2e stepper selectors. No dependencies installed.
+
+1. **Issue 1 — Auto-accept inheritance (fixed).** Approval is independent of `EditingOptions`.
+   Setting/clearing it does not pin mode/conflict handling or remove an explicit options snapshot.
+   Focused tests cover app-default changes, admission capture, discussion precedence, stale
+   revisions, reopen and independent options saves. A schema column is used because the existing
+   options live in SQLite and revision-guarded writes must stay atomic; a separate file would split
+   that transaction, while a JSON envelope would change the existing options representation.
+2. **Issue 2 — Width limits (fixed).** Core 200..=360 / 300..=520, matching `windowLayout.ts`;
+   load clamps wider saved values, preserves other choices and rejects below-minimum widths.
+   The separate width increment covers 480/720, just-over-maximum and `u32::MAX` stored widths,
+   read-only load, subsequent save, invalid minima and rejection of oversized new saves.
+3. **Issue 3 — Menu focus (fixed).** Control-only model menus receive focus on their reasoning
+   segment; horizontal arrows stay with the segments and vertical arrows navigate the menu.
+   All-disabled menus receive focus so Escape stays local; ArrowDown opens the trigger.
+   Auto-accept exposes its on/off state as a menu checkbox to assistive technology.
+4. **Issue 4 — Renderer appearance (fixed).** Shared diff colours use the selected colour scheme
+   rather than OS preference. Tauri prose spacing remains host-only. The shared diff stays a
+   selectable line diff with native actions; no macOS layout or renderer targeting changes.
+5. **Issue 5 — Accelerators (fixed).** Native View menu now lists Agent work and Show edit history
+   with Ctrl+Shift+A / Ctrl+Shift+N. Keyboard and palette tests guard routing and collisions.
+6. **Issue 6 — Earlier alignment stores (fixed).** Schema 26 JSON approval (null/false/true) migrates
+   without losing options. Tests cover real prior-schema upgrade, invalid data refusal, column/data
+   rollback and the older-version gate.
+7. **Issue 7 — F6 inside the iframe (fixed).** Generation-checked Tauri messages ask the shell to
+   cycle focus; iframe keys do not bubble. Tests cover forwarding, modifiers, superseded generation
+   and document/panel focus order. The shell remains the owner of region order.
+
+**Simplifications.** Removed stale question navigation, palette icons, back-glyph wrappers,
+slider styles, duplicated border radius and hover token. Removed the unused Circle glyph,
+appearance-sample tokens, obsolete sidebar/inspector metrics, unused prose/elevation/motion aliases
+and unused diff/anchor tokens from the desktop theme; renderer tokens stay with their owner.
+Reduced-motion work steps retain readable text without animation. Updated the design guide.
+
+**Not fixed / not implemented.** The original partial findings 3, 9, 14, 19 and 20 remain for the
+reasons in the table: no prose-level diffs, missing target kinds, no completion-time data, missing
+switcher actions/failure surface, and no approved bold glyph input. The NOT-approved items remain
+untouched: pin authors, message mode/place labels, blue cursor/CSP changes, vendored icons and
+removal of Settings info buttons. Real-window and macOS verification remain pending.
+
+## Earlier validation report (before this review)
 
 Passed:
 
@@ -94,3 +148,65 @@ Not run (real window): `pwsh scripts/run-desktop.ps1 -BuildOnly`, then
 Visual fidelity, the sliding indicator, the review pill placement, the progress line and dark mode
 are unverified on screen. The `peer-spec-ffi` mapping was not compiled, because it only builds on
 macOS: `./scripts/test-core.sh -p peer-spec-ffi`.
+
+## Final review validation — 2026-10-12 (Windows)
+
+All Rust tests used `pwsh scripts/test-core.ps1`, `RUSTC_WRAPPER=""` and
+`CARGO_TARGET_DIR=%LOCALAPPDATA%\peerspec-target-015core`. Before the first build:
+`cargo clean -p peer-spec-core -p peer-spec-ffi -p peer-spec-desktop`.
+
+Passed (expected test names confirmed):
+
+- `pwsh scripts/test-core.ps1 -p peer-spec-core specification_auto_accept --lib` — six tests:
+  `specification_auto_accept_overrides_inherits_and_captures_effective_approval`,
+  `specification_auto_accept_persists_and_legacy_rows_follow_default`,
+  `specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_default`,
+  `specification_auto_accept_upgrade_rolls_back_column_data_and_version_on_failure`,
+  `specification_auto_accept_upgrade_moves_alignment_json_approval_without_losing_options`,
+  `specification_auto_accept_upgrade_refuses_invalid_json_approval_unmodified`.
+- `pwsh scripts/test-core.ps1 -p peer-spec-core automatic_edit_approval --lib` —
+  `automatic_edit_approval_is_frozen_at_admission_and_informs_provider_context`.
+- `pwsh scripts/test-core.ps1 -p peer-spec-core panel_widths_clamp_on_load --lib` —
+  `panel_widths_clamp_on_load_and_reject_below_minimum`.
+- `pwsh scripts/test-core.ps1 -p peer-spec-core layout_and_reading_preferences --lib` —
+  `layout_and_reading_preferences_default_round_trip_and_reject_out_of_range_values`.
+- `PEER_SPEC_UPDATE_RENDERER_PROTOCOL=1` with
+  `pwsh scripts/test-core.ps1 -p peer-spec-core renderer_protocol --lib` — regenerated protocol,
+  thirteen tests passed, including `focus_cycling_requires_a_boolean_direction_and_current_generation`.
+- `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1` with
+  `pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings --lib` — regenerated bindings, two tests.
+  `pwsh scripts/test-core.ps1 -p peer-spec-desktop editing_options_use_the_core_wire_format --lib`
+  — one test. CEF used the existing prepared cache (`CEF_PATH=%LOCALAPPDATA%\peerspec-cef`).
+- In `desktop/`: `node node_modules/typescript/bin/tsc --noEmit -p tsconfig.json`,
+  `node node_modules/eslint/bin/eslint.js .`,
+  `node node_modules/prettier/bin/prettier.cjs --check .`.
+- `node node_modules/vitest/vitest.mjs run --configLoader native --no-cache` — 126 files, 623 tests.
+  After the last all-disabled menu fix: the same command with `src/components/MenuButton.test.ts`
+  — thirteen tests; focused ESLint and full typecheck passed again. The corrected keyboard-fixture
+  constructor was also rechecked with its focused test (one passed).
+- `node --check` for `renderer/hosts/tauri.js` and the e2e scenarios `fixture-project.mjs`,
+  `settings-page.scenario.mjs`, `toolbar.scenario.mjs`, `discussions-panel.scenario.mjs`.
+- `cargo fmt --all --check` and `git diff --check`.
+- With regeneration disabled, the desktop `bindings` tests (two) and
+  `renderer_protocol::tests::checked_in_protocol_matches_the_constants` (one) passed again,
+  verifying the checked-in generated outputs.
+
+The existing `desktop/node_modules` junction was kept throughout validation and then removed with
+`cmd /c rmdir desktop\node_modules`. No npm install or changes to the main checkout were made.
+
+Initial validation failures were resolved: capture fixtures needed permission to use the platform
+temporary directory; Vite's default bundled config tried to write through the junction into the
+main checkout, so native config loading and disabled test caching avoided that write; two test
+fixtures needed lint corrections; CEF_PATH initially named the extracted tree rather than the
+documented cache root. No source workaround or dependency installation was used.
+
+Not run: a real app-window build/run or e2e scenarios. Next on Windows:
+`pwsh scripts/run-desktop.ps1 -BuildOnly`, then
+`node scripts/e2e/run.mjs toolbar navigator discussions-panel review home settings-page agent-providers`.
+Check both themes and representative widths, menu/native accelerator focus, F6 from the document,
+review pill/toast placement and reduced motion. Unit/static checks do not establish these UI properties.
+
+Not run on this Windows host: the macOS FFI build and WebKit window checks. Next on an Apple Silicon
+Mac: `./scripts/test-core.sh -p peer-spec-ffi`,
+`CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`, then `./scripts/test-native-reader.sh`.
+Shared diff appearance and native source selection/actions remain visually unverified there.

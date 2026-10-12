@@ -7,11 +7,6 @@ impl Workbench {
     /// Saves defaults for future jobs/specifications without changing captured or effective selections.
     pub fn save_editing_options(&self, value: EditingOptions) -> Result<(), WorkbenchError> {
         value.validate()?;
-        if value.automatically_apply_edits.is_some() {
-            return Err(WorkbenchError::InvalidInput(
-                "App edit approval is saved through agent edit preferences.".into(),
-            ));
-        }
         let state = self.writer()?;
         state.store.connection.execute(
             "UPDATE editing_defaults SET options=?1 WHERE id=1",
@@ -32,6 +27,28 @@ impl Workbench {
         {
             let state = self.writer()?;
             let changed=state.store.connection.execute("UPDATE editing_specs SET options=?2,revision=revision+1 WHERE specification_id=?1 AND revision=?3",params![id,value.map(|v|serde_json::to_string(&v)).transpose()?,revision])?;
+            if changed != 1 {
+                return Err(stale());
+            }
+            publish_editing(&state, id)?;
+        }
+        self.editing_activity(id)
+    }
+    /// Saves the specification's own "Auto-accept edits", or `None` to follow the app's agent edit
+    /// preference again; its other options keep following the app defaults or their own snapshot.
+    /// Applies to edits admitted afterwards; `revision` is the activity revision the person saw.
+    pub fn save_specification_automatic_edit_approval(
+        &self,
+        id: &str,
+        value: Option<bool>,
+        revision: i64,
+    ) -> Result<EditingActivity, WorkbenchError> {
+        {
+            let state = self.writer()?;
+            let changed = state.store.connection.execute(
+                "UPDATE editing_specs SET automatically_apply_edits=?2,revision=revision+1 WHERE specification_id=?1 AND revision=?3",
+                params![id, value, revision],
+            )?;
             if changed != 1 {
                 return Err(stale());
             }

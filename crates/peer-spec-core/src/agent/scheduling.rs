@@ -30,7 +30,7 @@ pub use presentation::{QueueBlocker, QueueBlockerKind, QueuePauseReason};
 pub(super) use session_controls::require_ask_available;
 pub(crate) use state::{
     SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
-    upgrade_to_14, upgrade_to_18,
+    upgrade_to_14, upgrade_to_18, upgrade_to_27,
 };
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{

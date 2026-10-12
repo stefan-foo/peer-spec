@@ -44,11 +44,13 @@ export function autoAcceptActions(editing: EditingState): MenuItemAction[] {
   const { activity, busy, actions } = editing;
   if (activity === null) return [];
   const effective = activity.automatically_apply_edits;
-  const override = activity.options.automatically_apply_edits ?? null;
+  const override = activity.automatically_apply_edits_override;
   const entries: MenuItemAction[] = [
     {
       id: "auto-accept",
       label: "Auto-accept edits",
+      checked: effective,
+      checkKind: "checkbox",
       separated: true,
       description:
         override === null ? `App default: ${effective ? "on" : "off"}` : "Overrides the app default",
