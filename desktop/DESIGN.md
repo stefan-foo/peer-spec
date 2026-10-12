@@ -417,8 +417,8 @@ Each is a deliberate departure, with its reason:
    2026-10-06, `design/settings-proposal.md`). The native Settings window becomes a modal panel
    with a left navigation of seven pages in groups (General | Agent, Agent edits, Agent safety,
    Prompts | Storage and diagnostics, About), opened with Ctrl+, (Cmd+, from the macOS app menu)
-   and, on Windows and Linux, from a gear icon at the start of the sidebar's footer row, left of
-   the Git control. The panel is 720 x 560 (the native window is 720 x 480) and never taller than
+   and, on Windows and Linux, from the app menu and the palette (the gear in the navigator footer
+   was removed in SPEC-015 design alignment 3; the footer holds the branch and a Theme menu). The panel is 720 x 560 (the native window is 720 x 480) and never taller than
    the window minus 48 (the window minimum is 900 x 600, as in the native app): the page content scrolls inside
    the panel, the header and a draft footer stay. Pages that are not built yet say so in one
    sentence and have no controls. Choice controls save when changed, with a row status (spinner,

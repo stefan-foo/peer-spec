@@ -96,9 +96,8 @@ describe("Models table", () => {
   it("filters the table by the search text, by name or identifier", () => {
     const view = mount(h(ModelVisibilitySettings, { picker, onSaved: vi.fn() }));
     const search = queryOf(view.container, 'input[aria-label="Search models"]', HTMLInputElement);
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
     act(() => {
-      setValue?.call(search, "boreal");
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(search, "boreal");
       search.dispatchEvent(new Event("input", { bubbles: true }));
     });
     const names = [...view.container.querySelectorAll(".settings-table-row .settings-table-label")].map(
