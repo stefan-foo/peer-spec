@@ -24,6 +24,8 @@
 //!   background refreshes they call for.
 //! - the [`ProviderCache`] keeps provider discovery and compatibility results per executable and
 //!   configuration (a leaf lock, never held across provider work).
+//! - the [`ProviderLimitsStore`] keeps each provider's account limits in memory (SPEC-012 D4; a
+//!   leaf lock, never held across provider work or while publishing).
 //!
 //! Closing (`Workbench::close`, T4.6): [`CoreState::close`] takes the writer state out of its
 //! mutex, closes the read pool, checkpoints the log and drops the store, which releases the
@@ -48,8 +50,8 @@
 //! Slow commands follow prepare → commit: inputs are gathered through the read pool or the
 //! published catalog, slow work runs with no lock, and a short `BEGIN IMMEDIATE` transaction on the
 //! writer revalidates generations, revisions and identities before it commits.
-use crate::agent::ProviderCache;
 use crate::agent::scheduling::QueueWakeups;
+use crate::agent::{ProviderCache, ProviderLimitsStore};
 use crate::change_feed::{ChangeFeed, ChangeKind, SettingsArea};
 use crate::diagnostics_log::Attachment;
 use crate::instrumentation::{Histogram, HistogramSnapshot};
@@ -93,6 +95,7 @@ pub(crate) struct CoreState {
     watch: Arc<ProjectWatchSet>,
     recovery: RecoveryRegistry,
     provider_cache: ProviderCache,
+    provider_limits: ProviderLimitsStore,
     writer_hold: Histogram,
     directory: PathBuf,
 }
@@ -220,6 +223,7 @@ impl CoreState {
             watch: Arc::new(ProjectWatchSet::new()),
             recovery,
             provider_cache: ProviderCache::default(),
+            provider_limits: ProviderLimitsStore::default(),
             writer_hold: Histogram::new(),
             directory,
         })
@@ -296,6 +300,11 @@ impl CoreState {
     /// Cached provider discovery and compatibility results.
     pub(crate) fn provider_cache(&self) -> &ProviderCache {
         &self.provider_cache
+    }
+
+    /// Account limits held in memory for every provider.
+    pub(crate) fn provider_limits(&self) -> &ProviderLimitsStore {
+        &self.provider_limits
     }
 
     /// Releases storage deterministically (see the module documentation): waits for the current
