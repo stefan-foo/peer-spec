@@ -1175,6 +1175,13 @@ export type EditingActivity = {
 	mode_change_pending: boolean,
 	options: EditingOptions,
 	uses_app_default: boolean,
+	/**  Effective specification approval before any discussion override; resolved by the core. */
+	automatically_apply_edits: boolean,
+	/**
+	 *  The specification's own "Auto-accept edits", or `None` while it follows the app's agent edit
+	 *  preference. Independent of [`Self::options`]: setting it never pins the other options.
+	 */
+	automatically_apply_edits_override: boolean | null,
 	jobs: EditingJob[],
 	/**
 	 *  Why a paused ordered queue does not continue; absent when the queue runs, is empty of
@@ -1996,9 +2003,9 @@ export type PresentationPreferences = {
 	manual_project_order?: string[],
 	/**  Whether the navigator is pinned; an unpinned one opens over the content. */
 	navigator_pinned?: boolean,
-	/**  The pinned navigator's width in pixels, 200 to 480 ([`NAVIGATOR_WIDTH`]). */
+	/**  The pinned navigator's width in pixels, 200 to 360 ([`NAVIGATOR_WIDTH`]). */
 	navigator_width?: number,
-	/**  The pinned Discussions panel's width in pixels, 300 to 720 ([`DISCUSSIONS_PANEL_WIDTH`]). */
+	/**  The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]). */
 	discussions_panel_width?: number,
 	/**
 	 *  The ids of the projects collapsed in the navigator; every other project is expanded, so a
@@ -2365,8 +2372,12 @@ export type ReaderFont = "system_sans" | "system_serif" | "monospace" | "charter
 /**  The reading line spacing. */
 export type ReaderLineSpacing = "compact" | "comfortable";
 
-/**  The reading line width: narrow 60, medium 70 or wide 90 characters. */
-export type ReaderMeasure = "narrow" | "medium" | "wide";
+/**
+ *  The reading line width: narrow 60, medium 70 or wide 90 characters, or full, which sets no
+ *  maximum and fills the reading area. A build older than `full` cannot read preferences saved
+ *  with it (the file's unknown-variant refusal), the same as for any other added value.
+ */
+export type ReaderMeasure = "narrow" | "medium" | "wide" | "full";
 
 /**
  *  The documents the person read most recently, newest first, one entry per document and at

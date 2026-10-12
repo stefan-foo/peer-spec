@@ -14,7 +14,7 @@ import {
 describe("agent modes", () => {
   it("offers the three modes of a specification, in sentence case", () => {
     expect(modeChoices.map((choice) => [choice.value, choice.label])).toEqual([
-      ["ParallelSessions", "Separate sessions, edits at the same time"],
+      ["ParallelSessions", "Separate sessions"],
       ["SequentialSessions", "Separate sessions, edits in order"],
       ["SingleWorker", "One session"],
     ]);

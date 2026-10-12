@@ -125,7 +125,7 @@ export function Gallery(): ReactElement {
           panes={[
             {
               id: "sidebar",
-              label: "Projects sidebar",
+              label: "Navigator",
               defaultSize: 310,
               minSize: 250,
               maxSize: 440,

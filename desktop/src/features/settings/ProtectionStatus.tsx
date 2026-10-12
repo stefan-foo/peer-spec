@@ -1,7 +1,7 @@
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import { useSettingsChanged } from "../../app/useSettingsChanged";
-import { Button, InfoButton, InlineNotice } from "../../components";
+import { Button, InlineNotice } from "../../components";
 import type { ContainmentStatusView } from "../../generated/bindings";
 import { containmentStatus } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
@@ -9,6 +9,7 @@ import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { ContainmentMatrix, EnforcementTag } from "../agent/ContainmentMatrix";
 import { operatingSystemLabel } from "../agent/runPresentation";
 import { Searchable } from "./Searchable";
+import { SettingsSection } from "./SettingsSection";
 import "../agent/agent.css";
 
 const info = {
@@ -81,33 +82,35 @@ export function ProtectionStatus(): ReactElement {
 
   return (
     <Searchable terms={protectionSearchTerms}>
-      <div className="settings-heading">
-        <h3>Protection</h3>
-        <InfoButton title={info.title} details={info.details} />
-      </div>
-      <div className="settings-protection-line">
-        {check.kind === "ready" && check.status.expected.weakest_label !== null && (
-          <>
-            {/* Without Codex's answer the label is the matrix's alone, not a verified result. */}
-            {!("Unavailable" in check.status.provider) && (
-              <EnforcementTag enforcement={check.status.expected.weakest_label} />
-            )}
-            <span className="settings-secondary">
-              {`Policy ${String(check.status.expected.policy_version)} on ${operatingSystemLabel(check.status.expected.operating_system)}`}
-            </span>
-          </>
+      <SettingsSection
+        title="Protection"
+        description="The limits the operating system enforces for agent runs."
+        info={info}
+      >
+        <div className="settings-protection-line">
+          {check.kind === "ready" && check.status.expected.weakest_label !== null && (
+            <>
+              {/* Without Codex's answer the label is the matrix's alone, not a verified result. */}
+              {!("Unavailable" in check.status.provider) && (
+                <EnforcementTag enforcement={check.status.expected.weakest_label} />
+              )}
+              <span className="settings-secondary">
+                {`Policy ${String(check.status.expected.policy_version)} on ${operatingSystemLabel(check.status.expected.operating_system)}`}
+              </span>
+            </>
+          )}
+          {check.kind === "checking" && <span className="settings-secondary">Checking…</span>}
+          <span className="settings-spacer" />
+          {check.kind === "checking" && <Button onClick={cancel}>Cancel</Button>}
+          <Button disabled={check.kind === "checking"} onClick={start}>
+            {check.kind === "ready" || check.kind === "failed" ? "Check again" : "Check protection"}
+          </Button>
+        </div>
+        {check.kind === "failed" && (
+          <InlineNotice title="Protection could not be read">{check.message}</InlineNotice>
         )}
-        {check.kind === "checking" && <span className="settings-secondary">Checking…</span>}
-        <span className="settings-spacer" />
-        {check.kind === "checking" && <Button onClick={cancel}>Cancel</Button>}
-        <Button disabled={check.kind === "checking"} onClick={start}>
-          {check.kind === "ready" || check.kind === "failed" ? "Check again" : "Check protection"}
-        </Button>
-      </div>
-      {check.kind === "failed" && (
-        <InlineNotice title="Protection could not be read">{check.message}</InlineNotice>
-      )}
-      {check.kind === "ready" && <ProtectionResult status={check.status} stale={check.stale} />}
+        {check.kind === "ready" && <ProtectionResult status={check.status} stale={check.stale} />}
+      </SettingsSection>
     </Searchable>
   );
 }

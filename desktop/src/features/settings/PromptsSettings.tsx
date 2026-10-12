@@ -1,7 +1,7 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
-import { Button, InfoButton, InlineNotice, SegmentedControl } from "../../components";
+import { Button, InlineNotice, SegmentedControl } from "../../components";
 import type { AgentPromptSettings } from "../../generated/bindings";
 import { locateSkillMentions } from "../../ipc/composer";
 import { describeFailure, hasHost } from "../../ipc/host";
@@ -26,6 +26,7 @@ import {
   withTemplate,
 } from "./prompts";
 import { SettingsPage } from "./SettingsPage";
+import { SettingsSection } from "./SettingsSection";
 
 import "./PromptsSettings.css";
 
@@ -184,99 +185,106 @@ export function PromptsSettings(): ReactElement {
         />
       }
     >
-      <div className="settings-heading">
-        <h3>Comment prompts</h3>
-        <InfoButton
-          title="About comment prompts"
-          details={
+      <SettingsSection
+        title="Comment prompts"
+        description="The wording behind Ask, Request edit and Steer."
+        info={{
+          title: "About comment prompts",
+          details:
             defaults === null
               ? commentPromptsInfo
-              : `${commentPromptsInfo} Configuration file: ${defaults.file_path}`
-          }
-        />
-      </div>
-      {loadFailure !== null && (
-        <div className="settings-row-notice">
-          <InlineNotice>{loadFailure}</InlineNotice>
-          <Button
-            onClick={() => {
-              setRetries((count) => count + 1);
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-      {templates !== null && defaults !== null && (
-        <>
-          <SegmentedControl<PromptAction>
-            label="Action"
-            segments={promptActions}
-            value={action}
-            disabled={comment.saving}
-            onChange={(next) => {
-              setAction(next);
-              setPreview(null);
-              setPreviewFailure(null);
-            }}
-          />
-          <textarea
-            className="settings-code-editor"
-            aria-label={`${actionLabel} prompt template`}
-            spellCheck={false}
-            disabled={comment.saving}
-            value={text}
-            onChange={(event) => {
-              editTemplate(event.target.value);
-            }}
-          />
-          <div className="settings-actions">
+              : `${commentPromptsInfo} Configuration file: ${defaults.file_path}`,
+        }}
+      >
+        {loadFailure !== null && (
+          <div className="settings-row-notice">
+            <InlineNotice>{loadFailure}</InlineNotice>
             <Button
-              disabled={comment.saving}
               onClick={() => {
-                setPreview(null);
-                setPreviewFailure(null);
-                editComment(defaults.defaults);
+                setRetries((count) => count + 1);
               }}
             >
-              Restore all defaults
-            </Button>
-            <span className="settings-spacer" />
-            <Button disabled={comment.saving || previewing} onClick={showPreview}>
-              {previewing ? "Rendering…" : "Preview sample"}
+              Retry
             </Button>
           </div>
-          {preview !== null && (
-            <pre className="settings-preview" role="region" aria-label="Rendered sample prompt" tabIndex={0}>
-              {preview.text}
-            </pre>
-          )}
-          {previewFailure !== null && <InlineNotice>{previewFailure}</InlineNotice>}
-        </>
-      )}
-      <hr className="settings-rule" />
+        )}
+        {templates !== null && defaults !== null && (
+          <>
+            <SegmentedControl<PromptAction>
+              label="Action"
+              segments={promptActions}
+              value={action}
+              disabled={comment.saving}
+              onChange={(next) => {
+                setAction(next);
+                setPreview(null);
+                setPreviewFailure(null);
+              }}
+            />
+            <textarea
+              className="settings-code-editor"
+              aria-label={`${actionLabel} prompt template`}
+              spellCheck={false}
+              disabled={comment.saving}
+              value={text}
+              onChange={(event) => {
+                editTemplate(event.target.value);
+              }}
+            />
+            <div className="settings-actions">
+              <Button
+                disabled={comment.saving}
+                onClick={() => {
+                  setPreview(null);
+                  setPreviewFailure(null);
+                  editComment(defaults.defaults);
+                }}
+              >
+                Restore all defaults
+              </Button>
+              <span className="settings-spacer" />
+              <Button disabled={comment.saving || previewing} onClick={showPreview}>
+                {previewing ? "Rendering…" : "Preview sample"}
+              </Button>
+            </div>
+            {preview !== null && (
+              <pre
+                className="settings-preview"
+                role="region"
+                aria-label="Rendered sample prompt"
+                tabIndex={0}
+              >
+                {preview.text}
+              </pre>
+            )}
+            {previewFailure !== null && <InlineNotice>{previewFailure}</InlineNotice>}
+          </>
+        )}
+      </SettingsSection>
 
-      <div className="settings-heading">
-        <h3>Prompt refiner</h3>
-        <InfoButton title="About refiner instructions" details={refinerInfo} />
-      </div>
-      {refiner.value !== null && (
-        <>
-          <SkillInput
-            editor={instructionsEditor}
-            projection={refiner.value}
-            disabled={refiner.saving}
-            label="Prompt refiner instructions"
-            placeholder=""
-            catalog={personalSkills}
-            focusRequest={0}
-            submitsOnReturn={false}
-            onSend={() => undefined}
-            onFailure={setSkillFailure}
-          />
-          {skillFailure !== null && <InlineNotice>{skillFailure}</InlineNotice>}
-        </>
-      )}
+      <SettingsSection
+        title="Prompt refiner"
+        description="The instructions the refiner follows when it rewrites a draft."
+        info={{ title: "About refiner instructions", details: refinerInfo }}
+      >
+        {refiner.value !== null && (
+          <>
+            <SkillInput
+              editor={instructionsEditor}
+              projection={refiner.value}
+              disabled={refiner.saving}
+              label="Prompt refiner instructions"
+              placeholder=""
+              catalog={personalSkills}
+              focusRequest={0}
+              submitsOnReturn={false}
+              onSend={() => undefined}
+              onFailure={setSkillFailure}
+            />
+            {skillFailure !== null && <InlineNotice>{skillFailure}</InlineNotice>}
+          </>
+        )}
+      </SettingsSection>
     </SettingsPage>
   );
 }

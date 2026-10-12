@@ -107,7 +107,8 @@ describe("a model default row", () => {
         write: vi.fn(),
       }),
     );
-    expect(view.container.textContent).toContain("Model a · low");
+    expect(view.container.textContent).toContain("Model a");
+    expect(view.container.textContent).toContain("Low");
     expect(view.container.querySelector("select")).toBeNull();
     view.unmount();
   });

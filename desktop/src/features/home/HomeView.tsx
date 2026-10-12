@@ -15,7 +15,7 @@ import { PathText } from "../settings/PathText";
 import { ContinueSection } from "./ContinueSection";
 import { HomeSection } from "./HomeSection";
 import { useHome } from "./HomeState";
-import { discussionLine, needsYouRows, projectDiscussionRows, workingRows } from "./homeModel";
+import { countLabel, discussionLine, needsYouRows, projectDiscussionRows, workingRows } from "./homeModel";
 import { ActionRow, NeedsYouSection } from "./NeedsYouSection";
 import { SharedWithYouSection } from "./SharedWithYouSection";
 import { SpecificationList } from "./SpecificationList";
@@ -54,7 +54,17 @@ export function HomeView({ onOpen, onStarted, onOpenSpecification, onOpenDocumen
   return (
     <main className="reader home" aria-label="Home">
       <div className="home-column">
-        <h1 className="home-title">Home</h1>
+        <div>
+          <h1 className="home-title">Home</h1>
+          {inbox !== null && (
+            // The loaded inbox rows; "+" when more pages wait behind Show more.
+            <p className="home-subtitle">
+              {countLabel(needsYou.length)}
+              {more ? "+" : ""} need you · {countLabel(working.length)}
+              {more ? "+" : ""} working
+            </p>
+          )}
+        </div>
         {catalog.catalogFailure !== null && (
           <InlineNotice title="Couldn’t load specifications">{catalog.catalogFailure}</InlineNotice>
         )}

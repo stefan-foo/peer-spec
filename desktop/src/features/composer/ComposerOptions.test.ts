@@ -56,8 +56,17 @@ describe("composer model control", () => {
     ];
     const container = render();
     const chip = query(container, ".composer-chip");
-    expect(chip.textContent).toBe("Astra · low");
+    expect(chip.textContent).toBe("Astra · Low");
     expect(container.querySelector("button, [aria-haspopup], [tabindex]")).toBeNull();
+  });
+
+  it("reads the provider's display name and the capitalised level, the level apart from the shrinking name", () => {
+    state.snapshot.model.reasoning_effort = "medium";
+    const container = render();
+    const chip = query(container, "button.composer-chip");
+    expect(chip.textContent).toBe("Astra · Medium");
+    expect(query(chip, ".composer-chip-name").textContent).toBe("Astra");
+    expect(query(chip, ".composer-chip-level").textContent).toBe("· Medium");
   });
 
   it("offers only shown models and reasoning even when the saved level has become hidden", () => {
@@ -66,8 +75,11 @@ describe("composer model control", () => {
     const container = render();
     click(query(container, "button.composer-chip"));
     expect(document.body.textContent).not.toContain("Borealis");
-    click(query(document.body, '[role="menuitem"][aria-haspopup="menu"]'));
-    const levels = [...document.querySelectorAll('[role="menuitemradio"]')].map((entry) => entry.textContent);
+    // Reasoning is an inline segmented control under its header, not a submenu.
+    expect(document.querySelector('[role="menuitem"][aria-haspopup="menu"]')).toBeNull();
+    const levels = [...document.querySelectorAll('.ps-menu-control [role="radio"]')].map(
+      (entry) => entry.textContent,
+    );
     expect(levels).toEqual(["Low", "Medium"]);
   });
 
@@ -92,8 +104,7 @@ describe("composer model control", () => {
     ];
     const container = render();
     click(query(container, "button.composer-chip"));
-    click(query(document.body, '[role="menuitem"][aria-haspopup="menu"]'));
-    const level = query(document.body, '[role="menuitemradio"]');
+    const level = query(document.body, '.ps-menu-control [role="radio"]');
     expect(level.textContent).toBe("Low");
     click(level);
     expect(setModel).toHaveBeenCalledWith({

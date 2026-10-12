@@ -8,7 +8,7 @@ import "./workLine.css";
 
 /** Live work evidence, expanded during work and folded when the provider turn settles. */
 export function WorkLine({ run }: { run: AgentRun }) {
-  const evidence = useRunWork(run);
+  const evidence = useRunWork(run.run_id);
   const active = isActiveStatus(run.status);
   const [disclosure, setDisclosure] = useState({ runId: run.run_id, active, open: active });
   const [now, setNow] = useState(Date.now);
@@ -46,13 +46,21 @@ export function WorkLine({ run }: { run: AgentRun }) {
             <p>Loading work steps…</p>
           ) : (
             <ol>
-              {model.steps.map((step, index) => (
-                <li key={index}>
-                  <span>{step.label}</span>
-                  {step.detail !== null && <p>{step.detail}</p>}
-                  {step.completion !== null && <small>{step.completion}</small>}
-                </li>
-              ))}
+              {model.steps.map((step, index) => {
+                const thought = step.kind === "ReasoningSummary";
+                return (
+                  <li key={index} data-thought={thought || undefined} data-live={step.live || undefined}>
+                    <span className="agent-work-verb">{step.verb}</span>
+                    {thought ? (
+                      <span className="agent-work-text">{step.detail ?? step.label}</span>
+                    ) : (
+                      <code>{step.label}</code>
+                    )}
+                    {step.completion !== null && <small>{step.completion}</small>}
+                    {!thought && step.detail !== null && <p>{step.detail}</p>}
+                  </li>
+                );
+              })}
             </ol>
           )}
         </details>

@@ -26,8 +26,31 @@ export function InlineSuggestionActions({
   const unavailable = review.getSnapshot().acceptUnavailable.get(presentation.detail.summary.proposal_id);
   return (
     <div className="reader-suggestion-actions" role="group" aria-label={`Suggested change in ${scope}`}>
+      <span className="reader-suggestion-origin">Agent · suggested change</span>
       <Button
-        variant="prominent"
+        variant="borderless"
+        aria-label={`Open proposing discussion for change in ${scope}`}
+        onClick={() => {
+          onDiscussion(entry);
+        }}
+      >
+        In discussion
+      </Button>
+      <Button
+        variant="borderless"
+        aria-label={`Reject suggestion containing change in ${scope}`}
+        title={decisionHelp(
+          decisions.reject,
+          "Reject this entire suggestion across all files; accepted blocks stay",
+        )}
+        disabled={busy || reject === null}
+        onClick={() => {
+          if (reject !== null) onDecide(entry, reject);
+        }}
+      >
+        Reject
+      </Button>
+      <Button
         aria-label={block ? `Accept change in ${scope}` : `Accept suggestion in ${title}`}
         title={
           unavailable ??
@@ -42,27 +65,6 @@ export function InlineSuggestionActions({
         }}
       >
         Accept
-      </Button>
-      <Button
-        aria-label={`Reject suggestion containing change in ${scope}`}
-        title={decisionHelp(
-          decisions.reject,
-          "Reject this entire suggestion across all files; accepted blocks stay",
-        )}
-        disabled={busy || reject === null}
-        onClick={() => {
-          if (reject !== null) onDecide(entry, reject);
-        }}
-      >
-        Reject
-      </Button>
-      <Button
-        aria-label={`Open proposing discussion for change in ${scope}`}
-        onClick={() => {
-          onDiscussion(entry);
-        }}
-      >
-        In discussion
       </Button>
     </div>
   );

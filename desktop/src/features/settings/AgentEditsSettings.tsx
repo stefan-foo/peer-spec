@@ -14,6 +14,7 @@ import { modeChoices } from "../editing/editingModel";
 import { conflictChoices, conflictInfo } from "./agentEdits";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
 
 const approvalInfo = {
   title: "About auto-accept",
@@ -75,10 +76,7 @@ export function AgentEditsSettings(): ReactElement {
   }, [settingsRevision, retries, loadApproval, loadConflict, loadDefaultMode]);
 
   return (
-    <>
-      <div className="settings-heading">
-        <h3>Edits</h3>
-      </div>
+    <SettingsSection title="Edits" description="How agent changes are approved and applied.">
       {loadFailure !== null && (
         <div className="settings-row-notice">
           <InlineNotice>{loadFailure}</InlineNotice>
@@ -138,6 +136,6 @@ export function AgentEditsSettings(): ReactElement {
           />
         </SettingsRow>
       )}
-    </>
+    </SettingsSection>
   );
 }

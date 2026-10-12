@@ -7,6 +7,8 @@
 }
 
 .document-reader {
+  /* The review pill and its undo toast float over the bottom of the document. */
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -20,6 +22,56 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
+}
+
+/*
+ * A 2 px progress line under the document bar while a document loads (proposal §7.4). It appears
+ * only after the same 300 ms as LoadingStatus, so a quick load never flashes it.
+ */
+.reader-progress {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: var(--z-raised);
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  animation: reader-progress-show 0s linear 300ms forwards;
+}
+
+.reader-progress::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  content: "";
+  background: var(--color-accent);
+  animation: reader-progress-slide 1.2s var(--ease-move) infinite;
+}
+
+@keyframes reader-progress-show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes reader-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-progress::before {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
 }
 
 /* "Loading document…" over the area while the first reading of a document is pending. */

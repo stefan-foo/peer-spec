@@ -1,20 +1,15 @@
 import { type ReactNode, useCallback } from "react";
 
-import { Button, Icon, IconButton, SegmentedControl, Tooltip } from "../components";
+import { SegmentedControl } from "../components";
 import type { SelectedEntry } from "../features/projects/ProjectSidebar";
 import type { CatalogSelection } from "../features/projects/treeModel";
 import { useReaderControls } from "../features/reader/ReaderControls";
 import { type ReaderMode, zoomLabel } from "../features/reader/readerState";
-import { commandShortcutLabel } from "./appCommands";
 import { SpecificationFileStrip } from "./FileStrip";
 import { useSpecificationDocuments } from "./useSpecificationDocuments";
 import { ViewMenu } from "./ViewMenu";
 
 import "./DocumentBar.css";
-
-const zoomInShortcut = commandShortcutLabel("zoom_in");
-const zoomOutShortcut = commandShortcutLabel("zoom_out");
-const zoomActualShortcut = commandShortcutLabel("zoom_actual");
 
 const presentationSegments = [
   { value: "read", label: "Read" },
@@ -34,9 +29,9 @@ interface DocumentBarProps {
  * The bar under the title bar while a specification is open (REQ-088.3), one row that never wraps:
  * on the left the document tabs with the Documents pop-up, which lists every document of the
  * specification (the navigator shows no document rows); on the right the comment control, Read |
- * Source, zoom and the View menu. The presentation tools are drawn only while a document is shown.
- * Narrow content columns drop the zoom buttons first (the View menu still has zoom) and
- * then shorten the tab labels (DocumentBar.css, FileStrip.css).
+ * Source, the zoom value and the View menu (which holds the zoom steps and Find). The presentation
+ * tools are drawn only while a document is shown. Narrow content columns drop the zoom value first
+ * and then shorten the tab labels (DocumentBar.css, FileStrip.css).
  */
 export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarProps) {
   const reader = useReaderControls();
@@ -79,41 +74,10 @@ export function DocumentBar({ selected, onSelect, commentControl }: DocumentBarP
             disabled={!reader.canSwitchMode}
             onChange={reader.setMode}
           />
-          <div className="document-bar-zoom">
-            <IconButton
-              variant="toolbar"
-              size="small"
-              label="Zoom out"
-              shortcut={zoomOutShortcut}
-              icon={<Icon name="zoomOut" />}
-              disabled={!reader.canZoom}
-              onClick={reader.zoomOut}
-            />
-            <Tooltip label="Actual size" shortcut={zoomActualShortcut}>
-              {({ ref, describedBy }) => (
-                <Button
-                  ref={ref}
-                  variant="toolbar"
-                  size="small"
-                  aria-describedby={describedBy}
-                  aria-label={`Actual size, ${zoomLabel(reader.zoom)}`}
-                  disabled={!reader.canZoom}
-                  onClick={reader.zoomActual}
-                >
-                  {zoomLabel(reader.zoom)}
-                </Button>
-              )}
-            </Tooltip>
-            <IconButton
-              variant="toolbar"
-              size="small"
-              label="Zoom in"
-              shortcut={zoomInShortcut}
-              icon={<Icon name="zoomIn" />}
-              disabled={!reader.canZoom}
-              onClick={reader.zoomIn}
-            />
-          </div>
+          {/* The magnification as a quiet value (prototype `.zoom`); Ctrl+ and Ctrl− and the View menu change it. */}
+          <span className="document-bar-zoom" title="Zoom">
+            {zoomLabel(reader.zoom)}
+          </span>
           <ViewMenu selected={selected} />
         </div>
       )}

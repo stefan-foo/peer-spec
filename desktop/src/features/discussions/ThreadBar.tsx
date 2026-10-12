@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from "react";
 
-import { Button, Icon, IconButton } from "../../components";
+import { commandShortcutLabel } from "../../app/appCommands";
+import { Icon, IconButton } from "../../components";
 
 /** What a thread shown in the Discussions panel asks of the panel around it. */
 export interface ThreadPanelControls {
@@ -38,7 +39,7 @@ export function ThreadBar({
             size="small"
             label="Back to list"
             shortcut="Esc"
-            icon={<Icon name="disclosure" />}
+            icon={<Icon name="back" />}
             onClick={panel.onBack}
           />
         </span>
@@ -46,16 +47,17 @@ export function ThreadBar({
       <div className="discussion-thread-bar-title">{title}</div>
       {actions}
       {panel !== undefined && (
-        <Button
+        <IconButton
           size="small"
           variant="borderless"
+          label={panel.expanded ? "Restore thread" : "Expand thread"}
+          shortcut={commandShortcutLabel("expand_thread")}
+          icon={<Icon name="openExternally" />}
           aria-pressed={panel.expanded}
           onClick={() => {
             panel.onExpandedChange(!panel.expanded);
           }}
-        >
-          {panel.expanded ? "Restore" : "Expand"}
-        </Button>
+        />
       )}
       {menu}
       {panel?.floating === true && (

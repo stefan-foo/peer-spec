@@ -69,7 +69,7 @@ describe("row details", () => {
       person: { id: "self", label: "", is_self: true },
       text: "Done",
     } as const;
-    expect(previewLine(fromAgent)).toBe("Codex: Done");
+    expect(previewLine(fromAgent)).toBe("Agent: Done");
   });
 
   it("says where an inline discussion is: the file and lines the core located, else the file it began in", () => {
@@ -161,12 +161,12 @@ describe("who a message is from", () => {
     expect(authorLabel("LocalHuman", anna)).toBe("Anna");
   });
 
-  it("names the own agent by itself and another person's agent with its owner", () => {
-    expect(codex(me)).toBe("Codex");
-    expect(codex(anna)).toBe("Codex · Anna's agent");
-    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, me)).toBe("Claude Code");
+  it("names the own agent Agent and another person's agent with its owner, never the provider", () => {
+    expect(codex(me)).toBe("Agent");
+    expect(codex(anna)).toBe("Agent · Anna's agent");
+    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, me)).toBe("Agent");
     expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, anna)).toBe(
-      "Claude Code · Anna's agent",
+      "Agent · Anna's agent",
     );
   });
 
@@ -175,6 +175,6 @@ describe("who a message is from", () => {
     expect(previewLine({ author: "LocalHuman", person: anna, text: "Thanks" })).toBe("Anna: Thanks");
     expect(
       previewLine({ author: { Provider: { provider: "codex", model: "gpt" } }, person: anna, text: "Done" }),
-    ).toBe("Codex · Anna's agent: Done");
+    ).toBe("Agent · Anna's agent: Done");
   });
 });

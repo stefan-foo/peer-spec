@@ -3,6 +3,7 @@ import type { ReactElement } from "react";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { ProtectionStatus } from "./ProtectionStatus";
 import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
 
 /** Every switch applies to new agent contexts; a running context keeps what it started with. */
 const appliesToNewContexts =
@@ -36,21 +37,19 @@ const webSearchInfo = {
 export function AgentSafetySettings(): ReactElement {
   return (
     <>
-      <div className="settings-heading">
-        <h3>Safety</h3>
-      </div>
-      <IntegrationSwitchRow
-        label="MCP servers"
-        field="mcp_servers_enabled"
-        info={mcpInfo}
-        runsOutsideSandbox
-      />
-      <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
-      <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
-      <SettingsRow label="Web search" info={webSearchInfo}>
-        <span className="settings-secondary">Follows your Codex configuration</span>
-      </SettingsRow>
-      <hr className="settings-rule" />
+      <SettingsSection title="Safety" description="What the agent may use beyond reading and proposing.">
+        <IntegrationSwitchRow
+          label="MCP servers"
+          field="mcp_servers_enabled"
+          info={mcpInfo}
+          runsOutsideSandbox
+        />
+        <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
+        <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
+        <SettingsRow label="Web search" info={webSearchInfo}>
+          <span className="settings-secondary">Follows your Codex configuration</span>
+        </SettingsRow>
+      </SettingsSection>
       <ProtectionStatus />
     </>
   );

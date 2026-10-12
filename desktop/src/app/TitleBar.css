@@ -3,8 +3,9 @@
  * 16 px glyphs in 28 px hit areas, a hairline below, and on Windows the caption buttons at the end.
  * The sidebar part sits on the sidebar material; the content part on the toolbar material. The row
  * never wraps: its parts are single-line and give way in a fixed order (REQ-088.4), by flex shrink
- * weights alone, with no breakpoint: the search field first, to 120 px; then the agent status, which
- * switches to its count (agentStatus.css); then the specification name, which ends in an ellipsis.
+ * weights: the search field first, to 120 px; then the agent status, which switches to its count
+ * (agentStatus.css); then the specification name, which ends in an ellipsis. From a 1000 px bar the
+ * search field is centred instead (the wide bar below).
  */
 .titlebar {
   box-sizing: border-box;
@@ -21,11 +22,6 @@
   background: var(--color-sidebar);
 }
 
-/* Pushes the navigator's pin to the end of its title bar. */
-.titlebar-sidebar-space {
-  flex: 1 1 auto;
-}
-
 .shell[data-chrome="overlay"] .titlebar-sidebar {
   justify-content: flex-end;
   padding-left: var(--size-traffic-lights);
@@ -39,7 +35,7 @@
 .toolbar {
   display: flex;
   flex: 1 1 auto;
-  gap: var(--space-3);
+  gap: 6px;
   align-items: center;
   min-width: 0;
   height: 100%;
@@ -60,8 +56,60 @@
 }
 
 /* Every part keeps its size unless it is given a shrink weight (at any specificity, so also in another file). */
-:where(.toolbar > *) {
+:where(.toolbar > *, .toolbar-start > *, .toolbar-end > *) {
   flex-shrink: 0;
+}
+
+/*
+ * The start and end groups (breadcrumb side and tools side) dissolve into the one flowing row, so
+ * the shrink order above holds in a narrow bar; the wide bar below lays them out around the search.
+ */
+.toolbar-start,
+.toolbar-end {
+  display: contents;
+}
+
+.titlebar-content {
+  container: titlebar / inline-size;
+}
+
+/*
+ * Wide bar (prototype: the search sits in the middle of the title bar): three columns, the search
+ * field in the centre column at its 260 px (shrinking to 120 px), the start group before it and the
+ * end group after it taking equal room, so the field is centred on the bar. The breadcrumb gives way
+ * inside its column (a long specification name ends in an ellipsis while the field keeps 260 px).
+ * The end group never gets less than its content needs: when it needs more than half of the room
+ * (a shared specification's controls), its column grows and the field moves off centre, instead of
+ * the tools overlapping it.
+ */
+@container titlebar (width >= 1000px) {
+  .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) minmax(min-content, 1fr);
+    column-gap: 6px;
+  }
+
+  .toolbar-start,
+  .toolbar-end {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .toolbar-end {
+    justify-content: flex-end;
+  }
+
+  .toolbar-flexible-space {
+    display: none;
+  }
+
+  .titlebar-search {
+    flex: 1 1 auto;
+    justify-self: stretch;
+    min-width: 0;
+  }
 }
 
 /* The room that pushes the search field and the tools to the end of the bar. */
@@ -169,7 +217,7 @@
   container: titlebar-search / inline-size;
   box-sizing: border-box;
   display: flex;
-  flex: 0 1000 220px;
+  flex: 0 1 260px;
   gap: var(--space-2-5);
   align-items: center;
   min-width: 120px;
@@ -247,15 +295,15 @@
 
 .titlebar-panel-count {
   position: absolute;
-  top: 0;
+  top: 1px;
   right: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 var(--space-1);
-  font-size: var(--font-size-caption);
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  font-size: 9.5px;
   font-weight: var(--font-weight-semibold);
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -266,10 +314,35 @@
 }
 
 /*
+ * The two layout toggles (navigator, Discussions) read as in an editor's title bar: the glyph is
+ * drawn filled while its region is open, in the primary text color, with no tinted button behind it.
+ */
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"],
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"],
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"]:hover:not(
+    :disabled
+  ),
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"]:hover:not(
+    :disabled
+  ) {
+  color: var(--color-text);
+}
+
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"]:not(:hover),
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"]:not(:hover) {
+  background: transparent;
+}
+
+/*
  * Sharing (features/collaboration): a shared or joined specification adds a group before the agent
- * status, and the bar is already full at the default 1200 px window (a 890 px column with a document
- * shown), so the group is compact and gives way in a fixed order like the parts above. Host: the
- * Share label goes below 960 px (the button keeps its icon and name), the avatar row below 820 px.
+ * status, and the bar is already full at the default 1200 px window (an 890 px bar beside the
+ * navigator), so the group is compact and gives way in a fixed order like the parts above, by the
+ * width of the title bar itself (the `titlebar` container; the content column does not contain the
+ * bar). Host: the Share label goes below 960 px (the button keeps its icon and name), the avatar row
+ * below 820 px.
  * Guest: the other people's avatars go below 1100 px; below 1000 px the host's name (its tooltip
  * stays), the state label of a healthy link (the dot stays; Reconnecting, Paused and Ended keep
  * theirs) and the Reconnect and Leave buttons (one "more" menu holds them) go; the state label
@@ -285,7 +358,7 @@
   display: none;
 }
 
-@container content (width < 1000px) {
+@container titlebar (width < 1000px) {
   .shared-actions-inline {
     display: none;
   }
@@ -299,31 +372,31 @@
   }
 }
 
-@container content (width < 1100px) {
+@container titlebar (width < 1100px) {
   .toolbar-group-sharing:has(.shared-by) .avatar-row {
     display: none;
   }
 }
 
-@container content (width < 1000px) {
+@container titlebar (width < 1000px) {
   .toolbar-group-sharing .shared-by-text {
     display: none;
   }
 }
 
-@container content (width < 960px) {
+@container titlebar (width < 960px) {
   .toolbar-group-sharing .share-button-label {
     display: none;
   }
 }
 
-@container content (width < 820px) {
+@container titlebar (width < 820px) {
   .toolbar-group-sharing .avatar-row {
     display: none;
   }
 }
 
-@container content (width < 760px) {
+@container titlebar (width < 760px) {
   .toolbar-group-sharing .shared-by-state {
     display: none;
   }

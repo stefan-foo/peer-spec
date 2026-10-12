@@ -36,14 +36,10 @@
   /* Text on an accent fill: white on the light accent (5.6:1), near-black on the dark one (6.4:1) */
   --accent-on: light-dark(#ffffff, #08162b);
   --attention: light-dark(#a55a00, #f0a845);
-  --diff-add-fill: light-dark(#e7f5ec, rgba(63, 185, 107, 0.16));
   --diff-add-text: light-dark(#17663a, #86dca8);
-  --diff-del-fill: light-dark(#fdecec, rgba(248, 96, 86, 0.15));
-  --diff-del-text: light-dark(#b42318, #ff9e95);
   /* The passage of the open thread; other anchored passages are a tint plus an underline */
   --anchor: light-dark(rgba(245, 166, 0, 0.42), rgba(255, 190, 40, 0.3));
   --anchor-quiet: light-dark(rgba(245, 166, 0, 0.16), rgba(255, 190, 40, 0.1));
-  --anchor-line: light-dark(rgba(190, 120, 0, 0.8), rgba(240, 180, 60, 0.7));
 
   /* Surfaces in the names the components use */
   --color-window: var(--surface-chrome);
@@ -72,10 +68,7 @@
   --color-accent-text: var(--accent-on);
   --color-link: var(--accent);
   --color-selection-inactive: var(--surface-selected);
-  --color-selection-active: light-dark(
-    color-mix(in srgb, var(--accent) 16%, transparent),
-    color-mix(in srgb, var(--accent) 24%, transparent)
-  );
+  --color-selection-active: var(--surface-selected);
   --color-focus-ring: var(--accent);
   /* A quiet accent fill: the One session strip and a pressed header toggle (prototype --acc-soft) */
   --color-accent-soft: light-dark(
@@ -84,12 +77,12 @@
   );
 
   /* Bordered controls: buttons, pop-up buttons, icon buttons */
-  --color-control: light-dark(#ffffff, rgba(255, 255, 255, 0.12));
-  --color-control-hover: light-dark(#f5f5f5, rgba(255, 255, 255, 0.17));
+  --color-control: var(--surface-raised);
   --color-control-pressed: light-dark(#e4e4e4, rgba(255, 255, 255, 0.23));
-  --color-control-border: light-dark(rgba(0, 0, 0, 0.1), transparent);
-  --color-borderless-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
-  --color-borderless-pressed: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.16));
+  --color-control-border: var(--line);
+  /* Borderless buttons and toolbar items (prototype `.ib`): the soft --hover fill, --selected while pressed */
+  --color-borderless-hover: var(--surface-hover);
+  --color-borderless-pressed: var(--surface-selected);
   --color-row-hover: var(--surface-hover);
   --color-switch-thumb: #ffffff;
 
@@ -115,33 +108,16 @@
   --color-destructive: light-dark(#d70015, #ff8a80);
   --color-notice-fill: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.035));
 
-  /*
-   * Appearance samples of Settings: each draws one appearance whatever the current one is, so
-   * these hold both sets of values as plain colors.
-   */
-  --sample-light-bar: #eceef2;
-  --sample-light-chrome: #f5f6f8;
-  --sample-light-paper: #ffffff;
-  --sample-light-line: #c9ccd3;
-  --sample-dark-bar: #2b2d32;
-  --sample-dark-chrome: #222327;
-  --sample-dark-paper: #1b1c1f;
-  --sample-dark-line: #4a4d55;
-
   /* Elevation: only things that float (popovers, unpinned panels, dialogs, toasts) cast a shadow */
   --shadow-control: 0 0.5px 1.5px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.35));
   --shadow-thumb: 0 0.5px 2px rgba(0, 0, 0, 0.35);
   --shadow-inset: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
-  --elevation-small: 0 2px 9px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.4));
   --elevation-popover:
     0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
     0 8px 24px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.45));
   --elevation-panel:
     0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
     0 12px 32px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.5));
-  --elevation-dialog:
-    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
-    0 16px 48px light-dark(rgba(0, 0, 0, 0.22), rgba(0, 0, 0, 0.55));
   --elevation-toast: 0 4px 16px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.5));
   --shadow-menu: var(--elevation-popover);
 
@@ -158,14 +134,9 @@
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
-  --font-weight-bold: 700;
   --line-height-body: 1.3;
   --line-height-tight: 1.15;
   --line-height-prose: 1.45;
-  /* Reading prose: the document and thread messages (the renderer's default is 15px/1.6) */
-  --prose-size: 0.9375rem;
-  --prose-line-height: 1.6;
-  --prose-measure: 70ch;
   /*
    * Room above and below a single line of text that is clipped on its own line (overflow hidden
    * with an ellipsis). The clip edge is the padding box, and a tight line box is shorter than the
@@ -192,7 +163,8 @@
   --radius-hair: 2px; /* bars, marks and the top of a tab */
   --radius-small: 4px;
   --radius-medium: 6px;
-  --radius-field: 8px;
+  --radius-field: 7px;
+  --radius-popover: 10px;
   --radius-large: 8px;
   --radius-sheet: 12px;
   --radius-none: 0;
@@ -222,18 +194,11 @@
   --size-document-bar-height: 36px; /* the bar of document tabs under the title bar */
   --size-traffic-lights: 76px; /* room the macOS window buttons need at the start */
   --size-caption-button: 46px; /* Windows caption button width */
-  --size-sidebar-width: 310px;
-  --size-sidebar-min: 250px;
-  --size-sidebar-max: 440px;
-  --size-inspector-width: 420px;
-  --size-inspector-min: 340px;
-  --size-inspector-max: 600px;
   --size-request-list-width: 290px;
   --size-request-list-min: 240px;
-  --size-request-list-max: 320px;
-  --size-detail-min: 300px;
-  --size-control-height: 22px;
-  --size-control-height-small: 19px;
+  --size-control-height: 24px; /* prototype .btn */
+  --size-control-height-small: 24px;
+  --size-combo-height: 28px; /* prototype .combo: pop-up buttons in Settings and dialogs */
   --size-control-height-mini: 16px;
   --size-row-height: 28px;
   --size-row-height-two-line: 36px;
@@ -248,11 +213,8 @@
   --dur-glide: 110ms; /* the target glide of a layout move */
   --dur-fade: 120ms; /* opacity cross-fades keep this under reduced motion */
   --ease-enter: cubic-bezier(0.2, 0, 0, 1);
-  --ease-exit: cubic-bezier(0.3, 0, 1, 1);
   --ease-move: cubic-bezier(0.2, 0, 0, 1);
   --motion-duration-short: var(--dur-fast);
-  --motion-duration-medium: var(--dur-panel);
-  --motion-duration-long: var(--dur-slow);
   --motion-easing-standard: var(--ease-move);
 }
 
