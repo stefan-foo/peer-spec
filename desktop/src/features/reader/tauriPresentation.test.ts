@@ -38,6 +38,9 @@ describe("Tauri frame presentation", () => {
     expect(style.getPropertyValue("--host-font-size")).toBe("18px");
     expect(style.getPropertyValue("--host-measure")).toBe("90ch");
     expect(style.getPropertyValue("--host-line-height")).toBe("1.45");
+    // Full width sets no maximum: the column fills the frame.
+    expect(present("light", "Charter", "Consolas", 18, "full", "compact")).toBe(true);
+    expect(style.getPropertyValue("--host-measure")).toBe("100%");
     expect(() => present("light", "Charter", "Consolas", 11, "wide", "compact")).toThrow(/text size/);
     expect(() => present("light", "Charter", "Consolas", 15, "huge", "compact")).toThrow(/line width/);
   });

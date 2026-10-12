@@ -225,7 +225,8 @@
 
   // The reading presentation (REQ-094.3): line width as a count of characters, line spacing as a line height.
   // Settings' live preview (desktop/src/features/settings/ReadingSettings.tsx) repeats these values.
-  const measures = { narrow: "60ch", medium: "70ch", wide: "90ch" };
+  // "full" sets no maximum: the column fills the frame (tauri.html caps the width at 100%).
+  const measures = { narrow: "60ch", medium: "70ch", wide: "90ch", full: "100%" };
   const lineSpacings = { compact: "1.45", comfortable: "1.6" };
 
   // The host's theme: its appearance (which may differ from the system's), font stacks and reading

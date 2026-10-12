@@ -2180,8 +2180,12 @@ export type ReaderFont = "system_sans" | "system_serif" | "monospace" | "charter
 /**  The reading line spacing. */
 export type ReaderLineSpacing = "compact" | "comfortable";
 
-/**  The reading line width: narrow 60, medium 70 or wide 90 characters. */
-export type ReaderMeasure = "narrow" | "medium" | "wide";
+/**
+ *  The reading line width: narrow 60, medium 70 or wide 90 characters, or full, which sets no
+ *  maximum and fills the reading area. A build older than `full` cannot read preferences saved
+ *  with it (the file's unknown-variant refusal), the same as for any other added value.
+ */
+export type ReaderMeasure = "narrow" | "medium" | "wide" | "full";
 
 /**
  *  The documents the person read most recently, newest first, one entry per document and at
