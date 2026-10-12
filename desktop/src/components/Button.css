@@ -1,7 +1,9 @@
 /*
- * Buttons in the prototype's `.btn` look: 24 px, radius 6, a 1 px line border on the raised fill,
- * weight 500, no shadow, the border darkening on hover (16 px mini); the accent-filled prominent
- * button, the borderless button and the borderless toolbar item (`.ib`, accent when pressed).
+ * Text buttons in the prototype's `.btn` look: 24 px, radius 6, a 1 px line border on the raised
+ * fill, weight 500, no shadow, the border darkening on hover (16 px mini); the accent-filled
+ * prominent button. Icon buttons, toolbar items and other quiet buttons are borderless (`.ib`,
+ * `.btn.quiet`): transparent at rest, the soft hover fill on hover, a stronger fill while pressed,
+ * and the accent on its soft fill while a toggle is on. Every variant keeps the focus ring.
  */
 .ps-button {
   box-sizing: border-box;
@@ -124,11 +126,32 @@
   background: var(--color-borderless-pressed);
 }
 
-/* Toolbar items: quiet secondary glyphs that darken on hover; a toggle that is on takes the accent. */
+/*
+ * Icon buttons and toolbar items: quiet secondary glyphs that darken on hover (`.ib`). At the base
+ * specificity, so the disabled and aria-disabled colors below and later still apply.
+ */
+.ps-button:where([data-variant="borderless"][data-icon-only="true"], [data-variant="toolbar"]) {
+  color: var(--color-text-secondary);
+}
+
+.ps-button:where([data-variant="borderless"][data-icon-only="true"], [data-variant="toolbar"]):hover:not(
+    :disabled
+  ) {
+  color: var(--color-text);
+}
+
+/* A toggle that is on takes the accent on its soft fill (`.ib[aria-pressed="true"]`). */
+.ps-button[data-variant="borderless"][aria-pressed="true"],
+.ps-button[data-variant="borderless"][aria-pressed="true"]:hover:not(:disabled),
+.ps-button[data-variant="toolbar"][aria-pressed="true"],
+.ps-button[data-variant="toolbar"][aria-pressed="true"]:hover:not(:disabled) {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+}
+
 .ps-button[data-variant="toolbar"] {
   min-height: var(--size-toolbar-item);
   padding: 0 var(--space-3);
-  color: var(--color-text-secondary);
 }
 
 .ps-button[data-variant="toolbar"][data-icon-only="true"] {
@@ -143,20 +166,6 @@
 
 .ps-button[data-variant="toolbar"][data-icon-only="true"][data-size="small"] {
   min-width: var(--size-toolbar-item-small);
-}
-
-.ps-button[data-variant="toolbar"]:hover:not(:disabled) {
-  color: var(--color-text);
-}
-
-.ps-button[data-variant="toolbar"][aria-pressed="true"],
-.ps-button[data-variant="toolbar"][aria-pressed="true"]:hover:not(:disabled) {
-  color: var(--color-accent);
-  background: var(--color-accent-soft);
-}
-
-.ps-button[data-variant="toolbar"]:disabled {
-  color: var(--color-text-disabled);
 }
 
 /*
@@ -192,6 +201,7 @@
     border: 1px solid ButtonText;
   }
 
+  .ps-button[data-variant="borderless"],
   .ps-button[data-variant="toolbar"] {
     border-color: transparent;
   }

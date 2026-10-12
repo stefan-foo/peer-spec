@@ -5,8 +5,8 @@ import { commandShortcutLabel, isAppCommandAvailable, runAppCommand } from "./ap
 
 /**
  * The title bar's application menu on Windows and Linux (macOS has the native application menu):
- * Settings, Git branches and worktrees, Add project and Quit. It is where Settings lives on these
- * platforms (the navigator's footer holds the theme menu, not Settings). Every entry runs the application
+ * Settings, Git branches and worktrees, Add project and Quit. It keeps Settings reachable while the
+ * navigator, whose footer also holds a Settings gear, is hidden. Every entry runs the application
  * command the keyboard and the palette run, so it does what they do; Git branches and worktrees is
  * unavailable while the selected project has no Git repository (or none is selected).
  */

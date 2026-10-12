@@ -117,7 +117,7 @@ export function ModelDefaultRow({
         )}
       </div>
       {choice.status.kind === "failed" && (
-        <div className="settings-table-notice">
+        <div role="cell" aria-colspan={3} className="settings-table-notice">
           <InlineNotice>{choice.status.message}</InlineNotice>
           <Button onClick={choice.retry}>Retry</Button>
         </div>

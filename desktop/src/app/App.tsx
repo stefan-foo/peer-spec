@@ -1,6 +1,6 @@
 import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { InlineNotice } from "../components";
+import { Icon, IconButton, InlineNotice } from "../components";
 import { CodeContextNotice } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
@@ -34,7 +34,7 @@ import { useRegionCycling } from "./regionCycle";
 import { SidebarTitleBar, TitleBar } from "./TitleBar";
 import { ThemeMenu } from "./ThemeMenu";
 import { windowChromeFor } from "./windowChrome";
-import { useAppCommand, useAppCommandSources } from "./appCommands";
+import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
 import { draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
@@ -401,7 +401,24 @@ function Workbench({
           navigatorPinned={layout.navigatorPinned && !effective.navigator.temporarilyUnpinned}
           pinDisabled={effective.navigator.temporarilyUnpinned}
           onNavigatorPinnedChange={layout.setNavigatorPinned}
-          footerTrailing={<ThemeMenu appearance={appearance} />}
+          footerTrailing={
+            <>
+              <ThemeMenu appearance={appearance} />
+              {/* macOS opens Settings from the app menu; elsewhere the gear ends the footer (prototype `.nav-foot`). */}
+              {currentPlatform !== "macos" && (
+                <>
+                  <span className="sidebar-footer-spacer" />
+                  <IconButton
+                    variant="toolbar"
+                    label="Settings"
+                    shortcut={commandShortcutLabel("open_settings")}
+                    icon={<Icon name="settings" />}
+                    onClick={openSettings}
+                  />
+                </>
+              )}
+            </>
+          }
         />
       </div>
       {navigatorState === "column" && (

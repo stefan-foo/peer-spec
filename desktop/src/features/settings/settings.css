@@ -241,14 +241,11 @@
   color: var(--color-text-secondary);
 }
 
-.settings-lead,
 .settings-body,
-.settings-caption,
-.settings-note {
+.settings-caption {
   margin: 0;
 }
 
-.settings-lead,
 .settings-secondary,
 .settings-caption {
   color: var(--color-text-secondary);
@@ -258,29 +255,13 @@
   font-size: var(--font-size-caption);
 }
 
-.settings-note {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
-}
-
-.settings-rule {
-  width: 100%;
-  margin: 0;
-  border: 0;
-  border-top: 1px solid var(--color-separator);
-}
-
 .settings-heading {
   display: flex;
   gap: var(--space-3);
   align-items: center;
 }
 
-.settings-heading h3,
-.settings-subheading {
+.settings-heading h3 {
   margin: 0;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
@@ -752,8 +733,8 @@
 }
 
 /*
- * Tables (VS Code's Language Models list): a quiet header row, compact rows with a hover and a
- * selected highlight, no borders between rows. The defaults table (Used for, Model, Reasoning) and
+ * Tables (VS Code's Language Models list): a quiet header row, compact rows with a hover
+ * highlight, no borders between rows. The defaults table (Used for, Model, Reasoning) and
  * the models table (show, Name, Reasoning) share them and differ only in their columns.
  */
 .settings-table {
@@ -788,10 +769,6 @@
 
 .settings-table-row:hover {
   background: var(--color-row-hover);
-}
-
-.settings-table-row[data-selected] {
-  background: var(--color-selection-inactive);
 }
 
 /* A row that is hidden from the pickers reads quieter, its controls stay usable. */
@@ -843,7 +820,7 @@
   margin-bottom: var(--space-2);
 }
 
-/* The show toggle: a quiet round glyph, filled and in the accent while the model is shown. */
+/* The show toggle: an eye in the accent while the model is shown, a muted crossed-out eye while hidden. */
 .settings-model-eye {
   display: inline-grid;
   place-items: center;
@@ -861,7 +838,7 @@
   color: var(--color-accent);
 }
 
-.settings-model-eye:hover:not(:disabled, [aria-disabled="true"]) {
+.settings-model-eye:hover:not([aria-disabled="true"]) {
   background: var(--color-borderless-hover);
 }
 
@@ -890,15 +867,15 @@
   border-color: transparent;
 }
 
-.settings-reasoning-chip:hover:not(:disabled, [aria-disabled="true"]) {
+.settings-reasoning-chip:hover:not([aria-disabled="true"]) {
   color: var(--color-text);
 }
 
-.settings-reasoning-chip[aria-pressed="true"]:hover:not(:disabled, [aria-disabled="true"]) {
+.settings-reasoning-chip[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
   color: var(--color-accent);
 }
 
-/* Refused by the core: drawn disabled, still focusable for its tooltip. */
+/* Refused by the core or saving: drawn disabled, still focusable (and its tooltip reachable). */
 .settings-model-eye[aria-disabled="true"],
 .settings-reasoning-chip[aria-disabled="true"] {
   opacity: 0.5;
