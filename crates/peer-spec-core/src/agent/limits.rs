@@ -25,7 +25,8 @@ use crate::execution::recover_lock;
 use crate::{Cancellation, ChangeKind, CoreState, Workbench, WorkbenchError};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How long a completed refresh stays fresh: a usage view that opens within it reuses the result,
@@ -289,6 +290,17 @@ fn merge_bucket(held: &mut LimitBucket, update: LimitBucket) {
     }
 }
 
+/// Merges `update` into the bucket of `buckets` with the same identifier, or adds it while fewer
+/// than [`BUCKET_LIMIT`] are held. `false` when it was dropped at the bound.
+fn merge_into(buckets: &mut Vec<LimitBucket>, update: LimitBucket) -> bool {
+    match buckets.iter().position(|bucket| bucket.id == update.id) {
+        Some(index) => merge_bucket(&mut buckets[index], update),
+        None if buckets.len() < BUCKET_LIMIT => buckets.push(update),
+        None => return false,
+    }
+    true
+}
+
 /// The store's view of one provider.
 #[derive(Default)]
 struct Entry {
@@ -315,6 +327,10 @@ enum Begin {
 #[derive(Default)]
 pub(crate) struct ProviderLimitsStore {
     entries: Mutex<HashMap<ProviderKind, Entry>>,
+    /// Set under the entries lock when the workbench closes; no refresh starts afterwards.
+    closed: AtomicBool,
+    /// Signalled under the entries lock whenever a running refresh ends.
+    refresh_ended: Condvar,
 }
 
 impl ProviderLimitsStore {
@@ -344,23 +360,29 @@ impl ProviderLimitsStore {
     }
 
     /// Decides whether the caller reads (and then marks the refresh running under
-    /// `cancellation`) or reuses the held limits.
+    /// `cancellation`) or reuses the held limits. `Closed` once the workbench is closing, so no
+    /// refresh starts after [`Self::close_refreshes`].
     fn begin_refresh(
         &self,
         provider: ProviderKind,
         trigger: LimitsRefresh,
         cancellation: &Cancellation,
-    ) -> Begin {
+    ) -> Result<Begin, WorkbenchError> {
         let mut entries = recover_lock(&self.entries);
+        if self.closed.load(Ordering::Relaxed) {
+            return Err(WorkbenchError::Closed(
+                "Peer Spec is closing; account limits were not refreshed.".into(),
+            ));
+        }
         let entry = entries.entry(provider).or_default();
         let fresh = entry
             .last_attempt
             .is_some_and(|attempt| attempt.elapsed() < LIMITS_FRESH_FOR);
         if entry.refreshing.is_some() || (trigger == LimitsRefresh::Opened && fresh) {
-            return Begin::Reuse(Self::view_of(provider, Some(entry)));
+            return Ok(Begin::Reuse(Self::view_of(provider, Some(entry))));
         }
         entry.refreshing = Some(cancellation.clone());
-        Begin::Read
+        Ok(Begin::Read)
     }
 
     /// Records a completed read. A read of another account replaces the previous account's data;
@@ -369,6 +391,7 @@ impl ProviderLimitsStore {
         let mut entries = recover_lock(&self.entries);
         let entry = entries.entry(provider).or_default();
         entry.refreshing = None;
+        self.refresh_ended.notify_all();
         entry.last_attempt = Some(Instant::now());
         let account_changed = outcome.account.is_some()
             && entry.account.is_some()
@@ -413,26 +436,49 @@ impl ProviderLimitsStore {
     fn abandon(&self, provider: ProviderKind) {
         if let Some(entry) = recover_lock(&self.entries).get_mut(&provider) {
             entry.refreshing = None;
+            self.refresh_ended.notify_all();
         }
     }
 
-    /// Cancels every running refresh (workbench close).
-    pub(crate) fn cancel_refreshes(&self) {
-        for entry in recover_lock(&self.entries).values() {
+    /// Refuses every later refresh and cancels the running ones (workbench close); their provider
+    /// processes end through their transports.
+    pub(crate) fn close_refreshes(&self) {
+        let entries = recover_lock(&self.entries);
+        self.closed.store(true, Ordering::Relaxed);
+        for entry in entries.values() {
             if let Some(cancellation) = &entry.refreshing {
                 cancellation.cancel();
             }
         }
     }
 
-    /// Marks a held snapshot stale after the provider's settings were saved; `true` when it
-    /// changed.
+    /// Waits until no refresh runs, at most until `deadline`; `false` when one is still ending.
+    pub(crate) fn wait_until_refreshes_end(&self, deadline: Instant) -> bool {
+        let mut entries = recover_lock(&self.entries);
+        while entries.values().any(|entry| entry.refreshing.is_some()) {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return false;
+            }
+            entries = self
+                .refresh_ended
+                .wait_timeout(entries, remaining)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
+        }
+        true
+    }
+
+    /// Records that the provider's settings were saved: a held snapshot is marked stale, and the
+    /// next opened usage view reads again instead of reusing a result of the previous settings
+    /// (for example "turned off"). `true` when the visible limits changed.
     pub(crate) fn settings_changed(&self, provider: ProviderKind) -> bool {
         let mut entries = recover_lock(&self.entries);
-        match entries
-            .get_mut(&provider)
-            .and_then(|entry| entry.state.as_mut())
-        {
+        let Some(entry) = entries.get_mut(&provider) else {
+            return false;
+        };
+        entry.last_attempt = None;
+        match entry.state.as_mut() {
             Some(LimitsState::Read(snapshot)) if snapshot.stale.is_none() => {
                 snapshot.stale = Some(StaleReason::ProviderSettingsChanged);
                 true
@@ -455,20 +501,14 @@ impl ProviderLimitsStore {
         if snapshot.source != LimitsSource::AccountRead {
             return false;
         }
-        let target = match &update.id {
-            Some(id) => snapshot
-                .buckets
-                .iter()
-                .position(|bucket| bucket.id.as_ref() == Some(id)),
-            None if snapshot.buckets.len() == 1 => Some(0),
-            None => return false,
-        };
-        match target {
-            Some(index) => merge_bucket(&mut snapshot.buckets[index], update),
-            None if snapshot.buckets.len() < BUCKET_LIMIT => snapshot.buckets.push(update),
-            None => return false,
+        match (&update.id, snapshot.buckets.as_mut_slice()) {
+            (None, [only]) => {
+                merge_bucket(only, update);
+                true
+            }
+            (None, _) => false,
+            (Some(_), _) => merge_into(&mut snapshot.buckets, update),
         }
-        true
     }
 
     /// Records a limit event reported during the user's run (Claude Code, U4): merged into the
@@ -494,15 +534,7 @@ impl ProviderLimitsStore {
         snapshot.read_at = utc(now);
         snapshot.fresh_until = utc(now + LIMITS_FRESH_FOR);
         snapshot.stale = None;
-        match snapshot
-            .buckets
-            .iter()
-            .position(|bucket| bucket.id == update.id)
-        {
-            Some(index) => merge_bucket(&mut snapshot.buckets[index], update),
-            None if snapshot.buckets.len() < BUCKET_LIMIT => snapshot.buckets.push(update),
-            None => {}
-        }
+        merge_into(&mut snapshot.buckets, update);
     }
 }
 
@@ -562,7 +594,7 @@ impl Workbench {
             )));
         }
         let store = self.core.provider_limits();
-        if let Begin::Reuse(limits) = store.begin_refresh(provider, trigger, cancellation) {
+        if let Begin::Reuse(limits) = store.begin_refresh(provider, trigger, cancellation)? {
             return Ok(limits);
         }
         let mut running = RunningRefresh {

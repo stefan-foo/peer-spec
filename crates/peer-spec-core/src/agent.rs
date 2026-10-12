@@ -667,8 +667,9 @@ impl Workbench {
         Ok(())
     }
 
-    /// Marks the provider's held account limits stale after its settings were saved: they may
-    /// belong to another executable or account (SPEC-012 D4, R5.4).
+    /// Marks the provider's held account limits stale after its settings were saved, since they
+    /// may belong to another executable or account, and lets the next opened usage view read again
+    /// (SPEC-012 D4, R5.4).
     fn limits_settings_changed(&self, provider: ProviderKind) {
         if self.core.provider_limits().settings_changed(provider) {
             limits::publish(&self.core, provider);
@@ -1372,8 +1373,8 @@ impl Workbench {
         }
         let deadline = Instant::now() + CLOSE_WAIT;
         self.agents.latest_discovery.cancel();
-        // A running Refresh limits ends its provider child; it writes nothing durable.
-        self.core.provider_limits().cancel_refreshes();
+        // Refresh limits starts no more, and a running one ends its provider child.
+        self.core.provider_limits().close_refreshes();
         // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
         // are held when the store opens again.
         self.agents.begin_closing(&self.core);
@@ -1393,6 +1394,10 @@ impl Workbench {
         // within its teardown bound). A discovery still ending at the bound does not hold the
         // close: it writes nothing durable (only the in-memory provider cache).
         self.agents.latest_discovery.wait_until_settled(deadline);
+        // Likewise a cancelled Refresh limits: it writes nothing durable (only memory).
+        self.core
+            .provider_limits()
+            .wait_until_refreshes_end(deadline);
         self.core.close();
         Ok(())
     }
