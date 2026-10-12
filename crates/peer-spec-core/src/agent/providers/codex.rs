@@ -5,7 +5,8 @@
 //! (`model/list`, `config/read` and `skills/list`) with its cache (`provider_cache`), the runtime
 //! containment proof (`command/exec`) and the translation of the containment policy into Codex
 //! configuration (`policy`), prompt-protocol schema generation (`prompt_protocol`), thread and
-//! turn methods (`thread`, `session`), compaction (`compaction`), the output item phases the turn
+//! turn methods (`thread`, `session`), compaction (`compaction`), context usage reports (`usage`)
+//! and the account limits read (`limits`, SPEC-012), the output item phases the turn
 //! loop routes, the continuity boundary fields (`boundary`) and Codex executable resolution
 //! (`executable`, T1.25; the per-OS program lookup stays in `platform`).
 //!
@@ -17,6 +18,7 @@ pub(in crate::agent) mod boundary;
 pub(in crate::agent) mod compaction;
 mod diagnostics;
 pub(in crate::agent) mod executable;
+pub(in crate::agent) mod limits;
 pub(in crate::agent) mod opening;
 pub(in crate::agent) mod output_items;
 pub(in crate::agent) mod policy;
@@ -28,4 +30,5 @@ mod skill_steering;
 pub(in crate::agent) mod skills;
 pub(in crate::agent) mod thread;
 pub(in crate::agent) mod transport;
+mod usage;
 mod work_steps;

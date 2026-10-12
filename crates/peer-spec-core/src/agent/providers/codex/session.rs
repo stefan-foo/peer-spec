@@ -55,6 +55,7 @@ pub(in crate::agent) fn drive_turn(
         session.decode_preview(run);
     }
     session.work_steps.flush(state, &run.run_id)?;
+    session.context_usage.flush(state, &run.run_id)?;
     result
 }
 
@@ -114,6 +115,8 @@ struct TurnSession {
     terminal_received: bool,
     output: OutputStream,
     work_steps: crate::agent::work_steps::TurnWorkSteps,
+    /// The turn's latest context usage report (SPEC-012 D5), persisted like the work steps.
+    context_usage: crate::agent::usage::TurnContextUsage,
     creation_output: bool,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
@@ -181,6 +184,7 @@ impl TurnSession {
             terminal_received: false,
             output: OutputStream::default(),
             work_steps,
+            context_usage: crate::agent::usage::TurnContextUsage::new(),
             creation_output: false,
             live: LiveRun {
                 last_persisted: Instant::now(),
@@ -204,6 +208,7 @@ impl TurnSession {
         loop {
             self.stop_if_cancelled(stop)?;
             self.work_steps.flush_due(state, &run.run_id)?;
+            self.context_usage.flush_due(state, &run.run_id)?;
             self.flush_preview(state, run)?;
             self.deliver_commands(state, run, commands)?;
             self.recheck_steering(state, run)?;
@@ -598,6 +603,7 @@ impl TurnSession {
         }
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
+        self.context_usage.flush(state, &run.run_id)?;
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -708,6 +714,7 @@ impl TurnSession {
         // A confirmed answer remains valid if only a later steering receipt was lost.
         self.decode_preview(run);
         self.work_steps.flush(state, &run.run_id)?;
+        self.context_usage.flush(state, &run.run_id)?;
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -832,6 +839,18 @@ impl TurnSession {
             && method != "item/tool/requestUserInput"
         {
             self.transport.send(&json!({"id":id,"error":{"code":-32601,"message":"Peer Spec does not implement this provider callback."}}))?;
+            return Ok(());
+        }
+        // Account-wide and thread-less (SPEC-012 U3): a sparse update merges into the held account
+        // limits. It never starts a read and never fails the turn.
+        if method == "account/rateLimits/updated" {
+            if let Some(update) = super::limits::update(params)
+                && state
+                    .provider_limits()
+                    .merge_account_update(ProviderKind::Codex, update)
+            {
+                crate::agent::limits::publish(state, ProviderKind::Codex);
+            }
             return Ok(());
         }
         if params["threadId"].as_str() != Some(&self.thread_id) {
@@ -1034,6 +1053,12 @@ impl TurnSession {
                 self.refresh_preview(run);
             }
             "item/completed" => self.complete_item(state, run, &params["item"])?,
+            // An invalid report is dropped; the previous observation stays (SPEC-012 D5).
+            "thread/tokenUsage/updated" => {
+                if let Some(report) = super::usage::report(params) {
+                    self.context_usage.record(run, report);
+                }
+            }
             "turn/completed" => {
                 let status = params["turn"]["status"]
                     .as_str()

@@ -330,6 +330,13 @@ impl Live<'_> {
                     }
                     self.work_steps.record(state, &run.run_id, steps)?;
                 }
+                // Limits come only from the user's own runs (REQ-068.4, SPEC-012 D6).
+                Line::RateLimit(bucket) => {
+                    state
+                        .provider_limits()
+                        .record_reported(ProviderKind::ClaudeCode, bucket);
+                    crate::agent::limits::publish(state, ProviderKind::ClaudeCode);
+                }
                 Line::Finished(finished) => {
                     if self.interrupt.is_some() {
                         return Err(self.stopped());
@@ -339,6 +346,8 @@ impl Live<'_> {
                             "Claude Code's result does not belong to this turn's session.",
                         ));
                     }
+                    // Also an error result reports what the session holds now.
+                    self.record_usage(state, run, configuration)?;
                     let Some(output) = finished.output.filter(|_| !finished.is_error) else {
                         return Err(unavailable(&format!(
                             "Claude Code ended the turn with {}{}. Retained output is provisional.",
@@ -388,6 +397,29 @@ impl Live<'_> {
         // A resumed session continues from here on, like a bound new one.
         self.session = Session::Resume(self.session.id().to_owned());
         Ok(())
+    }
+
+    /// Records the turn's context usage (SPEC-012 D6): the last main-conversation request against
+    /// the window the result reported for the session's model. Nothing is recorded when no
+    /// request reported readable usage; the previous observation stays.
+    fn record_usage(
+        &self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        configuration: &AgentConfiguration,
+    ) -> Result<(), WorkbenchError> {
+        let model = run
+            .effective_model
+            .as_ref()
+            .map_or(configuration.model.model_id.as_str(), |model| {
+                model.model_id.as_str()
+            });
+        let Some(report) = self.stream.usage_report(model) else {
+            return Ok(());
+        };
+        let mut usage = crate::agent::usage::TurnContextUsage::new();
+        usage.record(run, report);
+        usage.flush(state, &run.run_id)
     }
 
     /// Persists the preview when it changed and the interval passed.
