@@ -13,7 +13,7 @@ import "./Button.css";
  */
 export type ButtonVariant = "bordered" | "prominent" | "borderless" | "toolbar" | "destructive";
 
-/** macOS control sizes: regular 22 px, small 19 px (dense headers, rows), mini 16 px. */
+/** Shared control sizes: regular and small 24 px, mini 16 px; toolbar sizes have their own tokens. */
 export type ControlSize = "regular" | "small" | "mini";
 
 interface ButtonOwnProps {

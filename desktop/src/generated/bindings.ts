@@ -1102,6 +1102,11 @@ export type EditingActivity = {
 	uses_app_default: boolean,
 	/**  Effective specification approval before any discussion override; resolved by the core. */
 	automatically_apply_edits: boolean,
+	/**
+	 *  The specification's own "Auto-accept edits", or `None` while it follows the app's agent edit
+	 *  preference. Independent of [`Self::options`]: setting it never pins the other options.
+	 */
+	automatically_apply_edits_override: boolean | null,
 	jobs: EditingJob[],
 	/**
 	 *  Why a paused ordered queue does not continue; absent when the queue runs, is empty of
@@ -1195,12 +1200,6 @@ export type EditingOptions = {
 	worker_model: ModelRef | null,
 	worker_reasoning: string | null,
 	idle_context_minutes?: number | null,
-	/**
-	 *  Per-specification "Auto-accept edits": `None` follows the app's agent edit preference
-	 *  (`AgentEditPreferences`), which stays the only app-wide value; the app defaults snapshot
-	 *  never holds `Some`. Absent in snapshots written before it existed, which read as `None`.
-	 */
-	automatically_apply_edits?: boolean | null,
 };
 
 /**

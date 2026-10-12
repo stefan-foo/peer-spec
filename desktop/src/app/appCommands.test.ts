@@ -120,6 +120,38 @@ describe("Open palette command", () => {
   });
 });
 
+describe("Agent work and edit history shortcuts", () => {
+  it("routes Ctrl+Shift+A and Ctrl+Shift+N separately, with no command collisions", () => {
+    const agentWork = vi.fn();
+    const editHistory = vi.fn();
+    function Commands() {
+      useAppCommandSources();
+      useAppCommand("show_notifications", agentWork);
+      useAppCommand("show_activity", editHistory);
+      return h("button");
+    }
+    const view = mount(h(Commands));
+    const shortcuts = Object.values(appCommandShortcuts).map((shortcut) =>
+      JSON.stringify([
+        shortcut.key,
+        shortcut.shift === true,
+        shortcut.alt === true,
+        shortcut.control === true,
+      ]),
+    );
+    expect(new Set(shortcuts).size).toBe(shortcuts.length);
+    pressKey(view.container, "a", { ctrlKey: true, shiftKey: true });
+    expect(agentWork).toHaveBeenCalledOnce();
+    expect(editHistory).not.toHaveBeenCalled();
+    pressKey(view.container, "n", { ctrlKey: true, shiftKey: true });
+    expect(editHistory).toHaveBeenCalledOnce();
+    expect(agentWork).toHaveBeenCalledOnce();
+    expect(appCommandLabels.show_notifications).toBe("Agent work");
+    expect(appCommandLabels.show_activity).toBe("Show edit history");
+    view.unmount();
+  });
+});
+
 describe("The Settings page", () => {
   it("suspends keyboard, host-menu and interface commands while keeping Quit available, then releases them", () => {
     const toggle = vi.fn();

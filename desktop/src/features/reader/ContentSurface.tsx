@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
+import { focusNextRegion } from "../../app/regionCycle";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import {
@@ -411,7 +412,13 @@ export function ContentSurface({
           syncViewport();
         },
         rendererMessage: (name, payload) => {
-          if (name === "openDocumentLink") {
+          if (name === "cycleFocus") {
+            const backward = payloadField(payload, "backward");
+            const shell = frameRef.current?.closest<HTMLElement>(".shell");
+            if (shell !== null && shell !== undefined && typeof backward === "boolean") {
+              focusNextRegion(shell, backward ? -1 : 1);
+            }
+          } else if (name === "openDocumentLink") {
             const path = payloadField(payload, "path");
             const fragment = payloadField(payload, "fragment");
             if (typeof path === "string") {

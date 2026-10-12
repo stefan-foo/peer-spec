@@ -39,7 +39,7 @@ export function ThreadBar({
             size="small"
             label="Back to list"
             shortcut="Esc"
-            icon={<Icon name="disclosure" />}
+            icon={<Icon name="back" />}
             onClick={panel.onBack}
           />
         </span>

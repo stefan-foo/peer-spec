@@ -187,6 +187,7 @@ pub const COMMANDS: &[&str] = &[
     "editing_activity",
     "editing_dispatch_failure",
     "save_specification_editing_options",
+    "save_specification_automatic_edit_approval",
     "select_editing_mode",
     "pause_editing_queue",
     "resume_editing_queue",

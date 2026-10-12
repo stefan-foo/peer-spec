@@ -32,6 +32,7 @@ import {
 } from "../../ipc/projects";
 import { useStartSelection } from "../home/startSelection";
 import { readingRecords, useReadingRecords } from "../reader/readingRecords";
+import { HomeSidebarRow } from "../home/HomeSidebarRow";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
@@ -66,7 +67,6 @@ import {
 import { useCatalog } from "./useCatalog";
 
 import "./projects.css";
-import { HomeSidebarRow } from "../home/HomeSidebarRow";
 
 /** What the reader area and the title bar show for the current selection. */
 export type SelectedEntry =
