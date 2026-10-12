@@ -753,12 +753,3 @@ button.discussion-passage:focus-visible {
     animation: none;
   }
 }
-
-/* The context meter without a reading: an empty, dashed ring, never a zero or estimated fill. */
-.one-session-meter {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border: 1px dashed var(--color-text-tertiary);
-  border-radius: var(--radius-round);
-}

@@ -1,4 +1,4 @@
-import type { ChangeKind, ChangeNotice, SettingsArea } from "../generated/bindings";
+import type { ChangeKind, ChangeNotice, ProviderKind, SettingsArea } from "../generated/bindings";
 
 /**
  * A small versioned cache of command snapshots, keyed by core identities (T2.3, design §7.2).
@@ -48,6 +48,8 @@ export const entityKeys = {
   sharing: (specificationId: string) => `sharing:${specificationId}`,
   /** One area of the saved settings; any window's save makes it stale. */
   settings: (area: SettingsArea) => `settings:${area}`,
+  /** One provider's account limits, held in memory by the core: a refresh or a run's limit event changes them. */
+  providerLimits: (provider: ProviderKind) => `provider-limits:${provider}`,
 } as const;
 
 /** Maps a change notice to the cached entity it invalidates. */
@@ -96,6 +98,13 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   }
   if ("SettingsChanged" in kind) {
     return { kind: "entity", key: entityKeys.settings(kind.SettingsChanged.area), version: null };
+  }
+  if ("ProviderLimitsChanged" in kind) {
+    return {
+      kind: "entity",
+      key: entityKeys.providerLimits(kind.ProviderLimitsChanged.provider),
+      version: null,
+    };
   }
   // `OperationSettled` reports a command's outcome, which its own call also returns.
   return { kind: "none" };

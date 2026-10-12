@@ -18,6 +18,7 @@ import { describeFailure, hasHost } from "../../ipc/host";
 import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
 import { type ModelPair, selectionWithDefault, updatedText } from "./agentChoice";
+import { AgentLimitsSettings } from "./AgentLimitsSettings";
 import { ModelDefaultRow } from "./ModelDefaultRow";
 import { ProviderSection } from "./ProviderSection";
 import { Searchable } from "./Searchable";
@@ -104,7 +105,9 @@ const modelsSearchTerms = ["Models", "Reasoning", "Pickers"] as const;
  * app, the default models table (discussions, prompt refiner, diagram repair) and the models table
  * of which models and levels the pickers show. Opening the page reads saved files only; the
  * models are the launch's discovery (SPEC-014 D12) until the person presses Refresh models, and the
- * page rendering never asks Codex. A model pair saves as soon as either pop-up changes.
+ * page rendering never asks Codex for models. A model pair saves as soon as either pop-up changes.
+ * The usage limits section between the providers and the default models is the one part that reads
+ * from a provider when the page opens (the account limits, once; `AgentLimitsSettings`).
  */
 export function AgentSettings(): ReactElement {
   const models = useAgentModels();
@@ -253,6 +256,7 @@ export function AgentSettings(): ReactElement {
           )}
         </SettingsSection>
       </Searchable>
+      <AgentLimitsSettings />
       <Searchable terms={defaultModelsSearchTerms}>
         <SettingsSection
           title="Default models"
