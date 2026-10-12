@@ -204,7 +204,9 @@ pub enum ReaderFont {
     Charter,
 }
 
-/// The reading line width: narrow 60, medium 70 or wide 90 characters.
+/// The reading line width: narrow 60, medium 70 or wide 90 characters, or full, which sets no
+/// maximum and fills the reading area. A build older than `full` cannot read preferences saved
+/// with it (the file's unknown-variant refusal), the same as for any other added value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -213,6 +215,7 @@ pub enum ReaderMeasure {
     #[default]
     Medium,
     Wide,
+    Full,
 }
 
 /// The reading line spacing.
@@ -983,7 +986,7 @@ mod tests {
         preferences.collapsed_projects = vec![uuid::Uuid::new_v4().to_string()];
         preferences.reader_font = ReaderFont::Charter;
         preferences.reader_size = 22;
-        preferences.reader_measure = ReaderMeasure::Wide;
+        preferences.reader_measure = ReaderMeasure::Full;
         preferences.reader_line_spacing = ReaderLineSpacing::Compact;
         app.save_presentation_preferences(preferences.clone())
             .unwrap();
@@ -992,6 +995,7 @@ mod tests {
                 .unwrap();
         assert_eq!(saved["reader_font"], "charter");
         assert_eq!(saved["reader_line_spacing"], "compact");
+        assert_eq!(saved["reader_measure"], "full");
         drop(app);
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert_eq!(app.presentation_preferences().unwrap(), preferences);

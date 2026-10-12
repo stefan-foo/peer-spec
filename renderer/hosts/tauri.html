@@ -33,7 +33,7 @@
     html.reader-overview-scrolling { scrollbar-width: thin; }
     #document { min-height: 0; }
     /* The reading column (SPEC-015 prototype `.doc`): at most the chosen line width (--host-measure, default
-       70ch) plus the column's padding, 36 px above, 56 px at the right, 120 px below so the floating review bar
+       70ch; `full` is 100%, so the column fills the frame) plus the column's padding, 36 px above, 56 px at the right, 120 px below so the floating review bar
        never covers the last line, and 40 px at the left, where the start control keeps an 8 px gutter. */
     #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) {
       width: min(100%, calc(var(--host-measure, 70ch) + 96px));
