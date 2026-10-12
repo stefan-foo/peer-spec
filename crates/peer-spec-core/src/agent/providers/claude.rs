@@ -9,11 +9,11 @@
 //! - `models`: the curated model allowlist (E9);
 //! - `invocation`: the versioned command line and environment of a turn (the contract);
 //! - `stream`: decoding the output lines and verifying the session-start report;
+//! - `usage`: the context usage and limit events of the user's runs (SPEC-012 D6);
 //! - `turn`: one turn from checks to its completed output.
 //!
 //! Not yet: steering (refused, `ProviderKind::steer_turn`), clarifying-question forms (questions
-//! come as prose), `$` skills, prompt refinement, compaction, reconciliation, usage reporting and
-//! write tools.
+//! come as prose), `$` skills, prompt refinement, compaction, reconciliation and write tools.
 //!
 //! Dependency direction: uses the neutral `agent` modules (runs, captures, continuity, output,
 //! policy) and the shared process owner; they reach Claude Code only through `ProviderKind`
@@ -23,6 +23,7 @@ pub(in crate::agent) mod invocation;
 pub(in crate::agent) mod models;
 mod stream;
 pub(in crate::agent) mod turn;
+mod usage;
 
 #[cfg(test)]
 mod tests;
