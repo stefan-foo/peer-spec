@@ -8,7 +8,8 @@
  */
 .home {
   justify-content: flex-start;
-  padding-top: var(--space-7);
+  /* Prototype `.pg`: 32 px above, 36 px at the sides, 60 px below. */
+  padding: var(--space-7) 36px 60px;
 }
 
 .home-column {
@@ -45,12 +46,20 @@
   font-weight: var(--font-weight-semibold);
 }
 
-/* The start composer: the discussion composer as a card, its project the first control of its row. */
+/* "2 need you · 2 working" under the title (prototype `.pg .sub`). */
+.home-subtitle {
+  margin: 2px 0 0;
+  color: var(--color-text-secondary);
+}
+
+/* The start composer: the discussion composer as a card (prototype `.startc`), its project the first control of its row. */
 .home-start-composer .composer[data-presentation="start"] {
-  padding: var(--space-3);
+  gap: var(--space-3);
+  padding: var(--space-3-5);
   background: var(--color-content);
   border: 1px solid var(--color-separator);
-  border-radius: var(--radius-large);
+  border-radius: var(--radius-popover);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
 
 /* Holds the card's usual height while its composer opens, so the page does not jump. */
@@ -58,7 +67,7 @@
   min-height: 120px;
 }
 
-/* The project pop-up: a compact borderless control, the folder glyph, the name and a chevron. */
+/* The project pop-up (prototype `.chip`): a small bordered pill with the name and a chevron. */
 .home-project-selector {
   display: inline-flex;
   flex: 0 1 auto;
@@ -73,13 +82,13 @@
   align-items: center;
   min-width: 0;
   height: var(--size-control-height);
-  padding: 0 var(--space-2);
+  padding: 0 9px;
   font: inherit;
   font-size: var(--font-size-caption);
-  color: var(--color-text);
+  color: var(--color-text-secondary);
   background: transparent;
-  border: 0;
-  border-radius: var(--radius-medium);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-pill);
   cursor: default;
 }
 
@@ -90,7 +99,8 @@
 
 .home-project-button:hover,
 .home-project-button[aria-expanded="true"] {
-  background: var(--color-borderless-hover);
+  color: var(--color-text);
+  border-color: var(--color-text-tertiary);
 }
 
 .home-project-button:focus-visible {
@@ -112,7 +122,11 @@
   color: var(--color-text-secondary);
 }
 
-/* Home's lists, one under another in the column. */
+/*
+ * Home's lists: one column under the composer, and from a content width of 1100 px two columns
+ * (prototype `.cols`, 1.35 : 1 with a 28 px gap): what needs you and what runs, beside what was
+ * shared with you and what to continue.
+ */
 .home-lanes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -120,10 +134,17 @@
   align-items: start;
 }
 
+@container content (width >= 1100px) {
+  .home-lanes {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    column-gap: 28px;
+  }
+}
+
 .home-lane {
   display: flex;
   flex-direction: column;
-  gap: var(--space-6);
+  gap: 20px;
   min-width: 0;
 }
 
@@ -186,6 +207,15 @@
 
 .home-row-kind:empty {
   display: none;
+}
+
+/* A Working row's state: the spinner and the reported working time ("0:42"). */
+.home-row-working {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .home-row-kind[data-attention="Question"] {
@@ -491,6 +521,7 @@ td.home-table-changes {
 }
 
 .sidebar-home-row[data-selected="true"] {
+  font-weight: var(--font-weight-medium);
   background: var(--color-selection-inactive);
 }
 

@@ -289,6 +289,7 @@ pub fn run() {
             commands::editing_activity::editing_activity,
             commands::editing_activity::editing_dispatch_failure,
             commands::editing_activity::save_specification_editing_options,
+            commands::editing_activity::save_specification_automatic_edit_approval,
             commands::editing_activity::select_editing_mode,
             commands::editing_activity::pause_editing_queue,
             commands::editing_activity::resume_editing_queue,

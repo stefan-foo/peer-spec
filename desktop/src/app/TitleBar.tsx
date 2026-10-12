@@ -36,12 +36,13 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
   return (
     <IconButton
       variant="toolbar"
-      label={sidebarVisible ? "Hide sidebar" : "Show sidebar"}
+      label="Toggle navigator"
       aria-expanded={sidebarVisible}
+      aria-pressed={sidebarVisible}
       aria-controls="shell-navigator"
       data-focus-key="navigator-toggle"
       shortcut={sidebarShortcut}
-      icon={<Icon name="sidebar" />}
+      icon={<Icon name="sidebar" filled={sidebarVisible} />}
       onClick={onToggle}
     />
   );
@@ -56,35 +57,16 @@ function SidebarToggle({ onToggle, sidebarVisible }: { onToggle: () => void; sid
 export function SidebarTitleBar({
   chrome,
   onToggleSidebar,
-  pinned,
-  temporarilyUnpinned,
-  onPinnedChange,
   appMenuVisible = false,
 }: {
   chrome: WindowChrome;
   onToggleSidebar: () => void;
-  /** The saved choice. */
-  pinned: boolean;
-  temporarilyUnpinned: boolean;
-  onPinnedChange: (pinned: boolean) => void;
   appMenuVisible?: boolean;
 }) {
-  const pinnedNow = pinned && !temporarilyUnpinned;
   return (
     <div className="titlebar titlebar-sidebar" {...dragRegion(chrome)}>
-      {currentPlatform !== "macos" && appMenuVisible && <AppMenu />}
       <SidebarToggle onToggle={onToggleSidebar} sidebarVisible />
-      <span className="titlebar-sidebar-space" />
-      <IconButton
-        variant="toolbar"
-        label={pinnedNow ? "Unpin sidebar" : "Pin sidebar"}
-        aria-pressed={pinnedNow}
-        disabled={temporarilyUnpinned}
-        icon={<Icon name="pin" filled={pinnedNow} />}
-        onClick={() => {
-          onPinnedChange(!pinned);
-        }}
-      />
+      {currentPlatform !== "macos" && appMenuVisible && <AppMenu />}
     </div>
   );
 }
@@ -194,7 +176,10 @@ interface TitleBarProps {
 }
 
 /**
- * The content column's part of the title bar (REQ-088), one row that never wraps. From the start:
+ * The content column's part of the title bar (REQ-088), one row that never wraps. In a bar of 1000 px
+ * or more the search field is centred on the bar, between the start group (navigator toggle, app
+ * menu, breadcrumb) and the end group (sharing, agent status, Discussions toggle); in a narrower bar
+ * the groups dissolve into the one flowing row below. From the start:
  * the navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux, the
  * breadcrumb `project › specification` whose specification opens the switcher, the search field that
  * opens the command palette, the sharing controls of a shared or joined specification, the agent
@@ -228,43 +213,47 @@ export function TitleBar({
   return (
     <header className="titlebar titlebar-content" {...dragRegion(chrome)}>
       <div className="toolbar" role="toolbar" aria-label="Main toolbar">
-        {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
-        {showNavigatorToggle && (
-          <div className="toolbar-leading">
-            <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
-          </div>
-        )}
-        <Breadcrumb
-          home={home}
-          selected={selected}
-          onSelectSpecification={onSelectSpecification}
-          onShowProject={onShowProject}
-        />
+        <div className="toolbar-start">
+          {showNavigatorToggle && (
+            <div className="toolbar-leading">
+              <SidebarToggle onToggle={onToggleSidebar} sidebarVisible={false} />
+            </div>
+          )}
+          {currentPlatform !== "macos" && showNavigatorToggle && <AppMenu />}
+          <Breadcrumb
+            home={home}
+            selected={selected}
+            onSelectSpecification={onSelectSpecification}
+            onShowProject={onShowProject}
+          />
+        </div>
         <div className="toolbar-flexible-space" />
         <SearchField />
-        <CollaborationControls specification={specification} shownPath={shownPath} />
-        <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
-        <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
-          {specification !== null && (
-            <>
-              <IconButton
-                variant="toolbar"
-                label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
-                aria-pressed={panelOpen}
-                aria-controls="shell-panel"
-                data-focus-key="panel-toggle"
-                shortcut={discussionsShortcut}
-                icon={<Icon name="discussions" />}
-                onClick={onTogglePanel}
-              />
-              {needsYouCount !== null && (
-                <span className="titlebar-panel-count" aria-hidden="true">
-                  {needsYouCount}
-                </span>
-              )}
-            </>
-          )}
-        </span>
+        <div className="toolbar-end">
+          <CollaborationControls specification={specification} shownPath={shownPath} />
+          <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
+          <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
+            {specification !== null && (
+              <>
+                <IconButton
+                  variant="toolbar"
+                  label={needsYouCount === null ? "Discussions" : `Discussions, ${needsYouCount} need you`}
+                  aria-pressed={panelOpen}
+                  aria-controls="shell-panel"
+                  data-focus-key="panel-toggle"
+                  shortcut={discussionsShortcut}
+                  icon={<Icon name="panel" filled={panelOpen} />}
+                  onClick={onTogglePanel}
+                />
+                {needsYouCount !== null && (
+                  <span className="titlebar-panel-count" aria-hidden="true">
+                    {needsYouCount}
+                  </span>
+                )}
+              </>
+            )}
+          </span>
+        </div>
       </div>
       {chrome === "custom" && <WindowControls />}
     </header>

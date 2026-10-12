@@ -20,7 +20,7 @@
     :root { font: var(--host-font-size, 15px)/var(--host-line-height, 1.6) var(--host-font-family, system-ui, sans-serif); }
     /* The document surface is the design's paper (desktop/src/theme/tokens.css --surface-paper). */
     :root { --content-canvas: light-dark(#ffffff, #1b1c1f); }
-    code, pre { font-family: var(--host-monospace-family, ui-monospace, Consolas, monospace); }
+    code, pre { font-family: var(--host-monospace-family, ui-monospace, "Cascadia Mono", Consolas, monospace); }
     /* The host owns vertical scrolling and sizes this frame to the document (hosts/tauri.js): the frame never
        scrolls vertically, so wheel scrolling passes to the host, and the document takes its own height, not
        the frame's, which would otherwise keep the frame from ever getting shorter. */
@@ -32,11 +32,19 @@
        ::-webkit-scrollbar from applying. */
     html.reader-overview-scrolling { scrollbar-width: thin; }
     #document { min-height: 0; }
-    /* The prose column is at most the chosen line width wide (--host-measure, default 70ch); the document's own
-       padding (64 px at the left for the block markers, 24 to 64 px at the right) comes on top. */
+    /* The reading column (SPEC-015 prototype `.doc`): at most the chosen line width (--host-measure, default
+       70ch; `full` is 100%, so the column fills the frame) plus the column's padding, 36 px above, 56 px at the right, 120 px below so the floating review bar
+       never covers the last line, and 40 px at the left, where the start control keeps an 8 px gutter. */
     #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) {
-      width: min(100%, calc(var(--host-measure, 70ch) + 64px + clamp(24px, 5vw, 64px)));
+      width: min(100%, calc(var(--host-measure, 70ch) + 96px));
+      padding: 36px 56px 120px 40px;
     }
+    #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) :is(p, li) { margin: 0 0 10px; }
+    #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) ol { margin: 0 0 10px; padding-left: 22px; }
+    #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) ul { margin: 4px 0 8px; padding-left: 20px; }
+    #document:not(:has(> .discussion-transcript)):not(:has(> .native-message-body)) li > :is(ul, ol) { margin-block: 4px 0; }
+    /* Inline code: 13 px on a 7 % fill in a generic monospace stack. */
+    :not(pre) > code { padding: 1px 4px; font-size: 13px; background: color-mix(in srgb, var(--text) 7%, transparent); border-radius: 4px; }
     /* A discussion's transcript is as wide as the chosen line width too, centred like the rest of the thread
        column (discussions.css, --thread-gutter). */
     #document:has(> .discussion-transcript) { width: min(100%, var(--host-measure, 70ch)); }
@@ -68,7 +76,7 @@
     .discussion-message + .discussion-message { border-top-color: var(--line); }
     .discussion-message header { gap: 6px; align-items: baseline; margin-bottom: 3px; font-size: 12px; color: var(--text-3); }
     .discussion-message header strong { font-size: 12.5px; font-weight: 600; color: var(--text); }
-    .discussion-message-time, .discussion-agent-owner { color: var(--text-3); font-size: inherit; }
+    .discussion-message-meta, .discussion-message-time, .discussion-agent-owner { color: var(--text-3); font-size: inherit; }
     .discussion-message-body { margin-left: 0; }
     /* The work line: a disclosure in tertiary text (accent while the agent works) whose chevron turns 90 degrees. */
     .discussion-work-line { margin: 2px 0 8px; font-size: 12.5px; color: var(--text-3); }
@@ -83,8 +91,23 @@
     }
     .discussion-work-line[open] > summary::before { transform: rotate(135deg); }
     .discussion-work-line ol { display: grid; gap: 5px; margin: 4px 0 0 5px; padding: 0 0 0 12px; list-style: none; border-left-color: var(--line); }
-    .discussion-work-line li { margin-block: 0; color: var(--text-2); }
-    .discussion-work-line li small { margin-left: 6px; color: var(--text-3); }
+    /* A step on the rail: the verb column, the path in monospace, its meta. The transcript is drawn again on every
+       update, so only the newest step of a running line slides in, and the live one shimmers; Reduce Motion keeps them still. */
+    .discussion-work-line li { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; min-width: 0; margin-block: 0; color: var(--text-2); }
+    .discussion-work-line .work-verb { flex: none; min-width: 58px; color: var(--text-3); }
+    .discussion-work-line li code { min-width: 0; overflow: hidden; padding: 0; font-size: 11.5px; color: var(--text); text-overflow: ellipsis; white-space: nowrap; background: none; }
+    .discussion-work-line li.work-thought .work-text { flex: 1 1 0; min-width: 0; font-style: italic; line-height: 1.45; color: var(--text-3); }
+    .discussion-work-line li p { flex-basis: 100%; margin: 2px 0 0 64px; }
+    .discussion-work-line li small { font-size: 11.5px; color: var(--text-3); }
+    @media (prefers-reduced-motion: no-preference) {
+      .discussion-work-line[data-active] li:last-child { animation: work-step-in 160ms cubic-bezier(0.2, 0, 0, 1); }
+      .discussion-work-line li.work-live code, .discussion-work-line li.work-live .work-text {
+        color: transparent; background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
+        background-size: 200% 100%; -webkit-background-clip: text; background-clip: text; animation: work-shimmer 1.4s linear infinite;
+      }
+    }
+    @keyframes work-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    @keyframes work-step-in { from { opacity: 0; transform: translateY(-3px); } to { opacity: 1; transform: none; } }
     @media (prefers-reduced-motion: reduce) { .discussion-work-line summary::before { transition: none; } }
     .image-unavailable {
       display: inline-block; margin-block: 1em; padding: 0.5em 0.8em; border-radius: 6px; font-size: 0.92em;

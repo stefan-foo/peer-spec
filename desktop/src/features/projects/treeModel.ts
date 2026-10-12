@@ -20,7 +20,7 @@ export type TreeRow =
   | { kind: "project"; project: ProjectRow }
   | { kind: "section"; title: string }
   | { kind: "specification"; specification: SpecificationRow }
-  | { kind: "show_more"; projectId: string }
+  | { kind: "show_more"; projectId: string; remaining: number }
   | { kind: "show_less"; projectId: string }
   | { kind: "notice"; message: string };
 
@@ -118,7 +118,11 @@ export function catalogTree(presentation: CatalogPresentation, options: TreeOpti
           ? { id: `show-less:${project.id}`, row: { kind: "show_less", projectId: project.id }, children: [] }
           : {
               id: `show-more:${project.id}`,
-              row: { kind: "show_more", projectId: project.id },
+              row: {
+                kind: "show_more",
+                projectId: project.id,
+                remaining: project.specifications.length - shown.length,
+              },
               children: [],
             },
       );

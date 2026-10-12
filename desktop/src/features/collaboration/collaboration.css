@@ -333,7 +333,7 @@
 /* The joined specification's checkout in the sidebar footer, styled like the Git control. */
 .linked-checkout {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   gap: var(--space-3);
   align-items: center;
   min-width: 0;

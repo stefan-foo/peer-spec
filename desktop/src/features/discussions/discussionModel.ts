@@ -238,30 +238,21 @@ export function activityTime(recordedAt: string | null, now: Date): { text: stri
   return { text, full };
 }
 
-/** The product name of an agent provider: `codex` is Codex, `claude` is Claude Code. */
-export function agentName(provider: string): string {
-  switch (provider) {
-    case "codex":
-      return "Codex";
-    case "claude":
-      return "Claude Code";
-    default:
-      return provider.charAt(0).toUpperCase() + provider.slice(1);
-  }
-}
-
 /** Whether the message was written by the person using this app (a person or their own agent). */
 export function isOwnMessage(author: Actor, person: PersonRef): boolean {
   return author === "LocalHuman" && person.is_self;
 }
 
+/** What the interface calls an agent: "Agent", whatever the provider (SPEC-015 D8). */
+export const agentLabel = "Agent";
+
 /**
- * Who a message is from, as the transcript names it (SPEC-009 revision 2026-10-10, "Names"): the
- * person's own message is "You"; another person's is their name; an agent of this person is the
- * agent's name ("Codex"); another person's agent is "‹Agent› · ‹Name›'s agent".
+ * Who a message is from, as the transcript names it (SPEC-009 revision 2026-10-10, "Names", with
+ * SPEC-015 D8): the person's own message is "You"; another person's is their name; an agent of this
+ * person is "Agent"; another person's agent is "Agent · ‹Name›'s agent". The provider is named only
+ * in Settings.
  */
 export function authorLabel(author: Actor, person: PersonRef): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
-  const agent = agentName(author.Provider.provider);
-  return person.is_self ? agent : `${agent} · ${person.label}'s agent`;
+  return person.is_self ? agentLabel : `${agentLabel} · ${person.label}'s agent`;
 }

@@ -17,7 +17,6 @@ import { CommandPalette } from "../features/palette/CommandPalette";
 import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
 import { SpecificationMarksProvider } from "../features/projects/useSpecificationMarks";
 import { HomeProvider, useHome } from "../features/home/HomeState";
-import { HomeSidebarRow } from "../features/home/HomeSidebarRow";
 import { HomeView, ProjectPage } from "../features/home/HomeView";
 import { composerProjectAfterSelection } from "../features/home/startComposerModel";
 import type { CatalogSelection } from "../features/projects/treeModel";
@@ -31,7 +30,9 @@ import type { AppearanceModel } from "../theme/useAppearance";
 import { PointerModeControl } from "../features/reader/PointerModeControl";
 import { DocumentBar } from "./DocumentBar";
 import { RegionDivider } from "./RegionDivider";
+import { useRegionCycling } from "./regionCycle";
 import { SidebarTitleBar, TitleBar } from "./TitleBar";
+import { ThemeMenu } from "./ThemeMenu";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
@@ -181,6 +182,7 @@ function Workbench({
   const [joinOpen, setJoinOpen] = useState(false);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
   const shell = useRef<HTMLDivElement>(null);
+  useRegionCycling(shell);
   const { specificationId } = useDiscussionScope();
   const { openDiscussionIn, openProjectDiscussion } = useDiscussionActions();
   const reattach = useReattachRequest();
@@ -389,15 +391,6 @@ function Workbench({
           chrome={chrome}
           appMenuVisible={navigatorState === "column"}
           onToggleSidebar={toggleNavigator}
-          pinned={layout.navigatorPinned}
-          temporarilyUnpinned={effective.navigator.temporarilyUnpinned}
-          onPinnedChange={layout.setNavigatorPinned}
-        />
-        <HomeSidebarRow
-          selected={selection === null}
-          onSelect={() => {
-            selectFromSidebar(null);
-          }}
         />
         <ProjectSidebar
           selection={selection}
@@ -405,22 +398,32 @@ function Workbench({
           onOpenSpecificationDocument={onSelectionChange}
           onSelectedEntryChange={onSelectedEntryChange}
           projectActionsRef={projectActionsRef}
+          navigatorPinned={layout.navigatorPinned && !effective.navigator.temporarilyUnpinned}
+          pinDisabled={effective.navigator.temporarilyUnpinned}
+          onNavigatorPinnedChange={layout.setNavigatorPinned}
           footerTrailing={
-            // macOS opens Settings from the app menu.
-            currentPlatform === "macos" ? undefined : (
-              <IconButton
-                label="Settings"
-                shortcut={commandShortcutLabel("open_settings")}
-                icon={<Icon name="settings" />}
-                onClick={openSettings}
-              />
-            )
+            <>
+              <ThemeMenu appearance={appearance} />
+              {/* macOS opens Settings from the app menu; elsewhere the gear ends the footer (prototype `.nav-foot`). */}
+              {currentPlatform !== "macos" && (
+                <>
+                  <span className="sidebar-footer-spacer" />
+                  <IconButton
+                    variant="toolbar"
+                    label="Settings"
+                    shortcut={commandShortcutLabel("open_settings")}
+                    icon={<Icon name="settings" />}
+                    onClick={openSettings}
+                  />
+                </>
+              )}
+            </>
           }
         />
       </div>
       {navigatorState === "column" && (
         <RegionDivider
-          label="Sidebar width"
+          label="Navigator width"
           side="start"
           width={effective.navigator.width}
           limits={navigatorWidth}

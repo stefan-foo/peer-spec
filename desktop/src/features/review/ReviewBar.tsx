@@ -1,9 +1,14 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
-import { Button, Tooltip } from "../../components";
+import { Button, Icon, IconButton, MenuButton, Tooltip } from "../../components";
 import type { OutstandingSuggestion } from "./specificationReview";
 
-/** Pinned host toolbar; counts and bulk scope describe the exact outstanding core previews shown. */
+/**
+ * The review pill floating at the bottom of the document (SPEC-015, prototype `.revbar`): "Change N
+ * of M · k left · file", previous and next, Reject and Accept for the focused change (the same
+ * held, undoable decision as the R and A keys) and Accept all; Reject all sits in its ⋯ menu.
+ * Counts and bulk scope describe the exact outstanding core previews shown.
+ */
 export function ReviewBar({
   counts,
   outstanding,
@@ -11,12 +16,15 @@ export function ReviewBar({
   busy,
   source,
   canShowRead,
+  file,
   position,
   canPrevious,
   canNext,
   onPrevious,
   onNext,
   onShowRead,
+  focused,
+  onDecideFocused,
   onDecide,
   onExactSource,
   canAccept,
@@ -29,6 +37,8 @@ export function ReviewBar({
   busy: boolean;
   source: boolean;
   canShowRead: boolean;
+  /** The document the bar floats over. */
+  file: string;
   /** The focused change among the traversable ones, or `null` while none is focused. */
   position: { index: number; total: number } | null;
   canPrevious: boolean;
@@ -36,6 +46,9 @@ export function ReviewBar({
   onPrevious: () => void;
   onNext: () => void;
   onShowRead: () => void;
+  /** Which decisions the focused change offers; both false without a focused change. */
+  focused: { accept: boolean; reject: boolean };
+  onDecideFocused: (kind: "accept" | "reject") => void;
   onDecide: (kind: "acceptAll" | "reject") => void;
   onExactSource: (suggestion: OutstandingSuggestion) => void;
   canAccept: boolean;
@@ -44,6 +57,7 @@ export function ReviewBar({
 }) {
   const bar = useRef<HTMLDivElement>(null);
   const lastFocused = useRef<HTMLButtonElement | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
   // A step disables the control that took it (Next on the last change, every control while busy).
   // The focus then stays in the bar instead of falling to the page, so the review keys, which the
   // reader around the bar handles, keep working.
@@ -71,7 +85,21 @@ export function ReviewBar({
     >
       <div className="reader-review-row">
         <span className="reader-review-counts" title={fileCounts}>
-          {fileCounts}
+          {position === null ? (
+            <span className="reader-review-total">
+              {changes === 1 ? "1 change" : `${String(changes)} changes`}
+            </span>
+          ) : (
+            <span
+              className="reader-review-position"
+              aria-label={`Change ${String(position.index)} of ${String(position.total)}`}
+            >
+              Change {position.index} of {position.total}
+            </span>
+          )}
+          <small>
+            {changes} left · {file}
+          </small>
         </span>
         {source ? (
           <Button disabled={busy || !canShowRead} onClick={onShowRead}>
@@ -79,64 +107,55 @@ export function ReviewBar({
           </Button>
         ) : (
           <>
-            {position !== null && (
-              <span
-                className="reader-review-position"
-                aria-label={`Change ${String(position.index)} of ${String(position.total)}`}
-              >
-                Change {position.index} of {position.total}
-              </span>
-            )}
-            <Tooltip label="Previous suggested change" shortcut="[ or K">
-              {({ ref, describedBy }) => (
-                <Button
-                  ref={ref}
-                  aria-label="Previous suggested change"
-                  aria-describedby={describedBy}
-                  disabled={busy || !canPrevious}
-                  onClick={onPrevious}
-                >
-                  Previous
-                </Button>
-              )}
-            </Tooltip>
-            <Tooltip label="Next suggested change" shortcut="] or J">
-              {({ ref, describedBy }) => (
-                <Button
-                  ref={ref}
-                  aria-label="Next suggested change"
-                  aria-describedby={describedBy}
-                  disabled={busy || !canNext}
-                  onClick={onNext}
-                >
-                  Next
-                </Button>
-              )}
-            </Tooltip>
-          </>
-        )}
-        <Tooltip
-          label={`Reject all ${String(outstanding)} suggestions in this specification without changing source files`}
-        >
-          {({ ref, describedBy }) => (
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label="Previous suggested change"
+              shortcut="[ or K"
+              icon={<Icon name="back" />}
+              disabled={busy || !canPrevious}
+              onClick={onPrevious}
+            />
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label="Next suggested change"
+              shortcut="] or J"
+              icon={<Icon name="disclosure" />}
+              disabled={busy || !canNext}
+              onClick={onNext}
+            />
             <Button
-              ref={ref}
-              disabled={busy || !canReject}
-              aria-label={`Reject all ${String(outstanding)} suggestions in this specification`}
-              aria-describedby={describedBy}
+              variant="borderless"
+              aria-label="Reject the focused change"
+              aria-keyshortcuts="R"
+              title="Reject the suggestion of the focused change (R)"
+              disabled={busy || !focused.reject}
               onClick={() => {
-                onDecide("reject");
+                onDecideFocused("reject");
               }}
             >
-              Reject all
+              Reject <kbd>R</kbd>
             </Button>
-          )}
-        </Tooltip>
+            <Button
+              variant="prominent"
+              aria-label="Accept the focused change"
+              aria-keyshortcuts="A"
+              title="Accept the focused change (A)"
+              disabled={busy || !focused.accept}
+              onClick={() => {
+                onDecideFocused("accept");
+              }}
+            >
+              Accept <kbd>A</kbd>
+            </Button>
+          </>
+        )}
         <Tooltip label={`Accept all ${scope} in this specification`}>
           {({ ref, describedBy }) => (
             <Button
               ref={ref}
-              variant="prominent"
+              variant="borderless"
               disabled={busy || !canAccept}
               aria-label={`Accept all ${scope} in this specification`}
               aria-describedby={describedBy}
@@ -144,10 +163,27 @@ export function ReviewBar({
                 onDecide("acceptAll");
               }}
             >
-              Accept all {changes}
+              Accept all
             </Button>
           )}
         </Tooltip>
+        <MenuButton
+          label="More review actions"
+          icon={<Icon name="more" />}
+          variant="toolbar"
+          open={menuOpen}
+          onOpenChange={setMenuOpen}
+          actions={[
+            {
+              label: `Reject all ${String(outstanding)} ${outstanding === 1 ? "suggestion" : "suggestions"}`,
+              destructive: true,
+              disabled: busy || !canReject,
+              onSelect: () => {
+                onDecide("reject");
+              },
+            },
+          ]}
+        />
       </div>
       {unplaced.length > 0 && (
         <div className="reader-review-unplaced">

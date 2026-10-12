@@ -21,11 +21,17 @@ export function agentStatusModel(attentionCount: number, workingCount: number) {
   return { kind: "idle", text: null, needsYou: 0, running: 0 } as const;
 }
 
-/** Sections preserve the core's row order and exclusive groups; no attention is derived here. */
+/**
+ * Sections preserve the core's row order and exclusive groups; no attention is derived here. Needs
+ * you holds the questions and the reviews together (the prototype's Agent work groups): the core
+ * orders NeedsInput before ReadyForReview. Done today is not offered: the inbox reads carry no run
+ * completion time.
+ */
 export function agentStatusSections(inbox: DiscussionInboxPage, bell: BellPage) {
   return {
-    needsYou: inbox.items.filter(({ discussion }) => discussion.group === "NeedsInput"),
-    readyForReview: inbox.items.filter(({ discussion }) => discussion.group === "ReadyForReview"),
+    needsYou: inbox.items.filter(
+      ({ discussion }) => discussion.group === "NeedsInput" || discussion.group === "ReadyForReview",
+    ),
     working: inbox.items.filter(({ discussion }) => discussion.group === "Working"),
     replies: bell.items.filter(
       ({ discussion }) =>

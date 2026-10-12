@@ -222,7 +222,7 @@ export function DiscussionList({
                 Loading…
               </span>
             ) : (
-              <span className="discussion-list-empty">No discussions</span>
+              <span className="discussion-list-empty">No discussions yet</span>
             )
           }
           renderItem={(entry) =>

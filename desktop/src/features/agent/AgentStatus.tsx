@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { useAppCommand } from "../../app/appCommands";
+import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, Icon, InlineNotice, useMinuteClock } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, useMinuteClock } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import type { DiscussionInboxRow } from "../../generated/bindings";
 import { stopAgent } from "../../ipc/agentRuns";
@@ -89,7 +89,8 @@ export function AgentStatus({
           type="button"
           className="agent-status-button"
           data-state={model?.kind ?? "loading"}
-          aria-label={`Agent status${model?.text === null || model === null ? "" : `, ${model.text}`}`}
+          aria-label={`Agent work${model?.text === null || model === null ? "" : `, ${model.text}`}`}
+          title={`Agent work${model === null || model.text === null ? "" : `: ${model.text.replace(" · ", ", ")}`} · ${commandShortcutLabel("show_notifications")}`}
           aria-haspopup="dialog"
           aria-expanded={open}
           onClick={toggle}
@@ -136,7 +137,21 @@ export function AgentStatus({
             }
           }}
         >
-          <h2 id={titleId}>Agent work across projects</h2>
+          <header className="agent-status-header">
+            <h2 id={titleId}>Agent work</h2>
+            <span className="agent-status-scope">all projects</span>
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label="Close"
+              shortcut="Esc"
+              icon={<Icon name="close" />}
+              onClick={() => {
+                close();
+                button.current?.focus();
+              }}
+            />
+          </header>
           {waiting.failure !== null && (
             <InlineNotice title="Couldn’t read agent status">{waiting.failure}</InlineNotice>
           )}
@@ -144,11 +159,12 @@ export function AgentStatus({
           {sections === null && waiting.failure === null && <p>Loading agent status…</p>}
           {sections !== null && (
             <>
-              <section aria-label="Needs you">
-                <h3>Needs you</h3>
-                {sections.needsYou.length === 0 ? (
-                  <p>Nothing needs your attention</p>
-                ) : (
+              {sections.needsYou.length === 0 && sections.working.length === 0 && (
+                <p>Nothing needs your attention</p>
+              )}
+              {sections.needsYou.length > 0 && (
+                <section aria-label="Needs you">
+                  <h3>Needs you · {sections.needsYou.length}</h3>
                   <ul className="home-waiting-list">
                     {sections.needsYou.map((item) => (
                       <li key={item.discussion.id}>
@@ -156,53 +172,33 @@ export function AgentStatus({
                       </li>
                     ))}
                   </ul>
-                )}
-              </section>
-              <section aria-label="Ready for review">
-                <h3>Ready for review</h3>
-                {sections.readyForReview.length === 0 ? (
-                  <p>No changes to review</p>
-                ) : (
-                  <ul className="home-waiting-list">
-                    {sections.readyForReview.map((item) => (
-                      <li key={item.discussion.id}>
-                        <InboxRow item={item} now={now} onOpen={openRow} />
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </section>
-              <section aria-label="Working">
-                <h3>Working</h3>
-                {sections.working.length === 0 ? (
-                  <p>
-                    {inbox?.counts.working === 0 ? "No work in progress" : "More working discussions below"}
-                  </p>
-                ) : (
+                </section>
+              )}
+              {sections.working.length > 0 && (
+                <section aria-label="Working">
+                  <h3>Working · {inbox?.counts.working ?? sections.working.length}</h3>
                   <ul className="home-waiting-list">
                     {sections.working.map((item) => (
                       <WorkingRow key={item.discussion.id} item={item} now={now} onOpen={openRow} />
                     ))}
                   </ul>
-                )}
-              </section>
-              <section aria-label="Replies">
-                <div className="agent-status-section-heading">
-                  <h3>Replies</h3>
-                  <Button
-                    size="small"
-                    variant="borderless"
-                    disabled={busy || targets.length === 0}
-                    onClick={() => {
-                      void markRead();
-                    }}
-                  >
-                    Mark replies read
-                  </Button>
-                </div>
-                {sections.replies.length === 0 ? (
-                  <p>No unread replies</p>
-                ) : (
+                </section>
+              )}
+              {sections.replies.length > 0 && (
+                <section aria-label="Replies">
+                  <div className="agent-status-section-heading">
+                    <h3>Replies</h3>
+                    <Button
+                      size="small"
+                      variant="borderless"
+                      disabled={busy || targets.length === 0}
+                      onClick={() => {
+                        void markRead();
+                      }}
+                    >
+                      Mark replies read
+                    </Button>
+                  </div>
                   <ul className="home-waiting-list">
                     {sections.replies.map((item) => (
                       <li key={item.discussion.id}>
@@ -210,8 +206,8 @@ export function AgentStatus({
                       </li>
                     ))}
                   </ul>
-                )}
-              </section>
+                </section>
+              )}
               {waiting.more && (
                 <Button size="small" variant="borderless" onClick={waiting.showMore}>
                   Show more discussions

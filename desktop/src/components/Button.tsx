@@ -13,7 +13,7 @@ import "./Button.css";
  */
 export type ButtonVariant = "bordered" | "prominent" | "borderless" | "toolbar" | "destructive";
 
-/** macOS control sizes: regular 22 px, small 19 px (dense headers, rows), mini 16 px. */
+/** Shared control sizes: regular and small 24 px, mini 16 px; toolbar sizes have their own tokens. */
 export type ControlSize = "regular" | "small" | "mini";
 
 interface ButtonOwnProps {
@@ -53,9 +53,16 @@ export function Button({
   );
 }
 
+/**
+ * The styles of an icon button: quiet and borderless (the prototype's `.ib`), the borderless
+ * title-bar item, or the accent-filled default action (Send). A border is for text buttons only.
+ */
+export type IconButtonVariant = Extract<ButtonVariant, "borderless" | "toolbar" | "prominent">;
+
 /** Props of {@link IconButton}. */
-export type IconButtonProps = ButtonOwnProps &
-  Omit<ComponentProps<"button">, "type" | "className" | "children" | "aria-label"> & {
+export type IconButtonProps = Omit<ButtonOwnProps, "variant"> & {
+  variant?: IconButtonVariant;
+} & Omit<ComponentProps<"button">, "type" | "className" | "children" | "aria-label"> & {
     /** The accessible name, also the tooltip. Icon-only buttons need one. */
     label: string;
     /** The glyph, decorative. */
@@ -66,13 +73,14 @@ export type IconButtonProps = ButtonOwnProps &
 
 /**
  * A square button that shows only an icon; `label` names it for assistive technology and for its
- * tooltip (see {@link useTooltip}), which replaces the native `title` and adds the `shortcut`.
+ * tooltip (see {@link useTooltip}), which replaces the native `title` and adds the `shortcut`. It is
+ * borderless by default: transparent at rest, a soft fill on hover, the accent while pressed.
  */
 export function IconButton({
   label,
   icon,
   shortcut,
-  variant = "bordered",
+  variant = "borderless",
   size = "regular",
   ref,
   "aria-describedby": ariaDescribedBy,

@@ -7,13 +7,7 @@ import {
   runAppCommand,
   useAppCommand,
 } from "../../app/appCommands";
-import {
-  Icon,
-  type IconName,
-  nextIndexForKey,
-  useModalDialog,
-  useReturnFocusOnClose,
-} from "../../components";
+import { Icon, nextIndexForKey, useModalDialog, useReturnFocusOnClose } from "../../components";
 import { attachmentOf } from "../discussions/discussionModel";
 import {
   useDiscussionActions,
@@ -24,7 +18,6 @@ import { useDiscussionList } from "../discussions/useDiscussionList";
 import { useCatalog } from "../projects/useCatalog";
 import {
   type PaletteEntry,
-  type PaletteGroup,
   commandEntries,
   discussionEntries,
   flattenSections,
@@ -33,13 +26,6 @@ import {
 } from "./paletteModel";
 
 import "./palette.css";
-
-const groupIcons: Readonly<Record<PaletteGroup, IconName>> = {
-  // A prompt-like chevron, as command palettes draw commands.
-  commands: "disclosure",
-  specifications: "specification",
-  discussions: "discussion",
-};
 
 /**
  * The command palette (Ctrl+K, Cmd+K on macOS): one field that finds a command, a specification or a
@@ -240,9 +226,6 @@ function PaletteDialog({
                   choose(entry);
                 }}
               >
-                <span className="command-palette-row-icon" aria-hidden="true">
-                  <Icon name={groupIcons[entry.group]} size={entry.group === "commands" ? 12 : 14} />
-                </span>
                 <span className="command-palette-row-label">{entry.label}</span>
                 {entry.detail !== undefined && (
                   <span className="command-palette-row-detail">{entry.detail}</span>

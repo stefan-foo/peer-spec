@@ -2,6 +2,8 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 
 import { Icon, type MenuAction, MenuPopup, useTooltip } from "../components";
 import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../generated/bindings";
+import { activityTime } from "../features/discussions/discussionModel";
+import { markDescription } from "../features/projects/specificationMarks";
 import { SpecificationMarkView } from "../features/projects/SpecificationMarkView";
 import { commandShortcutLabel, isAppCommandAvailable, runAppCommand, useAppCommand } from "./appCommands";
 
@@ -37,6 +39,23 @@ function markTrailing(marks: SpecificationMarks | undefined): { trailing?: React
   return marks === undefined ? {} : { trailing: <SpecificationMarkView marks={marks} /> };
 }
 
+/**
+ * The second line of a listed specification (prototype switcher rows): when it last had activity
+ * and what its mark counts say, for example "2h · 1 discussion has changes to review". `undefined`
+ * when the core reported neither.
+ */
+export function specificationSubline(
+  specification: SpecificationRow,
+  marks: SpecificationMarks | undefined,
+  now: Date,
+): string | undefined {
+  const parts = [
+    activityTime(specification.last_activity_at, now)?.text,
+    marks === undefined ? undefined : markDescription(marks),
+  ].filter((part): part is string => part !== undefined && part !== "");
+  return parts.length === 0 ? undefined : parts.join(" · ");
+}
+
 function matches(text: string, needle: string): boolean {
   return text.toLowerCase().includes(needle);
 }
@@ -44,7 +63,8 @@ function matches(text: string, needle: string): boolean {
 /**
  * The title bar's breadcrumb for a shown specification, `project › specification`, whose
  * specification part opens the switcher (Ctrl+P): a filter field, the project's specifications in
- * the catalog's order with the shown one checked, recent specifications of other projects, and the
+ * the catalog's order with the shown one checked and a second line of activity and marks, recent
+ * specifications of other projects under section headers, and the
  * project's actions. The actions run the navigator's own commands (Add specification…, Refresh
  * project) and Open project page, so the navigator stays the one owner of project behavior. The
  * specification name ends in an ellipsis when the bar is short; the project label keeps its room.
@@ -79,9 +99,11 @@ export function SpecificationSwitcher({
         recent,
         marks,
         needle,
+        now: new Date(),
         onSelectSpecification,
         onShowProject,
       }),
+    // The relative times are read when the menu opens or the filter changes, not on a clock.
     [specification, project, recent, marks, needle, onSelectSpecification, onShowProject],
   );
 
@@ -121,7 +143,13 @@ export function SpecificationSwitcher({
         <MenuPopup
           label="Switch specification"
           actions={actions}
-          filter={{ label: "Filter specifications", query, onQueryChange: setQuery }}
+          filter={{
+            label: "Filter specifications",
+            placeholder: "Switch specification…",
+            shortcut: switchShortcut,
+            query,
+            onQueryChange: setQuery,
+          }}
           anchor={buttonRef}
           align="start"
           onDismiss={close}
@@ -140,6 +168,7 @@ interface SwitcherActionsInput extends Pick<SpecificationSwitcherProps, "specifi
   recent: readonly RecentSpecification[];
   /** The filter, lowercased and trimmed. */
   needle: string;
+  now: Date;
   onSelectSpecification: (specificationId: string) => void;
   onShowProject: (projectId: string) => void;
 }
@@ -151,21 +180,27 @@ function switcherActions({
   recent,
   marks,
   needle,
+  now,
   onSelectSpecification,
   onShowProject,
 }: SwitcherActionsInput): MenuAction[] {
   const projectSpecifications = project === null ? [specification] : project.specifications;
   const listed: MenuAction[] = projectSpecifications
     .filter((candidate) => matches(candidate.title, needle))
-    .map((candidate) => ({
-      id: `specification:${candidate.id}`,
-      label: candidate.title,
-      ...markTrailing(marks?.(candidate)),
-      checked: candidate.id === specification.id,
-      onSelect: () => {
-        onSelectSpecification(candidate.id);
-      },
-    }));
+    .map((candidate) => {
+      const candidateMarks = marks?.(candidate);
+      const subline = specificationSubline(candidate, candidateMarks, now);
+      return {
+        id: `specification:${candidate.id}`,
+        label: candidate.title,
+        ...(subline === undefined ? {} : { description: subline }),
+        ...markTrailing(candidateMarks),
+        checked: candidate.id === specification.id,
+        onSelect: () => {
+          onSelectSpecification(candidate.id);
+        },
+      };
+    });
   const others: MenuAction[] = recent
     .filter((entry) => entry.specificationId !== specification.id && matches(entry.title, needle))
     .map((entry) => ({
@@ -182,20 +217,16 @@ function switcherActions({
     entries.push(
       ...(project === null
         ? listed
-        : [
-            { id: "heading:project", label: project.label, disabled: true, onSelect: () => undefined },
-            ...listed,
-          ]),
+        : [{ id: "heading:project", kind: "header" as const, label: project.label }, ...listed]),
     );
   }
   if (others.length > 0) {
     entries.push(
       {
         id: "heading:recent",
+        kind: "header",
         label: "Recent in other projects",
-        disabled: true,
         ...(entries.length > 0 ? { separated: true } : {}),
-        onSelect: () => undefined,
       },
       ...others,
     );
