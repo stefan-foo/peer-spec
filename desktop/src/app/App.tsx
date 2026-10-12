@@ -1,6 +1,6 @@
 import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Icon, IconButton, InlineNotice } from "../components";
+import { InlineNotice } from "../components";
 import { CodeContextNotice } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
@@ -32,8 +32,9 @@ import { DocumentBar } from "./DocumentBar";
 import { RegionDivider } from "./RegionDivider";
 import { useRegionCycling } from "./regionCycle";
 import { SidebarTitleBar, TitleBar } from "./TitleBar";
+import { ThemeMenu } from "./ThemeMenu";
 import { windowChromeFor } from "./windowChrome";
-import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
+import { useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
 import { draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
@@ -400,17 +401,7 @@ function Workbench({
           navigatorPinned={layout.navigatorPinned && !effective.navigator.temporarilyUnpinned}
           pinDisabled={effective.navigator.temporarilyUnpinned}
           onNavigatorPinnedChange={layout.setNavigatorPinned}
-          footerTrailing={
-            // macOS opens Settings from the app menu.
-            currentPlatform === "macos" ? undefined : (
-              <IconButton
-                label="Settings"
-                shortcut={commandShortcutLabel("open_settings")}
-                icon={<Icon name="settings" />}
-                onClick={openSettings}
-              />
-            )
-          }
+          footerTrailing={<ThemeMenu appearance={appearance} />}
         />
       </div>
       {navigatorState === "column" && (

@@ -60,8 +60,57 @@
 }
 
 /* Every part keeps its size unless it is given a shrink weight (at any specificity, so also in another file). */
-:where(.toolbar > *) {
+:where(.toolbar > *, .toolbar-start > *, .toolbar-end > *) {
   flex-shrink: 0;
+}
+
+/*
+ * The start and end groups (breadcrumb side and tools side) dissolve into the one flowing row, so
+ * the shrink order above holds in a narrow bar; the wide bar below lays them out around the search.
+ */
+.toolbar-start,
+.toolbar-end {
+  display: contents;
+}
+
+.titlebar-content {
+  container: titlebar / inline-size;
+}
+
+/*
+ * Wide bar (prototype: the search sits in the middle of the title bar): three columns, the search
+ * field in the centre column at its 260 px (shrinking to 120 px), the start group before it and the
+ * end group after it taking equal room, so the field is centred on the bar whatever the groups hold.
+ * The groups give way inside their column in the same fixed order as the flowing row.
+ */
+@container titlebar (width >= 1000px) {
+  .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) minmax(0, 1fr);
+    column-gap: 6px;
+  }
+
+  .toolbar-start,
+  .toolbar-end {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .toolbar-end {
+    justify-content: flex-end;
+  }
+
+  .toolbar-flexible-space {
+    display: none;
+  }
+
+  .titlebar-search {
+    flex: 1 1 auto;
+    justify-self: stretch;
+    min-width: 0;
+  }
 }
 
 /* The room that pushes the search field and the tools to the end of the bar. */
@@ -247,15 +296,15 @@
 
 .titlebar-panel-count {
   position: absolute;
-  top: 0;
+  top: 1px;
   right: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 14px;
-  height: 14px;
-  padding: 0 var(--space-1);
-  font-size: var(--font-size-caption);
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  font-size: 9.5px;
   font-weight: var(--font-weight-semibold);
   line-height: 1;
   font-variant-numeric: tabular-nums;
@@ -263,6 +312,29 @@
   pointer-events: none;
   background: var(--attention);
   border-radius: var(--radius-pill);
+}
+
+/*
+ * The two layout toggles (navigator, Discussions) read as in an editor's title bar: the glyph is
+ * drawn filled while its region is open, in the primary text color, with no tinted button behind it.
+ */
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"],
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"],
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"]:hover:not(
+    :disabled
+  ),
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"]:hover:not(
+    :disabled
+  ) {
+  color: var(--color-text);
+}
+
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"]:not(:hover),
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"]:not(:hover) {
+  background: transparent;
 }
 
 /*
