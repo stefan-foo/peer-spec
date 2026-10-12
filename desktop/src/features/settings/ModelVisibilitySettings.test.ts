@@ -93,6 +93,30 @@ describe("Models table", () => {
     view.unmount();
   });
 
+  it("keeps a pressed toggle focusable while it saves, and says why a hidden model's levels are locked", async () => {
+    vi.useFakeTimers();
+    const view = mount(h(ModelVisibilitySettings, { picker, onSaved: vi.fn().mockResolvedValue(undefined) }));
+    const high = query(view.container, '[aria-label="Astra reasoning levels"] button[aria-pressed="false"]');
+    high.focus();
+    click(high);
+    // Saving: unavailable but not `disabled`, so the focus stays on the toggle that was pressed.
+    expect(high.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(high);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const borealisLevel = query(view.container, '[aria-label="Borealis reasoning levels"] button');
+    act(() => {
+      borealisLevel.dispatchEvent(new PointerEvent("pointerenter", { pointerType: "mouse" }));
+      vi.advanceTimersByTime(5_000);
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(
+      "Show this model to choose its reasoning levels",
+    );
+    view.unmount();
+    vi.useRealTimers();
+  });
+
   it("filters the table by the search text, by name or identifier", () => {
     const view = mount(h(ModelVisibilitySettings, { picker, onSaved: vi.fn() }));
     const search = queryOf(view.container, 'input[aria-label="Search models"]', HTMLInputElement);

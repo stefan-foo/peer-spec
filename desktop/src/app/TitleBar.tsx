@@ -176,7 +176,7 @@ interface TitleBarProps {
 }
 
 /**
- * The content column's part of the title bar (REQ-088), one row that never wraps. In a bar of 900 px
+ * The content column's part of the title bar (REQ-088), one row that never wraps. In a bar of 1000 px
  * or more the search field is centred on the bar, between the start group (navigator toggle, app
  * menu, breadcrumb) and the end group (sharing, agent status, Discussions toggle); in a narrower bar
  * the groups dissolve into the one flowing row below. From the start:

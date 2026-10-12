@@ -3,8 +3,9 @@
  * 16 px glyphs in 28 px hit areas, a hairline below, and on Windows the caption buttons at the end.
  * The sidebar part sits on the sidebar material; the content part on the toolbar material. The row
  * never wraps: its parts are single-line and give way in a fixed order (REQ-088.4), by flex shrink
- * weights alone, with no breakpoint: the search field first, to 120 px; then the agent status, which
- * switches to its count (agentStatus.css); then the specification name, which ends in an ellipsis.
+ * weights: the search field first, to 120 px; then the agent status, which switches to its count
+ * (agentStatus.css); then the specification name, which ends in an ellipsis. From a 1000 px bar the
+ * search field is centred instead (the wide bar below).
  */
 .titlebar {
   box-sizing: border-box;
@@ -75,13 +76,16 @@
 /*
  * Wide bar (prototype: the search sits in the middle of the title bar): three columns, the search
  * field in the centre column at its 260 px (shrinking to 120 px), the start group before it and the
- * end group after it taking equal room, so the field is centred on the bar whatever the groups hold.
- * The groups give way inside their column in the same fixed order as the flowing row.
+ * end group after it taking equal room, so the field is centred on the bar. The breadcrumb gives way
+ * inside its column (a long specification name ends in an ellipsis while the field keeps 260 px).
+ * The end group never gets less than its content needs: when it needs more than half of the room
+ * (a shared specification's controls), its column grows and the field moves off centre, instead of
+ * the tools overlapping it.
  */
 @container titlebar (width >= 1000px) {
   .toolbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) minmax(min-content, 1fr);
     column-gap: 6px;
   }
 
@@ -334,9 +338,11 @@
 
 /*
  * Sharing (features/collaboration): a shared or joined specification adds a group before the agent
- * status, and the bar is already full at the default 1200 px window (a 890 px column with a document
- * shown), so the group is compact and gives way in a fixed order like the parts above. Host: the
- * Share label goes below 960 px (the button keeps its icon and name), the avatar row below 820 px.
+ * status, and the bar is already full at the default 1200 px window (an 890 px bar beside the
+ * navigator), so the group is compact and gives way in a fixed order like the parts above, by the
+ * width of the title bar itself (the `titlebar` container; the content column does not contain the
+ * bar). Host: the Share label goes below 960 px (the button keeps its icon and name), the avatar row
+ * below 820 px.
  * Guest: the other people's avatars go below 1100 px; below 1000 px the host's name (its tooltip
  * stays), the state label of a healthy link (the dot stays; Reconnecting, Paused and Ended keep
  * theirs) and the Reconnect and Leave buttons (one "more" menu holds them) go; the state label
@@ -352,7 +358,7 @@
   display: none;
 }
 
-@container content (width < 1000px) {
+@container titlebar (width < 1000px) {
   .shared-actions-inline {
     display: none;
   }
@@ -366,31 +372,31 @@
   }
 }
 
-@container content (width < 1100px) {
+@container titlebar (width < 1100px) {
   .toolbar-group-sharing:has(.shared-by) .avatar-row {
     display: none;
   }
 }
 
-@container content (width < 1000px) {
+@container titlebar (width < 1000px) {
   .toolbar-group-sharing .shared-by-text {
     display: none;
   }
 }
 
-@container content (width < 960px) {
+@container titlebar (width < 960px) {
   .toolbar-group-sharing .share-button-label {
     display: none;
   }
 }
 
-@container content (width < 820px) {
+@container titlebar (width < 820px) {
   .toolbar-group-sharing .avatar-row {
     display: none;
   }
 }
 
-@container content (width < 760px) {
+@container titlebar (width < 760px) {
   .toolbar-group-sharing .shared-by-state {
     display: none;
   }

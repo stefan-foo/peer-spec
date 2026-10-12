@@ -238,10 +238,14 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
 
 - **Bordered button** (prototype `.btn`, SPEC-015 design alignment 2): 24 tall, radius 6, weight
   500, the raised fill with a 1 px `--line` border and no shadow; hover turns the border to tertiary
-  text. Disabled uses tertiary text. **Prominent**: accent fill and border, white text. **Borderless**: no fill;
-  hover shows a translucent fill. **Toolbar**: borderless, 28 px square hit area (24 small) around a
+  text. Disabled uses tertiary text. **Prominent**: accent fill and border, white text. **Borderless** (prototype `.btn.quiet`,
+  `.ib`): transparent with no border at rest, the soft `--surface-hover` fill on hover and
+  `--surface-selected` while pressed; an icon-only one draws its glyph in secondary text, darker on
+  hover, and a toggle that is on takes the accent on `--color-accent-soft`. The border is for text
+  buttons only (and form controls): icon buttons are borderless by default and cannot be bordered
+  (SPEC-015 design alignment 3). **Toolbar**: borderless, 28 px square hit area (24 small) around a
   16 px glyph in secondary text that darkens on hover; a toggle that is on (`aria-pressed`) takes
-  the accent glyph on the `--color-accent-soft` fill, also while hovered. **Icon button**: square, needs an accessible label, which is also the tooltip; an
+  the accent glyph on the `--color-accent-soft` fill, also while hovered. **Icon button**: square, borderless (or toolbar, or prominent for Send), needs an accessible label, which is also the tooltip; an
   optional `shortcut` is added to the tooltip in the platform's spelling (`Ctrl+Shift+O`, `⇧⌘O`).
   The tooltip (`Tooltip.tsx`, `useTooltip`) replaces the native `title`: it appears after the pointer
   rests for 500 ms and at once on keyboard focus (`:focus-visible`, so a click shows nothing); it
@@ -383,7 +387,7 @@ status). Phosphor is closer to SF Symbols:
   and minus for zoom.
 
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
-no release since 2025-05, so instead of a dependency the geometry of the 52 glyphs in use is copied
+no release since 2025-05, so instead of a dependency the geometry of the 55 glyphs in use is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
 add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
@@ -417,8 +421,8 @@ Each is a deliberate departure, with its reason:
    2026-10-06, `design/settings-proposal.md`). The native Settings window becomes a modal panel
    with a left navigation of seven pages in groups (General | Agent, Agent edits, Agent safety,
    Prompts | Storage and diagnostics, About), opened with Ctrl+, (Cmd+, from the macOS app menu)
-   and, on Windows and Linux, from the app menu and the palette (the gear in the navigator footer
-   was removed in SPEC-015 design alignment 3; the footer holds the branch and a Theme menu). The panel is 720 x 560 (the native window is 720 x 480) and never taller than
+   and, on Windows and Linux, from the app menu, the palette and the gear at the end of the
+   navigator footer (after the branch and the Theme menu; SPEC-015 design alignment 3). The panel is 720 x 560 (the native window is 720 x 480) and never taller than
    the window minus 48 (the window minimum is 900 x 600, as in the native app): the page content scrolls inside
    the panel, the header and a draft footer stay. Pages that are not built yet say so in one
    sentence and have no controls. Choice controls save when changed, with a row status (spinner,

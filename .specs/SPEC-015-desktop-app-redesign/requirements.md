@@ -153,9 +153,9 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 ### REQ-094: Settings
 
 1. Settings SHALL be a full page with its own title bar (Back, title, window buttons), section list and search (D5).
-2. Sections SHALL be General (appearance, reading, collaboration), Agent (provider, models, edits, safety, advanced), Prompts, Storage and diagnostics, About.
+2. Sections SHALL be General (appearance, reading, collaboration), Agent (provider, default models, models, edits, safety), Prompts, Storage and diagnostics, About.
 3. Reading SHALL offer font, size (12–22 px, default 15), line width and line spacing, with a live preview, applied to documents and messages (D11).
-4. Agent › Advanced, collapsed by default, SHALL choose which models and reasoning levels appear in pickers; at least one of each SHALL stay shown; a picker with one choice SHALL render as plain text (D12).
+4. Agent › Models SHALL list the provider's models, each with a show toggle and its reasoning levels as chips, and SHALL choose which models and reasoning levels appear in pickers; at least one of each SHALL stay shown; a picker with one choice SHALL render as plain text (D12).
 5. Agent › Edits SHALL hold Auto-accept agent changes, conflict handling and the default edit mode for new specifications.
 6. Per-specification options SHALL NOT appear in Settings.
 
@@ -195,7 +195,7 @@ providers (SPEC-010), the updater (SPEC-013), the native macOS app (it adopts th
 | SCN-300 | 090 | Reading, nothing selected | The user presses A, hovers a word and clicks | A composer opens in Ask mode anchored to that word; the anchor round-trips through rendered-selection resolution |
 | SCN-301 | 091 | An agent turn running | Steps arrive | The work line shows elapsed time and the steps; on completion it collapses to the summary |
 | SCN-302 | 093 | A shared session with a guest | The guest's agent proposes changes | The host sees "<name>'s agent proposed N changes" and accepts or rejects them; the guest's questions never reach the host |
-| SCN-303 | 094 | Advanced shows only Astra at Low | A composer opens | The model control reads "astra · low" as plain text |
+| SCN-303 | 094 | Models shows only Astra at Low | A composer opens | The model control reads "Astra · Low" as plain text |
 | SCN-305 | 099 | One session mode, an edit running | The user asks a question in another discussion | The question queues in the same session, the row reads "In session · 2nd in line", and the answer is posted in the asking discussion |
 | SCN-306 | 099 | One session mode with three answered requests | The user opens the strip's context meter and compacts | The session keeps running with a smaller reported context; history stays |
 | SCN-304 | 095 | No usage reported yet | The user opens the context meter | Fields show unavailable, not zero |

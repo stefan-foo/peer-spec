@@ -80,8 +80,9 @@
   --color-control: var(--surface-raised);
   --color-control-pressed: light-dark(#e4e4e4, rgba(255, 255, 255, 0.23));
   --color-control-border: var(--line);
-  --color-borderless-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
-  --color-borderless-pressed: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.16));
+  /* Borderless buttons and toolbar items (prototype `.ib`): the soft --hover fill, --selected while pressed */
+  --color-borderless-hover: var(--surface-hover);
+  --color-borderless-pressed: var(--surface-selected);
   --color-row-hover: var(--surface-hover);
   --color-switch-thumb: #ffffff;
 
