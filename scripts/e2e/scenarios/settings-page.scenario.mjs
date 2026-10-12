@@ -30,7 +30,7 @@ const frameFontSize = (window) =>
 
 async function openSettings(window) {
   await window.focusApplicationPage();
-  await window.evaluate(`document.querySelector('.shell button[aria-label="Settings"]').focus()`);
+  await window.evaluate(`document.querySelector('.shell .sidebar-footer button[aria-label="Theme"]').focus()`);
   await window.press(",", { ctrl: true });
   await window.waitForSelector(VIEW);
 }
@@ -38,8 +38,8 @@ async function openSettings(window) {
 async function goBack(window) {
   await window.clickByName("Back", { role: "button" });
   await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(${JSON.stringify(VIEW)}) === null`));
-  const restored = await window.evaluate(`document.activeElement === document.querySelector('.shell button[aria-label="Settings"]')`);
-  if (!restored) throw new StepFailure("Back did not restore focus to the workspace Settings button.");
+  const restored = await window.evaluate(`document.activeElement === document.querySelector('.shell .sidebar-footer button[aria-label="Theme"]')`);
+  if (!restored) throw new StepFailure("Back did not restore focus to the navigator footer's Theme button, where it was.");
 }
 
 async function checkFullPage(window) {
