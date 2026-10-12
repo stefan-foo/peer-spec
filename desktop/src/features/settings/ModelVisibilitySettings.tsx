@@ -22,9 +22,9 @@ export interface ModelVisibilitySettingsProps {
 
 /**
  * A show/hide toggle the core may refuse (hiding the last model, or a model's last level). A refused
- * toggle stays focusable and keeps its place, drawn disabled, and says why in its tooltip;
- * `aria-disabled` rather than `disabled` keeps the tooltip reachable by pointer and keyboard.
- * `busy` is the transient state while a save runs, which does disable it.
+ * toggle stays focusable and keeps its place, drawn disabled, and says why in its tooltip. It is
+ * also unavailable while a save runs (`busy`). Both use `aria-disabled` rather than `disabled`, so the
+ * tooltip stays reachable and keyboard focus stays on the toggle that was just pressed.
  */
 function GuardedToggle({
   label,
@@ -46,6 +46,7 @@ function GuardedToggle({
 }): ReactElement {
   const button = useRef<HTMLButtonElement>(null);
   const { describedBy, bubble } = useTooltip(button, refusal === null ? undefined : { label: refusal });
+  const unavailable = refusal !== null || busy;
   return (
     <>
       <button
@@ -54,11 +55,10 @@ function GuardedToggle({
         className={className}
         aria-label={label}
         aria-pressed={pressed}
-        aria-disabled={refusal === null ? undefined : true}
+        aria-disabled={unavailable || undefined}
         aria-describedby={describedBy}
-        disabled={busy}
         onClick={() => {
-          if (refusal === null) onToggle();
+          if (!unavailable) onToggle();
         }}
       >
         {children}
@@ -83,7 +83,6 @@ function matches(name: string, id: string, query: string): boolean {
  */
 export function ModelVisibilitySettings({ picker, onSaved }: ModelVisibilitySettingsProps): ReactElement {
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string | null>(null);
   const choice = useSavedChoice<VisibilityEdit>(async (edit) => {
     await toggleModelVisibility(edit.model, edit.effort, edit.shown);
     await onSaved();
@@ -149,29 +148,19 @@ export function ModelVisibilitySettings({ picker, onSaved }: ModelVisibilitySett
                   role="row"
                   className="settings-table-row"
                   data-hidden={row.shown ? undefined : true}
-                  data-selected={selected === key ? true : undefined}
-                  onClick={() => {
-                    setSelected(key);
-                  }}
                 >
                   <span role="cell" className="settings-table-cell">
                     <GuardedToggle
                       label={`Show ${name}`}
                       pressed={row.shown}
-                      refusal={
-                        row.can_toggle
-                          ? null
-                          : row.shown
-                            ? "Keep at least one model shown"
-                            : "This model cannot be shown"
-                      }
+                      refusal={row.can_toggle ? null : "Keep at least one model shown"}
                       busy={choice.busy}
                       className="settings-model-eye"
                       onToggle={() => {
                         choice.choose({ model: ref, effort: null, shown: !row.shown });
                       }}
                     >
-                      <Icon name={row.shown ? "selected" : "unselected"} size={16} filled={row.shown} />
+                      <Icon name={row.shown ? "shown" : "hidden"} size={16} />
                     </GuardedToggle>
                   </span>
                   <span role="rowheader" className="settings-table-name">
@@ -192,9 +181,9 @@ export function ModelVisibilitySettings({ picker, onSaved }: ModelVisibilitySett
                         refusal={
                           level.can_toggle
                             ? null
-                            : level.shown
+                            : row.shown
                               ? "Keep at least one reasoning level shown for this model"
-                              : "This reasoning level cannot be shown"
+                              : "Show this model to choose its reasoning levels"
                         }
                         busy={choice.busy}
                         className="settings-reasoning-chip"

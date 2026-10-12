@@ -286,7 +286,6 @@ export function SpecificationLocationsDialog({
                 onFailure={setFailure}
               />
               <IconButton
-                variant="bordered"
                 size="small"
                 label={row.value === "" ? "Remove location" : `Remove ${row.value}`}
                 icon={<Icon name="remove" size={12} />}

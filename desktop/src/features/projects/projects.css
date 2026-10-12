@@ -171,17 +171,27 @@
   color: var(--color-text-secondary);
 }
 
-/* Footer: one 36 px row under the tree, behind a hairline: the branch with its changes dot, then the theme menu (prototype `.nav-foot`). */
+/*
+ * Footer (prototype `.nav-foot`): one 36 px row under the tree, behind a hairline: the branch with
+ * its changes dot, the theme menu right after it and, at the end, the Settings gear (Windows,
+ * Linux). The menu and the gear are borderless 28 px toolbar items, so they blend into the row until
+ * hovered; the branch starts 12 px in, its text aligned with the tree.
+ */
 .sidebar-footer {
   display: flex;
   flex: 0 0 auto;
-  gap: var(--space-1);
+  gap: var(--space-2-5);
   align-items: center;
   justify-content: flex-start;
   box-sizing: border-box;
   min-height: 36px;
   padding: 0 var(--space-2-5) 0 var(--space-2);
   border-top: 1px solid var(--color-separator);
+}
+
+/* Pushes the Settings gear to the end of the footer. */
+.sidebar-footer-spacer {
+  flex: 1 1 auto;
 }
 
 .sidebar-footer-button {

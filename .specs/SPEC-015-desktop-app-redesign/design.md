@@ -30,7 +30,7 @@ database schema change.
 The authorized model-contract follow-up replaces global reasoning visibility with provider-qualified
 per-model lists. The core validates toggle eligibility, returns filtered picker/table snapshots, and
 moves hidden defaults to the first shown model/level under its serialized writer. Hidden models are
-not restored when the shown model disappears from discovery; Advanced exposes available models for
+not restored when the shown model disappears from discovery; the Models table exposes available models for
 recovery. Prompt refiner and Diagram repair use an explicit `ModelDefault` (`Inherit` or `Explicit`);
 inheritance resolves from app Discussions defaults at action admission, never from an individual
 discussion's selection. Typed readers upgrade the old preference files; older builds reject the

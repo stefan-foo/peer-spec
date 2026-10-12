@@ -69,10 +69,13 @@ const glyphs = {
   model: "Cpu", // cpu
   // Settings
   settings: "Gear", // gearshape
-  appearance: "Palette", // paintpalette
   storage: "HardDrive", // internaldrive
   selected: "CheckCircle", // checkmark.circle(.fill)
   desktop: "Desktop", // desktopcomputer
+  lightTheme: "Sun", // sun.max
+  darkTheme: "Moon", // moon
+  shown: "Eye", // eye
+  hidden: "EyeSlash", // eye.slash
   // Notices
   information: "Info", // info.circle, info.circle.fill
   warning: "Warning", // exclamationmark.triangle.fill
