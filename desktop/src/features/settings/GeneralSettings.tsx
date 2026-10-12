@@ -11,9 +11,7 @@ export function GeneralSettings({ appearance }: { appearance: AppearanceModel })
   return (
     <SettingsPage title="General">
       <AppearanceSettings appearance={appearance} />
-      <hr className="settings-rule" />
       <ReadingSettings />
-      <hr className="settings-rule" />
       <CollaborationSettings />
     </SettingsPage>
   );
