@@ -11,9 +11,9 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { Button, Icon, IconButton, useFocusAfterBusy, useMinuteClock } from "../../components";
+import { Icon, IconButton, useFocusAfterBusy, useMinuteClock } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
-import type { ContextUsage, ProviderKind } from "../../generated/bindings";
+import type { ProviderKind } from "../../generated/bindings";
 import { LimitsView, UsageBar } from "./LimitsView";
 import { type ContextReading, contextReading, limitsModel } from "./usageModel";
 import { useContextUsage } from "./useContextUsage";
@@ -39,27 +39,12 @@ export function UsagePie({ reading }: { reading: ContextReading }): ReactElement
   );
 }
 
-/** Why Compact now is disabled: the core's capability, or "Not available yet" when no context exists. */
-function compactUnavailable(usage: ContextUsage | null): string {
-  const compact = usage?.capabilities?.compact_now;
-  if (
-    compact !== undefined &&
-    compact !== "Available" &&
-    compact.Unavailable.reason === "NotOfferedByProvider"
-  ) {
-    return "Not offered by this provider";
-  }
-  return "Not available yet";
-}
-
-/** The popover of the context meter: the context reading, Compact now (disabled), and the account limits. */
+/** The popover of the context meter: the context reading and the account limits. */
 function UsagePopover({
-  usage,
   reading,
   provider,
   popover,
 }: {
-  usage: ContextUsage | null;
   reading: ContextReading;
   provider: ProviderKind | null;
   popover: RefObject<HTMLDivElement | null>;
@@ -96,9 +81,6 @@ function UsagePopover({
           <span className="usage-muted" data-unavailable={reading.tokensText === null}>
             {reading.tokensText ?? reading.unavailableReason}
           </span>
-          <Button size="small" disabled title={compactUnavailable(usage)}>
-            Compact now
-          </Button>
         </div>
         {reading.tokensText !== null && reading.unavailableReason !== null && (
           <p className="usage-muted" data-unavailable="true">
@@ -222,7 +204,6 @@ export const ContextMeter = memo(
           // become the containing block of the fixed popover and shift it.
           createPortal(
             <UsagePopover
-              usage={usage}
               reading={reading}
               provider={usage?.provider ?? fallbackProvider}
               popover={popover}

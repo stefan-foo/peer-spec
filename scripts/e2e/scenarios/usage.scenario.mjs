@@ -1,7 +1,7 @@
 // The context meter and the account limits (SPEC-012 Increment 1 UI, SPEC-015 REQ-095): after a
 // turn of the scripted fake Codex reports its token usage, the discussion's composer shows a pie of
 // the used share; rendering alone refreshes no limits; opening its popover shows tokens of the
-// window, the model and report time, a disabled Compact now with its tooltip, and the account
+// window, the model and report time (and no Compact now button), and the account
 // limits read from the fake (5-hour and weekly shares, resets); Refresh limits reads again; and
 // Settings > Agent lists the same limits for the turned-on provider.
 
@@ -20,7 +20,7 @@ import {
 
 export const name = "usage";
 export const description =
-  "after a scripted turn reports token usage, the composer's pie reads 24%; opening the popover shows 65k of 272k tokens, a disabled Compact now with a tooltip and the 5-hour and weekly limits; Refresh limits reads again; Settings > Agent lists the same limits";
+  "after a scripted turn reports token usage, the composer's pie reads 24%; opening the popover shows 65k of 272k tokens, no Compact now button and the 5-hour and weekly limits; Refresh limits reads again; Settings > Agent lists the same limits";
 
 const QUESTION = "Question about usage";
 const POPOVER = ".usage-popover";
@@ -37,7 +37,7 @@ async function ask(window, specificationId, body) {
     refinement_id: null } });
 }
 
-/** The popover's text, its Compact now button and its Refresh limits button, read in the page. */
+/** The popover's text, whether it has a Compact now button, and its Refresh limits button, read in the page. */
 const popoverFacts = (window) =>
   window.evaluate(`(() => {
     const popover = document.querySelector(${JSON.stringify(POPOVER)});
@@ -46,8 +46,7 @@ const popoverFacts = (window) =>
     const refresh = popover.querySelector('button[aria-label^="Refresh limits"], button[aria-label="Refreshing limits"]');
     return {
       text: popover.innerText,
-      compactDisabled: compact?.disabled ?? null,
-      compactTitle: compact?.title ?? null,
+      hasCompact: compact !== undefined,
       refreshLabel: refresh?.getAttribute("aria-label") ?? null,
       refreshDisabled: refresh?.disabled ?? null,
     };
@@ -116,9 +115,7 @@ export async function run(app) {
   for (const expected of ["24%", "65k of 272k tokens", "fixture · reported", "5-hour", "34%", "Weekly", "61%", "Resets in"]) {
     if (!facts.text.includes(expected)) throw new StepFailure(`The popover lacks ${JSON.stringify(expected)}: ${JSON.stringify(facts.text)}.`);
   }
-  if (facts.compactDisabled !== true || facts.compactTitle !== "Not available yet") {
-    throw new StepFailure(`Compact now is not disabled with its tooltip: ${JSON.stringify(facts)}.`);
-  }
+  if (facts.hasCompact) throw new StepFailure(`The popover offers Compact now: ${JSON.stringify(facts)}.`);
   if (facts.refreshLabel !== "Refresh limits" || facts.refreshDisabled !== false) {
     throw new StepFailure(`Refresh limits is not offered: ${JSON.stringify(facts)}.`);
   }
