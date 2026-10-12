@@ -9,9 +9,9 @@ interface RepositoryFooterProps {
 }
 
 /**
- * The sidebar's Git control for the current project (the native `RepositorySidebarControl`):
- * location icon, the checkout, an orange dot for local changes and a chevron. It opens the Git
- * browser. Absent when the project is outside Git; unavailable Git shows as `Git unavailable`.
+ * The sidebar's Git control for the current project (prototype `.nav-foot .br`): the branch icon,
+ * the checkout and an orange dot for local changes, with the theme menu right after it. It opens
+ * the Git browser. Absent when the project is outside Git; unavailable Git shows as `Git unavailable`.
  */
 export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterProps) {
   const title = footerTitle(entry);
@@ -34,7 +34,6 @@ export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterPro
       </span>
       <span className="sidebar-footer-label">{title}</span>
       {hasChanges && <span className="repository-changes-dot" role="img" aria-label="Local changes" />}
-      <Icon name="disclosure" size={9} />
     </button>
   );
 }
