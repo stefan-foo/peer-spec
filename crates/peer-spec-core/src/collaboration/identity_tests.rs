@@ -1,6 +1,5 @@
-//! Key pins, the credential-store item layout and the device identity's store round trip.
+//! Key pins, the user key file layout and the key file's round trip.
 use super::*;
-use crate::platform::{HOST_OS, HostOs};
 
 #[test]
 fn a_pin_is_the_sha256_of_the_certificate_public_key_in_lowercase_hex() {
@@ -87,59 +86,95 @@ fn a_certificate_that_does_not_carry_the_stored_key_is_refused() {
     ));
 }
 
-#[test]
-fn namespaces_differ_per_installation_and_name_no_path() {
-    let first = IdentityNamespace::for_installation(
-        crate::collaboration::protocol::scalar::WireUuid(uuid::Uuid::new_v4()),
-    );
-    let second = IdentityNamespace::for_installation(
-        crate::collaboration::protocol::scalar::WireUuid(uuid::Uuid::new_v4()),
-    );
-    assert_ne!(first, second);
-    let target = first.credential_target();
-    assert!(target.starts_with("PeerSpec/lan-device-identity/v1/"));
-    assert!(!target.contains("Users"));
-    assert_eq!(target.len(), "PeerSpec/lan-device-identity/v1/".len() + 36);
+/// A fresh data directory, removed when the test ends (also on failure).
+struct ScratchDirectory(std::path::PathBuf);
+
+impl ScratchDirectory {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!("peer-user-key-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&path).unwrap();
+        Self(path)
+    }
 }
 
-/// Deletes the test's credential item when the test ends, also on failure.
-struct DeleteOnDrop(IdentityNamespace);
-
-impl Drop for DeleteOnDrop {
+impl Drop for ScratchDirectory {
     fn drop(&mut self) {
-        // Cleanup of a uniquely named test item; a failure here leaves one item behind and the
-        // assertions above already reported the cause.
-        let _cleanup = DeviceIdentity::delete(&self.0);
+        // Cleanup of a uniquely named test directory; the assertions already reported a cause.
+        let _cleanup = std::fs::remove_dir_all(&self.0);
     }
 }
 
 #[test]
-fn the_identity_round_trips_through_the_os_credential_store() {
-    let namespace = IdentityNamespace::for_installation(
-        crate::collaboration::protocol::scalar::WireUuid(uuid::Uuid::new_v4()),
+fn the_user_key_round_trips_through_an_owner_only_file_in_the_data_directory() {
+    let directory = ScratchDirectory::new();
+    assert!(DeviceIdentity::load(&directory.0).unwrap().is_none());
+    let created = DeviceIdentity::load_or_create(&directory.0).unwrap();
+    let file = directory.0.join(USER_KEY_FILE);
+    assert_eq!(
+        crate::platform::fixtures::access_mode(&file),
+        crate::platform::AccessMode::OWNER_READ_WRITE
     );
-    let cleanup = DeleteOnDrop(namespace.clone());
-    match HOST_OS {
-        HostOs::Windows => {
-            assert!(DeviceIdentity::load(&namespace).unwrap().is_none());
-            let created = DeviceIdentity::load_or_create(&namespace).unwrap();
-            let loaded = DeviceIdentity::load(&namespace).unwrap().unwrap();
-            assert_eq!(loaded.pin(), created.pin());
-            assert_eq!(loaded.certificate(), created.certificate());
-            assert_eq!(
-                DeviceIdentity::load_or_create(&namespace).unwrap().pin(),
-                created.pin()
-            );
-            assert!(DeviceIdentity::delete(&namespace).unwrap());
-            assert!(DeviceIdentity::load(&namespace).unwrap().is_none());
-            assert!(!DeviceIdentity::delete(&namespace).unwrap());
-        }
-        HostOs::Macos | HostOs::Linux => {
-            assert!(matches!(
-                DeviceIdentity::load_or_create(&namespace),
-                Err(IdentityError::CredentialStoreUnavailable { .. })
-            ));
-        }
+    let loaded = DeviceIdentity::load(&directory.0).unwrap().unwrap();
+    assert_eq!(loaded.pin(), created.pin());
+    assert_eq!(loaded.certificate(), created.certificate());
+    assert_eq!(
+        DeviceIdentity::load_or_create(&directory.0).unwrap().pin(),
+        created.pin()
+    );
+    assert!(DeviceIdentity::delete(&directory.0).unwrap());
+    assert!(DeviceIdentity::load(&directory.0).unwrap().is_none());
+    assert!(!DeviceIdentity::delete(&directory.0).unwrap());
+}
+
+#[test]
+fn a_copied_key_file_is_the_same_identity_elsewhere() {
+    let first = ScratchDirectory::new();
+    let second = ScratchDirectory::new();
+    let created = DeviceIdentity::load_or_create(&first.0).unwrap();
+    std::fs::copy(first.0.join(USER_KEY_FILE), second.0.join(USER_KEY_FILE)).unwrap();
+    assert_eq!(
+        DeviceIdentity::load_or_create(&second.0).unwrap().pin(),
+        created.pin()
+    );
+}
+
+#[test]
+fn concurrent_first_use_settles_on_one_key() {
+    let directory = ScratchDirectory::new();
+    let path = std::sync::Arc::new(directory.0.clone());
+    let creators: Vec<_> = (0..4)
+        .map(|_| {
+            let path = std::sync::Arc::clone(&path);
+            std::thread::spawn(move || DeviceIdentity::load_or_create(&path).unwrap().pin())
+        })
+        .collect();
+    let pins: Vec<KeyPin> = creators.into_iter().map(|c| c.join().unwrap()).collect();
+    let stored = DeviceIdentity::load(&directory.0).unwrap().unwrap().pin();
+    assert!(
+        pins.iter().all(|pin| *pin == stored),
+        "{pins:?} vs {stored:?}"
+    );
+    assert_eq!(std::fs::read_dir(&directory.0).unwrap().count(), 1);
+}
+
+#[test]
+fn a_damaged_or_oversized_key_file_is_refused_and_kept() {
+    let directory = ScratchDirectory::new();
+    let file = directory.0.join(USER_KEY_FILE);
+    for damaged in [
+        vec![],
+        vec![1, 0, 0],
+        vec![0; (USER_KEY_FILE_LIMIT + 1) as usize],
+    ] {
+        std::fs::write(&file, &damaged).unwrap();
+        assert!(matches!(
+            DeviceIdentity::load_or_create(&directory.0),
+            Err(IdentityError::StoredIdentityCorrupt)
+        ));
+        assert_eq!(
+            std::fs::read(&file).unwrap(),
+            damaged,
+            "never repaired silently"
+        );
     }
-    drop(cleanup);
 }
