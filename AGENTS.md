@@ -4,7 +4,7 @@ Peer Spec is a native desktop application for authoring and reviewing implementa
 
 ## Ground rules
 
-- Implement only the increment the user authorizes. A task plan, design or proposed plan is not authorization to implement it, and a proposed dependency list is not authorization to install it.
+- Implement only the increment the user authorizes. A task plan, design or proposed plan is not authorization to implement it, and a proposed dependency list is not authorization to install it. Ordinary requests (bug fixes, small features, UX fixes, refactors, simplifications) need no specification: implement them directly.
 - New external dependencies (Cargo, SwiftPM, vendored JS, tools) require user approval. Keep exact versions and record licenses when approved.
 - Stop and ask before changing anything ambiguous that affects contracts, persistence, security, provider behavior or scope. Proceed on minor ambiguity with the safest assumption and state it.
 - Never push. Commit only when appropriate or asked. Preserve other people's uncommitted work.
@@ -14,7 +14,8 @@ Peer Spec is a native desktop application for authoring and reviewing implementa
 ## Specifications
 
 - Specifications live in `.specs/<ID>/` (`requirements.md`, `design.md`, `tasks.md`, `adrs/`, `gwt.yaml`, `evidence/`).
-- The user names the current specification. If the work needs specification context or updates and none is named, ask; do not guess from recency.
+- A specification is needed only for substantial work the user asks to specify; simple changes, fixes and small features need none and are not blocked on one.
+- The user names the current specification. Ask for it only when the work actually depends on specification context and none is named; do not guess from recency.
 - Implemented specifications are frozen background. Do not edit them to match new work. When a newer specification conflicts with an older one, the current specification wins.
 - Do not renumber requirement or scenario IDs.
 
@@ -79,7 +80,7 @@ On a non-macOS host the macOS scripts cannot run (`test-core.sh` forces `aarch64
 
 ## Definition of done
 
-- Feature work: focused behavioral test; the current specification's tasks/evidence updated with what was and was not validated; the matching `docs/features/<area>.md` entry added or updated (with its focused validation command).
+- Feature work: focused behavioral test; when the work belongs to a specification, its tasks/evidence updated with what was and was not validated; the matching `docs/features/<area>.md` entry added or updated (with its focused validation command).
 - Bug fixes and refactors: focused regression test; update the feature doc only if user-visible behavior changed.
 - Write tests for source safety, persistence, provider lifecycle, discovery/filtering and important UI flows. Do not test every accessor or mirror implementation details.
 - Work in reviewable vertical increments. Finish and demonstrate one authorized increment, report validation and remaining risks, then stop.
