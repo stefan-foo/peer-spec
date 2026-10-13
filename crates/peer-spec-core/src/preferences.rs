@@ -290,6 +290,10 @@ pub struct PresentationPreferences {
     pub reader_width_percent: Option<u32>,
     #[serde(default)]
     pub reader_line_spacing: ReaderLineSpacing,
+    /// Whether a ribbon connects the open block discussion's pin in the document to its quoted
+    /// passage in the Discussions panel beside it. Off by default.
+    #[serde(default)]
+    pub discussion_tether: bool,
 }
 fn default_project_sort() -> String {
     "manual".into()
@@ -332,6 +336,7 @@ impl Default for PresentationPreferences {
             reader_measure: ReaderMeasure::default(),
             reader_width_percent: None,
             reader_line_spacing: ReaderLineSpacing::default(),
+            discussion_tether: false,
         }
     }
 }
@@ -998,6 +1003,7 @@ mod tests {
             preferences.reader_line_spacing,
             ReaderLineSpacing::Comfortable
         );
+        assert!(!preferences.discussion_tether);
 
         preferences.navigator_pinned = false;
         preferences.navigator_width = 200;
@@ -1007,6 +1013,7 @@ mod tests {
         preferences.reader_size = 22;
         preferences.reader_measure = ReaderMeasure::Full;
         preferences.reader_line_spacing = ReaderLineSpacing::Compact;
+        preferences.discussion_tether = true;
         app.save_presentation_preferences(preferences.clone())
             .unwrap();
         let saved: serde_json::Value =
@@ -1015,6 +1022,7 @@ mod tests {
         assert_eq!(saved["reader_font"], "charter");
         assert_eq!(saved["reader_line_spacing"], "compact");
         assert_eq!(saved["reader_measure"], "full");
+        assert_eq!(saved["discussion_tether"], true);
         drop(app);
         let app = Workbench::new(root.to_str().unwrap()).unwrap();
         assert_eq!(app.presentation_preferences().unwrap(), preferences);

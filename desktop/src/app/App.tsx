@@ -12,6 +12,7 @@ import {
   useReattachRequest,
 } from "../features/discussions/DiscussionsContext";
 import { DiscussionsPanel } from "../features/discussions/DiscussionsPanel";
+import { DiscussionTetherLayer } from "../features/discussions/DiscussionTether";
 import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
@@ -512,6 +513,8 @@ function Workbench({
               />
             )}
           </aside>
+          {/* Only a panel beside the reader is tethered to it; one floating over it is not. */}
+          <DiscussionTetherLayer beside={panelState === "column" && !threadExpanded} panel={panelRegion} />
         </div>
       </div>
       <QuitFlowDialogs />

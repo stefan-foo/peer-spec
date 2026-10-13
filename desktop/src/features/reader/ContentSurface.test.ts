@@ -3,6 +3,7 @@ import { act, createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
+import { discussionTether } from "../discussions/tetherEnds";
 import { ContentSurface } from "./ContentSurface";
 import { ReadingPositions } from "./readerState";
 
@@ -512,6 +513,92 @@ describe("discussion markers arriving during rendering", () => {
       await Promise.resolve();
     });
     expect(view.container.querySelector(".reader-suggestion-control-slot")).toBeNull();
+    view.unmount();
+  });
+});
+
+describe("discussion tether wiring", () => {
+  const tetherCalls = () => mocks.call.mock.calls.filter(([name]) => name === "setDiscussionTether");
+
+  it("asks the frame for nothing while the tether is off, and hands the open pin to it while it is drawn", async () => {
+    mocks.call.mockReset();
+    mocks.call.mockResolvedValue({});
+    const props = {
+      title: "Requirements",
+      content: { document: { specificationId: "spec", path: "requirements.md" }, markup: "<p>Text</p>" },
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      discussions: {
+        markers: { c1: 2, c2: 4 },
+        focused: "c1",
+        reveal: null,
+        onRevealed: vi.fn(),
+        onMarker: vi.fn(),
+        pointerMode: null,
+        onPointerModeRequest: vi.fn(),
+        onTarget: null,
+      },
+    };
+    const pinned = {
+      generation: "1",
+      sequence: 1,
+      markerID: "c1",
+      markerIDs: ["c1"],
+      geometry: null,
+      inlineGeometry: null,
+      pin: { x: 400, y: 1200, width: 20, height: 20, columnRight: 620 },
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("focusedDiscussionPlacement", pinned);
+    });
+    // Off: the frame is never told about the tether, and a pin it reports is not taken.
+    expect(tetherCalls()).toEqual([]);
+    expect(discussionTether.ends.get().pin).toBeNull();
+
+    act(() => {
+      discussionTether.activate();
+    });
+    expect(tetherCalls()).toEqual([["setDiscussionTether", { enabled: true }]]);
+    act(() => {
+      mocks.events?.rendererMessage("focusedDiscussionPlacement", { ...pinned, sequence: 2 });
+    });
+    expect(discussionTether.ends.get().pin).toMatchObject({
+      discussionId: "c1",
+      rect: { x: 400, y: 1200, width: 20, height: 20 },
+      columnRight: 620,
+    });
+    // An older report, and one for a discussion no longer open, do not draw a stale ribbon.
+    act(() => {
+      mocks.events?.rendererMessage("focusedDiscussionPlacement", { ...pinned, sequence: 1, markerID: "c2" });
+    });
+    expect(discussionTether.ends.get().pin?.discussionId).toBe("c1");
+    act(() => {
+      view.rerender(h(ContentSurface, { ...props, discussions: { ...props.discussions, focused: "c2" } }));
+    });
+    act(() => {
+      mocks.events?.rendererMessage("focusedDiscussionPlacement", { ...pinned, sequence: 3 });
+    });
+    expect(discussionTether.ends.get().pin).toBeNull();
+
+    // Source view: the frame stops measuring and the pin is forgotten.
+    act(() => {
+      view.rerender(h(ContentSurface, { ...props, hidden: true }));
+    });
+    expect(tetherCalls().at(-1)).toEqual(["setDiscussionTether", { enabled: false }]);
+    expect(discussionTether.ends.get().pin).toBeNull();
+    act(() => {
+      discussionTether.deactivate();
+    });
     view.unmount();
   });
 });
