@@ -311,21 +311,22 @@ fn require_collaboration(workbench: &Workbench) -> Result<(), WorkbenchError> {
     }
 }
 
-/// The installation's device key: created on the first Join (protocol §2.1).
+/// The user key of the data directory: created on the first Join (protocol §2.1).
 fn device_identity(workbench: &Workbench, create: bool) -> Result<DeviceIdentity, WorkbenchError> {
-    let namespace = workbench.collaboration_identity_namespace()?;
+    let data_directory = workbench.data_directory();
     let identity = if create {
-        Some(DeviceIdentity::load_or_create(&namespace))
+        Some(DeviceIdentity::load_or_create(data_directory))
     } else {
-        DeviceIdentity::load(&namespace).transpose()
+        DeviceIdentity::load(data_directory).transpose()
     };
     match identity {
         Some(Ok(identity)) => Ok(identity),
         Some(Err(error)) => Err(WorkbenchError::Unavailable(format!(
-            "The device key is unavailable: {error}"
+            "Your collaboration key is unavailable: {error}"
         ))),
         None => Err(WorkbenchError::Unavailable(
-            "This device has no collaboration key; join the specification again.".into(),
+            "There is no collaboration key in this data directory; join the specification again."
+                .into(),
         )),
     }
 }

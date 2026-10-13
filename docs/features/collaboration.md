@@ -11,7 +11,7 @@ Enabling saves the choice and makes the capability ready. It starts no session, 
 discovery browser, connection or provider. Restart keeps the choice and starts idle. Turning it
 off fences callbacks and stops registered hosting, joined connections, discovery and retries.
 Re-enabling never restarts those resources. Local copies, history, drafts, source recovery and
-device identity remain available.
+your collaboration key remain available.
 
 A failed preference commit leaves the runtime off with an error; the previously committed
 choice may still be read after restart. Retry the setting before restarting. Missing or invalid
@@ -20,9 +20,16 @@ The Retry button repeats the original choice, including a failed turn-off whose 
 shows Off.
 
 Schema 17 upgrades schema 16 transactionally and preserves local data. Older builds cannot open
-the upgraded store. The identity namespace now uses the installation UUID, so moving the data
-directory retains it. P0's old path-based credential entries are not reused: one-time re-pairing
-is required. Copying/restoring an installation is not a supported authority resume.
+the upgraded store. Copying/restoring an installation is not a supported authority resume.
+
+Others recognise you by your collaboration key, not by your name. The first Share or Join
+creates it as the owner-only file `user-key` in the data directory (`~/.peerspec` by default),
+on Windows and macOS alike; agents are denied reading it. Both apps on a Mac that use the same
+data directory are the same person. Copying the file to another computer makes that computer
+you as well, but only one of them can be connected to a session at a time: a new connection
+replaces the other. Removing the file makes you a new person whom hosts admit again. Builds
+before 2026-10-13 kept the key in Windows Credential Manager; that key is not carried over, so
+hosts see your name with a new key and you pair again once.
 
 The SQLite known-people/known-hosts adapters are bounded to 1,000 entries each and borrow the
 owning security transaction. Durable session admission, membership and the independent restore
