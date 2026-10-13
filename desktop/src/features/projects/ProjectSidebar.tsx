@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
@@ -27,17 +27,21 @@ import {
   removeProject,
   renameProject,
   renameSpecification,
+  revealProject,
   setProjectTrust,
 } from "../../ipc/projects";
 import { useStartSelection } from "../home/startSelection";
+import { readingRecords, useReadingRecords } from "../reader/readingRecords";
+import { HomeSidebarRow } from "../home/HomeSidebarRow";
 import { RecoveryBadge } from "../recovery/RecoveryBlockerList";
 import { placesNeedingRecovery } from "../recovery/recoveryModel";
 import { useRecovery } from "../recovery/useRecoveryBlockers";
 import { RepositoryDialog } from "../repositories/RepositoryDialog";
 import { LinkedCheckoutFooter } from "../collaboration/CodeContext";
-import { RepositoryFooter, WorktreeBadge } from "../repositories/RepositoryFooter";
+import { RepositoryFooter } from "../repositories/RepositoryFooter";
 import { firstChosenSpecification, worktreeLabel } from "../repositories/repositoryModel";
 import { useRepositories } from "../repositories/useRepositories";
+import { currentPlatform, fileManagerLabel } from "../../theme/platform";
 import type { OpenedWorktree } from "../repositories/WorktreeCheckoutDialog";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { CatalogTree } from "./CatalogTree";
@@ -48,6 +52,8 @@ import { stepGap } from "./projectReorder";
 import { RenameDialog } from "./RenameDialog";
 import { SpecificationArchiveDialog } from "./SpecificationArchiveDialog";
 import { SpecificationLocationsDialog } from "./SpecificationLocationsDialog";
+import { useCollapsedProjects } from "./useCollapsedProjects";
+import { useSpecificationMarks } from "./useSpecificationMarks";
 import { VisibleSpecificationsDialog } from "./VisibleSpecificationsDialog";
 import {
   type CatalogSelection,
@@ -81,6 +87,9 @@ const addSpecificationShortcut = commandShortcutLabel("add_specification");
 const renameShortcut = commandShortcutLabel("rename_project");
 const closeShortcut = commandShortcutLabel("close_project");
 
+/** The actions of a project’s ⋯ menu, as the navigator offers them. */
+export type ProjectActions = (project: ProjectRow) => MenuAction[];
+
 interface ProjectSidebarProps {
   selection: CatalogSelection | null;
   onSelectionChange: (selection: CatalogSelection | null) => void;
@@ -91,8 +100,13 @@ interface ProjectSidebarProps {
   onOpenSpecificationDocument: (selection: CatalogSelection) => void;
   /** Reports the selected row as the latest presentation shows it, or `null` when it is not shown. */
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
-  /** Shown at the start of the footer row, before the Git control (the shell's Settings button). */
-  footerLeading?: ReactNode;
+  /** Shown right after the Git control in the footer row (the shell's theme menu and Settings gear). */
+  footerTrailing?: ReactNode;
+  /** Receives the project menu’s builder, so the project page offers the same menu. */
+  projectActionsRef?: RefObject<ProjectActions | null>;
+  navigatorPinned: boolean;
+  pinDisabled: boolean;
+  onNavigatorPinnedChange: (pinned: boolean) => void;
 }
 
 type OpenDialog =
@@ -117,13 +131,14 @@ function toggled(set: ReadonlySet<string>, id: string, member: boolean): Readonl
 }
 
 /**
- * The projects sidebar (T2.8), following the native sidebar (`WorkbenchView.swift`,
- * `desktop/design/swift-reference/projects.md`): a header with search, the Projects menu (orders,
- * the specification archive and the selected project's actions) and Add project; the search row;
- * and the project tree with each row's actions. Ordering, search, archive membership and every
- * rule come from the core.
+ * The projects navigator (T2.8, SPEC-015 REQ-087), following the native sidebar
+ * (`WorkbenchView.swift`, `desktop/design/swift-reference/projects.md`): a header with collapse
+ * all / expand all, search, the Projects menu (orders, the specification archive and the selected
+ * project's actions) and Add project; the search row; and the project tree: project headers (name,
+ * caret, ⋯) over single-line specification rows with one state mark. Ordering, search, archive
+ * membership, the state marks and every rule come from the core.
  *
- * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+N adds a specification, Ctrl+Alt+F searches, Ctrl+R
+ * Shortcuts: Ctrl+Shift+O adds a project, Ctrl+N adds a specification, Ctrl+Shift+F searches, Ctrl+R
  * refreshes the selected project, Ctrl+Shift+R renames it and Ctrl+Shift+Delete closes it (Cmd on
  * macOS).
  */
@@ -132,7 +147,11 @@ export function ProjectSidebar({
   onSelectionChange,
   onOpenSpecificationDocument,
   onSelectedEntryChange,
-  footerLeading,
+  footerTrailing,
+  projectActionsRef,
+  navigatorPinned,
+  pinDisabled,
+  onNavigatorPinnedChange,
 }: ProjectSidebarProps) {
   const { cache, ready, feed } = useWorkbenchData();
   const [query, setQuery] = useState("");
@@ -141,45 +160,48 @@ export function ProjectSidebar({
   const catalog = useCatalog(query);
   // Reopens the specification this window last showed (REQ-076.2) and remembers the one it shows.
   useStartSelection(catalog.presentation, selection, onSelectionChange);
-  // Projects start collapsed, as in the native outline; adding one expands it.
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const [failure, setFailure] = useState<string | null>(null);
+  // Projects are expanded unless the person collapsed them; that choice is saved (REQ-087.5).
+  const projects = useCollapsedProjects(catalog.preferences, setFailure);
+  // The project shown only because the selected specification is in it. This is not a choice of the
+  // person and is never saved: the saved collapsed set stays what they chose.
+  const [revealed, setRevealed] = useState<ReadonlySet<string>>(new Set());
+  const marks = useSpecificationMarks();
   const [expandedLists, setExpandedLists] = useState<ReadonlySet<string>>(new Set());
   const [busyProjects, setBusyProjects] = useState<ReadonlySet<string>>(new Set());
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
 
   const searching = query.trim() !== "";
   const presentation = catalog.presentation;
   // The documents of the active specification, from the core's inventory (document_inventory),
   // listed again whenever the catalog is stale: a scan after a change on disk (`CatalogChanged`),
-  // missed notices (`Resync`) or a manual refresh. The previous listing stays while it reloads.
+  // missed notices (`Resync`) or a manual refresh. They are not tree rows (REQ-087.3); selecting a
+  // specification opens one of them.
   const activeSpecification = activeSpecificationId(selection);
   // A specification that becomes selected, from the tree or from a link, the title bar or the
-  // restored window, is expanded to show its documents, inside its expanded project (adjusted while
-  // rendering, so no frame shows it collapsed). The expansion itself is not remembered across
-  // restarts; the selected specification is, and it is never hidden in a collapsed project.
+  // restored window, shows its project when the person collapsed it (adjusted while rendering, so
+  // no frame shows the selection hidden). The saved collapsed set is not touched.
   const activeProject =
     activeSpecification === null
       ? null
       : (presentation?.projects.find((project) =>
           project.specifications.some((specification) => specification.id === activeSpecification),
         )?.id ?? null);
-  const [expandedFor, setExpandedFor] = useState<{ specification: string | null; project: string | null }>({
-    specification: null,
-    project: null,
-  });
-  if (activeSpecification !== expandedFor.specification || activeProject !== expandedFor.project) {
-    setExpandedFor({ specification: activeSpecification, project: activeProject });
-    if (activeSpecification !== null) {
-      setExpanded((current) => {
-        const withSpecification = toggled(current, `specification:${activeSpecification}`, true);
-        return activeProject === null
-          ? withSpecification
-          : toggled(withSpecification, `project:${activeProject}`, true);
-      });
-    }
+  const [revealedFor, setRevealedFor] = useState<string | null>(null);
+  if (activeProject !== revealedFor) {
+    setRevealedFor(activeProject);
+    setRevealed(activeProject === null ? new Set() : new Set([activeProject]));
   }
+  const projectExpanded = useCallback(
+    (projectId: string) => !projects.collapsed.has(projectId) || revealed.has(projectId),
+    [projects.collapsed, revealed],
+  );
+  /** The person expands or collapses one project: saved, and no longer shown for the selection. */
+  const setProjectExpanded = (projectId: string, expand: boolean) => {
+    setRevealed((current) => toggled(current, projectId, false));
+    projects.setCollapsed(projectId, !expand);
+  };
   const [listing, setListing] = useState<DocumentListing | null>(null);
   const [documentReloads, setDocumentReloads] = useState(0);
   useEffect(() => {
@@ -236,28 +258,29 @@ export function ProjectSidebar({
   // Selecting a specification opens a document, as in the native app: the one last shown for it in
   // this session, otherwise the first in the core's inventory order. Remembered per specification
   // for the session only, like the native `selectedDocumentBySpecification`.
+  // After a restart it is the document last read (SPEC-015 Q2), once the history is read.
   const lastDocuments = useRef(new Map<string, string>());
+  const readings = useReadingRecords();
   useEffect(() => {
     if (selection?.kind === "document") {
       lastDocuments.current.set(selection.specificationId, selection.path);
     }
   }, [selection]);
   useEffect(() => {
-    if (selection?.kind !== "specification") {
+    if (selection?.kind !== "specification" || !readings.loaded) {
       return;
     }
-    const path = documentToOpen(documents, selection.id, lastDocuments.current.get(selection.id));
+    const remembered =
+      lastDocuments.current.get(selection.id) ?? readingRecords.lastDocumentOf(selection.id) ?? undefined;
+    const path = documentToOpen(documents, selection.id, remembered);
     if (path !== null) {
       onOpenSpecificationDocument({ kind: "document", specificationId: selection.id, path });
     }
-  }, [selection, documents, onOpenSpecificationDocument]);
+  }, [selection, documents, onOpenSpecificationDocument, readings.loaded]);
 
   const nodes = useMemo(
-    () =>
-      presentation === null
-        ? []
-        : catalogTree(presentation, { searching, expandedLists, selection, documents }),
-    [presentation, searching, expandedLists, selection, documents],
+    () => (presentation === null ? [] : catalogTree(presentation, { searching, expandedLists, selection })),
+    [presentation, searching, expandedLists, selection],
   );
   const sort = catalog.preferences === null ? undefined : catalogSortFrom(catalog.preferences);
 
@@ -398,40 +421,6 @@ export function ProjectSidebar({
     });
   };
 
-  /** Creating specifications and choosing where they are found and shown. */
-  const specificationSetupActions = (project: ProjectRow, busy: boolean): MenuAction[] => [
-    {
-      label: "Add specification…",
-      separated: true,
-      disabled: busy || project.roots.length === 0,
-      onSelect: () => {
-        setDialog({ kind: "new_specification", projectId: project.id });
-      },
-    },
-    {
-      label: project.roots.length === 0 ? "Configure specification locations…" : "Specification locations…",
-      disabled: busy,
-      onSelect: () => {
-        setDialog({ kind: "locations", project });
-      },
-    },
-    {
-      label: "Git branches and worktrees…",
-      // A folder outside Git has nothing to browse (the footer is absent for it too).
-      disabled: busy || repositories.entries.get(project.id)?.snapshot === null,
-      onSelect: () => {
-        repositories.refresh(project.id);
-        setDialog({ kind: "repository", projectId: project.id });
-      },
-    },
-    {
-      label: "Visible specifications…",
-      disabled: busy,
-      onSelect: () => {
-        setDialog({ kind: "visibility", project });
-      },
-    },
-  ];
   const changeTrust = async (project: ProjectRow) => {
     const trust = project.trust === "Trusted" ? "Untrusted" : "Trusted";
     try {
@@ -450,29 +439,82 @@ export function ProjectSidebar({
     onSelect: () => void changeTrust(project),
   });
 
+  const reveal = async (project: ProjectRow) => {
+    try {
+      await revealProject(project.id);
+    } catch (error: unknown) {
+      setFailure(`${project.label} could not be shown in the file manager: ${describeFailure(error)}`);
+    }
+  };
+
+  /** A project header's ⋯ menu (REQ-087.4); Refresh and the order stay in the Projects menu. */
   const projectActions = (project: ProjectRow): MenuAction[] => {
     const busy = busyProjects.has(project.id);
     return [
       {
+        label: "New specification…",
+        disabled: busy || project.roots.length === 0,
+        onSelect: () => {
+          setDialog({ kind: "new_specification", projectId: project.id });
+        },
+      },
+      {
+        label: "Open project page",
+        onSelect: () => {
+          onSelectionChange({ kind: "project", id: project.id });
+        },
+      },
+      {
+        label: "Branches and worktrees…",
+        separated: true,
+        // A folder outside Git has nothing to browse (the footer is absent for it too).
+        disabled: busy || repositories.entries.get(project.id)?.snapshot === null,
+        onSelect: () => {
+          repositories.refresh(project.id);
+          setDialog({ kind: "repository", projectId: project.id });
+        },
+      },
+      {
+        label: "Specification locations…",
+        disabled: busy,
+        onSelect: () => {
+          setDialog({ kind: "locations", project });
+        },
+      },
+      {
+        label: "Visible specifications…",
+        disabled: busy,
+        onSelect: () => {
+          setDialog({ kind: "visibility", project });
+        },
+      },
+      {
         label: "Rename…",
+        separated: true,
         disabled: busy,
         onSelect: () => {
           setDialog({ kind: "rename_project", project });
         },
       },
-      { label: "Close project", disabled: busy, onSelect: () => void close(project) },
-      ...specificationSetupActions(project, busy),
       trustAction(project),
       {
-        label: "Refresh",
-        disabled: busy,
+        label: fileManagerLabel(currentPlatform),
         separated: true,
-        shortcut: selectedProject?.id === project.id ? refreshShortcut : undefined,
-        onSelect: () => void refresh(project),
+        onSelect: () => void reveal(project),
       },
-      ...moveActions(project),
+      {
+        label: "Close project",
+        separated: true,
+        destructive: true,
+        disabled: busy,
+        onSelect: () => void close(project),
+      },
     ];
   };
+
+  useEffect(() => {
+    if (projectActionsRef !== undefined) projectActionsRef.current = projectActions;
+  });
 
   const locate = async (specification: SpecificationRow) => {
     try {
@@ -581,6 +623,7 @@ export function ProjectSidebar({
           },
           {
             label: "Close project",
+            destructive: true,
             shortcut: closeShortcut,
             disabled: busyProjects.has(selectedProjectRow.id),
             onSelect: () => void close(selectedProjectRow),
@@ -596,6 +639,7 @@ export function ProjectSidebar({
             disabled: busyProjects.has(selectedProject.id),
             onSelect: () => void refresh(selectedProject),
           },
+          ...moveActions(selectedProject),
         ]),
   ];
 
@@ -610,7 +654,7 @@ export function ProjectSidebar({
     setSearchVisible(false);
   };
 
-  // The keymap (Ctrl+Shift+O, Ctrl+Alt+F, Ctrl+R; Cmd on macOS) and the host menu run these.
+  // The keymap (Ctrl+Shift+O, Ctrl+Shift+F, Ctrl+R; Cmd on macOS) and the host menu run these.
   // A command that cannot act now is not registered, so the palette does not offer it.
   const projectToChange =
     ready && selectedProjectRow !== undefined && !busyProjects.has(selectedProjectRow.id)
@@ -633,6 +677,14 @@ export function ProjectSidebar({
     projectToRefresh !== undefined,
   );
   useAppCommand("add_specification", startCreation, ready && canStartCreation);
+  // The title bar's app menu opens the selected project's Git dialog; a folder outside Git has none.
+  useAppCommand(
+    "show_repositories",
+    () => {
+      if (selectedProject !== undefined) setDialog({ kind: "repository", projectId: selectedProject.id });
+    },
+    ready && selectedProject !== undefined && selectedRepository?.snapshot !== null,
+  );
   useAppCommand(
     "rename_project",
     () => {
@@ -654,17 +706,17 @@ export function ProjectSidebar({
         case "section":
           return true;
         case "project":
-          return searching || expanded.has(node.id);
+          return searching || projectExpanded(node.row.project.id);
         default:
-          return expanded.has(node.id);
+          return false;
       }
     },
-    [searching, expanded],
+    [searching, projectExpanded],
   );
 
   const added = (result: AddProjectResult) => {
     setDialog(null);
-    setExpanded((current) => toggled(current, `project:${result.project_id}`, true));
+    setProjectExpanded(result.project_id, true);
     catalog.reload();
     onSelectionChange({ kind: "project", id: result.project_id });
   };
@@ -674,7 +726,7 @@ export function ProjectSidebar({
   const worktreeOpened = ({ result, paths, chooseVisibility }: OpenedWorktree) => {
     const opened = result.catalog.projects.find((project) => project.id === result.project_id);
     const chosen = chooseVisibility ? undefined : firstChosenSpecification(opened, paths);
-    setExpanded((current) => toggled(current, `project:${result.project_id}`, true));
+    setProjectExpanded(result.project_id, true);
     catalog.reload();
     onSelectionChange(
       chosen === undefined
@@ -699,6 +751,10 @@ export function ProjectSidebar({
     }
     catalog.reload();
   };
+
+  // Collapse all / expand all act on the projects of the tree; with every one collapsed the button expands.
+  const projectIds = presentation?.projects.map((project) => project.id) ?? [];
+  const allCollapsed = projectIds.length > 0 && projectIds.every((id) => projects.collapsed.has(id));
 
   const hasEntries =
     presentation !== null && (presentation.projects.length > 0 || presentation.standalone_specs.length > 0);
@@ -763,26 +819,11 @@ export function ProjectSidebar({
       <CatalogTree
         nodes={nodes}
         selection={selection}
-        onSelect={(target) => {
-          // Selecting a specification shows its documents under it, as in the native sidebar.
-          if (target.kind === "specification") {
-            setExpanded((current) => toggled(current, `specification:${target.id}`, true));
-          }
-          onSelectionChange(target);
-        }}
+        onSelect={onSelectionChange}
         isExpanded={isExpanded}
         onExpandedChange={(node, isNowExpanded) => {
-          if (node.row.kind === "section" || (node.row.kind === "project" && searching)) {
-            return;
-          }
-          setExpanded((current) => toggled(current, node.id, isNowExpanded));
-          // Expanding a specification selects it, so its documents are listed (native outline).
-          if (
-            node.row.kind === "specification" &&
-            isNowExpanded &&
-            activeSpecification !== node.row.specification.id
-          ) {
-            onSelectionChange({ kind: "specification", id: node.row.specification.id });
+          if (node.row.kind === "project" && !searching) {
+            setProjectExpanded(node.row.project.id, isNowExpanded);
           }
         }}
         onShowAll={(projectId, all) => {
@@ -801,15 +842,7 @@ export function ProjectSidebar({
               },
             }
           : {})}
-        projectBadge={(project) => {
-          const entry = repositories.entries.get(project.id);
-          return (
-            <>
-              {entry !== undefined && <WorktreeBadge entry={entry} />}
-              {needsRecovery.projects.has(project.id) && <RecoveryBadge />}
-            </>
-          );
-        }}
+        projectBadge={(project) => (needsRecovery.projects.has(project.id) ? <RecoveryBadge /> : null)}
         projectBadgeLabel={(project) => {
           const snapshot = repositories.entries.get(project.id)?.snapshot;
           const parts = [
@@ -824,14 +857,45 @@ export function ProjectSidebar({
         specificationBadgeLabel={(specification) =>
           needsRecovery.specifications.has(specification.id) ? "Needs recovery" : null
         }
+        specificationMarks={(specification) => marks.marks.get(specification.id)}
       />
     );
   }
 
   return (
-    <nav className="sidebar projects-sidebar" aria-label="Projects">
+    <nav className="sidebar projects-sidebar" aria-label="Navigator">
       <div className="sidebar-header">
-        <h2 className="sidebar-heading">Projects</h2>
+        <span className="sidebar-heading">
+          <MenuButton
+            label="Projects"
+            icon={
+              <>
+                <span>Projects</span>
+                <Icon name="menu" size={12} />
+              </>
+            }
+            variant="toolbar"
+            actions={projectsMenu}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            align="start"
+          />
+        </span>
+        <IconButton
+          variant="toolbar"
+          size="small"
+          label={allCollapsed ? "Expand all projects" : "Collapse all projects"}
+          icon={
+            <span className="sidebar-collapse-icon" data-collapsing={!allCollapsed}>
+              <Icon name="popUp" size={15} />
+            </span>
+          }
+          disabled={projectIds.length === 0 || searching}
+          onClick={() => {
+            setRevealed(new Set());
+            projects.setAllCollapsed(projectIds, !allCollapsed);
+          }}
+        />
         <IconButton
           variant="toolbar"
           size="small"
@@ -842,14 +906,6 @@ export function ProjectSidebar({
           aria-pressed={searchVisible}
           onClick={searchVisible ? closeSearch : showSearch}
         />
-        <MenuButton
-          label="Project actions"
-          icon={<Icon name="more" size={15} />}
-          variant="toolbar"
-          actions={projectsMenu}
-          open={menuOpen}
-          onOpenChange={setMenuOpen}
-        />
         <IconButton
           variant="toolbar"
           size="small"
@@ -859,6 +915,17 @@ export function ProjectSidebar({
           disabled={!ready}
           onClick={() => {
             setDialog({ kind: "add" });
+          }}
+        />
+        <IconButton
+          variant="toolbar"
+          size="small"
+          label={navigatorPinned ? "Unpin navigator" : "Pin navigator"}
+          icon={<Icon name="pin" filled={navigatorPinned} />}
+          aria-pressed={navigatorPinned}
+          disabled={pinDisabled}
+          onClick={() => {
+            onNavigatorPinnedChange(!navigatorPinned);
           }}
         />
       </div>
@@ -918,6 +985,14 @@ export function ProjectSidebar({
         </InlineNotice>
       )}
       {catalog.preferencesFailure !== null && <InlineNotice>{catalog.preferencesFailure}</InlineNotice>}
+      {marks.failure !== null && (
+        <InlineNotice>Specification states could not be read: {marks.failure}</InlineNotice>
+      )}
+      {documents?.documents.kind === "failed" && (
+        <InlineNotice>
+          The files of the shown specification could not be listed: {documents.documents.message}
+        </InlineNotice>
+      )}
       {presentation !== null && catalog.catalogFailure !== null && (
         <InlineNotice>
           {searching ? "Search failed" : "Projects could not be updated"}: {catalog.catalogFailure}
@@ -926,11 +1001,18 @@ export function ProjectSidebar({
       {(feed.kind === "ended" || feed.kind === "failed") && (
         <InlineNotice severity="warning">Changes on disk are no longer followed: {feed.message}</InlineNotice>
       )}
-      <div className="sidebar-content">{content}</div>
-      {(footerLeading !== undefined ||
+      <div className="sidebar-content">
+        <HomeSidebarRow
+          selected={selection === null}
+          onSelect={() => {
+            onSelectionChange(null);
+          }}
+        />
+        {content}
+      </div>
+      {(footerTrailing !== undefined ||
         (selectedProject !== undefined && selectedRepository !== undefined)) && (
         <div className="sidebar-footer">
-          {footerLeading}
           <LinkedCheckoutFooter specificationId={activeSpecification} />
           {selectedProject !== undefined && selectedRepository !== undefined && (
             <RepositoryFooter
@@ -941,6 +1023,7 @@ export function ProjectSidebar({
               }}
             />
           )}
+          {footerTrailing}
         </div>
       )}
       {dialog?.kind === "add" && (
@@ -1000,7 +1083,7 @@ export function ProjectSidebar({
           onCreated={(specification) => {
             setDialog(null);
             if (specification.project_id !== null) {
-              setExpanded((current) => toggled(current, `project:${specification.project_id ?? ""}`, true));
+              setProjectExpanded(specification.project_id, true);
             }
             catalog.reload();
             onSelectionChange({ kind: "specification", id: specification.id });

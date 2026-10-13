@@ -69,6 +69,12 @@ fn change_notices_have_a_pinned_shape() {
     );
     pinned(ChangeKind::Resync, json!("Resync"));
     pinned(
+        ChangeKind::ProviderLimitsChanged {
+            provider: crate::agent::ProviderKind::Codex,
+        },
+        json!({"ProviderLimitsChanged": {"provider": "Codex"}}),
+    );
+    pinned(
         ChangeKind::OperationSettled {
             operation_id: "o".into(),
             outcome: OperationOutcome::Failed {

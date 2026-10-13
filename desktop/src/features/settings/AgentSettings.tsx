@@ -1,8 +1,8 @@
 import { type ReactElement, useCallback, useEffect, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
-import { Button, InfoButton, InlineNotice } from "../../components";
-import type { ClaudeCodeSettings, CodexSettings, ProviderKind } from "../../generated/bindings";
+import { Button, InlineNotice } from "../../components";
+import type { ClaudeCodeSettings, CodexSettings, ModelDefault, ProviderKind } from "../../generated/bindings";
 import {
   claudeCodeSettings,
   codexSettings,
@@ -17,10 +17,13 @@ import {
 import { describeFailure, hasHost } from "../../ipc/host";
 import { promptRefinementSettings, updatePromptRefinementModel } from "../../ipc/prompts";
 import { useAgentModels } from "../composer/AgentModels";
-import { type ModelPair, discussionChoice, selectionWithDefault, updatedText } from "./agentChoice";
+import { type ModelPair, selectionWithDefault, updatedText } from "./agentChoice";
+import { AgentLimitsSettings } from "./AgentLimitsSettings";
 import { ModelDefaultRow } from "./ModelDefaultRow";
 import { ProviderSection } from "./ProviderSection";
-import { SettingsPage } from "./SettingsPage";
+import { Searchable } from "./Searchable";
+import { SettingsSection } from "./SettingsSection";
+import { ModelVisibilitySettings } from "./ModelVisibilitySettings";
 
 /** The providers in selector order. */
 const providerKinds: readonly ProviderKind[] = ["Codex", "ClaudeCode"];
@@ -37,7 +40,7 @@ const discussionInfo = {
 const refinerInfo = {
   title: "About the prompt refiner",
   details:
-    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. It uses this model and reasoning choice. Refiner instructions cannot be saved until a model is chosen.",
+    "The prompt refiner improves a draft prompt using the instructions on the Prompts page. Same as Discussions follows the app's Discussions model and reasoning for each new refinement.",
 };
 
 const diagramInfo = {
@@ -84,18 +87,34 @@ function useProviderSettings<T>(
   return [value, save];
 }
 
+/** What the Settings search matches the providers card by. */
+export const providersSearchTerms = ["Providers", "Codex", "Claude Code", "Refresh models"] as const;
+
+/** What the Settings search matches the default models table and the models table by. */
+const defaultModelsSearchTerms = [
+  "Default models",
+  "Discussions",
+  "Prompt refiner",
+  "Diagram repair",
+] as const;
+const modelsSearchTerms = ["Models", "Reasoning", "Pickers"] as const;
+
 /**
- * The Agent page: each provider's state, program and models (Codex and Claude Code, presented the
- * same way, each optional), one Refresh models for the whole app, and the default models (discussions, prompt refiner, diagram repair). Opening the page reads saved files only; the
+ * The provider and model sections of the Agent page: each provider's state, program and models
+ * (Codex and Claude Code, presented the same way, each optional), one Refresh models for the whole
+ * app, the default models table (discussions, prompt refiner, diagram repair) and the models table
+ * of which models and levels the pickers show. Opening the page reads saved files only; the
  * models are the launch's discovery (SPEC-014 D12) until the person presses Refresh models, and the
- * page rendering never asks Codex. A model pair saves as soon as either pop-up changes.
+ * page rendering never asks Codex for models. A model pair saves as soon as either pop-up changes.
+ * The usage limits section between the providers and the default models is the one part that reads
+ * from a provider when the page opens (the account limits, once; `AgentLimitsSettings`).
  */
 export function AgentSettings(): ReactElement {
   const models = useAgentModels();
-  const { setup, configuration, configurationSaved, noteFailure } = models;
+  const { setup, configurationSaved, noteFailure } = models;
   const [discussion, setDiscussion] = useState<ModelPair | null | undefined>(undefined);
-  const [refiner, setRefiner] = useState<ModelPair | null | undefined>(undefined);
-  const [diagram, setDiagram] = useState<ModelPair | null | undefined>(undefined);
+  const [refiner, setRefiner] = useState<ModelDefault | undefined>(undefined);
+  const [diagram, setDiagram] = useState<ModelDefault | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [codex, saveCodex] = useProviderSettings<CodexSettings>(
     codexSettings,
@@ -133,7 +152,7 @@ export function AgentSettings(): ReactElement {
     };
   }, [settingsRevision]);
 
-  const discussionPair = discussionChoice(discussion, configuration);
+  const discussionPair = discussion;
 
   const writeDiscussion = useCallback(
     async (pair: ModelPair): Promise<void> => {
@@ -154,97 +173,141 @@ export function AgentSettings(): ReactElement {
     [setup, configurationSaved, noteFailure],
   );
 
-  const writeRefiner = useCallback(async (pair: ModelPair): Promise<void> => {
-    await updatePromptRefinementModel(pair);
-    setRefiner(pair);
+  const writeRefiner = useCallback(async (pair: ModelPair | null): Promise<void> => {
+    const preference: ModelDefault =
+      pair === null ? { kind: "inherit" } : { kind: "explicit", selection: pair };
+    await updatePromptRefinementModel(preference);
+    setRefiner(preference);
   }, []);
 
-  const writeDiagram = useCallback(async (pair: ModelPair): Promise<void> => {
-    await saveDiagramRepairDefaults(pair);
-    setDiagram(pair);
+  const writeDiagram = useCallback(async (pair: ModelPair | null): Promise<void> => {
+    const preference: ModelDefault =
+      pair === null ? { kind: "inherit" } : { kind: "explicit", selection: pair };
+    await saveDiagramRepairDefaults(preference);
+    setDiagram(preference);
   }, []);
 
   const available = setup?.available;
   const loaded = setup?.models ?? null;
+  // The default pickers offer what the composers' pickers do.
+  const shownModels = models.pickable?.models ?? null;
+
+  const visibilitySaved = async (): Promise<void> => {
+    const [inline, refinement, repair] = await Promise.all([
+      inlineChatDefaults(),
+      promptRefinementSettings(),
+      diagramRepairDefaults(),
+      models.refreshPickable(),
+    ]);
+    setDiscussion(inline);
+    setRefiner(refinement.model);
+    setDiagram(repair);
+  };
+
+  const explicitPair = (preference: ModelDefault | undefined): ModelPair | null | undefined =>
+    preference === undefined ? undefined : preference.kind === "inherit" ? null : preference.selection;
 
   return (
-    <SettingsPage title="Agent">
-      <div className="settings-heading">
-        <h3>Providers</h3>
-        <InfoButton title="About providers" details={providersInfo} />
-        <span className="settings-spacer" />
-        {models.discoveredAt !== null && (
-          <span className="settings-caption">{updatedText(models.discoveredAt)}</span>
-        )}
-        {models.discovering ? <Button onClick={models.cancelDiscovery}>Cancel</Button> : null}
-        <Button disabled={models.discovering} onClick={models.discover}>
-          {models.discovering ? "Checking…" : "Refresh models"}
-        </Button>
-      </div>
-      {models.refusal !== null && (
-        <InlineNotice severity="warning" title="Agents cannot start turns on this computer yet">
-          {models.refusal.message}
-        </InlineNotice>
-      )}
-      {providerKinds.map((provider) => (
-        <ProviderSection
-          key={provider}
-          provider={provider}
-          settings={provider === "Codex" ? codex : claude}
-          status={setup?.providers.find((status) => status.provider === provider)}
-          checking={models.discovering}
-          modelNames={(loaded ?? [])
-            .filter((model) => model.provider === provider)
-            .map((model) => model.display_name)}
-          onSave={provider === "Codex" ? saveCodex : saveClaude}
-          onCheck={models.discover}
-        />
-      ))}
-      {models.failure !== null && models.failure !== setup?.diagnostic && (
-        <InlineNotice>{models.failure}</InlineNotice>
-      )}
-      {codex?.enabled === false && claude?.enabled === false && (
-        <InlineNotice severity="warning" title="No provider is on">
-          Reading and discussions work, but no agent can answer or propose changes. Turn on Codex or Claude
-          Code above.
-        </InlineNotice>
-      )}
-      <hr className="settings-rule" />
-      <div className="settings-heading">
-        <h3>Models</h3>
-      </div>
-      {loaded === null && <p className="settings-caption">Refresh models to choose a model.</p>}
-      {loaded !== null && loaded.length === 0 && available === true && (
-        <p className="settings-caption">No models loaded. Refresh models to try again.</p>
-      )}
-      <ModelDefaultRow
-        label="Discussions"
-        info={discussionInfo}
-        saved={discussionPair}
-        models={loaded}
-        discovering={models.discovering}
-        write={writeDiscussion}
-      />
-      <ModelDefaultRow
-        label="Prompt refiner"
-        info={refinerInfo}
-        saved={refiner}
-        models={loaded}
-        discovering={models.discovering}
-        write={writeRefiner}
-        copyFrom={discussionPair ?? null}
-      />
-      <ModelDefaultRow
-        label="Diagram repair"
-        info={diagramInfo}
-        saved={diagram}
-        models={loaded}
-        discovering={models.discovering}
-        write={writeDiagram}
-        copyFrom={discussionPair ?? null}
-      />
-      <p className="settings-caption">The Single worker model is set on the Agent edits page.</p>
-      {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
-    </SettingsPage>
+    <>
+      <Searchable terms={providersSearchTerms}>
+        <SettingsSection
+          title="Providers"
+          description="The programs that run the agent. Each one is optional."
+          info={{ title: "About providers", details: providersInfo }}
+          actions={
+            <>
+              {models.discoveredAt !== null && (
+                <span className="settings-caption">{updatedText(models.discoveredAt)}</span>
+              )}
+              {models.discovering ? <Button onClick={models.cancelDiscovery}>Cancel</Button> : null}
+              <Button disabled={models.discovering} onClick={models.discover}>
+                {models.discovering ? "Checking…" : "Refresh models"}
+              </Button>
+            </>
+          }
+        >
+          {models.refusal !== null && (
+            <InlineNotice severity="warning" title="Agents cannot start turns on this computer yet">
+              {models.refusal.message}
+            </InlineNotice>
+          )}
+          {providerKinds.map((provider) => (
+            <ProviderSection
+              key={provider}
+              provider={provider}
+              settings={provider === "Codex" ? codex : claude}
+              status={setup?.providers.find((status) => status.provider === provider)}
+              checking={models.discovering}
+              modelNames={(loaded ?? [])
+                .filter((model) => model.provider === provider)
+                .map((model) => model.display_name)}
+              onSave={provider === "Codex" ? saveCodex : saveClaude}
+              onCheck={models.discover}
+            />
+          ))}
+          {models.failure !== null && models.failure !== setup?.diagnostic && (
+            <InlineNotice>{models.failure}</InlineNotice>
+          )}
+          {codex?.enabled === false && claude?.enabled === false && (
+            <InlineNotice severity="warning" title="No provider is on">
+              Reading and discussions work, but no agent can answer or propose changes. Turn on Codex or
+              Claude Code above.
+            </InlineNotice>
+          )}
+        </SettingsSection>
+      </Searchable>
+      <AgentLimitsSettings />
+      <Searchable terms={defaultModelsSearchTerms}>
+        <SettingsSection
+          title="Default models"
+          description="The model and reasoning that new discussions and helpers use."
+        >
+          {loaded === null && <p className="settings-caption">Refresh models to choose a model.</p>}
+          {loaded !== null && loaded.length === 0 && available === true && (
+            <p className="settings-caption">No models loaded. Refresh models to try again.</p>
+          )}
+          <div role="table" className="settings-table" aria-label="Default models">
+            <div role="row" className="settings-table-head">
+              <span role="columnheader">Used for</span>
+              <span role="columnheader">Model</span>
+              <span role="columnheader">Reasoning</span>
+            </div>
+            <ModelDefaultRow
+              label="Discussions"
+              info={discussionInfo}
+              saved={discussionPair}
+              models={shownModels}
+              discovering={models.discovering}
+              write={async (pair) => {
+                if (pair === null) throw new Error("Choose a Discussions model.");
+                await writeDiscussion(pair);
+              }}
+            />
+            <ModelDefaultRow
+              label="Prompt refiner"
+              info={refinerInfo}
+              saved={explicitPair(refiner)}
+              models={shownModels}
+              discovering={models.discovering}
+              write={writeRefiner}
+              inherit
+            />
+            <ModelDefaultRow
+              label="Diagram repair"
+              info={diagramInfo}
+              saved={explicitPair(diagram)}
+              models={shownModels}
+              discovering={models.discovering}
+              write={writeDiagram}
+              inherit
+            />
+          </div>
+          {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
+        </SettingsSection>
+      </Searchable>
+      <Searchable terms={modelsSearchTerms}>
+        <ModelVisibilitySettings picker={models.pickable} onSaved={visibilitySaved} />
+      </Searchable>
+    </>
   );
 }

@@ -2,6 +2,7 @@
 // person's name, and driving the Share dialog.
 
 import { StepFailure } from "../window.mjs";
+import { setMessageMode } from "./fixture-project.mjs";
 
 /**
  * Turns Collaboration on in Settings and saves `personName` as "Your name" (Settings → General),
@@ -10,7 +11,7 @@ import { StepFailure } from "../window.mjs";
  */
 export async function enableCollaboration(window, personName) {
   await window.press(",", { ctrl: true });
-  await window.waitForSelector("dialog.settings-dialog");
+  await window.waitForSelector(".settings-view");
   // The switch is disabled until the core's state was read; a click before that is lost.
   await window.waitForSelector('[role=switch][aria-label="Enable collaboration"]:not(:disabled)');
   await window.clickByName("Enable collaboration", { role: "switch" });
@@ -29,7 +30,7 @@ export async function enableCollaboration(window, personName) {
     })()`),
   );
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
 }
 
 /** The Share dialog's title for a specification. */
@@ -53,6 +54,8 @@ export async function inviteLink(window) {
 
 /** Sets the pop-up (native select) named `label` inside `scope` to `value`. */
 export async function choose(window, scope, label, value) {
+  // The composer's mode is a segmented control, not a native select.
+  if (label === "Message mode") return setMessageMode(window, scope, value);
   const done = await window.evaluate(`(() => {
     const select = document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)});
     if (select === null) return false;

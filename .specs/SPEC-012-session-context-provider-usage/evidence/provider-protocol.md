@@ -45,3 +45,20 @@ The official app-server page was searched and fetched, then opened independently
 The repository already enforces worker-compaction acknowledgement/item/turn correlation in `runner/context.rs`. The protocol summary proves advertised shapes only. It does not prove supported authentication, accurate context-percentage semantics, production event ordering, sandbox equivalence during standalone resume, quota availability, cancellation settlement or complete preservation of provider memory. These are implementation/design verification obligations, not achieved properties.
 
 No product code, database, generated UniFFI source or provider configuration changed. No account usage was read, actual session compacted, product suite/build run, or proposed native UI rendered.
+
+## Increment 1 implementation check (2026-10-12)
+
+The Windows implementation host has `codex-cli 0.160.0`. `codex app-server generate-json-schema --experimental --out <temporary directory>` was run once to confirm the fields Increment 1 decodes; no account, model or thread call was made. SHA-256 of the files relied on:
+
+| Generated schema (`v2/`) | SHA-256 | Fields decoded |
+| --- | --- | --- |
+| `GetAccountParams.json` | `30b545275f60975b55bd6fbaafd70f15505801d14168ee82d3931b6e93c78aab` | `refreshToken` (sent as `false`) |
+| `GetAccountResponse.json` | `67ac3095b058a7d3c1627ff4dd9e52c8ee3c55f961cb1b980959ac15336d6827` | `account.type` (`chatgpt`, `apiKey`, `amazonBedrock`), `requiresOpenaiAuth`, the ChatGPT account identifier; the e-mail is never deserialized |
+| `NullableGetAccountRateLimitsParams.json` | `072f813ca1c696831a7f2fbd934feaa8cad228a6b3d44a4be8877547c796341b` | none (sent as `null`) |
+| `GetAccountRateLimitsResponse.json` | `cb9655e68130116f634ed9353e45b336492e6069a6628f424d1cd52e54eda0e0` | `rateLimitsByLimitId` (preferred), legacy `rateLimits` (only without the map), `ordinaryUsageAllowed`, `accountId`; per bucket `limitId`, `limitName`, `planType`, `rateLimitReachedType`, `primary`/`secondary` (`usedPercent`, `windowDurationMins`, `resetsAt`) |
+| `AccountRateLimitsUpdatedNotification.json` | `37326ef0364007be0c8f92bf5cd228941b513f87266edd566d694409b5aa5b8b` | the sparse `rateLimits` snapshot, merged field by field |
+| `ThreadTokenUsageUpdatedNotification.json` | `aba4f6c7e4a19b2b842c08ee793b57000c07dafd57b922ad0d8e7c76609108c2` | `threadId`, `turnId`, `tokenUsage.last`, `tokenUsage.total`, nullable `modelContextWindow` |
+
+`account/usage/read` is not called (U3). Claude Code 2.1.293's `assistant` usage, `result.modelUsage[...].contextWindow` and `rate_limit_event` fields were not checked against a schema (none is published); the decoder accepts snake_case and camelCase, seconds and milliseconds, and treats any other shape as unavailable (U4).
+
+All behavior was validated with the scripted `fake-codex` and `fake-claude` only. Real-provider figures, event order, Codex's `last.totalTokens` as the footprint and Claude Code's `utilization` scale are **pending: user's real runs** (T13, U8).

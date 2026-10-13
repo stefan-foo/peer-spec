@@ -2,8 +2,8 @@ import type { ReactElement } from "react";
 
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { ProtectionStatus } from "./ProtectionStatus";
-import { SettingsPage } from "./SettingsPage";
 import { SettingsRow } from "./SettingsRow";
+import { SettingsSection } from "./SettingsSection";
 
 /** Every switch applies to new agent contexts; a running context keeps what it started with. */
 const appliesToNewContexts =
@@ -28,7 +28,7 @@ const webSearchInfo = {
 };
 
 /**
- * The Agent safety page: what the agent may use beyond reading and proposing, and the protection
+ * The Safety section of the Agent page: what the agent may use beyond reading and proposing, and the protection
  * new agent contexts get. The integrations are the saved provider switches, which need no default
  * model; web search follows the person's Codex configuration (D19). The protection is the core's
  * `containment_status`, read when the person asks (REQ-057.5), so this page shows no protection
@@ -36,23 +36,21 @@ const webSearchInfo = {
  */
 export function AgentSafetySettings(): ReactElement {
   return (
-    <SettingsPage title="Agent safety">
-      <div className="settings-heading">
-        <h3>Integrations</h3>
-      </div>
-      <IntegrationSwitchRow
-        label="MCP servers"
-        field="mcp_servers_enabled"
-        info={mcpInfo}
-        runsOutsideSandbox
-      />
-      <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
-      <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
-      <SettingsRow label="Web search" info={webSearchInfo}>
-        <span className="settings-secondary">Follows your Codex configuration</span>
-      </SettingsRow>
-      <hr className="settings-rule" />
+    <>
+      <SettingsSection title="Safety" description="What the agent may use beyond reading and proposing.">
+        <IntegrationSwitchRow
+          label="MCP servers"
+          field="mcp_servers_enabled"
+          info={mcpInfo}
+          runsOutsideSandbox
+        />
+        <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
+        <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
+        <SettingsRow label="Web search" info={webSearchInfo}>
+          <span className="settings-secondary">Follows your Codex configuration</span>
+        </SettingsRow>
+      </SettingsSection>
       <ProtectionStatus />
-    </SettingsPage>
+    </>
   );
 }

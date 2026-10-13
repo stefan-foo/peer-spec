@@ -20,20 +20,23 @@ use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
     AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeSettings, CodexSettings, ComposerState,
-    FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest, SubmitReceipt, SubmitRequest,
+    ConversationRunWorkSteps, FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest,
+    RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
     BellPage, ComposerPreferences, Conversation, ConversationSnapshot, DiscussionCursor,
     DiscussionDeletionPreview, DiscussionFilter, DiscussionPage, DiscussionScope, DiscussionSort,
-    Draft, Message, MessagePage, ReadTarget, ResolutionTarget,
+    Draft, Message, MessagePage, ReadTarget, ResolutionTarget, SpecificationMark,
+    SpecificationMarks,
 };
 use peer_spec_core::conversations::{
     DiscussionInboxCursor, DiscussionInboxFilter, DiscussionInboxPage, DiscussionOwner,
 };
-use peer_spec_core::discussions::DiscussionAnchor;
+use peer_spec_core::discussions::{DiscussionAnchor, SpecificationDiscussionAnchor};
 use peer_spec_core::preferences::{
-    AgentEditPreferences, InlineChatDefaults, PresentationPreferences,
+    AgentEditPreferences, DocumentReading, InlineChatDefaults, ModelDefault, ModelPickerState,
+    ModelVisibility, PresentationPreferences, ReadingHistory,
 };
 use peer_spec_core::references::ReferenceTarget;
 use peer_spec_core::renderer_protocol::FrameMessage;
@@ -93,6 +96,8 @@ fn types() -> Types {
         .register::<AddProjectResult>()
         .register::<ProjectTrust>()
         .register::<PresentationPreferences>()
+        .register::<ReadingHistory>()
+        .register::<DocumentReading>()
         .register::<ChosenFolder>()
         .register::<FreshStarted>()
         .register::<ChangeFeedEvent>()
@@ -125,6 +130,8 @@ fn types() -> Types {
         .register::<DiscussionInboxFilter>()
         .register::<DiscussionInboxPage>()
         .register::<BellPage>()
+        .register::<SpecificationMarks>()
+        .register::<SpecificationMark>()
         .register::<ReadTarget>()
         .register::<Conversation>()
         .register::<ConversationSnapshot>()
@@ -133,6 +140,7 @@ fn types() -> Types {
         .register::<ResolutionTarget>()
         .register::<DiscussionDeletionPreview>()
         .register::<DiscussionAnchor>()
+        .register::<SpecificationDiscussionAnchor>()
         .register::<AnchorKind>()
         .register::<AnchorResolution>()
         .register::<AttachmentBasis>()
@@ -151,7 +159,14 @@ fn types() -> Types {
         .register::<AgentConfiguration>()
         .register::<AgentSetup>()
         .register::<AgentSwitches>()
+        .register::<ModelVisibility>()
+        .register::<ModelPickerState>()
+        .register::<ModelDefault>()
         .register::<ContainmentStatusView>()
+        .register::<peer_spec_core::agent::ContextUsage>()
+        .register::<peer_spec_core::agent::ProviderLimits>()
+        .register::<peer_spec_core::agent::LimitsRefresh>()
+        .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ClaudeCodeSettings>()
         .register::<CodexSettings>()
         .register::<InlineChatDefaults>()
@@ -165,6 +180,9 @@ fn types() -> Types {
         .register::<ConflictPolicy>()
         .register::<EditingOptions>()
         .register::<AgentRun>()
+        .register::<RunWorkStep>()
+        .register::<ConversationRunWorkSteps>()
+        .register::<RunWorkStepKind>()
         .register::<AgentActionIntent>()
         .register::<AgentAction>()
         .register::<AgentQuestionDraft>()

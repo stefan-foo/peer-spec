@@ -7,11 +7,12 @@
   flex: 0 0 auto;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-5) var(--space-4);
+  /* Prototype `.composer`: 8 px above, 10 px at the sides and below. */
+  padding: var(--space-3) var(--space-3-5) var(--space-3-5);
   border-top: 1px solid var(--color-separator);
 }
 
-/* The inline card pads its own contents by 10 and keeps its rows tighter. */
+/* The floating comment composer pads its own contents by 10 and keeps its rows tighter. */
 .composer[data-presentation="inline"] {
   gap: var(--space-2-5);
   padding: var(--space-3-5);
@@ -22,10 +23,30 @@
   margin-top: var(--space-2);
 }
 
+/* Home's start composer is one card: its text area has no box of its own inside it. */
+.composer[data-presentation="start"] .composer-field {
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+}
+
+.composer[data-presentation="start"] .composer-field:focus-within {
+  outline: none;
+}
+
+.composer[data-presentation="start"] .composer-input,
+.composer[data-presentation="start"] .composer-highlight-text {
+  padding: var(--space-1) var(--space-2);
+}
+
+.home-start-composer .composer[data-presentation="start"]:focus-within {
+  border-color: var(--color-focus-ring);
+}
+
 /* The field: one native text area over a layer that tints the skill names. */
 .composer-field {
   position: relative;
-  background: var(--color-field);
+  background: var(--color-content);
   border: 1px solid color-mix(in srgb, var(--color-separator) 75%, transparent);
   border-radius: var(--radius-field);
 }
@@ -81,33 +102,60 @@
 .composer-highlight-text mark {
   color: transparent;
   background: color-mix(in srgb, var(--color-accent) 18%, transparent);
-  border-radius: 3px;
+  border-radius: var(--radius-small);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 30%, transparent);
 }
 
-/* The control row: Refine at the start, the agent controls, the mode and Send at the end. */
+/*
+ * The control row: the project (Home) or the mode at the start, then the One session destination,
+ * the model chip and Send at the end. Send and Stop are 28 px squares of radius 6 with the accent
+ * fill; a disabled Send keeps its shape and fades its fill, so "cannot send yet" reads at a glance.
+ */
 .composer-controls {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2-5) var(--space-3);
+  gap: var(--space-2-5);
   align-items: center;
-  justify-content: flex-end;
+  min-width: 0;
+}
+
+.composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
+  flex: none;
+  width: var(--size-toolbar-item);
+  height: var(--size-toolbar-item);
+  padding: 0;
+  border-radius: var(--radius-medium);
+}
+
+.composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"]:disabled {
+  color: var(--color-accent-text);
+  background: color-mix(in srgb, var(--color-accent) 35%, transparent);
 }
 
 /*
- * Send and Stop are round primary buttons, as tall as the small pop-ups beside them. A disabled
- * Send keeps its shape and loses its accent fill, so "cannot send yet" reads at a glance.
+ * The mode: a segmented control of 12 px items on a 20 px line, 24 px tall with its inset. Its
+ * segments take their own width here (not one equal width), so the row keeps its room for the model.
  */
-.composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
-  width: var(--size-control-height-small);
-  height: var(--size-control-height-small);
-  padding: 0;
-  border-radius: 50%;
+.composer-controls .ps-segmented[data-size="small"] {
+  flex: none;
+  grid-auto-columns: auto;
+  height: auto;
+  padding: var(--space-1);
+  border-radius: var(--radius-medium);
 }
 
-/* Refine: a quiet bordered button with its sparkle, as tall as the Send circle. */
-.composer-refine .ps-button[data-size="small"]:not([data-icon-only="true"]) {
-  gap: var(--space-2);
+.composer-controls .ps-segmented[data-size="small"] .ps-segment {
+  height: auto;
+  padding: 1px var(--space-3);
+  font-size: var(--font-size-caption);
+  line-height: 20px;
+  border-radius: var(--radius-small);
+}
+
+.composer-session-destination {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--color-accent);
+  white-space: nowrap;
 }
 
 .composer-controls-spacer {
@@ -115,16 +163,74 @@
   min-width: 0;
 }
 
-.composer-refine,
-.composer-agent-controls {
+/* The model chip: 12 px secondary text and a small chevron, filled only on hover. */
+/*
+ * The chip shrinks, but never below a few characters of the name plus the full level and the
+ * chevron (7 rem holds "G… · Very high" and its chevron), so the row's other controls cannot squeeze
+ * the level out.
+ */
+.composer-options {
   display: inline-flex;
-  gap: var(--space-2-5);
-  align-items: center;
-  min-width: 0;
+  flex: 0 1 auto;
+  min-width: 7rem;
 }
 
-.composer-agent-controls .ps-popup {
-  max-width: 180px;
+.composer-chip {
+  display: inline-flex;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  height: var(--size-toolbar-item);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+  cursor: default;
+}
+
+.composer-chip:hover,
+.composer-chip[aria-expanded="true"] {
+  color: var(--color-text);
+  background: var(--color-borderless-hover);
+}
+
+.composer-chip[data-choice="none"] {
+  color: var(--color-text-secondary);
+  cursor: default;
+  background: transparent;
+}
+
+.composer-chip:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.composer-chip > svg {
+  flex: none;
+}
+
+/*
+ * The model name gives way first, with an ellipsis (down to a few characters); the reasoning level
+ * and the chevron never shrink, so the chip always ends in its full level ("GPT-5.5 Co… · Medium").
+ */
+.composer-chip-name {
+  flex: 0 1 auto;
+  min-width: 3ch;
+  max-width: 220px;
+  overflow: hidden;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer-chip-level {
+  flex: none;
+  white-space: nowrap;
 }
 
 .composer-progress {
@@ -134,7 +240,7 @@
   height: 11px;
   border: 1.5px solid var(--color-text-tertiary);
   border-top-color: var(--color-text-secondary);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   animation: composer-spin 0.8s linear infinite;
 }
 
@@ -156,7 +262,7 @@
  */
 .skill-popup {
   position: fixed;
-  z-index: 50;
+  z-index: var(--z-popover);
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -186,7 +292,7 @@
   height: 46px;
   padding: 0 var(--space-3-5);
   cursor: default;
-  border-radius: 5px;
+  border-radius: var(--radius-medium);
 }
 
 .skill-popup-row + .skill-popup-row {

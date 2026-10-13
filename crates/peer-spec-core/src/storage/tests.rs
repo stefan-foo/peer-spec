@@ -1678,3 +1678,187 @@ fn a_schema_25_linked_checkout_upgrades_with_no_trusted_project() {
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 25).unwrap(), StoreGeneration::Newer);
 }
+
+/// Builds the preceding schema from its real upgrades, preserving the frozen baseline fixture.
+fn populated_schema_26(scratch: &Scratch) {
+    populated_schema_24(scratch);
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    for step in &UPGRADES[(24 - BASELINE_VERSION) as usize..(26 - BASELINE_VERSION) as usize] {
+        (step.apply)(&db).unwrap();
+    }
+    db.execute_batch("PRAGMA user_version=26; COMMIT; PRAGMA foreign_keys=ON;")
+        .unwrap();
+}
+
+#[test]
+fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_default() {
+    let scratch = Scratch::new("spec-approval-upgrade");
+    populated_schema_26(&scratch);
+    let legacy = r#"{"default_mode":"ParallelSessions","conflict_policy":"CleanMerge","fresh_context":true,"worker_model":null,"worker_reasoning":null}"#;
+    let (before, schema) = {
+        let db = database(&scratch.0);
+        db.execute(
+            "UPDATE editing_specs SET options=?1 WHERE specification_id='s1'",
+            [legacy],
+        )
+        .unwrap();
+        (owned_rows(&db), schema_entries(&db))
+    };
+    let store = scratch.open().unwrap();
+    assert_eq!(owned_rows(&store.connection), before);
+    assert_eq!(schema_entries(&store.connection), schema);
+    let saved: String = store
+        .connection
+        .query_row(
+            "SELECT options FROM editing_specs WHERE specification_id='s1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(saved, legacy);
+    let options: crate::agent::scheduling::EditingOptions = serde_json::from_str(&saved).unwrap();
+    assert!(options.fresh_context);
+    let own: Option<bool> = store
+        .connection
+        .query_row(
+            "SELECT automatically_apply_edits FROM editing_specs WHERE specification_id='s1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(own, None);
+    assert!(
+        store
+            .connection
+            .execute(
+                "UPDATE editing_specs SET automatically_apply_edits=2 WHERE specification_id='s1'",
+                [],
+            )
+            .is_err()
+    );
+    assert_eq!(
+        store
+            .connection
+            .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        27
+    );
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 26).unwrap(), StoreGeneration::Newer);
+}
+
+#[test]
+fn specification_auto_accept_upgrade_rolls_back_column_data_and_version_on_failure() {
+    let scratch = Scratch::new("spec-approval-rollback");
+    populated_schema_26(&scratch);
+    let db = database(&scratch.0);
+    let rows = owned_rows(&db);
+    fn fail_after_column(_: &Connection) -> Result<(), WorkbenchError> {
+        Err(WorkbenchError::InvalidInput(
+            "injected upgrade failure".into(),
+        ))
+    }
+    let steps = [
+        Upgrade {
+            apply: crate::agent::scheduling::upgrade_to_27,
+            rebuilds_tables: false,
+        },
+        Upgrade {
+            apply: fail_after_column,
+            rebuilds_tables: false,
+        },
+    ];
+    assert!(apply_upgrades(&db, &steps, false).is_err());
+    assert_eq!(owned_rows(&db), rows);
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        26
+    );
+    let added: i64 = db.query_row(
+        "SELECT COUNT(*) FROM pragma_table_info('editing_specs') WHERE name='automatically_apply_edits'", [], |r| r.get(0),
+    ).unwrap();
+    assert_eq!(added, 0);
+}
+
+#[test]
+fn specification_auto_accept_upgrade_moves_alignment_json_approval_without_losing_options() {
+    for approval in [None, Some(false), Some(true)] {
+        let scratch = Scratch::new("spec-approval-json");
+        populated_schema_26(&scratch);
+        let options = crate::agent::scheduling::EditingOptions::default();
+        let mut earlier = serde_json::to_value(&options).unwrap();
+        earlier["automatically_apply_edits"] = serde_json::json!(approval);
+        {
+            let db = database(&scratch.0);
+            db.execute(
+                "UPDATE editing_specs SET options=?1 WHERE specification_id='s1'",
+                [serde_json::to_string(&earlier).unwrap()],
+            )
+            .unwrap();
+            db.execute_batch("UPDATE editing_defaults SET options=json_set(options,'$.automatically_apply_edits',NULL);").unwrap();
+        }
+        let store = scratch.open().unwrap();
+        let (saved, own): (String, Option<bool>) = store.connection.query_row(
+            "SELECT options,automatically_apply_edits FROM editing_specs WHERE specification_id='s1'", [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!(own, approval);
+        assert_eq!(
+            serde_json::from_str::<crate::agent::scheduling::EditingOptions>(&saved).unwrap(),
+            options
+        );
+        let defaults: String = store
+            .connection
+            .query_row("SELECT options FROM editing_defaults WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert!(
+            serde_json::from_str::<crate::agent::scheduling::EditingOptions>(&defaults).is_ok()
+        );
+    }
+}
+
+#[test]
+fn specification_auto_accept_upgrade_refuses_invalid_json_approval_unmodified() {
+    for invalid in [
+        serde_json::json!("yes"),
+        serde_json::json!(1),
+        serde_json::json!({}),
+    ] {
+        let scratch = Scratch::new("spec-approval-invalid");
+        populated_schema_26(&scratch);
+        let mut options =
+            serde_json::to_value(crate::agent::scheduling::EditingOptions::default()).unwrap();
+        options["automatically_apply_edits"] = invalid;
+        let db = database(&scratch.0);
+        let saved = serde_json::to_string(&options).unwrap();
+        db.execute(
+            "UPDATE editing_specs SET options=?1 WHERE specification_id='s1'",
+            [&saved],
+        )
+        .unwrap();
+        drop(db);
+        assert!(matches!(
+            scratch.open(),
+            Err(WorkbenchError::InvalidInput(_))
+        ));
+        let db = database(&scratch.0);
+        assert_eq!(
+            db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+                .unwrap(),
+            26
+        );
+        let kept: String = db
+            .query_row(
+                "SELECT options FROM editing_specs WHERE specification_id='s1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, saved);
+    }
+}

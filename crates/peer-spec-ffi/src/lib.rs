@@ -25,6 +25,7 @@ mod scheduling;
 mod skills;
 mod storage;
 mod turns;
+mod usage;
 use peer_spec_core as core;
 use peer_spec_core::Lane;
 use std::sync::Arc;

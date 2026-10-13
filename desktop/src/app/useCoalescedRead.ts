@@ -10,14 +10,14 @@ import { useWorkbenchData } from "./workbenchData";
  * followed) and handles its own failures. Returns a request for another read (after an action
  * failed, for example).
  */
-export function useCoalescedRead(
-  id: string | null,
-  keyOf: (id: string) => string,
-  readOnce: (id: string, isCurrent: () => boolean) => Promise<void>,
+export function useCoalescedRead<Id extends string = string>(
+  id: Id | null,
+  keyOf: (id: Id) => string,
+  readOnce: (id: Id, isCurrent: () => boolean) => Promise<void>,
 ): () => void {
   const { cache, ready } = useWorkbenchData();
   // The entity being followed, and the read in flight: a request during a read makes it read once more.
-  const target = useRef<string | null>(null);
+  const target = useRef<Id | null>(null);
   const flight = useRef<{ again: boolean } | null>(null);
   const latestRead = useRef(readOnce);
   useEffect(() => {

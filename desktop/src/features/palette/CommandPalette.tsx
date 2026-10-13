@@ -7,20 +7,17 @@ import {
   runAppCommand,
   useAppCommand,
 } from "../../app/appCommands";
-import {
-  Icon,
-  type IconName,
-  nextIndexForKey,
-  useModalDialog,
-  useReturnFocusOnClose,
-} from "../../components";
+import { Icon, nextIndexForKey, useModalDialog, useReturnFocusOnClose } from "../../components";
 import { attachmentOf } from "../discussions/discussionModel";
-import { useDiscussions } from "../discussions/DiscussionsContext";
+import {
+  useDiscussionActions,
+  useDiscussionAnchors,
+  useDiscussionScope,
+} from "../discussions/DiscussionsContext";
 import { useDiscussionList } from "../discussions/useDiscussionList";
 import { useCatalog } from "../projects/useCatalog";
 import {
   type PaletteEntry,
-  type PaletteGroup,
   commandEntries,
   discussionEntries,
   flattenSections,
@@ -29,13 +26,6 @@ import {
 } from "./paletteModel";
 
 import "./palette.css";
-
-const groupIcons: Readonly<Record<PaletteGroup, IconName>> = {
-  // A prompt-like chevron, as command palettes draw commands.
-  commands: "disclosure",
-  specifications: "specification",
-  discussions: "discussion",
-};
 
 /**
  * The command palette (Ctrl+K, Cmd+K on macOS): one field that finds a command, a specification or a
@@ -76,9 +66,11 @@ function PaletteDialog({
   onOpenSpecification: (specificationId: string) => void;
   onClose: () => void;
 }) {
-  const discussions = useDiscussions();
+  const { specificationId } = useDiscussionScope();
+  const anchors = useDiscussionAnchors();
+  const discussions = useDiscussionActions();
   const { presentation } = useCatalog("");
-  const discussionList = useDiscussionList(discussions.specificationId, "All");
+  const discussionList = useDiscussionList(specificationId, "All");
   const returnFocus = useReturnFocusOnClose();
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -96,9 +88,9 @@ function PaletteDialog({
     () => [
       ...commandEntries(isAppCommandAvailable, (command) => appCommandLabels[command], commandShortcutLabel),
       ...specificationEntries(presentation),
-      ...(discussions.specificationId === null ? [] : discussionEntries(discussionList.items)),
+      ...(specificationId === null ? [] : discussionEntries(discussionList.items)),
     ],
-    [presentation, discussionList.items, discussions.specificationId],
+    [presentation, discussionList.items, specificationId],
   );
   const sections = useMemo(() => rankPalette(entries, query), [entries, query]);
   const results = useMemo(() => flattenSections(sections), [sections]);
@@ -126,7 +118,7 @@ function PaletteDialog({
         onOpenSpecification(action.specificationId);
         break;
       case "discussion": {
-        const anchor = discussions.anchors.anchors.get(action.discussion.id);
+        const anchor = anchors.anchors.get(action.discussion.id);
         if (anchor !== undefined && attachmentOf(anchor).kind === "attached") {
           discussions.selectAtPassage(action.discussion.id);
         } else {
@@ -234,9 +226,6 @@ function PaletteDialog({
                   choose(entry);
                 }}
               >
-                <span className="command-palette-row-icon" aria-hidden="true">
-                  <Icon name={groupIcons[entry.group]} size={entry.group === "commands" ? 12 : 14} />
-                </span>
                 <span className="command-palette-row-label">{entry.label}</span>
                 {entry.detail !== undefined && (
                   <span className="command-palette-row-detail">{entry.detail}</span>

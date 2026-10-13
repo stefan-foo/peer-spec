@@ -7,6 +7,8 @@
 }
 
 .document-reader {
+  /* The review pill and its undo toast float over the bottom of the document. */
+  position: relative;
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -22,11 +24,61 @@
   min-height: 0;
 }
 
+/*
+ * A 2 px progress line under the document bar while a document loads (proposal §7.4). It appears
+ * only after the same 300 ms as LoadingStatus, so a quick load never flashes it.
+ */
+.reader-progress {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  z-index: var(--z-raised);
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  opacity: 0;
+  animation: reader-progress-show 0s linear 300ms forwards;
+}
+
+.reader-progress::before {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 30%;
+  content: "";
+  background: var(--color-accent);
+  animation: reader-progress-slide 1.2s var(--ease-move) infinite;
+}
+
+@keyframes reader-progress-show {
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes reader-progress-slide {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(340%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .reader-progress::before {
+    width: 100%;
+    opacity: 0.5;
+    animation: none;
+  }
+}
+
 /* "Loading document…" over the area while the first reading of a document is pending. */
 .reader-views > .ps-loading-status {
   position: absolute;
   inset: 0;
-  z-index: 1;
+  z-index: var(--z-raised);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -66,31 +118,70 @@
 }
 
 /*
- * The overview track (ReaderOverview) lies in the strip the scroller keeps free at its end, left
- * of the scroll bar (its `right` is the bar's measured width), as the native overview is beside its
- * scroller. It takes wheel input only to forward it to the scroller.
+ * The overview track (ReaderOverview) replaces the scroller's scroll bar (REQ-097.5): the bar is
+ * hidden, and wheel, keyboard and assistive-technology scrolling stay native. The scroller keeps
+ * a strip free at its end and the track lies in it. `--thumb-top`, `--thumb-height` and
+ * `--document-share` are written on the track by script, once per animation frame.
  */
 .content-surface-reading-area[data-overview] > .content-surface-scroller {
   padding-inline-end: 14px;
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+
+.content-surface-reading-area[data-overview] > .content-surface-scroller::-webkit-scrollbar {
+  display: none;
 }
 
 .reader-overview {
   position: absolute;
   top: 0;
+  right: 0;
   bottom: 0;
   width: 14px;
+  border-inline-start: 1px solid var(--color-separator);
+  background: var(--color-sidebar);
+  touch-action: none;
+}
+
+/* The visible part of the document: a pointer affordance, hidden from assistive technology. */
+.reader-overview-visible {
+  position: absolute;
+  inset-inline: 0;
+  top: var(--thumb-top, 0);
+  height: var(--thumb-height, 0);
+  display: none;
+  border-block: 1px solid var(--color-separator);
+  background: var(--color-selection-inactive);
+}
+
+.reader-overview[data-scrollable] > .reader-overview-visible {
+  display: block;
+}
+
+.reader-overview[data-dragging] > .reader-overview-visible {
+  background: var(--color-borderless-pressed);
+}
+
+/* The marks lie in the document's share of the track; the room after the document stays empty. */
+.reader-overview-marks {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: calc(var(--document-share, 1) * 100%);
+  pointer-events: none;
 }
 
 .reader-overview-mark {
   position: absolute;
-  left: 1px;
-  width: 5px;
+  left: 2px;
+  width: 4px;
   min-height: 5px;
   max-height: calc(100% - 5px);
   padding: 0;
   border: 0;
-  border-radius: 2px;
-  background: var(--color-accent);
+  border-radius: var(--radius-hair);
+  background: var(--color-text-tertiary);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -100,6 +191,13 @@
   outline-offset: 2px;
 }
 
+/* A discussion that needs the person: the attention colour, wider, with a dot at its start. */
+.reader-overview-discussion[data-needs-you] {
+  left: 1px;
+  width: 5px;
+  background: var(--attention);
+}
+
 .reader-overview-discussion[data-needs-you]::after {
   content: "";
   position: absolute;
@@ -107,23 +205,42 @@
   left: -1px;
   width: 7px;
   height: 7px;
-  border-radius: 50%;
-  background: var(--color-accent);
+  border-radius: var(--radius-round);
+  background: var(--attention);
   box-shadow: 0 0 0 1px var(--color-content);
 }
 
+/* The open discussion, outlined over its state colour. */
+.reader-overview-discussion[data-current] {
+  box-shadow: 0 0 0 1.5px var(--color-text);
+}
+
+/* A change waiting for review: a small accent diamond. */
 .reader-overview-suggestion {
-  left: 6px;
-  width: 8px;
-  height: 8px;
-  min-height: 8px;
-  border-radius: 0;
-  background: var(--color-warning);
+  left: 4px;
+  width: 6px;
+  height: 6px;
+  min-height: 6px;
+  border-radius: var(--radius-none);
+  background: var(--color-accent);
   clip-path: polygon(50% 0, 100% 50%, 50% 100%, 0 50%);
+}
+
+/* Another reader in a shared session: a coloured edge at their position. */
+.reader-overview-reader {
+  position: absolute;
+  left: 0;
+  width: 3px;
+  height: 14px;
+  border-radius: 0 var(--radius-hair) var(--radius-hair) 0;
+  background: var(--color-text-secondary);
+  pointer-events: auto;
 }
 
 @media (forced-colors: active) {
   .reader-overview-mark,
+  .reader-overview-reader,
+  .reader-overview-discussion[data-needs-you],
   .reader-overview-discussion[data-needs-you]::after {
     background: CanvasText;
   }
@@ -131,11 +248,16 @@
   .reader-overview-suggestion {
     background: Highlight;
   }
+
+  .reader-overview-visible {
+    background: Highlight;
+    opacity: 0.4;
+  }
 }
 
 /*
  * The surface owns vertical scrolling (hostScrolling.ts): the frame is as tall as its document and
- * scrolls here with the card and the diagram controls, so the compositor moves them together. The
+ * scrolls here with the comment layer and the diagram controls, so the compositor moves them together. The
  * gutter is kept so that a scroll bar appearing never narrows the frame and reflows the document.
  */
 .content-surface-scroller {
@@ -148,7 +270,7 @@
   background: var(--color-content);
 }
 
-/* The scroll content: the frame, then the room kept after it while a card is open. */
+/* The scroll content: the frame, then the room kept after it while a passage is focused. */
 .content-surface-canvas {
   position: relative;
   display: flex;
@@ -171,14 +293,199 @@
 }
 
 /*
- * The layer of the inline discussion card (T3.2). The card hangs under its block in document
- * coordinates and scrolls with it (conversations-review.md section 4); the scroll container clips
- * it, and a card below the last block extends the scroll range. Only the card takes pointer input.
+ * Comment anywhere (SPEC-015 REQ-090): the floating composer under a target and the bar over a
+ * selection lie in the scroll content, so they scroll with the text.
  */
-.discussion-card-layer {
+.comment-target-layer {
   position: absolute;
   inset: 0;
   pointer-events: none;
+}
+
+.comment-composer {
+  position: absolute;
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3-5);
+  pointer-events: auto;
+  background: var(--color-popover);
+  border-radius: var(--radius-large);
+  box-shadow: var(--shadow-menu);
+  animation: comment-composer-open 120ms ease-out;
+}
+
+@keyframes comment-composer-open {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .comment-composer {
+    animation: none;
+  }
+}
+
+/* The surface pads its contents once: the quote and the composer's field share the 10 px inset. */
+.comment-composer .composer[data-presentation="inline"] {
+  gap: var(--space-3);
+  padding: 0;
+  border-top: 0;
+}
+
+/* The field takes a 1 px accent border while it has the focus, not the 2 px ring. */
+.comment-composer .composer-field {
+  border-radius: 7px;
+}
+
+.comment-composer .composer-field:focus-within {
+  border-color: var(--color-accent);
+  outline: none;
+}
+
+/* "word · small": the target's kind, a dot, then the quoted source. */
+.comment-composer-quote {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+  margin: 0;
+  padding-left: var(--space-3);
+  border-left: 2px solid var(--color-accent);
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.comment-composer-target {
+  flex: none;
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.comment-composer-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+}
+
+.selection-comment-bar {
+  position: absolute;
+  display: inline-flex;
+  gap: var(--space-1);
+  padding: 3px;
+  pointer-events: auto;
+  background: var(--color-menu);
+  border-radius: var(--radius-field);
+  box-shadow: var(--shadow-menu);
+}
+
+.selection-comment-choice {
+  display: inline-flex;
+  gap: var(--space-2-5);
+  align-items: center;
+  height: var(--size-control-height);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--font-size-callout);
+  white-space: nowrap;
+  cursor: default;
+}
+
+.selection-comment-choice:hover {
+  background: var(--color-borderless-hover);
+}
+
+.selection-comment-choice:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+/* The key caps of the bar: a hairline box around the key, quiet beside the choice's name. */
+.selection-comment-choice kbd {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+  color: var(--color-text-tertiary);
+  font: var(--font-weight-regular) var(--font-size-mini) / 16px var(--font-family-ui);
+}
+
+.pointer-mode-key {
+  font: var(--font-weight-semibold) 10.5px / 1 var(--font-family-ui);
+}
+
+/* The pointer mode control in the document bar: the comment icon and the C, A and E key caps. */
+.pointer-mode-control {
+  display: inline-flex;
+  gap: 1px;
+  align-items: center;
+  padding: var(--space-1);
+  border-radius: var(--radius-field);
+}
+
+.pointer-mode-control[data-active] {
+  background: color-mix(in srgb, var(--color-accent) 14%, transparent);
+}
+
+.pointer-mode-icon {
+  display: grid;
+  place-items: center;
+  width: var(--size-toolbar-item-small);
+  height: var(--size-control-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-medium);
+  background: transparent;
+  color: var(--color-text-secondary);
+}
+
+.pointer-mode-icon:hover:not(:disabled) {
+  background: var(--color-borderless-hover);
+  color: var(--color-text);
+}
+
+.pointer-mode-control[data-active] .pointer-mode-icon {
+  color: var(--color-accent);
+}
+
+.pointer-mode-key {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--color-separator);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--color-text-tertiary);
+}
+
+.pointer-mode-key:hover:not(:disabled) {
+  color: var(--color-text);
+  border-color: var(--color-text-tertiary);
+}
+
+.pointer-mode-key[aria-pressed="true"] {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-text);
+}
+
+.pointer-mode-icon:disabled,
+.pointer-mode-key:disabled {
+  color: var(--color-text-disabled);
+}
+
+.pointer-mode-icon:focus-visible,
+.pointer-mode-key:focus-visible {
+  outline: 2px solid var(--color-focus-ring);
+  outline-offset: 1px;
 }
 
 /* Diagram zoom controls (reader.md section 3): a small pill at the diagram's top-right. */
@@ -207,7 +514,7 @@
   padding: 1px 2px;
   pointer-events: auto;
   background: color-mix(in srgb, var(--color-popover) 85%, transparent);
-  border-radius: 5px;
+  border-radius: var(--radius-medium);
   box-shadow: 0 0 0 0.5px var(--color-separator);
   backdrop-filter: blur(8px);
 }
@@ -246,7 +553,7 @@
   position: absolute;
   top: var(--space-3);
   right: calc(var(--space-5) + 14px);
-  z-index: 3;
+  z-index: var(--z-floating);
   width: min(360px, calc(100% - 2 * var(--space-5)));
   gap: var(--space-2);
   padding: 3px var(--space-3);

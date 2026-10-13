@@ -11,8 +11,13 @@ import {
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
 import { useWorkbenchData } from "../../app/workbenchData";
-import type { AgentConfiguration, AgentSetup, AgentSwitches } from "../../generated/bindings";
-import { agentSwitches } from "../../ipc/agentSettings";
+import type {
+  AgentConfiguration,
+  AgentSetup,
+  AgentSwitches,
+  ModelPickerState,
+} from "../../generated/bindings";
+import { agentSwitches, modelPickerState } from "../../ipc/agentSettings";
 import { agentConfiguration, discoverAgent, latestAgentSetup } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
@@ -38,6 +43,12 @@ export interface AgentModelsState {
   switches: AgentSwitches | undefined;
   /** The result of the last discovery; `null` until the launch's discovery (or one the person asked for) settled. */
   setup: AgentSetup | null;
+  /**
+   * Core-filtered picker choices and Advanced rows; `null` until the first snapshot is read.
+   */
+  pickable: ModelPickerState | null;
+  /** Reloads core picker state after an immediate visibility save. */
+  refreshPickable: () => Promise<void>;
   discovering: boolean;
   failure: string | null;
   /** Counts finished discoveries and saved selections, so a composer reads the core's answer again after each. */
@@ -77,6 +88,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
   const { ready } = useWorkbenchData();
   const [configuration, setConfiguration] = useState<AgentConfiguration | null | undefined>(undefined);
   const [switches, setSwitches] = useState<AgentSwitches | undefined>(undefined);
+  const [pickable, setPickable] = useState<ModelPickerState | null>(null);
   // Another window saved the provider selection or the switches.
   const settingsRevision = useSettingsRevision("Agent");
   const [setup, setSetup] = useState<AgentSetup | null>(null);
@@ -126,7 +138,7 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     setDiscoveredAt(new Date());
     // A turned-off Codex is not a failure: Settings says it is off and the composer explains.
     const codexOff = result.providers.some((status) => status.provider === "Codex" && !status.enabled);
-    setFailure(result.available || codexOff ? null : (result.diagnostic ?? "Codex is unavailable."));
+    setFailure(result.available || codexOff ? null : (result.diagnostic ?? "The agent is unavailable."));
     setRevision((count) => count + 1);
   }, []);
 
@@ -204,11 +216,41 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
     );
   }, [noteFailure, settled]);
 
+  const refreshPickable = useCallback(async (): Promise<void> => {
+    try {
+      setPickable(await modelPickerState());
+    } catch (error: unknown) {
+      setPickable(null);
+      throw error;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    let current = true;
+    modelPickerState().then(
+      (state) => {
+        if (current) setPickable(state);
+      },
+      (error: unknown) => {
+        if (current) {
+          setPickable(null);
+          setFailure(`Picker choices could not be read: ${describeFailure(error)}`);
+        }
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ready, revision, settingsRevision]);
+
   const value = useMemo<AgentModelsState>(
     () => ({
       configuration,
       switches,
       setup,
+      pickable,
+      refreshPickable,
       discovering: discovering || (ready && adopting),
       failure,
       revision,
@@ -224,6 +266,8 @@ export function AgentModelsProvider({ children }: { children: ReactNode }) {
       configuration,
       switches,
       setup,
+      pickable,
+      refreshPickable,
       discovering,
       adopting,
       ready,

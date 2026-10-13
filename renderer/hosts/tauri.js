@@ -223,15 +223,34 @@
   const root = document.documentElement;
   let magnification = 1;
 
-  // The host's theme: its appearance (which may differ from the system's) and font stacks.
-  window.peerSpecSetPresentation = function (appearance, fontFamily, monospaceFamily) {
+  // The reading presentation (REQ-094.3): line width as a count of characters, line spacing as a line height.
+  // Settings' live preview (desktop/src/features/settings/ReadingSettings.tsx) repeats these values.
+  // "full" sets no maximum: the column fills the frame (tauri.html caps the width at 100%).
+  const measures = { narrow: "60ch", medium: "70ch", wide: "90ch", full: "100%" };
+  const lineSpacings = { compact: "1.45", comfortable: "1.6" };
+
+  // The host's theme: its appearance (which may differ from the system's), font stacks and reading
+  // presentation. `fontFamily` is the reading font's stack.
+  window.peerSpecSetPresentation = function (appearance, fontFamily, monospaceFamily, fontSize, measure, lineSpacing) {
     if (appearance !== "light" && appearance !== "dark") {
       throw new Error(`the appearance "${String(appearance)}" is neither light nor dark`);
+    }
+    if (typeof fontSize !== "number" || !(fontSize >= protocol.limits.minimumReaderSize && fontSize <= protocol.limits.maximumReaderSize)) {
+      throw new Error(`the text size ${String(fontSize)} is outside ${protocol.limits.minimumReaderSize} to ${protocol.limits.maximumReaderSize}`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(measures, measure)) {
+      throw new Error(`the line width "${String(measure)}" is not one of ${Object.keys(measures).join(", ")}`);
+    }
+    if (!Object.prototype.hasOwnProperty.call(lineSpacings, lineSpacing)) {
+      throw new Error(`the line spacing "${String(lineSpacing)}" is not one of ${Object.keys(lineSpacings).join(", ")}`);
     }
     root.style.colorScheme = appearance;
     root.dataset.appearance = appearance;
     root.style.setProperty("--host-font-family", String(fontFamily));
     root.style.setProperty("--host-monospace-family", String(monospaceFamily));
+    root.style.setProperty("--host-font-size", `${fontSize}px`);
+    root.style.setProperty("--host-line-height", lineSpacings[lineSpacing]);
+    root.style.setProperty("--host-measure", measures[measure]);
     return true;
   };
 
@@ -251,8 +270,8 @@
 
   // --- Host-owned scrolling ----------------------------------------------------------------------------------
   // The host window owns vertical scrolling (desktop/DESIGN.md, "Improvements" 56): it sizes this frame to the
-  // document and scrolls the frame together with the inline discussion card in one scroll container, so the
-  // compositor moves both and the card cannot lag behind its block. This frame never scrolls vertically
+  // document and scrolls the frame together with the controls laid over it (suggestion controls, the floating
+  // comment composer) in one scroll container, so the compositor moves them together and none lags behind. This frame never scrolls vertically
   // (tauri.html hides its vertical overflow). It posts "documentHeight" when the document's layout changes,
   // never because the host scrolled, and with scrollTo when it asks the host to scroll. The host tells it the
   // visible range (peerSpecSetReaderViewport) when scrolling rests. This frame's own scroll requests are the
@@ -323,6 +342,15 @@
   // (a page up) scrolls with Shift.
   const lineStep = 40;
   window.addEventListener("keydown", event => {
+    // Keys inside the opaque frame do not bubble to the shell. F6 is shell navigation even when
+    // a document control or a selection has focus; the core checks this frame and its generation.
+    if (event.key === "F6" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && !event.defaultPrevented) {
+      const generation = pendingRenders > 0 ? renderingGeneration : renderedGeneration;
+      if (generation !== "" && send("message", { name: "cycleFocus", payload: { generation, backward: event.shiftKey } })) {
+        event.preventDefault();
+      }
+      return;
+    }
     if (event.defaultPrevented || event.altKey || event.metaKey || event.isComposing) return;
     if (event.shiftKey && event.key !== " ") return;
     if (window.getSelection()?.isCollapsed === false) return;
@@ -357,7 +385,7 @@
     let text = "";
     let previousBlock = null;
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-      acceptNode: node => node.nodeValue !== "" && !node.parentElement.closest("svg, script, style")
+      acceptNode: node => node.nodeValue !== "" && !node.parentElement.closest("svg, script, style, .discussion-pin-layer")
         ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
     });
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {

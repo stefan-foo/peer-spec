@@ -1,31 +1,33 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
-import type { RenderedSelection } from "../../generated/bindings";
+import { focusNextRegion } from "../../app/regionCycle";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
 import {
-  type BlockCardHost,
-  BlockCardHostContext,
-  PlacementFeed,
-  cardFrame,
-  parseBlockPlacement,
-} from "./blockPlacement";
+  type CommentTarget,
+  type PointerMode,
+  type SelectedPassage,
+  parseCommentTarget,
+  parsePointerMode,
+  parseSelectedPassage,
+} from "./commentTarget";
 import { ContentFrameChannel, type FrameDiagnostic } from "./contentFrame";
-import { type DiscussionRailHost, DiscussionRailHostContext } from "./discussionRail";
 import { type DiagramReport, DiagramControls, parseDiagramReport } from "./DiagramControls";
+import type { DiscussionPin } from "./discussionPins";
 import type { FindResult, FindStep, FindTarget } from "./FindBar";
 import {
   type DocumentHeightReport,
   DocumentHeightOrder,
   parseDocumentHeight,
-  revealScrollTop,
   trailingSpace,
 } from "./hostScrolling";
 import type { DocumentKey, ReadingPositions } from "./readerState";
 import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
 import { ReaderOverview, type OverviewMark } from "./ReaderOverview";
+import { framePresentation, themeFonts } from "./readingPresentation";
 import { parseScrollOverview, type ScrollOverviewReport } from "./scrollOverview";
+import { useReadingPreferences } from "./useReadingPreferences";
 
 /** Diagnostics kept on screen; older ones are dropped. */
 const shownDiagnostics = 3;
@@ -45,13 +47,19 @@ export interface AnchorReveal {
 
 /**
  * What a content surface shows of discussions: the markers on the blocks of the shown document,
- * which discussion is open, a passage to bring into view, and whether blocks offer to start a
- * discussion (or, while one is reattached, to pick its new block). The markers' placement is the
- * shared renderer's; the app only says which source span each discussion is on.
+ * which discussion is open, a passage to bring into view, and the pointer mode in which the person
+ * points at a word, an element or a selection to start a discussion there (or, while one is
+ * reattached, to pick its new passage). The markers' placement is the shared renderer's; the app
+ * only says which source span each discussion is on.
  */
 export interface ContentDiscussions {
   /** Marker id (a discussion id) to the index of the source span it is on. */
   markers: Readonly<Record<string, number>>;
+  /**
+   * The anchored discussions drawn in the text (SPEC-015 REQ-090.6): a tinted passage with a pin at
+   * its end, which chooses its marker like `onMarker`. Without pins the renderer draws block markers.
+   */
+  pins?: readonly DiscussionPin[];
   /** Marker id to the index of the last source span its passage covers (overview extents). */
   endSpans?: Readonly<Record<string, number>>;
   /** The markers shown on the overview track, with their names and whether they need the person. */
@@ -65,18 +73,19 @@ export interface ContentDiscussions {
   onRevealed: (serial: number) => void;
   /** The person chose a marker; every discussion id on its block, the chosen one first. */
   onMarker: (ids: readonly string[]) => void;
-  /** When set, blocks show the control that starts a discussion; the person's choice arrives here. */
-  onStart: ((selection: RenderedSelection) => void) | null;
+  /** The frame's pointer mode (REQ-090), or `null` outside it. */
+  pointerMode: PointerMode | null;
+  /** C, A, E or Escape pressed in the frame asked for this pointer mode (`null`: leave it). */
+  onPointerModeRequest: (mode: PointerMode | null) => void;
+  /** When set, the person's targets arrive here (a click, a drag or Enter in pointer mode, or C, A, E on a selection). */
+  onTarget: ((target: CommentTarget) => void) | null;
+  /** The reader's text selection changed (`null`: none), with its rectangle in the scroll content. */
+  onSelection?: (passage: SelectedPassage | null) => void;
   /**
-   * The card of the focused discussion, which hangs under its block and is clipped by the frame;
-   * `null` when no card is wanted. It reaches the frame through `useBlockCardHost`.
+   * Content laid over the document at scroll-content coordinates: the floating
+   * composer at a target and the bar a selection offers. Only its own elements take pointer input.
    */
-  card: ReactNode;
-  /**
-   * The rail of the document's discussions in the margin beside the text, or `null`. It lies in
-   * the scroll content like the card and reaches its blocks' extents through `useDiscussionRailHost`.
-   */
-  rail?: ReactNode;
+  overlay?: ReactNode;
 }
 
 /** Core inert markup in flow, with host controls in a separately reserved, unscaled slot. */
@@ -111,17 +120,31 @@ interface ContentSurfaceProps {
   startAt?: "top" | "end";
   discussions?: ContentDiscussions;
   suggestions?: ContentSuggestions;
-  /** The height the content takes when it is not scrolled, reported as it changes (transcripts only). */
-  onContentHeight?: (height: number) => void;
   /**
    * Whether the end of the scroll content is in view (the content is scrolled to its end),
    * reported when it changes and afresh for each new content (read marking of transcripts).
    */
   onEndInView?: (visible: boolean) => void;
+  /**
+   * The document’s persisted reading (SPEC-015 Q2): where it was left, restored when a document
+   * with no position of this window opens, and told where scrolling comes to rest.
+   */
+  reading?: ContentReading;
+}
+
+/** The persisted reading position of documents, in ten-thousandths of their scrollable height. */
+export interface ContentReading {
+  /** Where `document` was left; `null` when it was never read. */
+  positionOf: (document: DocumentKey) => number | null;
+  /** `document` rests at `position`. */
+  onSettled: (document: DocumentKey, position: number) => void;
 }
 
 /** Further than any view scrolls; the surface clamps a saved position to the content. */
 const endOfContent = 1_000_000;
+
+/** The persisted position of the end of a document. */
+const endOfPersistedRange = 10_000;
 
 /** How long scrolling rests before the reading position is kept and the frame told what it shows. */
 const scrollSettleMilliseconds = 100;
@@ -131,6 +154,11 @@ function scrollBehavior(smooth: boolean): ScrollBehavior {
 }
 
 /** A rejection handler that shows what failed on the surface, like the calls that await their result. */
+/** Each marker's last source span for the overview: its passage's end, or its own span without one. */
+function overviewEndSpansOf(discussions: ContentDiscussions | undefined): Readonly<Record<string, number>> {
+  return discussions?.endSpans ?? discussions?.markers ?? {};
+}
+
 function failureOf(report: (diagnostic: FrameDiagnostic) => void, what: string): (error: unknown) => void {
   return (error) => {
     report({ kind: "failed", message: `${what}: ${String(error)}` });
@@ -154,20 +182,11 @@ function sequenceField(result: unknown, name: string): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-/** The theme's font stacks, which the frame cannot read from the page's CSS variables. */
-function themeFonts(): { fontFamily: string; monospaceFamily: string } {
-  const style = getComputedStyle(document.documentElement);
-  return {
-    fontFamily: style.getPropertyValue("--font-family-ui").trim(),
-    monospaceFamily: style.getPropertyValue("--font-family-mono").trim(),
-  };
-}
-
 /**
  * The content surface (SPEC-008 T2.4, T2.9): the shared renderer in an opaque-origin iframe
  * (`sandbox="allow-scripts"`), loaded from the host's renderer protocol. The surface, not the frame,
  * owns vertical scrolling (`hostScrolling.ts`): the frame is as tall as its document and scrolls in
- * the surface's scroll container together with the inline discussion card and the diagram controls,
+ * the surface's scroll container together with the diagram controls and the floating composer,
  * so they stay locked to the text without any message while scrolling. The frame reports its
  * document's height and asks the surface to scroll; the surface tells it what is visible.
  * This component sends the frame the theme (appearance and fonts), the magnification and the document
@@ -188,12 +207,17 @@ export function ContentSurface({
   startAt = "top",
   discussions,
   suggestions,
-  onContentHeight,
   onEndInView,
+  reading,
 }: ContentSurfaceProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const getScroller = useCallback(() => scrollerRef.current, []);
+  // The frame's size in the scroll content, which the frame's viewport fractions are of.
+  const frameSize = useCallback(
+    () => ({ width: frameRef.current?.clientWidth ?? 0, height: frameRef.current?.clientHeight ?? 0 }),
+    [],
+  );
   const trailingRef = useRef<HTMLDivElement>(null);
   const channelRef = useRef<ContentFrameChannel | null>(null);
   const [ready, setReady] = useState(false);
@@ -208,12 +232,12 @@ export function ContentSurface({
   );
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
-  const latest = useRef({ positions, onOpenDocument, discussions, onContentHeight, onEndInView });
+  const latest = useRef({ positions, onOpenDocument, discussions, onEndInView, reading });
   useEffect(() => {
-    latest.current = { positions, onOpenDocument, discussions, onContentHeight, onEndInView };
+    latest.current = { positions, onOpenDocument, discussions, onEndInView, reading };
   });
-  // The focused discussion's block, as the frame reports it, for the card hanging under it.
-  const [placement] = useState(() => new PlacementFeed());
+  // The persisted position a newly opened document is still to be scrolled to, once its height is known.
+  const restoring = useRef<number | null>(null);
   const [heightOrder] = useState(() => new DocumentHeightOrder());
 
   const renderedRef = useRef<DocumentKey | null>(null);
@@ -226,8 +250,15 @@ export function ContentSurface({
   const report = useCallback((diagnostic: FrameDiagnostic) => {
     setDiagnostics((shown) => [...shown, diagnostic].slice(-shownDiagnostics));
   }, []);
+  const reportReadingFailure = useCallback(
+    (message: string) => {
+      report({ kind: "failed", message });
+    },
+    [report],
+  );
+  const readingPreferences = useReadingPreferences(reportReadingFailure);
 
-  // The room after the document while a card hangs in it (`trailingSpace`).
+  // The room after the document while a discussion is open, so its last block can reach the top.
   const trailing = useRef(0);
   const updateTrailingSpace = useCallback(() => {
     const scroller = scrollerRef.current;
@@ -235,7 +266,7 @@ export function ContentSurface({
     const spacer = trailingRef.current;
     if (scroller === null || frame === null || spacer === null) return;
     const shown = latest.current.discussions;
-    const reserving = shown?.card != null && shown.focused !== null;
+    const reserving = shown !== undefined && shown.focused !== null;
     const next = trailingSpace(
       trailing.current,
       reserving,
@@ -280,7 +311,14 @@ export function ContentSurface({
         frame.style.height = `${String(height)}px`;
         updateTrailingSpace();
       }
-      if (scrollTo !== null) scroller.scrollTo({ top: scrollTo, behavior: scrollBehavior(reported.smooth) });
+      // A document being opened at its persisted position goes there unless a real place was asked for.
+      if (height !== null && restoring.current !== null && !(scrollTo !== null && scrollTo > 0)) {
+        const room = Math.max(0, frame.offsetHeight - scroller.clientHeight);
+        scroller.scrollTo({ top: (restoring.current / endOfPersistedRange) * room, behavior: "instant" });
+        restoring.current = null;
+      } else if (scrollTo !== null) {
+        scroller.scrollTo({ top: scrollTo, behavior: scrollBehavior(reported.smooth) });
+      }
     },
     [heightOrder, updateTrailingSpace],
   );
@@ -302,6 +340,14 @@ export function ContentSurface({
       heightOrder.covers(gate.height, gate.scroll)
     ) {
       latest.current.positions.set(shown, "read", { x: 0, y: scroller.scrollTop });
+      const frame = frameRef.current;
+      const room = frame === null ? 0 : frame.offsetHeight - scroller.clientHeight;
+      if (restoring.current === null && latest.current.reading !== undefined) {
+        latest.current.reading.onSettled(
+          shown,
+          room > 0 ? (scroller.scrollTop / room) * endOfPersistedRange : 0,
+        );
+      }
     }
     if (trailing.current > 0) updateTrailingSpace();
     if (scrollTimer.current !== null) window.clearTimeout(scrollTimer.current);
@@ -366,7 +412,13 @@ export function ContentSurface({
           syncViewport();
         },
         rendererMessage: (name, payload) => {
-          if (name === "openDocumentLink") {
+          if (name === "cycleFocus") {
+            const backward = payloadField(payload, "backward");
+            const shell = frameRef.current?.closest<HTMLElement>(".shell");
+            if (shell !== null && shell !== undefined && typeof backward === "boolean") {
+              focusNextRegion(shell, backward ? -1 : 1);
+            }
+          } else if (name === "openDocumentLink") {
             const path = payloadField(payload, "path");
             const fragment = payloadField(payload, "fragment");
             if (typeof path === "string") {
@@ -377,33 +429,15 @@ export function ContentSurface({
             if (Array.isArray(ids) && ids.every((id): id is string => typeof id === "string")) {
               latest.current.discussions?.onMarker(ids);
             }
-          } else if (name === "startDiscussion") {
-            const selection = payloadField(payload, "selection");
-            const start = payloadField(selection, "startSpan");
-            const startOffset = payloadField(selection, "startOffset");
-            const end = payloadField(selection, "endSpan");
-            const endOffset = payloadField(selection, "endOffset");
-            if (
-              typeof start === "number" &&
-              typeof startOffset === "number" &&
-              typeof end === "number" &&
-              typeof endOffset === "number"
-            ) {
-              latest.current.discussions?.onStart?.({
-                start_span: start,
-                start_offset: startOffset,
-                end_span: end,
-                end_offset: endOffset,
-              });
-            }
-          } else if (name === "focusedDiscussionPlacement") {
-            const reported = parseBlockPlacement(payload);
-            if (reported !== null && reported.markerId === latest.current.discussions?.focused) {
-              placement.publish(reported);
-            }
-          } else if (name === "contentHeight") {
-            const height = payloadField(payload, "height");
-            if (typeof height === "number") latest.current.onContentHeight?.(height);
+          } else if (name === "commentTarget") {
+            const target = parseCommentTarget(payload, frameSize());
+            if (target !== null) latest.current.discussions?.onTarget?.(target);
+          } else if (name === "pointerModeRequest") {
+            const mode = parsePointerMode(payloadField(payload, "mode"));
+            if (mode !== undefined) latest.current.discussions?.onPointerModeRequest(mode);
+          } else if (name === "sourceSelection") {
+            const passage = parseSelectedPassage(payload, frameSize());
+            if (passage !== undefined) latest.current.discussions?.onSelection?.(passage);
           } else if (name === "diagramViewports") {
             setDiagramReport(parseDiagramReport(payload));
           } else if (name === "inlineSlots") {
@@ -429,7 +463,7 @@ export function ContentSurface({
       channel.dispose();
       channelRef.current = null;
     };
-  }, [report, placement, applyDocumentHeight, heightOrder, syncViewport]);
+  }, [report, applyDocumentHeight, heightOrder, syncViewport, frameSize]);
 
   // The frame starts with the visible part of the surface, and learns again whenever it reloads.
   useEffect(() => {
@@ -437,14 +471,18 @@ export function ContentSurface({
     if (ready) syncViewport();
   }, [ready, syncViewport]);
 
-  // The theme: appearance and fonts. Sent before the first render and again when the theme changes.
+  // The theme and the reading preferences (font, size, line width, line spacing), for documents and
+  // messages alike. Sent before the first render and again when either changes. Until the saved
+  // reading preferences are read the frame keeps its defaults.
   useEffect(() => {
     const channel = channelRef.current;
-    if (!ready || channel === null) return;
-    channel.call("setPresentation", { appearance: theme, ...themeFonts() }).catch((error: unknown) => {
-      report({ kind: "failed", message: `The document theme could not be applied: ${String(error)}` });
-    });
-  }, [ready, theme, report]);
+    if (!ready || channel === null || readingPreferences === null) return;
+    channel
+      .call("setPresentation", { appearance: theme, ...framePresentation(readingPreferences, themeFonts()) })
+      .catch((error: unknown) => {
+        report({ kind: "failed", message: `The document theme could not be applied: ${String(error)}` });
+      });
+  }, [ready, theme, readingPreferences, report]);
 
   useEffect(() => {
     const channel = channelRef.current;
@@ -467,12 +505,19 @@ export function ContentSurface({
     const shown = renderedRef.current;
     const sameDocument =
       shown?.specificationId === content.document.specificationId && shown.path === content.document.path;
+    // A document this window never scrolled starts where it was left in an earlier reading.
+    if (!sameDocument) {
+      const persisted =
+        positions.get(content.document, "read") === null
+          ? (latest.current.reading?.positionOf(content.document) ?? null)
+          : null;
+      restoring.current = persisted !== null && persisted > 0 ? persisted : null;
+    }
     const render = async () => {
-      // The renderer measures the marked passages (`scrollOverview`) for the overview track and the
-      // discussion rail.
+      // The renderer measures the marked passages (`scrollOverview`) for the overview track.
       await channel.call("setOverviewScrolling", {
         enabled: latest.current.discussions !== undefined,
-        endSpans: latest.current.discussions?.endSpans ?? latest.current.discussions?.markers ?? {},
+        endSpans: overviewEndSpansOf(latest.current.discussions),
       });
       // The place in the same document is found from what is visible now.
       syncViewport();
@@ -594,17 +639,18 @@ export function ContentSurface({
   const markers = discussions?.markers;
   // Passage ends for the overview that changed without a new render; a render sends them first.
   const overviewEnabled = discussions !== undefined;
-  const overviewEndSpans = JSON.stringify(discussions?.endSpans ?? markers ?? {});
+  // Compared by value: a new list with the same passage ends sends nothing.
+  const overviewEndSpansKey = JSON.stringify(overviewEndSpansOf(discussions));
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || rendered === null) return;
     channel
       .call("setOverviewScrolling", {
         enabled: overviewEnabled,
-        endSpans: JSON.parse(overviewEndSpans) as Record<string, number>,
+        endSpans: overviewEndSpansOf(latest.current.discussions),
       })
       .catch(failureOf(report, "The document overview could not be updated"));
-  }, [ready, rendered, overviewEnabled, overviewEndSpans, report]);
+  }, [ready, rendered, overviewEnabled, overviewEndSpansKey, report]);
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || rendered === null || markers === undefined) return;
@@ -618,6 +664,19 @@ export function ContentSurface({
       });
   }, [ready, rendered, markers, report]);
 
+  // Pins are valid for the generation they are sent for, so every render sends them again.
+  // Compared by value, as the passage ends are.
+  const pinsKey = discussions?.pins === undefined ? null : JSON.stringify(discussions.pins);
+  useEffect(() => {
+    const channel = channelRef.current;
+    const pins = latest.current.discussions?.pins;
+    if (!ready || channel === null || renderedGeneration === null || pinsKey === null || pins === undefined)
+      return;
+    channel
+      .call("setDiscussionPins", { pins, generationID: renderedGeneration })
+      .catch(failureOf(report, "The discussions in the text could not be shown"));
+  }, [ready, renderedGeneration, pinsKey, report]);
+
   const focused = discussions?.focused ?? null;
   useEffect(() => {
     const channel = channelRef.current;
@@ -626,18 +685,11 @@ export function ContentSurface({
       .call("setFocusedDiscussion", { markerID: focused })
       .catch(failureOf(report, "The focused discussion could not be marked"));
   }, [ready, rendered, focused, markers, report]);
-  // A card follows one block; another block starts from no placement. A refresh of the same
-  // discussion, or a switch to another discussion on the same block, keeps the last one, so the card
-  // does not blink while the frame reports the new focus.
-  useEffect(() => {
-    if (focused !== null && placement.latest?.markerIds.includes(focused) === true) return;
-    placement.clear();
-  }, [focused, placement]);
-  // A card under the last block needs room below it, and that block room to reach the top.
-  const reservesCardSpace = discussions?.card != null && focused !== null;
+  // The open discussion's last block needs room to reach the top.
+  const reservesSpace = focused !== null;
   useEffect(() => {
     updateTrailingSpace();
-  }, [reservesCardSpace, updateTrailingSpace]);
+  }, [reservesSpace, updateTrailingSpace]);
 
   // A request to bring a discussion's block into view, once its document is shown with the marker.
   const discussionReveal = discussions?.reveal ?? null;
@@ -664,7 +716,7 @@ export function ContentSurface({
         markerID: discussionReveal.id,
         generationID: channel.generation,
         reveal: true,
-        // The card hangs below the block, so even the last block needs room under it.
+        // The open discussion's passage is brought near the top, so even the last block needs room.
         reserveScrollSpace: true,
       })
       .then(
@@ -678,28 +730,17 @@ export function ContentSurface({
       );
   }, [ready, rendered, content, discussionReveal, markers, onMarkerRevealed, report]);
 
-  // What the rail beside the text needs of the frame: its blocks' extents in the shown render.
-  const railHost = useMemo<DiscussionRailHost>(
-    () => ({
-      extents:
-        !hidden && overviewReport !== null && overviewReport.generation === renderedGeneration
-          ? overviewReport.markers
-          : null,
-      frameHeight: () => frameRef.current?.offsetHeight ?? 0,
-      zoom,
-    }),
-    [hidden, overviewReport, renderedGeneration, zoom],
-  );
-
-  // The control that starts a discussion on a block, offered only while the app asks for one.
-  const creating = discussions?.onStart != null;
+  // The pointer mode (REQ-090). The frame keeps it across renders and learns it again when it
+  // reloads. Entering it gives the frame keyboard focus, so Escape, Enter and the arrow keys reach it.
+  const pointerMode = discussions?.pointerMode ?? null;
   useEffect(() => {
     const channel = channelRef.current;
-    if (!ready || channel === null || rendered === null) return;
+    if (!ready || channel === null) return;
     channel
-      .call("setDiscussionCreationEnabled", { enabled: creating, generationID: channel.generation })
-      .catch(failureOf(report, "The start control could not be updated"));
-  }, [ready, rendered, creating, report]);
+      .call("setPointerMode", { mode: pointerMode })
+      .catch(failureOf(report, "Pointer mode could not be changed"));
+    if (pointerMode !== null && !hidden) frameRef.current?.focus({ preventScroll: true });
+  }, [ready, pointerMode, hidden, report]);
 
   // The find bar's view of this surface.
   useEffect(() => {
@@ -722,48 +763,6 @@ export function ContentSurface({
       onFindTarget(null);
     };
   }, [ready, onFindTarget, report, syncViewport]);
-
-  // What the card under the focused block may ask of the frame.
-  const cardHost = useMemo<BlockCardHost>(
-    () => ({
-      placement,
-      reveal: (height) => {
-        const scroller = scrollerRef.current;
-        const shown = placement.latest;
-        if (scroller === null || shown === null) return;
-        const card = cardFrame(shown, null);
-        if (!card.placed) return;
-        // The card lies in the scroll content (and extends it), so the surface scrolls it into view.
-        const top = revealScrollTop(card.top, card.top + height, scroller.scrollTop, scroller.clientHeight);
-        if (top !== null) scroller.scrollTo({ top, behavior: "instant" });
-      },
-      focusMarker: () => {
-        const channel = channelRef.current;
-        if (channel === null || focused === null) return;
-        // The frame is as tall as its document: focusing it must not scroll the surface.
-        frameRef.current?.focus({ preventScroll: true });
-        channel
-          .call("focusDiscussionMarker", { markerID: focused, generationID: channel.generation })
-          .catch(failureOf(report, "The discussion marker could not be focused"));
-      },
-      startOnFocusedBlock: () => {
-        const channel = channelRef.current;
-        if (channel === null || focused === null) return;
-        const unavailable = "This source block is not available for a new discussion.";
-        channel
-          .call("startDiscussionOnFocusedBlock", { markerID: focused, generationID: channel.generation })
-          .then(
-            (started) => {
-              if (started !== true) report({ kind: "failed", message: unavailable });
-            },
-            (error: unknown) => {
-              report({ kind: "failed", message: `A new discussion could not start: ${String(error)}` });
-            },
-          );
-      },
-    }),
-    [placement, focused, report],
-  );
 
   const zoomDiagram = (diagramId: string, factor: number) => {
     const channel = channelRef.current;
@@ -797,6 +796,7 @@ export function ContentSurface({
         ...marker,
         ...extent,
         kind: "discussion",
+        current: marker.id === focused,
         label: `Block discussion: ${marker.label}${marker.needsYou ? " · Needs you" : ""}`,
         onOpen: () => {
           discussions?.onOverviewMarker?.(marker.id);
@@ -876,22 +876,17 @@ export function ContentSurface({
             {diagramReport !== null && (
               <DiagramControls report={diagramReport} onZoom={zoomDiagram} onReset={resetDiagram} />
             )}
-            {discussions?.rail != null && (
-              <DiscussionRailHostContext.Provider value={railHost}>
-                {discussions.rail}
-              </DiscussionRailHostContext.Provider>
-            )}
-            {discussions?.card != null && focused !== null && (
-              <div className="discussion-card-layer">
-                <BlockCardHostContext.Provider value={cardHost}>
-                  {discussions.card}
-                </BlockCardHostContext.Provider>
-              </div>
+            {discussions?.overlay != null && !hidden && (
+              <div className="comment-target-layer">{discussions.overlay}</div>
             )}
           </div>
         </div>
         {discussions !== undefined && !hidden && (
-          <ReaderOverview marks={overviewMarks} scroller={getScroller} />
+          <ReaderOverview
+            marks={overviewMarks}
+            documentHeight={overviewReport?.generation === renderedGeneration ? overviewReport.height : null}
+            scroller={getScroller}
+          />
         )}
       </div>
     </div>

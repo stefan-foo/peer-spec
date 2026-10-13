@@ -78,6 +78,10 @@ pub(crate) const MAXIMUM_DIAGRAMS: u64 = 20;
 pub(crate) const MAXIMUM_DIAGRAM_CHARACTERS: u64 = 100_000;
 /// Smallest and largest diagram zoom scale.
 pub(crate) const MINIMUM_DIAGRAM_SCALE: u64 = 1;
+/// The reading text size range of `setPresentation`, in CSS pixels (REQ-094.3); the same range as
+/// the saved `reader_size` preference.
+pub(crate) const MINIMUM_READER_SIZE: u64 = 12;
+pub(crate) const MAXIMUM_READER_SIZE: u64 = 22;
 pub(crate) const MAXIMUM_DIAGRAM_SCALE: u64 = 8;
 /// A sandboxed frame truncates diagnostic text it reports (a blocked load's directive or URL, a
 /// failed call's error) to this many UTF-16 code units.
@@ -88,6 +92,10 @@ pub(crate) const MAXIMUM_DIAGNOSTIC_BYTES: u64 = 4_096;
 pub(crate) const MAXIMUM_ANCHOR_BYTES: u64 = 3 + 4 * MAXIMUM_ANCHOR_SLUG_SCALARS;
 /// Longest find query the interface sends, in UTF-8 bytes.
 pub(crate) const MAXIMUM_FIND_QUERY_BYTES: u64 = 1_024;
+/// Most discussion pins in one `peerSpecSetDiscussionPins` call.
+pub(crate) const MAXIMUM_DISCUSSION_PINS: u64 = 1_024;
+/// Longest discussion title a pin names, in UTF-8 bytes: the core's title limit.
+pub(crate) const MAXIMUM_DISCUSSION_TITLE_BYTES: u64 = 512;
 
 /// The native diagnostic function the host calls on the renderer when it rejects a message.
 const REJECTION_REPORT_FUNCTION: &str = "peerSpecReportRejectedMessage";
@@ -105,6 +113,11 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumDiagramScale", MAXIMUM_DIAGRAM_SCALE),
     ("maximumDiagramViewports", MAXIMUM_DIAGRAM_VIEWPORTS),
     ("maximumDiagrams", MAXIMUM_DIAGRAMS),
+    ("maximumDiscussionPins", MAXIMUM_DISCUSSION_PINS),
+    (
+        "maximumDiscussionTitleBytes",
+        MAXIMUM_DISCUSSION_TITLE_BYTES,
+    ),
     ("maximumFindQueryBytes", MAXIMUM_FIND_QUERY_BYTES),
     ("maximumGeometryMagnitude", MAXIMUM_GEOMETRY_MAGNITUDE),
     ("maximumIdentifierBytes", MAXIMUM_IDENTIFIER_BYTES),
@@ -115,6 +128,7 @@ const LIMITS: &[(&str, u64)] = &[
     ),
     ("maximumInlineSlots", MAXIMUM_INLINE_SLOTS),
     ("maximumPlacementSequence", MAXIMUM_PLACEMENT_SEQUENCE),
+    ("maximumReaderSize", MAXIMUM_READER_SIZE),
     ("maximumReferencePathBytes", MAXIMUM_REFERENCE_PATH_BYTES),
     ("maximumRepairErrorBytes", MAXIMUM_REPAIR_ERROR_BYTES),
     (
@@ -124,6 +138,7 @@ const LIMITS: &[(&str, u64)] = &[
     ("maximumSpanIndex", MAXIMUM_SPAN_INDEX),
     ("maximumTextOffset", MAXIMUM_TEXT_OFFSET),
     ("minimumDiagramScale", MINIMUM_DIAGRAM_SCALE),
+    ("minimumReaderSize", MINIMUM_READER_SIZE),
 ];
 
 /// The JSON type of one payload field.
@@ -311,6 +326,18 @@ const RECORDS: &[Record] = &[
         ],
     },
     Record {
+        name: "discussionPin",
+        fields: &[
+            Field::new("markerID", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("range", Kind::Record("selection")),
+            Field::new("label", Kind::String).limited("maximumDiscussionTitleBytes"),
+            Field::new("initials", Kind::String)
+                .limited("maximumIdentifierBytes")
+                .nullable(),
+            Field::new("state", Kind::String),
+        ],
+    },
+    Record {
         name: "inlineSlot",
         fields: &[
             Field::new("id", Kind::String).limited("maximumIdentifierBytes"),
@@ -323,12 +350,28 @@ const RECORDS: &[Record] = &[
 
 const MESSAGES: &[Message] = &[
     Message {
+        name: "commentTarget",
+        purpose: "In pointer mode (setPointerMode) the person chose a target, or pressed C, A or E with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`comment`, `ask` or `edit`).",
+        fields: &[
+            GENERATION,
+            Field::new("mode", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("kind", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("selection", Kind::Record("selection")),
+            Field::new("geometry", Kind::Record("viewportRectangle")).nullable(),
+        ],
+    },
+    Message {
         name: "contentHeight",
         purpose: "The measured height of a message transcript, so the host can size its view.",
         fields: &[
             GENERATION,
             Field::new("height", Kind::Number).limited("maximumGeometryMagnitude"),
         ],
+    },
+    Message {
+        name: "cycleFocus",
+        purpose: "F6 or Shift+F6 in the Tauri frame asks the shell to focus the next or previous region. The shell owns region order; the macOS shim does not post it.",
+        fields: &[GENERATION, Field::new("backward", Kind::Boolean)],
     },
     Message {
         name: "diagramViewports",
@@ -401,6 +444,16 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "pointerModeRequest",
+        purpose: "C, A, E or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`comment`, `ask`, `edit`, or null to leave it). The host owns the mode and answers with setPointerMode.",
+        fields: &[
+            GENERATION,
+            Field::new("mode", Kind::String)
+                .nullable()
+                .limited("maximumIdentifierBytes"),
+        ],
+    },
+    Message {
         name: "repairDiagram",
         purpose: "The user asked the agent to fix a diagram that failed to render.",
         fields: &[
@@ -432,7 +485,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "startDiscussion",
-        purpose: "The user asked to start a discussion on a source selection.",
+        purpose: "The user asked to start a discussion on a source selection from a block's start control. Sent only while setDiscussionCreationEnabled is on, which the native macOS app uses until it adopts pointer mode (SPEC-015 REQ-090).",
         fields: &[
             GENERATION,
             Field::new("selection", Kind::Record("selection")),
@@ -492,12 +545,6 @@ const HOST_MESSAGES: &[HostMessage] = &[
             Field::new("reveal", Kind::Boolean),
             Field::new("reserveScrollSpace", Kind::Boolean),
         ],
-    },
-    HostMessage {
-        name: "focusDiscussionMarker",
-        function: "peerSpecFocusDiscussionMarker",
-        purpose: "Moves keyboard focus to a discussion's marker without scrolling; the host's card returns focus there when it closes.",
-        arguments: &[MARKER_ID, GENERATION_ID],
     },
     HostMessage {
         name: "highlightDiscussionFind",
@@ -577,7 +624,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setDiscussionCreationEnabled",
         function: "peerSpecSetDiscussionCreationEnabled",
-        purpose: "Shows or hides the controls that start a discussion on a selection.",
+        purpose: "Shows or hides the block start controls (startDiscussion): the native macOS app's affordance until it adopts pointer mode. The Tauri host uses setPointerMode instead.",
         arguments: &[Field::new("enabled", Kind::Boolean), GENERATION_ID],
     },
     HostMessage {
@@ -586,6 +633,15 @@ const HOST_MESSAGES: &[HostMessage] = &[
         purpose: "Replaces the discussion markers by span without rendering again.",
         arguments: &[
             Field::new("markers", Kind::IntegersByIdentifier),
+            GENERATION_ID,
+        ],
+    },
+    HostMessage {
+        name: "setDiscussionPins",
+        function: "peerSpecSetDiscussionPins",
+        purpose: "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn.",
+        arguments: &[
+            Field::new("pins", Kind::Records("discussionPin")).limited("maximumDiscussionPins"),
             GENERATION_ID,
         ],
     },
@@ -620,13 +676,24 @@ const HOST_MESSAGES: &[HostMessage] = &[
         ],
     },
     HostMessage {
+        name: "setPointerMode",
+        function: "peerSpecSetPointerMode",
+        purpose: "Enters comment, ask or edit pointer mode (`comment`, `ask`, `edit`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it.",
+        arguments: &[Field::new("mode", Kind::String).nullable()],
+    },
+    HostMessage {
         name: "setPresentation",
         function: "peerSpecSetPresentation",
-        purpose: "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system.",
+        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system.",
         arguments: &[
             Field::new("appearance", Kind::String),
             Field::new("fontFamily", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("monospaceFamily", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("fontSize", Kind::Number)
+                .limited("maximumReaderSize")
+                .non_negative(),
+            Field::new("measure", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("lineSpacing", Kind::String).limited("maximumIdentifierBytes"),
         ],
     },
     HostMessage {
@@ -646,7 +713,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "startDiscussionOnFocusedBlock",
         function: "peerSpecStartDiscussionOnFocusedBlock",
-        purpose: "Starts a discussion on the focused marker's block, as its control would.",
+        purpose: "Starts a discussion on the focused marker's block, as its start control would (native macOS app only, with setDiscussionCreationEnabled).",
         arguments: &[MARKER_ID, GENERATION_ID],
     },
     HostMessage {
@@ -950,11 +1017,36 @@ fn check_renderer_message(name: &str, payload: &Value, generation: &str) -> Fram
 
 /// Rules a message must meet beyond its fields' types and limits. A document link names a path
 /// and, optionally, a heading anchor of the one anchor grammar; the host still resolves the path
-/// against the specification's inventory.
+/// against the specification's inventory. A comment target and a pointer-mode request name a
+/// known mode and target kind.
 fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String> {
-    if name != "openDocumentLink" {
-        return Ok(());
+    match name {
+        "openDocumentLink" => check_document_link(payload),
+        "commentTarget" => {
+            one_of("mode", &payload["mode"], POINTER_MODES)?;
+            one_of("kind", &payload["kind"], COMMENT_TARGET_KINDS)
+        }
+        "pointerModeRequest" if !payload["mode"].is_null() => {
+            one_of("mode", &payload["mode"], POINTER_MODES)
+        }
+        _ => Ok(()),
     }
+}
+
+/// The pointer modes of `setPointerMode`, `pointerModeRequest` and `commentTarget` (REQ-090).
+const POINTER_MODES: &[&str] = &["comment", "ask", "edit"];
+/// What a `commentTarget` names: a word, a dragged selection, the smallest source-mapped element,
+/// or a whole diagram.
+const COMMENT_TARGET_KINDS: &[&str] = &["word", "selection", "element", "diagram"];
+
+fn one_of(field: &str, value: &Value, allowed: &[&str]) -> Result<(), String> {
+    match value.as_str() {
+        Some(text) if allowed.contains(&text) => Ok(()),
+        _ => Err(format!("{field} is not one of {}", allowed.join(", "))),
+    }
+}
+
+fn check_document_link(payload: &Map<String, Value>) -> Result<(), String> {
     let path = payload["path"].as_str().unwrap_or_default();
     if path.is_empty() || path.chars().any(char::is_control) {
         return Err("path is empty or holds a control character".into());
@@ -1300,6 +1392,54 @@ mod tests {
     }
 
     #[test]
+    fn a_comment_target_names_a_known_mode_and_kind() {
+        let target = |mode: &str, kind: &str| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "commentTarget",
+                    "payload": { "generation": "3", "mode": mode, "kind": kind,
+                        "selection": { "startSpan": 2, "startOffset": 4, "endSpan": 2, "endOffset": 9 },
+                        "geometry": null } }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            target("ask", "word"),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            target("edit", "diagram"),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            target("agent", "word"),
+            FrameMessage::Rejected { .. }
+        ));
+        assert!(matches!(
+            target("comment", "block"),
+            FrameMessage::Rejected { .. }
+        ));
+        let request = |mode: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "pointerModeRequest",
+                    "payload": { "generation": "3", "mode": mode } }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            request(json!("comment")),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            request(json!(null)),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            request(json!("pointer")),
+            FrameMessage::Rejected { .. }
+        ));
+    }
+
+    #[test]
     fn a_negative_document_height_is_rejected() {
         let report = |height: f64| {
             check_frame_message(
@@ -1324,24 +1464,64 @@ mod tests {
         }
     }
 
+    /// The renderer accepts exactly the text sizes the saved reading preference allows.
     #[test]
-    fn the_message_names_are_the_eleven_the_renderer_and_the_tauri_shim_send() {
+    fn the_reader_size_limits_are_the_preference_range() {
+        assert_eq!(
+            (MINIMUM_READER_SIZE, MAXIMUM_READER_SIZE),
+            (
+                u64::from(*crate::preferences::READER_SIZE.start()),
+                u64::from(*crate::preferences::READER_SIZE.end())
+            )
+        );
+    }
+
+    #[test]
+    fn the_message_names_are_the_fourteen_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
             [
+                "commentTarget",
                 "contentHeight",
+                "cycleFocus",
                 "diagramViewports",
                 "discussionMarker",
                 "documentHeight",
                 "focusedDiscussionPlacement",
                 "inlineSlots",
                 "openDocumentLink",
+                "pointerModeRequest",
                 "repairDiagram",
                 "scrollOverview",
                 "sourceSelection",
                 "startDiscussion",
             ]
         );
+    }
+
+    #[test]
+    fn focus_cycling_requires_a_boolean_direction_and_current_generation() {
+        let check = |backward: Value, generation: &str| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "cycleFocus",
+                "payload": { "generation": generation, "backward": backward } }),
+                "3",
+            )
+        };
+        for backward in [json!(true), json!(false)] {
+            assert!(matches!(
+                check(backward, "3"),
+                FrameMessage::RendererMessage { .. }
+            ));
+        }
+        assert!(matches!(
+            check(json!("next"), "3"),
+            FrameMessage::Rejected { .. }
+        ));
+        assert!(matches!(
+            check(json!(false), "2"),
+            FrameMessage::Superseded { .. }
+        ));
     }
 }

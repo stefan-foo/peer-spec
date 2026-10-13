@@ -1,5 +1,6 @@
 import protocol from "../../../../renderer/protocol.json";
 import type { DocumentEntry, InlinePassage, ProposalDetail } from "../../generated/bindings";
+import type { Decision } from "./reviewModel";
 import type { OutstandingSuggestion } from "./specificationReview";
 
 /** A core-placed passage; its identity stays stable as its evidence is refreshed. */
@@ -141,4 +142,28 @@ export async function decideSuggestions(
   for (const { review, presentation } of suggestions)
     if (!(await review.decide(presentation, { kind }))) return false;
   return true;
+}
+
+/**
+ * The decision a passage's own Accept or Reject control would send, or `null` while the core, a
+ * decision in flight or missing acceptance evidence forbids it. Accept takes only this changed
+ * block when the core allows that, otherwise the entire suggestion. The pointer controls and the
+ * review keys both use it, so they can never offer different decisions.
+ */
+export function inlineDecision(entry: ReviewPassage, kind: "accept" | "reject"): Decision | null {
+  const { decisions, detail } = entry.presentation;
+  const view = entry.review.getSnapshot();
+  if (view.deciding !== null) return null;
+  if (kind === "reject") return decisions.reject === "Available" ? { kind: "reject" } : null;
+  const block = decisions.accept_block === "Available";
+  const availability = block ? decisions.accept_block : decisions.accept_all;
+  if (
+    availability !== "Available" ||
+    view.acceptUnavailable.has(detail.summary.proposal_id) ||
+    detail.acceptance_digest === null
+  )
+    return null;
+  return block
+    ? { kind: "acceptBlock", relativePath: entry.path, blockId: entry.passage.block_id }
+    : { kind: "acceptAll" };
 }

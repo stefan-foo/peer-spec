@@ -179,7 +179,7 @@ pub(super) fn settings(store: &Store) -> Result<ProviderSettings, WorkbenchError
 
 /// The provider section exactly as saved, for the writers that keep part of it: a save never
 /// replaces the person's executable with a resolved one.
-fn saved_settings(store: &Store) -> Result<ProviderSettings, WorkbenchError> {
+pub(super) fn saved_settings(store: &Store) -> Result<ProviderSettings, WorkbenchError> {
     saved_settings_at(&store.directory, || Ok(&store.connection))
 }
 
@@ -301,6 +301,46 @@ pub(super) fn save_configuration(
         &stored.codex,
         &stored.claude,
     )
+}
+
+/// Moves only a saved default model after a visibility edit. Provider paths and switches stay
+/// exactly as saved; this local preference repair starts no discovery or executable resolution.
+pub(crate) fn save_default_model(
+    store: &Store,
+    defaults: &crate::preferences::InlineChatDefaults,
+) -> Result<(), WorkbenchError> {
+    let mut stored = saved_settings(store)?;
+    if let Some(configuration) = &mut stored.configuration {
+        configuration.model.clone_from(&defaults.model);
+        configuration
+            .reasoning_effort
+            .clone_from(&defaults.reasoning_effort);
+        write_settings(
+            store,
+            stored.configuration.as_ref(),
+            &stored.switches,
+            &stored.codex,
+            &stored.claude,
+        )?;
+    }
+    Ok(())
+}
+
+/// The saved app model without resolving or starting its executable.
+pub(crate) fn saved_default_model(
+    store: &Store,
+) -> Result<Option<crate::preferences::InlineChatDefaults>, WorkbenchError> {
+    saved_settings(store)?
+        .configuration
+        .map(|configuration| {
+            let defaults = crate::preferences::InlineChatDefaults {
+                model: configuration.model,
+                reasoning_effort: configuration.reasoning_effort,
+            };
+            defaults.validate()?;
+            Ok(defaults)
+        })
+        .transpose()
 }
 
 /// Atomically saves the switches, keeping the saved model selection as it is. Without a saved
@@ -600,6 +640,20 @@ pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>
         .map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
 }
+/// Snapshot keys the run's typed value does not carry: the work steps and the context usage
+/// (SPEC-012 D4). The turn records them; [`save`] keeps whichever exist when it rewrites the run.
+const RECORDED_KEYS: [&str; 2] = ["$.work_steps", "$.context_usage"];
+
+/// Replaces a run's snapshot with `?2`, keeping its [`RECORDED_KEYS`].
+static SAVE_SNAPSHOT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let value = RECORDED_KEYS.iter().fold("?2".to_owned(), |value, key| {
+        format!(
+            "CASE WHEN json_type(snapshot,'{key}') IS NULL THEN {value} ELSE json_set({value},'{key}',json_extract(snapshot,'{key}')) END"
+        )
+    });
+    format!("UPDATE agent_runs SET snapshot={value} WHERE id=?1")
+});
+
 pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), WorkbenchError> {
     let transaction = if connection.is_autocommit() {
         Some(connection.unchecked_transaction()?)
@@ -616,7 +670,7 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
         )?;
     }
     connection.execute(
-        "UPDATE agent_runs SET snapshot=?2 WHERE id=?1",
+        &SAVE_SNAPSHOT,
         params![run.run_id, serde_json::to_string(run)?],
     )?;
     if !run.status.is_active() {

@@ -5,12 +5,12 @@ import type { WorkbenchFailure } from "../generated/bindings";
 import { describeFailure } from "../ipc/host";
 import { quitApplication, retryOpen, startFresh } from "../ipc/startup";
 import { WindowControls } from "./WindowControls";
-import { dragRegion } from "./WindowToolbar";
+import { dragRegion } from "./TitleBar";
 import { refusalView } from "./refusalView";
 import { windowChromeFor } from "./windowChrome";
 import { currentPlatform } from "../theme/platform";
 
-import "./WindowToolbar.css";
+import "./TitleBar.css";
 import "./startup.css";
 
 const chrome = windowChromeFor(currentPlatform);

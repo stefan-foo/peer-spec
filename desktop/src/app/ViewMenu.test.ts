@@ -42,10 +42,9 @@ function entries(): HTMLElement[] {
 }
 
 describe("ViewMenu", () => {
-  it("is a View button that lists Read and Source, the zoom value, the zoom steps, Open and Reveal", () => {
+  it("is a View button that lists Read and Source, the zoom value, the zoom steps, Find, Open and Reveal", () => {
     const view = mountMenu();
     const button = query(view.container, 'button[aria-label="View"]');
-    expect(button.title).toBe("View");
     click(button);
     expect(entries().map((entry) => entry.querySelector(".ps-menu-label")?.textContent)).toEqual([
       "Read",
@@ -54,6 +53,7 @@ describe("ViewMenu", () => {
       "Zoom out",
       "Zoom in",
       "Actual size",
+      "Find in document",
       "Open in editor",
       expect.stringMatching(/^Reveal in /),
     ]);
@@ -70,6 +70,7 @@ describe("ViewMenu", () => {
     expect(entries().map((entry) => entry.getAttribute("aria-checked"))).toEqual([
       "true",
       "false",
+      null,
       null,
       null,
       null,
@@ -93,7 +94,7 @@ describe("ViewMenu", () => {
     click(query(view.container, 'button[aria-label="View"]'));
     click(entries()[4] as HTMLElement);
     expect(entries()[2]?.textContent).toContain("120%");
-    expect(entries()).toHaveLength(8);
+    expect(entries()).toHaveLength(9);
     click(entries()[5] as HTMLElement);
     expect(entries()[2]?.textContent).toContain("100%");
     view.unmount();
@@ -103,7 +104,7 @@ describe("ViewMenu", () => {
     open.mockClear();
     const view = mountMenu();
     click(query(view.container, 'button[aria-label="View"]'));
-    click(entries()[6] as HTMLElement);
+    click(entries()[7] as HTMLElement);
     await act(async () => {
       await Promise.resolve();
     });

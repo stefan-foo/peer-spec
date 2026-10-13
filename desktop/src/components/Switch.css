@@ -10,12 +10,14 @@
   padding: 0;
   background: var(--color-segment-track);
   border: 0.5px solid var(--color-field-border);
-  border-radius: 10px;
+  border-radius: var(--radius-pill);
   cursor: default;
   transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
 }
 
-.ps-switch[aria-checked="true"] {
+/* A span drawn as a switch in a menu row, whose state the row states, uses data-checked. */
+.ps-switch[aria-checked="true"],
+.ps-switch[data-checked="true"] {
   background: var(--color-accent);
   border-color: transparent;
 }
@@ -26,13 +28,14 @@
   left: 1.5px;
   width: 16px;
   height: 16px;
-  background: #ffffff;
-  border-radius: 50%;
-  box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.35);
+  background: var(--color-switch-thumb);
+  border-radius: var(--radius-round);
+  box-shadow: var(--shadow-thumb);
   transition: transform var(--motion-duration-short) var(--motion-easing-standard);
 }
 
-.ps-switch[aria-checked="true"] .ps-switch-thumb {
+.ps-switch[aria-checked="true"] .ps-switch-thumb,
+.ps-switch[data-checked="true"] .ps-switch-thumb {
   transform: translateX(16px);
 }
 

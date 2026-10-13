@@ -30,12 +30,12 @@ pub use presentation::{QueueBlocker, QueueBlockerKind, QueuePauseReason};
 pub(super) use session_controls::require_ask_available;
 pub(crate) use state::{
     SCHEMA, activate, publish_editing, require_source_authority, settle_mode_transition,
-    upgrade_to_14, upgrade_to_18,
+    upgrade_to_14, upgrade_to_18, upgrade_to_27,
 };
 use state::{activity, settlement, source_receipt};
 pub(super) use state::{
-    claim_parallel_dispatch, generation, options, options_at, origin_job_receipts,
-    require_available, require_dispatch, require_editing_admission,
+    automatically_apply_edits, claim_parallel_dispatch, generation, options, options_at,
+    origin_job_receipts, require_available, require_dispatch, require_editing_admission,
 };
 pub use types::*;
 fn encoded<T: Serialize>(value: &T) -> Result<String, WorkbenchError> {
@@ -99,5 +99,7 @@ fn pause_queue(
     Ok(())
 }
 
+#[cfg(test)]
+mod one_session_tests;
 #[cfg(test)]
 mod tests;

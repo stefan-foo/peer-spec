@@ -137,10 +137,12 @@ pub(in crate::agent) fn turn(
         }
     };
     run.status = AgentRunStatus::Running;
+    let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
     let mut live = Live {
         process,
         stream: Stream::default(),
+        work_steps,
         session,
         requested,
         policy: &policy,
@@ -155,6 +157,7 @@ pub(in crate::agent) fn turn(
         live.stream.preview().clone_into(&mut run.provisional_text);
     }
     live.process.terminate();
+    live.work_steps.flush(state, &run.run_id)?;
     result
 }
 
@@ -234,6 +237,7 @@ fn integrations() -> Vec<IntegrationRecord> {
 struct Live<'a> {
     process: ProviderProcess<Value>,
     stream: Stream,
+    work_steps: crate::agent::work_steps::TurnWorkSteps,
     session: Session,
     requested: Value,
     policy: &'a ContainmentPolicy,
@@ -258,6 +262,7 @@ impl Live<'_> {
         let started = Instant::now();
         let mut initialized = false;
         loop {
+            self.work_steps.flush_due(state, &run.run_id)?;
             // No question or steering reaches a Claude Code turn; wake-ups are dropped.
             while commands.try_recv().is_ok() {}
             if let Some((sent, _)) = &self.interrupt {
@@ -317,6 +322,21 @@ impl Live<'_> {
                 Line::Preview => {
                     self.dirty = true;
                 }
+                Line::WorkSteps(steps) => {
+                    if !initialized {
+                        return Err(unavailable(
+                            "Claude Code reported work before its session was verified.",
+                        ));
+                    }
+                    self.work_steps.record(state, &run.run_id, steps)?;
+                }
+                // Limits come only from the user's own runs (REQ-068.4, SPEC-012 D6).
+                Line::RateLimit(bucket) => {
+                    state
+                        .provider_limits()
+                        .record_reported(ProviderKind::ClaudeCode, bucket);
+                    crate::agent::limits::publish(state, ProviderKind::ClaudeCode);
+                }
                 Line::Finished(finished) => {
                     if self.interrupt.is_some() {
                         return Err(self.stopped());
@@ -326,6 +346,8 @@ impl Live<'_> {
                             "Claude Code's result does not belong to this turn's session.",
                         ));
                     }
+                    // Also an error result reports what the session holds now.
+                    self.record_usage(state, run, configuration)?;
                     let Some(output) = finished.output.filter(|_| !finished.is_error) else {
                         return Err(unavailable(&format!(
                             "Claude Code ended the turn with {}{}. Retained output is provisional.",
@@ -375,6 +397,29 @@ impl Live<'_> {
         // A resumed session continues from here on, like a bound new one.
         self.session = Session::Resume(self.session.id().to_owned());
         Ok(())
+    }
+
+    /// Records the turn's context usage (SPEC-012 D6): the last main-conversation request against
+    /// the window the result reported for the session's model. Nothing is recorded when no
+    /// request reported readable usage; the previous observation stays.
+    fn record_usage(
+        &self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        configuration: &AgentConfiguration,
+    ) -> Result<(), WorkbenchError> {
+        let model = run
+            .effective_model
+            .as_ref()
+            .map_or(configuration.model.model_id.as_str(), |model| {
+                model.model_id.as_str()
+            });
+        let Some(report) = self.stream.usage_report(model) else {
+            return Ok(());
+        };
+        let mut usage = crate::agent::usage::TurnContextUsage::new();
+        usage.record(run, report);
+        usage.flush(state, &run.run_id)
     }
 
     /// Persists the preview when it changed and the interval passed.

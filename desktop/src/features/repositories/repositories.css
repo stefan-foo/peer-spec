@@ -13,17 +13,7 @@
   width: 5px;
   height: 5px;
   background: var(--color-warning);
-  border-radius: 50%;
-}
-
-.tree-badge {
-  display: inline-flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  color: var(--color-text-secondary);
+  border-radius: var(--radius-round);
 }
 
 .repository-dialog {

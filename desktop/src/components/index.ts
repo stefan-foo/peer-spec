@@ -12,6 +12,7 @@ export { InfoButton, type InfoButtonProps } from "./InfoButton";
 export { InlineNotice, type InlineNoticeProps, type NoticeSeverity } from "./InlineNotice";
 export { LoadingStatus, loadingDelayMs, type LoadingStatusProps } from "./LoadingStatus";
 export { formatBytes } from "./formatBytes";
+export { pluralize } from "./pluralize";
 export { nextIndexForKey, type NavigationAxes, type NavigationOptions } from "./indexNavigation";
 export {
   MenuButton,
@@ -30,6 +31,14 @@ export { useFocusAfterBusy } from "./useFocusAfterBusy";
 export { useMinuteClock } from "./useMinuteClock";
 export { useReturnFocusOnClose } from "./useReturnFocusOnClose";
 export { Separator, type SeparatorProps } from "./Separator";
+export {
+  Tooltip,
+  tooltipHoverDelayMilliseconds,
+  useTooltip,
+  type TooltipBinding,
+  type TooltipContent,
+  type TooltipProps,
+} from "./Tooltip";
 export { SplitView, type SplitPaneSpec, type SplitViewProps } from "./SplitView";
 export { Switch, type SwitchProps } from "./Switch";
 export { Toolbar, ToolbarGroup, ToolbarSpacer, ToolbarTitle, type ToolbarProps } from "./Toolbar";

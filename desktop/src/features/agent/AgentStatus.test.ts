@@ -7,7 +7,10 @@ import type { DiscussionInboxRow } from "../../generated/bindings";
 import type { WaitingForYou } from "../home/useWaitingForYou";
 import { AgentStatus } from "./AgentStatus";
 
-vi.mock("../../app/appCommands", () => ({ useAppCommand: vi.fn() }));
+vi.mock("../../app/appCommands", () => ({
+  useAppCommand: vi.fn(),
+  commandShortcutLabel: () => "Ctrl+Shift+A",
+}));
 vi.mock("../../app/useCoalescedRead", () => ({ useCoalescedRead: () => () => undefined }));
 vi.mock("../../app/workbenchData", () => ({
   useWorkbenchData: () => ({ cache: { subscribe: () => () => undefined } }),
@@ -25,6 +28,7 @@ vi.mock("../editing/useEditing", () => ({
 }));
 vi.mock("../editing/ActivityPresenter", () => ({ useActivityPresenter: () => null }));
 vi.mock("../editing/ActivityPopover", () => ({ ActivityPanel: () => null }));
+vi.mock("./ConversationQuestions", () => ({ ConversationQuestions: () => null }));
 vi.mock("../../ipc/discussions", () => ({ markDiscussionsRead: vi.fn().mockResolvedValue(undefined) }));
 
 import { markDiscussionsRead } from "../../ipc/discussions";
@@ -73,15 +77,15 @@ afterEach(() => {
 const reset = () => {
   state = {
     items: [question, review],
-    count: 2,
+    count: 1,
     inbox: {
       items: [question, review, work, reply],
       counts: { needs_input: 1, ready_for_review: 1, working: 3, unread: 1, recent: 0 },
-      waiting_for_you_count: 2,
+      waiting_for_you_count: 1,
       next_cursor: null,
       has_more: false,
     },
-    replies: { items: [question, review, reply], attention_count: 2 },
+    replies: { items: [question, review, reply], attention_count: 1 },
     failure: null,
     more: false,
     refresh: vi.fn(),
@@ -95,11 +99,14 @@ describe("Agent Status popover", () => {
     const onOpen = vi.fn();
     mounted = mount(createElement(AgentStatus, { specificationId: null, onOpen }));
     const button = query(mounted.container, ".agent-status-button");
-    expect(button.textContent).toContain("2 need you");
+    expect(button.textContent).toContain("1 need you");
+    expect(button.textContent).toContain("3 running");
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     click(button);
+    expect(query(mounted.container, '[role="dialog"] h2').textContent).toBe("Agent work");
     expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).toContain("Question");
     expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).toContain("Review");
+    expect(mounted.container.querySelector('section[aria-label="Ready for review"]')).toBeNull();
     expect(query(mounted.container, 'section[aria-label="Working"]').textContent).toContain("Working thread");
     expect(query(mounted.container, 'section[aria-label="Replies"]').textContent).toContain("Reply thread");
     expect(query(mounted.container, 'section[aria-label="Replies"]').textContent).not.toContain(
@@ -127,7 +134,8 @@ describe("Agent Status popover", () => {
       { conversation_id: reply.discussion.id, message_version: 4 },
     ]);
     expect(state.refresh).toHaveBeenCalled();
-    expect(query(mounted.container, ".agent-status-button").textContent).toContain("2 need you");
+    expect(query(mounted.container, ".agent-status-button").textContent).toContain("1 need you");
+    expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 running");
   });
   it("updates a reply badge without opening a surface or taking focus", () => {
     reset();
@@ -137,7 +145,7 @@ describe("Agent Status popover", () => {
     button.focus();
     state = { ...state, items: [], count: 0, replies: { items: [reply], attention_count: 0 } };
     mounted.rerender(createElement(AgentStatus, { specificationId: null, onOpen }));
-    expect(query(mounted.container, ".agent-status-button").textContent).toContain("Working (3)");
+    expect(query(mounted.container, ".agent-status-button").textContent).toContain("3 running");
     expect(document.activeElement).toBe(button);
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     expect(onOpen).not.toHaveBeenCalled();

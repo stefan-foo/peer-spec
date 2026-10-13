@@ -13,6 +13,8 @@ import type {
   DiscussionSort,
   DocumentSelection,
   Message,
+  SpecificationDiscussionAnchor,
+  SpecificationMarks,
   MessagePage,
   RenderedSelection,
   ResolutionTarget,
@@ -48,6 +50,15 @@ export function bell(limit: number): Promise<BellPage> {
   return call("bell", { limit });
 }
 
+/**
+ * `specification_marks`: the specifications (of one project, or all) that need the person, have
+ * changes to review or have the agent working, with the core's counts and priority. A
+ * specification without a mark is absent.
+ */
+export function specificationMarks(projectId: string | null): Promise<SpecificationMarks[]> {
+  return call("specification_marks", { project_id: projectId });
+}
+
 /** Acknowledge only the displayed message versions, atomically across discussions. */
 export function markDiscussionsRead(targets: ReadTarget[]): Promise<void> {
   return call("mark_discussions_read", { targets });
@@ -66,6 +77,14 @@ export function messagePage(conversationId: string, after: number): Promise<Mess
 /** `read_conversation_anchor`: an inline discussion's original evidence and current location; `null` when global. */
 export function readConversationAnchor(conversationId: string): Promise<DiscussionAnchor | null> {
   return call("read_conversation_anchor", { conversation_id: conversationId });
+}
+
+/**
+ * `discussion_anchors`: every posted inline discussion of a specification, oldest first, with its
+ * anchor or why that anchor could not be read, in one core read.
+ */
+export function discussionAnchors(specificationId: string): Promise<SpecificationDiscussionAnchor[]> {
+  return call("discussion_anchors", { specification_id: specificationId });
 }
 
 /** `resolve_rendered_selection`: the renderer's selection endpoints as exact source coordinates. */

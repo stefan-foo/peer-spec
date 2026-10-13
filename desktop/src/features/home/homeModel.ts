@@ -1,17 +1,27 @@
 import type { IconName } from "../../components";
-import type { DiscussionGroup, DiscussionInboxRow, DiscussionSummary } from "../../generated/bindings";
+import type {
+  CatalogPresentation,
+  DiscussionAttention,
+  DiscussionGroup,
+  DiscussionInboxRow,
+  DiscussionSummary,
+  DocumentReading,
+  SpecificationRow,
+} from "../../generated/bindings";
 import {
   type AttentionBadge,
   activityTime,
   attentionBadge,
   displayTitle,
   rowIcon,
+  waitsForPerson,
 } from "../discussions/discussionModel";
 
 /**
- * Presentation of Home (SPEC-014 D6, option C, without the start composer): the short "Waiting
- * for you" strip and the sidebar's count. Which discussions wait, their groups, the count and the
- * order are the core's (`discussion_inbox`); this file only words and cuts them for the page.
+ * Presentation of Home and a project's page (SPEC-014 D6, SPEC-015 REQ-096): Needs you, Working,
+ * Continue, the project's specification list and the sidebar's count. Which discussions wait,
+ * their groups, the count and the order are the core's (`discussion_inbox`); this file only words
+ * and cuts them for the page.
  */
 
 /** The sidebar badge's text: the count, or "99+" beyond what a badge has room for. */
@@ -19,45 +29,12 @@ export function countLabel(count: number): string {
   return count > 99 ? "99+" : String(count);
 }
 
-/** Rows the strip shows before "Show all". */
-export const waitingCollapsedCount = 5;
-
-/** The inbox groups the strip lists: what waits for the person, then unread discussions. */
+/** The inbox groups the sidebar's Home count and Agent status list: what waits for the person, then unread ones. */
 const stripGroups: ReadonlySet<DiscussionGroup> = new Set(["NeedsInput", "ReadyForReview", "Unread"]);
 
-/** The rows of an inbox page that the strip lists, in the core's order (group, then activity). */
+/** The rows of an inbox page in {@link stripGroups}, in the core's order (group, then activity). */
 export function stripRows(items: ReadonlyArray<DiscussionInboxRow>): DiscussionInboxRow[] {
   return items.filter(({ discussion }) => discussion.group !== null && stripGroups.has(discussion.group));
-}
-
-/** What the strip draws: the rows and which of its two controls are offered. */
-export interface WaitingStrip {
-  rows: DiscussionInboxRow[];
-  /** Every row that was read, which "Show all" names. */
-  total: number;
-  /** "Show all N": more discussions wait than the collapsed strip shows. */
-  showAll: boolean;
-  /** "Show fewer": the strip is expanded beyond its collapsed size. */
-  showFewer: boolean;
-}
-
-/**
- * The strip for the rows {@link stripRows} kept: at most {@link waitingCollapsedCount} rows while
- * collapsed, all that were read when expanded. With nothing to list there is no strip at all
- * (`null`), so Home stays calm.
- */
-export function waitingStrip(
-  items: ReadonlyArray<DiscussionInboxRow>,
-  expanded: boolean,
-): WaitingStrip | null {
-  if (items.length === 0) return null;
-  const rows = expanded ? [...items] : items.slice(0, waitingCollapsedCount);
-  return {
-    rows,
-    total: items.length,
-    showAll: !expanded && items.length > rows.length,
-    showFewer: expanded && rows.length > waitingCollapsedCount,
-  };
 }
 
 /** One row of the strip as it is drawn and spoken. */
@@ -103,4 +80,154 @@ export function waitingRow(item: DiscussionInboxRow, now: Date): WaitingRow {
       .filter((part) => part !== null)
       .join(", "),
   };
+}
+
+/** The action that resolves a waiting item, as its row names it. */
+export type ResolvingAction = "Answer" | "Review" | "Open";
+
+/**
+ * What Home offers for one item that needs the person (REQ-096.1): a question is answered in the
+ * row itself, a suggestion or proposal is reviewed where it lives, and a failed run or a paused
+ * queue is opened on its thread, where Continue conversation and the queue's Resume are. The core
+ * decides that the item waits and why (`attention`); this only names the one action.
+ */
+export function resolvingAction(attention: DiscussionAttention | null): ResolvingAction {
+  switch (attention) {
+    case "Question":
+      return "Answer";
+    case "Review":
+      return "Review";
+    case "RunFailed":
+    case "QueuePaused":
+    case null:
+      return "Open";
+  }
+}
+
+/** The rows of an inbox page that wait for the person, in the core's order. */
+export function needsYouRows(items: ReadonlyArray<DiscussionInboxRow>): DiscussionInboxRow[] {
+  return items.filter(({ discussion }) => waitsForPerson(discussion.group));
+}
+
+/** The rows of an inbox page whose agent is working now, in the core's order. */
+export function workingRows(items: ReadonlyArray<DiscussionInboxRow>): DiscussionInboxRow[] {
+  return items.filter(({ discussion }) => discussion.group === "Working");
+}
+
+/** A project discussion that carries a creation proposal waiting for review (SPEC-014). */
+export function isProposalRow({ discussion, specification_id }: DiscussionInboxRow): boolean {
+  return specification_id === null && discussion.attention === "Review";
+}
+
+/** The rows of a project’s inbox that are its own discussions, not those of its specifications. */
+export function projectDiscussionRows(items: ReadonlyArray<DiscussionInboxRow>): DiscussionInboxRow[] {
+  return items.filter(({ specification_id }) => specification_id === null);
+}
+
+/** One line of Needs you, Working or a project’s discussions. */
+export interface DiscussionLine {
+  id: string;
+  title: string;
+  /** What it needs, in a word: Question, Review, Failed, Paused or (a creation proposal) Proposal. */
+  kind: AttentionBadge | null;
+  /** The specification and project it is in, and when it last moved. */
+  caption: string;
+  /** The core's attention state; colours the kind. */
+  attention: DiscussionAttention | null;
+  /** The action that resolves it. */
+  action: ResolvingAction;
+  /** The row’s spoken name. */
+  spoken: string;
+}
+
+/** Words one inbox row for Home. */
+export function discussionLine(item: DiscussionInboxRow, now: Date): DiscussionLine {
+  const { discussion } = item;
+  const title = displayTitle(discussion.title);
+  const base = discussion.attention === null ? null : attentionBadge(discussion.attention);
+  const kind =
+    base !== null && isProposalRow(item)
+      ? { ...base, label: "Proposal", description: "The agent proposes a new specification" }
+      : base;
+  const time = activityTime(discussion.last_activity_at, now);
+  const caption = [item.specification_title, item.project_title, time?.text]
+    .filter((part): part is string => part !== null && part !== undefined)
+    .join(" · ");
+  return {
+    id: discussion.id,
+    title,
+    kind,
+    attention: discussion.attention,
+    caption,
+    action: resolvingAction(discussion.attention),
+    spoken: [title, kind?.description, caption]
+      .filter((part) => part !== undefined && part !== "")
+      .join(", "),
+  };
+}
+
+/** Recent specifications Home lists (Q2). */
+export const continueCount = 6;
+
+/** One entry of Continue: a recently read specification and the document it was left at. */
+export interface ContinueLine {
+  specificationId: string;
+  title: string;
+  /** The document it was left at, as the core’s inventory path. */
+  path: string;
+  /** The document’s file name and its project. */
+  caption: string;
+}
+
+/**
+ * Continue: the newest readings (one per specification, as the core lists them) of specifications
+ * the catalog shows and can open, at most {@link continueCount}. A reading of a specification that
+ * is archived, closed or unavailable is not offered: it could not be opened.
+ */
+export function continueLines(
+  recent: ReadonlyArray<DocumentReading>,
+  presentation: CatalogPresentation | null,
+): ContinueLine[] {
+  if (presentation === null) return [];
+  const lines: ContinueLine[] = [];
+  for (const reading of recent) {
+    const project = presentation.projects.find((candidate) =>
+      candidate.specifications.some((specification) => specification.id === reading.specification_id),
+    );
+    const specification = (project?.specifications ?? presentation.standalone_specs).find(
+      (candidate) => candidate.id === reading.specification_id,
+    );
+    if (specification === undefined || !specification.available) continue;
+    const file = reading.relative_path.split("/").at(-1) ?? reading.relative_path;
+    lines.push({
+      specificationId: specification.id,
+      title: specification.title,
+      path: reading.relative_path,
+      caption: project === undefined ? file : `${file} · ${project.label}`,
+    });
+    if (lines.length === continueCount) break;
+  }
+  return lines;
+}
+
+/** One row of a project page’s specification table. */
+export interface SpecificationLine {
+  id: string;
+  title: string;
+  /** Relative time of the last activity; `null` when the core reported none. */
+  activity: { text: string; full: string } | null;
+  available: boolean;
+}
+
+/** Words a project’s specifications, in the catalog’s order. */
+export function specificationLines(
+  specifications: ReadonlyArray<SpecificationRow>,
+  now: Date,
+): SpecificationLine[] {
+  return specifications.map((specification) => ({
+    id: specification.id,
+    title: specification.title,
+    activity: activityTime(specification.last_activity_at, now),
+    available: specification.available,
+  }));
 }

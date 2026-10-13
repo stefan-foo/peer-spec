@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AppCommand } from "../../app/appCommands";
+import { type AppCommand, appCommandLabels, commandShortcutLabel } from "../../app/appCommands";
 import type { CatalogPresentation, DiscussionSummary } from "../../generated/bindings";
 import {
   type PaletteEntry,
@@ -43,7 +43,7 @@ function rankedIds(entries: readonly PaletteEntry[], query: string): string[] {
 describe("ranking", () => {
   const entries = [
     command("show_activity", "Show activity", "Ctrl+Shift+A"),
-    command("toggle_sidebar", "Show or hide sidebar", "Ctrl+Alt+S"),
+    command("toggle_sidebar", "Show or hide sidebar", "Ctrl+B"),
     command("read_mode", "Read", "Ctrl+1"),
     specification("a", "Reading list", "Notes"),
     specification("b", "Sidebar redesign", "Peer Spec"),
@@ -97,6 +97,24 @@ describe("ranking", () => {
     const sections = rankPalette(entries, "sidebar");
     expect(sections.map((section) => section.group)).toEqual(["specifications", "commands"]);
     expect(sections.map((section) => section.heading)).toEqual(["Specifications", "Commands"]);
+  });
+});
+
+describe("application keymap", () => {
+  it("shows the Agent work and edit history accelerators from the shared commands", () => {
+    const entries = commandEntries(
+      () => true,
+      (id) => appCommandLabels[id],
+      commandShortcutLabel,
+    );
+    expect(entries.find((entry) => entry.id === "command:show_notifications")).toMatchObject({
+      label: "Agent work",
+      shortcut: "Ctrl+Shift+A",
+    });
+    expect(entries.find((entry) => entry.id === "command:show_activity")).toMatchObject({
+      label: "Show edit history",
+      shortcut: "Ctrl+Shift+N",
+    });
   });
 });
 

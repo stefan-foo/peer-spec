@@ -7,7 +7,7 @@
 //! and the refusal screen has no flow.
 //!
 //! The actions are the ones the interface has today: add a project or a specification, rename,
-//! close and refresh the selected project, search, show or hide the sidebar, and the reader's
+//! close and refresh the selected project, search, show or hide the navigator, and the reader's
 //! presentation, find, zoom and the move to the next or previous file of the specification. Later
 //! features add their items here, with their accelerators, in the same place.
 
@@ -29,6 +29,8 @@ const CLOSE_PROJECT: &str = "close_project";
 const REFRESH_PROJECT: &str = "refresh_project";
 const SEARCH_PROJECTS: &str = "search_projects";
 const TOGGLE_SIDEBAR: &str = "toggle_sidebar";
+const SHOW_NOTIFICATIONS: &str = "show_notifications";
+const SHOW_ACTIVITY: &str = "show_activity";
 const FIND_IN_DOCUMENT: &str = "find_in_document";
 const FIND_NEXT: &str = "find_next";
 const FIND_PREVIOUS: &str = "find_previous";
@@ -95,16 +97,30 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let toggle_sidebar = MenuItem::with_id(
         app,
         TOGGLE_SIDEBAR,
-        "Show or hide sidebar",
+        "Toggle navigator",
         true,
-        Some("CmdOrCtrl+Alt+S"),
+        Some("CmdOrCtrl+B"),
     )?;
     let search = MenuItem::with_id(
         app,
         SEARCH_PROJECTS,
         "Search projects and specifications",
         true,
-        Some("CmdOrCtrl+Alt+F"),
+        Some("CmdOrCtrl+Shift+F"),
+    )?;
+    let agent_work = MenuItem::with_id(
+        app,
+        SHOW_NOTIFICATIONS,
+        "Agent work",
+        true,
+        Some("CmdOrCtrl+Shift+A"),
+    )?;
+    let edit_history = MenuItem::with_id(
+        app,
+        SHOW_ACTIVITY,
+        "Show edit history",
+        true,
+        Some("CmdOrCtrl+Shift+N"),
     )?;
 
     let find = MenuItem::with_id(
@@ -202,6 +218,8 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &toggle_sidebar,
             &search,
+            &agent_work,
+            &edit_history,
             &PredefinedMenuItem::separator(app)?,
             &find,
             &find_next,

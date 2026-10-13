@@ -7,6 +7,7 @@ pub enum EditingMode {
     #[default]
     ParallelSessions,
     SequentialSessions,
+    /// One persistent specification session for every Ask and Edit, in submission order.
     SingleWorker,
 }
 /// Additional captured authority, independent of edit approval and execution order.
@@ -131,6 +132,8 @@ pub struct EditingJob {
     /// One-based place among the waiting jobs of the ordered queue (Queued, not Parallel), in queue
     /// order, including a paused queue; absent for any other job.
     pub queue_position: Option<u64>,
+    /// One-based place in One session, counting an active request before waiting requests.
+    pub session_position: Option<u64>,
     /// The job's state needs the person's attention ([`EditingJobState::needs_attention`]).
     pub needs_attention: bool,
     /// `revise_queued_edit` admits this job: an ordered job of an ordered specification in a
@@ -175,6 +178,11 @@ pub struct EditingActivity {
     pub mode_change_pending: bool,
     pub options: EditingOptions,
     pub uses_app_default: bool,
+    /// Effective specification approval before any discussion override; resolved by the core.
+    pub automatically_apply_edits: bool,
+    /// The specification's own "Auto-accept edits", or `None` while it follows the app's agent edit
+    /// preference. Independent of [`Self::options`]: setting it never pins the other options.
+    pub automatically_apply_edits_override: Option<bool>,
     pub jobs: Vec<EditingJob>,
     /// Why a paused ordered queue does not continue; absent when the queue runs, is empty of
     /// blocking jobs or the specification runs Parallel sessions.

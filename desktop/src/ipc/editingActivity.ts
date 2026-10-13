@@ -20,6 +20,22 @@ export function saveSpecificationEditingOptions(
   return call("save_specification_editing_options", { specification_id: specificationId, options, revision });
 }
 
+/**
+ * `save_specification_automatic_edit_approval`: the specification's own "Auto-accept edits", or
+ * `null` to follow the app's edit approval again; the specification's other options are unchanged.
+ */
+export function saveSpecificationAutomaticEditApproval(
+  specificationId: string,
+  value: boolean | null,
+  revision: number,
+): Promise<EditingActivity> {
+  return call("save_specification_automatic_edit_approval", {
+    specification_id: specificationId,
+    value,
+    revision,
+  });
+}
+
 /** `select_editing_mode`: the core applies the mode when existing editing work settles. */
 export function selectEditingMode(
   specificationId: string,
@@ -45,6 +61,18 @@ export function resumeEditingQueue(
     revision,
     continue_after_failure: continueAfterFailure,
   });
+}
+
+/**
+ * `next_worker_context`: the context One session gives its next request: compacted (`compact`,
+ * where the worker's provider can compact) or fresh. Starts no provider.
+ */
+export function nextWorkerContext(
+  specificationId: string,
+  revision: number,
+  compact: boolean,
+): Promise<EditingActivity> {
+  return call("next_worker_context", { specification_id: specificationId, revision, compact });
 }
 
 /** `cancel_queued_edit`: removes a waiting request; its comment stays in the discussion. */

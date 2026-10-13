@@ -23,7 +23,7 @@
   color: var(--color-text-secondary);
   background: var(--color-control);
   border: 1px solid var(--color-toolbar);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   box-shadow: 0 0 0 0.5px var(--color-control-border);
 }
 
@@ -50,7 +50,7 @@
   height: 7px;
   background: var(--color-accent);
   border: 1.5px solid var(--color-toolbar);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .avatar[data-self][data-connected]::after {
@@ -112,7 +112,7 @@
   width: 7px;
   height: 7px;
   background: var(--color-accent);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .shared-by[data-link="Reconnecting"] .shared-by-dot,
@@ -333,7 +333,7 @@
 /* The joined specification's checkout in the sidebar footer, styled like the Git control. */
 .linked-checkout {
   display: flex;
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   gap: var(--space-3);
   align-items: center;
   min-width: 0;
@@ -362,4 +362,4 @@
   font-size: var(--font-size-title1);
 }
 
-/* Narrow windows: the avatar row leaves first, then the labels shrink (see WindowToolbar.css). */
+/* Narrow windows: the avatar row leaves first, then the labels shrink (see TitleBar.css). */

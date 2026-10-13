@@ -56,7 +56,7 @@ pub async fn preview_agent_prompt(
     .await
 }
 
-/// The saved refiner instructions and model (`null` until a model is chosen). Reads local
+/// The saved refiner instructions and inherit/explicit model choice. Reads local
 /// settings only; only an absent file selects the defaults.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn prompt_refinement_settings(

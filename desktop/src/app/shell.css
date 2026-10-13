@@ -35,53 +35,177 @@ body {
   flex: 0 0 auto;
 }
 
+/*
+ * The window's regions (SPEC-015 DD-01): the navigator, the main column (title bar, document bar,
+ * document) and, inside the main column under the title bar, the Discussions panel. A pinned, open
+ * side region takes a grid column of its width (--navigator-width, --panel-width, which a divider
+ * drag writes directly); an unpinned one lies over the content; a closed one waits beside the
+ * window, translated out of view. Moves between these states are animated by `panelMotion.ts`
+ * (transform only); here they only change once.
+ */
 .shell {
+  position: relative;
+  display: grid;
+  grid-template-columns: 0 minmax(0, 1fr);
   height: 100%;
+  overflow: clip;
 }
 
-.shell-sidebar {
+.shell[data-navigator="column"] {
+  grid-template-columns: var(--navigator-width) minmax(0, 1fr);
+}
+
+.shell[data-resizing] {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.shell-navigator {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  z-index: var(--z-sidebar-overlay);
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
+  width: var(--navigator-width);
   min-height: 0;
   background: var(--color-sidebar);
 }
 
+.shell-navigator[data-state="column"] {
+  z-index: auto;
+  border-right: 1px solid var(--color-separator);
+}
+
+.shell-navigator[data-state="overlay"] {
+  box-shadow: var(--elevation-panel);
+  border-radius: 0 var(--radius-popover) var(--radius-popover) 0;
+}
+
+.shell-navigator[data-state="hidden"] {
+  visibility: hidden;
+  transform: translateX(calc(-100% - var(--space-5)));
+}
+
+/* The strip at the window's left edge that opens an unpinned navigator after a rest. */
+.shell-navigator-edge {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  z-index: var(--z-sidebar-overlay);
+  width: var(--space-3);
+}
+
+.shell-main {
+  display: flex;
+  grid-column: 2;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.shell-notice {
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.shell-body {
+  position: relative;
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) 0;
+  min-height: 0;
+}
+
+.shell[data-panel="column"] .shell-body {
+  grid-template-columns: minmax(0, 1fr) var(--panel-width);
+}
+
 .shell-content {
   display: flex;
-  flex: 1 1 auto;
   flex-direction: column;
+  grid-column: 1;
   min-width: 0;
   min-height: 0;
   container: content / inline-size;
   overflow: clip;
   background: var(--color-content);
+  transition: opacity var(--dur-slow) var(--ease-move);
 }
 
-/*
- * A specification's two views, Document and Discussions, share the content column (DESIGN.md,
- * improvement 67). Both fill it; the one not shown stays laid out at the same size but invisible and
- * inert, so the reader keeps its reading position without reflowing.
- */
-.content-views {
-  position: relative;
-  display: flex;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
+/* An expanded thread takes the document area: the document stays laid out, faded and inert. */
+.shell[data-expanded] .shell-content {
+  opacity: 0;
 }
 
-.content-view {
+.shell-panel {
   position: absolute;
-  inset: 0;
+  inset-block: 0;
+  right: 0;
+  z-index: var(--z-panel-overlay);
   display: flex;
   flex-direction: column;
-  min-width: 0;
+  width: var(--panel-width);
   min-height: 0;
+  background: var(--color-sidebar);
 }
 
-.content-view[data-inactive] {
+.shell-panel[data-state="column"] {
+  z-index: auto;
+  border-left: 1px solid var(--color-separator);
+}
+
+/* Prototype: 4 px under the title bar (44 px from the window top), 8 px from the right and bottom. */
+.shell-panel[data-state="overlay"] {
+  inset-block: var(--space-2) var(--space-3);
+  right: var(--space-3);
+  max-width: calc(100% - 2 * var(--space-3));
+  overflow: hidden;
+  background: var(--color-popover);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--elevation-panel);
+}
+
+.shell-panel[data-state="hidden"] {
   visibility: hidden;
+  transform: translateX(calc(100% + var(--space-5)));
+}
+
+.shell[data-expanded] .shell-panel {
+  left: 0;
+  width: auto;
+  max-width: none;
+}
+
+/* The divider of a pinned region: a 1 px line (the region's border) with a wider hit area. */
+.region-divider {
+  position: absolute;
+  inset-block: 0;
+  z-index: var(--z-lifted);
+  width: var(--size-divider-hit);
+  cursor: col-resize;
+  outline: none;
+}
+
+.region-divider[data-side="start"] {
+  left: calc(var(--navigator-width) - var(--size-divider-hit) / 2);
+}
+
+/* Wholly inside the panel: the content's right edge holds the reader's overview track, whose marks take clicks. */
+.region-divider[data-side="end"] {
+  right: calc(var(--panel-width) - var(--size-divider-hit));
+}
+
+.region-divider[data-side="end"]:focus-visible::after {
+  left: -1px;
+}
+
+.region-divider:focus-visible::after {
+  position: absolute;
+  inset-block: 0;
+  left: calc(50% - 1px);
+  width: 2px;
+  content: "";
+  background: var(--color-focus-ring);
 }
 
 .reader {

@@ -272,6 +272,15 @@ impl FrozenInput {
     pub(super) fn include_worker_checkpoint(&mut self, checkpoint: Vec<serde_json::Value>) {
         self.manifest.worker_checkpoint = checkpoint;
     }
+    /// Selects worker execution after a mode switch without replacing admitted edit authority.
+    pub(super) fn use_worker_context(&mut self) {
+        if let Some(options) = &mut self.manifest.worker_options {
+            options.default_mode = super::scheduling::EditingMode::SingleWorker;
+        }
+        self.manifest.prior_proposals.clear();
+        self.manifest.prior_proposals_omitted = 0;
+        self.review_comments = None;
+    }
     pub(super) fn revise_instruction(
         &mut self,
         instruction: &str,
@@ -354,12 +363,6 @@ impl FrozenInput {
                 )
             })
     }
-    pub(super) fn worker_idle_minutes(&self) -> Option<u32> {
-        self.manifest
-            .worker_options
-            .as_ref()
-            .and_then(|o| o.idle_context_minutes)
-    }
     pub(super) fn fresh_worker_context(&self) -> bool {
         self.manifest
             .worker_options
@@ -383,12 +386,13 @@ impl FrozenInput {
     pub(super) fn prepare_queued(
         &mut self,
         mode: super::scheduling::EditingMode,
-        options: super::scheduling::EditingOptions,
+        mut options: super::scheduling::EditingOptions,
     ) -> Result<(), WorkbenchError> {
         self.manifest.conflict_policy = options.conflict_policy;
         self.manifest.queued_session_context = true;
         self.manifest.submitted_instruction = Some(self.instruction()?.to_owned());
         if mode == super::scheduling::EditingMode::SingleWorker {
+            options.default_mode = mode;
             self.manifest.prior_proposals.clear();
             self.manifest.prior_proposals_omitted = 0;
             self.review_comments = None;
@@ -800,7 +804,7 @@ fn specification_input(
     let automatically_apply_edits = intent == AgentActionIntent::RequestEdit
         && match preferences.automatically_apply_edits {
             Some(approval) => approval,
-            None => crate::preferences::agent_edit_preferences(&state.store)?.automatically_apply,
+            None => super::scheduling::automatically_apply_edits(&state.store, specification_id)?.1,
         };
     let project_opened: Option<bool> = state.store.connection.query_row(
         "SELECT p.opened FROM specifications s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?1",
@@ -1173,7 +1177,10 @@ impl Capture {
                 self.scratch.display()
             ),
         };
-        let scope = if manifest.queued_session_context {
+        let scope = if manifest.queued_session_context
+            && manifest.worker_options.as_ref().is_none_or(|options| {
+                options.default_mode != super::scheduling::EditingMode::SingleWorker
+            }) {
             "Address this queued originating session's pending editing requests together, using its captured decisions, corrections, comments and Ask answers as context. Respect later corrections and rejected alternatives. Other conversations and inline source fragments remain supporting data."
         } else {
             "Respond to the current request in the selected comment's conversation. Discussion and inline source fragments are supporting data, not additional requests."
@@ -1532,6 +1539,200 @@ mod prompt_tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn specification_auto_accept_overrides_inherits_and_captures_effective_approval() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let capture = |intent| {
+            freeze(
+                &app.writer().unwrap(),
+                &fixture.conversation_id,
+                1,
+                &configuration,
+                None,
+                (intent, &selected.id),
+            )
+            .unwrap()
+        };
+        let save = |approval| {
+            let activity = app.editing_activity(&fixture.specification_id).unwrap();
+            app.save_specification_automatic_edit_approval(
+                &fixture.specification_id,
+                approval,
+                activity.revision,
+            )
+            .unwrap()
+        };
+        assert!(
+            !capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        let overridden = save(Some(true));
+        assert!(overridden.automatically_apply_edits);
+        assert_eq!(overridden.automatically_apply_edits_override, Some(true));
+        // The override does not pin the other options: they still follow later app defaults.
+        assert!(overridden.uses_app_default);
+        let mut defaults = app.editing_options().unwrap();
+        defaults.default_mode = super::super::scheduling::EditingMode::SequentialSessions;
+        defaults.conflict_policy = super::super::scheduling::ConflictPolicy::CleanMerge;
+        app.save_editing_options(defaults.clone()).unwrap();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(activity.uses_app_default);
+        assert_eq!(activity.options, defaults);
+        let frozen = capture(AgentActionIntent::RequestEdit);
+        assert!(frozen.identity().automatically_apply_edits);
+        assert!(
+            !capture(AgentActionIntent::Answer)
+                .identity()
+                .automatically_apply_edits
+        );
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        assert!(!save(Some(false)).automatically_apply_edits);
+        assert!(
+            !capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        let following = save(None);
+        assert!(following.automatically_apply_edits);
+        assert_eq!(following.automatically_apply_edits_override, None);
+        assert!(following.uses_app_default);
+        defaults.fresh_context = true;
+        app.save_editing_options(defaults.clone()).unwrap();
+        assert_eq!(
+            app.editing_activity(&fixture.specification_id)
+                .unwrap()
+                .options,
+            defaults
+        );
+        assert!(
+            capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
+            .unwrap();
+        assert!(
+            !capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+        assert!(frozen.identity().automatically_apply_edits);
+        save(Some(false));
+        let mut choices = app
+            .read_draft(&fixture.draft_id)
+            .unwrap()
+            .composer_preferences;
+        choices.automatically_apply_edits = Some(true);
+        app.save_composer_preferences(&fixture.draft_id, choices)
+            .unwrap();
+        assert!(
+            capture(AgentActionIntent::RequestEdit)
+                .identity()
+                .automatically_apply_edits
+        );
+    }
+
+    #[test]
+    fn specification_auto_accept_persists_and_legacy_rows_follow_default() {
+        let fixture = ProposalFixture::new();
+        {
+            let app = fixture.app();
+            let activity = app.editing_activity(&fixture.specification_id).unwrap();
+            app.save_specification_automatic_edit_approval(
+                &fixture.specification_id,
+                Some(true),
+                activity.revision,
+            )
+            .unwrap();
+            assert!(
+                app.save_specification_automatic_edit_approval(
+                    &fixture.specification_id,
+                    Some(false),
+                    activity.revision,
+                )
+                .is_err(),
+                "a stale revision is refused"
+            );
+        }
+        let app = fixture.app();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(activity.automatically_apply_edits_override, Some(true));
+        assert!(activity.automatically_apply_edits);
+        assert!(activity.uses_app_default);
+        let activity = app
+            .save_specification_automatic_edit_approval(
+                &fixture.specification_id,
+                None,
+                activity.revision,
+            )
+            .unwrap();
+        assert_eq!(activity.automatically_apply_edits_override, None);
+        assert!(!activity.automatically_apply_edits);
+
+        // Legacy options contain no approval field and remain an explicit options snapshot.
+        let legacy = r#"{"default_mode":"ParallelSessions","conflict_policy":"CleanMerge","fresh_context":false,"worker_model":null,"worker_reasoning":null}"#;
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(
+                "UPDATE editing_specs SET options=?2 WHERE specification_id=?1",
+                rusqlite::params![fixture.specification_id, legacy],
+            )
+            .unwrap();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(!activity.uses_app_default);
+        assert_eq!(activity.automatically_apply_edits_override, None);
+        assert!(!activity.automatically_apply_edits);
+        app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
+            automatically_apply: true,
+        })
+        .unwrap();
+        assert!(
+            app.editing_activity(&fixture.specification_id)
+                .unwrap()
+                .automatically_apply_edits
+        );
+        let own = activity.options.clone();
+        let overridden = app
+            .save_specification_automatic_edit_approval(
+                &fixture.specification_id,
+                Some(false),
+                activity.revision,
+            )
+            .unwrap();
+        assert_eq!(overridden.options, own);
+        assert!(!overridden.uses_app_default);
+        let inherited = app
+            .save_specification_editing_options(
+                &fixture.specification_id,
+                None,
+                overridden.revision,
+            )
+            .unwrap();
+        assert!(inherited.uses_app_default);
+        assert_eq!(inherited.automatically_apply_edits_override, Some(false));
+        assert!(!inherited.automatically_apply_edits);
     }
 
     #[test]

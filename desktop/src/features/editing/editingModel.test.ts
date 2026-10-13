@@ -8,14 +8,14 @@ import {
   pauseSummary,
   pendingJobsOf,
   receiptJobOf,
-  waitingJobOf,
 } from "./editingModel";
 
 describe("agent modes", () => {
-  it("offers only the two modes the desktop app supports, in sentence case", () => {
+  it("offers the three modes of a specification, in sentence case", () => {
     expect(modeChoices.map((choice) => [choice.value, choice.label])).toEqual([
-      ["ParallelSessions", "At the same time"],
-      ["SequentialSessions", "One at a time"],
+      ["ParallelSessions", "Separate sessions"],
+      ["SequentialSessions", "Separate sessions, edits in order"],
+      ["SingleWorker", "One session"],
     ]);
   });
 });
@@ -32,7 +32,6 @@ describe("a discussion's requests", () => {
   it("lists the discussion's waiting requests as pending items in queue order", () => {
     expect(pendingJobsOf(snapshot, "chat").map((pending) => pending.job_id)).toEqual(["first", "second"]);
     expect(pendingJobsOf(snapshot, null)).toEqual([]);
-    expect(waitingJobOf(snapshot, "chat")?.job_id).toBe("first");
   });
 
   it("gives a status line only to the newest request that no longer waits", () => {

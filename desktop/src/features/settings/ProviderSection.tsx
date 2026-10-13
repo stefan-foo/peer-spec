@@ -1,6 +1,7 @@
 import { type ReactElement, type ReactNode, useCallback, useState } from "react";
 
 import { Button, InfoButton, InlineNotice, Switch } from "../../components";
+import { pluralize } from "../../components/pluralize";
 import type { ProviderKind, ProviderStatus } from "../../generated/bindings";
 import { chooseProgramFile } from "../../ipc/agentSettings";
 import { describeFailure } from "../../ipc/host";
@@ -41,11 +42,12 @@ const executableInfo: Readonly<Record<ProviderKind, string>> = {
 };
 
 /**
- * One provider on the Agent page, presented the same way for every provider: a header with the
- * name, the state (Ready, Not installed, Not signed in, Too old, Off) with its version and the
- * on switch; while it is on, its executable (found automatically, or chosen with the native file
+ * One provider on the Agent page, presented the same way for every provider: one line with a
+ * state dot, the name, the state (Ready, Not installed, Not signed in, Too old, Off) with its
+ * version, the number of models, its program, Check and the on switch; while it is on, a
+ * disclosure holds the executable's actions (found automatically, or chosen with the native file
  * dialog and reset to automatic) and the models it offers; and, when it cannot run turns, what
- * resolves that. Turning it off hides its models everywhere and starts nothing (SPEC-010 E14).
+ * resolves that stays visible. Turning it off hides its models everywhere and starts nothing (SPEC-010 E14).
  * Credentials are never collected: sign-in happens in the provider itself.
  */
 export function ProviderSection({
@@ -95,6 +97,7 @@ export function ProviderSection({
   const shownPath = chosenPath ?? status?.executable_path ?? null;
   const busy = saving || settings === null;
   const found = shownPath !== null && shownPath !== "";
+  const dot = !enabled || checking ? undefined : line.unavailable ? "unavailable" : "ready";
 
   // Find asks every provider to be checked again; a check that ends without a program says so.
   const findFailed = findAsked && !checking && !found && enabled;
@@ -102,6 +105,7 @@ export function ProviderSection({
   return (
     <section className="agent-provider" aria-label={name}>
       <div className="agent-provider-line">
+        <span className="agent-provider-dot" data-state={dot} aria-hidden="true" />
         <span className="agent-provider-name">{name}</span>
         <span
           className="agent-provider-state"
@@ -109,7 +113,10 @@ export function ProviderSection({
         >
           {enabled ? line.text : "Off"}
         </span>
-        <span className="settings-spacer" />
+        {enabled && modelNames.length > 0 && (
+          <span className="agent-provider-state">{pluralize(modelNames.length, "model")}</span>
+        )}
+        <span className="agent-provider-path">{enabled && found && <PathText path={shownPath} />}</span>
         {enabled && (
           <Button size="small" disabled={checking} onClick={onCheck}>
             Check
@@ -126,60 +133,63 @@ export function ProviderSection({
       </div>
       {enabled && (
         <>
-          <div className="agent-provider-detail" data-stacked="true">
-            <span className="agent-provider-label">Program</span>
-            <span className="agent-provider-value">
-              {found ? (
-                <PathText path={shownPath} />
-              ) : (
-                <span className="settings-caption">{checking ? "Looking…" : "Not found"}</span>
-              )}
-            </span>
-            <span className="agent-provider-actions">
-              {chosenPath !== null ? (
-                <Button
-                  size="small"
-                  disabled={busy}
-                  onClick={() => {
-                    if (settings !== null) void save({ ...settings, executable_path: null });
-                  }}
-                >
-                  Reset to automatic
+          <details className="settings-details agent-provider-more">
+            <summary>Program and models</summary>
+            <div className="agent-provider-detail" data-stacked="true">
+              <span className="agent-provider-label">Program</span>
+              <span className="agent-provider-value">
+                {found ? (
+                  <PathText path={shownPath} />
+                ) : (
+                  <span className="settings-caption">{checking ? "Looking…" : "Not found"}</span>
+                )}
+              </span>
+              <span className="agent-provider-actions">
+                {chosenPath !== null ? (
+                  <Button
+                    size="small"
+                    disabled={busy}
+                    onClick={() => {
+                      if (settings !== null) void save({ ...settings, executable_path: null });
+                    }}
+                  >
+                    Reset to automatic
+                  </Button>
+                ) : (
+                  <Button
+                    size="small"
+                    disabled={busy || checking}
+                    onClick={() => {
+                      setFindAsked(true);
+                      onCheck();
+                    }}
+                  >
+                    Find
+                  </Button>
+                )}
+                <Button size="small" disabled={busy} onClick={() => void choose()}>
+                  Choose…
                 </Button>
-              ) : (
-                <Button
-                  size="small"
-                  disabled={busy || checking}
-                  onClick={() => {
-                    setFindAsked(true);
-                    onCheck();
-                  }}
-                >
-                  Find
-                </Button>
-              )}
-              <Button size="small" disabled={busy} onClick={() => void choose()}>
-                Choose…
-              </Button>
-              <InfoButton title={`About the ${name} program`} details={executableInfo[provider]} />
-            </span>
-          </div>
-          <div className="agent-provider-detail">
-            <span className="agent-provider-label">Models</span>
-            <span className="agent-provider-value settings-secondary">
-              {modelNames.length > 0
-                ? modelNames.join(", ")
-                : checking
-                  ? "Loading…"
-                  : "None available. Models are listed once the provider is ready."}
-            </span>
-            <span className="agent-provider-actions">
-              <InfoButton
-                title={`About ${name} models`}
-                details={`${name}'s models appear in the composer's model menu while it is on. Turn it off to hide them; saved choices that name them are kept but cannot send.`}
-              />
-            </span>
-          </div>
+                <InfoButton title={`About the ${name} program`} details={executableInfo[provider]} />
+              </span>
+            </div>
+            <div className="agent-provider-detail">
+              <span className="agent-provider-label">Models</span>
+              <span className="agent-provider-value settings-secondary">
+                {modelNames.length > 0
+                  ? modelNames.join(", ")
+                  : checking
+                    ? "Loading…"
+                    : "None available. Models are listed once the provider is ready."}
+              </span>
+              <span className="agent-provider-actions">
+                <InfoButton
+                  title={`About ${name} models`}
+                  details={`${name}'s models appear in the composer's model menu while it is on. Turn it off to hide them; saved choices that name them are kept but cannot send.`}
+                />
+              </span>
+            </div>
+          </details>
           {findFailed && (
             <InlineNotice title={`${name} program not found`}>
               Peer Spec could not find the {name} program on this computer. Install {name}, or choose the path

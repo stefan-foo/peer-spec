@@ -28,8 +28,8 @@ export async function addFixtureProject(app) {
   await window.waitForName(`Git branches and worktrees for ${FIXTURE_PROJECT_NAME}, main`, { role: "button", timeout: 20_000 });
 }
 
-/** The title bar's document tabs: the conventional documents' quick tabs, then the switcher (an icon, so no text, while a quick tab is shown). */
-export const FIXTURE_FILE_TABS = ["Requirements", "Design", "Tasks", ""];
+/** The document bar's tabs: the conventional documents' quick tabs, then the Documents pop-up ("More" while a quick tab is shown). */
+export const FIXTURE_FILE_TABS = ["Requirements", "Design", "Tasks", "More"];
 
 /** The label of the document tabs' selected tab, or null while none is selected. */
 export function selectedFileTab(window) {
@@ -37,31 +37,29 @@ export function selectedFileTab(window) {
 }
 
 /**
- * What the title bar holds, read in the page: the app name, whether the specification title, the
- * file strip, the presentation control and the View menu are drawn, and the labels of its buttons.
+ * What the title bar and the document bar hold, read in the page: the breadcrumb's text, whether
+ * the specification switcher and the document bar are drawn, and the labels of the title bar's buttons.
  */
 export function titleBarContents(window) {
   return window.evaluate(`(() => {
     const bar = document.querySelector(".titlebar-content");
     return {
-      appName: bar.querySelector(".toolbar-app-name")?.textContent ?? null,
-      title: bar.querySelector(".toolbar-title") !== null,
-      strip: bar.querySelector(".file-strip") !== null,
-      presentation: bar.querySelector('[data-presentation="toggle"]') !== null,
-      view: bar.querySelector('button[aria-label="View"]') !== null,
+      location: bar.querySelector(".titlebar-crumb")?.textContent ?? null,
+      switcher: bar.querySelector(".titlebar-crumb-specification") !== null,
+      documentBar: document.querySelector(".document-bar") !== null,
       buttons: [...bar.querySelectorAll("button")].map((button) => button.getAttribute("aria-label")),
     };
   })()`);
 }
 
-/** Fails unless the title bar holds only the app name and the panel tools, as on Home: no document tools. */
+/** Fails unless the title bar names Home and there is no switcher or document bar, as on Home. */
 export function assertHomeTitleBar(contents) {
-  if (contents.appName !== "Peer Spec") {
-    throw new StepFailure(`The title bar names the app ${JSON.stringify(contents.appName)}; expected "Peer Spec".`);
+  if (contents.location !== "Home") {
+    throw new StepFailure(`The title bar's breadcrumb reads ${JSON.stringify(contents.location)}; expected "Home".`);
   }
-  const tools = ["title", "strip", "presentation", "view"].filter((tool) => contents[tool]);
+  const tools = ["switcher", "documentBar"].filter((tool) => contents[tool]);
   if (tools.length > 0) {
-    throw new StepFailure(`Home's title bar draws document tools: ${tools.join(", ")} (buttons: ${contents.buttons.join(", ")}).`);
+    throw new StepFailure(`Home's title bar draws specification tools: ${tools.join(", ")} (buttons: ${contents.buttons.join(", ")}).`);
   }
 }
 
@@ -69,18 +67,132 @@ export function assertHomeTitleBar(contents) {
 export const READER_FRAME = "iframe.content-surface-frame";
 
 /**
- * Opens `document` (its file name in the project tree) of the fixture specification and waits
- * until the reader's content surface shows `heading`, its first heading.
+ * Opens `document` (a conventional file name such as requirements.md, shown as a quick tab named
+ * "Requirements") of the fixture specification and waits until the reader's content surface shows
+ * `heading`, its first heading. The navigator lists no documents (SPEC-015 REQ-087.3): the
+ * specification is selected in the tree and the document chosen in the title bar's file strip.
  */
 export async function openFixtureDocument(window, document, heading) {
-  const specification = `[role=treeitem][aria-label=${JSON.stringify(FIXTURE_SPECIFICATION)}]`;
-  // Selecting the specification expands it; a second click would collapse it again.
-  const expanded = await window.evaluate(`document.querySelector(${JSON.stringify(specification)})?.getAttribute("aria-expanded") === "true"`);
-  if (!expanded) await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
-  await window.clickByName(document, { role: "treeitem" });
+  await window.clickByName(FIXTURE_SPECIFICATION, { role: "treeitem" });
+  const tab = document.replace(/.md$/, "").replace(/^./, (letter) => letter.toUpperCase());
+  await window.waitUntil(`the ${tab} tab`, async () => (await selectedFileTab(window)) !== null, { timeout: 20_000 });
+  if ((await selectedFileTab(window)) !== tab) await window.clickByName(tab, { role: "tab" });
   await window.waitUntil(
     `the reader to show ${JSON.stringify(heading)}`,
     () => window.evaluateInFrame(READER_FRAME, `document.querySelector("h1")?.textContent.includes(${JSON.stringify(heading)}) ?? false`),
     { timeout: 20_000 },
   );
+}
+
+/** The floating composer that pointing at a target opens (SPEC-015 REQ-090.4). */
+export const POINTED_COMPOSER = ".comment-composer";
+
+/**
+ * Comment anywhere (SPEC-015 REQ-090): with focus in the reader frame, presses `key` (c, a or e)
+ * to enter that pointer mode, moves the real mouse over `word` (its first whole occurrence in the
+ * first paragraph), waits for the target box to box it, and clicks it. Returns once the floating
+ * composer is open.
+ */
+export async function pointAtWord(window, key, word) {
+  const modes = { c: "comment", a: "ask", e: "edit" };
+  // A click on the first heading puts keyboard focus in the frame without choosing anything.
+  const heading = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(READER_FRAME)}).getBoundingClientRect();
+    return { x: rect.left + 80, y: rect.top + 40 };
+  })()`);
+  await window.clickAt(heading.x, heading.y);
+  await window.press(key);
+  await window.waitUntil(`the reader to enter ${modes[key]} pointer mode`, () =>
+    window.evaluateInFrame(READER_FRAME, `document.documentElement.dataset.pointerMode === ${JSON.stringify(modes[key])}`),
+  );
+  const box = await window.evaluateInFrame(READER_FRAME, `(() => {
+    const paragraph = document.querySelector("#document p");
+    const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const match = [...node.data.matchAll(/[A-Za-z]+/g)].find((candidate) => candidate[0] === ${JSON.stringify(word)});
+      if (match === undefined) continue;
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + ${JSON.stringify(word)}.length);
+      const rect = range.getBoundingClientRect();
+      return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    }
+    return null;
+  })()`);
+  if (box === null) throw new StepFailure(`The first paragraph has no word ${JSON.stringify(word)}.`);
+  const frame = await window.evaluate(`(() => {
+    const rect = document.querySelector(${JSON.stringify(READER_FRAME)}).getBoundingClientRect();
+    return { x: rect.left, y: rect.top };
+  })()`);
+  await window.hoverAt(frame.x + box.x, frame.y + box.y);
+  await window.waitUntil(`the target box to box ${JSON.stringify(word)}`, () =>
+    window.evaluateInFrame(READER_FRAME, `document.querySelector(".pointer-target-box.pointer-target-visible")?.dataset.kind === "text"`),
+  );
+  await window.clickAt(frame.x + box.x, frame.y + box.y);
+  await window.waitForSelector(`${POINTED_COMPOSER} .composer textarea`);
+}
+
+/** The Discussions panel (SPEC-015 DD-01) and its toggle in the title bar. */
+export const PANEL = "#shell-panel";
+export const PANEL_TOGGLE = ".titlebar-content .titlebar-panel-toggle button";
+/** The panel's list, laid out (hidden) under an open thread. */
+export const PANEL_LIST = `${PANEL} .discussions-panel-list`;
+/** The thread the panel drilled into. */
+export const PANEL_THREAD = `${PANEL} .discussions-panel-thread`;
+
+/** How the panel is drawn: `column`, `overlay` or `hidden`. */
+export function panelState(window) {
+  return window.evaluate(`document.querySelector(${JSON.stringify(PANEL)})?.dataset.state ?? null`);
+}
+
+/** Shows the Discussions panel (its saved state may already show it) and waits until it is drawn (an open thread hides its header). */
+export async function showDiscussionsPanel(window) {
+  if ((await panelState(window)) === "hidden") await window.click(PANEL_TOGGLE);
+  await window.waitUntil("the Discussions panel to be shown", async () => (await panelState(window)) !== "hidden");
+  await window.waitForSelector(`${PANEL} .discussions-panel`);
+}
+
+/**
+ * Pins the shown Discussions panel beside the document (a new data directory starts with it
+ * floating) and waits until it is a column.
+ */
+export async function pinDiscussionsPanel(window) {
+  if ((await panelState(window)) === "overlay") await window.clickByName("Pin panel", { role: "button" });
+  await window.waitUntil("the Discussions panel to be pinned", async () => (await panelState(window)) === "column");
+}
+
+/** Returns the panel to its list when it shows a thread. */
+export async function showPanelList(window) {
+  const inThread = await window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) !== null`);
+  if (inThread) await window.clickByName("Back to list", { role: "button" });
+  await window.waitUntil("the panel's list", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) === null`),
+  );
+}
+
+/** The labels of the composer's mode control, by the mode the core knows (Edit is the agent mode). */
+const MODE_LABELS = { comment: "Comment", ask: "Ask", agent: "Edit" };
+
+const modeRadios = (scope) => `${scope} [role="radiogroup"][aria-label="Message mode"] [role="radio"]`;
+
+/** The mode (comment, ask or agent) the composer inside `scope` is set to; null when it has no mode control. */
+export function messageMode(window, scope) {
+  return window.evaluate(`(() => {
+    const labels = ${JSON.stringify(MODE_LABELS)};
+    const checked = document.querySelector(${JSON.stringify(`${modeRadios(scope)}[aria-checked="true"]`)});
+    if (checked === null) return null;
+    return Object.keys(labels).find((mode) => labels[mode] === checked.textContent) ?? null;
+  })()`);
+}
+
+/** Chooses `mode` (comment, ask or agent) in the composer inside `scope`'s segmented mode control. */
+export async function setMessageMode(window, scope, mode) {
+  const done = await window.evaluate(`(() => {
+    const label = ${JSON.stringify(MODE_LABELS[mode])};
+    const radio = [...document.querySelectorAll(${JSON.stringify(modeRadios(scope))})].find((entry) => entry.textContent === label);
+    if (radio === undefined) return false;
+    radio.click();
+    return true;
+  })()`);
+  if (!done) throw new StepFailure(`No ${MODE_LABELS[mode]} segment of the Message mode control in ${scope}.`);
 }

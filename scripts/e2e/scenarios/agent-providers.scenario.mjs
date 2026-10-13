@@ -7,6 +7,9 @@ import {
   addFixtureProject,
   FIXTURE_PROJECT_NAME,
   openFixtureDocument,
+  PANEL,
+  PANEL_THREAD,
+  showDiscussionsPanel,
 } from "./fixture-project.mjs";
 
 export const name = "agent-providers";
@@ -18,7 +21,7 @@ const checked = (window, label) =>
 
 async function openAgentSettings(window) {
   await window.press(",", { ctrl: true });
-  await window.waitForSelector("dialog.settings-dialog");
+  await window.waitForSelector(".settings-view");
   await window.clickByName("Agent", { role: "option" });
   await window.waitForSelector(SWITCH("Use Claude Code"));
   // The switch is disabled until the saved settings are read.
@@ -29,7 +32,7 @@ async function openAgentSettings(window) {
 
 async function closeSettings(window) {
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
 }
 
 async function expectChecked(window, label, expected) {
@@ -77,32 +80,24 @@ export async function run(app) {
   await expectChecked(window, "Use Codex", false);
   await closeSettings(window);
 
-  // The toolbar's presentation toggles and Home's icon.
+  // The document bar's Read | Source control. The Home row leads with a house icon (prototype `ic("home")`).
   const homeIcon = await window.evaluate(`document.querySelector("button.sidebar-home-row svg.ps-icon") !== null`);
   if (!homeIcon) throw new StepFailure("The Home row draws no icon.");
-  await window.click(`[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_PROJECT_NAME)}] .tree-disclosure`);
   await window.screenshot("03b-before-document");
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
-  const TOGGLE = ".titlebar-content [data-presentation=toggle]";
-  const toggle = () =>
-    window.evaluate(`(() => { const b = document.querySelector(${JSON.stringify(TOGGLE)}); return { label: b.getAttribute("aria-label"), title: b.title, pressed: b.getAttribute("aria-pressed") }; })()`);
-  await window.waitForSelector(TOGGLE);
-  let state = await toggle();
-  if (JSON.stringify(state) !== JSON.stringify({ label: "Show source", title: "Show source", pressed: "false" })) {
-    throw new StepFailure(`The rendered view's toggle is ${JSON.stringify(state)}.`);
-  }
+  const SOURCE = '.document-bar [role=radio]:nth-child(2)';
+  const source = () => window.evaluate(`document.querySelector(${JSON.stringify(SOURCE)}).getAttribute("aria-checked")`);
+  await window.waitForSelector(SOURCE);
+  if ((await source()) !== "false") throw new StepFailure("The rendered view's Read | Source control checks Source.");
   await window.screenshot("04-toolbar-rendered");
-  await window.click(TOGGLE);
-  await window.waitUntil("the toggle to offer the rendered document", async () => (await toggle()).label === "Show rendered document");
-  state = await toggle();
-  if (state.pressed !== "true") throw new StepFailure(`The source view's toggle is ${JSON.stringify(state)}.`);
+  await window.click(SOURCE);
+  await window.waitUntil("Source to be checked", async () => (await source()) === "true");
   await window.screenshot("05-toolbar-source");
 
   // The composer's buttons with a draft.
-  await window.click(".titlebar-content .file-strip-discussions");
-  await window.waitForSelector(".discussion-start-field");
-  await window.click(".discussion-start-field");
-  await window.waitForSelector(".discussions-view-thread .composer textarea:focus");
+  await showDiscussionsPanel(window);
+  await window.click(`${PANEL} .discussion-start-field`);
+  await window.waitForSelector(`${PANEL_THREAD} .composer textarea:focus`);
   await window.type("A draft");
   await window.screenshot("06-composer");
 }

@@ -16,8 +16,9 @@ import { allowsOtherAnswer, questionTitle } from "./runPresentation";
 
 /**
  * The agent's question form (`agent.md` §5, `conversations-review.md` §8): one question at a time
- * with Previous and Next and the position, the provider's options (choosing one advances) and a
- * free-text answer where the question allows one, then the explicit Send answers (or Post
+ * with its position, the provider's options as numbered rows (choosing one marks it; Next
+ * advances), "Something else…" and a free-text answer where the question allows one, Previous and
+ * Next, then the explicit Send answers (or Post
  * answers, when the turn that asked has ended and the answers become a comment). Editing saves
  * the answers after a pause and never delivers them; the delivery caption and a failed save's
  * Retry save say where the answers stand. The form is the same session in every presentation.
@@ -36,6 +37,7 @@ export function QuestionForm({
   const titleId = useId();
   const content = useRef<HTMLDivElement>(null);
   const [guard] = useState(() => new ImeGuard());
+  const [otherQuestion, setOtherQuestion] = useState<string | null>(null);
   const { saved, values, questionIndex } = state;
   const questions = saved.request.questions;
   const question: AgentQuestion | undefined = questions[questionIndex];
@@ -62,42 +64,25 @@ export function QuestionForm({
 
   const answers = question === undefined ? [] : (values[question.id] ?? []);
   const fieldCount = Math.max(1, answers.length);
+  // "Something else…" is the row after the provider's options when the question takes free text.
+  const offersOther = question !== undefined && allowsOtherAnswer(question) && question.options.length > 0;
+  const chooseOther = (questionId: string) => {
+    setOtherQuestion(questionId);
+    session.setAnswer(questionId, 0, "");
+    // The answer field appears with this render; it takes the focus once drawn.
+    requestAnimationFrame(() => content.current?.querySelector<HTMLInputElement>("input")?.focus());
+  };
 
   return (
     <section className="agent-question" aria-labelledby={titleId}>
       <h3 className="agent-question-title" id={titleId}>
-        <Icon name="discussion" size={14} />
         {questionTitle(saved.request, state.live)}
+        <span className="agent-question-position" role="status">
+          {questionIndex + 1} of {questions.length}
+        </span>
       </h3>
       {question !== undefined && (
         <>
-          <div className="agent-question-nav">
-            <Button
-              size="small"
-              disabled={questionIndex === 0}
-              onClick={() => {
-                session.previous();
-              }}
-            >
-              <span className="agent-question-arrow" data-direction="previous">
-                <Icon name="disclosure" size={12} />
-              </span>
-              Previous
-            </Button>
-            <span className="agent-question-position" role="status">
-              {`Question ${String(questionIndex + 1)} of ${String(questions.length)}`}
-            </span>
-            <Button
-              size="small"
-              disabled={questionIndex + 1 >= questions.length}
-              onClick={() => {
-                session.next();
-              }}
-            >
-              Next
-              <Icon name="disclosure" size={12} />
-            </Button>
-          </div>
           <div
             key={question.id}
             ref={content}
@@ -105,10 +90,32 @@ export function QuestionForm({
             role="group"
             tabIndex={-1}
             aria-label={`Question ${String(questionIndex + 1)}`}
+            onKeyDown={(event) => {
+              if (
+                !state.canEdit ||
+                guard.owns(event.nativeEvent) ||
+                event.ctrlKey ||
+                event.altKey ||
+                event.metaKey ||
+                event.target instanceof HTMLInputElement
+              )
+                return;
+              if (!/^[1-9]$/.test(event.key)) return;
+              const index = Number(event.key) - 1;
+              const option = question.options[index];
+              if (option !== undefined) {
+                event.preventDefault();
+                session.selectOption(question.id, option.label);
+                setOtherQuestion(null);
+              } else if (offersOther && index === question.options.length) {
+                event.preventDefault();
+                chooseOther(question.id);
+              }
+            }}
           >
             {question.header !== "" && <p className="agent-question-header">{question.header}</p>}
             <p className="agent-question-text">{question.question}</p>
-            {question.options.map((option) => {
+            {question.options.map((option, index) => {
               const selected = answers.length === 1 && answers[0] === option.label;
               return (
                 <button
@@ -117,13 +124,14 @@ export function QuestionForm({
                   className="agent-question-option"
                   aria-pressed={selected}
                   disabled={!state.canEdit}
+                  aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
                   onClick={() => {
                     session.selectOption(question.id, option.label);
-                    session.advanceAnswered();
+                    setOtherQuestion(null);
                   }}
                 >
                   <span className="agent-question-option-mark">
-                    <Icon name={selected ? "selected" : "unselected"} size={14} filled={selected} />
+                    <kbd>{String(index + 1)}</kbd>
                   </span>
                   <span className="agent-question-option-text">
                     <span className="agent-question-option-label">{option.label}</span>
@@ -134,7 +142,32 @@ export function QuestionForm({
                 </button>
               );
             })}
-            {(allowsOtherAnswer(question) || question.options.length === 0) &&
+            {offersOther && (
+              <button
+                type="button"
+                className="agent-question-option"
+                aria-pressed={
+                  otherQuestion === question.id ||
+                  answers.some((answer) => !question.options.some((option) => option.label === answer))
+                }
+                disabled={!state.canEdit}
+                aria-keyshortcuts={
+                  question.options.length < 9 ? String(question.options.length + 1) : undefined
+                }
+                onClick={() => {
+                  chooseOther(question.id);
+                }}
+              >
+                <span className="agent-question-option-mark">
+                  <kbd>{question.options.length + 1}</kbd>
+                </span>
+                <span>Something else…</span>
+              </button>
+            )}
+            {(question.options.length === 0 ||
+              (allowsOtherAnswer(question) &&
+                (otherQuestion === question.id ||
+                  answers.some((answer) => !question.options.some((option) => option.label === answer))))) &&
               Array.from({ length: fieldCount }, (_, index) => (
                 <input
                   // The fields are positional, as the answers are.
@@ -162,6 +195,15 @@ export function QuestionForm({
         </>
       )}
       <div className="agent-question-footer">
+        <Button
+          size="small"
+          disabled={questionIndex === 0}
+          onClick={() => {
+            session.previous();
+          }}
+        >
+          Previous
+        </Button>
         {state.deliveryLabel !== null && (
           <span className="agent-question-delivery">{state.deliveryLabel}</span>
         )}
@@ -178,12 +220,24 @@ export function QuestionForm({
         )}
         <span className="agent-question-spacer" />
         {state.live && (
-          <Button size="small" disabled={stopDisabled} title="Stop the active Codex turn" onClick={onStop}>
+          <Button size="small" disabled={stopDisabled} title="Stop the active agent turn" onClick={onStop}>
             <span className="agent-stop-glyph" aria-hidden="true" />
             Stop
           </Button>
         )}
-        {state.canEdit && (
+        {state.canEdit && questionIndex + 1 < questions.length && (
+          <Button
+            size="small"
+            variant="prominent"
+            disabled={answers.every((answer) => answer.trim() === "")}
+            onClick={() => {
+              session.advanceAnswered();
+            }}
+          >
+            Next
+          </Button>
+        )}
+        {state.canEdit && questionIndex + 1 >= questions.length && (
           <Button
             size="small"
             variant="prominent"

@@ -8,15 +8,22 @@ import { join } from "node:path";
 import { REPOSITORY, launchApp } from "../app.mjs";
 import { knownConsoleError } from "../known-console-errors.mjs";
 import { StepFailure } from "../window.mjs";
-import { addFixtureProject, FIXTURE_SPECIFICATION, openFixtureDocument } from "./fixture-project.mjs";
+import {
+  addFixtureProject,
+  FIXTURE_SPECIFICATION,
+  openFixtureDocument,
+  PANEL_LIST,
+  PANEL_THREAD,
+  showDiscussionsPanel,
+  showPanelList,
+} from "./fixture-project.mjs";
 import { assertTitleBarFits, choose, enableCollaboration, inviteLink, openShareDialog, sharingGroup } from "./collaboration-steps.mjs";
 
 export const name = "share-join";
 export const description =
   "share the fixture specification, join it from a second app by the invite link, compare the codes, admit as Commenter and exchange comments with attributed authors";
 
-const DISCUSSIONS_TAB = ".titlebar-content .file-strip-discussions";
-const THREAD = ".discussions-view-thread";
+const THREAD = PANEL_THREAD;
 
 /** Types `text` into the composer inside `scope` and sends it as a comment, so posting needs no agent. */
 async function postComment(window, scope, text) {
@@ -41,10 +48,10 @@ function transcriptAuthors(window) {
   );
 }
 
-/** Shows the specification's Discussions view. */
+/** Shows the specification's Discussions panel at its list. */
 async function showDiscussions(window) {
-  await window.click(DISCUSSIONS_TAB);
-  await window.waitForSelector(".discussions-view");
+  await showDiscussionsPanel(window);
+  await showPanelList(window);
 }
 
 export async function run(app) {
@@ -98,8 +105,8 @@ export async function run(app) {
     }, { timeout: 60_000 });
     await guest.screenshot("04-guest-joined");
     // A document shown adds the presentation tools: the sharing group must still fit the bar.
-    await guest.clickByName("requirements.md", { role: "treeitem" });
-    await guest.waitForSelector(".titlebar-content [data-presentation=toggle]", { timeout: 20_000 });
+    await guest.clickByName("Requirements", { role: "tab" });
+    await guest.waitForSelector(".document-bar [role=radiogroup]", { timeout: 20_000 });
     await guest.screenshot("04b-guest-document");
     await assertTitleBarFits(guest, "in the guest's window with a document");
     const guestGroup = await sharingGroup(guest);
@@ -124,8 +131,8 @@ export async function run(app) {
     await transcriptShows(host, "Host question about the fixture");
 
     await showDiscussions(guest);
-    await guest.waitForSelector('.discussions-view .discussion-row[data-scope="Global"]', { timeout: 30_000 });
-    await guest.click('.discussions-view .discussion-row[data-scope="Global"]');
+    await guest.waitForSelector(`${PANEL_LIST} .discussion-row[data-scope="Global"]`, { timeout: 30_000 });
+    await guest.click(`${PANEL_LIST} .discussion-row[data-scope="Global"]`);
     await transcriptShows(guest, "Host question about the fixture");
     await postComment(guest, THREAD, "Guest answer from Anna");
     await transcriptShows(guest, "Guest answer from Anna");
