@@ -189,9 +189,11 @@
   border-top: 1px solid var(--color-separator);
 }
 
-/* Pushes the Settings gear to the end of the footer. */
-.sidebar-footer-spacer {
-  flex: 1 1 auto;
+/* The trailing controls (the Settings gear) end the footer, after the branch. */
+.sidebar-footer-trailing {
+  display: flex;
+  align-items: center;
+  margin-inline-start: auto;
 }
 
 .sidebar-footer-button {

@@ -12,13 +12,12 @@ export interface TranscriptSuggestion {
  * cannot accidentally attach to a source block inside another message. Missing messages and
  * records beyond the renderer's bound remain available in the history footer.
  */
-export function transcriptSuggestions(messages: readonly Message[], rows: readonly ProposalRow[]) {
-  let nextSpan = 0;
-  for (const message of messages) {
-    for (const match of message.html.matchAll(/\bdata-ps-source=["'](\d+)["']/g)) {
-      nextSpan = Math.max(nextSpan, Number(match[1]) + 1);
-    }
-  }
+export function transcriptSuggestions(
+  messages: readonly Message[],
+  rows: readonly ProposalRow[],
+  firstSpan: number = firstTranscriptSpan(messages),
+) {
+  let nextSpan = firstSpan;
   const spans = new Map<string, number>();
   const placed: TranscriptSuggestion[] = [];
   const unplaced: ProposalRow[] = [];
@@ -42,4 +41,15 @@ export function transcriptSuggestions(messages: readonly Message[], rows: readon
     placed.push({ row, spanIndex: span });
   }
   return { spans, placed, unplaced };
+}
+
+/** The first span after every message body span; it depends on the messages only, not on the records. */
+export function firstTranscriptSpan(messages: readonly Message[]): number {
+  let nextSpan = 0;
+  for (const message of messages) {
+    for (const match of message.html.matchAll(/\bdata-ps-source=["'](\d+)["']/g)) {
+      nextSpan = Math.max(nextSpan, Number(match[1]) + 1);
+    }
+  }
+  return nextSpan;
 }
