@@ -170,6 +170,7 @@ pub struct AgentSetup {
     pub diagnostic: Option<String>,
     pub models: Vec<AgentModel>,
     pub configuration: Option<AgentConfiguration>,
+    pub providers: Vec<ProviderStatus>,
 }
 impl From<core::AgentSetup> for AgentSetup {
     fn from(v: core::AgentSetup) -> Self {
@@ -179,6 +180,51 @@ impl From<core::AgentSetup> for AgentSetup {
             diagnostic: v.diagnostic,
             models: v.models.into_iter().map(Into::into).collect(),
             configuration: v.configuration.map(Into::into),
+            providers: v.providers.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// Installation state from the core; reading a snapshot never starts an agent turn.
+#[derive(uniffi::Enum)]
+pub enum InstallState {
+    Disabled,
+    Ready,
+    NotInstalled,
+    NotSignedIn,
+    TooOld { minimum: String },
+    Unavailable { reason: String },
+}
+impl From<core::InstallState> for InstallState {
+    fn from(value: core::InstallState) -> Self {
+        match value {
+            core::InstallState::Disabled => Self::Disabled,
+            core::InstallState::Ready => Self::Ready,
+            core::InstallState::NotInstalled => Self::NotInstalled,
+            core::InstallState::NotSignedIn => Self::NotSignedIn,
+            core::InstallState::TooOld { minimum } => Self::TooOld { minimum },
+            core::InstallState::Unavailable { reason } => Self::Unavailable { reason },
+        }
+    }
+}
+
+/// One provider's checked executable, version and availability, without account details.
+#[derive(uniffi::Record)]
+pub struct ProviderStatus {
+    pub provider: ProviderKind,
+    pub enabled: bool,
+    pub executable_path: Option<String>,
+    pub version: Option<String>,
+    pub state: InstallState,
+}
+impl From<core::ProviderStatus> for ProviderStatus {
+    fn from(value: core::ProviderStatus) -> Self {
+        Self {
+            provider: value.provider.into(),
+            enabled: value.enabled,
+            executable_path: value.executable_path,
+            version: value.version,
+            state: value.state.into(),
         }
     }
 }
@@ -971,6 +1017,44 @@ impl From<core::AgentSwitches> for AgentSwitches {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The legacy setup availability describes Codex only; native clients must receive every installation.
+    #[test]
+    fn setup_preserves_claude_when_codex_is_disabled() {
+        let setup = AgentSetup::from(core::AgentSetup {
+            executable_path: String::new(),
+            available: false,
+            diagnostic: None,
+            models: vec![],
+            configuration: None,
+            providers: vec![
+                core::ProviderStatus {
+                    provider: core::ProviderKind::Codex,
+                    enabled: false,
+                    executable_path: None,
+                    version: None,
+                    state: core::InstallState::Disabled,
+                },
+                core::ProviderStatus {
+                    provider: core::ProviderKind::ClaudeCode,
+                    enabled: true,
+                    executable_path: Some("/native/claude".into()),
+                    version: Some("2.1.293".into()),
+                    state: core::InstallState::TooOld {
+                        minimum: "2.1.294".into(),
+                    },
+                },
+            ],
+        });
+        assert!(!setup.available);
+        assert!(matches!(setup.providers[0].state, InstallState::Disabled));
+        let claude = &setup.providers[1];
+        assert!(matches!(claude.provider, ProviderKind::ClaudeCode));
+        assert!(claude.enabled);
+        assert_eq!(claude.executable_path.as_deref(), Some("/native/claude"));
+        assert_eq!(claude.version.as_deref(), Some("2.1.293"));
+        assert!(matches!(&claude.state, InstallState::TooOld { minimum } if minimum == "2.1.294"));
+    }
 
     fn run(specification_id: Option<&str>, project_id: Option<&str>) -> core::AgentRun {
         core::AgentRun {

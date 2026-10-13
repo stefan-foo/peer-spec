@@ -16,6 +16,7 @@ mod inbox;
 mod preferences;
 mod prompts;
 mod proposal_presentation;
+mod provider_settings;
 mod recovery;
 mod references;
 mod refinement;

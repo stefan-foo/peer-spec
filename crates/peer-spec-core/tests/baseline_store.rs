@@ -87,6 +87,13 @@ fn user_version(directory: &Path) -> i64 {
         .unwrap()
 }
 
+/// Reads the version written by this build without exposing its internal schema constant.
+fn current_schema_version() -> i64 {
+    let fixture = Fixture::new();
+    drop(fixture.open().unwrap());
+    user_version(&fixture.data())
+}
+
 #[test]
 fn earlier_development_stores_are_refused_byte_for_byte_unmodified() {
     for version in [0, 6, 9, 10] {
@@ -110,8 +117,8 @@ fn earlier_development_stores_are_refused_byte_for_byte_unmodified() {
 #[test]
 fn newer_stores_are_refused_unmodified_without_deletion_advice() {
     let fixture = Fixture::new();
-    // One above this build's schema 20: how an older build sees an upgraded store.
-    fixture.fabricate(21);
+    // How this build sees a store written by a future build.
+    fixture.fabricate(current_schema_version() + 1);
     let before = contents(&fixture.data());
     let Err(error) = fixture.open() else {
         panic!("a newer store must be refused");
@@ -146,7 +153,7 @@ fn start_fresh_archives_the_earlier_store_beside_it_and_creates_a_baseline() {
     assert_eq!(stamp.as_bytes()[8], b'-');
     assert_eq!(contents(&archived), before);
     assert_eq!(fresh.workbench.data_directory(), fixture.data());
-    assert_eq!(user_version(&fixture.data()), 20);
+    assert_eq!(user_version(&fixture.data()), current_schema_version());
     assert_eq!(
         std::fs::read_to_string(fixture.data().join("objects/LAYOUT")).unwrap(),
         "1"

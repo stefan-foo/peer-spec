@@ -1,6 +1,6 @@
-# Native macOS adaptation — 2026-10-10
+# Native macOS adaptation — 2026-10-12
 
-Reference: [mac-session.md](../mac-session.md). Upstream main: `437b0fabde4bbccaecff4e7a9b609dd9d1c9c07a`; adaptation branch: `feature/spec-008-native-macos`. Host: Apple Silicon macOS 15.1, Rust 1.98.1, Swift 6.0.3. Disposable databases and source fixtures were used. No model request was sent and the existing user database was not opened by validation.
+Reference: [mac-session.md](../mac-session.md). Upstream main: `3e80511` (initial adaptation based on `437b0fabde4bbccaecff4e7a9b609dd9d1c9c07a`); adaptation branch: `feature/spec-008-native-macos`. Host: Apple Silicon macOS 15.1, Rust 1.98.1, Swift 6.0.3. Disposable databases and source fixtures were used. No model request was sent and product validation did not open the existing user database.
 
 ## Implemented
 
@@ -10,7 +10,7 @@ Reference: [mac-session.md](../mac-session.md). Upstream main: `437b0fabde4bbcca
 - Home and one durable Agent status; explicit inbox navigation; retained drafts and per-specification view choice; remembered last specification; native command palette; inventory file strip/pop-up/filter/cycling/warnings; checked View-menu external actions; authoritative outstanding-proposal discovery and file change dots; explicit local diagnostics export and checked reveal.
 - Native build selection, UniFFI offline metadata, shared reviewed SQLite options and isolation from system pkg-config paths; probe placement beside native drivers; build/workflow regression coverage and license inventory correction.
 
-No shared production API, schema or containment policy changed. [Root compatibility notes](../../../SHARED-CORE-MACOS-ADAPTATION.md) explain the macOS-only discovery change, additive bridge and two stale Rust test corrections, including Windows/Tauri implications.
+No shared production API, schema or containment policy changed. [Root compatibility notes](../../../SHARED-CORE-MACOS-ADAPTATION.md) explain the macOS-only discovery change, additive bridge and stale Rust test-fixture corrections, including Windows/Tauri implications.
 
 ## Core and packaging validation
 
@@ -69,3 +69,18 @@ The rebuilt application was checked through a separate validation bundle identit
 - Tauri-on-macOS building, content-frame P5, notarization and hosted CI are outside the native app verification performed here. Ad-hoc signing is the only signing claim.
 
 The final inventory fixture correction uses the core-provided path spelling on APFS. Swift string equality treats composed/decomposed accents as equal, while the core inventory API intentionally requires the exact bytes. Production already sends the inventory entry; the fixture now does too. Final transcript/navigation/layout checks also passed on 2026-10-12.
+
+
+## Latest-main completion — 2026-10-12
+
+Upstream advanced by 62 commits after the first adaptation. Main `3e80511` is merged, including upstream schema 26, collaboration provenance and independent Codex/Claude provider settings. Native pickers retain provider-qualified identity throughout defaults, conversations, diagram repair and worker overrides. Providers settings expose enablement, executable selection and explicit checks; disabled-provider menus refresh without starting discovery. Refinement remains explicitly Codex-only as required by the current core.
+
+Message and inbox presentation now retain the core's person identity, remote-agent attribution and pending/rejected delivery status. Correction controls require the core's `isOwn` answer. Conversation notices reread the bounded visible page because delivery transitions do not advance message versions. Additive FFI wrappers implement these changes without changing shared production APIs or persistence.
+
+Latest-main validation:
+
+- The final offline app build and ad-hoc signature verification passed with regenerated bindings and unchanged lockfiles.
+- Storage: 33 passed. Full library run: 893 passed, one stale historical-schema fixture failed, 17 deliberately ignored. The corrected exact case passed afterward. All 82 tracked integration tests passed; six real-model cases remained ignored. FFI: three passed; probe: three passed. Collaboration includes 188 passing tests and three opt-in mDNS cases ignored; Claude includes 13 fake-provider tests. No real model call was made.
+- Historical-schema creation and baseline-store fixtures were corrected; production upgrades were unchanged. Full-library success is not inferred from the targeted rerun.
+- All three complete cargo-deny gates passed. Latest upstream introduced no new application dependency or lockfile change.
+

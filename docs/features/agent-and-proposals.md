@@ -1,6 +1,12 @@
 # Agent and proposals
 
-Codex integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
+Codex and Claude Code integration, prompts, skills, refinement, diagram repair and proposal review/acceptance.
+
+The native app offers both enabled providers in the same model menus and preserves provider identity
+through defaults, session autosave, diagram repair and worker overrides. Configure installations in
+Settings → Providers. Claude Code follows the core's current capabilities: steering, skills, prompt
+refinement, compaction and reconciliation remain unavailable. Its sign-in and version failures are
+reported explicitly; a model choice never starts a turn or silently switches providers.
 
 ## Provider model discovery
 
@@ -112,6 +118,8 @@ The dropdown shows inline retained changes for the selected request alongside su
 ## Activity settings and conflict handling
 
 Use the dropdown’s **Activity settings** button for specification overrides, or Settings → **Agent edits** for defaults. Conflict handling is separate from approval: **Review changed targets** retains existing behavior; **Merge independent changes** permits checked line merging; **Merge and reconcile overlap** allows one additional model turn against current source. Automatic application still requires the request’s captured **Auto-approve changes** choice. Contradictory requirements or missing evidence remain visible for a human decision. Fresh/Compact context commands apply to the next explicit worker submission and do not launch work themselves. See [coordination implementation and validation](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/editing-coordination.md).
+
+In the native app, open **Agent status → Activity → Activity settings**. Cancel and Save keep Activity open. Closing Agent status or navigating Home dismisses its Activity and settings popovers; they can be reopened without restarting the app. Run `scripts/test-native-adaptation.sh --activity-settings-only` for the nested popover lifecycle regression in wide/light and narrow/dark production windows, including checks that these actions neither start an agent nor change source files.
 
 ## Activity and worker handoff validation
 

@@ -105,26 +105,33 @@ fn an_interrupted_schema_15_readme_creation_recovers_after_the_manifest_upgrade(
     );
     assert!(crash.fired());
     drop(app);
-    let db = rusqlite::Connection::open(fixture.root.join("state/workbench.sqlite")).unwrap();
+    let database = fixture.root.join("state/workbench.sqlite");
+    let historical = fixture.root.join("schema-15.sqlite");
+    let db = rusqlite::Connection::open(&historical).unwrap();
+    crate::storage::create_schema_15_fixture(&db);
+    db.execute(
+        "ATTACH DATABASE ?1 AS current",
+        [database.to_str().unwrap()],
+    )
+    .unwrap();
+    // Copy the interrupted creation into a genuine old schema; relabelling the current
+    // database as 15 would leave later tables behind and invalidate the upgrade fixture.
     db.execute_batch(
         "BEGIN IMMEDIATE;
-        DROP TRIGGER operation_steps_no_delete;
-        DELETE FROM operation_steps WHERE kind='Verified';
-        CREATE TRIGGER operation_steps_no_delete BEFORE DELETE ON operation_steps
-        BEGIN SELECT RAISE(ABORT,'Operation steps are append-only.'); END;
-        ALTER TABLE creation_operations ADD COLUMN readme_digest TEXT NOT NULL DEFAULT '';
-        UPDATE creation_operations SET readme_digest=json_extract(manifest,'$[0].digest');
-        ALTER TABLE creation_operations DROP COLUMN manifest;
-        ALTER TABLE creation_operations DROP COLUMN creation_proposal_id;
-        ALTER TABLE creation_operations DROP COLUMN specification_id;
-        ALTER TABLE agent_result_receipts DROP COLUMN creation_proposal_id;
-        DROP TABLE creation_proposals;
-        DROP TABLE collaboration_capability; DROP TABLE known_people; DROP TABLE known_hosts;
-        ALTER TABLE editing_jobs DROP COLUMN session_stop_until;
-        PRAGMA user_version=15; COMMIT;",
+        INSERT INTO projects(id,identity,path,label,roots,ordinal,opened,catalog_generation,trust)
+            SELECT id,identity,path,label,roots,ordinal,opened,catalog_generation,trust FROM current.projects;
+        INSERT INTO creation_operations(id,project_id,target,stage,state,parents,title,readme_digest,diagnostic)
+            SELECT id,project_id,target,stage,state,parents,title,json_extract(manifest,'$[0].digest'),diagnostic
+            FROM current.creation_operations;
+        INSERT INTO operation_steps(operation_id,sequence,kind,relative_path,observed,recorded_at)
+            SELECT operation_id,sequence,kind,relative_path,observed,recorded_at FROM current.operation_steps
+            WHERE kind!='Verified';
+        COMMIT; DETACH DATABASE current;",
     )
     .unwrap();
     drop(db);
+    std::fs::remove_file(&database).unwrap();
+    std::fs::rename(historical, database).unwrap();
     let app = fixture.app();
     assert_eq!(fixture.state(), ["complete"]);
     assert_eq!(

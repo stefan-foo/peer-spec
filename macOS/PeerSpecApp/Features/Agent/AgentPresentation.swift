@@ -28,7 +28,7 @@ final class AgentSettings: ObservableObject {
         let activity = EditingActivityPresentation(workbench: workbench, changes: changes, specificationID: specificationID)
         activity.sourceDidChange = sourceDidChange
         activity.openOrigin = openEditingOrigin
-        activity.models = setup?.models ?? []
+        activity.models = models
         editingActivities[specificationID] = activity
         return activity
     }
@@ -47,10 +47,15 @@ final class AgentSettings: ObservableObject {
     @Published private(set) var isConfiguring = false
     @Published var executablePath = ""
     @Published var defaultModelID = ""
+    @Published private(set) var defaultModelProvider: ProviderKind = .codex
     @Published var defaultReasoningEffort = ""
     @Published var diagramRepairModelID = ""
+    @Published private(set) var diagramRepairModelProvider: ProviderKind = .codex
     @Published var diagramRepairReasoningEffort = ""
     @Published var modelID = ""
+    @Published private(set) var modelProvider: ProviderKind = .codex
+    @Published private(set) var codexSettings: CodexSettings?
+    @Published private(set) var claudeSettings: ClaudeCodeSettings?
     @Published var reasoningEffort = ""
     @Published var mcpServersEnabled = true
     @Published var pluginsEnabled = true
@@ -69,6 +74,26 @@ final class AgentSettings: ObservableObject {
         self.workbench = workbench
         self.changes = changes
         recovery = RecoveryBlockers(workbench: workbench, changes: changes)
+        changes.observe(owner: self, ChangeHandlers(
+            settings: { [weak self] area in
+                if area == .agent { self?.providerSettingsRefresh.request() }
+            },
+            resync: { [weak self] in self?.providerSettingsRefresh.request() }
+        ))
+    }
+
+    private lazy var providerSettingsRefresh = CoalescedRefresh { [weak self] in
+        await self?.reloadProviderInstallations()
+    }
+
+    /// Reads switches without replacing unsaved model choices or starting discovery.
+    private func reloadProviderInstallations() async {
+        do {
+            codexSettings = try await workbench.codexSettings()
+            claudeSettings = try await workbench.claudeCodeSettings()
+            editingActivities.values.forEach { $0.models = models }
+            providerRevision &+= 1
+        } catch { failure = WorkbenchErrorPresentation.describe(error) }
     }
 
     /// Creates an independent settings draft without contacting the provider.
@@ -78,8 +103,38 @@ final class AgentSettings: ObservableObject {
         RefinementSettings(workbench: workbench, specificationID: specificationID)
     }
 
+    /// Saves only the named provider. Checking the installation is a separate explicit discovery action.
+    func saveProviderInstallation(_ provider: ProviderKind, enabled: Bool, path: String) async -> Bool {
+        guard !isConfiguring, !isDiscovering else { return false }
+        isConfiguring = true
+        defer { isConfiguring = false }
+        do {
+            let executablePath = path.isEmpty ? nil : path
+            switch provider {
+            case .codex:
+                let value = CodexSettings(enabled: enabled, executablePath: executablePath)
+                try await workbench.saveCodexSettings(settings: value)
+                codexSettings = value
+            case .claudeCode:
+                let value = ClaudeCodeSettings(enabled: enabled, executablePath: executablePath)
+                try await workbench.saveClaudeCodeSettings(settings: value)
+                claudeSettings = value
+            }
+            failure = nil
+            providerRevision &+= 1
+            return true
+        } catch {
+            failure = WorkbenchErrorPresentation.describe(error)
+            return false
+        }
+    }
+
     /// Restores local selections before startup discovery contacts Codex for model metadata.
     func loadConfiguration() async {
+        do {
+            codexSettings = try await workbench.codexSettings()
+            claudeSettings = try await workbench.claudeCodeSettings()
+        } catch { failure = WorkbenchErrorPresentation.describe(error) }
         do {
             editingOptions = try await workbench.editingOptions()
             automaticallyApplyEdits = try await workbench.agentEditPreferences().automaticallyApply
@@ -89,10 +144,12 @@ final class AgentSettings: ObservableObject {
         do {
             let defaults = try await workbench.inlineChatDefaults()
             defaultModelID = defaults?.model.modelId ?? ""
+            defaultModelProvider = defaults?.model.provider ?? .codex
             defaultReasoningEffort = defaults?.reasoningEffort ?? ""
             do {
                 let repair = try await workbench.diagramRepairDefaults()
                 diagramRepairModelID = repair?.model.modelId ?? ""
+                diagramRepairModelProvider = repair?.model.provider ?? .codex
                 diagramRepairReasoningEffort = repair?.reasoningEffort ?? ""
             } catch {
                 failure = "Diagram repair settings: \(WorkbenchErrorPresentation.describe(error))"
@@ -101,6 +158,7 @@ final class AgentSettings: ObservableObject {
             guard setup == nil, !isDiscovering, modelID.isEmpty, let configuration else { return }
             executablePath = configuration.executablePath
             modelID = (defaults?.model ?? configuration.model).modelId
+            modelProvider = (defaults?.model ?? configuration.model).provider
             reasoningEffort = defaults?.reasoningEffort ?? configuration.reasoningEffort
             mcpServersEnabled = configuration.mcpServersEnabled
             pluginsEnabled = configuration.pluginsEnabled
@@ -166,13 +224,23 @@ final class AgentSettings: ObservableObject {
         } catch { failure = WorkbenchErrorPresentation.describe(error) }
     }
 
-    var selectedModel: AgentModel? { setup?.models.first { $0.id == modelID } }
+    var models: [AgentModel] { setup?.models.filter { providerEnabled($0.provider) } ?? [] }
+    var modelReference: ModelRef { ModelRef(provider: modelProvider, modelId: modelID) }
+    var defaultModelReference: ModelRef { ModelRef(provider: defaultModelProvider, modelId: defaultModelID) }
+    var diagramRepairModelReference: ModelRef { ModelRef(provider: diagramRepairModelProvider, modelId: diagramRepairModelID) }
+    var selectedModel: AgentModel? { models.first { $0.reference == modelReference } }
+    func providerEnabled(_ provider: ProviderKind) -> Bool {
+        switch provider {
+        case .codex: codexSettings?.enabled == true
+        case .claudeCode: claudeSettings?.enabled == true
+        }
+    }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
     /// What this object itself is doing that holds a send back. Whether the provider and the chosen model can
     /// take a send is the core's answer (`composer_state`, or the admission itself), never decided here.
     var sendBlockedReason: String? {
-        if isDiscovering { return "Loading available Codex models…" }
-        if isConfiguring { return "Saving Codex settings…" }
+        if isDiscovering { return "Loading available agent models…" }
+        if isConfiguring { return "Saving agent settings…" }
         return nil
     }
 
@@ -189,14 +257,16 @@ final class AgentSettings: ObservableObject {
             do {
                 let result = try await workbench.perform { id in try await workbench.discoverAgent(operationId: id) }
                 setup = result
-                editingActivities.values.forEach { $0.models = result.models }
+                editingActivities.values.forEach { $0.models = models }
                 executablePath = result.configuration?.executablePath ?? result.executablePath
                 if modelID.isEmpty {
                     modelID = defaultModelID.isEmpty ? (result.configuration?.model.modelId ?? "") : defaultModelID
+                    modelProvider = defaultModelID.isEmpty ? (result.configuration?.model.provider ?? .codex) : defaultModelProvider
                     reasoningEffort = defaultModelID.isEmpty ? (result.configuration?.reasoningEffort ?? "") : defaultReasoningEffort
                 }
                 if defaultModelID.isEmpty {
                     defaultModelID = modelID
+                    defaultModelProvider = modelProvider
                     defaultReasoningEffort = reasoningEffort
                 }
                 mcpServersEnabled = result.configuration?.mcpServersEnabled ?? true
@@ -212,31 +282,37 @@ final class AgentSettings: ObservableObject {
     }
 
     func selectModel(_ id: String) {
-        modelID = id
+        guard let model = models.model(for: id) else { return }
+        modelID = model.id
+        modelProvider = model.provider
         if !supportedEfforts.contains(reasoningEffort) {
             reasoningEffort = selectedModel?.defaultReasoningEffort ?? ""
         }
     }
 
     var defaultSupportedEfforts: [String] {
-        setup?.models.first { $0.id == defaultModelID }?.reasoningEfforts ?? []
+        models.first { $0.reference == defaultModelReference }?.reasoningEfforts ?? []
     }
 
     func selectDefaultModel(_ id: String) {
-        defaultModelID = id
+        guard let model = models.model(for: id) else { return }
+        defaultModelID = model.id
+        defaultModelProvider = model.provider
         if !defaultSupportedEfforts.contains(defaultReasoningEffort) {
-            defaultReasoningEffort = setup?.models.first { $0.id == id }?.defaultReasoningEffort ?? ""
+            defaultReasoningEffort = model.defaultReasoningEffort
         }
     }
 
     var diagramRepairEfforts: [String] {
-        setup?.models.first { $0.id == diagramRepairModelID }?.reasoningEfforts ?? []
+        models.first { $0.reference == diagramRepairModelReference }?.reasoningEfforts ?? []
     }
 
     func selectDiagramRepairModel(_ id: String) {
-        diagramRepairModelID = id
+        guard let model = models.model(for: id) else { return }
+        diagramRepairModelID = model.id
+        diagramRepairModelProvider = model.provider
         if !diagramRepairEfforts.contains(diagramRepairReasoningEffort) {
-            diagramRepairReasoningEffort = setup?.models.first { $0.id == id }?.defaultReasoningEffort ?? ""
+            diagramRepairReasoningEffort = model.defaultReasoningEffort
         }
     }
 
@@ -249,7 +325,7 @@ final class AgentSettings: ObservableObject {
         guard canSaveDiagramRepairSettings else { return false }
         do {
             try await workbench.saveDiagramRepairDefaults(defaults: InlineChatDefaults(
-                model: .codex(diagramRepairModelID), reasoningEffort: diagramRepairReasoningEffort
+                model: diagramRepairModelReference, reasoningEffort: diagramRepairReasoningEffort
             ))
             failure = nil
             return true
@@ -260,20 +336,23 @@ final class AgentSettings: ObservableObject {
     }
 
     var canSaveProviderSettings: Bool {
-        setup?.available == true && defaultSupportedEfforts.contains(defaultReasoningEffort)
+        providerEnabled(defaultModelProvider) && defaultSupportedEfforts.contains(defaultReasoningEffort)
             && !isConfiguring && !isDiscovering
     }
 
     /// Saves startup defaults separately from temporary selections made in a composer.
     func saveProviderSettings() async -> Bool {
         guard canSaveProviderSettings else { return false }
-        let defaults = InlineChatDefaults(model: .codex(defaultModelID), reasoningEffort: defaultReasoningEffort)
+        let defaults = InlineChatDefaults(model: defaultModelReference, reasoningEffort: defaultReasoningEffort)
         let previousModel = modelID
+        let previousProvider = modelProvider
         let previousEffort = reasoningEffort
         modelID = defaults.model.modelId
+        modelProvider = defaults.model.provider
         reasoningEffort = defaults.reasoningEffort
         guard await configure() else {
             modelID = previousModel
+            modelProvider = previousProvider
             reasoningEffort = previousEffort
             return false
         }
@@ -289,7 +368,7 @@ final class AgentSettings: ObservableObject {
 
     /// Stores the exact model and effort the caller validated against the discovered models. It never replaces a choice.
     func configure(selection: InlineChatDefaults? = nil) async -> Bool {
-        let selection = selection ?? InlineChatDefaults(model: .codex(modelID), reasoningEffort: reasoningEffort)
+        let selection = selection ?? InlineChatDefaults(model: modelReference, reasoningEffort: reasoningEffort)
         guard !isDiscovering, !isConfiguring else { return false }
         isConfiguring = true
         defer { isConfiguring = false }

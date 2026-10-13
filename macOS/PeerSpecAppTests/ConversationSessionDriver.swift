@@ -1891,6 +1891,18 @@ struct ConversationSessionDriver {
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.contains("--message-provenance-ui-fixture") {
+            try await MessageProvenanceChecks.run(retainUIFixture: true)
+            return
+        }
+        if CommandLine.arguments.contains("--message-provenance-only") {
+            try await MessageProvenanceChecks.run()
+            return
+        }
+        if CommandLine.arguments.contains("--provider-settings-only") {
+            try await ProviderSelectionChecks.run()
+            return
+        }
         if CommandLine.arguments.contains("--open-document-views-only") {
             try await checkOpenDocumentViews()
             return
@@ -1987,6 +1999,7 @@ struct ConversationSessionDriver {
         defer { changes.stop() }
         try await checkAwaitedCatalogRefresh()
         checkQuestionLiveness(workbench: workbench)
+        try await MessageProvenanceChecks.run()
         try await DiscussionDeletionChecks.run()
         try await checkSkillCompletion()
         try await checkMountedSkillCompletion()
