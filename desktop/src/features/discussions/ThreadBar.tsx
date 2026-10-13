@@ -24,14 +24,11 @@ export function ThreadBar({
   title,
   actions,
   menu,
-  onShowInDocument,
 }: {
   panel?: ThreadPanelControls | undefined;
   title: ReactNode;
   actions?: ReactNode;
   menu?: ReactNode;
-  /** Available only when the main reader can locate the discussion’s attached passage. */
-  onShowInDocument?: (() => void) | undefined;
 }): ReactElement {
   return (
     <header className="discussion-thread-bar">
@@ -56,15 +53,6 @@ export function ThreadBar({
       )}
       <div className="discussion-thread-bar-title">{title}</div>
       {actions}
-      {onShowInDocument !== undefined && (
-        <IconButton
-          size="small"
-          variant="borderless"
-          label="Show in document"
-          icon={<Icon name="inlineDiscussion" />}
-          onClick={onShowInDocument}
-        />
-      )}
       {panel !== undefined && (
         <IconButton
           size="small"

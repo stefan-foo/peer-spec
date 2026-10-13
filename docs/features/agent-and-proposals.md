@@ -392,3 +392,27 @@ SPEC-012 Increment 1 gives the core and the desktop host read-only context usage
 Real-provider figures are pending the user's own runs (SPEC-012 T13). Focused validation (Windows): `pwsh scripts/test-core.ps1 -p peer-spec-core -- agent::limits agent::usage agent::providers wire::` and `pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings`; from `desktop/`, `npm run typecheck`, `npx vitest run src/features/usage src/features/discussions src/app/entityCache.test.ts` and `npx eslint src/features/usage src/features/settings`; in the real window `node scripts/e2e/run.mjs usage discussions-panel one-session settings-page comment-anywhere` (needs the fake-codex binary: `pwsh scripts/test-core.ps1 -p peer-spec-core provider_cache`).
 
 Failed-request cancellation regressions: `./scripts/test-core.sh -p peer-spec-core scheduling_cancel_settled_request` checks version conflicts, retained history, one-item scope, paused admission and unfulfilled prerequisites without a model call. In `desktop/`, run `npm test -- src/features/editing/editingModel.test.ts src/features/editing/editingStore.test.ts src/features/editing/PendingRequests.test.ts` for the distinct cancellation/continuation commands, labels and busy states.
+
+
+### Work display and failure guidance in the desktop app
+
+The active run’s status stays at the top while its work evidence scrolls. Reasoning summaries
+appear as paragraphs in the reported order alongside commands and other activity. Long command
+labels wrap to the pane’s width. Each command’s retained response metadata (the command and its
+reported exit status) opens separately under **Command details**; raw command output is not retained.
+The information icon shows the model and weakest containment label in a hover or keyboard-focus
+tooltip, without expanding the composer. The tooltip retains that run’s own policy/probe versions,
+property matrix, integration states and residual-risk explanations.
+
+Failed turns keep their reason and offer **Open settings**. Codex authentication, usage or rate
+limits, full context, sandbox and connection errors have specific guidance when Codex reports a
+recognized structured error category or HTTP status. Unknown errors keep an explicit failure;
+provider messages and additional details are never copied into diagnostics, and the app never
+retries a turn automatically. Retrying errors remain under Codex’s own control; draft refinement
+uses the same guidance and keeps the original draft.
+
+Focused checks from `desktop/`: `npx vitest run src/features/agent/AgentRunArea.test.ts
+src/features/agent/WorkLine.test.ts src/features/discussions/transcriptMarkup.test.ts`.
+Core: `CARGO_BIN="$(command -v cargo)" ./scripts/test-core.sh -p peer-spec-core
+codex_error_guidance --lib`. Real-window scrolling, wrapping and tooltip placement must also be
+checked in the rebuilt Tauri app.

@@ -65,24 +65,26 @@ export function FullReviewDialog({
 
   return (
     <ModalDialog title="Suggested changes" onCancel={onClose} busy={busy} className="proposal-review">
-      {presentation === undefined && (
-        <SuggestionUnavailable
-          proposalId={proposalId}
-          review={review}
-          readFailure={readFailure}
-          busy={busy}
-          size="regular"
-        />
-      )}
-      {presentation !== undefined && (
-        <ReviewContent
-          presentation={presentation}
-          review={review}
-          busy={busy}
-          acceptUnavailable={view.acceptUnavailable.get(proposalId) ?? null}
-        />
-      )}
-      {failure !== null && <SuggestionFailure message={failure} review={review} />}
+      <div className="proposal-review-body">
+        {presentation === undefined && (
+          <SuggestionUnavailable
+            proposalId={proposalId}
+            review={review}
+            readFailure={readFailure}
+            busy={busy}
+            size="regular"
+          />
+        )}
+        {presentation !== undefined && (
+          <ReviewContent
+            presentation={presentation}
+            review={review}
+            busy={busy}
+            acceptUnavailable={view.acceptUnavailable.get(proposalId) ?? null}
+          />
+        )}
+        {failure !== null && <SuggestionFailure message={failure} review={review} />}
+      </div>
       <div className="proposal-review-footer">
         {busy && <LoadingStatus>Deciding…</LoadingStatus>}
         <span className="proposal-decisions-spacer" />

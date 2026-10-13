@@ -98,6 +98,8 @@ export interface ContentSuggestions {
     spanIndex: number;
     markup: string;
     controls: ReactNode;
+    /** Measured host controls can reserve their full height; document decisions use 30 px. */
+    controlsHeight?: number;
     label?: string;
     onOpen?: () => void;
   }[];
@@ -621,10 +623,19 @@ export function ContentSurface({
   const slotDefinitions = JSON.stringify(
     (suggestions?.slots ?? []).flatMap((slot) => [
       { id: slot.id, spanIndex: slot.spanIndex, height: 0, markup: slot.markup },
-      { id: `${slot.id}-actions`, spanIndex: slot.spanIndex, height: 30 / zoom },
+      { id: `${slot.id}-actions`, spanIndex: slot.spanIndex, height: (slot.controlsHeight ?? 30) / zoom },
     ]),
   );
-  const [appliedSlots, setAppliedSlots] = useState<{ generation: string; definitions: string } | null>(null);
+  // Height measurements update the reservation without unmounting focused review controls.
+  // New identities, source locations or markup still wait for the renderer to place them.
+  const slotPlacementKey = JSON.stringify(
+    (suggestions?.slots ?? []).map(({ id, spanIndex, markup }) => ({ id, spanIndex, markup })),
+  );
+  const [appliedSlots, setAppliedSlots] = useState<{
+    generation: string;
+    definitions: string;
+    placementKey: string;
+  } | null>(null);
   useEffect(() => {
     const channel = channelRef.current;
     if (!ready || channel === null || rendered === null || pendingRenders.current > 0) return;
@@ -636,7 +647,7 @@ export function ContentSurface({
       .then(
         (accepted) => {
           if (current && accepted === true && channel.generation === generation)
-            setAppliedSlots({ generation, definitions: slotDefinitions });
+            setAppliedSlots({ generation, definitions: slotDefinitions, placementKey: slotPlacementKey });
           else if (current && accepted !== true)
             report({
               kind: "failed",
@@ -648,7 +659,7 @@ export function ContentSurface({
     return () => {
       current = false;
     };
-  }, [ready, rendered, renderedGeneration, slotDefinitions, report, syncViewport]);
+  }, [ready, rendered, renderedGeneration, slotDefinitions, slotPlacementKey, report, syncViewport]);
 
   const slotReveal = suggestions?.reveal;
   const onSlotRevealed = suggestions?.onRevealed;
@@ -937,7 +948,7 @@ export function ContentSurface({
             />
             <div ref={trailingRef} className="content-surface-trailing-space" />
             {!hidden &&
-              appliedSlots?.definitions === slotDefinitions &&
+              appliedSlots?.placementKey === slotPlacementKey &&
               appliedSlots.generation === renderedGeneration &&
               slotReport?.generation === appliedSlots.generation &&
               suggestions?.slots.map((slot) => {

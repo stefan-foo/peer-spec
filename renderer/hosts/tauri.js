@@ -406,7 +406,7 @@
     let text = "";
     let previousBlock = null;
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, {
-      acceptNode: node => node.nodeValue !== "" && !node.parentElement.closest("svg, script, style, .discussion-pin-layer")
+      acceptNode: node => node.nodeValue !== "" && !node.parentElement.closest("svg, script, style, .discussion-pin-layer, .discussion-chooser")
         ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT
     });
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -451,8 +451,11 @@
 
   function paintFind() {
     if (typeof CSS === "undefined" || !CSS.highlights) return;
-    CSS.highlights.delete("peer-spec-find");
-    CSS.highlights.delete("peer-spec-find-current");
+    // Empty the existing ranges before unregistering them so WebKit invalidates their painted text.
+    for (const name of ["peer-spec-find", "peer-spec-find-current"]) {
+      CSS.highlights.get(name)?.clear();
+      CSS.highlights.delete(name);
+    }
     if (find.ranges.length === 0) return;
     CSS.highlights.set("peer-spec-find", new Highlight(...find.ranges));
     if (find.current >= 0) CSS.highlights.set("peer-spec-find-current", new Highlight(find.ranges[find.current]));
