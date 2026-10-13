@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { Message } from "../../generated/bindings";
+import { workLineModel } from "../agent/workLineModel";
 import { messageTimes, syncText, transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 
 const message = (overrides: Partial<Message>): Message => ({
@@ -80,6 +81,49 @@ describe("transcriptMarkup", () => {
       message({ id: "theirs", sync: "Rejected", person: anna }),
     ]);
     expect(unsent.map((entry) => entry.id)).toEqual(["refused", "agent"]);
+  });
+
+  it("keeps reported thoughts in order with independently folded command responses", () => {
+    const model = workLineModel(
+      "Completed",
+      [
+        {
+          kind: "ReasoningSummary",
+          label: "Thought",
+          detail: "Inspect <requirements>",
+          started_at: null,
+          ended_at: null,
+        },
+        {
+          kind: "Command",
+          label: "cat requirements.md",
+          detail: "Exit status: 0",
+          started_at: null,
+          ended_at: null,
+        },
+        {
+          kind: "ReasoningSummary",
+          label: "Thought",
+          detail: "Now decide",
+          started_at: null,
+          ended_at: null,
+        },
+      ],
+      Date.now(),
+    );
+    const markup = transcriptMarkup(
+      [message({ id: "run", author: { Provider: { provider: "codex", model: "gpt" } } })],
+      new Date(),
+      new Map([["run", model]]),
+    );
+    expect(markup.indexOf("Inspect &lt;requirements&gt;")).toBeLessThan(
+      markup.indexOf("cat requirements.md"),
+    );
+    expect(markup.indexOf("cat requirements.md")).toBeLessThan(markup.indexOf("Now decide"));
+    expect(markup).toContain(
+      '<details class="work-response"><summary>Command details</summary><pre>Exit status: 0</pre></details>',
+    );
+    expect(markup).not.toContain('<span class="work-verb">Thought</span>');
   });
 
   it("escapes what it adds around the message", () => {

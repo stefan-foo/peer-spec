@@ -296,9 +296,65 @@ impl Transport {
 pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchError {
     let code = error["code"].as_i64();
     let category = super::diagnostics::rpc_error_category(code);
+    let guidance = error_guidance(error)
+        .or_else(|| error_guidance(&error["data"]))
+        .unwrap_or("");
     unavailable(&format!(
-        "Codex rejected {method}: {category} (RPC code {code:?}). The request was not retried."
-    ))
+        "Codex rejected {method}: {category} (RPC code {code:?}). The request was not retried. {guidance}"
+    ).trim())
+}
+
+/// Names only documented error categories and HTTP statuses. Provider messages, additional
+/// details, credentials and source never enter retained diagnostics through this projection.
+pub(super) fn error_guidance(error: &Value) -> Option<&'static str> {
+    let info = &error["codexErrorInfo"];
+    if let Some(category) = info.as_str() {
+        return match category {
+            "unauthorized" => {
+                Some("Codex could not authenticate. Sign in to Codex again, then retry.")
+            }
+            "usageLimitExceeded" | "sessionBudgetExceeded" => Some(
+                "Codex’s usage limit was reached. Check your account limits and retry when allowance is available.",
+            ),
+            "rateLimitExceeded" => Some("Codex is rate limited. Wait before trying again."),
+            "contextWindowExceeded" => {
+                Some("The agent context is full. Start a new agent context before trying again.")
+            }
+            "serverOverloaded" | "internalServerError" | "flexUnavailable" => {
+                Some("The Codex service is temporarily unavailable. Try again later.")
+            }
+            "sandboxError" => {
+                Some("Codex’s sandbox could not run this turn. Check the agent setup in Settings.")
+            }
+            "badRequest" => {
+                Some("Codex refused the turn’s configuration. Check the model and agent settings.")
+            }
+            _ => None,
+        };
+    }
+    for category in [
+        "httpConnectionFailed",
+        "responseStreamConnectionFailed",
+        "responseStreamDisconnected",
+        "responseTooManyFailedAttempts",
+    ] {
+        if let Some(detail) = info.get(category).and_then(Value::as_object) {
+            return Some(match detail.get("httpStatusCode").and_then(Value::as_u64) {
+                Some(401) => "Codex could not authenticate. Sign in to Codex again, then retry.",
+                Some(403) => {
+                    "The Codex service refused access. Check your account’s access to the selected model."
+                }
+                Some(429) => {
+                    "Codex is rate limited. Check your account limits and wait before trying again."
+                }
+                Some(500..=599) => "The Codex service is temporarily unavailable. Try again later.",
+                _ => {
+                    "Codex lost its connection before the turn completed. Check your connection, then try again."
+                }
+            });
+        }
+    }
+    None
 }
 
 #[cfg(test)]
@@ -307,6 +363,55 @@ mod tests {
     use crate::Cancellation;
     use crate::test_support::fake_provider;
     use std::path::PathBuf;
+
+    #[test]
+    fn codex_error_guidance_keeps_safe_categories_without_private_payloads() {
+        for (info, expected) in [
+            (json!("unauthorized"), "Sign in to Codex again"),
+            (json!("usageLimitExceeded"), "usage limit was reached"),
+            (json!("rateLimitExceeded"), "rate limited"),
+            (json!("contextWindowExceeded"), "agent context is full"),
+            (
+                json!({"httpConnectionFailed":{"httpStatusCode":401}}),
+                "Sign in to Codex again",
+            ),
+            (
+                json!({"responseStreamDisconnected":{"httpStatusCode":429}}),
+                "rate limited",
+            ),
+            (
+                json!({"responseStreamConnectionFailed":{"httpStatusCode":503}}),
+                "temporarily unavailable",
+            ),
+            (
+                json!({"responseTooManyFailedAttempts":{"httpStatusCode":null}}),
+                "lost its connection",
+            ),
+        ] {
+            let error =
+                json!({"codexErrorInfo":info,"message":"SECRET","additionalDetails":"SECRET"});
+            let guidance = error_guidance(&error).unwrap();
+            assert!(guidance.contains(expected), "{guidance}");
+            assert!(!guidance.contains("SECRET"));
+            let rejected =
+                rpc_rejection("turn/start", &json!({"code":-32000,"data":error})).to_string();
+            assert!(rejected.contains(expected), "{rejected}");
+            assert!(!rejected.contains("SECRET"));
+        }
+        for error in [
+            json!({"message":"unauthorized SECRET"}),
+            json!({"codexErrorInfo":"unknown SECRET"}),
+            json!({"codexErrorInfo":{"other":{"httpStatusCode":401,"token":"SECRET"}}}),
+            json!({"codexErrorInfo":{"httpConnectionFailed":"SECRET"}}),
+        ] {
+            assert!(error_guidance(&error).is_none());
+            assert!(
+                !rpc_rejection("turn/start", &error)
+                    .to_string()
+                    .contains("SECRET")
+            );
+        }
+    }
 
     /// A disposable JSONL child delays setup responses without contacting a model service.
     struct DelayedProvider {

@@ -12,7 +12,7 @@
   color: var(--color-accent);
 }
 
-.agent-work-line summary {
+.agent-work-line > details > summary {
   display: inline-flex;
   gap: var(--space-2-5);
   align-items: center;
@@ -44,7 +44,7 @@
   transition: transform var(--dur-fast) var(--ease-move);
 }
 
-.agent-work-line details[open] > summary .agent-work-chevron {
+.agent-work-line > details[open] > summary .agent-work-chevron {
   transform: rotate(90deg);
 }
 
@@ -69,32 +69,50 @@
 
 .agent-work-verb {
   flex: none;
-  min-width: 58px;
   color: var(--text-3);
 }
 
 .agent-work-line li code {
+  flex: 1 1 160px;
   min-width: 0;
-  overflow: hidden;
   font: 11.5px var(--font-family-mono);
+  line-height: 1.5;
   color: var(--text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .agent-work-line li[data-thought] .agent-work-text {
-  flex: 1 1 0;
+  flex: 1 1 100%;
   min-width: 0;
-  font-style: italic;
+  margin: 4px 0;
+  white-space: pre-wrap;
   line-height: 1.45;
   color: var(--text-3);
 }
 
-.agent-work-line li p {
+.agent-work-response {
   flex-basis: 100%;
-  margin: 2px 0 0 64px;
+  min-width: 0;
+}
+
+.agent-work-response summary {
+  padding-block: var(--space-1);
+  font-size: var(--font-size-caption);
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+}
+
+.agent-work-response pre {
+  margin: var(--space-1) 0;
+  padding: var(--space-2-5);
+  font: 11.5px var(--font-family-mono);
+  line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  user-select: text;
+  background: var(--surface-paper);
+  border-radius: var(--radius-small);
 }
 
 .agent-work-line li small {

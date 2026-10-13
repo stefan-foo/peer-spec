@@ -71,13 +71,16 @@ function workStepMarkup(step: WorkLineModel["steps"][number]): string {
   const thought = step.kind === "ReasoningSummary";
   const classes = [thought ? "work-thought" : "", step.live ? "work-live" : ""].filter((name) => name !== "");
   const text = thought
-    ? `<span class="work-text">${escapeText(step.detail ?? step.label)}</span>`
-    : `<code>${escapeText(step.label)}</code>`;
+    ? `<p class="work-text">${escapeText(step.detail ?? step.label)}</p>`
+    : `<span class="work-verb">${escapeText(step.verb)}</span><code>${escapeText(step.label)}</code>`;
+  const response =
+    thought || step.detail === null
+      ? ""
+      : `<details class="work-response"><summary>${step.kind === "Command" ? "Command details" : "Details"}</summary><pre>${escapeText(step.detail)}</pre></details>`;
   return (
-    `<li${classes.length === 0 ? "" : ` class="${classes.join(" ")}"`}>` +
-    `<span class="work-verb">${escapeText(step.verb)}</span>${text}` +
+    `<li${classes.length === 0 ? "" : ` class="${classes.join(" ")}"`}>${text}` +
     (step.completion === null ? "" : `<small>${escapeText(step.completion)}</small>`) +
-    `${thought || step.detail === null ? "" : `<p>${escapeText(step.detail)}</p>`}</li>`
+    `${response}</li>`
   );
 }
 
@@ -94,6 +97,7 @@ function messageMarkup(
   now: Date,
   shared: boolean,
   work: ReadonlyMap<string, WorkLineModel>,
+  spanIndex: number | undefined,
 ): string {
   const author = authorLabel(message.author, message.person);
   const agent = message.author !== "LocalHuman";
@@ -105,7 +109,7 @@ function messageMarkup(
   const shownTime = sync === null ? times.short : `${times.short} · ${sync.text}`;
   const timeTitle = sync === null ? times.full : `${sync.title}. ${times.full}`;
   return (
-    `<article class="discussion-message"><header title="${escapeText(authorTitle)}">` +
+    `<article class="discussion-message"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}><header title="${escapeText(authorTitle)}">` +
     // The who-line (prototype `.msg .who`): "Agent", then "for you · model · 7:17" in quiet text.
     `<strong>${escapeText(author)}</strong><span class="discussion-message-meta">` +
     (agent && shared ? `<span class="discussion-agent-owner">for ${escapeText(owner)}</span> · ` : "") +
@@ -123,8 +127,11 @@ export function transcriptMarkup(
   messages: ReadonlyArray<Message>,
   now: Date = new Date(),
   work: ReadonlyMap<string, WorkLineModel> = new Map(),
+  messageSpans: ReadonlyMap<string, number> = new Map(),
 ): string {
   const shared = new Set(messages.map((message) => message.person.id)).size > 1;
-  const articles = messages.map((message) => messageMarkup(message, now, shared, work)).join("");
+  const articles = messages
+    .map((message) => messageMarkup(message, now, shared, work, messageSpans.get(message.id)))
+    .join("");
   return `<section class="discussion-transcript">${articles}</section>`;
 }

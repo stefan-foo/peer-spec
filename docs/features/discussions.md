@@ -156,3 +156,30 @@ Follow-up and independent source-registration checks:
 `scripts/test-native-conversations.sh --open-document-views-only`.
 
 Focused desktop navigation regressions: in `desktop/`, run `npm test -- src/features/discussions/DiscussionsPanel.test.ts src/features/reader/ContentSurface.test.ts src/features/reader/tauriKeyboard.test.ts src/features/composer/ComposerOptions.test.ts` for expanded-thread return and model-menu choice/dismissal.
+
+
+## Desktop passage navigation and code blocks
+
+Click the quoted passage above a discussion to reveal it in the document; the thread header no
+longer repeats a Show in document button. Clicking an anchored passage or its pin opens its
+thread. When multiple discussions share the passage, a menu lists their titles; Up/Down, Home/End,
+Enter, and Escape select or dismiss it. A whole code-block comment highlights the code block as
+one element, while a comment on part of its code keeps a text passage highlight. Selecting all the
+code before Comment, Ask, or Edit uses the same whole-block target without changing stored anchors.
+Focused check from `desktop/`: `npm test -- src/features/reader/sharedRenderer.test.ts src/features/discussions/ThreadBar.test.ts`.
+
+
+## Desktop proposal history
+
+Suggested changes keep their review record after the message the core associates with them.
+Accepted and rejected records remain there when the conversation continues; they scroll with
+its transcript, and **Review exact source** still opens the retained version. Missing-message
+records and history beyond the renderer's placement bound remain in the history footer, with
+**More suggestions** when another page is available. Record heights follow wrapping and notices
+without discarding keyboard focus during pane resizing.
+
+The exact-source review keeps Close and decision controls outside its scrollable body, including
+when notices are long or the window is short. Focused checks from `desktop/`: `npm test --
+src/features/review/transcriptSuggestions.test.ts src/features/reader/ContentSurface.test.ts
+src/features/review/SuggestionCard.test.ts`. Check transcript placement and the complete review
+dialog in the rebuilt app as well.
