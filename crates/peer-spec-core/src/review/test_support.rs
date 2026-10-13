@@ -92,6 +92,9 @@ impl ProposalFixture {
             project_id: None,
             captured_message_version: 1,
             context_id: uuid::Uuid::new_v4().to_string(),
+            excluded_files: Vec::new(),
+            discarded_files: Vec::new(),
+            workspace_notes: Vec::new(),
             status: AgentRunStatus::Completed,
             requested_model: crate::agent::ModelRef::codex("fixture"),
             requested_reasoning_effort: "high".into(),
@@ -149,6 +152,15 @@ impl ProposalFixture {
                 after_source: "enabled: true\n".into(),
             },
         ]
+    }
+    /// Prepares `run`'s workspace as a turn start does, held by the run, and writes the fixture's
+    /// edits into it as an agent's own tools would. Returns the workspace.
+    pub(crate) fn edit_workspace(&self, app: &Workbench, run: &AgentRun) -> PathBuf {
+        let workspace = crate::agent::workspace::prepare_held_for_test(&app.core, run);
+        for edit in self.edits() {
+            std::fs::write(workspace.join(&edit.relative_path), edit.after_source).unwrap();
+        }
+        workspace
     }
     pub(crate) fn propose(&self, app: &Workbench) -> ProposalDetail {
         app.publish_run_proposal(

@@ -35,6 +35,7 @@
 //!
 //! Steps: `{"respond": <result>}`, `{"error": <error>}`, `{"emit": <frame>}`, `{"sleep_ms": n}`,
 //! `{"wait_file": "<path>"}`, `{"touch": "<path>"}`, `{"write": {"path": ..., "contents": ...}}`,
+//! `{"delete": "<path>"}`, `{"rename": {"from": ..., "to": ...}}` (creating the target's folders),
 //! `{"read": true}` (consume one line, recorded in `requests`; with `{"read": "frame"}` the line
 //! becomes the frame of the following steps), `{"exit": code}`,
 //! `{"hold_stdout": {"seconds": n, "pid_file": "<path>"}}` (start a descendant that inherits
@@ -43,7 +44,7 @@
 //! Once the fake reads stdin, `sleep_ms`, `wait_file` and `stall` exit when stdin closes. On Unix,
 //! `{"respond_signal_mask": true}` answers with whether SIGCHLD and SIGUSR1 are blocked.
 //!
-//! Templates: in `respond`, `error`, `emit`, `write` and `touch`, a string that is exactly
+//! Templates: in `respond`, `error`, `emit`, `write`, `delete`, `rename` and `touch`, a string that is exactly
 //! `${<pointer>}` becomes the JSON value at that pointer of the frame being handled (`${/id}` is its
 //! id); `${<pointer>}` inside a longer string is replaced by the value's text.
 
@@ -298,6 +299,20 @@ impl Server {
                     text_of(&argument["contents"]).as_bytes(),
                 )
                 .unwrap_or_else(|_| fail("cannot write a file"));
+            }
+            "delete" => {
+                let path = text_of(&expand(argument, frame));
+                std::fs::remove_file(path).unwrap_or_else(|_| fail("cannot delete a file"));
+            }
+            "rename" => {
+                let argument = expand(argument, frame);
+                let to = text_of(&argument["to"]);
+                if let Some(parent) = Path::new(&to).parent() {
+                    std::fs::create_dir_all(parent)
+                        .unwrap_or_else(|_| fail("cannot create a folder"));
+                }
+                std::fs::rename(text_of(&argument["from"]), to)
+                    .unwrap_or_else(|_| fail("cannot rename a file"));
             }
             "read" => {
                 let Some(line) = self.input.next_line() else {

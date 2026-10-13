@@ -120,10 +120,13 @@ fn same_file_suggestions_relocate_after_acceptance_and_retain_original_evidence(
     fixture.accept(&app, &first).unwrap();
     let preview = app.preview_proposal(&second.summary.proposal_id).unwrap();
     assert_eq!(preview.changed_paths, ["README.md"]);
-    assert_eq!(preview.files[0].before_source, "# Revised\r\nCafé 🚀\r\n");
     assert_eq!(
-        preview.files[0].after_source,
-        "# Revised\r\nNew body 🚀\r\n"
+        preview.files[0].before_source.as_deref(),
+        Some("# Revised\r\nCafé 🚀\r\n")
+    );
+    assert_eq!(
+        preview.files[0].after_source.as_deref(),
+        Some("# Revised\r\nNew body 🚀\r\n")
     );
     accept_preview(&app, &preview).unwrap();
     drop(app);
@@ -132,11 +135,12 @@ fn same_file_suggestions_relocate_after_acceptance_and_retain_original_evidence(
         app.read_proposal(&second.summary.proposal_id)
             .unwrap()
             .files[0]
-            .before_source,
-        "# Original\r\nCafé 🚀\r\n"
+            .before_source
+            .as_deref(),
+        Some("# Original\r\nCafé 🚀\r\n")
     );
     assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+        Some(std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap()),
         preview.files[0].after_source
     );
     assert!(
@@ -158,8 +162,8 @@ fn changed_target_requires_review_and_rechecks_preview_before_any_group_write() 
     let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
     assert_eq!(preview.changed_paths, ["README.md"]);
     assert_eq!(
-        preview.files[0].after_source,
-        "prefix\n# Revised\r\nCafé 🚀\r\n"
+        preview.files[0].after_source.as_deref(),
+        Some("prefix\n# Revised\r\nCafé 🚀\r\n")
     );
     std::fs::write(&path, "another prefix\n# Original\r\nCafé 🚀\r\n").unwrap();
     assert!(matches!(

@@ -290,11 +290,13 @@ fn document(source: &str, revision: &str, spans: Vec<SourceSpan>) -> DocumentSna
 fn file(before: &str, after: &str, revision: &str) -> ProposalFile {
     ProposalFile {
         relative_path: "review.md".into(),
-        before_source: before.into(),
-        after_source: after.into(),
+        kind: crate::review::EntryKind::Modified,
+        before_source: Some(before.into()),
+        after_source: Some(after.into()),
         after_html: None,
-        before_revision: revision.into(),
-        after_revision: "after".into(),
+        before_revision: Some(revision.into()),
+        after_revision: Some("after".into()),
+        renamed_from: None,
         blocks: blocks::compute(before, after).unwrap(),
     }
 }
@@ -381,7 +383,7 @@ fn placement_refuses_in_the_documented_order() {
     );
 
     let mut stale = good.clone();
-    stale.before_revision = "old".into();
+    stale.before_revision = Some("old".into());
     assert_eq!(
         reason(place_inline(&stale, &doc)),
         InlineUnplacedReason::StaleRevision

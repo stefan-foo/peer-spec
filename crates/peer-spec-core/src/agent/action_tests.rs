@@ -341,7 +341,11 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             AgentActionIntent::Answer,
         ),
     );
-    let suggestion = CompletedOutput::parse(&json!({"answer":"Fixture changes ready", "proposal":{"rationale":"Fixture suggestion", "predecessor_id":null, "edits":fixture.edits()}}).to_string()).unwrap();
+    let suggestion = CompletedOutput::parse(
+        &json!({"answer":"Fixture changes ready", "proposal":{"rationale":"Fixture suggestion"}})
+            .to_string(),
+    )
+    .unwrap();
     assert!(matches!(
         commit(&app.core, &answer_run, &suggestion),
         Err(WorkbenchError::Conflict(_))
@@ -394,10 +398,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
         &fixture.conversation_id,
         "Later work excluded from that request",
     );
-    let mut stale = CompletedOutput::parse(&serde_json::to_string(&suggestion).unwrap()).unwrap();
-    stale.proposal.as_mut().unwrap().edits[0].expected_revision = "stale".into();
-    assert!(commit(&app.core, &edit_run, &stale).is_err());
-    assert!(app.agent_run_proposal(&edit_run.run_id).unwrap().is_none());
+    fixture.edit_workspace(&app, &edit_run);
     commit(&app.core, &edit_run, &suggestion).unwrap();
     commit(&app.core, &edit_run, &suggestion).unwrap();
     let result = app.agent_run_proposal(&edit_run.run_id).unwrap().unwrap();
@@ -436,7 +437,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
         result.proposal_id
     );
     assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+        Some(std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap()),
         earlier.files[0].before_source
     );
     drop(app);

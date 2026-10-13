@@ -200,6 +200,26 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core review::derive`; `pwsh
 
 Depends on T1, T2.
 
+Status (T3), 2026-10-13: implemented. The result schema is `{answer, proposal: {rationale} | null}`; `edits` or
+`predecessor_id` are refused as off-contract; receipts use `agent-result-v2` from policy 3. The output commit derives
+from the workspace held by the run (`derive` checks `running_run_id`, not a base revision), the core decides the
+predecessor (`workspace::plan`), `review::publish_derived` publishes Entries-shape proposals (Request edit guard and
+same-discussion rule kept; `prepare_publication` remains only for `publish_run_proposal`), and `record_derivation`
+settles the record. The reconciliation scope check now runs on derived entries. `MayContainRejected` is kept in
+`AgentRun.workspace_notes` and shown as `ProposalPresentation.may_contain_rejected`; `TooLarge` derivations fail the
+run with a message. `ProposalFile` has `kind`, optional sides and `renamed_from` (one-to-one digest pairing). The FFI
+maps absent sides to empty strings until T11. `text_edits.rs` is gone (`StagedFile`/`read_staged` in
+`review/creation/staged.rs`); `stages_files` stays because the creation and Request edit instruction texts still use it
+(T6). T8 seams: nothing reserves or prepares the workspace at run start yet, so a Request edit turn without a held
+workspace derives nothing; tests prepare it with `workspace::prepare_held_for_test`, and the in-process fake writes only
+when the workspace exists. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent:: review::
+conversations:: storage collaboration:: creation` (761 passed; failures fixed and rerun, except the two that also fail
+without T3: `three_files_are_verified_pending_and_never_automatic_with_review_attention`,
+`the_replica_upgrade_adds_its_tables_and_keeps_existing_rows`), `--test agent_runs` (5 passed, 6 ignored real-account
+tests compile but still prompt for edits), the FFI crate compiles, `python scripts/check-platform-boundary.py` passes.
+Not run: the desktop crate and bindings (T11), the e2e scenarios that drive Request edit (need T8's workspace),
+macOS.
+
 ### T4 — Preview and installation per kind (L)
 
 Owner: `review/preview.rs`, `review/relocation.rs`, `review/blocks.rs`, `review/source_changes.rs` (steps),

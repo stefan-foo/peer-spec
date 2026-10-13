@@ -26,10 +26,10 @@ use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use std::collections::HashSet;
 use types::*;
-pub(crate) use types::{Entry, EntryKind, RefinementEvidence, SourceEntry};
+pub(crate) use types::{Entry, RefinementEvidence, SourceEntry};
 pub use types::{
-    OutstandingProposals, PeerPublication, ProposalBlock, ProposalCurrentFile, ProposalDetail,
-    ProposalFile, ProposalOrigin, ProposalStatus, ProposalSummary, ProposedEdit,
+    EntryKind, OutstandingProposals, PeerPublication, ProposalBlock, ProposalCurrentFile,
+    ProposalDetail, ProposalFile, ProposalOrigin, ProposalStatus, ProposalSummary, ProposedEdit,
     SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
@@ -66,7 +66,6 @@ impl Workbench {
             predecessor_id,
             rationale,
             edits,
-            true,
         )?;
         let id = {
             let state = self.writer()?;
@@ -371,10 +370,10 @@ pub(crate) struct PreparedProposal {
     entries: Vec<Entry>,
 }
 
-/// Prepares a proposal from a run's capture: reads the run and capture records through the read
-/// pool, then verifies captured files and installs before/after objects with nothing held.
-/// `completed_run` requires the run to be completed already; the agent's own result passes false
-/// because its run completes in the same transaction that publishes.
+/// Prepares a proposal from a completed run's capture ([`Workbench::publish_run_proposal`]):
+/// reads the run and capture records through the read pool, then verifies captured files and
+/// installs before/after objects with nothing held. An agent's own turn publishes what it
+/// derived from its workspace instead ([`publish_derived`]).
 pub(crate) fn prepare_publication(
     core: &CoreState,
     run_id: &str,
@@ -382,7 +381,6 @@ pub(crate) fn prepare_publication(
     predecessor_id: Option<String>,
     rationale: &str,
     edits: Vec<ProposedEdit>,
-    completed_run: bool,
 ) -> Result<PreparedProposal, WorkbenchError> {
     uuid::Uuid::parse_str(proposal_id)
         .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
@@ -397,9 +395,7 @@ pub(crate) fn prepare_publication(
             |r| r.get::<_, String>(0),
         )?)?;
         crate::conversations::deletion::require_live(&reads, &run.conversation_id)?;
-        if completed_run {
-            require_publishable(&run)?;
-        }
+        require_publishable(&run)?;
         let (manifest, digest) = reads.query_row(
             "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
             [run_id],
@@ -413,18 +409,7 @@ pub(crate) fn prepare_publication(
         ));
     }
     let mut manifest: RunManifest = serde_json::from_str(&manifest)?;
-    if manifest.action.intent != crate::agent::AgentActionIntent::RequestEdit {
-        return Err(WorkbenchError::Conflict(
-            "Only a Request edit action can publish proposed source changes.".into(),
-        ));
-    }
-    if manifest.specification_id != run.specification_id
-        || manifest.conversation_id != run.conversation_id
-    {
-        return Err(WorkbenchError::RecoveryRequired(
-            "Proposal origin differs from its retained capture.".into(),
-        ));
-    }
+    require_edit_origin(&manifest, &run)?;
     manifest
         .sources
         .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
@@ -502,6 +487,155 @@ pub(crate) fn prepare_publication(
     })
 }
 
+/// Only a Request edit capture of the run's own discussion and specification publishes source
+/// changes; Ask and handoff runs never do (SPEC-016 D16).
+fn require_edit_origin(manifest: &RunManifest, run: &AgentRun) -> Result<(), WorkbenchError> {
+    if manifest.action.intent != crate::agent::AgentActionIntent::RequestEdit {
+        return Err(WorkbenchError::Conflict(
+            "Only a Request edit action can publish proposed source changes.".into(),
+        ));
+    }
+    if manifest.specification_id != run.specification_id
+        || manifest.conversation_id != run.conversation_id
+    {
+        return Err(WorkbenchError::RecoveryRequired(
+            "Proposal origin differs from its retained capture.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The longest proposal rationale, in bytes.
+pub(crate) const RATIONALE_LIMIT: usize = 64 * 1024;
+
+/// A proposal an agent turn derived from its workspace (SPEC-016 DD-03), ready for
+/// [`publish_derived`]. Its after objects were installed by the derivation and its before
+/// objects when the workspace was synchronized.
+pub(crate) struct DerivedPublication {
+    pub run_id: String,
+    /// The output identity frozen in the run's capture.
+    pub proposal_id: String,
+    /// Decided by the core (D17), never by the agent's result.
+    pub predecessor_id: Option<String>,
+    pub rationale: String,
+    /// The specification root's identity the workspace base was read under.
+    pub root_identity: String,
+    /// The base entries of the `Modified` and `Deleted` targets, sorted by path.
+    pub inventory: Vec<SourceEntry>,
+    /// Sorted by path.
+    pub entries: Vec<Entry>,
+}
+
+/// Publishes a derived proposal inside the caller's output commit transaction, after the run's
+/// completed snapshot was saved there. The run must be a completed (or applying) Request edit run
+/// of a live discussion whose capture verifies; a predecessor must be an earlier version in the
+/// same discussion. Returns the proposal identity; an identical existing proposal is reconciled,
+/// a different one is refused (`Conflict`).
+pub(crate) fn publish_derived(
+    connection: &rusqlite::Connection,
+    publication: DerivedPublication,
+) -> Result<String, WorkbenchError> {
+    let DerivedPublication {
+        run_id,
+        proposal_id,
+        predecessor_id,
+        rationale,
+        root_identity,
+        inventory,
+        entries,
+    } = publication;
+    uuid::Uuid::parse_str(&proposal_id)
+        .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
+    if rationale.trim().is_empty()
+        || rationale.len() > RATIONALE_LIMIT
+        || entries.is_empty()
+        || entries.len() > files::INVENTORY_LIMIT
+    {
+        return Err(WorkbenchError::Limit(
+            "A proposal needs a rationale and 1–2,000 changed files.".into(),
+        ));
+    }
+    let run: AgentRun = serde_json::from_str(&connection.query_row(
+        "SELECT snapshot FROM agent_runs WHERE id=?1",
+        [&run_id],
+        |r| r.get::<_, String>(0),
+    )?)?;
+    crate::conversations::deletion::require_live(connection, &run.conversation_id)?;
+    require_publishable(&run)?;
+    let (manifest, digest) = connection.query_row(
+        "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
+        [&run_id],
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+    )?;
+    if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
+        return Err(WorkbenchError::RecoveryRequired(
+            "The originating run capture failed verification.".into(),
+        ));
+    }
+    require_edit_origin(&serde_json::from_str(&manifest)?, &run)?;
+    if let Some(id) = &predecessor_id {
+        let earlier = persistence::load(connection, id)?;
+        if earlier.summary.conversation_id != run.conversation_id || id == &proposal_id {
+            return Err(WorkbenchError::InvalidInput(
+                "A revised proposal must follow an earlier version in this discussion.".into(),
+            ));
+        }
+    }
+    let proposal = Proposal {
+        summary: ProposalSummary {
+            ordinal: 0,
+            proposal_id: proposal_id.clone(),
+            predecessor_id,
+            conversation_id: run.conversation_id.clone(),
+            specification_id: run.require_specification()?.to_owned(),
+            origin: ProposalOrigin::LocalRun { run_id },
+            rationale,
+            group_digest: String::new(),
+            base_revision: base_revision(&inventory),
+            affected_paths: Vec::new(),
+            status: ProposalStatus::Pending,
+            operation_status: None,
+            diagnostic: None,
+            after_message_id: last_message(connection, &run.conversation_id)?,
+        },
+        root_identity,
+        inventory,
+        entries,
+        shape: EvidenceShape::Entries,
+    };
+    insert_proposal(connection, proposal)?;
+    Ok(proposal_id)
+}
+
+/// What a turn's derivation needs to know about the proposal its workspace carried (SPEC-016
+/// DD-03 step 5).
+pub(crate) struct CarriedProposal {
+    pub conversation_id: String,
+    /// Pending, and no later version of its discussion revises it.
+    pub pending: bool,
+    pub rejected: bool,
+    pub entries: Vec<Entry>,
+}
+
+/// Reads the decision state and entries of a workspace's carried proposal.
+pub(crate) fn carried_proposal(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+) -> Result<CarriedProposal, WorkbenchError> {
+    let proposal = persistence::load(connection, proposal_id)?;
+    let revised: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM proposals WHERE conversation_id=?1 AND predecessor_id=?2)",
+        params![proposal.summary.conversation_id, proposal_id],
+        |row| row.get(0),
+    )?;
+    Ok(CarriedProposal {
+        pending: proposal.summary.status == ProposalStatus::Pending && !revised,
+        rejected: proposal.summary.status == ProposalStatus::Rejected,
+        conversation_id: proposal.summary.conversation_id,
+        entries: proposal.entries,
+    })
+}
+
 fn require_publishable(run: &AgentRun) -> Result<(), WorkbenchError> {
     if !matches!(
         run.status,
@@ -521,7 +655,7 @@ fn require_publication_bounds(
     edits: &[ProposedEdit],
 ) -> Result<(), WorkbenchError> {
     if rationale.trim().is_empty()
-        || rationale.len() > 64 * 1024
+        || rationale.len() > RATIONALE_LIMIT
         || edits.is_empty()
         || edits.len() > files::INVENTORY_LIMIT
         || serde_json::to_vec(edits)?.len() + rationale.len() > 4 * 1024 * 1024
@@ -1596,6 +1730,8 @@ pub(crate) fn source_blockers(
 
 #[cfg(test)]
 mod concurrent_tests;
+#[cfg(test)]
+mod derive_tests;
 #[cfg(test)]
 mod recovery_tests;
 #[cfg(test)]

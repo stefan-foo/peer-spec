@@ -4,14 +4,16 @@
 //!
 //! Every turn follows one script: it streams its answer as provisional text in two snapshots,
 //! asks one blocking clarification question and waits for the admitted answer on the run's
-//! command channel, then completes with an answer that quotes the reply and, for Request edit, a
-//! proposal that replaces the first captured file. It cannot compact context
+//! command channel, then completes with an answer that quotes the reply and, for Request edit,
+//! edits its workspace ([`edit_workspace`]) and returns a rationale; the core derives the
+//! proposal. It cannot compact context
 //! ([`ProviderKind::compact_context`](super::ProviderKind::compact_context)).
 use crate::agent::{
     AgentAnswerDelivery, AgentModel, AgentQuestion, AgentQuestionOption, AgentQuestionRequest,
     AgentRun, AgentRunStatus, ProviderKind, capture::Capture, output::FinalOutput, persistence,
-    questions, runner::Command, runner::persist, stop::StopCheckpoint, unavailable,
+    questions, runner::Command, runner::persist, stop::StopCheckpoint, unavailable, workspace,
 };
+use crate::spec_path::SpecPath;
 use crate::{CoreState, WorkbenchError};
 use serde_json::{Value, json};
 use std::sync::{Arc, mpsc};
@@ -76,16 +78,62 @@ pub(in crate::agent) fn turn(
             true,
         );
     }
-    let proposal = (manifest["action"]["intent"] == "RequestEdit").then(|| {
-        let source = &manifest["sources"][0];
-        json!({"rationale": "Proposed by the fake provider", "predecessor_id": null,
-            "edits": [{"relative_path": source["relative_path"],
-                "expected_revision": source["digest"], "after_source": "Fake revision\n"}]})
-    });
+    let request_edit = manifest["action"]["intent"] == "RequestEdit";
+    if request_edit {
+        edit_workspace(state, run, &manifest, &reply)?;
+    }
+    let proposal = request_edit.then(|| json!({"rationale": "Proposed by the fake provider"}));
     FinalOutput::parse(
         &json!({"answer": format!("Fake answer for {reply}"), "proposal": proposal}).to_string(),
         false,
     )
+}
+
+/// Edits the turn's workspace as an agent's own tools would (SPEC-016 A11). A reply that is a
+/// JSON script `{"write": [{"path", "text"}], "delete": [path], "rename": [[from, to]]}` says
+/// what, applied in that order; any other reply writes "Fake revision\n" over the first captured
+/// file. Paths are specification paths relative to the workspace.
+///
+/// A context whose workspace was never prepared has none to edit; nothing is written. Until turn
+/// preparation reserves and synchronizes the workspace (SPEC-016 T8), tests prepare it.
+fn edit_workspace(
+    state: &Arc<CoreState>,
+    run: &AgentRun,
+    manifest: &Value,
+    reply: &str,
+) -> Result<(), WorkbenchError> {
+    let root = workspace::working_directory(state.directory(), &run.context_id)?;
+    if !root.is_dir() {
+        return Ok(());
+    }
+    let script = serde_json::from_str::<Value>(reply)
+        .ok()
+        .filter(Value::is_object)
+        .unwrap_or_else(|| {
+            json!({"write": [{"path": manifest["sources"][0]["relative_path"], "text": "Fake revision\n"}]})
+        });
+    let path = |value: &Value| -> Result<std::path::PathBuf, WorkbenchError> {
+        let relative = SpecPath::parse(value.as_str().unwrap_or_default())?;
+        Ok(root.join(relative.as_str()))
+    };
+    let parent = |path: &std::path::Path| match path.parent() {
+        Some(parent) => std::fs::create_dir_all(parent),
+        None => Ok(()),
+    };
+    for write in script["write"].as_array().into_iter().flatten() {
+        let target = path(&write["path"])?;
+        parent(&target)?;
+        std::fs::write(target, write["text"].as_str().unwrap_or_default())?;
+    }
+    for delete in script["delete"].as_array().into_iter().flatten() {
+        std::fs::remove_file(path(delete)?)?;
+    }
+    for rename in script["rename"].as_array().into_iter().flatten() {
+        let target = path(&rename[1])?;
+        parent(&target)?;
+        std::fs::rename(path(&rename[0])?, target)?;
+    }
+    Ok(())
 }
 
 /// Asks the fake's question through the neutral question records and returns the admitted answer.

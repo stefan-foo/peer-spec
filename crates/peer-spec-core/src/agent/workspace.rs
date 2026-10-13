@@ -15,7 +15,7 @@
     not(test),
     expect(
         dead_code,
-        reason = "admission, run preparation and output commit call the workspace from SPEC-016 T2, T3 and T8"
+        reason = "admission and run preparation reserve and prepare the workspace from SPEC-016 T8"
     )
 )]
 
@@ -171,7 +171,7 @@ pub(crate) struct WorkspaceRecord {
     /// The pending proposal the copy carries.
     pub proposal_id: Option<String>,
     /// What happened since the context's previous turn (DD-07).
-    pub notes: Vec<Note>,
+    pub notes: Vec<WorkspaceNote>,
     pub synced_at: String,
 }
 
@@ -180,7 +180,8 @@ pub(crate) use crate::review::{Entry, EntryKind};
 
 /// Why a workspace file was left out of a derived proposal (REQ-101.2, REQ-101.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum ExcludedReason {
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ExcludedReason {
     /// A link, or a file with more than one hard link.
     Link,
     /// Not a Markdown or configuration text file, or not UTF-8 text without null bytes (D8).
@@ -197,7 +198,8 @@ pub(crate) enum ExcludedReason {
 
 /// One workspace entry left out of a derived proposal, with its reason.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Excluded {
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ExcludedFile {
     pub relative_path: String,
     pub reason: ExcludedReason,
 }
@@ -205,8 +207,9 @@ pub(crate) struct Excluded {
 /// What happened to a context's workspace since its previous turn (REQ-102.7, DD-07); the next
 /// turn's instructions state each one. JSON: `{"kind": "<Variant>", ...fields}` (A7).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(tag = "kind")]
-pub(crate) enum Note {
+pub enum WorkspaceNote {
     Accepted {
         proposal_id: String,
         paths: Vec<String>,
@@ -239,7 +242,7 @@ pub(crate) enum Note {
         accepted: bool,
     },
     Excluded {
-        files: Vec<Excluded>,
+        files: Vec<ExcludedFile>,
     },
     /// Workspace changes a synchronization undid: unfinished edits of a stopped turn, an Ask
     /// turn's writes, stray writes, links (REQ-101.5, REQ-102.2).
@@ -258,6 +261,8 @@ pub(crate) enum Note {
     },
     /// The copy was missing or unverifiable and was made again; edits it held are lost.
     Recreated,
+    /// The turn's proposal may still contain the edits of `proposal_id`, which was rejected while
+    /// the turn ran (REQ-102.6).
     MayContainRejected {
         proposal_id: String,
     },
@@ -301,7 +306,7 @@ pub(crate) struct PreparationRequest<'a> {
 pub(crate) struct Preparation {
     pub record: WorkspaceRecord,
     /// The record's notes since the previous turn, then this synchronization's.
-    pub notes: Vec<Note>,
+    pub notes: Vec<WorkspaceNote>,
     /// `<data dir>/agent-workspaces/<context id>/specification`.
     pub working_directory: PathBuf,
     trash: Option<PathBuf>,
@@ -311,7 +316,7 @@ pub(crate) struct Preparation {
 #[derive(Debug)]
 pub(crate) struct Derivation {
     pub proposal: DerivedProposal,
-    pub excluded: Vec<Excluded>,
+    pub excluded: Vec<ExcludedFile>,
 }
 
 /// The entries a turn derived, or why no proposal can carry them.
@@ -577,7 +582,7 @@ pub(crate) fn prepare(
                 refusal.blocking.join(", ")
             ))
         })?;
-        notes.push(Note::Reapplied {
+        notes.push(WorkspaceNote::Reapplied {
             proposal_id: refine.proposal_id.clone(),
             paths: entry_paths(refine),
         });
@@ -587,14 +592,14 @@ pub(crate) fn prepare(
         match reapplied(&specification_files, pending) {
             Ok(files) => {
                 target = files;
-                notes.push(Note::Reapplied {
+                notes.push(WorkspaceNote::Reapplied {
                     proposal_id: pending.proposal_id.clone(),
                     paths: entry_paths(pending),
                 });
                 settled = SettledState::Collected;
                 proposal_id = Some(pending.proposal_id.clone());
             }
-            Err(refusal) => notes.push(Note::NotReapplied {
+            Err(refusal) => notes.push(WorkspaceNote::NotReapplied {
                 proposal_id: pending.proposal_id.clone(),
                 blocking: refusal.blocking,
                 skipped: refusal.skipped,
@@ -606,7 +611,7 @@ pub(crate) fn prepare(
         (Some(root), Some(observed)) if observed.addressable() => {
             let discarded = observed.discarded(&root, &differences, &target, cancellation)?;
             if !discarded.is_empty() {
-                notes.push(Note::Discarded { paths: discarded });
+                notes.push(WorkspaceNote::Discarded { paths: discarded });
             }
             observed.clear(&root, &context, &target, &mut trash, cancellation)?;
             Some((root, observed))
@@ -618,7 +623,7 @@ pub(crate) fn prepare(
                 trash.take(&context, &context, SPECIFICATION_FOLDER)?;
             }
             if record.is_some() {
-                notes.push(Note::Recreated);
+                notes.push(WorkspaceNote::Recreated);
             }
             None
         }
@@ -683,19 +688,22 @@ pub(crate) fn finish_preparation(preparation: &Preparation) -> Result<(), Workbe
 /// skipped folders and unreadable entries are excluded with their reasons and never fail the
 /// derivation. After objects of a proposal within the bounds are installed.
 ///
-/// Errors: the workspace was synchronized after the run started (`RecoveryRequired`), the copy
-/// is missing (`NotFound`), resource limits of the walk (`Limit`), cancellation (`Cancelled`).
+/// The record must be held by `run_id` (its `running_run_id`): only the turn's own preparation
+/// synchronizes a held workspace and decisions never change its base, so the record's base is the
+/// base the turn started from.
+///
+/// Errors: the workspace is not held by this run (`RecoveryRequired`), the copy is missing
+/// (`NotFound`), resource limits of the walk (`Limit`), cancellation (`Cancelled`).
 pub(crate) fn derive(
     data_directory: &Path,
     record: &WorkspaceRecord,
-    run_base_revision: &str,
-    run_root_identity: &str,
+    run_id: &str,
     objects: &ObjectStore,
     cancellation: &Cancellation,
 ) -> Result<Derivation, WorkbenchError> {
-    if record.base_revision != run_base_revision || record.root_identity != run_root_identity {
+    if record.running_run_id.as_deref() != Some(run_id) {
         return Err(WorkbenchError::RecoveryRequired(
-            "The agent workspace was synchronized after this turn started, so its edits cannot be attributed to it.".into(),
+            "The agent workspace is not held by this turn, so its edits cannot be attributed to it.".into(),
         ));
     }
     let root = files::open_root(
@@ -708,10 +716,10 @@ pub(crate) fn derive(
         .iter()
         .map(|entry| (entry.relative_path.as_str(), entry))
         .collect();
-    let mut excluded: Vec<Excluded> = walk
+    let mut excluded: Vec<ExcludedFile> = walk
         .excluded
         .iter()
-        .map(|(path, reason)| Excluded {
+        .map(|(path, reason)| ExcludedFile {
             relative_path: path.clone(),
             reason: match reason {
                 WalkExclusion::Link => ExcludedReason::Link,
@@ -813,11 +821,158 @@ pub(crate) fn derive(
     Ok(Derivation { proposal, excluded })
 }
 
-fn excluded_file(path: &str, reason: ExcludedReason) -> Excluded {
-    Excluded {
+fn excluded_file(path: &str, reason: ExcludedReason) -> ExcludedFile {
+    ExcludedFile {
         relative_path: path.into(),
         reason,
     }
+}
+
+/// What a completed turn's derivation publishes, decided in the output commit transaction
+/// against the decisions recorded until then (DD-03 steps 5 and 6, D17).
+#[derive(Debug)]
+pub(crate) struct DerivationPlan {
+    /// The record as the commit transaction read it, still held by the turn.
+    record: WorkspaceRecord,
+    /// The workspace carried the record's proposal and that proposal is still pending.
+    carried_pending: bool,
+    pub publication: PlannedPublication,
+}
+
+/// The publication a derivation leads to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PlannedPublication {
+    /// A new proposal of `entries` against the turn's base.
+    Publish {
+        entries: Vec<Entry>,
+        /// The base entries of the `Modified` and `Deleted` targets.
+        inventory: Vec<BaseEntry>,
+        root_identity: String,
+        /// The carried proposal, while it is pending and in the turn's own discussion.
+        predecessor_id: Option<String>,
+        /// The carried proposal, when it was rejected while the turn ran (REQ-102.6).
+        may_contain_rejected: Option<String>,
+    },
+    /// The entries equal the carried pending proposal's: no duplicate (REQ-102.4).
+    Unchanged,
+    /// No proposal: nothing changed, or the change exceeded the bounds (`changed`).
+    Nothing { changed: bool },
+}
+
+/// Decides what the turn `run` publishes from its derived `proposal` (DD-03 step 5): nothing for
+/// no entries or a change over the bounds; nothing new when the entries equal the carried pending
+/// proposal's; otherwise a proposal that names the carried proposal as predecessor only while it
+/// is pending, in the turn's discussion and carried (D17), and notes a carried proposal rejected
+/// meanwhile. `None` when the context's record is gone or no longer held by the turn (the context
+/// was closed while it ran): the turn publishes nothing.
+pub(crate) fn plan(
+    connection: &Connection,
+    run: &super::AgentRun,
+    proposal: DerivedProposal,
+) -> Result<Option<DerivationPlan>, WorkbenchError> {
+    let Some(record) = load(connection, &run.context_id)?
+        .filter(|record| record.running_run_id.as_deref() == Some(run.run_id.as_str()))
+    else {
+        return Ok(None);
+    };
+    let carried = match (&record.proposal_id, record.carried) {
+        (Some(id), true) => Some((id.clone(), crate::review::carried_proposal(connection, id)?)),
+        _ => None,
+    };
+    let carried_pending = carried.as_ref().is_some_and(|(_, carried)| carried.pending);
+    let publication = match proposal {
+        DerivedProposal::TooLarge { .. } => PlannedPublication::Nothing { changed: true },
+        DerivedProposal::Entries(entries) if entries.is_empty() => {
+            PlannedPublication::Nothing { changed: false }
+        }
+        DerivedProposal::Entries(entries)
+            if carried
+                .as_ref()
+                .is_some_and(|(_, carried)| carried.pending && carried.entries == entries) =>
+        {
+            PlannedPublication::Unchanged
+        }
+        DerivedProposal::Entries(entries) => {
+            let targets: HashSet<&str> = entries
+                .iter()
+                .filter(|entry| entry.kind != EntryKind::Added)
+                .map(|entry| entry.relative_path.as_str())
+                .collect();
+            let inventory = record
+                .base
+                .iter()
+                .filter(|entry| targets.contains(entry.relative_path.as_str()))
+                .cloned()
+                .collect();
+            let predecessor_id = carried.as_ref().and_then(|(id, carried)| {
+                (carried.pending && carried.conversation_id == run.conversation_id)
+                    .then(|| id.clone())
+            });
+            let may_contain_rejected = carried
+                .as_ref()
+                .and_then(|(id, carried)| carried.rejected.then(|| id.clone()));
+            PlannedPublication::Publish {
+                entries,
+                inventory,
+                root_identity: record.root_identity.clone(),
+                predecessor_id,
+                may_contain_rejected,
+            }
+        }
+    };
+    Ok(Some(DerivationPlan {
+        record,
+        carried_pending,
+        publication,
+    }))
+}
+
+/// Records the settled state a derivation leaves (DD-03 step 6), in the output commit
+/// transaction: `Collected` with the new proposal when `published`; `Collected` kept when the
+/// entries were unchanged; otherwise `Collected` only while the carried proposal is still pending,
+/// a `Synced` copy stays `Synced` when nothing changed, and every other case needs
+/// synchronization before the next turn. The running turn is left to the run's terminal save
+/// ([`release`]).
+pub(crate) fn record_derivation(
+    connection: &Connection,
+    plan: &DerivationPlan,
+    published: Option<&str>,
+) -> Result<(), WorkbenchError> {
+    let record = &plan.record;
+    let (settled, proposal_id) = match (published, &plan.publication) {
+        (Some(id), _) => (SettledState::Collected, Some(id)),
+        (None, PlannedPublication::Unchanged) => {
+            (SettledState::Collected, record.proposal_id.as_deref())
+        }
+        (None, publication) => {
+            let changed = !matches!(publication, PlannedPublication::Nothing { changed: false });
+            let settled = match record.settled {
+                SettledState::Collected if plan.carried_pending => SettledState::Collected,
+                SettledState::Synced if !changed => SettledState::Synced,
+                SettledState::Unverifiable => SettledState::Unverifiable,
+                SettledState::Collected | SettledState::Synced | SettledState::NeedsSync => {
+                    SettledState::NeedsSync
+                }
+            };
+            (settled, record.proposal_id.as_deref())
+        }
+    };
+    connection.execute(
+        "UPDATE agent_workspaces SET settled_state=?2,proposal_id=?3 WHERE context_id=?1",
+        params![record.context_id, settled.as_str(), proposal_id],
+    )?;
+    Ok(())
+}
+
+/// Releases the workspace `run_id` holds, from the run's terminal save (DD-02 step 5), so
+/// recovery and owner loss release it too. The settled state is left as derivation or the
+/// decisions set it; an unheld workspace is unchanged.
+pub(crate) fn release(connection: &Connection, run_id: &str) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE agent_workspaces SET running_run_id=NULL WHERE running_run_id=?1",
+        [run_id],
+    )?;
+    Ok(())
 }
 
 /// Reads one workspace file for derivation. A file that changed, vanished or failed to read
@@ -1309,6 +1464,55 @@ pub(crate) fn retention_records(
         );
     }
     Ok(records)
+}
+
+/// Test stand-in for turn preparation (SPEC-016 T8): synchronizes the context's workspace for
+/// `run` as a turn start does, carrying the context's pending proposal, and records it held by the
+/// run. Returns the working directory.
+#[cfg(test)]
+pub(crate) fn prepare_held_for_test(core: &crate::CoreState, run: &super::AgentRun) -> PathBuf {
+    let specification_id = run.require_specification().unwrap().to_owned();
+    let row = crate::specification(&core.catalog(), &specification_id).unwrap();
+    let (record, identity, pending) = {
+        let reads = core.reads().unwrap();
+        let record = load(&reads, &run.context_id).unwrap();
+        let identity = crate::storage::spec_identity(&reads, &specification_id).unwrap();
+        let pending = record
+            .as_ref()
+            .filter(|record| record.settled == SettledState::Collected)
+            .and_then(|record| record.proposal_id.clone())
+            .and_then(|id| {
+                let carried = crate::review::carried_proposal(&reads, &id).unwrap();
+                carried.pending.then_some(PendingEntries {
+                    proposal_id: id,
+                    entries: carried.entries,
+                })
+            });
+        (record, identity, pending)
+    };
+    let preparation = prepare(
+        core.directory(),
+        PreparationRequest {
+            context_id: &run.context_id,
+            owner: &WorkspaceOwner::Conversation(run.conversation_id.clone()),
+            record,
+            specification: &SpecificationRoot {
+                specification_id,
+                path: PathBuf::from(&row.path),
+                identity,
+            },
+            pending: pending.as_ref(),
+            refine: None,
+        },
+        core.objects(),
+        &Cancellation::new(),
+    )
+    .unwrap();
+    let mut record = preparation.record.clone();
+    record.running_run_id = Some(run.run_id.clone());
+    store(&core.writer().unwrap().store.connection, &record).unwrap();
+    finish_preparation(&preparation).unwrap();
+    preparation.working_directory
 }
 
 #[cfg(test)]
