@@ -1,7 +1,6 @@
 //! Installation-local collaboration preference and transaction-scoped trust persistence.
-//! No network or credential-store access occurs here. The caller owns admission/revocation
+//! No network or key-file access occurs here. The caller owns admission/revocation
 //! transactions and must verify the D9 authority restore fence before using remembered people.
-use super::identity::IdentityNamespace;
 use super::identity::KeyPin;
 use super::lifecycle::CollaborationFailure;
 use super::protocol::scalar::WireUuid;
@@ -93,7 +92,6 @@ pub(super) fn role_from_stored(name: &str) -> Option<MemberRole> {
 pub(crate) struct StoredCapability {
     pub enabled: bool,
     pub generation: u64,
-    pub namespace: IdentityNamespace,
 }
 
 pub(crate) fn read_capability(
@@ -114,15 +112,15 @@ pub(crate) fn read_capability(
         .optional()
         .map_err(|_| CollaborationFailure::InvalidStoredState)?
         .ok_or(CollaborationFailure::MissingStoredState)?;
-    let installation =
-        WireUuid::parse(&row.2).map_err(|_| CollaborationFailure::InvalidStoredState)?;
+    // The schema-17 installation UUID once named the credential-store key; the user key is now a
+    // data-directory file, but the UUID stays part of the checked record.
+    WireUuid::parse(&row.2).map_err(|_| CollaborationFailure::InvalidStoredState)?;
     if !matches!(row.0, 0 | 1) || !(0..9_007_199_254_740_992).contains(&row.1) {
         return Err(CollaborationFailure::InvalidStoredState);
     }
     Ok(StoredCapability {
         enabled: row.0 == 1,
         generation: row.1 as u64,
-        namespace: IdentityNamespace::for_installation(installation),
     })
 }
 

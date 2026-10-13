@@ -1,4 +1,6 @@
-//! Crash-consistent, owner-only replacement for small, core-owned personal settings files.
+//! Crash-consistent, owner-only publication of small, core-owned personal files in the data
+//! directory: settings that are replaced, and files such as the collaboration user key that are
+//! created once and never replaced.
 
 use crate::WorkbenchError;
 use crate::platform::{self, AccessMode, FileCreation};
@@ -17,6 +19,29 @@ pub(crate) fn write_personal_settings(
     filename: &str,
     bytes: &[u8],
 ) -> Result<(), WorkbenchError> {
+    publish(directory, filename, bytes, true).map(|_| ())
+}
+
+/// Creates one personal file with `bytes` unless an entry named `filename` already exists, with
+/// the staging and owner-only access of [`write_personal_settings`]. Returns `false`, leaving the
+/// existing entry untouched, when another writer published first, so a reader never sees a
+/// partial file and two creators never replace each other's contents.
+pub(crate) fn create_personal_file(
+    directory: &Path,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<bool, WorkbenchError> {
+    publish(directory, filename, bytes, false)
+}
+
+/// Stages `bytes` beside `filename` and renames the stage over it (`replace`) or only into an
+/// absent name. Returns whether the stage was published.
+fn publish(
+    directory: &Path,
+    filename: &str,
+    bytes: &[u8],
+    replace: bool,
+) -> Result<bool, WorkbenchError> {
     let parent = platform::open_directory(directory)?;
     let staged_path = directory.join(format!(".{filename}.{}.tmp", uuid::Uuid::new_v4()));
     let mut file = platform::create_file(
@@ -31,18 +56,26 @@ pub(crate) fn write_personal_settings(
     let staged_name = staged.path().file_name().ok_or_else(|| {
         WorkbenchError::InvalidInput("The staged settings path has no filename.".into())
     })?;
-    platform::rename_replace(&parent, staged_name, &parent, filename.as_ref()).map_err(|error| {
-        if platform::is_sharing_violation(&error) {
-            WorkbenchError::Conflict(format!(
-                "The settings file {filename} is held open by another program after bounded retries. Close it and retry."
-            ))
-        } else {
-            error.into()
+    let renamed = if replace {
+        platform::rename_replace(&parent, staged_name, &parent, filename.as_ref())
+    } else {
+        platform::rename_no_replace(&parent, staged_name, &parent, filename.as_ref())
+    };
+    match renamed {
+        Ok(()) => {}
+        Err(error) if !replace && error.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Ok(false);
         }
-    })?;
+        Err(error) if platform::is_sharing_violation(&error) => {
+            return Err(WorkbenchError::Conflict(format!(
+                "The settings file {filename} is held open by another program after bounded retries. Close it and retry."
+            )));
+        }
+        Err(error) => return Err(error.into()),
+    }
     staged.disarm();
     platform::sync_directory_path(directory)?;
-    Ok(())
+    Ok(true)
 }
 
 /// Owns a successfully created staged file until it is atomically published.
@@ -107,6 +140,24 @@ mod tests {
                 .to_string_lossy()
                 .starts_with(".settings.json.")
         }));
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn creation_publishes_once_owner_only_and_never_replaces() {
+        let directory = fixture_directory("create");
+        let target = directory.join("user-key");
+
+        assert!(create_personal_file(&directory, "user-key", b"first").unwrap());
+        assert!(!create_personal_file(&directory, "user-key", b"second").unwrap());
+
+        assert_eq!(std::fs::read(&target).unwrap(), b"first");
+        assert_eq!(fixtures::access_mode(&target), AccessMode::OWNER_READ_WRITE);
+        assert_eq!(
+            std::fs::read_dir(&directory).unwrap().count(),
+            1,
+            "the refused stage must be removed"
+        );
         std::fs::remove_dir_all(directory).unwrap();
     }
 

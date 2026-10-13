@@ -264,10 +264,12 @@ impl Shares {
         if let Some(device) = device.as_ref() {
             return Ok(Arc::clone(device));
         }
-        let namespace = workbench.collaboration_identity_namespace()?;
-        let identity = DeviceIdentity::load_or_create(&namespace).map_err(|error| {
-            WorkbenchError::Unavailable(format!("The device identity is unavailable: {error}"))
-        })?;
+        let identity =
+            DeviceIdentity::load_or_create(workbench.data_directory()).map_err(|error| {
+                WorkbenchError::Unavailable(format!(
+                    "Your collaboration key is unavailable: {error}"
+                ))
+            })?;
         let loaded = Arc::new(Device {
             identity: Arc::new(identity),
             known_people: Arc::new(Mutex::new(load_known_people(workbench)?)),
@@ -284,7 +286,7 @@ impl Shares {
         local_network_address().map(|address| vec![address])
     }
 
-    /// Uses `identity` and loopback listeners instead of the credential store and the network.
+    /// Uses `identity` and loopback listeners instead of the user key file and the network.
     #[cfg(test)]
     pub(crate) fn use_for_tests(&self, identity: DeviceIdentity) {
         *lock(&self.device) = Some(Arc::new(Device {

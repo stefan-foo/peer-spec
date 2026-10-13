@@ -27,8 +27,8 @@ class = "shipped"
 license = "MIT OR Apache-2.0"
 source = "crates.io; already locked through windows-link; Windows-only target dependency of peer-spec-core"
 maintenance = "Microsoft (microsoft/windows-rs); the standard raw Win32/NT bindings for Rust; released 2025"
-purpose = "Windows platform module of the core (SPEC-008 T1.8, T1.9, T1.17; ADR-006): handle-relative opens, identities, DACLs, Job objects; feature Win32_Security_Credentials for the LAN device key in Credential Manager (CredWriteW, CredReadW, CredDeleteW, CredFree; SPEC-009 D7, 2026-10-08)"
-approval = "D27 standing approval, 2026-10-05; Win32_Security_Credentials approved by the user under SPEC-009 D7, 2026-10-08"
+purpose = "Windows platform module of the core (SPEC-008 T1.8, T1.9, T1.17; ADR-006): handle-relative opens, identities, DACLs, Job objects"
+approval = "D27 standing approval, 2026-10-05"
 
 [[dependency]]
 name = "notify"
