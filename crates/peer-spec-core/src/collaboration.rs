@@ -5,8 +5,8 @@
 //! Settings commands persist only the capability choice, never start a content runtime:
 //! - [`protocol`]: the version-1 control-protocol codec (SPEC-009 D5);
 //! - [`discovery`]: DNS-SD advertisement and browsing of `_peerspec._tcp` (protocol §2.3, D7);
-//! - [`identity`]: the installation's device key, self-signed certificate and key pins, kept in
-//!   the OS credential store (D6, protocol §2.1);
+//! - [`identity`]: the user key, self-signed certificate and key pins, kept as an owner-only file
+//!   in the data directory (protocol §2.1);
 //! - [`tls`]: TLS 1.3 configurations whose verifiers pin device keys (protocol §2.2);
 //! - [`transport`]: blocking connections with a whole-operation deadline and the `PSP1` Hello
 //!   exchange over TLS (protocol §3);
@@ -26,7 +26,7 @@
 //! - [`code_context`]: everyone's code context and the divergence rule (D16).
 //!
 //! Dependency direction: `protocol` depends on the crate's `digest-v2` encoder only; `discovery`
-//! on `mdns-sd`; the other modules on `protocol`, `platform` (credential store), `rustls`, `ring`
+//! on `mdns-sd`; the other modules on `protocol`, `storage` (the user key file), `rustls`, `ring`
 //! and `rcgen`; `host` and `guest` on the modules above except `discovery`. The future session
 //! runtime, storage and interface bindings will depend on this module, never the reverse.
 pub mod code_context;
