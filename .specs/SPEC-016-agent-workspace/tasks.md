@@ -431,6 +431,39 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core claude`; `evidence/pro
 Depends on T1, T2. Fallback if neither form confines on Windows: Claude Code keeps read-only tools on Windows and
 this file and the feature doc record it.
 
+Status (T7), 2026-10-14: implemented without compatibility (contract 1 code and tests replaced). Runtime proof with
+Claude Code 2.1.296 on Windows (`evidence/README.md` "T7"): forms A and B both confined Edit/Write (case, 8.3,
+forward-slash and junction spellings refused); **form A** (`dontAsk` + one `Edit(<workspace>/**)` allow rule, which
+also covers Write) is the only one implemented. `invocation::Grant` per turn: no workspace → read-only tools (project
+discussions; until T8 every app run); workspace → `EditTools`; with the setting on → `Commands` with Bash.
+`--restricted` is kept in every grant (2.1.296 keeps a command tool `--tools` names), so the user's settings, hooks
+and MCP servers never apply and the D13 matrix rows are not needed; `--strict-mcp-config`, telemetry and
+error-reporting opt-outs kept; never `--bare` or `--dangerously-skip-permissions`. Process cwd = the workspace
+(`Capture::working_directory()`), `--add-dir` repository root and capture. Commands: macOS (`platform::command_sandbox()`
+= Seatbelt) adds `sandbox` settings (required, sandboxed commands only, `denyWrite` repository and capture unless
+the workspace lies inside them); Windows allows `Bash` outright, unconfined (proven: it wrote to the repository),
+told so in the instructions (`EditingMeans::UnconfinedCommands`) and labelled `NotSandboxed` in the matrix; the
+macOS rows are `Unverified` until SCN-322 runs. The setting is `[provider.claude] commands` (absent = on), core
+`claude_code_commands()` → `ClaudeCodeCommands { enabled, sandboxed }` and `save_claude_code_commands(enabled)`, FFI
+(additive) and Tauri host commands `claude_code_commands`/`save_claude_code_commands` (registered, granted). It
+applies from the next turn: the grant is not in the boundary, and resuming a session with another tool set was
+proven; no composer notice (D19 dropped). `verify_init` requires exactly the grant's tools; `Init.capabilities`
+keeps the raw list. Minimum Claude Code version raised to 2.1.296. Tests (named differently from "Done when" where
+the decision changed): `invocation::tests::contract_2_argv_for_edit_tools`, `contract_2_argv_for_commands`,
+`stream::tests::verify_init_refuses_bash_without_the_setting`, `claude::tests::deletion_is_unavailable_without_commands`
+(SCN-309; also the setting applying from the next turn on a resumed session, replacing
+`the_commands_form_is_fixed_for_an_open_context`), the means texts in
+`capture::prompt_tests::a_request_edit_turn_works_in_its_workspace`, the settings round trip in
+`persistence::tests::the_claude_code_section_is_optional_and_kept_by_every_writer`. Ran on Windows: `pwsh
+scripts/test-core.ps1 -p peer-spec-core --lib -- claude persistence::tests::the_claude_code_section
+a_request_edit_turn_works_in_its_workspace` (two test expectations failed, were fixed and rerun; all pass), the real
+`--ignored real_claude_commands_write_only_the_workspace` (passed, unconfined here), the FFI crate compiles
+(`--no-run`), `python scripts/check-platform-boundary.py` passes. Not run: the desktop crate (its build script failed
+in this environment; the running desktop app holds CEF files) and its bindings (`ClaudeCodeCommands` registered;
+regenerated in T11/T13); the TypeScript wrapper and the Settings switch (T13); macOS
+(`./scripts/test-core.sh -p peer-spec-core -- --ignored real_claude_commands_write_only_the_workspace`, SCN-322);
+the full Claude Request edit flow, which waits for T8 to hold workspaces.
+
 ### T8 — Turn lifecycle: expected-files check, decision marks, posting, revision jobs (L)
 
 Owner: `agent.rs` (`prepare_run` around `capture::build`; capture-publication transaction), `agent/capture.rs`

@@ -186,6 +186,9 @@ pub(super) struct ProviderSettings {
     pub codex: CodexSettings,
     /// `[provider.claude]`; [`ClaudeCodeSettings::default`] (off) when the file has none.
     pub claude: ClaudeCodeSettings,
+    /// `[provider.claude]` `commands`: whether Claude Code turns may run commands (SPEC-016
+    /// DD-08). On unless saved off, also without the section.
+    pub claude_commands: bool,
 }
 
 /// Reads the user-editable provider section before falling back to the legacy local database,
@@ -273,6 +276,7 @@ pub(super) fn saved_settings_at<C: std::ops::Deref<Target = Connection>>(
         },
         configuration: legacy,
         claude: ClaudeCodeSettings::default(),
+        claude_commands: true,
     })
 }
 
@@ -317,6 +321,7 @@ pub(super) fn save_configuration(
         &switches,
         &stored.codex,
         &stored.claude,
+        stored.claude_commands,
     )
 }
 
@@ -338,6 +343,7 @@ pub(crate) fn save_default_model(
             &stored.switches,
             &stored.codex,
             &stored.claude,
+            stored.claude_commands,
         )?;
     }
     Ok(())
@@ -373,6 +379,7 @@ pub(super) fn save_switches(store: &Store, switches: AgentSwitches) -> Result<()
         &switches,
         &stored.codex,
         &stored.claude,
+        stored.claude_commands,
     )
 }
 
@@ -387,6 +394,7 @@ pub(super) fn save_codex(store: &Store, codex: &CodexSettings) -> Result<(), Wor
         &stored.switches,
         codex,
         &stored.claude,
+        stored.claude_commands,
     )
 }
 
@@ -403,6 +411,20 @@ pub(super) fn save_claude(
         &stored.switches,
         &stored.codex,
         claude,
+        stored.claude_commands,
+    )
+}
+
+/// Atomically saves whether Claude Code turns may run commands, keeping every other setting.
+pub(super) fn save_claude_commands(store: &Store, commands: bool) -> Result<(), WorkbenchError> {
+    let stored = saved_settings(store)?;
+    write_settings(
+        store,
+        stored.configuration.as_ref(),
+        &stored.switches,
+        &stored.codex,
+        &stored.claude,
+        commands,
     )
 }
 
@@ -412,6 +434,7 @@ fn write_settings(
     switches: &AgentSwitches,
     codex: &CodexSettings,
     claude: &ClaudeCodeSettings,
+    claude_commands: bool,
 ) -> Result<(), WorkbenchError> {
     let mut body = String::from(
         "# Peer Spec user settings. Other sections may be added without changing provider settings.\n\n[provider]\n",
@@ -445,8 +468,8 @@ fn write_settings(
             serde_json::to_string(path)?
         ));
     }
-    // A file that never turned Claude Code on keeps its earlier shape.
-    if *claude != ClaudeCodeSettings::default() {
+    // A file that never changed Claude Code's settings keeps its earlier shape.
+    if *claude != ClaudeCodeSettings::default() || !claude_commands {
         body.push_str(&format!(
             "\n[{CLAUDE_SECTION}]\nenabled = {}\n",
             claude.enabled
@@ -456,6 +479,10 @@ fn write_settings(
                 "executable_path = {}\n",
                 serde_json::to_string(path)?
             ));
+        }
+        // Written only when off: absent means on.
+        if !claude_commands {
+            body.push_str("commands = false\n");
         }
     }
     crate::storage::write_personal_settings(&store.directory, SETTINGS_FILE, body.as_bytes())
@@ -491,13 +518,29 @@ fn parse_provider_section(
     ))
 }
 
-/// Reads `[provider.claude]` from its `values`; an absent section is the default (off).
-fn parse_claude(values: &BTreeMap<&str, &str>) -> Result<ClaudeCodeSettings, WorkbenchError> {
-    let (enabled, executable_path) = parse_provider_section(values, "Claude Code")?;
-    Ok(ClaudeCodeSettings {
-        enabled: enabled.unwrap_or(false),
-        executable_path,
-    })
+/// Reads `[provider.claude]` from its `values`: the section and the commands setting. An absent
+/// section is the default (off) with commands on.
+fn parse_claude(
+    values: &BTreeMap<&str, &str>,
+) -> Result<(ClaudeCodeSettings, bool), WorkbenchError> {
+    let mut values = values.clone();
+    let commands = values
+        .remove("commands")
+        .map(|value| {
+            value.parse::<bool>().map_err(|_| {
+                WorkbenchError::InvalidInput("Invalid Claude Code setting in settings.toml.".into())
+            })
+        })
+        .transpose()?
+        .unwrap_or(true);
+    let (enabled, executable_path) = parse_provider_section(&values, "Claude Code")?;
+    Ok((
+        ClaudeCodeSettings {
+            enabled: enabled.unwrap_or(false),
+            executable_path,
+        },
+        commands,
+    ))
 }
 
 /// Reads `[provider.codex]` from its `values`. `section` tells whether the file has the section:
@@ -569,7 +612,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
             ));
         }
     }
-    let claude = parse_claude(&claude_values)?;
+    let (claude, claude_commands) = parse_claude(&claude_values)?;
     let string = |name| {
         values
             .get(name)
@@ -617,6 +660,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
             switches,
             codex: parse_codex(&codex_values, codex_section, None)?,
             claude,
+            claude_commands,
         });
     }
     // A file written before schema 12 has no `model_provider`: its model is a Codex model, the
@@ -646,6 +690,7 @@ fn parse_settings(source: &str) -> Result<ProviderSettings, WorkbenchError> {
         }),
         switches,
         claude,
+        claude_commands,
     })
 }
 pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>, WorkbenchError> {
@@ -1009,7 +1054,7 @@ mod tests {
         save_configuration(&store, &selection).unwrap();
         let saved = saved_settings(&store).unwrap();
         assert_eq!(saved.claude, claude);
-        assert_eq!(saved.configuration, Some(selection));
+        assert_eq!(saved.configuration, Some(selection.clone()));
         let source = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
         assert!(
             source.starts_with(&before),
@@ -1018,11 +1063,26 @@ mod tests {
         assert!(source.contains(
             "[provider.claude]\nenabled = true\nexecutable_path = \"/fixture/claude\"\n"
         ));
-        for invalid in ["enabled = maybe", "enabled = true\ncolor = \"blue\""] {
+        for invalid in [
+            "enabled = maybe",
+            "enabled = true\ncolor = \"blue\"",
+            "enabled = true\ncommands = sometimes",
+        ] {
             let changed = source.replace("\nenabled = true", &format!("\n{invalid}"));
             assert_ne!(changed, source);
             assert!(parse_settings(&changed).is_err(), "{invalid}");
         }
+        // SPEC-016: Claude Code's commands are on unless saved off, and every writer keeps them.
+        assert!(saved.claude_commands);
+        save_claude_commands(&store, false).unwrap();
+        save_claude(&store, &claude).unwrap();
+        save_configuration(&store, &selection).unwrap();
+        let saved = saved_settings(&store).unwrap();
+        assert!(!saved.claude_commands);
+        assert_eq!(saved.claude, claude);
+        save_claude_commands(&store, true).unwrap();
+        let on = std::fs::read_to_string(directory.join(SETTINGS_FILE)).unwrap();
+        assert_eq!(on, source, "commands on writes the earlier shape");
         drop(store);
         std::fs::remove_dir_all(directory).unwrap();
     }

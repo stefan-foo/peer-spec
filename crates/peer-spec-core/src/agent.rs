@@ -668,6 +668,25 @@ impl Workbench {
         Ok(())
     }
 
+    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (on unless
+    /// turned off) and whether this OS confines the commands. Reads the settings file only.
+    pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
+        let saved = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        Ok(ClaudeCodeCommands {
+            enabled: saved.claude_commands,
+            sandboxed: crate::platform::command_sandbox().is_some(),
+        })
+    }
+
+    /// Saves whether Claude Code turns may run commands, keeping every other setting. The next
+    /// Claude Code turn uses it; a running turn keeps its tools. Publishes
+    /// [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_claude_commands(&state.store, enabled)?;
+        state.publish_settings_changed(SettingsArea::Agent)
+    }
+
     /// Marks the provider's held account limits stale after its settings were saved, since they
     /// may belong to another executable or account, and lets the next opened usage view read again
     /// (SPEC-012 D4, R5.4).

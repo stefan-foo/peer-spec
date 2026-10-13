@@ -1,6 +1,6 @@
 //! Frozen admission owns discussion/configuration values; source copying never borrows workbench state.
 use super::{
-    AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration,
+    AgentAction, AgentActionIntent, AgentCaptureState, AgentConfiguration, providers::EditingMeans,
     repository::RepositoryContext, review_comments,
 };
 use crate::conversations::DiscussionOwner;
@@ -1211,7 +1211,12 @@ impl Capture {
     }
 
     /// Separates application intent from untrusted, unseen discussion and source grounding.
-    pub fn additional_context(&self) -> Result<serde_json::Value, WorkbenchError> {
+    /// `means` is how the turn's agent can change its workspace, as the Request edit action
+    /// states it; a turn without a workspace never renders it.
+    pub fn additional_context(
+        &self,
+        means: EditingMeans,
+    ) -> Result<serde_json::Value, WorkbenchError> {
         let manifest: Manifest =
             serde_json::from_slice(&fs::read(self.directory.join("turn-context.json"))?)?;
         let mut context = serde_json::Map::new();
@@ -1273,9 +1278,10 @@ impl Capture {
                     )
                 })?;
                 let scratch = self.scratch.display();
-                let means = match self.configuration.model.provider.editing_means() {
-                    super::providers::EditingMeans::EditTools => "with your edit tools (Edit and Write). You cannot run commands, so you cannot delete or rename files: create the new file and say in your answer which files should be deleted.".to_owned(),
-                    super::providers::EditingMeans::ConfinedCommands => format!("with your edit tools or with commands and scripts. Commands can write only inside the copy and {scratch} and have no network access."),
+                let means = match means {
+                    EditingMeans::EditTools => "with your edit tools (Edit and Write). You cannot run commands, so you cannot delete or rename files: create the new file and say in your answer which files should be deleted.".to_owned(),
+                    EditingMeans::ConfinedCommands => format!("with your edit tools or with commands and scripts. Commands can write only inside the copy and {scratch} and have no network access."),
+                    EditingMeans::UnconfinedCommands => format!("with your edit tools or with commands and scripts. Commands are not sandboxed on this computer: write only inside the copy and {scratch}, and never change the repository, the real specification or anything else."),
                 };
                 format!(
                     "Action: Request edit. Your working directory, {}, is a private copy of the specification that Peer Spec keeps for this discussion. Make the changes there directly, {means} When this turn ends, Peer Spec compares the copy with the specification and shows the changed, added and deleted files to the user for review; nothing reaches the specification before that. {approval} Only text files (Markdown and configuration text, at most 2 MiB each) are collected; other files you leave in the copy are reported and left out. Put helper scripts and temporary files in {scratch}, never in the copy. Do not return diffs, patches, digests or lists of edits. The real specification is at {} and the repository at {}; both are read-only. The discussion and its earlier proposals are in {}/turn-context.json. Return proposal: {{rationale}} with one sentence on what you changed, or proposal: null if you changed nothing.",
@@ -1531,7 +1537,9 @@ mod prompt_tests {
         capture
             .write_turn_context(&serde_json::json!([]), false)
             .unwrap();
-        let context = capture.additional_context().unwrap();
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands)
+            .unwrap();
         assert!(
             context["peerspec_action"]["value"]
                 .as_str()
@@ -1873,7 +1881,9 @@ mod prompt_tests {
             .write_turn_context(&serde_json::json!([]), false)
             .unwrap();
         assert!(
-            capture.additional_context().unwrap()["peerspec_action"]["value"]
+            capture
+                .additional_context(EditingMeans::ConfinedCommands)
+                .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
                 .contains("user enabled automatic approval")
@@ -1965,7 +1975,9 @@ mod prompt_tests {
             )
         );
         assert_eq!(capture.working_directory(), workspace);
-        let action = capture.additional_context().unwrap()["peerspec_action"]["value"]
+        let action = capture
+            .additional_context(EditingMeans::ConfinedCommands)
+            .unwrap()["peerspec_action"]["value"]
             .as_str()
             .unwrap()
             .to_owned();
@@ -1988,8 +2000,21 @@ mod prompt_tests {
             assert!(action.contains(&expected), "{expected}: {action}");
         }
         assert!(!action.contains("staged_file") && !action.contains("replacements"));
+        // SCN-309: without commands the agent is told it cannot delete or rename; unconfined
+        // commands are named as such.
+        let action_with = |means| {
+            capture.additional_context(means).unwrap()["peerspec_action"]["value"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert!(action_with(EditingMeans::EditTools).contains("you cannot delete or rename files"));
+        assert!(
+            action_with(EditingMeans::UnconfinedCommands)
+                .contains("Commands are not sandboxed on this computer")
+        );
         assert!(matches!(
-            built(None).additional_context(),
+            built(None).additional_context(EditingMeans::ConfinedCommands),
             Err(WorkbenchError::RecoveryRequired(_))
         ));
     }
@@ -2065,7 +2090,9 @@ mod prompt_tests {
             capture.turn_prompt().unwrap(),
             format!("Before {} after", selected.body)
         );
-        let context = capture.additional_context().unwrap();
+        let context = capture
+            .additional_context(EditingMeans::ConfinedCommands)
+            .unwrap();
         let messages: serde_json::Value =
             serde_json::from_str(context["peerspec_discussion"]["value"].as_str().unwrap())
                 .unwrap();
@@ -2084,7 +2111,7 @@ mod prompt_tests {
             .unwrap();
         assert!(
             capture
-                .additional_context()
+                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
                 .unwrap()
                 .get("peerspec_discussion")
                 .is_none()

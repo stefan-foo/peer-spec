@@ -149,6 +149,8 @@ pub const COMMANDS: &[&str] = &[
     "containment_status",
     "claude_code_settings",
     "save_claude_code_settings",
+    "claude_code_commands",
+    "save_claude_code_commands",
     "codex_settings",
     "save_codex_settings",
     "context_usage",

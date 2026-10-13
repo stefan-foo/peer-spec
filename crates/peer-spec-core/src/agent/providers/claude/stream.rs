@@ -11,7 +11,7 @@
 //!   `rate_limit_event` reports a limit bucket ([`Line::RateLimit`]).
 //! - `result` ends the turn ([`Finished`]).
 //! - `control_response` acknowledges an interrupt; everything else is ignored.
-use super::invocation::{PERMISSION_MODE, TOOLS};
+use super::invocation::PERMISSION_MODE;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
 use crate::agent::limits::LimitBucket;
@@ -49,6 +49,8 @@ pub(super) enum Line {
 pub(super) struct Init {
     pub model: String,
     pub version: String,
+    /// The session's protocol capabilities exactly as reported (for example
+    /// `interrupt_receipt_v1`, `msg_lifecycle_v1`), for the turn features that depend on them.
     pub capabilities: Vec<String>,
 }
 
@@ -70,6 +72,8 @@ pub(super) struct Expected<'a> {
     pub session_id: &'a str,
     pub model: &'a str,
     pub minimum_version: &'a str,
+    /// The exact tools the turn's grant names (`invocation::Grant::tools`).
+    pub tools: &'a [&'a str],
 }
 
 /// Accumulates the main conversation's streamed content into a preview.
@@ -366,9 +370,10 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
     })
 }
 
-/// Verifies the session-start report against the invocation contract and the admitted model
-/// (REQ-065.5, REQ-066.3, REQ-069.2). A report outside the contract refuses the turn and names
-/// what was found.
+/// Verifies the session-start report against the invocation contract, the turn's grant and the
+/// admitted model (REQ-065.5, REQ-066.3, REQ-069.2, SPEC-016 DD-08): the permission mode and
+/// exactly the grant's tools, so Bash without the commands setting or a missing edit tool refuses
+/// the turn. A report outside the contract refuses the turn and names what was found.
 pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init, WorkbenchError> {
     let refuse = |what: String| {
         Err(unavailable(&format!(
@@ -395,10 +400,19 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     let extra: Vec<&str> = tools
         .iter()
         .copied()
-        .filter(|tool| !TOOLS.contains(tool) && *tool != STRUCTURED_OUTPUT)
+        .filter(|tool| !expected.tools.contains(tool) && *tool != STRUCTURED_OUTPUT)
         .collect();
     if !extra.is_empty() {
         return refuse(format!("extra tools {}", extra.join(", ")));
+    }
+    let missing: Vec<&str> = expected
+        .tools
+        .iter()
+        .copied()
+        .filter(|tool| !tools.contains(tool))
+        .collect();
+    if !missing.is_empty() {
+        return refuse(format!("missing tools {}", missing.join(", ")));
     }
     let servers = value["mcp_servers"].as_array().map_or(0, Vec::len);
     if servers != 0 || !value["mcp_servers"].is_array() {
@@ -479,6 +493,7 @@ mod tests {
             session_id: "s1",
             model: "claude-haiku-5-5",
             minimum_version: "2.1.293",
+            tools: &["Read", "Grep", "Glob"],
         }
     }
 
@@ -502,7 +517,12 @@ mod tests {
                 json!("bypassPermissions"),
                 "permission mode",
             ),
-            ("/tools", json!(["Read", "Bash"]), "extra tools Bash"),
+            (
+                "/tools",
+                json!(["Read", "Grep", "Glob", "Bash"]),
+                "extra tools Bash",
+            ),
+            ("/tools", json!(["Read", "Grep"]), "missing tools Glob"),
             (
                 "/mcp_servers",
                 json!([{"name":"managed","status":"connected"}]),
@@ -521,6 +541,39 @@ mod tests {
             let error = verify_init(&report, &expected()).unwrap_err().to_string();
             assert!(error.contains(named), "{pointer}: {error}");
         }
+    }
+
+    /// SPEC-016 DD-08, SCN-309: a session reporting Bash for a turn without the commands setting
+    /// is refused; the commands grant expects it, and the edit-tools grant expects Edit and Write.
+    #[test]
+    fn verify_init_refuses_bash_without_the_setting() {
+        let workspace = std::path::Path::new("/w");
+        let tools = |grant: super::super::invocation::Grant<'_>| Expected {
+            tools: grant.tools(),
+            ..expected()
+        };
+        let edit_tools = tools(super::super::invocation::Grant::EditTools { workspace });
+        let commands = tools(super::super::invocation::Grant::Commands {
+            workspace,
+            sandbox: None,
+        });
+        let mut report = init();
+        report["tools"] = json!([
+            "Bash",
+            "Edit",
+            "Glob",
+            "Grep",
+            "Read",
+            "StructuredOutput",
+            "Write"
+        ]);
+        let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
+        assert!(error.contains("extra tools Bash"), "{error}");
+        verify_init(&report, &commands).unwrap();
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "StructuredOutput", "Write"]);
+        verify_init(&report, &edit_tools).unwrap();
+        let error = verify_init(&report, &commands).unwrap_err().to_string();
+        assert!(error.contains("missing tools Bash"), "{error}");
     }
 
     /// The preview follows the structured output's partial answer, ignores sub-agent events and
