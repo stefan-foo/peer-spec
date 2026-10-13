@@ -154,6 +154,8 @@ export interface PauseSummary {
   showJobId: string | null;
   /** The request Retry runs again, if the core allows it. */
   retryJob: EditingJob | null;
+  /** The first settled blocker Skip request removes while leaving the queue paused. */
+  skipJob: EditingJob | null;
   /** Resume skips the ended requests that hold the queue. */
   resumeSkips: boolean;
 }
@@ -173,6 +175,7 @@ export function pauseSummary(activity: EditingActivity | null): PauseSummary | n
     detail: pausedDetail(activity, retryJob !== null, resumeSkips),
     showJobId: blocking[0] ?? null,
     retryJob,
+    skipJob: resumeSkips ? (activity.jobs.find((job) => job.job_id === blocking[0]) ?? null) : null,
     resumeSkips,
   };
 }
@@ -206,8 +209,8 @@ function pausedTitle(activity: EditingActivity): string {
 }
 
 function pausedDetail(activity: EditingActivity, canRetry: boolean, resumeSkips: boolean): string {
-  if (canRetry) return "Retry the request, or resume with the next one.";
-  if (resumeSkips) return "Resume to continue with the next request.";
+  if (canRetry) return "Retry the request, skip it, or skip and resume the queue.";
+  if (resumeSkips) return "Skip the request, or skip and resume the queue.";
   if (activity.blocker?.kind === "RecoveryRequired") {
     return "Resolve the recovery on the specification, then resume.";
   }

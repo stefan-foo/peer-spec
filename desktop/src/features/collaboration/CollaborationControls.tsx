@@ -22,9 +22,9 @@ import { useCodeContext, useCollaborationEnabled, useDisplayName, useSharing } f
 import "./collaboration.css";
 
 /**
- * The specification's sharing in the title bar, next to the agent status (SPEC-009 revision
+ * The specification's sharing immediately after search in the title bar (SPEC-009 revision
  * 2026-10-10, "Names"). A local specification with Collaboration on has a Share button that opens
- * the Share dialog, with the avatar row of the people in it while it is shared. A joined
+ * the Share dialog, followed by the avatar row of the people in it while it is shared. A joined
  * specification shows who shares it, its link state (Connected, Reconnecting…, Paused, Sharing
  * ended), the avatar row, Reconnect when the link is paused and Leave. A specification that is
  * not shared and not joined shows nothing, so the single-user title bar is unchanged.
@@ -94,13 +94,6 @@ export function CollaborationControls({
   if (enabled !== true && stage === "new") return null;
   return (
     <div className="toolbar-group toolbar-group-sharing">
-      {share !== null && hosting && (
-        <span
-          title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
-        >
-          <AvatarRow entries={withCode(hostAvatars(share, displayName.saved), context)} />
-        </span>
-      )}
       <Button
         size="small"
         data-state={stage === "active" ? "shared" : stage === "paused" ? "paused" : undefined}
@@ -113,6 +106,13 @@ export function CollaborationControls({
         <Icon name="person" size={12} />
         <span className="share-button-label">{stage === "paused" ? "Share (paused)" : "Share"}</span>
       </Button>
+      {share !== null && hosting && (
+        <span
+          title={openFileFailure === null ? undefined : `Your open file is not shown: ${openFileFailure}`}
+        >
+          <AvatarRow entries={withCode(hostAvatars(share, displayName.saved), context)} />
+        </span>
+      )}
       {open && (
         <ShareDialog
           specification={specification}

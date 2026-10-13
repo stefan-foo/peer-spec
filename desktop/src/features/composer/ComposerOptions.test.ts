@@ -2,7 +2,7 @@
 import { createElement as h } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { click, mount, query, type Mounted } from "../../components/mountForTest";
+import { click, fire, mount, pressKey, query, type Mounted } from "../../components/mountForTest";
 import type { AgentModel } from "../../generated/bindings";
 import { ComposerOptions } from "./ComposerOptions";
 import type { ComposerSession } from "./composerSession";
@@ -40,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  setModel.mockReset();
   vi.clearAllMocks();
 });
 
@@ -81,6 +82,62 @@ describe("composer model control", () => {
       (entry) => entry.textContent,
     );
     expect(levels).toEqual(["Low", "Medium"]);
+  });
+
+  it("keeps model selection open for reasoning, then closes and restores focus after choosing a level", () => {
+    setModel.mockImplementation((choice: typeof state.snapshot.model) => {
+      state.snapshot.model = choice;
+    });
+    const container = render();
+    const chip = query(container, "button.composer-chip");
+    pressKey(chip, "ArrowDown");
+    const model = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+      (item) => item.textContent === "Borealis",
+    );
+    expect(model).toBeDefined();
+    if (model === undefined) throw new Error("Borealis model is missing");
+    click(model);
+    expect(document.querySelector('[role="menu"]')).not.toBeNull();
+    view?.rerender(h(ComposerOptions, { session, agentControls: true, hasText: false, busy: false }));
+    expect(query(container, "button.composer-chip").textContent).toBe("Borealis · Low");
+    const high = [...document.querySelectorAll<HTMLElement>('.ps-menu-control [role="radio"]')].find(
+      (item) => item.textContent === "High",
+    );
+    if (high === undefined) throw new Error("High reasoning level is missing");
+    click(high);
+    expect(setModel).toHaveBeenLastCalledWith({
+      model: { provider: "Codex", model_id: "borealis" },
+      reasoning_effort: "high",
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it("returns keyboard focus after choosing reasoning with an arrow key", () => {
+    const container = render();
+    const chip = query(container, "button.composer-chip");
+    click(chip);
+    const low = query(document.body, '.ps-menu-control [role="radio"][aria-checked="true"]');
+    low.focus();
+    pressKey(low, "ArrowRight");
+    expect(setModel).toHaveBeenCalledWith({
+      model: { provider: "Codex", model_id: "astra" },
+      reasoning_effort: "medium",
+    });
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(chip);
+  });
+
+  it("dismisses the open model menu on an outside press or Escape", () => {
+    const container = render();
+    const chip = query(container, "button.composer-chip");
+    click(chip);
+    fire(document.body, "pointerdown");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    click(chip);
+    pressKey(query(document.body, '[role="menu"]'), "Escape");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(chip);
   });
 
   it("shows no stray options button in Comment mode", () => {

@@ -8,6 +8,20 @@ import { type Root, createRoot } from "react-dom/client";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 
+// happy-dom has no Popover API. This validates the API preconditions only; tests of the real
+// app must establish top-layer painting, placement and interaction above a modal dialog.
+Object.defineProperty(HTMLElement.prototype, "showPopover", {
+  configurable: true,
+  value(this: HTMLElement): void {
+    if (!this.isConnected || !this.hasAttribute("popover")) {
+      throw new DOMException(
+        "A popover must be connected and have the popover attribute.",
+        "InvalidStateError",
+      );
+    }
+  },
+});
+
 /** A mounted element tree attached to the document body. */
 export interface Mounted {
   container: HTMLElement;

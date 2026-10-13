@@ -3,10 +3,12 @@ import { createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
+import { EntityCache } from "../../app/entityCache";
+import { noEditing, SpecificationEditing } from "./editingStore";
 import { activity, job } from "./editingFixtures";
 import { pauseSummary } from "./editingModel";
 import { PendingRequests } from "./PendingRequests";
-import { QueuePausedNotice } from "./QueuePausedNotice";
+import { EditingPausedNotice, QueuePausedNotice } from "./QueuePausedNotice";
 
 describe("PendingRequests", () => {
   const first = job("first", { instruction: "Tighten the cancellation rules", queue_position: 1 });
@@ -38,7 +40,7 @@ describe("PendingRequests", () => {
 });
 
 describe("QueuePausedNotice", () => {
-  it("says why a failure paused the queue and offers Show request, Retry and Resume", () => {
+  it("says why a failure paused the queue and offers separate Skip request and Skip and resume actions", () => {
     const failed = job("failed", { state: "Failed", can_retry: true });
     const summary = pauseSummary(
       activity([failed], {
@@ -50,16 +52,64 @@ describe("QueuePausedNotice", () => {
     if (summary === null) throw new Error("expected a paused queue");
     const onRetry = vi.fn();
     const onResume = vi.fn();
+    const onSkip = vi.fn();
     const onShowRequest = vi.fn();
-    const view = mount(h(QueuePausedNotice, { summary, busy: false, onRetry, onResume, onShowRequest }));
+    const view = mount(
+      h(QueuePausedNotice, { summary, busy: false, onRetry, onSkip, onResume, onShowRequest }),
+    );
     expect(query(view.container, "[role=status]").textContent).toContain("Queue paused: a request failed");
     const buttons = Array.from(view.container.querySelectorAll("button"));
-    expect(buttons.map((button) => button.textContent)).toEqual(["Show request", "Retry", "Resume"]);
+    expect(buttons.map((button) => button.textContent)).toEqual([
+      "Show request",
+      "Retry",
+      "Skip request",
+      "Skip and resume",
+    ]);
     for (const button of buttons) click(button);
     expect(onShowRequest).toHaveBeenCalledWith("failed");
     expect(onRetry).toHaveBeenCalledOnce();
     expect(onResume).toHaveBeenCalledOnce();
+    expect(onSkip).toHaveBeenCalledOnce();
     view.unmount();
+  });
+
+  it("cancels only the shown blocker without resuming and disables both skip actions while busy", () => {
+    const failed = job("failed", { state: "Failed", version: 7, can_retry: true });
+    const another = job("another", { state: "Rejected", can_retry: true });
+    const current = activity([failed, another], {
+      paused: true,
+      pause_reason: "RequestFailed",
+      blocker: { job_ids: ["failed", "another"], kind: "NeedsAttention" },
+    });
+    const actions = new SpecificationEditing("spec", new EntityCache());
+    const remove = vi.spyOn(actions, "remove").mockResolvedValue(true);
+    const resume = vi.spyOn(actions, "resume").mockResolvedValue(true);
+    const retry = vi.spyOn(actions, "retry").mockResolvedValue(true);
+    const editing = { ...noEditing, activity: current, actions };
+    const view = mount(h(EditingPausedNotice, { editing }));
+    try {
+      const buttons = [...view.container.querySelectorAll<HTMLButtonElement>("button")];
+      const skip = buttons.find((button) => button.textContent === "Skip request");
+      const continueQueue = buttons.find((button) => button.textContent === "Skip and resume");
+      if (skip === undefined || continueQueue === undefined) throw new Error("Expected both skip choices");
+      expect(skip.title).toContain("keep the queue paused");
+      expect(continueQueue.title).toContain("start the next eligible request");
+      click(skip);
+      expect(remove).toHaveBeenCalledExactlyOnceWith(failed);
+      expect(resume).not.toHaveBeenCalled();
+      expect(retry).not.toHaveBeenCalled();
+      click(continueQueue);
+      expect(resume).toHaveBeenCalledExactlyOnceWith(true);
+      view.rerender(h(EditingPausedNotice, { editing: { ...editing, busy: true } }));
+      expect(skip.disabled).toBe(true);
+      expect(continueQueue.disabled).toBe(true);
+      click(skip);
+      click(continueQueue);
+      expect(remove).toHaveBeenCalledOnce();
+      expect(resume).toHaveBeenCalledOnce();
+    } finally {
+      view.unmount();
+    }
   });
 
   it("offers only Resume after a restart", () => {
@@ -67,7 +117,9 @@ describe("QueuePausedNotice", () => {
       activity([job("waiting", { queue_position: 1 })], { paused: true, pause_reason: "Restart" }),
     );
     if (summary === null) throw new Error("expected a paused queue");
-    const view = mount(h(QueuePausedNotice, { summary, busy: false, onRetry: vi.fn(), onResume: vi.fn() }));
+    const view = mount(
+      h(QueuePausedNotice, { summary, busy: false, onRetry: vi.fn(), onSkip: vi.fn(), onResume: vi.fn() }),
+    );
     expect(Array.from(view.container.querySelectorAll("button")).map((button) => button.textContent)).toEqual(
       ["Resume"],
     );

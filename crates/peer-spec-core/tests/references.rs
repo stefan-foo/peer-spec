@@ -79,12 +79,12 @@ fn inventory_documents_resolve_for_external_opening_without_a_citation() {
             .unwrap();
         if ["empty.md", "image.png", "unknown.bin"].contains(&name) {
             assert!(
-                matches!(target, ReferenceTarget::OpenInEditor { path, line: 1 } if Path::new(&path) == folder.join(name))
+                matches!(target, ReferenceTarget::OpenInEditor { path, line: 1 }
+                    if Path::new(&path).canonicalize().unwrap() == folder.join(name).canonicalize().unwrap())
             );
         } else {
-            assert!(
-                matches!(target, ReferenceTarget::RevealOnly { path } if Path::new(&path) == folder.join(name))
-            );
+            assert!(matches!(target, ReferenceTarget::RevealOnly { path }
+                    if Path::new(&path).canonicalize().unwrap() == folder.join(name).canonicalize().unwrap()));
         }
     }
     std::fs::write(folder.join("binary.md"), b"text\0binary").unwrap();
@@ -330,6 +330,24 @@ fn project_citations_resolve_against_the_repository_root() {
             "{citation}"
         );
     }
+    assert!(resolve(&format!("{}#L1", f.root.join("outside.md").display())).is_err());
+    // A valid file in another registered project still has no authority in this owner.
+    std::fs::create_dir_all(f.root.join("other-repo/.git")).unwrap();
+    std::fs::write(f.root.join("other-repo/file.rs"), "fn other() {}\n").unwrap();
+    f.app
+        .add_project(
+            f.root.join("other-repo").to_str().unwrap(),
+            "Other",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
+        .unwrap();
+    assert!(
+        resolve(&format!(
+            "{}#L1",
+            f.root.join("other-repo/file.rs").display()
+        ))
+        .is_err()
+    );
     symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"));
     assert!(resolve("src/linked.md:1").is_err());
 }

@@ -25,9 +25,10 @@ args=()
 for input in sqlite3.c sqlite3.h sqlite3ext.h SOURCE-MANIFEST.txt; do
   args+=(--input "$repo_root/vendor/sqlite/$input")
 done
-for output in lib/libsqlite3.a include/sqlite3.h include/sqlite3ext.h lib/sqlite3.pc BUILD-MANIFEST.txt BUILD-COMMAND.txt; do
+for output in lib/libsqlite3.a include/sqlite3.h include/sqlite3ext.h lib/pkgconfig/sqlite3.pc BUILD-MANIFEST.txt BUILD-COMMAND.txt; do
   args+=(--output "$prefix/$output")
 done
 python3 "$script_dir/build-cache.py" --key "$prefix/cache.json" \
   --identity "$identity" --input "$script_dir/compile-sqlite.sh" --input "$0" \
+  --input "$repo_root/tools/sqlite-build/reviewed-options.txt" \
   "${args[@]}" -- "$script_dir/compile-sqlite.sh" "$prefix"

@@ -1158,7 +1158,7 @@
   const pointerModes = new Set(["comment", "ask", "edit"]);
   const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
   const pointerObjectSelector = "pre, .diagram-source";
-  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space`;
+  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .diagram-repair-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space`;
   const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const pointerModeKeys = new Map([["c", "comment"], ["a", "ask"], ["e", "edit"]]);
   const pointerSteppingKeys = new Set(["Escape", "Enter", "ArrowDown", "ArrowUp"]);
@@ -1391,6 +1391,8 @@
   });
   document.addEventListener("pointerup", event => {
     if (pointerMode === null || event.button !== 0) return;
+    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (element?.closest(".diagram-repair-control")) return;
     const selected = selectedTextTarget();
     if (!selected) return;
     pointerDragTargeted = postCommentTarget(selected, pointerMode);
@@ -1430,8 +1432,8 @@
       return;
     }
     if (pointerMode === null || event.shiftKey) return;
-    // Enter on a focused pin opens its discussion, as outside pointer mode.
-    if (event.key === "Enter" && element?.closest(".discussion-pin")) return;
+    // Enter activates a focused pin or repair button, as outside pointer mode.
+    if (event.key === "Enter" && element?.closest(".discussion-pin, .diagram-repair-control")) return;
     if (event.key === "Escape") {
       event.preventDefault();
       requestPointerMode(null);

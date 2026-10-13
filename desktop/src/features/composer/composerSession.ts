@@ -264,6 +264,7 @@ export class ComposerSession {
   private edits = 0;
 
   private posted: ((receipt: SubmitReceipt) => void) | null = null;
+  private repairTitle: string | null = null;
 
   /**
    * Has `handler` called after a submission was recorded, with its receipt; the latest handler
@@ -394,6 +395,31 @@ export class ComposerSession {
     this.requestState();
   }
 
+  /** Prepares an empty, unposted inline composer for the explicitly requested diagram repair.
+   * Its title, prompt and choices use the ordinary save and durable submission path; failures
+   * retain the input, and an existing request or a person's text is never replaced.
+   */
+  prepareDiagramRepair(error: string, model: InlineChatDefaults): boolean {
+    if (
+      this.current.draft.scope !== "Inline" ||
+      this.current.draft.conversation_id !== null ||
+      this.current.projection.text.trim() !== "" ||
+      this.current.posting ||
+      this.current.submissionPending
+    )
+      return false;
+    this.repairTitle = "Fix Mermaid diagram";
+    this.setProjection({
+      text:
+        "Fix the anchored Mermaid diagram so it renders. Preserve its intended meaning and propose the smallest source change for review. The renderer reported this error:\n\n" +
+        error,
+      mentions: [],
+    });
+    this.setMode("agent");
+    this.setModel(model);
+    return true;
+  }
+
   // --- saving -------------------------------------------------------------------------------
 
   private preferences(): ComposerPreferences {
@@ -408,6 +434,7 @@ export class ComposerSession {
 
   private hasUnsaved(): boolean {
     return (
+      (this.repairTitle !== null && this.repairTitle !== this.current.draft.title) ||
       sourceOf(this.current.projection) !== this.current.draft.body ||
       preferencesKey(this.preferences()) !== preferencesKey(this.savedPreferences)
     );
@@ -456,16 +483,17 @@ export class ComposerSession {
         }
       }
       const body = sourceOf(this.current.projection);
-      if (body === this.current.draft.body) continue;
+      const title = this.repairTitle ?? this.current.draft.title;
+      if (body === this.current.draft.body && title === this.current.draft.title) continue;
       const expected = this.current.draft.revision;
       try {
-        const saved = await api.saveDraft(this.draftId, expected, this.current.draft.title, body);
+        const saved = await api.saveDraft(this.draftId, expected, title, body);
         this.patch({ draft: saved, saveFailure: null, unsaved: this.hasUnsaved() });
       } catch (error: unknown) {
         // A save whose answer was lost may still have landed: the draft’s head decides.
         try {
           const head = await api.readDraft(this.draftId);
-          if (head.revision === expected + 1 && head.body === body) {
+          if (head.revision === expected + 1 && head.body === body && head.title === title) {
             this.patch({ draft: head, saveFailure: null, unsaved: this.hasUnsaved() });
             continue;
           }
@@ -753,6 +781,7 @@ export class ComposerSession {
 
   /** Shows a draft head that another editor of the same composer saved. */
   private async adoptHead(head: Draft): Promise<void> {
+    this.repairTitle = null;
     const located = await this.locateOrNone(head.body);
     this.edits += 1;
     this.patch({ draft: head, projection: projectBody(head.body, located), unsaved: false });

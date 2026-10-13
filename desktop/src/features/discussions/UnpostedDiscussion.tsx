@@ -16,18 +16,23 @@ export function UnpostedDiscussion({ draft, panel }: { draft: Draft; panel: Thre
   const anchor = useDraftAnchors().get(draft.id);
   const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
   const inline = draft.scope === "Inline";
+  const showInDocument =
+    inline && attachment?.kind === "attached"
+      ? () => {
+          panel.onExpandedChange(false);
+          discussions.showDraftInDocument(draft.id);
+        }
+      : undefined;
 
   return (
     <div className="discussion-thread" data-presentation="pane">
-      <ThreadBar panel={panel} title={<h2 className="discussion-title">New discussion</h2>} />
+      <ThreadBar
+        panel={panel}
+        title={<h2 className="discussion-title">New discussion</h2>}
+        onShowInDocument={showInDocument}
+      />
       {inline && anchor !== undefined && attachment !== undefined && (
-        <PassageHeader
-          anchor={anchor}
-          attachment={attachment}
-          onShowInDocument={() => {
-            discussions.showDraftInDocument(draft.id);
-          }}
-        />
+        <PassageHeader anchor={anchor} attachment={attachment} onShowInDocument={showInDocument} />
       )}
       {inline && anchor !== undefined && <SourceEvidence anchor={anchor} onReattach={undefined} />}
       <p className="empty-state discussion-empty discussion-unposted-empty">No messages yet</p>

@@ -2,6 +2,28 @@
 
 How the desktop app is installed, upgraded and removed. This section covers the Windows installer; the Linux `.deb` and the macOS `.dmg` are not built yet (SPEC-008 T5.2).
 
+## Tauri app on macOS (local development)
+
+On an Apple Silicon Mac with macOS 14+, Rust 1.98.1, Python 3.11+, Command Line Tools, npm and Node.js 22.13+, 24.x or 26+, run:
+
+```sh
+./scripts/run-desktop.sh
+```
+
+`CARGO_BIN` and `NODE_BIN` can select already-installed executables when they are not on PATH. The script installs locked frontend packages with lifecycle scripts disabled and builds Rust offline. Review the [dependency audit](../../supply-chain/reviews/2026-10-13-tauri-macos.md) again before accepting changed dependency pins.
+
+The script produces `.build/cargo-desktop-macos/aarch64-apple-darwin/debug/bundle/macos/PeerSpec Tauri.app`, an ad-hoc signed development bundle using system WebKit, the bundled containment probe and reviewed SQLite. It does not build the Swift app or generate UniFFI bindings. Its bundle identifier is `local.peerspec.tauri`, separate from the native app. This is a debug app, not a notarized distribution or DMG.
+
+Launches use `~/.peerspec` by default, or `PEERSPEC_HOME` when set. `--data-directory PATH` chooses another directory; `--build-only` builds without launching, and `--skip-frontend` reuses an existing `desktop/dist`. Use disposable data for smoke tests: the current core can upgrade an existing database.
+
+Focused validation: `./scripts/run-desktop.sh --build-only`; `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol app_windows::tests`; `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol content::`. In the real bundle, open the untrusted project under `scripts/e2e/fixtures/reading-project`, inspect the Design document and Mermaid diagram, switch Read/Source, search with Cmd+F, open settings with Cmd+, and quit/reopen with the same disposable data.
+
+### Migrating existing native data
+
+The native and Tauri interfaces use the same core database format. Tauri opens `~/.peerspec` and applies the existing transactional upgrade while preserving registered projects, discussions, drafts and settings. Close the native app first: the two interfaces cannot open the same data directory together. A newer core can upgrade the database beyond what an older native build accepts; keep a verified backup before switching. To try Tauri separately, use a verified snapshot with an explicit `--data-directory`. A safe snapshot requires the source application's exclusive data-directory lock, a SQLite backup that includes committed WAL data, the durable companion files, and integrity checks; copying a live database file alone is insufficient. Runtime locks, holder metadata and agent leases must not be copied. Opening the snapshot lets the core apply its existing transactional schema upgrade.
+
+This separates application history, drafts and settings. Registered projects still point to the same source folders: accepted edits in either interface change those shared files. Missing project folders remain missing until explicitly relocated. Queued work starts paused and requires Resume.
+
 ## Windows installer
 
 `scripts/package-windows.ps1` builds one NSIS installer, `Peer Spec_<version>_x64-unsigned-internal-setup.exe`, under `%LOCALAPPDATA%\peerspec-target\release\bundle\nsis\` and prints its path. Builds made before signing exists (T5.3) carry `unsigned-internal` in the file name and are not for customers.

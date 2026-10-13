@@ -20,6 +20,7 @@ vi.mock("./useReadingPreferences", () => ({
     reader_font: "charter",
     reader_size: 18,
     reader_measure: "wide",
+    reader_width_percent: 85,
     reader_line_spacing: "compact",
   }),
 }));
@@ -48,6 +49,7 @@ describe("reader inline slot wiring", () => {
     mocks.call.mockImplementation((name: string) => Promise.resolve(name === "setInlineSlots" ? true : {}));
     const onDiscussion = vi.fn();
     const onSuggestion = vi.fn();
+    const onCitation = vi.fn();
     const props = {
       title: "Requirements",
       content: { document: { specificationId: "spec", path: "requirements.md" }, markup: "<p>Text</p>" },
@@ -57,6 +59,7 @@ describe("reader inline slot wiring", () => {
       reveal: null,
       onRevealed: vi.fn(),
       onOpenDocument: vi.fn(),
+      onOpenFileCitation: onCitation,
       onFindTarget: vi.fn(),
       discussions: {
         markers: { c1: 2 },
@@ -95,7 +98,13 @@ describe("reader inline slot wiring", () => {
     // The reading preferences reach the frame with the theme, for documents and messages alike.
     expect(mocks.call).toHaveBeenCalledWith(
       "setPresentation",
-      expect.objectContaining({ appearance: "light", fontSize: 18, measure: "wide", lineSpacing: "compact" }),
+      expect.objectContaining({
+        appearance: "light",
+        fontSize: 18,
+        measure: "wide",
+        widthPercent: 85,
+        lineSpacing: "compact",
+      }),
     );
     act(() => {
       mocks.events?.rendererMessage("scrollOverview", {
@@ -115,6 +124,10 @@ describe("reader inline slot wiring", () => {
     click(query(view.container, ".reader-overview-suggestion"));
     expect(onDiscussion).toHaveBeenCalledWith("c1");
     expect(onSuggestion).toHaveBeenCalledOnce();
+    act(() => {
+      mocks.events?.rendererMessage("openFileCitation", { generation: "1", path: "src/app.rs", line: 42 });
+    });
+    expect(onCitation).toHaveBeenCalledWith("src/app.rs", 42);
     await act(async () => {
       view.rerender(h(ContentSurface, { ...props, content: { ...props.content, markup: "new" } }));
       await Promise.resolve();
@@ -199,4 +212,225 @@ describe("reader inline slot wiring", () => {
     expect(view.container.querySelector(".reader-suggestion-control-slot")).toBeNull();
     view.unmount();
   });
+});
+
+describe("diagram repair host wiring", () => {
+  it("dispatches a repair independently of targeting and invalidates it when the reading changes", async () => {
+    mocks.call.mockResolvedValue({});
+    const repair = vi.fn();
+    const target = vi.fn();
+    const content = { document: { specificationId: "s", path: "design.md" }, markup: "<p>Diagram</p>" };
+    const props = {
+      title: "Design",
+      content,
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      discussions: {
+        markers: {},
+        focused: null,
+        reveal: null,
+        onRevealed: vi.fn(),
+        onMarker: vi.fn(),
+        pointerMode: "comment" as const,
+        onPointerModeRequest: vi.fn(),
+        onTarget: target,
+        onRepairDiagram: repair,
+      },
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("repairDiagram", {
+        generation: "0",
+        sourceSpan: 3,
+        error: "Bad diagram",
+      });
+      mocks.events?.rendererMessage("repairDiagram", {
+        generation: "1",
+        sourceSpan: 3,
+        error: "Bad diagram",
+      });
+    });
+    expect(repair).toHaveBeenCalledOnce();
+    expect(target).not.toHaveBeenCalled();
+    const isCurrent = repair.mock.calls[0]?.[2] as () => boolean;
+    expect(isCurrent()).toBe(true);
+    view.rerender(h(ContentSurface, { ...props, content: { ...content, markup: "New diagram" } }));
+    expect(isCurrent()).toBe(false);
+    act(() => {
+      mocks.events?.rendererMessage("repairDiagram", {
+        generation: "1",
+        sourceSpan: 3,
+        error: "Old diagram",
+      });
+    });
+    expect(repair).toHaveBeenCalledOnce();
+    view.unmount();
+    expect(isCurrent()).toBe(false);
+  });
+});
+
+describe("reader viewport reporting", () => {
+  it("reports the top of the document while WebKit scrolls above it", async () => {
+    mocks.call.mockClear();
+    mocks.call.mockResolvedValue({});
+    const view = mount(
+      h(ContentSurface, {
+        title: "Requirements",
+        content: { document: { specificationId: "s", path: "requirements.md" }, markup: "<p>Text</p>" },
+        hidden: false,
+        zoom: 1,
+        positions: new ReadingPositions(),
+        reveal: null,
+        onRevealed: vi.fn(),
+        onOpenDocument: vi.fn(),
+        onFindTarget: vi.fn(),
+      }),
+    );
+    Object.defineProperty(query(view.container, ".content-surface-scroller"), "scrollTop", {
+      value: -42,
+      configurable: true,
+    });
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    expect(mocks.call).toHaveBeenCalledWith("setReaderViewport", { y: 0, height: 0, scrollSequence: 0 });
+    view.unmount();
+  });
+});
+
+describe("discussion frame Back navigation", () => {
+  it("returns only the visible current transcript to its list", async () => {
+    mocks.call.mockResolvedValue({});
+    const onEscape = vi.fn();
+    const props = {
+      title: "Discussion",
+      content: { document: { specificationId: "s", path: "transcript" }, markup: "Chat" },
+      hidden: false,
+      zoom: 1,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      onEscape,
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("escape", { generation: "0" });
+    });
+    expect(onEscape).not.toHaveBeenCalled();
+    act(() => {
+      mocks.events?.rendererMessage("escape", { generation: "1" });
+    });
+    expect(onEscape).toHaveBeenCalledOnce();
+    view.rerender(h(ContentSurface, { ...props, hidden: true }));
+    act(() => {
+      mocks.events?.rendererMessage("escape", { generation: "1" });
+    });
+    expect(onEscape).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+});
+
+describe("discussion markers arriving during rendering", () => {
+  it.each(["initial", "refresh"])(
+    "replays anchors loaded during the %s render before revealing a passage",
+    async (when) => {
+      let finishRender: ((value: unknown) => void) | null = null;
+      let delay = when === "initial";
+      mocks.call.mockImplementation((name: string) => {
+        if (name === "render" && delay)
+          return new Promise((resolve) => {
+            finishRender = resolve;
+          });
+        return Promise.resolve(true);
+      });
+      const content = { document: { specificationId: "s", path: "design.md" }, markup: "Old" };
+      const discussions = {
+        markers: {},
+        focused: null,
+        reveal: null,
+        onRevealed: vi.fn(),
+        onMarker: vi.fn(),
+        pointerMode: null,
+        onPointerModeRequest: vi.fn(),
+        onTarget: null,
+      };
+      const props = {
+        title: "Design",
+        content,
+        discussions,
+        hidden: false,
+        zoom: 1,
+        positions: new ReadingPositions(),
+        reveal: null,
+        onRevealed: vi.fn(),
+        onOpenDocument: vi.fn(),
+        onFindTarget: vi.fn(),
+      };
+      const view = mount(h(ContentSurface, props));
+      await act(async () => {
+        mocks.events?.ready();
+        await Promise.resolve();
+      });
+      const shown = when === "refresh" ? { ...content, markup: "New" } : content;
+      if (when === "refresh") {
+        delay = true;
+        await act(async () => {
+          view.rerender(h(ContentSurface, { ...props, content: shown }));
+          await Promise.resolve();
+        });
+      }
+      const generation = when === "initial" ? "1" : "2";
+      view.rerender(
+        h(ContentSurface, {
+          ...props,
+          content: shown,
+          discussions: {
+            ...discussions,
+            markers: { c1: 3 },
+            focused: "c1",
+            reveal: { id: "c1", path: "design.md", serial: 1 },
+          },
+        }),
+      );
+      expect(mocks.call).not.toHaveBeenCalledWith("setDiscussionMarkers", {
+        markers: { c1: 3 },
+        generationID: generation,
+      });
+      expect(mocks.call).not.toHaveBeenCalledWith("focusDiscussion", expect.anything());
+      await act(async () => {
+        if (finishRender === null) throw new Error("No pending render");
+        finishRender(true);
+        await Promise.resolve();
+      });
+      expect(mocks.call).toHaveBeenCalledWith("setDiscussionMarkers", {
+        markers: { c1: 3 },
+        generationID: generation,
+      });
+      expect(mocks.call).toHaveBeenCalledWith("focusDiscussion", {
+        markerID: "c1",
+        generationID: generation,
+        reveal: true,
+        reserveScrollSpace: true,
+      });
+      expect(discussions.onRevealed).toHaveBeenCalledWith(1);
+      view.unmount();
+      mocks.call.mockClear();
+    },
+  );
 });

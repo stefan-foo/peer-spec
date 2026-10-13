@@ -157,6 +157,7 @@ pub const COMMANDS: &[&str] = &[
     "inline_chat_defaults",
     "save_inline_chat_defaults",
     "diagram_repair_defaults",
+    "effective_diagram_repair_defaults",
     "save_diagram_repair_defaults",
     "agent_prompt_settings",
     "save_agent_prompt_templates",

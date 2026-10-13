@@ -125,6 +125,7 @@ export function AgentStatus({
         <div
           ref={popover}
           className="agent-status-popover"
+          popover="manual"
           role="dialog"
           aria-labelledby={titleId}
           data-tauri-drag-region="false"

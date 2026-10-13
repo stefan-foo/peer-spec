@@ -213,8 +213,9 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
   }
 
   /**
-   * Removes a waiting request before it starts; it never pauses the queue. Edit on a pending
-   * request is the same command, after which the composer takes the request's text back.
+   * Removes a waiting request before it starts, or skips one settled blocker while keeping the
+   * queue paused. The core preserves its posted comment and run history. Edit on a pending
+   * request uses the same command before the composer takes its text back.
    */
   remove(job: EditingJob): Promise<boolean> {
     return this.command(() => this.api.cancel(job.job_id, job.version).then(() => undefined));
