@@ -64,12 +64,25 @@ pub(crate) fn write_script(path: &Path, script: &Value) {
 /// Trailing bytes after the image do not change how it runs.
 pub(crate) fn change_bytes(path: &Path, marker: &str) {
     use std::io::Write;
+    #[cfg(target_os = "macos")]
+    let replacement = path.with_extension(format!("replacement-{}", uuid::Uuid::new_v4()));
+    #[cfg(target_os = "macos")]
+    std::fs::copy(path, &replacement).unwrap();
+    #[cfg(target_os = "macos")]
+    let destination = &replacement;
+    #[cfg(not(target_os = "macos"))]
+    let destination = path;
+
     std::fs::OpenOptions::new()
         .append(true)
-        .open(path)
+        .open(destination)
         .unwrap()
         .write_all(marker.as_bytes())
         .unwrap();
+    // An executed Mach-O overwritten in place can retain invalid code-signing state.
+    // A fresh inode models executable replacement while preserving the changed bytes.
+    #[cfg(target_os = "macos")]
+    std::fs::rename(replacement, path).unwrap();
 }
 
 /// A command that runs for about `seconds` seconds and then exits successfully.

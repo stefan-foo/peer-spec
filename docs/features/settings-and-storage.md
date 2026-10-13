@@ -17,6 +17,22 @@ View → Appearance offers System, Light and Dark across native and rendered sur
 
 ## Settings window and inline chat defaults (macOS)
 
+Native Settings → **Providers** independently enables Codex and Claude Code, saves an optional
+absolute native executable path, and shows the core's checked version and installation state.
+**Choose…** uses the macOS file panel; **Save path** persists only that provider. An empty path
+uses core detection. **Check providers** refreshes metadata for enabled providers without starting
+a model turn. Disabled providers retain their saved model choices and start no discovery process.
+Codex is enabled by default and Claude Code is disabled by default.
+
+All native model pickers retain the provider and model pair, including discussion preferences,
+default choices, diagram repair and single-worker overrides. Claude-only defaults can be saved
+while Codex is disabled. Prompt refinement currently offers Codex models because the core does
+not support Claude refinement. Existing unavailable selections remain explicit.
+
+Focused validation: `./scripts/test-native-conversations.sh --provider-settings-only` verifies
+Claude-only defaults, session persistence, provider ID collisions, disabled-provider behavior and
+rejected executable paths without model calls.
+
 Peer Spec → Settings (⌘,) groups Appearance, Inline chat, Capabilities, Prompts and Diagnostics in one native window. The reader toolbar has no settings button; its document controls align to the right. Inline Chat saves defaults in `inline-chat-defaults.json`. Each discussion autosaves its own Comment/Ask/Agent mode, model and reasoning effort and restores them across navigation and app restarts. Changing one discussion does not change another or overwrite the defaults. New discussions inherit the last selected Comment/Ask/Agent mode in the current window, initially Comment, and use the model/effort defaults. Existing discussions retain their own selections. Empty unposted composers remain transient. Quit waits for pending choice saves and reports failures. A discussion's model and effort are its own choice; Settings supplies the defaults and a Single worker specification's worker model and effort apply when the worker job is dispatched, so Send is not disabled by an unavailable worker model.
 
 ## Immediate settings saves

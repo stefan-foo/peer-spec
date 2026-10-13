@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
-if [[ $# -gt 1 || ($# -eq 1 && "$1" != --without-palette-focus) ]]; then
-  printf 'Usage: %s [--without-palette-focus]\n' "$0" >&2
+if [[ $# -gt 1 || ($# -eq 1 && "$1" != --without-palette-focus && "$1" != --activity-settings-only) ]]; then
+  printf 'Usage: %s [--without-palette-focus | --activity-settings-only]\n' "$0" >&2
   exit 2
 fi
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
@@ -67,7 +67,7 @@ test -d "$fixture" || { cat "$log" >&2; exit 1; }
 # completion receipt; a crash or thrown error cannot make this script pass.
 native_output="$fixture_root/native-output.log"
 native_error="$fixture_root/native-error.log"
-if [[ "${1:-}" == --without-palette-focus ]]; then
+if [[ "${1:-}" == --without-palette-focus || "${1:-}" == --activity-settings-only ]]; then
   "$test_bundle/Contents/MacOS/NativeAdaptationTests" "$fixture" "$build_root" "$@" >"$native_output" 2>"$native_error" || {
     cat "$native_output" "$native_error"
     exit 1

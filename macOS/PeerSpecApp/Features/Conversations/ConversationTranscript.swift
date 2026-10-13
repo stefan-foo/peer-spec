@@ -348,11 +348,21 @@ private struct ConversationMessageRow: View {
                 .padding(.top, 8)
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 6) {
-                    Text(ConversationSession.actorLabel(message.author))
+                    Text(message.attributionLabel)
                         .font(.callout.weight(.semibold))
+                        .lineLimit(1)
+                        .help(message.attributionLabel)
                     Text(ConversationSession.messageTimestamp(message.recordedAt).display)
                         .font(.caption).foregroundStyle(.secondary)
                         .help(ConversationSession.messageTimestamp(message.recordedAt).detail)
+                    if let delivery = message.deliveryStatus {
+                        Label(delivery.label, systemImage: delivery.symbol)
+                            .font(.caption)
+                            .fixedSize()
+                            .foregroundStyle(message.sync == .rejected ? Color.orange : Color.secondary)
+                            .help(delivery.help)
+                            .accessibilityIdentifier("message-delivery-\(message.id)")
+                    }
                     Spacer(minLength: 4)
                     Button {
                         NSPasteboard.general.clearContents()

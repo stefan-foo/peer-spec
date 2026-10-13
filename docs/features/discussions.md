@@ -155,6 +155,24 @@ Follow-up and independent source-registration checks:
 `scripts/test-native-conversations.sh --follow-ups-only` and
 `scripts/test-native-conversations.sh --open-document-views-only`.
 
+## Native message attribution and delivery
+
+Transcript and Home previews use the core's person identity: your human comments say **You**,
+remote comments name their author, and another person's agent answer says, for example,
+**Codex · Alex**. Direct correction requires the core's editable message and own-human identity.
+The human actor kind alone does not identify a message as yours.
+
+Shared-message delivery shows **Sending…** until host confirmation, or **Not sent** after rejection.
+Conversation notices refresh these states even when the message version has not changed.
+Native Share, Join and message retry controls remain unavailable; displaying received state does
+not start discovery, a listener or a provider.
+
+Focused check: `scripts/test-native-conversations.sh --message-provenance-only` after rebuilding.
+For a disposable real-app walkthrough, `scripts/test-native-conversations.sh --message-provenance-ui-fixture`
+prints a JSON file with the isolated state directory and specification; launch the rebuilt app with
+`--data-directory` pointing to that state and open its **Authorship committed** discussion. Remove
+that fixture directory after inspection.
+
 Focused desktop navigation regressions: in `desktop/`, run `npm test -- src/features/discussions/DiscussionsPanel.test.ts src/features/reader/ContentSurface.test.ts src/features/reader/tauriKeyboard.test.ts src/features/composer/ComposerOptions.test.ts` for expanded-thread return and model-menu choice/dismissal.
 
 

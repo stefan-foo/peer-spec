@@ -39,14 +39,14 @@ struct AgentControls: View {
                 Button { settings.discover() } label: {
                     Label(settings.isDiscovering ? "Loading models…" : modelName, systemImage: "cpu")
                 }
-                .help("Load available Codex models")
+                .help("Load available agent models")
                 .accessibilityIdentifier("codex-model-picker")
                 .disabled(isBusy)
             } else {
                 Menu {
-                    Picker("Model", selection: Binding(get: { session.modelID }, set: { session.selectModel($0) })) {
-                        ForEach(settings.setup?.models ?? [], id: \.id) { model in
-                            Text(model.displayName).tag(model.id)
+                    Picker("Model", selection: Binding(get: { session.modelSelectionID }, set: { session.selectModel($0) })) {
+                        ForEach(settings.models, id: \.selectionID) { model in
+                            Text(model.displayName).tag(model.selectionID)
                         }
                     }.pickerStyle(.inline)
                     Divider()
@@ -58,7 +58,7 @@ struct AgentControls: View {
                 }
                 .fixedSize()
                 .help("Choose a model for this message")
-                .accessibilityLabel("Codex model")
+                .accessibilityLabel("Agent model")
                 .accessibilityValue(modelName)
                 .accessibilityIdentifier("codex-model-picker")
                 .disabled(isBusy)

@@ -131,8 +131,13 @@ final class EditingActivityPresentation: ObservableObject {
 
     fileprivate func detach(_ button: NSButton) {
         guard toolbarAnchor === button else { return }
-        isPresented = false
         toolbarAnchor = nil
+        // SwiftUI can dismantle the anchor while destroying its hosting graph. Publishing here
+        // reenters that graph and violates Swift's exclusive access to its pending transactions.
+        Task { [weak self] in
+            guard let self, toolbarAnchor == nil, isPresented else { return }
+            isPresented = false
+        }
     }
 
     /// Reads the queue and, while shown, its questions and update receipts. A request made during a read repeats
@@ -503,7 +508,6 @@ private struct ActivityPopoverButton: NSViewRepresentable {
         if coordinator.parent.activity !== activity,
            coordinator.parent.activity?.toolbarAnchor === button {
             coordinator.parent.activity?.detach(button)
-            coordinator.parent.activity?.isPresented = false
         }
         coordinator.parent = self
         coordinator.updatePresentation(from: button)
@@ -512,7 +516,10 @@ private struct ActivityPopoverButton: NSViewRepresentable {
     static func dismantleNSView(_ button: ActivityAnchorButton, coordinator: Coordinator) {
         button.didAttach = nil
         coordinator.presentationTask?.cancel()
-        coordinator.settingsPopover?.close()
+        // The settings binding belongs to the view being destroyed. Closing its native resource
+        // must not invoke a delegate that writes back into that SwiftUI graph.
+        coordinator.settingsPopover?.delegate = nil
+        Task { coordinator.settingsPopover?.close() }
         coordinator.parent.activity?.detach(button)
     }
 
@@ -1094,8 +1101,13 @@ struct EditingOptionsForm: View {
         if let policy { value.conflictPolicy = policy }
         if let fresh { value.freshContext = fresh }
         if let model {
-            value.workerModel = model.isEmpty ? nil : .codex(model)
-            value.workerReasoning = model.isEmpty ? nil : models.first(where: { $0.id == model })?.defaultReasoningEffort
+            if model.isEmpty {
+                value.workerModel = nil
+                value.workerReasoning = nil
+            } else if let selected = models.model(for: model) {
+                value.workerModel = selected.reference
+                value.workerReasoning = selected.defaultReasoningEffort
+            }
         }
         return value
     }
@@ -1129,12 +1141,12 @@ struct EditingOptionsForm: View {
                         if let custom = options.idleContextMinutes, custom != 10 && custom != 60 { Text("\(custom) minutes").tag(custom) }
                     }
                 }
-                SettingsPicker("Worker model", selection: Binding(get: { options.workerModel?.modelId ?? "" }, set: { save(changed(model: $0)) })) {
+                SettingsPicker("Worker model", selection: Binding(get: { options.workerModel?.selectionID ?? "" }, set: { save(changed(model: $0)) })) {
                     Text("Use app default").tag("")
-                    ForEach(models, id: \.id) { Text($0.displayName).tag($0.id) }
-                    if let saved = options.workerModel?.modelId, !models.contains(where: { $0.id == saved }) { Text("Unavailable: \(saved)").tag(saved) }
+                    ForEach(models, id: \.selectionID) { Text($0.displayName).tag($0.selectionID) }
+                    if let saved = options.workerModel, !models.contains(where: { $0.reference == saved }) { Text("Unavailable: \(saved.modelId)").tag(saved.selectionID) }
                 }
-                if let model = options.workerModel?.modelId, let selected = models.first(where: { $0.id == model }) {
+                if let model = options.workerModel, let selected = models.first(where: { $0.reference == model }) {
                     SettingsPicker("Worker reasoning", selection: Binding(get: { options.workerReasoning ?? selected.defaultReasoningEffort }, set: { var value = options; value.workerReasoning = $0; save(value) })) {
                         ForEach(selected.reasoningEfforts, id: \.self) { Text($0.capitalized).tag($0) }
                     }

@@ -234,6 +234,41 @@ impl From<ResolutionTarget> for core::ResolutionTarget {
     }
 }
 
+/// The person who wrote a message version, or whose agent wrote it.
+#[derive(uniffi::Record)]
+pub struct MessagePerson {
+    pub id: String,
+    /// Empty for this device's person, who is presented as "You".
+    pub label: String,
+    pub is_self: bool,
+}
+impl From<peer_spec_core::people::PersonRef> for MessagePerson {
+    fn from(value: peer_spec_core::people::PersonRef) -> Self {
+        Self {
+            id: value.id,
+            label: value.label,
+            is_self: value.is_self,
+        }
+    }
+}
+
+/// Host-confirmed delivery state; the core owns transitions and retry eligibility.
+#[derive(uniffi::Enum)]
+pub enum MessageSync {
+    Committed,
+    Pending,
+    Rejected,
+}
+impl From<core::MessageSync> for MessageSync {
+    fn from(value: core::MessageSync) -> Self {
+        match value {
+            core::MessageSync::Committed => Self::Committed,
+            core::MessageSync::Pending => Self::Pending,
+            core::MessageSync::Rejected => Self::Rejected,
+        }
+    }
+}
+
 /// An attributed immutable version presented in submission order.
 #[derive(uniffi::Record)]
 pub struct Message {
@@ -246,10 +281,15 @@ pub struct Message {
     pub actor: String,
     /// The author as a typed value derived from `actor`.
     pub author: crate::domain_rules::MessageActor,
+    pub person: MessagePerson,
+    pub sync: MessageSync,
+    /// Core ownership rule: this person's human message, never another person's or an agent's.
+    pub is_own: bool,
     pub recorded_at: String,
 }
 impl From<core::Message> for Message {
     fn from(value: core::Message) -> Self {
+        let is_own = value.is_own();
         Self {
             id: value.id,
             conversation_id: value.conversation_id,
@@ -259,6 +299,9 @@ impl From<core::Message> for Message {
             html: value.html,
             actor: value.actor,
             author: value.author.into(),
+            person: value.person.into(),
+            sync: value.sync.into(),
+            is_own,
             recorded_at: value.recorded_at,
         }
     }
