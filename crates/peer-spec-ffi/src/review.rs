@@ -84,6 +84,11 @@ pub enum ProposalOrigin {
         session: String,
         operation: String,
     },
+    /// The inverse of an accepted proposal, composed when a person chose Revert (SPEC-016 DD-05).
+    Revert {
+        reverted_proposal_id: String,
+        actor_person_id: String,
+    },
 }
 impl From<core::ProposalOrigin> for ProposalOrigin {
     fn from(value: core::ProposalOrigin) -> Self {
@@ -96,6 +101,13 @@ impl From<core::ProposalOrigin> for ProposalOrigin {
                 agent_model: publication.agent_model,
                 session: publication.session,
                 operation: publication.operation,
+            },
+            core::ProposalOrigin::Revert {
+                reverted_proposal_id,
+                actor_person_id,
+            } => Self::Revert {
+                reverted_proposal_id,
+                actor_person_id,
             },
         }
     }

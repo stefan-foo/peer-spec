@@ -25,15 +25,15 @@ pub use presentation::{
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use std::collections::HashSet;
-pub(crate) use types::{RefinementEvidence, SourceEntry};
 use types::*;
+pub(crate) use types::{Entry, EntryKind, RefinementEvidence, SourceEntry};
 pub use types::{
     OutstandingProposals, PeerPublication, ProposalBlock, ProposalCurrentFile, ProposalDetail,
     ProposalFile, ProposalOrigin, ProposalStatus, ProposalSummary, ProposedEdit,
     SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
-pub(crate) use persistence::upgrade_to_23;
+pub(crate) use persistence::{upgrade_to_23, upgrade_to_28};
 
 /// The captured manifest's relevant fields are decoded without assigning authority to provider text.
 #[derive(Deserialize)]
@@ -368,7 +368,7 @@ pub(crate) struct PreparedProposal {
     rationale: String,
     capture_digest: String,
     sources: Vec<SourceEntry>,
-    replacements: Vec<Replacement>,
+    entries: Vec<Entry>,
 }
 
 /// Prepares a proposal from a run's capture: reads the run and capture records through the read
@@ -467,7 +467,7 @@ pub(crate) fn prepare_publication(
         }
         objects.install(&entry.digest, &bytes)?;
     }
-    let mut replacements = Vec::new();
+    let mut entries = Vec::new();
     let mut edited = HashSet::new();
     for edit in edits {
         require_replaceable(&edit.relative_path, &mut edited)?;
@@ -482,7 +482,7 @@ pub(crate) fn prepare_publication(
             ));
         }
         let bytes = persistence::object(objects.directory(), &captured_entry.digest)?;
-        replacements.push(replacement(
+        entries.push(replacement(
             objects,
             edit.relative_path,
             &captured_entry.digest,
@@ -490,7 +490,7 @@ pub(crate) fn prepare_publication(
             &edit.after_source,
         )?);
     }
-    replacements.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(PreparedProposal {
         run_id: run_id.into(),
         proposal_id: proposal_id.into(),
@@ -498,7 +498,7 @@ pub(crate) fn prepare_publication(
         rationale: rationale.into(),
         capture_digest: digest,
         sources: manifest.sources,
-        replacements,
+        entries,
     })
 }
 
@@ -557,13 +557,14 @@ fn require_replaceable(
 
 /// Checks the replacement of `before` (whose digest is `before_digest`) by `after_source` and
 /// installs the after object: both UTF-8 without null bytes, within the text limit, and changed.
+/// Returns the `Modified` entry.
 fn replacement(
     objects: &crate::storage::ObjectStore,
     relative_path: String,
     before_digest: &str,
     before: &[u8],
     after_source: &str,
-) -> Result<Replacement, WorkbenchError> {
+) -> Result<Entry, WorkbenchError> {
     if before.len() as u64 > files::TEXT_LIMIT
         || after_source.len() as u64 > files::TEXT_LIMIT
         || std::str::from_utf8(before).is_err()
@@ -581,11 +582,11 @@ fn replacement(
         ));
     }
     objects.install(&after_digest, after_source.as_bytes())?;
-    Ok(Replacement {
+    Ok(Entry::modified(
         relative_path,
-        before_digest: before_digest.to_owned(),
+        before_digest.to_owned(),
         after_digest,
-    })
+    ))
 }
 
 /// A peer's agent edit checked against the host's current files and with its objects installed,
@@ -595,7 +596,7 @@ pub(crate) struct PreparedPeerProposal {
     rationale: String,
     root_identity: String,
     inventory: Vec<SourceEntry>,
-    replacements: Vec<Replacement>,
+    entries: Vec<Entry>,
 }
 
 /// The outcome of checking a peer's agent edit against the host's current files.
@@ -627,7 +628,7 @@ pub(crate) fn prepare_peer_publication(
     let objects = core.objects();
     let mut edited = HashSet::new();
     let mut inventory = Vec::with_capacity(edits.len());
-    let mut replacements = Vec::with_capacity(edits.len());
+    let mut entries = Vec::with_capacity(edits.len());
     for edit in edits {
         let path = require_replaceable(&edit.relative_path, &mut edited)?;
         let cancellation = Cancellation::new();
@@ -645,7 +646,7 @@ pub(crate) fn prepare_peer_publication(
             return Ok(PeerPreparation::Stale);
         }
         objects.install(&digest, &current.bytes)?;
-        replacements.push(replacement(
+        entries.push(replacement(
             objects,
             edit.relative_path.clone(),
             &digest,
@@ -660,13 +661,13 @@ pub(crate) fn prepare_peer_publication(
         });
     }
     inventory.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    replacements.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     Ok(PeerPreparation::Ready(PreparedPeerProposal {
         specification_id: specification_id.to_owned(),
         rationale: rationale.to_owned(),
         root_identity,
         inventory,
-        replacements,
+        entries,
     }))
 }
 
@@ -714,7 +715,8 @@ pub(crate) fn publish_peer_prepared(
             },
             root_identity: prepared.root_identity,
             inventory: prepared.inventory,
-            replacements: prepared.replacements,
+            entries: prepared.entries,
+            shape: EvidenceShape::Entries,
         },
     )
 }
@@ -836,7 +838,7 @@ pub(crate) fn publish_prepared(
         rationale,
         capture_digest,
         sources,
-        replacements,
+        entries,
     } = prepared;
     let run: AgentRun = serde_json::from_str(&store.connection.query_row(
         "SELECT snapshot FROM agent_runs WHERE id=?1",
@@ -882,7 +884,8 @@ pub(crate) fn publish_prepared(
         },
         root_identity: store.spec_identity(run.require_specification()?)?,
         inventory: sources,
-        replacements,
+        entries,
+        shape: EvidenceShape::Entries,
     };
     insert_proposal(&store.connection, proposal)?;
     if let Some(transaction) = transaction {
@@ -913,11 +916,11 @@ fn insert_proposal(
     mut proposal: Proposal,
 ) -> Result<(), WorkbenchError> {
     proposal.summary.affected_paths = proposal
-        .replacements
+        .entries
         .iter()
-        .map(|edit| edit.relative_path.clone())
+        .map(|entry| entry.relative_path.clone())
         .collect();
-    proposal.summary.group_digest = group_digest(&proposal);
+    proposal.summary.group_digest = group_digest(&proposal)?;
     let id = proposal.summary.proposal_id.clone();
     let existing: bool = connection.query_row(
         "SELECT EXISTS(SELECT 1 FROM proposals WHERE id=?1)",
@@ -940,13 +943,23 @@ fn insert_proposal(
 }
 
 /// `digest-v2` of an immutable proposal group: identity, origin, rationale, root identity, the
-/// captured inventory and the replacements, in that order. A local run's group keeps the original
-/// `proposal-group` encoding; a peer publication has its own `peer-proposal-group` domain, so the
-/// two origins never share a digest and retained local digests are unchanged.
-fn group_digest(proposal: &Proposal) -> String {
+/// captured inventory and the affected files, in that order. The domain follows the evidence
+/// shape and the origin (SPEC-016 A2), so retained digests never change and no two origins share
+/// one:
+///
+/// - `replacements` evidence (rows before schema 28): a local run keeps the original
+///   `proposal-group` encoding and a peer publication `peer-proposal-group`, both ending with the
+///   replacements;
+/// - `entries` evidence: a local run or a revert uses `proposal-entries-group` (with the origin's
+///   name and its fields), a peer publication `peer-proposal-entries-group`, both ending with the
+///   entries and their kinds.
+///
+/// A revert exists only with `entries` evidence; `replacements` evidence holding an entry that is
+/// not `Modified` is refused as well.
+fn group_digest(proposal: &Proposal) -> Result<String, WorkbenchError> {
     let summary = &proposal.summary;
-    let mut encoder = match &summary.origin {
-        ProposalOrigin::LocalRun { run_id } => {
+    let mut encoder = match (proposal.shape, &summary.origin) {
+        (EvidenceShape::Replacements, ProposalOrigin::LocalRun { run_id }) => {
             let mut encoder = crate::digest::DigestEncoder::new("proposal-group");
             encoder
                 .text(&summary.proposal_id)
@@ -954,18 +967,41 @@ fn group_digest(proposal: &Proposal) -> String {
                 .text(run_id);
             encoder
         }
-        ProposalOrigin::PeerPublication { publication } => {
-            let mut encoder = crate::digest::DigestEncoder::new("peer-proposal-group");
+        (EvidenceShape::Replacements, ProposalOrigin::PeerPublication { publication }) => {
+            peer_group_encoder("peer-proposal-group", summary, publication)
+        }
+        (EvidenceShape::Replacements, ProposalOrigin::Revert { .. }) => {
+            return Err(WorkbenchError::RecoveryRequired(
+                "A reverting proposal must record entries evidence.".into(),
+            ));
+        }
+        (EvidenceShape::Entries, ProposalOrigin::LocalRun { run_id }) => {
+            let mut encoder = crate::digest::DigestEncoder::new("proposal-entries-group");
             encoder
                 .text(&summary.proposal_id)
                 .optional_text(summary.predecessor_id.as_deref())
-                .text(&publication.person_id)
-                .text(&publication.person_label)
-                .text(&publication.agent_provider)
-                .text(&publication.agent_model)
-                .text(&publication.session)
-                .text(&publication.operation);
+                .text(persistence::stored_origin(&summary.origin))
+                .text(run_id);
             encoder
+        }
+        (
+            EvidenceShape::Entries,
+            ProposalOrigin::Revert {
+                reverted_proposal_id,
+                actor_person_id,
+            },
+        ) => {
+            let mut encoder = crate::digest::DigestEncoder::new("proposal-entries-group");
+            encoder
+                .text(&summary.proposal_id)
+                .optional_text(summary.predecessor_id.as_deref())
+                .text(persistence::stored_origin(&summary.origin))
+                .text(reverted_proposal_id)
+                .text(actor_person_id);
+            encoder
+        }
+        (EvidenceShape::Entries, ProposalOrigin::PeerPublication { publication }) => {
+            peer_group_encoder("peer-proposal-entries-group", summary, publication)
         }
     };
     encoder
@@ -974,8 +1010,31 @@ fn group_digest(proposal: &Proposal) -> String {
         .text(&summary.rationale)
         .text(&proposal.root_identity);
     encode_inventory(&mut encoder, &proposal.inventory);
-    encode_replacements(&mut encoder, &proposal.replacements);
-    encoder.finish()
+    match proposal.shape {
+        EvidenceShape::Replacements => encode_replacements(&mut encoder, &proposal.entries)?,
+        EvidenceShape::Entries => encode_entries(&mut encoder, &proposal.entries),
+    }
+    Ok(encoder.finish())
+}
+
+/// The start of a peer publication's group encoding under `domain`: identity, predecessor, then
+/// the submitter, the claimed agent and the shared session operation.
+fn peer_group_encoder(
+    domain: &str,
+    summary: &ProposalSummary,
+    publication: &PeerPublication,
+) -> crate::digest::DigestEncoder {
+    let mut encoder = crate::digest::DigestEncoder::new(domain);
+    encoder
+        .text(&summary.proposal_id)
+        .optional_text(summary.predecessor_id.as_deref())
+        .text(&publication.person_id)
+        .text(&publication.person_label)
+        .text(&publication.agent_provider)
+        .text(&publication.agent_model)
+        .text(&publication.session)
+        .text(&publication.operation);
+    encoder
 }
 
 /// `digest-v2` of a captured source inventory: the proposal's base revision.
@@ -996,13 +1055,30 @@ fn encode_inventory(encoder: &mut crate::digest::DigestEncoder, inventory: &[Sou
     });
 }
 
-/// Appends replacements as (relative path, before digest, after digest).
-fn encode_replacements(encoder: &mut crate::digest::DigestEncoder, replacements: &[Replacement]) {
-    encoder.list(replacements, |encoder, replacement| {
+/// Appends `Modified` entries as replacements, (relative path, before digest, after digest): the
+/// encoding of evidence recorded before schema 28. Any other kind is refused.
+fn encode_replacements(
+    encoder: &mut crate::digest::DigestEncoder,
+    entries: &[Entry],
+) -> Result<(), WorkbenchError> {
+    let replacements = entries
+        .iter()
+        .map(|entry| Ok((entry.relative_path.as_str(), entry.modified_digests()?)))
+        .collect::<Result<Vec<_>, WorkbenchError>>()?;
+    encoder.list(&replacements, |encoder, (path, (before, after))| {
+        encoder.text(path).text(before).text(after);
+    });
+    Ok(())
+}
+
+/// Appends entries as (relative path, kind name, optional before digest, optional after digest).
+fn encode_entries(encoder: &mut crate::digest::DigestEncoder, entries: &[Entry]) {
+    encoder.list(entries, |encoder, entry| {
         encoder
-            .text(&replacement.relative_path)
-            .text(&replacement.before_digest)
-            .text(&replacement.after_digest);
+            .text(&entry.relative_path)
+            .text(entry.kind.name())
+            .optional_text(entry.before_digest.as_deref())
+            .optional_text(entry.after_digest.as_deref());
     });
 }
 fn checked_proposal(
@@ -1108,9 +1184,9 @@ fn apply_agent_candidate(
     prepared.automatic_run_id = run_id.map(str::to_owned);
     if prepared
         .proposal
-        .replacements
+        .entries
         .iter()
-        .all(|r| r.before_digest == r.after_digest)
+        .all(|entry| entry.before_digest == entry.after_digest)
     {
         // Read the affected files before the receipt transaction; it only compares identities.
         let root = crate::files::open_root(
@@ -1287,20 +1363,18 @@ fn write_source(
             let directory = core.objects().directory();
             let edits = prepared
                 .proposal
-                .replacements
+                .entries
                 .iter()
-                .map(|replacement| {
-                    let after = String::from_utf8(persistence::object(
-                        directory,
-                        &replacement.after_digest,
-                    )?)
-                    .map_err(|_| {
-                        WorkbenchError::RecoveryRequired("Invalid proposal UTF-8.".into())
-                    })?;
+                .map(|entry| {
+                    let (before_digest, after_digest) = entry.modified_digests()?;
+                    let after = String::from_utf8(persistence::object(directory, after_digest)?)
+                        .map_err(|_| {
+                            WorkbenchError::RecoveryRequired("Invalid proposal UTF-8.".into())
+                        })?;
                     Ok(crate::collaboration::share::RemoteEdit {
-                        relative_path: replacement.relative_path.clone(),
+                        relative_path: entry.relative_path.clone(),
                         // The captured bytes the agent read; the host refuses a stale base.
-                        base_digest: replacement.before_digest.clone(),
+                        base_digest: before_digest.to_owned(),
                         after_source: after,
                     })
                 })
@@ -1574,17 +1648,21 @@ pub(crate) fn capture_refinement(
             "The selected refinement belongs to another discussion.".into(),
         ));
     }
+    let files = proposal
+        .entries
+        .iter()
+        .map(|entry| {
+            let (before, after) = entry.modified_digests()?;
+            Ok(RefinementSource {
+                relative_path: entry.relative_path.clone(),
+                before_revision: before.to_owned(),
+                after_revision: after.to_owned(),
+            })
+        })
+        .collect::<Result<Vec<_>, WorkbenchError>>()?;
     Ok(RefinementEvidence {
         summary: proposal.summary,
-        files: proposal
-            .replacements
-            .into_iter()
-            .map(|file| RefinementSource {
-                relative_path: file.relative_path,
-                before_revision: file.before_digest,
-                after_revision: file.after_digest,
-            })
-            .collect(),
+        files,
     })
 }
 

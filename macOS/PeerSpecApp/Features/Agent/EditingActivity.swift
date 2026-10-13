@@ -15,6 +15,7 @@ extension EditingJobState {
         case .failed: "Failed"; case .cancelled: "Stopped"; case .rejected: "Rejected"
         case .recoveryRequired: "Recovery required"; case .needsResubmission: "Needs resubmission"
         case .skipped: "Skipped"; case .needsClarification: "Needs clarification"
+        case .superseded: "Replaced by a newer request"
         }
     }
 }

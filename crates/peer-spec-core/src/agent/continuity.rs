@@ -77,7 +77,8 @@ pub(crate) fn discussion_notice(
     let version: Option<i64> = connection
         .query_row(
             "SELECT c.policy_version FROM agent_contexts a
-             JOIN agent_continuity c ON c.context_id=a.context_id WHERE a.conversation_id=?1",
+             JOIN agent_continuity c ON c.context_id=a.context_id
+             WHERE a.conversation_id=?1 AND a.closed_reason IS NULL",
             [conversation_id],
             |row| row.get(0),
         )

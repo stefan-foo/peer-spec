@@ -103,7 +103,9 @@ pub struct ProposalSummary {
 /// Where an immutable proposal came from (SPEC-009 design, "Persistence and compatibility").
 ///
 /// Serialized without a tag: a local run is the original `{"run_id": …}` shape of every proposal
-/// retained before schema 23, and a peer publication is `{"publication": {…}}`.
+/// retained before schema 23, a peer publication is `{"publication": {…}}` and a revert is
+/// `{"reverted_proposal_id": …, "actor_person_id": …}`. Untagged decoding goes by field names,
+/// so no variant's fields overlap another's.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -113,22 +115,52 @@ pub enum ProposalOrigin {
     /// An Editor's agent edit that the host of a shared specification received (D12). No local
     /// run exists; the submitter is authenticated, the agent is the submitter's claim.
     PeerPublication { publication: PeerPublication },
+    /// The inverse of an accepted proposal, composed from its operation evidence when a person
+    /// chose Revert (SPEC-016 DD-05). No run exists; `actor_person_id` is the person who reverted
+    /// (`people.id`, `self` for the own person).
+    Revert {
+        reverted_proposal_id: String,
+        actor_person_id: String,
+    },
 }
 
 impl ProposalOrigin {
-    /// The originating local run, `None` for a peer publication.
+    /// The originating local run, `None` for any other origin.
     pub fn run_id(&self) -> Option<&str> {
         match self {
             Self::LocalRun { run_id } => Some(run_id),
-            Self::PeerPublication { .. } => None,
+            Self::PeerPublication { .. } | Self::Revert { .. } => None,
         }
     }
 
-    /// The peer publication, `None` for a local run.
+    /// The peer publication, `None` for any other origin.
     pub fn publication(&self) -> Option<&PeerPublication> {
         match self {
-            Self::LocalRun { .. } => None,
             Self::PeerPublication { publication } => Some(publication),
+            Self::LocalRun { .. } | Self::Revert { .. } => None,
+        }
+    }
+
+    /// The proposal a revert inverts, `None` for any other origin.
+    pub fn reverted_proposal_id(&self) -> Option<&str> {
+        match self {
+            Self::Revert {
+                reverted_proposal_id,
+                ..
+            } => Some(reverted_proposal_id),
+            Self::LocalRun { .. } | Self::PeerPublication { .. } => None,
+        }
+    }
+
+    /// The person the origin names (`proposals.person_id`): a peer publication's submitter or a
+    /// revert's actor; `None` for a local run.
+    pub(crate) fn person_id(&self) -> Option<&str> {
+        match self {
+            Self::LocalRun { .. } => None,
+            Self::PeerPublication { publication } => Some(&publication.person_id),
+            Self::Revert {
+                actor_person_id, ..
+            } => Some(actor_person_id),
         }
     }
 }
@@ -220,21 +252,245 @@ pub(crate) struct SourceEntry {
     pub size: usize,
 }
 
+/// The kind of one affected file (SPEC-016 REQ-101.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum EntryKind {
+    Modified,
+    Added,
+    Deleted,
+}
+
+impl EntryKind {
+    /// The kind's name, as serialized and as the `proposal-entries-group` digests encode it.
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::Modified => "Modified",
+            Self::Added => "Added",
+            Self::Deleted => "Deleted",
+        }
+    }
+}
+
+/// One affected file of a proposal or an application (SPEC-016 A2). Its byte references are
+/// content-addressed objects installed before the recording transaction commits. `before_digest`
+/// is absent exactly for `Added`, `after_digest` exactly for `Deleted`; a `Deleted` and an `Added`
+/// entry with the same digest are presented as a rename.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Entry {
+    pub relative_path: String,
+    pub kind: EntryKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_digest: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_digest: Option<String>,
+}
+
+impl Entry {
+    /// A `Modified` entry: the file at `relative_path` changes from `before_digest` to
+    /// `after_digest`.
+    pub(crate) fn modified(
+        relative_path: String,
+        before_digest: String,
+        after_digest: String,
+    ) -> Self {
+        Self {
+            relative_path,
+            kind: EntryKind::Modified,
+            before_digest: Some(before_digest),
+            after_digest: Some(after_digest),
+        }
+    }
+
+    /// The before and after digests of a `Modified` entry. Review and application of `Added` and
+    /// `Deleted` entries are not available yet (SPEC-016 T4), so they are refused here.
+    pub(super) fn modified_digests(&self) -> Result<(&str, &str), crate::WorkbenchError> {
+        match (self.kind, &self.before_digest, &self.after_digest) {
+            (EntryKind::Modified, Some(before), Some(after)) => Ok((before, after)),
+            _ => Err(crate::WorkbenchError::Conflict(format!(
+                "{}: added and deleted files cannot be reviewed or applied by this build yet.",
+                self.relative_path
+            ))),
+        }
+    }
+
+    /// Whether the digests present match the kind.
+    fn is_well_formed(&self) -> bool {
+        match self.kind {
+            EntryKind::Modified => self.before_digest.is_some() && self.after_digest.is_some(),
+            EntryKind::Added => self.before_digest.is_none() && self.after_digest.is_some(),
+            EntryKind::Deleted => self.before_digest.is_some() && self.after_digest.is_none(),
+        }
+    }
+}
+
+/// How a retained proposal stores its affected files; the shape also selects the group digest
+/// domain (SPEC-016 A2), so it is kept with the evidence and never changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EvidenceShape {
+    /// `replacements`, written before schema 28: every entry is `Modified`.
+    Replacements,
+    /// `entries` with kinds, written from schema 28.
+    Entries,
+}
+
 /// Immutable proposal authorship; source operations separately retain accepted blocks and remaining work.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+///
+/// Stored in `proposals.evidence` as `{summary, root_identity, inventory}` with either
+/// `replacements` (rows before schema 28, read as `Modified` entries) or `entries`; a record with
+/// neither or both does not decode. Rows are never rewritten.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(try_from = "StoredProposal")]
 pub(super) struct Proposal {
     pub summary: ProposalSummary,
     pub root_identity: String,
     pub inventory: Vec<SourceEntry>,
-    pub replacements: Vec<Replacement>,
+    pub entries: Vec<Entry>,
+    pub shape: EvidenceShape,
 }
 
-/// Byte references are content-addressed objects installed before the proposal transaction commits.
+/// The `proposals.evidence` JSON of a [`Proposal`].
+#[derive(Serialize, Deserialize)]
+struct StoredProposal {
+    summary: ProposalSummary,
+    root_identity: String,
+    inventory: Vec<SourceEntry>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replacements: Option<Vec<Replacement>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    entries: Option<Vec<Entry>>,
+}
+
+impl TryFrom<StoredProposal> for Proposal {
+    type Error = String;
+
+    fn try_from(stored: StoredProposal) -> Result<Self, String> {
+        let (entries, shape) = read_evidence(stored.replacements, stored.entries)?;
+        Ok(Self {
+            summary: stored.summary,
+            root_identity: stored.root_identity,
+            inventory: stored.inventory,
+            entries,
+            shape,
+        })
+    }
+}
+
+impl Serialize for Proposal {
+    /// Writes the evidence in the proposal's own shape; a `replacements` proposal holding an
+    /// entry that is not `Modified` cannot be written.
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let (replacements, entries) = match self.shape {
+            EvidenceShape::Replacements => (
+                Some(
+                    self.entries
+                        .iter()
+                        .map(Replacement::try_from)
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(serde::ser::Error::custom)?,
+                ),
+                None,
+            ),
+            EvidenceShape::Entries => (None, Some(self.entries.clone())),
+        };
+        StoredProposal {
+            summary: self.summary.clone(),
+            root_identity: self.root_identity.clone(),
+            inventory: self.inventory.clone(),
+            replacements,
+            entries,
+        }
+        .serialize(serializer)
+    }
+}
+
+/// The affected files of evidence holding exactly one of `replacements` and `entries`.
+fn read_evidence(
+    replacements: Option<Vec<Replacement>>,
+    entries: Option<Vec<Entry>>,
+) -> Result<(Vec<Entry>, EvidenceShape), String> {
+    match (replacements, entries) {
+        (Some(replacements), None) => Ok((
+            replacements.into_iter().map(Entry::from).collect(),
+            EvidenceShape::Replacements,
+        )),
+        (None, Some(entries)) => {
+            if let Some(entry) = entries.iter().find(|entry| !entry.is_well_formed()) {
+                return Err(format!(
+                    "the {} entry {} does not carry the digests of its kind",
+                    entry.kind.name(),
+                    entry.relative_path
+                ));
+            }
+            Ok((entries, EvidenceShape::Entries))
+        }
+        _ => Err("evidence must hold exactly one of replacements and entries".into()),
+    }
+}
+
+/// One changed file as evidence recorded before schema 28 stores it: always a modification.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub(super) struct Replacement {
-    pub relative_path: String,
-    pub before_digest: String,
-    pub after_digest: String,
+struct Replacement {
+    relative_path: String,
+    before_digest: String,
+    after_digest: String,
+}
+
+impl From<Replacement> for Entry {
+    fn from(replacement: Replacement) -> Self {
+        Self::modified(
+            replacement.relative_path,
+            replacement.before_digest,
+            replacement.after_digest,
+        )
+    }
+}
+
+impl TryFrom<&Entry> for Replacement {
+    type Error = String;
+
+    fn try_from(entry: &Entry) -> Result<Self, String> {
+        match (entry.kind, &entry.before_digest, &entry.after_digest) {
+            (EntryKind::Modified, Some(before), Some(after)) => Ok(Self {
+                relative_path: entry.relative_path.clone(),
+                before_digest: before.clone(),
+                after_digest: after.clone(),
+            }),
+            _ => Err(format!(
+                "{} is not a modification and has no replacements form",
+                entry.relative_path
+            )),
+        }
+    }
+}
+
+/// An entry list item as source operations store it: an entry with its kind, or a replacement
+/// written before schema 28.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredEntry {
+    Entry(Entry),
+    Replacement(Replacement),
+}
+
+/// Reads `SourceOperation.remaining` in either item form.
+fn read_remaining<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<Entry>>, D::Error> {
+    let Some(items) = Option::<Vec<StoredEntry>>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    items
+        .into_iter()
+        .map(|item| match item {
+            StoredEntry::Entry(entry) if entry.is_well_formed() => Ok(entry),
+            StoredEntry::Entry(entry) => Err(serde::de::Error::custom(format!(
+                "the remaining entry {} does not carry the digests of its kind",
+                entry.relative_path
+            ))),
+            StoredEntry::Replacement(replacement) => Ok(Entry::from(replacement)),
+        })
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
 }
 
 /// The planned exchange of one affected file: its parent's identity and the private stage name
@@ -269,18 +525,46 @@ pub(super) struct SourceOperation {
     /// Exact affected-file before/after evidence of this application.
     pub application: SourceApplication,
     /// Residual exact evidence after this decision; None denotes a whole-group decision.
-    #[serde(default)]
-    pub remaining: Option<Vec<Replacement>>,
+    /// Operations recorded before schema 28 list replacements, read as `Modified` entries.
+    #[serde(default, deserialize_with = "read_remaining")]
+    pub remaining: Option<Vec<Entry>>,
     /// Cumulative confirmed blocks, committed with this operation's source outcome.
     #[serde(default)]
     pub accepted_block_count: u64,
 }
 
 /// Exact application evidence is separate from immutable agent authorship and survives recovery.
+///
+/// Written as `{inventory, entries}`; an operation recorded before schema 28 holds
+/// `replacements`, read as `Modified` entries (and written as `entries` when its journal is next
+/// saved).
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "StoredApplication")]
 pub(super) struct SourceApplication {
     pub inventory: Vec<SourceEntry>,
-    pub replacements: Vec<Replacement>,
+    pub entries: Vec<Entry>,
+}
+
+/// The journal JSON of a [`SourceApplication`] in either shape.
+#[derive(Deserialize)]
+struct StoredApplication {
+    inventory: Vec<SourceEntry>,
+    #[serde(default)]
+    replacements: Option<Vec<Replacement>>,
+    #[serde(default)]
+    entries: Option<Vec<Entry>>,
+}
+
+impl TryFrom<StoredApplication> for SourceApplication {
+    type Error = String;
+
+    fn try_from(stored: StoredApplication) -> Result<Self, String> {
+        let (entries, _) = read_evidence(stored.replacements, stored.entries)?;
+        Ok(Self {
+            inventory: stored.inventory,
+            entries,
+        })
+    }
 }
 
 impl SourceOperation {
@@ -288,7 +572,7 @@ impl SourceOperation {
     pub(super) fn application_proposal(&self, proposal: &Proposal) -> Proposal {
         let mut result = proposal.clone();
         result.inventory = self.application.inventory.clone();
-        result.replacements = self.application.replacements.clone();
+        result.entries = self.application.entries.clone();
         result
     }
 }

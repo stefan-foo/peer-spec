@@ -236,7 +236,7 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
         })?;
         let replacement = operation
             .application
-            .replacements
+            .entries
             .iter()
             .find(|replacement| replacement.relative_path == exchange.relative_path)
             .ok_or_else(|| {
@@ -347,7 +347,7 @@ fn owned_stage(
     directory: &File,
     name: &str,
     exchange: &Exchange,
-    replacement: &Replacement,
+    replacement: &Entry,
     operation: &SourceOperation,
     steps: &Steps,
 ) -> Result<bool, WorkbenchError> {
@@ -365,7 +365,7 @@ fn owned_stage(
         &Cancellation::new(),
     )?;
     let digest = files::digest(&current.bytes);
-    if current.identity == staged && digest == replacement.after_digest {
+    if current.identity == staged && replacement.after_digest.as_deref() == Some(digest.as_str()) {
         return Ok(true);
     }
     // The displaced original: the reviewed before bytes under the reviewed identity, or under the

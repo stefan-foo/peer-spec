@@ -395,7 +395,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|op| op.status == SourceOperationStatus::Applied)
                 .and_then(|op| op.remaining.as_ref())
-                .unwrap_or(&proposal.replacements);
+                .unwrap_or(&proposal.entries);
             paths.extend(
                 remaining
                     .iter()
