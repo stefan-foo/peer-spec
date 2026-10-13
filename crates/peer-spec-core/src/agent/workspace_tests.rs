@@ -157,9 +157,16 @@ fn reset_from_empty_copies_the_complete_inventory() {
     let record = &preparation.record;
     assert_eq!(record.settled, SettledState::Synced);
     assert!(!record.carried);
-    let paths: Vec<_> = record.base.iter().map(|e| e.relative_path.as_str()).collect();
+    let paths: Vec<_> = record
+        .base
+        .iter()
+        .map(|e| e.relative_path.as_str())
+        .collect();
     assert_eq!(paths, ["adrs/001.md", "design.md", "requirements.md"]);
-    assert_eq!(record.base_revision, crate::review::base_revision(&record.base));
+    assert_eq!(
+        record.base_revision,
+        crate::review::base_revision(&record.base)
+    );
     assert_eq!(record.root_identity, fixture.specification.identity);
     for entry in &record.base {
         assert_eq!(
@@ -217,10 +224,12 @@ fn peer_spec_and_git_folders_are_never_copied() {
     let record = fixture.prepare(None, None).record;
     assert!(!fixture.workspace(".peer-spec").exists());
     assert!(!fixture.workspace(".git").exists());
-    assert!(record
-        .base
-        .iter()
-        .all(|entry| !entry.relative_path.starts_with('.')));
+    assert!(
+        record
+            .base
+            .iter()
+            .all(|entry| !entry.relative_path.starts_with('.'))
+    );
 }
 
 #[test]
@@ -229,8 +238,11 @@ fn workspace_links_and_hard_links_are_refused_and_reported() {
     let record = fixture.prepare(None, None).record;
     std::fs::remove_file(fixture.workspace("design.md")).unwrap();
     std::fs::hard_link(fixture.spec("design.md"), fixture.workspace("design.md")).unwrap();
-    crate::platform::symlink(fixture.spec("requirements.md"), fixture.workspace("link.md"))
-        .unwrap();
+    crate::platform::symlink(
+        fixture.spec("requirements.md"),
+        fixture.workspace("link.md"),
+    )
+    .unwrap();
 
     let derivation = fixture.derive(&record);
     let mut excluded: Vec<_> = derivation
@@ -246,7 +258,10 @@ fn workspace_links_and_hard_links_are_refused_and_reported() {
             ("link.md", ExcludedReason::Link)
         ]
     );
-    assert!(entries(derivation).is_empty(), "a linked base file is not deleted");
+    assert!(
+        entries(derivation).is_empty(),
+        "a linked base file is not deleted"
+    );
 
     let preparation = fixture.prepare(Some(record), None);
     assert_eq!(discarded(&preparation.notes), ["design.md", "link.md"]);
@@ -380,14 +395,20 @@ fn a_crash_before_the_record_write_leaves_the_previous_record() {
         proposal_id: "p1".into(),
     }];
     store(&connection, &first).unwrap();
-    assert_eq!(load(&connection, &fixture.context_id).unwrap(), Some(first.clone()));
+    assert_eq!(
+        load(&connection, &fixture.context_id).unwrap(),
+        Some(first.clone())
+    );
 
     std::fs::write(fixture.spec("design.md"), "# Design v2\n").unwrap();
     let interrupted = fixture.prepare(load(&connection, &fixture.context_id).unwrap(), None);
     assert_ne!(interrupted.record.base, first.base);
     // The process ends before the capture-publication transaction writes the record.
     drop(interrupted);
-    assert_eq!(load(&connection, &fixture.context_id).unwrap(), Some(first.clone()));
+    assert_eq!(
+        load(&connection, &fixture.context_id).unwrap(),
+        Some(first.clone())
+    );
 
     // The next preparation starts from the previous record; the files the interrupted
     // synchronization already wrote are not reported as discarded edits.
@@ -431,7 +452,12 @@ fn derivation_reports_each_kind_and_rename() {
     assert_eq!(
         derived,
         [
-            entry("adrs/001-renamed.md", EntryKind::Added, None, Some("# ADR 1\n")),
+            entry(
+                "adrs/001-renamed.md",
+                EntryKind::Added,
+                None,
+                Some("# ADR 1\n")
+            ),
             entry("adrs/001.md", EntryKind::Deleted, Some("# ADR 1\n"), None),
             entry("adrs/004-x.md", EntryKind::Added, None, Some("# ADR 4\n")),
             entry(
@@ -449,7 +475,11 @@ fn derivation_reports_each_kind_and_rename() {
         ]
     );
     for after in derived.iter().filter_map(|e| e.after_digest.as_ref()) {
-        assert!(crate::storage::object_path(fixture.data(), after).unwrap().exists());
+        assert!(
+            crate::storage::object_path(fixture.data(), after)
+                .unwrap()
+                .exists()
+        );
     }
     // A2 JSON: absent digests are omitted.
     assert_eq!(
@@ -466,7 +496,10 @@ fn derivation_reports_each_kind_and_rename() {
         &Cancellation::new(),
     )
     .unwrap_err();
-    assert!(matches!(error, WorkbenchError::RecoveryRequired(_)), "{error:?}");
+    assert!(
+        matches!(error, WorkbenchError::RecoveryRequired(_)),
+        "{error:?}"
+    );
 }
 
 #[test]

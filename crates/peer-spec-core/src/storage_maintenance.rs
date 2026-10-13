@@ -363,8 +363,9 @@ impl Candidate {
                 bytes,
                 context_id,
                 synced_at,
-            } => Ok(remove_workspace(core, path, context_id, synced_at.as_deref())?
-                .then_some(*bytes)),
+            } => Ok(
+                remove_workspace(core, path, context_id, synced_at.as_deref())?.then_some(*bytes),
+            ),
         }
     }
 }
@@ -383,16 +384,15 @@ fn remove_workspace(
     {
         let state = core.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
-        let eligible = match synced_at {
-            Some(synced_at) => {
-                transaction.execute(
+        let eligible =
+            match synced_at {
+                Some(synced_at) => transaction.execute(
                     "DELETE FROM agent_workspaces WHERE context_id=?1 AND settled_state='Synced'
                         AND running_run_id IS NULL AND synced_at=?2",
                     rusqlite::params![context_id, synced_at],
-                )? == 1
-            }
-            None => !workspace_in_use(&transaction, context_id)?,
-        };
+                )? == 1,
+                None => !workspace_in_use(&transaction, context_id)?,
+            };
         if !eligible {
             return Ok(false);
         }
@@ -582,9 +582,7 @@ fn inventory(
         let name = name.to_str();
         let category = match name {
             Some("agent-runs") => StorageCategory::AgentRuns,
-            Some(crate::agent::workspace::WORKSPACES_DIRECTORY) => {
-                StorageCategory::AgentWorkspaces
-            }
+            Some(crate::agent::workspace::WORKSPACES_DIRECTORY) => StorageCategory::AgentWorkspaces,
             Some(name) if TEMPORARY_DIRECTORIES.contains(&name) => StorageCategory::TemporaryFiles,
             Some(crate::storage::OBJECTS_DIRECTORY) => StorageCategory::SavedHistory,
             Some("workbench.sqlite" | "workbench.sqlite-wal" | "workbench.sqlite-shm") => {
