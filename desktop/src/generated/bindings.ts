@@ -2024,6 +2024,11 @@ export type PresentationPreferences = {
 	 */
 	reader_width_percent?: number | null,
 	reader_line_spacing?: ReaderLineSpacing,
+	/**
+	 *  Whether a ribbon connects the open block discussion's pin in the document to its quoted
+	 *  passage in the Discussions panel beside it. Off by default.
+	 */
+	discussion_tether?: boolean,
 };
 
 /**  A registered project and its configured discovery scope. */

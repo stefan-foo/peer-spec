@@ -29,6 +29,7 @@ type RendererWindow = Window & {
   peerSpecSetDiscussionMarkers: (markers: Record<string, number>, generation: string) => boolean;
   peerSpecSetDiscussionPins: (pins: object[], generation: string) => boolean;
   peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
+  peerSpecSetDiscussionTether: (enabled: boolean) => boolean;
   peerSpecSetPointerMode: (mode: string | null) => boolean;
   peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
 };
@@ -396,5 +397,67 @@ describe("Attached code blocks and shared passages", () => {
     );
     expect(renderedElement("pre").classList.contains("discussion-anchor-element")).toBe(false);
     expect(documentRoot().querySelector(".discussion-pin-space")).not.toBeNull();
+  });
+});
+
+describe("Discussion tether", () => {
+  it("reports the pin holding the open discussion only while the host asked for the tether", async () => {
+    // Under happy-dom DOMPurify unwraps the first node of the markup, so a line break takes that place.
+    await rendererWindow.peerSpecRender(
+      `\n<p data-ps-source="0">A first passage and more text.</p>`,
+      "generation",
+      { first: 0, second: 0 },
+    );
+    const range = { startSpan: 0, startOffset: 2, endSpan: 0, endOffset: 7 };
+    rendererWindow.peerSpecSetDiscussionPins(
+      [
+        { markerID: "first", range, label: "First", initials: null, state: "open" },
+        { markerID: "second", range, label: "Second", initials: null, state: "draft" },
+      ],
+      "generation",
+    );
+    const post = vi.fn();
+    Reflect.set(rendererWindow.peerSpecHost as object, "post", post);
+    const placements = () =>
+      post.mock.calls.flatMap(([name, payload]) =>
+        name === "focusedDiscussionPlacement" ? [payload as { markerID: string; pin: unknown }] : [],
+      );
+
+    rendererWindow.peerSpecSetFocusedDiscussion("second");
+    await vi.waitFor(() => {
+      expect(placements().at(-1)).toMatchObject({ markerID: "second", pin: null });
+    });
+
+    // The stacked pin holds the open discussion: its square is reported with the column's edge.
+    expect(rendererWindow.peerSpecSetDiscussionTether(true)).toBe(true);
+    await vi.waitFor(() => {
+      expect(placements().at(-1)).toMatchObject({
+        markerID: "second",
+        pin: { width: 20, height: 20, columnRight: expect.any(Number) as number },
+      });
+    });
+
+    // Resolved: no pin holds the open discussion any more, and the report says so.
+    rendererWindow.peerSpecSetDiscussionPins(
+      [{ markerID: "first", range, label: "First", initials: null, state: "open" }],
+      "generation",
+    );
+    await vi.waitFor(() => {
+      expect(placements().at(-1)).toMatchObject({ markerID: "second", pin: null });
+    });
+
+    // Off: the open pin is not measured, whatever is open.
+    rendererWindow.peerSpecSetDiscussionTether(false);
+    rendererWindow.peerSpecSetFocusedDiscussion("first");
+    await vi.waitFor(() => {
+      expect(placements().at(-1)).toMatchObject({ markerID: "first" });
+    });
+    expect(placements().filter((placement) => placement.markerID === "first")).toEqual(
+      expect.arrayContaining([expect.objectContaining({ pin: null })]),
+    );
+    expect(
+      placements().filter((placement) => placement.markerID === "first" && placement.pin !== null),
+    ).toEqual([]);
+    rendererWindow.peerSpecSetFocusedDiscussion(null);
   });
 });
