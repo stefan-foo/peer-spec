@@ -452,7 +452,7 @@ pub(super) fn detail(
             WorkbenchError::RecoveryRequired("Retained proposal source is not UTF-8.".into())
         })
     };
-    let mut renames = rename_pairs(&proposal.entries);
+    let pairs = super::blocks::rename_pairs(&proposal.entries);
     let files = proposal
         .entries
         .iter()
@@ -471,8 +471,22 @@ pub(super) fn detail(
                 (EntryKind::Modified, Some(before), Some(after)) => {
                     super::blocks::compute(before, after)?
                 }
-                _ => Vec::new(),
+                _ => {
+                    let group = super::blocks::whole_file_group(&pairs, index)
+                        .into_iter()
+                        .map(|member| &proposal.entries[member])
+                        .collect::<Vec<_>>();
+                    vec![super::blocks::whole_file_block(
+                        super::blocks::whole_file_block_id(&group),
+                        before_source.as_deref(),
+                        after_source.as_deref(),
+                    )]
+                }
             };
+            let renamed_from = pairs
+                .iter()
+                .find(|(_, added)| *added == index)
+                .map(|(deleted, _)| proposal.entries[*deleted].relative_path.clone());
             Ok(ProposalFile {
                 relative_path: entry.relative_path.clone(),
                 kind: entry.kind,
@@ -481,7 +495,7 @@ pub(super) fn detail(
                 after_html,
                 before_revision: entry.before_digest.clone(),
                 after_revision: entry.after_digest.clone(),
-                renamed_from: renames.remove(&index),
+                renamed_from,
                 blocks,
             })
         })
@@ -510,29 +524,6 @@ pub(super) fn detail(
         acceptance_diagnostic: None,
         accepted_block_count,
     })
-}
-
-/// Pairs each `Added` entry with a `Deleted` entry whose before bytes are its after bytes: a
-/// rename. Pairs are one to one, in entry order; returns the `Added` entry's index and the
-/// `Deleted` path it was renamed from.
-fn rename_pairs(entries: &[Entry]) -> std::collections::HashMap<usize, String> {
-    let mut deleted: Vec<&Entry> = entries
-        .iter()
-        .filter(|entry| entry.kind == EntryKind::Deleted)
-        .collect();
-    let mut pairs = std::collections::HashMap::new();
-    for (index, entry) in entries.iter().enumerate() {
-        if entry.kind != EntryKind::Added {
-            continue;
-        }
-        if let Some(position) = deleted
-            .iter()
-            .position(|candidate| candidate.before_digest == entry.after_digest)
-        {
-            pairs.insert(index, deleted.remove(position).relative_path.clone());
-        }
-    }
-    pairs
 }
 
 #[cfg(test)]

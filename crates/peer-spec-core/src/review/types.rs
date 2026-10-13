@@ -198,8 +198,8 @@ pub struct OutstandingProposals {
 /// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
 ///
 /// The side a kind lacks is absent, never empty text: an `Added` file has no before source or
-/// revision, a `Deleted` file no after source, revision or HTML. Whole-file changes have no
-/// blocks until per-kind review exists (SPEC-016 T4).
+/// revision, a `Deleted` file no after source, revision or HTML. An `Added` or `Deleted` file has
+/// one whole-file block; both halves of a rename carry the same block (SPEC-016 REQ-104.7).
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalFile {
@@ -310,16 +310,38 @@ impl Entry {
         }
     }
 
-    /// The before and after digests of a `Modified` entry. Review and application of `Added` and
-    /// `Deleted` entries are not available yet (SPEC-016 T4), so they are refused here.
+    /// The before and after digests of a `Modified` entry. Callers that handle only modifications
+    /// (sending an edit to a host, refinement) refuse the other kinds with this error.
     pub(super) fn modified_digests(&self) -> Result<(&str, &str), crate::WorkbenchError> {
-        match (self.kind, &self.before_digest, &self.after_digest) {
-            (EntryKind::Modified, Some(before), Some(after)) => Ok((before, after)),
-            _ => Err(crate::WorkbenchError::Conflict(format!(
-                "{}: added and deleted files cannot be reviewed or applied by this build yet.",
+        match self.kind {
+            EntryKind::Modified => Ok((self.before()?, self.after()?)),
+            EntryKind::Added | EntryKind::Deleted => Err(crate::WorkbenchError::Conflict(format!(
+                "{} is an added or deleted file, which this action does not support yet.",
                 self.relative_path
             ))),
         }
+    }
+
+    /// The before digest: present for `Modified` and `Deleted` entries.
+    pub(super) fn before(&self) -> Result<&str, crate::WorkbenchError> {
+        self.before_digest
+            .as_deref()
+            .ok_or_else(|| self.missing("before"))
+    }
+
+    /// The after digest: present for `Modified` and `Added` entries.
+    pub(super) fn after(&self) -> Result<&str, crate::WorkbenchError> {
+        self.after_digest
+            .as_deref()
+            .ok_or_else(|| self.missing("after"))
+    }
+
+    fn missing(&self, side: &str) -> crate::WorkbenchError {
+        crate::WorkbenchError::RecoveryRequired(format!(
+            "The {} entry {} has no {side} digest.",
+            self.kind.name(),
+            self.relative_path
+        ))
     }
 
     /// Whether the digests present match the kind.
@@ -513,13 +535,43 @@ fn read_remaining<'de, D: serde::Deserializer<'de>>(
         .map(Some)
 }
 
-/// The planned exchange of one affected file: its parent's identity and the private stage name
-/// inside `.peer-spec/<operation ID>/`. Observed identities live in the operation's journal steps.
+/// The planned change of one affected file (SPEC-016 A4): its kind, its parent's identity and the
+/// private stage name inside `.peer-spec/<operation ID>/`. Observed identities live in the
+/// operation's journal steps.
+///
+/// Operations recorded before schema 28 hold only modifications and always both names; their
+/// journals read with `kind` `Modified`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct Exchange {
     pub relative_path: String,
-    pub parent_identity: String,
-    pub stage_name: String,
+    #[serde(default = "EntryKind::recorded_before_kinds")]
+    pub kind: EntryKind,
+    /// Absent only for an `Added` file whose parent folder did not exist at admission; the
+    /// folder's identity is then its `FolderCreated` row.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_identity: Option<String>,
+    /// Absent for a `Deleted` file, which stages nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_name: Option<String>,
+}
+
+impl Exchange {
+    /// The stage name of a `Modified` or `Added` file.
+    pub(super) fn stage(&self) -> Result<&str, crate::WorkbenchError> {
+        self.stage_name.as_deref().ok_or_else(|| {
+            crate::WorkbenchError::RecoveryRequired(format!(
+                "The stage of {} was not planned.",
+                self.relative_path
+            ))
+        })
+    }
+}
+
+impl EntryKind {
+    /// The kind of every exchange journaled before entry kinds existed.
+    fn recorded_before_kinds() -> Self {
+        Self::Modified
+    }
 }
 
 /// One proposal application: its plan and settled state (`source_operations.journal`).

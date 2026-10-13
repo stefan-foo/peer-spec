@@ -5,8 +5,7 @@
 use super::test_support::ProposalFixture;
 use super::*;
 use crate::agent::workspace::{self, SettledState, WorkspaceRecord};
-use crate::agent::{AgentCaptureState, AgentRunStatus, WorkspaceNote};
-use serde_json::json;
+use crate::agent::{AgentRunStatus, WorkspaceNote};
 use std::path::PathBuf;
 
 const ORIGINAL_README: &str = "# Original\r\nCafé 🚀\r\n";
@@ -14,36 +13,7 @@ const ORIGINAL_RULES: &str = "enabled: false\n";
 
 /// A new turn of `intent` in the fixture's discussion and agent context `context_id`, running.
 fn turn(fixture: &ProposalFixture, app: &Workbench, context_id: &str, intent: &str) -> AgentRun {
-    let mut run = app.agent_run(&fixture.run_id).unwrap();
-    run.run_id = uuid::Uuid::new_v4().to_string();
-    run.context_id = context_id.into();
-    run.status = AgentRunStatus::Running;
-    let manifest = json!({"specification_id": fixture.specification_id,
-        "conversation_id": fixture.conversation_id, "sources": [],
-        "proposal_id": uuid::Uuid::new_v4().to_string(), "prior_proposals": [],
-        "action": {"intent": intent, "trigger_message_id": "trigger", "trigger_message_version": 1}})
-    .to_string();
-    run.capture = AgentCaptureState::Ready {
-        digest: files::digest(manifest.as_bytes()),
-    };
-    let database = fixture.database();
-    database
-        .execute(
-            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
-            params![
-                run.run_id,
-                run.conversation_id,
-                serde_json::to_string(&run).unwrap()
-            ],
-        )
-        .unwrap();
-    database
-        .execute(
-            "INSERT INTO agent_captures(run_id,manifest,digest) VALUES(?1,?2,?3)",
-            params![run.run_id, manifest, run.capture.digest().unwrap()],
-        )
-        .unwrap();
-    run
+    fixture.turn(app, context_id, intent)
 }
 
 /// The fixture's own Request edit run, running in a fresh context.
@@ -137,15 +107,13 @@ fn each_kind_is_published_from_workspace_bytes() {
     assert_eq!(deleted.before_source.as_deref(), Some(ORIGINAL_RULES));
     assert_eq!(deleted.after_source, None);
     assert_eq!(deleted.after_revision, None);
-    assert!(deleted.blocks.is_empty());
+    // A rename is one block, shown on both halves.
+    assert_eq!(deleted.blocks.len(), 1);
+    assert_eq!(deleted.blocks[0].id, detail.files[2].blocks[0].id);
     assert_eq!(
         detail.files[0].after_source.as_deref(),
         Some("# Revised\r\nCafé 🚀\r\n")
     );
-    // Added and deleted files are reviewable but not yet acceptable (SPEC-016 T4).
-    let preview = app.preview_proposal(&summary.proposal_id).unwrap();
-    assert!(preview.acceptance_digest.is_none());
-    assert!(preview.acceptance_diagnostic.is_some());
 
     let completed = app.agent_run(&run.run_id).unwrap();
     assert_eq!(completed.status, AgentRunStatus::Completed);
@@ -158,7 +126,7 @@ fn each_kind_is_published_from_workspace_bytes() {
     );
     let record = record(&fixture, &run.context_id);
     assert_eq!(record.settled, SettledState::Collected);
-    assert_eq!(record.proposal_id, Some(summary.proposal_id));
+    assert_eq!(record.proposal_id.as_ref(), Some(&summary.proposal_id));
     assert_eq!(record.running_run_id, None);
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
@@ -166,6 +134,31 @@ fn each_kind_is_published_from_workspace_bytes() {
     );
     assert!(fixture.root.join("spec/rules.yaml").exists());
     assert!(!fixture.root.join("spec/adrs").exists());
+
+    // Every kind is accepted as reviewed (SPEC-016 T4).
+    let preview = app.preview_proposal(&summary.proposal_id).unwrap();
+    assert_eq!(preview.acceptance_diagnostic, None);
+    app.accept_reviewed_proposal(
+        &summary.proposal_id,
+        &summary.group_digest,
+        &summary.base_revision,
+        preview.acceptance_digest.as_deref().unwrap(),
+    )
+    .unwrap();
+    let spec = fixture.root.join("spec");
+    assert_eq!(
+        std::fs::read_to_string(spec.join("README.md")).unwrap(),
+        "# Revised\r\nCafé 🚀\r\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(spec.join("adrs/004-x.md")).unwrap(),
+        "# ADR 4\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(spec.join("config.yaml")).unwrap(),
+        ORIGINAL_RULES
+    );
+    assert!(!spec.join("rules.yaml").exists());
 }
 
 /// D17: a turn whose workspace carried the pending proposal revises it; a turn whose workspace

@@ -284,9 +284,10 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
 /// Which journaled name of an exchange a staging entry is.
 #[derive(Clone, Copy)]
 enum StagingEntry {
-    /// The stage name its `StageIntent` row recorded.
+    /// The stage name its `StageIntent` row recorded (`Modified` and `Added` files).
     Stage,
-    /// The original slot its `OriginalMoveIntent` row recorded (move-aside path).
+    /// The original slot its `OriginalMoveIntent` row recorded (a `Modified` file on the
+    /// move-aside path, or a `Deleted` file).
     Original,
 }
 
@@ -301,7 +302,8 @@ fn journaled_entry<'a>(
         let stage = steps
             .last(StepKind::StageIntent, path)
             .and_then(|step| step.observed.stage_name.as_deref());
-        if exchange.stage_name == name && stage == Some(name) {
+        // A `Deleted` file has no stage, only its original slot.
+        if exchange.stage_name.as_deref() == Some(name) && stage == Some(name) {
             return Some((exchange, StagingEntry::Stage));
         }
         let original = steps
