@@ -329,6 +329,16 @@
       "function": "peerSpecSetDiscussionPins",
       "purpose": "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn."
     },
+    "setDiscussionTether": {
+      "arguments": [
+        {
+          "name": "enabled",
+          "type": "boolean"
+        }
+      ],
+      "function": "peerSpecSetDiscussionTether",
+      "purpose": "Turns the open pin's geometry in focusedDiscussionPlacement (`pin`) on or off, for a host that connects the open discussion's pin to its thread. Off when the renderer loads; while off the renderer measures nothing for it."
+    },
     "setFocusedDiscussion": {
       "arguments": [
         {
@@ -681,12 +691,17 @@
           "limit": "maximumIdentifierBytes",
           "type": "array"
         },
+        "pin": {
+          "nullable": true,
+          "record": "openDiscussionPin",
+          "type": "record"
+        },
         "sequence": {
           "limit": "maximumPlacementSequence",
           "type": "integer"
         }
       },
-      "purpose": "Where the focused discussion's source block is, for the native discussion card."
+      "purpose": "Where the focused discussion's source block is, for the native discussion card. While the host asked for the discussion tether (setDiscussionTether), `pin` is the pin that holds the focused discussion in frame client coordinates, with the right edge of the reading column (`columnRight`); otherwise, and while that pin is not drawn, it is null. Posted again whenever the pins move while the tether is on."
     },
     "inlineSlots": {
       "fields": {
@@ -981,6 +996,30 @@
       },
       "start": {
         "type": "fraction"
+      }
+    },
+    "openDiscussionPin": {
+      "columnRight": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "height": {
+        "limit": "maximumGeometryMagnitude",
+        "minimum": 0,
+        "type": "number"
+      },
+      "width": {
+        "limit": "maximumGeometryMagnitude",
+        "minimum": 0,
+        "type": "number"
+      },
+      "x": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
+      },
+      "y": {
+        "limit": "maximumGeometryMagnitude",
+        "type": "number"
       }
     },
     "scrollPoint": {
