@@ -52,9 +52,10 @@ pub(in crate::agent) fn turn(
             &json!({
                 "version":1, "run_id":run.run_id, "conversation_id":run.conversation_id,
                 "context_id":run.context_id, "configuration":configuration,
-                "repository":capture.repository, "capture_directory":capture.directory,
+                "repository":capture.repository, "working_directory":capture.working_directory(),
+                "capture_directory":capture.directory,
                 "capture_digest":capture.digest, "scratch":capture.scratch,
-                "developer_instructions":continuity::instructions(&policy), "prepared_prompt":capture.prompt,
+                "developer_instructions":continuity::DEVELOPER_INSTRUCTIONS, "prepared_prompt":capture.prompt,
                 "submission_evidence":"The matching transport request_sent event for turn/start records submission."
             }),
         )?;
@@ -65,9 +66,10 @@ pub(in crate::agent) fn turn(
         state.provider_cache(),
         &SessionTarget {
             configuration,
-            working_directory: &capture.repository.working_directory,
+            working_directory: capture.working_directory(),
             repository_root: &capture.repository.root,
             capture: &capture.directory,
+            workspace: capture.workspace.as_deref(),
             scratch: &capture.scratch,
             contract: if capture.skill_inputs.is_empty() {
                 ProtocolContract::Context
@@ -193,11 +195,11 @@ fn open_thread(
     let runtime_workspace_roots = policy::runtime_workspace_roots(
         &capture.repository.root,
         &capture.directory,
+        capture.workspace.as_deref(),
         configuration,
-        policy,
     )?;
-    let mut params = json!({"cwd":capture.repository.working_directory,"model":configuration.model.model_id,
-        "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::instructions(policy),
+    let mut params = json!({"cwd":capture.working_directory(),"model":configuration.model.model_id,
+        "approvalPolicy":"never","permissions":"peer-ask","developerInstructions":continuity::DEVELOPER_INSTRUCTIONS,
         "runtimeWorkspaceRoots":runtime_workspace_roots});
     let method = if let Some(id) = &continuation.thread_id {
         params["threadId"] = json!(id);
@@ -224,7 +226,7 @@ fn open_thread(
             return Err(error);
         }
     };
-    let boundary = Boundary::from_response(requested, &response, configuration, capture, policy)
+    let boundary = Boundary::from_response(requested, &response, configuration, capture)
         .map_err(|_| continuity::refused())?;
     capture
         .repository

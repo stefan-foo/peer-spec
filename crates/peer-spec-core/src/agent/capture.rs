@@ -23,6 +23,10 @@ pub(super) struct Capture {
     pub skill_selection_source: String,
     pub configuration: AgentConfiguration,
     pub repository: RepositoryContext,
+    /// The working directory of the context's workspace that this run holds (SPEC-016 DD-01):
+    /// the private specification copy the provider works in and may write. `None` for a run
+    /// without a workspace (a project discussion).
+    pub workspace: Option<PathBuf>,
 }
 /// Digest and filesystem identity describe inspected bytes, not the truth of an agent answer.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -90,9 +94,15 @@ pub(super) struct Manifest {
     /// Exact prerequisite argument distinguishes immutable retries from inherited logical links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     requested_queue_dependency: Option<String>,
-    /// Rendered user template frozen at admission; older captures use the built-in default.
+    /// The rendered prompt: set when the capture is built from [`Self::prompt_input`], or fixed
+    /// text (reconciliation) and older admissions' text frozen at admission; older captures with
+    /// neither use the built-in default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     rendered_prompt: Option<String>,
+    /// The user's template and the request it wraps, frozen at admission and rendered when the
+    /// capture is built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    prompt_input: Option<PromptInput>,
     /// Only the index identity is model-visible here; other thread bodies stay in lookup files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     review_comments: Option<review_comments::Lookup>,
@@ -100,6 +110,36 @@ pub(super) struct Manifest {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skill_inputs: Vec<serde_json::Value>,
 }
+/// A prompt template and the request it wraps (SPEC-016 REQ-105.5). It is rendered when the run's
+/// capture is built, because `{{specification_path}}` names the run's workspace, which is known
+/// only once the run's context is.
+#[derive(Clone, Serialize, Deserialize)]
+struct PromptInput {
+    template: String,
+    request: String,
+}
+
+impl PromptInput {
+    /// Validates `template` with `request` against the repository's own paths, so a malformed
+    /// template refuses the admission, and keeps both for [`build`].
+    fn freeze(
+        template: &str,
+        request: &str,
+        repository: &RepositoryContext,
+    ) -> Result<Self, WorkbenchError> {
+        super::prompts::render(
+            template,
+            request,
+            &repository.root.to_string_lossy(),
+            &repository.working_directory.to_string_lossy(),
+        )?;
+        Ok(Self {
+            template: template.to_owned(),
+            request: request.to_owned(),
+        })
+    }
+}
+
 /// The project a project discussion's run belongs to, frozen at admission (SPEC-014 §4.3). The
 /// capture copies no source; the agent reads the live repository read-only.
 #[derive(Clone, Serialize, Deserialize)]
@@ -187,6 +227,7 @@ impl FrozenInput {
         self.refinement = Some(refinement);
         self.manifest.proposal_id = uuid::Uuid::new_v4().to_string();
         self.manifest.conflict_policy = super::scheduling::ConflictPolicy::CleanMerge;
+        self.manifest.prompt_input = None;
         let instruction = self.instruction()?.to_owned();
         self.manifest.rendered_prompt = Some(format!(
             "Reconcile this original instruction against CURRENT captured source: {instruction}\nThe selected refinement contains the original base and proposed result. Preserve compatible effects already present in current source and the original requested effect. Do not choose precedence between incompatible requirements. Ask a focused clarification for contradictory behavior; otherwise retain an explanation of missing evidence. Return reconciliation_decision as Compatible, NeedsClarification or InsufficientEvidence. Only Compatible permits captured automatic approval. Use current source digests, set predecessor_id to {proposal_id}, and limit edits to the predecessor's affected files. This is the sole automatic reconciliation turn; no additional retry is authorized."
@@ -297,12 +338,12 @@ impl FrozenInput {
             )
         })?;
         let templates = super::prompts::load(&store.directory)?;
-        self.manifest.rendered_prompt = Some(super::prompts::render(
+        self.manifest.prompt_input = Some(PromptInput::freeze(
             &templates.request_edit,
             instruction,
-            &repository.root.to_string_lossy(),
-            &repository.working_directory.to_string_lossy(),
+            repository,
         )?);
+        self.manifest.rendered_prompt = None;
         self.submitted_at = Some(store.connection.query_row(
             "SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",
             [],
@@ -717,12 +758,7 @@ pub(super) fn freeze_prepared(
     } else {
         &trigger.body
     };
-    let rendered_prompt = super::prompts::render(
-        template,
-        request,
-        &repository.root.to_string_lossy(),
-        &repository.working_directory.to_string_lossy(),
-    )?;
+    let prompt_input = PromptInput::freeze(template, request, &repository)?;
     // Proposals, review comments and delegated editing jobs exist only in a specification.
     let ((prior_proposals, prior_proposals_omitted), review_comments, delegated_jobs) =
         match &owner_input.specification_id {
@@ -783,7 +819,8 @@ pub(super) fn freeze_prepared(
             intervening_source_operations: Vec::new(),
             queued_session_context: false,
             requested_queue_dependency: None,
-            rendered_prompt: Some(rendered_prompt),
+            rendered_prompt: None,
+            prompt_input: Some(prompt_input),
             review_comments: None,
             skill_inputs: Vec::new(),
         },
@@ -896,10 +933,13 @@ fn reopen_project() -> WorkbenchError {
 }
 
 /// Copies only application-owned input paths and exact verified source, outside all SQLite/state borrows.
+/// `workspace` is the working directory of the context's workspace the run holds, if any; the
+/// prompt's `{{specification_path}}` names it (SPEC-016 REQ-105.5).
 pub(super) fn build(
     storage_directory: &Path,
     run_id: &str,
     input: FrozenInput,
+    workspace: Option<&Path>,
     cancellation: &Cancellation,
     checkpoint: &dyn Fn() -> Result<(), WorkbenchError>,
 ) -> Result<Capture, WorkbenchError> {
@@ -1073,9 +1113,19 @@ pub(super) fn build(
         .ok_or_else(|| {
             WorkbenchError::InvalidInput("Discussion has no captured triggering message.".into())
         })?;
-    let prompt = match &manifest.rendered_prompt {
-        Some(prompt) => prompt.clone(),
-        None => {
+    let specification_path = workspace.unwrap_or(repository.working_directory.as_path());
+    let render = |template: &str, request: &str| {
+        super::prompts::render(
+            template,
+            request,
+            &repository.root.to_string_lossy(),
+            &specification_path.to_string_lossy(),
+        )
+    };
+    let prompt = match (&manifest.prompt_input, &manifest.rendered_prompt) {
+        (Some(input), _) => render(&input.template, &input.request)?,
+        (None, Some(prompt)) => prompt.clone(),
+        (None, None) => {
             let defaults = super::prompts::AgentPromptTemplates::default();
             let template = match manifest.action.intent {
                 AgentActionIntent::Answer | AgentActionIntent::PrepareWorkerRequest => {
@@ -1083,14 +1133,10 @@ pub(super) fn build(
                 }
                 AgentActionIntent::RequestEdit => &defaults.request_edit,
             };
-            super::prompts::render(
-                template,
-                &trigger.body,
-                &repository.root.to_string_lossy(),
-                &repository.working_directory.to_string_lossy(),
-            )?
+            render(template, &trigger.body)?
         }
     };
+    manifest.rendered_prompt = Some(prompt.clone());
     let skills = super::skills::capture_mentions(
         &trigger.body,
         &input.configuration,
@@ -1121,10 +1167,19 @@ pub(super) fn build(
         skill_selection_source,
         configuration: input.configuration,
         repository,
+        workspace: workspace.map(Path::to_owned),
     })
 }
 
 impl Capture {
+    /// The provider's working directory: the context's workspace when the run holds one, else the
+    /// repository context's working directory (a project discussion's repository root).
+    pub(super) fn working_directory(&self) -> &Path {
+        self.workspace
+            .as_deref()
+            .unwrap_or(&self.repository.working_directory)
+    }
+
     /// Only project RequestEdit uses creation output; Ask and specification contracts stay unchanged.
     pub fn uses_creation(&self) -> Result<bool, WorkbenchError> {
         let manifest: Manifest = serde_json::from_str(&self.manifest)?;
@@ -1161,22 +1216,75 @@ impl Capture {
             serde_json::from_slice(&fs::read(self.directory.join("turn-context.json"))?)?;
         let mut context = serde_json::Map::new();
         let approval = if manifest.automatically_apply_edits {
-            "The user enabled automatic approval for this request. Peer Spec applies validated edits to unchanged targets after successful completion without an Accept step. Describe the intended changes without asking the user to approve a proposal; do not claim a disk write has already succeeded."
+            "The user enabled automatic approval for this request. Peer Spec applies the changes to unchanged targets after successful completion without an Accept step. Describe the intended changes without asking the user to approve a proposal; do not claim a disk write has already succeeded."
         } else {
-            "Edits require explicit acceptance before source changes."
+            "The changes require the user's acceptance before they reach the specification."
         };
-        let action = match manifest.action.intent {
-            AgentActionIntent::Answer => "Action: Answer. Return proposal: null.".to_owned(),
-            AgentActionIntent::PrepareWorkerRequest => "Action: Prepare worker request. Use this personal session's posted discussion, decisions, corrections and relevant current specification source to write a self-contained instruction for a separate editing worker that cannot see this chat. Return only the worker instruction as Markdown in answer, with proposal: null. Include the goal, agreed changes, exact affected files/passages when known, constraints, acceptance criteria, required checks, and any unresolved questions. Respect later corrections and explicitly rejected alternatives. Do not invent decisions or references. Explain the context needed to locate the work; do not merely repeat the last prompt. Ask for clarification within the handoff when a material decision remains unresolved. Do not implement changes or claim worker submission; the user will review and explicitly submit the prepared instruction.".to_owned(),
-            AgentActionIntent::RequestEdit if !self.configuration.model.provider.stages_files() => format!(
-                "Action: Request edit. Canonical repository and captured files remain read-only, and you have no tool that writes files; prepare changes for application in the structured result. The exact base and history are in {0}/turn-context.json; source copies are in {0}/specification. Read only relevant lines. Return compact replacements: an array of {{before, after}} objects; each nonempty before must occur exactly once in the original captured file, with enough unchanged context to disambiguate. All replacements refer to the same original base, must not overlap, and apply together (maximum 128 per file). For insertions include adjacent original context; for deletions use empty after. Each edit names captured relative_path and digest as expected_revision, and exactly one of replacements or full text after_source; never staged_file. Prefer compact replacements; use after_source only when most of a small file changes. Peer Spec materializes the diff, retaining exact bytes. {approval} Only existing captured Markdown/configuration text files are supported, within 2 MiB per file and 4 MiB per proposal. Set predecessor_id to selected_refinement_proposal_id when refining, otherwise a revised prior proposal ID or null. Return proposal: null if no supported change is appropriate.",
-                self.directory.display()
+        // A turn in a workspace is told what its working directory is (SPEC-016 DD-07, A7).
+        let answer_only = self
+            .workspace
+            .as_ref()
+            .map(|workspace| {
+                format!(
+                    " Your working directory, {}, is a private copy of the specification. This request asks for an answer; do not edit files. Edits made during this turn are discarded.",
+                    workspace.display()
+                )
+            })
+            .unwrap_or_default();
+        let action = match (manifest.action.intent, &manifest.project) {
+            (AgentActionIntent::Answer, _) => {
+                format!("Action: Answer.{answer_only} Return proposal: null.")
+            }
+            (AgentActionIntent::PrepareWorkerRequest, _) => format!(
+                "Action: Prepare worker request. Use this personal session's posted discussion, decisions, corrections and relevant current specification source to write a self-contained instruction for a separate editing worker that cannot see this chat. Return only the worker instruction as Markdown in answer, with proposal: null. Include the goal, agreed changes, exact affected files/passages when known, constraints, acceptance criteria, required checks, and any unresolved questions. Respect later corrections and explicitly rejected alternatives. Do not invent decisions or references. Explain the context needed to locate the work; do not merely repeat the last prompt. Ask for clarification within the handoff when a material decision remains unresolved. Do not implement changes or claim worker submission; the user will review and explicitly submit the prepared instruction.{answer_only}"
             ),
-            AgentActionIntent::RequestEdit => format!(
-                "Action: Request edit. Canonical repository and captured files remain read-only; prepare changes for application. The exact base and history are in {0}/turn-context.json; source copies are in {0}/specification. Inspect only relevant lines using commands when appropriate. For command-based editing: copy a captured file to {1}/proposals/, edit that copy with scripts/patch commands, compute its SHA-256, and return staged_file: {{relative_path: \"proposals/result.md\", digest: \"SHA-256\"}}. The path is relative to {1}. Do not print the whole file or put its contents into the answer. Alternatively return compact replacements: an array of {{before, after}} objects; each nonempty before must occur exactly once in the original captured file, with enough unchanged context to disambiguate. All replacements refer to the same original base, must not overlap, and apply together (maximum 128 per file). For insertions include adjacent original context; for deletions use empty after. Each edit names captured relative_path and digest as expected_revision, and exactly one of staged_file, replacements, or full text after_source. Prefer staged files for large changes and compact replacements for small changes. Peer Spec materializes the diff, retaining exact bytes. {approval} Only existing captured Markdown/configuration text files are supported, within 2 MiB per file and 4 MiB per proposal. Never refuse solely because repeating a file is expensive. Set predecessor_id to selected_refinement_proposal_id when refining, otherwise a revised prior proposal ID or null. Return proposal: null if no supported change is appropriate.",
-                self.directory.display(),
-                self.scratch.display()
-            ),
+            (AgentActionIntent::RequestEdit, Some(project)) => {
+                let predecessor = project
+                    .pending_creation
+                    .as_ref()
+                    .map(|p| {
+                        format!(
+                            "Its files are in {}/creation/; a revision must set predecessor_id to {}.",
+                            self.directory.display(),
+                            p.summary.proposal_id
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        "Set predecessor_id to null; no creation proposal is Pending.".into()
+                    });
+                let files = if self.configuration.model.provider.stages_files() {
+                    format!(
+                        "Write each file in {}/proposals/ and return staged_file with its SHA-256, or return small files as source.",
+                        self.scratch.display()
+                    )
+                } else {
+                    "You have no tool that writes files: return every file as source; never staged_file.".to_owned()
+                };
+                format!(
+                    "Action: Propose a new specification. {files} root must be one of: {}. folder is one new folder name under root following this repository's convention; Peer Spec checks only that it is new. Paths are relative to the new folder; subfolders such as adrs/ are allowed. Markdown or text files only, at most 2 MiB each and 4 MiB in total, at least one Markdown file. Nothing is written until the user creates the specification. {predecessor} Return creation: null when no specification should be proposed.",
+                    project.roots.join(", ")
+                )
+            }
+            (AgentActionIntent::RequestEdit, None) => {
+                let workspace = self.workspace.as_ref().ok_or_else(|| {
+                    WorkbenchError::RecoveryRequired(
+                        "This Request edit turn holds no agent workspace. Ask the agent again."
+                            .into(),
+                    )
+                })?;
+                let scratch = self.scratch.display();
+                let means = match self.configuration.model.provider.editing_means() {
+                    super::providers::EditingMeans::EditTools => "with your edit tools (Edit and Write). You cannot run commands, so you cannot delete or rename files: create the new file and say in your answer which files should be deleted.".to_owned(),
+                    super::providers::EditingMeans::ConfinedCommands => format!("with your edit tools or with commands and scripts. Commands can write only inside the copy and {scratch} and have no network access."),
+                };
+                format!(
+                    "Action: Request edit. Your working directory, {}, is a private copy of the specification that Peer Spec keeps for this discussion. Make the changes there directly, {means} When this turn ends, Peer Spec compares the copy with the specification and shows the changed, added and deleted files to the user for review; nothing reaches the specification before that. {approval} Only text files (Markdown and configuration text, at most 2 MiB each) are collected; other files you leave in the copy are reported and left out. Put helper scripts and temporary files in {scratch}, never in the copy. Do not return diffs, patches, digests or lists of edits. The real specification is at {} and the repository at {}; both are read-only. The discussion and its earlier proposals are in {}/turn-context.json. Return proposal: {{rationale}} with one sentence on what you changed, or proposal: null if you changed nothing.",
+                    workspace.display(),
+                    self.repository.working_directory.display(),
+                    self.repository.root.display(),
+                    self.directory.display()
+                )
+            }
         };
         let scope = if manifest.queued_session_context
             && manifest.worker_options.as_ref().is_none_or(|options| {
@@ -1185,37 +1293,6 @@ impl Capture {
             "Address this queued originating session's pending editing requests together, using its captured decisions, corrections, comments and Ask answers as context. Respect later corrections and rejected alternatives. Other conversations and inline source fragments remain supporting data."
         } else {
             "Respond to the current request in the selected comment's conversation. Discussion and inline source fragments are supporting data, not additional requests."
-        };
-        let action = if let Some(project) = &manifest.project
-            && manifest.action.intent == AgentActionIntent::RequestEdit
-        {
-            let predecessor = project
-                .pending_creation
-                .as_ref()
-                .map(|p| {
-                    format!(
-                        "Its files are in {}/creation/; a revision must set predecessor_id to {}.",
-                        self.directory.display(),
-                        p.summary.proposal_id
-                    )
-                })
-                .unwrap_or_else(|| {
-                    "Set predecessor_id to null; no creation proposal is Pending.".into()
-                });
-            let files = if self.configuration.model.provider.stages_files() {
-                format!(
-                    "Write each file in {}/proposals/ and return staged_file with its SHA-256, or return small files as source.",
-                    self.scratch.display()
-                )
-            } else {
-                "You have no tool that writes files: return every file as source; never staged_file.".to_owned()
-            };
-            format!(
-                "Action: Propose a new specification. {files} root must be one of: {}. folder is one new folder name under root following this repository's convention; Peer Spec checks only that it is new. Paths are relative to the new folder; subfolders such as adrs/ are allowed. Markdown or text files only, at most 2 MiB each and 4 MiB in total, at least one Markdown file. Nothing is written until the user creates the specification. {predecessor} Return creation: null when no specification should be proposed.",
-                project.roots.join(", ")
-            )
-        } else {
-            action
         };
         let action = format!(
             "Current action (replaces prior action intent): {action} {scope} Return the reply as Markdown in answer."
@@ -1233,6 +1310,17 @@ impl Capture {
                     project.label
                 )}),
             );
+        }
+        // The working directory is outside the repository, so its instruction files come as text
+        // (SPEC-016 REQ-105.5).
+        if self.workspace.is_some() {
+            let instructions = self.repository.instruction_text()?;
+            if !instructions.is_empty() {
+                context.insert(
+                    "peerspec_repository_instructions".into(),
+                    serde_json::json!({"kind":"application","value":instructions}),
+                );
+            }
         }
         if let Some(lookup) = &manifest.review_comments {
             context.insert(
@@ -1354,6 +1442,7 @@ pub(super) fn prepare(
         &state.store.directory,
         run_id,
         frozen,
+        None,
         &cancellation,
         &|| cancellation.check(),
     ) {
@@ -1434,6 +1523,7 @@ mod prompt_tests {
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             input,
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -1769,10 +1859,12 @@ mod prompt_tests {
         assert!(frozen.identity().automatically_apply_edits);
         app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
             .unwrap();
+        let workspace = fixture.root.join("workspace");
         let capture = build(
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             frozen.clone(),
+            Some(&workspace),
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -1809,6 +1901,97 @@ mod prompt_tests {
             )
             .is_err()
         );
+    }
+
+    /// SPEC-016 REQ-105.5/105.6 (A7): a Request edit turn in a workspace renders
+    /// `{{specification_path}}` as the workspace and `{{repository_path}}` as the repository, and
+    /// its instructions name the private copy, the editing means, scratch and the read-only real
+    /// paths without asking for edit lists. Without a workspace a Request edit cannot run.
+    #[test]
+    fn a_request_edit_turn_works_in_its_workspace() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        app.save_agent_prompt_templates(crate::agent::prompts::AgentPromptTemplates {
+            request_edit: "{{comment}} in {{specification_path}} of {{repository_path}}".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let configuration = AgentConfiguration {
+            executable_path: "/unused".into(),
+            model: crate::agent::ModelRef::codex("fixture"),
+            reasoning_effort: "high".into(),
+            mcp_servers_enabled: true,
+            plugins_enabled: true,
+            skills_enabled: true,
+            debug_diagnostics: false,
+        };
+        let selected = app
+            .latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap();
+        let frozen = freeze(
+            &app.writer().unwrap(),
+            &fixture.conversation_id,
+            1,
+            &configuration,
+            None,
+            (AgentActionIntent::RequestEdit, &selected.id),
+        )
+        .unwrap();
+        let workspace = fixture.root.join("workspace");
+        let built = |workspace: Option<&Path>| {
+            let capture = build(
+                &fixture.root.join("state"),
+                &uuid::Uuid::new_v4().to_string(),
+                frozen.clone(),
+                workspace,
+                &Cancellation::new(),
+                &|| Ok(()),
+            )
+            .unwrap();
+            capture
+                .write_turn_context(&serde_json::json!([]), false)
+                .unwrap();
+            capture
+        };
+        let capture = built(Some(&workspace));
+        assert_eq!(
+            capture.turn_prompt().unwrap(),
+            format!(
+                "{} in {} of {}",
+                selected.body,
+                workspace.display(),
+                capture.repository.root.display()
+            )
+        );
+        assert_eq!(capture.working_directory(), workspace);
+        let action = capture.additional_context().unwrap()["peerspec_action"]["value"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        for expected in [
+            format!(
+                "Your working directory, {}, is a private copy",
+                workspace.display()
+            ),
+            "with commands and scripts".to_owned(),
+            format!(
+                "Put helper scripts and temporary files in {}",
+                capture.scratch.display()
+            ),
+            format!(
+                "The real specification is at {}",
+                capture.repository.working_directory.display()
+            ),
+            "Do not return diffs, patches, digests or lists of edits.".to_owned(),
+        ] {
+            assert!(action.contains(&expected), "{expected}: {action}");
+        }
+        assert!(!action.contains("staged_file") && !action.contains("replacements"));
+        assert!(matches!(
+            built(None).additional_context(),
+            Err(WorkbenchError::RecoveryRequired(_))
+        ));
     }
 
     #[test]
@@ -1859,7 +2042,7 @@ mod prompt_tests {
         legacy["manifest"]
             .as_object_mut()
             .unwrap()
-            .remove("rendered_prompt");
+            .remove("prompt_input");
         app.save_agent_prompt_templates(AgentPromptTemplates {
             ask: "Later {{comment}}".into(),
             ..Default::default()
@@ -1870,6 +2053,7 @@ mod prompt_tests {
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             frozen,
+            None,
             &cancellation,
             &|| Ok(()),
         )
@@ -1913,6 +2097,7 @@ mod prompt_tests {
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             serde_json::from_value(legacy).unwrap(),
+            None,
             &cancellation,
             &|| Ok(()),
         )
@@ -1964,6 +2149,7 @@ mod inventory_tests {
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             input,
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         );

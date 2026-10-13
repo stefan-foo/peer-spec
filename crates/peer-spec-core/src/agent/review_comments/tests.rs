@@ -166,6 +166,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &run_id,
         frozen,
+        Some(&fixture.root.join("workspace")),
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -209,6 +210,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &id(),
         fresh,
+        Some(&fixture.root.join("workspace")),
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -230,6 +232,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &id(),
         serde_json::from_value(legacy).unwrap(),
+        Some(&fixture.root.join("workspace")),
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -297,6 +300,7 @@ fn lookup_limits_never_export_a_partial_set_or_block_an_unrelated_capture() {
         &fixture.root.join("state"),
         &id(),
         input,
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )

@@ -103,6 +103,7 @@ fn one_session_orders_asks_and_edits_without_coalescing_and_routes_answers() {
         &fixture.root.join("state"),
         &second.run_id,
         claimed.1,
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )

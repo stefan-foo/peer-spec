@@ -208,9 +208,9 @@ impl ProviderKind {
         }
     }
 
-    /// Whether the provider can write staged files into the run's scratch for a proposal. Claude
-    /// Code runs with read-only file tools in this increment (E13), so its instructions ask for
-    /// inline replacements or full text instead.
+    /// Whether the provider can write a creation proposal's staged files into the run's scratch
+    /// (SPEC-014). Claude Code runs a project discussion with read-only file tools (E13), so its
+    /// instructions ask for the files' full text instead.
     pub(super) fn stages_files(self) -> bool {
         match self {
             Self::Codex => true,
@@ -219,6 +219,28 @@ impl ProviderKind {
             Self::Fake => true,
         }
     }
+
+    /// How the provider's turns can change the context's workspace, as a Request edit turn's
+    /// instructions state it (SPEC-016 DD-07): Codex's commands run in its OS sandbox, which
+    /// confines their writes to the workspace and scratch; Claude Code has its edit tools.
+    pub(super) fn editing_means(self) -> EditingMeans {
+        match self {
+            Self::Codex => EditingMeans::ConfinedCommands,
+            Self::ClaudeCode => EditingMeans::EditTools,
+            #[cfg(test)]
+            Self::Fake => EditingMeans::ConfinedCommands,
+        }
+    }
+}
+
+/// How an agent can change its workspace (SPEC-016 DD-07, A7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditingMeans {
+    /// The provider's own file-editing tools only; it cannot delete or rename files.
+    EditTools,
+    /// Edit tools, and commands whose writes the provider's OS sandbox confines to the
+    /// workspace and the run's scratch.
+    ConfinedCommands,
 }
 
 /// The models of providers that list them without discovery, for the shared selector: Claude

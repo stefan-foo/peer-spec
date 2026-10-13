@@ -1238,7 +1238,9 @@ mod tests {
         let fixture = crate::review::test_support::ProposalFixture::new();
         let app = fixture.app();
         assert_eq!(app.agent_run_containment(&fixture.run_id).unwrap(), None);
-        let policy = ContainmentPolicy::Initial;
+        let policy = ContainmentPolicy {
+            denied_reads: Vec::new(),
+        };
         let record = RunContainment::new(
             ProviderKind::Codex,
             &policy,

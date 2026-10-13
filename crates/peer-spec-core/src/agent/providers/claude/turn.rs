@@ -103,7 +103,7 @@ pub(in crate::agent) fn turn(
             &capture.repository.root,
             &capture.directory,
         ],
-        instructions: continuity::instructions(&policy),
+        instructions: continuity::DEVELOPER_INSTRUCTIONS,
         schema: &schema,
         policy: &policy,
     };
@@ -203,9 +203,9 @@ pub(in crate::agent) fn matrix(policy: &ContainmentPolicy) -> Vec<PropertyRecord
         .into_iter()
         .filter_map(|property| {
             let tool_class = match property {
-                ContainmentProperty::DeniedReads | ContainmentProperty::ScratchOnlyWrites => {
-                    ToolClass::FileTools
-                }
+                ContainmentProperty::DeniedReads
+                | ContainmentProperty::WorkspaceOnlyWrites
+                | ContainmentProperty::ScratchOnlyWrites => ToolClass::FileTools,
                 ContainmentProperty::DisabledIntegrations => ToolClass::Integrations,
                 // No tool runs commands, so there is nothing to keep off the network.
                 ContainmentProperty::NoNetwork => return None,
