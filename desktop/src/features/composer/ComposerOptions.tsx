@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useRef, useState } from "react";
+import { type ReactElement, useCallback, useLayoutEffect, useRef, useState } from "react";
 
 import { Icon, type MenuAction, MenuPopup, SegmentedControl } from "../../components";
 import type { AgentModel } from "../../generated/bindings";
@@ -35,9 +35,16 @@ export function ComposerOptions({
   const models = useAgentModels();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
+  const focusAfterChoice = useRef(false);
   const close = useCallback(() => {
     setOpen(false);
   }, []);
+  useLayoutEffect(() => {
+    if (!open && focusAfterChoice.current) {
+      focusAfterChoice.current = false;
+      button.current?.focus();
+    }
+  }, [open]);
 
   if (!agentControls) return <></>;
 
@@ -105,6 +112,7 @@ export function ComposerOptions({
         id: `model:${agentModelKey(model)}`,
         label: model.display_name,
         checked: agentModelKey(model) === modelValue,
+        keepOpen: true,
         disabled: modelsBusy,
         onSelect: () => {
           choose(model, model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort);
@@ -115,8 +123,9 @@ export function ComposerOptions({
       const levels = selected.reasoning_efforts;
       if (levels.length > 1 || !levels.includes(effort)) {
         actions.push(
-          { kind: "header", label: "Reasoning", separated: !onlyModel },
+          { id: "reasoning-header", kind: "header", label: "Reasoning", separated: !onlyModel },
           {
+            id: "reasoning-control",
             kind: "control",
             label: "Reasoning",
             content: (
@@ -127,6 +136,8 @@ export function ComposerOptions({
                 disabled={modelsBusy}
                 onChange={(level) => {
                   choose(selected, level);
+                  // Restore focus after the segmented control finishes its arrow-key handling.
+                  focusAfterChoice.current = true;
                   close();
                 }}
               />

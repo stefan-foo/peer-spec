@@ -11,8 +11,8 @@ export type OverlaySide = "below" | "beside";
 
 /**
  * Places an open overlay (popover or menu) next to its anchor in window coordinates. Overlays are
- * `position: fixed`, so a dialog, scroll pane or split view that clips its overflow cannot cut them
- * off; this keeps them inside the window instead: below the anchor, or above it when there is no
+ * `position: fixed`; native popovers enter the browser top layer before measurement, escaping
+ * ancestor clipping and containment. Placement keeps them inside the window: below the anchor, or above it when there is no
  * room below, and slid horizontally to stay clear of the edges. It follows the anchor while the
  * window resizes or anything scrolls.
  *
@@ -31,6 +31,9 @@ export function useAnchoredOverlay(
 ): void {
   useLayoutEffect(() => {
     if (!open) return;
+    // A closed native popover has no layout rectangle. Enter the top layer before measuring;
+    // it also keeps window coordinates valid inside CSS containment and modal dialogs.
+    if (overlay.current?.hasAttribute("popover") === true) overlay.current.showPopover();
     const place = (): void => {
       if (overlay.current === null || anchor.current === null) return;
       const anchorRect = anchor.current.getBoundingClientRect();

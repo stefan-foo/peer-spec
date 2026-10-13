@@ -119,7 +119,9 @@
 /* Agent work (prototype `.awv`): 420 px on the raised surface, a header row, then the groups. */
 .agent-status-popover {
   position: fixed;
-  z-index: var(--z-popover);
+  inset: auto;
+  margin: 0;
+  border: 0;
   box-sizing: border-box;
   width: min(420px, calc(100vw - 16px));
   max-height: calc(100vh - 56px);

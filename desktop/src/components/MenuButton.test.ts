@@ -37,6 +37,36 @@ function mountMenu(onSelect: () => void, onOpenChange: (open: boolean) => void) 
   );
 }
 
+describe("MenuButton top-layer placement", () => {
+  it("shows panels before measurement and keeps an edge-anchored menu within the window", () => {
+    const show = vi.spyOn(HTMLElement.prototype, "showPopover");
+    const bounds = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList.contains("ps-menu")) {
+        expect(show).toHaveBeenCalled();
+        return new DOMRect(0, 0, 280, 200);
+      }
+      return new DOMRect(window.innerWidth - 30, window.innerHeight - 40, 20, 20);
+    });
+    try {
+      const view = mountMenu(vi.fn(), vi.fn());
+      const [menu] = menus(view.container);
+      expect(menu?.getAttribute("popover")).toBe("manual");
+      expect(menu?.style.left).toBe(`${String(window.innerWidth - 290)}px`);
+      expect(menu?.style.top).toBe(`${String(window.innerHeight - 244)}px`);
+      expect(menu?.dataset["placement"]).toBe("top");
+      pressKey(document.activeElement as Element, "ArrowRight");
+      expect(show).toHaveBeenCalledTimes(2);
+      expect(menus(view.container)[1]?.getAttribute("popover")).toBe("manual");
+      view.unmount();
+    } finally {
+      bounds.mockRestore();
+      show.mockRestore();
+    }
+  });
+});
+
 describe("MenuButton submenus", () => {
   it("opens with Right arrow, moves within and closes back to its entry with Left arrow", () => {
     const view = mountMenu(vi.fn(), vi.fn());

@@ -5,16 +5,25 @@ import { useOpenDocument } from "../../app/OpenDocuments";
 import { useWorkbenchData } from "../../app/workbenchData";
 import { InlineNotice, LoadingStatus } from "../../components";
 import type {
+  DiscussionAnchor,
   DocumentEntry,
   DocumentSnapshot,
   RenderedSelection,
   SpecificationRow,
   SubmitReceipt,
 } from "../../generated/bindings";
-import { readDraftAnchor, saveComposerPreferences, startInlineDiscussionDraft } from "../../ipc/composer";
+import { effectiveDiagramRepairDefaults } from "../../ipc/agentSettings";
+import {
+  readDraftAnchor,
+  saveComposerPreferences,
+  specificationOwner,
+  startInlineDiscussionDraft,
+} from "../../ipc/composer";
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
+import { openReference } from "../../ipc/references";
+import { useComposerRegistry } from "../composer/ComposerSessions";
 import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
 import { anchoredSpans, SourceSpanMap } from "./anchoredSpans";
@@ -86,6 +95,7 @@ export function DocumentReader({
   onOpenDocument: (specificationId: string, path: string) => void;
 }) {
   const path = document.relative_path;
+  const composers = useComposerRegistry();
   const controls = useReaderControls();
   const { mode, zoom, positions, find, closeFind, pointerMode, setPointerMode } = controls;
   // The outcome for `path`; one for another path is stale and not shown.
@@ -173,6 +183,26 @@ export function DocumentReader({
     },
     [specification.id, path, onOpenDocument],
   );
+  // A citation uses this specification's repository authority; only the core chooses its target.
+  const openCitation = useCallback(
+    (citationPath: string, line: number) => {
+      setLinkFailure(null);
+      openReference(specificationOwner(specification.id), `${citationPath}#L${String(line)}`).then(
+        (target) => {
+          if ("Specification" in target) {
+            const resolved = target.Specification;
+            if (resolved.specification_id !== specification.id || resolved.relative_path !== path) {
+              onOpenDocument(resolved.specification_id, resolved.relative_path);
+            }
+          }
+        },
+        (error: unknown) => {
+          setLinkFailure(describeFailure(error));
+        },
+      );
+    },
+    [specification.id, path, onOpenDocument],
+  );
   const revealed = useCallback((serial: number) => {
     setReveal((current) => (current?.serial === serial ? null : current));
   }, []);
@@ -223,6 +253,7 @@ export function DocumentReader({
     },
   } = useDocumentDiscussions();
   const [reattachFailure, setReattachFailure] = useState<string | null>(null);
+  const [repairFailure, setRepairFailure] = useState<string | null>(null);
   const [startFailure, setStartFailure] = useState<string | null>(null);
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
   const review = useReaderReview(specification.id, path, shownRevision, document.title, onOpenDocument);
@@ -366,6 +397,144 @@ export function DocumentReader({
     },
     [shownRevision, specification.id, path, beginInlineDraft, openDraft],
   );
+  // One repair request per saved diagram; another click focuses its retained draft or discussion.
+  const repairDrafts = useRef(new Map<string, string>());
+  const repairStarting = useRef(false);
+  const repairView = useRef<{
+    surface: SurfaceContent | null;
+    canComment: boolean;
+    reattaching: typeof reattaching;
+  } | null>(null);
+  useEffect(() => {
+    repairView.current = { surface, canComment, reattaching };
+    return () => {
+      repairView.current = null;
+    };
+  }, [surface, canComment, reattaching]);
+  const repairDiagram = useCallback(
+    (span: number, error: string, frameIsCurrent: () => boolean) => {
+      const isCurrent = () =>
+        repairView.current?.surface === surface &&
+        repairView.current.canComment &&
+        repairView.current.reattaching === null &&
+        frameIsCurrent();
+      if (
+        shownRevision === null ||
+        !canComment ||
+        reattaching !== null ||
+        !isCurrent() ||
+        repairStarting.current
+      )
+        return;
+      const repairKey = JSON.stringify([specification.id, path, shownRevision, span]);
+      const existingId = repairDrafts.current.get(repairKey);
+      const existing = existingId === undefined ? undefined : composers.peek(existingId);
+      if (existing !== undefined && existingId !== undefined) {
+        if (existing.draft.conversation_id === null) openDraft(existingId);
+        else openDiscussion(existing.draft.conversation_id);
+        return;
+      }
+      repairStarting.current = true;
+      const start = async () => {
+        const model = await effectiveDiagramRepairDefaults();
+        if (!isCurrent()) return;
+        if (model === null)
+          throw new Error("Choose a model and reasoning in Settings → Diagram repair, then try again.");
+        const range = await resolveRenderedSelection(specification.id, path, shownRevision, {
+          start_span: span,
+          start_offset: 0,
+          end_span: span,
+          end_offset: 0,
+        });
+        if (!isCurrent()) return;
+        if (range.kind !== "Diagram" || range.end_utf16 <= range.start_utf16) {
+          throw new Error("The repair target is not a complete diagram in the displayed revision.");
+        }
+        const draft = await startInlineDiscussionDraft(
+          specification.id,
+          crypto.randomUUID(),
+          path,
+          shownRevision,
+          range,
+        );
+        // An admitted draft stays available through navigation; only this reading may submit it.
+        const session = composers.session(draft);
+        repairDrafts.current.set(repairKey, draft.id);
+        const prepared = session.prepareDiagramRepair(error, model);
+        const {
+          projection: preparedProjection,
+          mode: preparedMode,
+          model: preparedModel,
+        } = session.getSnapshot();
+        let anchor: DiscussionAnchor | null = null;
+        try {
+          anchor = await readDraftAnchor(draft.id);
+          if (anchor === null || anchor.original.kind !== "WholeDiagram") {
+            throw new Error(
+              "The diagram discussion has no verified whole-diagram anchor. Your draft is retained.",
+            );
+          }
+        } finally {
+          // Expose the composer only after the asynchronous anchor check settles, including failure.
+          const retained = session.getSnapshot();
+          beginInlineDraft(retained.draft, anchor);
+          if (isCurrent()) {
+            if (retained.draft.conversation_id === null) openDraft(draft.id);
+            else openDiscussion(retained.draft.conversation_id);
+          }
+        }
+        if (!isCurrent()) {
+          await session.save();
+          return;
+        }
+        if (!prepared) throw new Error("The diagram request could not be prepared. Your draft is retained.");
+        const current = session.getSnapshot();
+        // Other composer views may edit or send this session while the anchor read is pending.
+        // The repair click authorizes only the prepared request; a changed draft needs a new send.
+        if (current.draft.conversation_id !== null) return;
+        if (
+          current.projection !== preparedProjection ||
+          current.mode !== preparedMode ||
+          current.model !== preparedModel ||
+          current.posting ||
+          current.submissionPending
+        ) {
+          throw new Error(
+            "The diagram draft changed before repair could start. Your input is retained; review it and send when ready.",
+          );
+        }
+        setRepairFailure(null);
+        setPointedDraft(null);
+        setPointerMode(null);
+        await session.submit();
+        const settled = session.getSnapshot();
+        if (settled.failure !== null) throw new Error(settled.failure);
+        if (isCurrent() && settled.draft.conversation_id !== null) {
+          openDiscussion(settled.draft.conversation_id);
+        }
+      };
+      start()
+        .catch((error: unknown) => {
+          if (isCurrent()) setRepairFailure(describeFailure(error));
+        })
+        .finally(() => {
+          repairStarting.current = false;
+        });
+    },
+    [
+      surface,
+      shownRevision,
+      specification.id,
+      path,
+      canComment,
+      reattaching,
+      composers,
+      beginInlineDraft,
+      openDraft,
+      openDiscussion,
+      setPointerMode,
+    ],
+  );
   // The discussion open in the panel, when this document holds its passage: its marker is the
   // focused one.
   const focusedId = openId !== null && openId in markers ? openId : null;
@@ -491,6 +660,7 @@ export function DocumentReader({
       onPointerModeRequest,
       onTarget,
       onSelection,
+      onRepairDiagram: repairDiagram,
       overlay,
     }),
     [
@@ -510,6 +680,7 @@ export function DocumentReader({
       onPointerModeRequest,
       onTarget,
       onSelection,
+      repairDiagram,
       overlay,
     ],
   );
@@ -604,6 +775,16 @@ export function DocumentReader({
           {startFailure}
         </InlineNotice>
       )}
+      {repairFailure !== null && (
+        <InlineNotice
+          title="Couldn’t repair the diagram"
+          onDismiss={() => {
+            setRepairFailure(null);
+          }}
+        >
+          {repairFailure}
+        </InlineNotice>
+      )}
       {reattachFailure !== null && (
         <InlineNotice
           title="Couldn’t reattach the discussion"
@@ -637,6 +818,7 @@ export function DocumentReader({
             reveal={reveal}
             onRevealed={revealed}
             onOpenDocument={openLink}
+            onOpenFileCitation={openCitation}
             onFindTarget={setReadTarget}
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}

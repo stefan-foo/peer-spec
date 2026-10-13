@@ -50,6 +50,7 @@ export interface FramePresentation {
   fontSize: number;
   measure: ReadingPreferences["reader_measure"];
   lineSpacing: ReadingPreferences["reader_line_spacing"];
+  widthPercent: number | null;
 }
 
 /** The reading preferences as the renderer frame receives them (documents and messages alike). */
@@ -59,6 +60,13 @@ export function framePresentation(reading: ReadingPreferences, fonts: ThemeFonts
     monospaceFamily: fonts.monospaceFamily,
     fontSize: reading.reader_size,
     measure: reading.reader_measure,
+    widthPercent: reading.reader_width_percent,
     lineSpacing: reading.reader_line_spacing,
   };
+}
+
+/** The shared specification and discussion column width, capped by its available area. */
+export function readingColumnWidth(reading: ReadingPreferences): string {
+  if (reading.reader_width_percent !== null) return `${String(reading.reader_width_percent)}%`;
+  return { narrow: "60ch", medium: "70ch", wide: "100ch", full: "100%" }[reading.reader_measure];
 }

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type {
   AgentRun,
@@ -270,5 +270,79 @@ describe("Sending while the discussion's turn runs", () => {
     expect(queued).toEqual([]);
     expect(submitted).toHaveLength(1);
     expect(submitted[0]).toMatchObject({ mode: { Steer: { allow_new_turn: true } }, target_run: "r1" });
+  });
+});
+
+describe("diagram repair composer", () => {
+  const model = { model: { provider: "Codex" as const, model_id: "repair-model" }, reasoning_effort: "high" };
+  const inline = { ...draft, scope: "Inline" as const, conversation_id: null };
+  function repairSession() {
+    const host = fakeApi();
+    let saved = inline;
+    const save = vi.fn((_id: string, revision: number, title: string, body: string) => {
+      saved = { ...saved, revision: revision + 1, title, body };
+      return Promise.resolve(saved);
+    });
+    host.api.saveDraft = save;
+    host.api.saveComposerPreferences = vi.fn().mockResolvedValue(null);
+    host.api.readDraft = () => Promise.resolve(saved);
+    host.api.composerStateForDraft = () => Promise.resolve({ ...state, mode: "agent" });
+    const submit = vi.fn().mockRejectedValue(failure("outcome_unknown", "Reply lost"));
+    host.api.submitAndAct = submit;
+    let count = 0;
+    const session = new ComposerSession(
+      inline,
+      { api: host.api, newId: () => `repair-${String(++count)}`, later: () => () => undefined },
+      { Specification: { specification_id: "s1" } },
+    );
+    return { session, host, save, submit };
+  }
+  it("saves the repair title, source-safe prompt and agent choices, and retries an unknown submission with its original identity", async () => {
+    const { session, host, save, submit } = repairSession();
+    await session.load();
+    expect(session.prepareDiagramRepair("Unexpected token", model)).toBe(true);
+    await session.submit();
+    expect(save).toHaveBeenCalledWith(
+      "d1",
+      1,
+      "Fix Mermaid diagram",
+      "Fix the anchored Mermaid diagram so it renders. Preserve its intended meaning and propose the smallest source change for review. The renderer reported this error:\n\nUnexpected token",
+    );
+    expect(host.api.saveComposerPreferences).toHaveBeenCalledWith(
+      "d1",
+      expect.objectContaining({ mode: "agent", model }),
+    );
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        mode: "Agent",
+        choice: { ...model, integrations: null },
+      }),
+    );
+    expect(session.getSnapshot().submissionPending).toBe(true);
+    expect(session.getSnapshot().projection.text).toContain("Unexpected token");
+    expect(session.prepareDiagramRepair("Second error", model)).toBe(false);
+    const original = submit.mock.calls[0]?.[0] as SubmitRequest;
+    await session.submit();
+    expect(submit.mock.calls[1]?.[0]).toEqual(original);
+  });
+  it("keeps the generated input after a save failure and does not submit it", async () => {
+    const { session, host, submit } = repairSession();
+    host.api.saveDraft = vi.fn().mockRejectedValue(new Error("Disk unavailable"));
+    await session.load();
+    session.prepareDiagramRepair("Parse failed", model);
+    await session.submit();
+    expect(submit).not.toHaveBeenCalled();
+    expect(session.getSnapshot().unsaved).toBe(true);
+    expect(session.getSnapshot().projection.text).toContain("Parse failed");
+    expect(session.getSnapshot().failure).toContain("draft could not be saved");
+  });
+  it("never replaces a person's existing text or converts a posted/global composer into repair", async () => {
+    const { session } = repairSession();
+    await session.load();
+    session.setProjection({ text: "My draft", mentions: [] });
+    expect(session.prepareDiagramRepair("Error", model)).toBe(false);
+    expect(session.getProjection().text).toBe("My draft");
+    const posted = await readySession(fakeApi());
+    expect(posted.prepareDiagramRepair("Error", model)).toBe(false);
   });
 });

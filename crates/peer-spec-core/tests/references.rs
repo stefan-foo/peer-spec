@@ -330,6 +330,24 @@ fn project_citations_resolve_against_the_repository_root() {
             "{citation}"
         );
     }
+    assert!(resolve(&format!("{}#L1", f.root.join("outside.md").display())).is_err());
+    // A valid file in another registered project still has no authority in this owner.
+    std::fs::create_dir_all(f.root.join("other-repo/.git")).unwrap();
+    std::fs::write(f.root.join("other-repo/file.rs"), "fn other() {}\n").unwrap();
+    f.app
+        .add_project(
+            f.root.join("other-repo").to_str().unwrap(),
+            "Other",
+            peer_spec_core::ProjectTrust::Trusted,
+        )
+        .unwrap();
+    assert!(
+        resolve(&format!(
+            "{}#L1",
+            f.root.join("other-repo/file.rs").display()
+        ))
+        .is_err()
+    );
     symlink(f.root.join("outside.md"), f.root.join("repo/src/linked.md"));
     assert!(resolve("src/linked.md:1").is_err());
 }
