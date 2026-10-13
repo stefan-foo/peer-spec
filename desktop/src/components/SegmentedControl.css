@@ -1,27 +1,28 @@
 /*
  * Segmented control: a translucent track with a raised selected segment (macOS segmented picker),
- * 22 px tall in total (19 px small).
+ * 24 px tall in total, small too (prototype `.mode`; `--size-control-height`).
  */
 .ps-segmented {
   box-sizing: border-box;
-  display: inline-flex;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
   flex: 0 0 auto;
   gap: 1px;
   height: var(--size-control-height);
   padding: 2px;
   background: var(--color-segment-track);
-  border-radius: 7px;
+  border-radius: var(--radius-field);
 }
 
 .ps-segmented[data-size="small"] {
   height: var(--size-control-height-small);
   padding: 1.5px;
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
 }
 
 .ps-segment {
-  flex: 1 1 0;
-  min-width: 0;
+  min-width: max-content;
   height: 100%;
   margin: 0;
   padding: 0 var(--space-3-5);
@@ -32,7 +33,7 @@
   white-space: nowrap;
   background: transparent;
   border: 0;
-  border-radius: 5px;
+  border-radius: var(--radius-medium);
   cursor: default;
   user-select: none;
   transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
@@ -41,7 +42,7 @@
 .ps-segmented[data-size="small"] .ps-segment {
   padding: 0 var(--space-3);
   font-size: var(--font-size-caption);
-  border-radius: 4.5px;
+  border-radius: var(--radius-small);
 }
 
 .ps-segment:hover:not(:disabled):not([data-selected="true"]) {

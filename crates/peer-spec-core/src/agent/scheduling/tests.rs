@@ -244,7 +244,7 @@ pub(super) fn new_conversation(app: &Workbench, spec: &str, text: &str) -> Strin
         .unwrap()
         .conversation_id
 }
-fn unpause_without_dispatch(app: &Workbench, id: &str) {
+pub(super) fn unpause_without_dispatch(app: &Workbench, id: &str) {
     // Paused admissions may still have an exiting dispatcher. Join it before manually stepping
     // the queue so test scheduling cannot race the background lifetime that admission created.
     app.scheduling.stop_and_join().unwrap();
@@ -353,7 +353,7 @@ fn scheduling_activity_refuses_missing_legacy_time_for_live_discussion() {
 #[test]
 fn scheduling_history_preserves_admission_order_and_time_after_queue_reordering() {
     let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
     let first = enqueue(&app, &fixture.conversation_id, None);
     let second = enqueue(
         &app,
@@ -446,18 +446,18 @@ fn scheduling_idle_mode_switch_activates_without_restart_in_existing_instances()
 #[test]
 fn scheduling_mode_switch_preserves_waiting_jobs_and_blocks_only_new_editing_input() {
     let fixture = ProposalFixture::new();
-    let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+    let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
     let first = enqueue(&app, &fixture.conversation_id, None);
     let original = app.editing_activity(&fixture.specification_id).unwrap();
     let selected = app
         .select_editing_mode(
             &fixture.specification_id,
-            EditingMode::SequentialSessions,
+            EditingMode::ParallelSessions,
             original.revision,
         )
         .unwrap();
     assert!(selected.mode_change_pending);
-    assert_eq!(selected.effective_mode, EditingMode::SingleWorker);
+    assert_eq!(selected.effective_mode, EditingMode::SequentialSessions);
     assert_eq!(selected.generation, original.generation);
     assert_eq!(selected.jobs[0].instruction, original.jobs[0].instruction);
     let other = new_conversation(
@@ -493,19 +493,19 @@ fn scheduling_mode_switch_preserves_waiting_jobs_and_blocks_only_new_editing_inp
             None,
         )
         .unwrap();
-    assert_eq!(revised.effective_mode, EditingMode::SingleWorker);
+    assert_eq!(revised.effective_mode, EditingMode::SequentialSessions);
     assert!(revised.mode_change_pending);
     let waiting = revised
         .jobs
         .iter()
         .find(|job| job.job_id == revised_id)
         .unwrap();
-    assert_eq!(waiting.mode, EditingMode::SingleWorker);
+    assert_eq!(waiting.mode, EditingMode::SequentialSessions);
     app.cancel_queued_edit(&waiting.job_id, waiting.version)
         .unwrap();
     let activated = app.editing_activity(&fixture.specification_id).unwrap();
     assert!(!activated.mode_change_pending);
-    assert_eq!(activated.effective_mode, EditingMode::SequentialSessions);
+    assert_eq!(activated.effective_mode, EditingMode::ParallelSessions);
     assert_eq!(activated.generation, original.generation + 1);
     assert!(activated.paused, "mode changes do not resume paused queues");
     assert_eq!(
@@ -565,9 +565,9 @@ fn scheduling_pending_queue_mode_survives_reopen_and_can_be_cancelled_without_re
     drop(app);
     let app = fixture.app();
     let pending = app.editing_activity(&fixture.specification_id).unwrap();
-    assert!(pending.mode_change_pending);
-    assert_eq!(pending.effective_mode, EditingMode::SingleWorker);
-    assert_eq!(pending.generation, initial.generation);
+    assert!(!pending.mode_change_pending);
+    assert_eq!(pending.effective_mode, EditingMode::SequentialSessions);
+    assert_eq!(pending.generation, initial.generation + 1);
     assert!(pending.paused);
     let job = pending
         .jobs
@@ -582,7 +582,7 @@ fn scheduling_pending_queue_mode_survives_reopen_and_can_be_cancelled_without_re
         )
         .unwrap();
     assert!(!reverted.mode_change_pending);
-    assert_eq!(reverted.generation, initial.generation);
+    assert_eq!(reverted.generation, initial.generation + 2);
     let retained = reverted
         .jobs
         .iter()
@@ -590,7 +590,7 @@ fn scheduling_pending_queue_mode_survives_reopen_and_can_be_cancelled_without_re
         .unwrap();
     assert_eq!(
         (retained.version, retained.mode, retained.state),
-        (job.version, job.mode, job.state)
+        (job.version + 1, EditingMode::SingleWorker, job.state)
     );
     assert_eq!(retained.instruction, job.instruction);
 }
@@ -1067,7 +1067,21 @@ fn scheduling_uncertain_worker_context_requires_explicit_fresh_request() {
         .unwrap();
     let next = enqueue(&app, &fixture.conversation_id, None);
     let state = app.writer().unwrap();
-    let input = persistence::admission(&state.store.connection, &next.run_id).unwrap();
+    let mut input = persistence::admission(&state.store.connection, &next.run_id).unwrap();
+    input.worker_context_action(Some("Fresh")).unwrap();
+    let encoded = serde_json::to_string(&input).unwrap();
+    state
+        .store
+        .connection
+        .execute(
+            "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+            params![
+                next.run_id,
+                encoded,
+                crate::files::digest(encoded.as_bytes())
+            ],
+        )
+        .unwrap();
     let fresh = worker_context(&state, &next.run_id, &input.configuration)
         .unwrap()
         .unwrap();
@@ -1729,7 +1743,7 @@ fn scheduling_run_now_paused_cancellation_and_recovery_settle_without_replay() {
 
 #[test]
 fn scheduling_session_update_preserves_order_history_dependencies_and_latest_authority() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+    for mode in [EditingMode::SequentialSessions] {
         let fixture = ProposalFixture::new();
         let app = restart_in_mode(&fixture, mode);
         let first = enqueue(&app, &fixture.conversation_id, None);
@@ -1863,7 +1877,7 @@ fn scheduling_session_update_preserves_order_history_dependencies_and_latest_aut
 
 #[test]
 fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_frozen_authority() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+    for mode in [EditingMode::SequentialSessions] {
         let fixture = ProposalFixture::new();
         let app = restart_in_mode(&fixture, mode);
         let db = fixture.database();
@@ -1980,7 +1994,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
 
 #[test]
 fn scheduling_session_pending_mode_allows_waiting_chat_updates_and_personal_ask_only() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+    for mode in [EditingMode::SequentialSessions] {
         let fixture = ProposalFixture::new();
         let app = restart_in_mode(&fixture, mode);
         let old = enqueue(&app, &fixture.conversation_id, None);
@@ -2247,7 +2261,7 @@ fn scheduling_session_run_now_keeps_updated_admission_and_refreshes_only_authori
 fn scheduling_session_legacy_admissions_keep_frozen_scope_until_explicit_update() {
     for update in [false, true] {
         let fixture = ProposalFixture::new();
-        let app = restart_in_mode(&fixture, EditingMode::SingleWorker);
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
         action_tests::reply(&app, &fixture.conversation_id, "Legacy worker instruction");
         let old = enqueue(&app, &fixture.conversation_id, None);
         app.scheduling.stop_and_join().unwrap();
@@ -2801,7 +2815,7 @@ fn scheduling_failed_pause_write_is_reported_as_recovery_changed() {
 }
 
 /// Sets the stored state of `job` and the status of its run, as a dispatched job that ended.
-fn ended(app: &Workbench, job: &AgentRun, state: &str, status: AgentRunStatus) {
+pub(super) fn ended(app: &Workbench, job: &AgentRun, state: &str, status: AgentRunStatus) {
     let writer = app.writer().unwrap();
     writer
         .store
@@ -2817,7 +2831,7 @@ fn ended(app: &Workbench, job: &AgentRun, state: &str, status: AgentRunStatus) {
 }
 
 /// Takes one claim on the queue head without admitting a provider.
-fn claim(app: &Workbench, id: &str) -> dispatch::HeadClaim {
+pub(super) fn claim(app: &Workbench, id: &str) -> dispatch::HeadClaim {
     dispatch::claim_head(&app.writer().unwrap(), id).unwrap()
 }
 
@@ -3099,7 +3113,7 @@ fn scheduling_session_controls_owned_stop_cancels_capture_before_provider_and_ho
 
 #[test]
 fn scheduling_session_controls_dequeue_ask_is_atomic_and_preserves_siblings() {
-    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+    for mode in [EditingMode::SequentialSessions] {
         let fixture = ProposalFixture::new();
         let app = restart_in_mode(&fixture, mode);
         let first = enqueue(&app, &fixture.conversation_id, None);

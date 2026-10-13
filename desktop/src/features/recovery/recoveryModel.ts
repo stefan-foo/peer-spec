@@ -101,7 +101,7 @@ export function blockerTitle(blocker: RecoveryBlocker): string {
       : "Source change needs a decision";
   }
   if ("Creation" in kind) return "Specification creation failed";
-  return "A Codex run could not be recovered";
+  return "An agent run could not be recovered";
 }
 
 /** What the person can do about the blocker; the core's diagnostic is shown beside it. */

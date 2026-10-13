@@ -44,9 +44,14 @@ export function useAnchoredOverlay(
     window.addEventListener("resize", place);
     // Capture, because scroll events of inner panes do not bubble.
     window.addEventListener("scroll", place, true);
+    // An overlay whose content arrives after it opened (a card that loads its figures) is placed
+    // again at its new size, so one that grew does not run past the window edge.
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    if (overlay.current !== null) resized?.observe(overlay.current);
     return () => {
       window.removeEventListener("resize", place);
       window.removeEventListener("scroll", place, true);
+      resized?.disconnect();
     };
   }, [open, overlay, anchor, align, gap, side, inset]);
 }

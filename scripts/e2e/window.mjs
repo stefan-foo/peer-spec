@@ -78,6 +78,7 @@ const KEYS = {
   ArrowDown: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
   ArrowLeft: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
   ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
   ",": { key: ",", code: "Comma", keyCode: 188 },
 };
 
@@ -203,6 +204,19 @@ export class AppWindow {
     await this.#clickQuery({ name, role }, options);
   }
 
+  /** Moves the real mouse to a point of the window, in CSS pixels from its top-left corner. */
+  async hoverAt(x, y) {
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  }
+
+  /** Clicks a point of the window with the real mouse (a point inside a frame reaches the frame). */
+  async clickAt(x, y) {
+    const mouse = { x, y, button: "left", clickCount: 1 };
+    await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    await this.send("Input.dispatchMouseEvent", { type: "mousePressed", ...mouse });
+    await this.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...mouse });
+  }
+
   /** Types `text` into the focused element, as an input method commits it. */
   async type(text) {
     await this.send("Input.insertText", { text });
@@ -256,10 +270,15 @@ export class AppWindow {
   }
 
   async #clickQuery(query, options) {
+    // The element must also hold still for a few frames: a click read during a layout transition
+    // (a pane sliding away) lands where the element no longer is.
     const point = await this.waitUntil(`${describeQuery(query)} to be clickable`, async () => {
       const found = await this.#locate(query);
       if (!("x" in found)) throw new StepFailure(found.reason);
-      return found;
+      await this.evaluate(`new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 50))))`);
+      const again = await this.#locate(query);
+      if (!("x" in again) || again.x !== found.x || again.y !== found.y) throw new StepFailure(`${describeQuery(query)} is still moving`);
+      return again;
     }, options);
     const mouse = { x: point.x, y: point.y, button: "left", clickCount: 1 };
     await this.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });

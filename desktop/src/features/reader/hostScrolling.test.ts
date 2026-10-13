@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DocumentHeightOrder, parseDocumentHeight, revealScrollTop, trailingSpace } from "./hostScrolling";
+import { DocumentHeightOrder, parseDocumentHeight, trailingSpace } from "./hostScrolling";
 
 function heightReport(sequence: number, height: number, scrollTo: number | null = null) {
   const report = parseDocumentHeight({ generation: "1", sequence, height, scrollTo, smooth: false });
@@ -52,35 +52,19 @@ describe("DocumentHeightOrder", () => {
 });
 
 describe("trailingSpace", () => {
-  it("keeps one view of room after the document while a card is wanted", () => {
+  it("keeps one view of room after the document while a discussion is open", () => {
     expect(trailingSpace(0, true, 0, 700, 3000)).toBe(700);
     expect(trailingSpace(700, true, 2900, 650, 3000)).toBe(650);
   });
 
-  it("shrinks only as the reader scrolls out of the room once the card is gone, so the view does not jump", () => {
+  it("shrinks only as the reader scrolls out of the room once the discussion is closed, so the view does not jump", () => {
     // Scrolled to the end, 500 px into the room: closing keeps exactly that much.
     expect(trailingSpace(700, false, 2800, 700, 3000)).toBe(500);
     // Scrolling back up gives the rest back.
     expect(trailingSpace(500, false, 2500, 700, 3000)).toBe(200);
     expect(trailingSpace(200, false, 1000, 700, 3000)).toBe(0);
-    // It never grows again without a card.
+    // It never grows again without an open discussion.
     expect(trailingSpace(100, false, 2900, 700, 3000)).toBe(100);
     expect(trailingSpace(0, false, 2900, 700, 3000)).toBe(0);
-  });
-});
-
-describe("revealScrollTop", () => {
-  it("leaves a card that is in view where it is", () => {
-    expect(revealScrollTop(300, 500, 0, 700)).toBeNull();
-  });
-
-  it("scrolls a card that reaches below the view up to its bottom, where the composer is", () => {
-    expect(revealScrollTop(600, 900, 0, 700)).toBe(208);
-    // Taller than the view: its bottom still wins.
-    expect(revealScrollTop(100, 1000, 0, 700)).toBe(308);
-  });
-
-  it("scrolls a card above the view down to its top", () => {
-    expect(revealScrollTop(1000, 1200, 1100, 700)).toBe(992);
   });
 });

@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { runAppCommand } from "../../app/appCommands";
 import { Icon, IconButton, InlineNotice, LoadingStatus, MenuPopup } from "../../components";
@@ -8,16 +8,25 @@ import { useComposerSession, useComposerSnapshot } from "../composer/ComposerSes
 import { useHome } from "./HomeState";
 import { chooseProjectReason, chosenProject, projectMenuActions } from "./startComposerModel";
 
-/** The prompt of the empty start field. */
-const startPlaceholder = "Start a discussion…";
+/** The prompt of the empty start field on Home: two examples of what the agent can do (prototype). */
+const homePlaceholder =
+  'Tell the agent what you need, e.g. "Draft a spec for cash-out limits" or "Which specs still use offset paging?"';
+
+/** The prompt of a project page's field. */
+function projectPlaceholder(label: string): string {
+  return `Tell the agent what you need in ${label}, e.g. "Draft a spec for usage limits"`;
+}
 
 /**
- * Home's start composer (SPEC-014 D11, REQ-076.3–076.5): the discussion composer as a card, with
- * the project it starts in as the first control of its row. The project menu lists every loaded
- * project and ends with Open project…. Posting creates a project discussion through the composer's
- * own path and calls `onPosted`, which opens it on its project page. Until a project is chosen the
- * field takes text but Send waits, and the text moves into the chosen project's composer. Each
- * project keeps its own unposted discussion (the core's draft), through navigation and restart.
+ * The start composer of Home and a project page (SPEC-014 D11, SPEC-015 D6, REQ-076.3–076.5): the
+ * discussion composer as a card with no mode control, because everything typed goes to the agent,
+ * which answers or drafts a new specification. On Home the project it starts in is the first
+ * control of its row; its menu lists every loaded project and ends with Open project…. A project
+ * page passes no `onChooseProject`: its project is the page's. Posting creates a project discussion
+ * through the composer's own path and calls `onPosted`, which opens it on its project page. Until
+ * a project is chosen the field takes text but Send waits, and the text moves into the chosen
+ * project's composer. Each project keeps its own unposted discussion (the core's draft), through
+ * navigation and restart.
  */
 export function StartComposer({
   projects,
@@ -29,7 +38,8 @@ export function StartComposer({
   projects: ReadonlyArray<ProjectRow> | null;
   /** The chosen project; one that is no longer loaded counts as none. */
   projectId: string | null;
-  onChooseProject: (projectId: string) => void;
+  /** Chooses another project in the menu; absent where the project is fixed (a project page). */
+  onChooseProject?: (projectId: string) => void;
   /** The core recorded the first message: the new project discussion `receipt.conversation_id`. */
   onPosted: (projectId: string, receipt: SubmitReceipt) => void;
 }) {
@@ -44,7 +54,10 @@ export function StartComposer({
   }, [chosenId, startDrafts]);
   const start = chosenId === null ? undefined : startDrafts.of(chosenId);
 
-  const selector = <ProjectSelector projects={projects ?? []} project={project} onChoose={onChooseProject} />;
+  const selector =
+    onChooseProject === undefined ? undefined : (
+      <ProjectSelector projects={projects ?? []} project={project} onChoose={onChooseProject} />
+    );
   if (projects === null && projectId !== null) {
     return (
       <div className="home-start-composer">
@@ -55,7 +68,7 @@ export function StartComposer({
     );
   }
   if (project === null) {
-    return <UnboundComposer selector={selector} />;
+    return <UnboundComposer selector={selector} placeholder={homePlaceholder} />;
   }
   if (start === undefined) {
     return (
@@ -80,6 +93,7 @@ export function StartComposer({
       key={start.draft.id}
       draft={start.draft}
       selector={selector}
+      placeholder={onChooseProject === undefined ? projectPlaceholder(project.label) : homePlaceholder}
       onPosted={(receipt) => {
         startDrafts.posted(project.id, start.draft.id);
         onPosted(project.id, receipt);
@@ -92,15 +106,21 @@ export function StartComposer({
 function ProjectStartComposer({
   draft,
   selector,
+  placeholder,
   onPosted,
 }: {
   draft: Draft;
   selector: ReactNode;
+  placeholder: string;
   onPosted: (receipt: SubmitReceipt) => void;
 }) {
   const { unboundText, setUnboundText } = useHome();
   const session = useComposerSession(draft);
   const snapshot = useComposerSnapshot(session);
+  // Everything typed here addresses the agent (D6), whatever mode the saved draft holds.
+  useEffect(() => {
+    if (snapshot.loaded && snapshot.mode !== "agent") session.setMode("agent");
+  }, [snapshot.loaded, snapshot.mode, session]);
   const [focusRequest, setFocusRequest] = useState(0);
   useEffect(() => {
     if (!snapshot.loaded || unboundText.trim() === "") return;
@@ -114,7 +134,7 @@ function ProjectStartComposer({
       <Composer
         draft={draft}
         presentation="start"
-        placeholder={startPlaceholder}
+        placeholder={placeholder}
         leading={selector}
         focusRequest={focusRequest}
         onPosted={onPosted}
@@ -128,16 +148,17 @@ function ProjectStartComposer({
  * for a project and says why in its tooltip. There is no draft yet, because a draft belongs to a project; the text
  * is kept by Home and moves into the project's composer when one is chosen.
  */
-function UnboundComposer({ selector }: { selector: ReactNode }) {
+function UnboundComposer({ selector, placeholder }: { selector: ReactNode; placeholder: string }) {
   const { unboundText, setUnboundText } = useHome();
+  const reason = useId();
   return (
     <div className="home-start-composer">
       <div className="composer" data-presentation="start">
         <div className="composer-field">
           <textarea
             className="composer-input"
-            aria-label="Comment"
-            placeholder={startPlaceholder}
+            aria-label="Message"
+            placeholder={placeholder}
             spellCheck
             rows={2}
             value={unboundText}
@@ -149,6 +170,10 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
         <div className="composer-controls">
           {selector}
           <span className="composer-controls-spacer" />
+          {/* The reason is read with the disabled Send; sighted users get it as the tooltip. */}
+          <span id={reason} className="ps-visually-hidden">
+            {chooseProjectReason}
+          </span>
           <IconButton
             variant="prominent"
             size="small"
@@ -156,6 +181,7 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
             title={chooseProjectReason}
             icon={<Icon name="send" size={12} />}
             disabled
+            aria-describedby={reason}
           />
         </div>
       </div>
@@ -165,7 +191,7 @@ function UnboundComposer({ selector }: { selector: ReactNode }) {
 
 /**
  * The project the discussion starts in, as a compact pop-up in the composer's control row: the
- * project's name (or "Choose project") with a folder glyph and a chevron. Its menu lists every
+ * project's name (or "Choose project") with a chevron. Its menu lists every
  * loaded project, the chosen one checked, then Open project…, which runs the Add project flow
  * (the sidebar selects the added project, which chooses it here too).
  */
@@ -206,7 +232,6 @@ function ProjectSelector({
           }
         }}
       >
-        <Icon name="project" size={12} />
         <span className="home-project-label">{project?.label ?? "Choose project"}</span>
         <Icon name="menu" size={10} />
       </button>

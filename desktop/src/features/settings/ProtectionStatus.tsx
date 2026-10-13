@@ -1,13 +1,15 @@
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 
 import { useSettingsChanged } from "../../app/useSettingsChanged";
-import { Button, InfoButton, InlineNotice } from "../../components";
+import { Button, InlineNotice } from "../../components";
 import type { ContainmentStatusView } from "../../generated/bindings";
 import { containmentStatus } from "../../ipc/agentSettings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
 import { ContainmentMatrix, EnforcementTag } from "../agent/ContainmentMatrix";
 import { operatingSystemLabel } from "../agent/runPresentation";
+import { Searchable } from "./Searchable";
+import { SettingsSection } from "./SettingsSection";
 import "../agent/agent.css";
 
 const info = {
@@ -15,6 +17,9 @@ const info = {
   details:
     "What new agent contexts get on this computer, from the core: the policy version and the label each protection is expected to have. Before every session Peer Spec checks these rules with a short test inside Codex’s sandbox and refuses the turn naming any that fails; a run’s details show what that check verified. Checking here asks Codex for its sandbox and integration settings only. It starts no agent turn and no test.",
 };
+
+/** What the Settings search matches the protection card by. */
+export const protectionSearchTerms = ["Protection"] as const;
 
 /** What the page knows about the last check. */
 type Check =
@@ -76,35 +81,37 @@ export function ProtectionStatus(): ReactElement {
   }, []);
 
   return (
-    <>
-      <div className="settings-heading">
-        <h3>Protection</h3>
-        <InfoButton title={info.title} details={info.details} />
-      </div>
-      <div className="settings-protection-line">
-        {check.kind === "ready" && check.status.expected.weakest_label !== null && (
-          <>
-            {/* Without Codex's answer the label is the matrix's alone, not a verified result. */}
-            {!("Unavailable" in check.status.provider) && (
-              <EnforcementTag enforcement={check.status.expected.weakest_label} />
-            )}
-            <span className="settings-secondary">
-              {`Policy ${String(check.status.expected.policy_version)} on ${operatingSystemLabel(check.status.expected.operating_system)}`}
-            </span>
-          </>
+    <Searchable terms={protectionSearchTerms}>
+      <SettingsSection
+        title="Protection"
+        description="The limits the operating system enforces for agent runs."
+        info={info}
+      >
+        <div className="settings-protection-line">
+          {check.kind === "ready" && check.status.expected.weakest_label !== null && (
+            <>
+              {/* Without Codex's answer the label is the matrix's alone, not a verified result. */}
+              {!("Unavailable" in check.status.provider) && (
+                <EnforcementTag enforcement={check.status.expected.weakest_label} />
+              )}
+              <span className="settings-secondary">
+                {`Policy ${String(check.status.expected.policy_version)} on ${operatingSystemLabel(check.status.expected.operating_system)}`}
+              </span>
+            </>
+          )}
+          {check.kind === "checking" && <span className="settings-secondary">Checking…</span>}
+          <span className="settings-spacer" />
+          {check.kind === "checking" && <Button onClick={cancel}>Cancel</Button>}
+          <Button disabled={check.kind === "checking"} onClick={start}>
+            {check.kind === "ready" || check.kind === "failed" ? "Check again" : "Check protection"}
+          </Button>
+        </div>
+        {check.kind === "failed" && (
+          <InlineNotice title="Protection could not be read">{check.message}</InlineNotice>
         )}
-        {check.kind === "checking" && <span className="settings-secondary">Checking…</span>}
-        <span className="settings-spacer" />
-        {check.kind === "checking" && <Button onClick={cancel}>Cancel</Button>}
-        <Button disabled={check.kind === "checking"} onClick={start}>
-          {check.kind === "ready" || check.kind === "failed" ? "Check again" : "Check protection"}
-        </Button>
-      </div>
-      {check.kind === "failed" && (
-        <InlineNotice title="Protection could not be read">{check.message}</InlineNotice>
-      )}
-      {check.kind === "ready" && <ProtectionResult status={check.status} stale={check.stale} />}
-    </>
+        {check.kind === "ready" && <ProtectionResult status={check.status} stale={check.stale} />}
+      </SettingsSection>
+    </Searchable>
   );
 }
 

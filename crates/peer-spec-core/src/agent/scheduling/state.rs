@@ -53,6 +53,53 @@ pub(crate) fn options(
 ) -> Result<(EditingOptions, bool), WorkbenchError> {
     options_at(&store.connection, specification_id)
 }
+
+/// Schema 26 → 27: independent edit approval, in the store's transactional upgrade. Legacy rows
+/// follow the app preference; snapshots written by the earlier SPEC-015 pass move their approval
+/// field into the column without changing the remaining choices. Invalid approval is refused.
+pub(crate) fn upgrade_to_27(connection: &rusqlite::Connection) -> Result<(), WorkbenchError> {
+    let invalid: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM editing_specs WHERE options IS NOT NULL
+             AND json_type(options,'$.automatically_apply_edits') NOT IN('null','true','false'))
+         OR EXISTS(SELECT 1 FROM editing_defaults
+             WHERE json_type(options,'$.automatically_apply_edits') IS NOT NULL
+             AND json_type(options,'$.automatically_apply_edits') != 'null')",
+        [],
+        |r| r.get(0),
+    )?;
+    if invalid {
+        return Err(WorkbenchError::InvalidInput(
+            "Invalid stored automatic edit approval. Nothing was upgraded.".into(),
+        ));
+    }
+    connection.execute_batch(
+        "ALTER TABLE editing_specs ADD COLUMN automatically_apply_edits INTEGER CHECK(automatically_apply_edits IN(0,1));
+         UPDATE editing_specs SET automatically_apply_edits=json_extract(options,'$.automatically_apply_edits'),
+             options=json_remove(options,'$.automatically_apply_edits')
+             WHERE options IS NOT NULL AND json_type(options,'$.automatically_apply_edits') IS NOT NULL;
+         UPDATE editing_defaults SET options=json_remove(options,'$.automatically_apply_edits')
+             WHERE json_type(options,'$.automatically_apply_edits') = 'null';",
+    )?;
+    Ok(())
+}
+
+/// The specification's approval for edits admitted now: its own override, else the app's agent
+/// edit preference, as (override, effective). Existing captures retain their authority.
+pub(crate) fn automatically_apply_edits(
+    store: &Store,
+    specification_id: &str,
+) -> Result<(Option<bool>, bool), WorkbenchError> {
+    let own: Option<bool> = store.connection.query_row(
+        "SELECT automatically_apply_edits FROM editing_specs WHERE specification_id=?1",
+        [specification_id],
+        |r| r.get(0),
+    )?;
+    let effective = match own {
+        Some(value) => value,
+        None => crate::preferences::agent_edit_preferences(store)?.automatically_apply,
+    };
+    Ok((own, effective))
+}
 /// [`options`] through any connection, so a read can resolve a specification's effective options
 /// without the writer.
 pub(crate) fn options_at(
@@ -154,8 +201,9 @@ fn activate_specification(store: &Store, id: &str) -> Result<(), WorkbenchError>
     tx.commit()?;
     Ok(())
 }
-/// Activates a selected mode only after existing editing, review and recovery work has settled.
-/// This does not start providers, resume queues or rewrite immutable jobs; callers own lifecycle writes.
+/// Activates a selected mode after active editing, review and recovery work settles.
+/// One session transitions retain waiting jobs under the new execution mode and clear worker continuity.
+/// Frozen submission authority is unchanged; no providers start and paused queues stay paused.
 pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), WorkbenchError> {
     settle_parallel_jobs(store, id)?;
     let pending: bool = store.connection.query_row(
@@ -178,16 +226,22 @@ pub(crate) fn settle_mode_transition(store: &Store, id: &str) -> Result<(), Work
     // evidence (an active run, a pending proposal), which also covers Parallel sessions that
     // have no job row, so a job the paused claim has not settled yet does not hold the switch.
     let work_remains: bool = store.connection.query_row(
-        &format!("SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.session_stop_until IS NOT NULL OR j.state IN('Queued','NeedsResubmission','RecoveryRequired','NeedsClarification') OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
-         OR EXISTS(SELECT 1 FROM conversations origin JOIN agent_runs r ON r.conversation_id=origin.id LEFT JOIN agent_admissions a ON a.run_id=r.id LEFT JOIN agent_captures c ON c.run_id=r.id WHERE origin.specification_id=?1 AND json_extract(r.snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying') AND COALESCE(json_extract(a.input,'$.manifest.action.intent'),json_extract(c.manifest,'$.action.intent'))='RequestEdit')
+        &format!("SELECT EXISTS(SELECT 1 FROM editing_jobs j JOIN agent_runs r ON r.id=j.id WHERE j.specification_id=?1 AND (j.session_stop_until IS NOT NULL OR j.state IN('RecoveryRequired','NeedsClarification') OR (j.state IN('Queued','NeedsResubmission') AND NOT EXISTS(SELECT 1 FROM editing_specs e WHERE e.specification_id=?1 AND (e.selected_mode='SingleWorker' OR e.effective_mode='SingleWorker'))) OR (j.state='Running' AND json_extract(r.snapshot,'$.status')='Queued')))
+         OR EXISTS(SELECT 1 FROM conversations origin JOIN agent_runs r ON r.conversation_id=origin.id LEFT JOIN agent_admissions a ON a.run_id=r.id LEFT JOIN agent_captures c ON c.run_id=r.id WHERE origin.specification_id=?1 AND json_extract(r.snapshot,'$.status') IN('Preparing','Running','WaitingForAnswers','Applying') AND (COALESCE(json_extract(a.input,'$.manifest.action.intent'),json_extract(c.manifest,'$.action.intent'))='RequestEdit' OR EXISTS(SELECT 1 FROM editing_specs e WHERE e.specification_id=?1 AND (e.selected_mode='SingleWorker' OR e.effective_mode='SingleWorker'))))
          OR EXISTS(SELECT 1 FROM conversations origin JOIN proposals p ON p.conversation_id=origin.id WHERE origin.specification_id=?1 AND {} AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=p.conversation_id))
          OR EXISTS(SELECT 1 FROM source_reservations WHERE specification_id=?1)",
             crate::review::presentation::CURRENT_OUTSTANDING_PROPOSAL),
         [id], |row| row.get(0),
     )?;
     if !work_remains {
+        // Mode changes involving One session retain waiting identities and frozen authority.
+        // Only their execution policy changes; dispatch selects the current context and generation.
         store.connection.execute(
-            "UPDATE editing_specs SET effective_mode=selected_mode,generation=generation+1,revision=revision+1 WHERE specification_id=?1 AND effective_mode!=selected_mode",
+            "UPDATE editing_jobs SET mode=(SELECT selected_mode FROM editing_specs WHERE specification_id=?1),version=version+1 WHERE specification_id=?1 AND state IN('Queued','NeedsResubmission') AND EXISTS(SELECT 1 FROM editing_specs WHERE specification_id=?1 AND (selected_mode='SingleWorker' OR effective_mode='SingleWorker'))",
+            [id],
+        )?;
+        store.connection.execute(
+            "UPDATE editing_specs SET effective_mode=selected_mode,generation=generation+1,revision=revision+1,worker_context_id=NULL,worker_configuration=NULL,worker_provider_thread_id=NULL WHERE specification_id=?1 AND effective_mode!=selected_mode",
             [id],
         )?;
     }
@@ -205,6 +259,14 @@ pub(crate) fn require_editing_admission(store: &Store, id: &str) -> Result<(), W
         |row| row.get(0),
     )?;
     if pending {
+        let one_session: bool = store.connection.query_row(
+            "SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        if one_session {
+            return Ok(());
+        }
         return Err(WorkbenchError::ModeChangePending("Finish or withdraw the existing editing requests and resolve their changes before submitting work in the selected mode. Personal Ask remains available.".into()));
     }
     Ok(())
@@ -398,6 +460,7 @@ pub(super) fn activity(
             run,
             proposal_id,
             queue_position: None,
+            session_position: None,
             needs_attention: false,
             can_run_now: false,
             can_move_earlier: false,
@@ -407,7 +470,10 @@ pub(super) fn activity(
             can_resume: false,
             prerequisite_choices: Vec::new(),
         };
-        if job.mode == EditingMode::ParallelSessions && !job.run.status.is_active() {
+        if job.mode == EditingMode::ParallelSessions
+            && !job.run.status.is_active()
+            && job.run.status != AgentRunStatus::Queued
+        {
             job.state = settlement(state, &job)?;
         }
         jobs.push(job);
@@ -459,6 +525,7 @@ pub(super) fn activity(
             run,
             proposal_id,
             queue_position: None,
+            session_position: None,
             needs_attention: false,
             can_run_now: false,
             can_move_earlier: false,
@@ -480,6 +547,8 @@ pub(super) fn activity(
         |r| r.get(0),
     )?;
     let (options, uses_app_default) = options(&state.store, Some(id))?;
+    let (automatically_apply_edits_override, automatically_apply_edits) =
+        automatically_apply_edits(&state.store, id)?;
     let compact_context = worker_provider(&state.store, &options)?.map(|p| p.compact_context());
     let effective_mode: EditingMode = decoded(effective.clone())?;
     let blocker = super::presentation::annotate(
@@ -511,6 +580,8 @@ pub(super) fn activity(
         mode_change_pending: effective != selected,
         options,
         uses_app_default,
+        automatically_apply_edits,
+        automatically_apply_edits_override,
         jobs,
         blocker,
         context_events,

@@ -2,16 +2,12 @@ import { describe, expect, it } from "vitest";
 
 import type { DiscussionSummary, Draft } from "../../generated/bindings";
 import {
-  type SpecificationViews,
   discussionEntries,
-  discussionsLayout,
   entryId,
-  firstEntryId,
   groupHeadingAt,
+  inPlace,
   needsYouCountLabel,
-  toggledView,
-  viewOf,
-  withView,
+  openDiscussionCount,
 } from "./discussionsViewModel";
 
 const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): DiscussionSummary => ({
@@ -38,25 +34,6 @@ const summary = (id: string, overrides: Partial<DiscussionSummary> = {}): Discus
 const draft = (id: string, conversationId: string | null = null): Draft =>
   ({ id, conversation_id: conversationId, scope: "Global" }) as unknown as Draft;
 
-describe("the two views of a specification", () => {
-  it("shows Document until a specification is switched, and toggling twice returns to it", () => {
-    const none: SpecificationViews = new Map();
-    expect(viewOf(none, "s1")).toBe("document");
-    expect(viewOf(none, null)).toBe("document");
-    const once = withView(none, "s1", toggledView(viewOf(none, "s1")));
-    expect(viewOf(once, "s1")).toBe("discussions");
-    const twice = withView(once, "s1", toggledView(viewOf(once, "s1")));
-    expect(viewOf(twice, "s1")).toBe("document");
-  });
-
-  it("keeps each specification's view apart, and keeps the map when nothing changes", () => {
-    const views = withView(new Map(), "s1", "discussions");
-    expect(viewOf(views, "s2")).toBe("document");
-    expect(withView(views, "s1", "discussions")).toBe(views);
-    expect(viewOf(withView(views, "s2", "discussions"), "s1")).toBe("discussions");
-  });
-});
-
 describe("the one list", () => {
   it("lists Needs you, then unposted and open discussions, then Resolved, each discussion once", () => {
     const entries = discussionEntries(
@@ -81,27 +58,31 @@ describe("the one list", () => {
     ]);
   });
 
-  it("leaves Resolved out while it is not shown and selects the first row when none is", () => {
+  it("leaves Resolved out while it is not shown", () => {
     const entries = discussionEntries([], [summary("a"), summary("b")], null, []);
     expect(entries.map(entryId)).toEqual(["a", "b"]);
     expect(groupHeadingAt(entries, 0)).toBe("Open");
-    expect(firstEntryId(entries)).toBe("a");
-    expect(firstEntryId([])).toBeNull();
   });
 
-  it("counts what needs the person for the Discussions tab", () => {
+  it("keeps the rows of the chosen place", () => {
+    expect(inPlace("all", "Inline", "design.md", "requirements.md")).toBe(true);
+    expect(inPlace("specification", "Global", null, "requirements.md")).toBe(true);
+    expect(inPlace("specification", "Inline", "requirements.md", "requirements.md")).toBe(false);
+    expect(inPlace("document", "Inline", "requirements.md", "requirements.md")).toBe(true);
+    expect(inPlace("document", "Inline", "design.md", "requirements.md")).toBe(false);
+    expect(inPlace("document", "Inline", null, null)).toBe(false);
+    expect(inPlace("document", "Global", null, "requirements.md")).toBe(false);
+  });
+
+  it("counts what needs the person for the panel toggle", () => {
     expect(needsYouCountLabel(0, false)).toBeNull();
     expect(needsYouCountLabel(2, false)).toBe("2");
     expect(needsYouCountLabel(50, true)).toBe("50+");
   });
-});
 
-describe("the layout for the content width", () => {
-  it("is one column below 760 px and never needs the sidebar to give way", () => {
-    expect(discussionsLayout(619)).toEqual({ kind: "single" });
-    expect(discussionsLayout(759)).toEqual({ kind: "single" });
-    expect(discussionsLayout(760)).toEqual({ kind: "split", listWidth: 300 });
-    expect(discussionsLayout(919)).toEqual({ kind: "split", listWidth: 300 });
-    expect(discussionsLayout(1219)).toEqual({ kind: "split", listWidth: 340 });
+  it("counts the open discussions of the panel's title once each", () => {
+    const needs = [summary("q"), summary("p")];
+    expect(openDiscussionCount(needs, [summary("p"), summary("a")])).toBe(3);
+    expect(openDiscussionCount([], [])).toBe(0);
   });
 });

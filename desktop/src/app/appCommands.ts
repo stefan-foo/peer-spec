@@ -18,7 +18,10 @@ export type AppCommand =
   | "refresh_project"
   | "search_projects"
   | "toggle_sidebar"
-  | "toggle_discussions"
+  | "toggle_discussions_panel"
+  | "expand_thread"
+  | "switch_specification"
+  | "show_repositories"
   | "show_notifications"
   | "show_activity"
   | "find_in_document"
@@ -43,12 +46,16 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   rename_project: { key: "r", shift: true },
   close_project: { key: "delete", shift: true },
   refresh_project: { key: "r" },
-  search_projects: { key: "f", alt: true },
-  toggle_sidebar: { key: "s", alt: true },
-  // The panel commands are keyboard-only until `menu.rs` lists them.
-  toggle_discussions: { key: "d", shift: true },
-  show_notifications: { key: "n", shift: true },
-  show_activity: { key: "a", shift: true },
+  search_projects: { key: "f", shift: true },
+  toggle_sidebar: { key: "b" },
+  // These panel and navigation commands are keyboard-only until `menu.rs` lists them.
+  toggle_discussions_panel: { key: "d", shift: true },
+  expand_thread: { key: "enter", shift: true },
+  switch_specification: { key: "p" },
+  show_repositories: { key: "b", shift: true },
+  // View menu accelerators, kept in sync with `menu.rs`.
+  show_notifications: { key: "a", shift: true },
+  show_activity: { key: "n", shift: true },
   find_in_document: { key: "f" },
   find_next: { key: "g" },
   find_previous: { key: "g", shift: true },
@@ -75,9 +82,12 @@ export const appCommandLabels: Readonly<Record<AppCommand, string>> = {
   close_project: "Close project",
   refresh_project: "Refresh project",
   search_projects: "Search projects and specifications",
-  toggle_sidebar: "Show or hide sidebar",
-  toggle_discussions: "Show document or discussions",
-  show_notifications: "Show agent status",
+  toggle_sidebar: "Toggle navigator",
+  expand_thread: "Expand thread",
+  toggle_discussions_panel: "Show or hide discussions",
+  switch_specification: "Switch specification…",
+  show_repositories: "Git branches and worktrees…",
+  show_notifications: "Agent work",
   show_activity: "Show edit history",
   find_in_document: "Find in document",
   find_next: "Find next",
@@ -162,7 +172,7 @@ function register(command: AppCommand, handler: () => void): () => void {
 }
 
 /**
- * Whether a modal dialog (a sheet, Settings, the command palette) is open. Every dialog of the
+ * Whether a modal dialog (a sheet or the command palette) is open. Every dialog of the
  * interface is a modal `<dialog>`, which owns the keyboard while it is open.
  */
 function modalDialogOpen(): boolean {
@@ -170,6 +180,14 @@ function modalDialogOpen(): boolean {
 }
 
 function run(requested: AppCommand, source: CommandSource): void {
+  // Settings keeps the workspace mounted; its commands must not mutate that workspace underneath.
+  if (
+    requested !== "quit" &&
+    requested !== "open_settings" &&
+    document.querySelector(".settings-view") !== null
+  ) {
+    return;
+  }
   // A modal dialog suspends the application's shortcuts and menu commands, so nothing acts behind
   // it. Quit still works: it asks about unsaved work in a dialog of its own. The dialog's own
   // controls (the palette running a command it was asked for) are `interface` requests.

@@ -99,13 +99,14 @@ fn editing_action_is_named_by_the_selected_mode_not_the_effective_one() {
 }
 
 #[test]
-fn only_agent_mode_in_an_ordered_specification_queues_the_next_submission() {
+fn ordered_edits_and_one_session_asks_queue_the_next_submission() {
     for (mode, effective, queued) in [
         (Comment, SequentialSessions, false),
         (Ask, SequentialSessions, false),
         (Agent, ParallelSessions, false),
         (Agent, SequentialSessions, true),
         (Agent, SingleWorker, true),
+        (Ask, SingleWorker, true),
     ] {
         assert_eq!(
             compose(&facts(mode, effective)).next_submission_queued,
@@ -309,14 +310,14 @@ fn the_selection_prefers_the_saved_choice_then_the_worker_override_for_worker_su
     // The discussion's explicit choice wins over the override.
     facts.preferences.model = saved("saved-model", "low");
     assert_eq!(selection(&facts).model, ModelRef::codex("saved-model"));
-    // A non-worker submission ignores the override and uses the defaults.
+    // Ask joins the same worker and uses its override too.
     facts.preferences.model = None;
     facts.preferences.mode = Ask;
     assert_eq!(
         selection(&facts),
         ComposerSelection {
-            model: crate::agent::ModelRef::codex("default-model"),
-            reasoning_effort: "medium".into()
+            model: crate::agent::ModelRef::codex("worker-model"),
+            reasoning_effort: "xhigh".into()
         }
     );
     facts.preferences.mode = Agent;

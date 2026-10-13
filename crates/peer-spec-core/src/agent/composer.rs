@@ -154,10 +154,13 @@ pub(super) struct ComposerFacts {
 pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let mode = facts.preferences.mode;
     let agent = mode == DiscussionComposerMode::Agent;
-    let queues = agent && facts.effective_mode != EditingMode::ParallelSessions;
+    let queues = (agent && facts.effective_mode != EditingMode::ParallelSessions)
+        || (mode == DiscussionComposerMode::Ask
+            && facts.effective_mode == EditingMode::SingleWorker);
     let submits_work = facts.selected_mode == EditingMode::SingleWorker;
     let mode_change_pending = facts.selected_mode != facts.effective_mode;
-    let is_worker_submission = agent && facts.effective_mode == EditingMode::SingleWorker;
+    let is_worker_submission = (agent || mode == DiscussionComposerMode::Ask)
+        && facts.effective_mode == EditingMode::SingleWorker;
     let selection = match &facts.provider {
         Provider::NoneEnabled | Provider::NotConfigured => None,
         Provider::Configured { configuration, .. } => {
@@ -182,7 +185,11 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
     let steers = facts.has_active_personal_run && !queues && !(agent && submits_work);
     let send_unavailable = if mode == DiscussionComposerMode::Comment || steers {
         None
-    } else if agent && mode_change_pending && facts.waiting_job_id.is_none() {
+    } else if agent
+        && mode_change_pending
+        && facts.waiting_job_id.is_none()
+        && facts.effective_mode != EditingMode::SingleWorker
+    {
         Some(SendUnavailableReason::ModeChangePending {
             selected_mode: facts.selected_mode,
         })

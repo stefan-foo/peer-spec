@@ -7,13 +7,14 @@ import type { DocumentEntry } from "../generated/bindings";
  * and whether a file is Markdown all come from the core's {@link DocumentEntry} list, and nothing
  * here assumes a specification has any particular file.
  *
- * The one convention is a presentation default: when a specification has top-level
+ * The one convention is a presentation default: when a specification has top-level `README.md`,
  * `requirements.md`, `design.md` or `tasks.md`, they come first, in that order, and the bar offers
  * them as quick tabs. Specifications written to other formats simply have none of them.
  */
 
 /** The conventional documents, in the order they are shown first, with the label of their quick tab. */
 const conventionalDocuments: readonly { path: string; label: string }[] = [
+  { path: "README.md", label: "README" },
   { path: "requirements.md", label: "Requirements" },
   { path: "design.md", label: "Design" },
   { path: "tasks.md", label: "Tasks" },

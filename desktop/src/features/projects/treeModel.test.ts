@@ -6,7 +6,7 @@ import type {
   ProjectRow,
   SpecificationRow,
 } from "../../generated/bindings";
-import { catalogTree, documentToOpen, specificationShownInDocument, visibleRows } from "./treeModel";
+import { type CatalogSelection, catalogTree, documentToOpen, visibleRows } from "./treeModel";
 
 function specification(id: string, projectId: string | null): SpecificationRow {
   return {
@@ -38,7 +38,7 @@ function presentation(projects: ProjectRow[], standalone: SpecificationRow[] = [
   return { catalog_generation: 1, projects, standalone_specs: standalone, archived: [] };
 }
 
-const compact = { searching: false, expandedLists: new Set<string>(), selection: null, documents: null };
+const compact = { searching: false, expandedLists: new Set<string>(), selection: null };
 
 describe("catalogTree", () => {
   it("keeps the core's order and shows five specifications with Show more", () => {
@@ -84,59 +84,13 @@ describe("catalogTree", () => {
   });
 });
 
-describe("document rows", () => {
-  const entry = (relative_path: string): DocumentEntry => ({
-    relative_path,
-    title: relative_path,
-    kind: "Markdown",
-    size: 1,
-  });
-  it("lists the selected specification's documents in the core's order, then its skipped entries, and no other's", () => {
-    const listing = {
-      specificationId: "a-s0",
-      documents: {
-        kind: "loaded" as const,
-        entries: [entry("requirements.md"), entry("design.md")],
-        warnings: ["notes/Locked.md: access is denied"],
-      },
-    };
-    const [first, second] =
-      catalogTree(presentation([project("a", 2)]), {
-        ...compact,
-        selection: { kind: "document", specificationId: "a-s0", path: "design.md" },
-        documents: listing,
-      })[0]?.children ?? [];
-    expect(
-      first?.children.map((child) =>
-        child.row.kind === "document" ? child.row.document.relative_path : child.row,
-      ),
-    ).toEqual([
-      "requirements.md",
-      "design.md",
-      { kind: "notice", message: "notes/Locked.md: access is denied" },
-    ]);
-    expect(second?.children).toEqual([]);
-  });
-
-  it("shows a notice while loading, when empty and on failure", () => {
-    const loading = catalogTree(presentation([project("a", 1)]), {
-      ...compact,
-      selection: { kind: "specification", id: "a-s0" },
-      documents: { specificationId: "a-s0", documents: { kind: "loading" } },
-    })[0]?.children[0]?.children[0]?.row;
-    expect(loading).toEqual({ kind: "notice", message: "Loading files…" });
-    const empty = catalogTree(presentation([project("a", 1)]), {
-      ...compact,
-      selection: { kind: "specification", id: "a-s0" },
-      documents: { specificationId: "a-s0", documents: { kind: "loaded", entries: [], warnings: [] } },
-    })[0]?.children[0]?.children[0]?.row;
-    expect(empty).toEqual({ kind: "notice", message: "No supported files" });
-    const failed = catalogTree(presentation([project("a", 1)]), {
-      ...compact,
-      selection: { kind: "specification", id: "a-s0" },
-      documents: { specificationId: "a-s0", documents: { kind: "failed", message: "Unavailable." } },
-    })[0]?.children[0]?.children[0]?.row;
-    expect(failed).toEqual({ kind: "notice", message: "Unavailable." });
+describe("specification rows", () => {
+  it("adds no rows when a specification or one of its documents is selected", () => {
+    const rows = (selection: CatalogSelection): number =>
+      visibleRows(catalogTree(presentation([project("a", 2)]), { ...compact, selection }), () => true).length;
+    const unselected = rows({ kind: "project", id: "a" });
+    expect(rows({ kind: "specification", id: "a-s0" })).toBe(unselected);
+    expect(rows({ kind: "document", specificationId: "a-s0", path: "design.md" })).toBe(unselected);
   });
 });
 
@@ -149,25 +103,6 @@ describe("visibleRows", () => {
       ["project:b", 1],
       ["specification:b-s0", 2],
     ]);
-  });
-});
-
-describe("specificationShownInDocument", () => {
-  const first = { kind: "specification", id: "s1" } as const;
-  const second = { kind: "specification", id: "s2" } as const;
-
-  it("shows Document for another specification and for any file, so Discussions gives way", () => {
-    expect(specificationShownInDocument(first, second)).toBe("s2");
-    expect(specificationShownInDocument(null, first)).toBe("s1");
-    expect(
-      specificationShownInDocument(first, { kind: "document", specificationId: "s1", path: "a.md" }),
-    ).toBe("s1");
-  });
-
-  it("leaves the view alone for the selected specification, a project and Home", () => {
-    expect(specificationShownInDocument(first, first)).toBeNull();
-    expect(specificationShownInDocument(first, { kind: "project", id: "p1" })).toBeNull();
-    expect(specificationShownInDocument(first, null)).toBeNull();
   });
 });
 

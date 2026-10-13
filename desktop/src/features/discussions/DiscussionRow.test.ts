@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { type Mounted, mount, query } from "../../components/mountForTest";
 import type { DiscussionAnchor, DiscussionSummary } from "../../generated/bindings";
 import { PostedDiscussionRow } from "./DiscussionRow";
+import type { RowAgentStatus } from "./rowAgentStatus";
 
 const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   id: "c1",
@@ -21,7 +22,11 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   is_unread: false,
   has_unread_agent_reply: false,
   last_activity_at: null,
-  preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "What do we call it?" },
+  preview: {
+    author: "LocalHuman",
+    person: { id: "self", label: "", is_self: true },
+    text: "What do we call it?",
+  },
   attention: null,
   group: "Recent",
   ...overrides,
@@ -51,42 +56,43 @@ const anchor: DiscussionAnchor = {
   },
 };
 
-describe("one discussion list", () => {
+describe("a Discussions panel row", () => {
   let mounted: Mounted | null = null;
   afterEach(() => {
     mounted?.unmount();
     mounted = null;
   });
 
-  const render = (row: DiscussionSummary, rowAnchor: DiscussionAnchor | undefined): HTMLElement => {
+  const render = (
+    row: DiscussionSummary,
+    rowAnchor: DiscussionAnchor | undefined,
+    status: RowAgentStatus | null = null,
+  ): HTMLElement => {
     mounted = mount(
-      createElement(PostedDiscussionRow, {
-        summary: row,
-        anchor: rowAnchor,
-        queuePosition: undefined,
-        now: new Date(),
-      }),
+      createElement(PostedDiscussionRow, { summary: row, anchor: rowAnchor, status, now: new Date() }),
     );
     return query(mounted.container, ".discussion-row");
   };
 
-  it("shows an inline discussion with its kind and the place the core located it", () => {
+  it("shows an inline discussion's newest message with its file at the right", () => {
     const row = render(summary({ scope: "Inline", title: "Lines" }), anchor);
     expect(row.dataset.scope).toBe("Inline");
-    expect(query(row, ".discussion-row-status").textContent).toBe(
-      "requirements.md · Lines 21–28 · What do we call it?",
-    );
+    expect(query(row, ".discussion-row-preview").textContent).toBe("What do we call it?");
+    expect(query(row, ".discussion-row-place").textContent).toBe("requirements.md");
     expect(query(row, ".discussion-row-detail .ps-visually-hidden").textContent).toContain(
       "Inline discussion at requirements.md · Lines 21–28",
     );
   });
 
-  it("shows a specification discussion without a location", () => {
-    const row = render(summary({}), undefined);
-    expect(row.dataset.scope).toBe("Global");
-    expect(query(row, ".discussion-row-status").textContent).toBe("What do we call it?");
-    expect(query(row, ".discussion-row-detail .ps-visually-hidden").textContent).toContain(
-      "Specification discussion",
-    );
+  it("shows the agent's status in words instead of the message, and a specification discussion's place", () => {
+    const row = render(summary({ is_unread: true }), undefined, {
+      text: "Waiting for your answer",
+      tone: "attention",
+    });
+    expect(row.dataset.unread).toBe("true");
+    expect(query(row, ".discussion-row-status").textContent).toBe("Waiting for your answer");
+    expect(query(row, ".discussion-row-status").dataset.tone).toBe("attention");
+    expect(row.querySelector(".discussion-row-preview")).toBeNull();
+    expect(query(row, ".discussion-row-place").textContent).toBe("Whole spec");
   });
 });

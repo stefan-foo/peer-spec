@@ -46,13 +46,16 @@ pub(in crate::agent) fn drive_turn(
     start_id: u64,
 ) -> Result<output::FinalOutput, WorkbenchError> {
     run.status = AgentRunStatus::Running;
+    let work_steps = crate::agent::work_steps::begin(state, &run.run_id)?;
     persist(state, run)?;
-    let mut session = TurnSession::new(transport, thread_id, start_id);
+    let mut session = TurnSession::new(transport, thread_id, start_id, work_steps);
     session.creation_output = capture.uses_creation()?;
     let result = session.drive(state, run, capture, stop, commands);
     if result.is_err() {
         session.decode_preview(run);
     }
+    session.work_steps.flush(state, &run.run_id)?;
+    session.context_usage.flush(state, &run.run_id)?;
     result
 }
 
@@ -111,6 +114,9 @@ struct TurnSession {
     pending_async_answers: HashMap<u64, (String, Instant)>,
     terminal_received: bool,
     output: OutputStream,
+    work_steps: crate::agent::work_steps::TurnWorkSteps,
+    /// The turn's latest context usage report (SPEC-012 D5), persisted like the work steps.
+    context_usage: crate::agent::usage::TurnContextUsage,
     creation_output: bool,
     live: LiveRun,
     /// Queued steering may exist; the next idle iteration claims it.
@@ -154,7 +160,12 @@ enum SteeringState {
 }
 
 impl TurnSession {
-    fn new(transport: Transport, thread_id: String, start_id: u64) -> Self {
+    fn new(
+        transport: Transport,
+        thread_id: String,
+        start_id: u64,
+        work_steps: crate::agent::work_steps::TurnWorkSteps,
+    ) -> Self {
         Self {
             transport,
             thread_id,
@@ -172,6 +183,8 @@ impl TurnSession {
             pending_async_answers: HashMap::new(),
             terminal_received: false,
             output: OutputStream::default(),
+            work_steps,
+            context_usage: crate::agent::usage::TurnContextUsage::new(),
             creation_output: false,
             live: LiveRun {
                 last_persisted: Instant::now(),
@@ -194,6 +207,8 @@ impl TurnSession {
     ) -> Result<output::FinalOutput, WorkbenchError> {
         loop {
             self.stop_if_cancelled(stop)?;
+            self.work_steps.flush_due(state, &run.run_id)?;
+            self.context_usage.flush_due(state, &run.run_id)?;
             self.flush_preview(state, run)?;
             self.deliver_commands(state, run, commands)?;
             self.recheck_steering(state, run)?;
@@ -587,6 +602,8 @@ impl TurnSession {
             return Ok(None);
         }
         self.decode_preview(run);
+        self.work_steps.flush(state, &run.run_id)?;
+        self.context_usage.flush(state, &run.run_id)?;
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -696,6 +713,8 @@ impl TurnSession {
     ) -> Result<output::FinalOutput, WorkbenchError> {
         // A confirmed answer remains valid if only a later steering receipt was lost.
         self.decode_preview(run);
+        self.work_steps.flush(state, &run.run_id)?;
+        self.context_usage.flush(state, &run.run_id)?;
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
@@ -820,6 +839,18 @@ impl TurnSession {
             && method != "item/tool/requestUserInput"
         {
             self.transport.send(&json!({"id":id,"error":{"code":-32601,"message":"Peer Spec does not implement this provider callback."}}))?;
+            return Ok(());
+        }
+        // Account-wide and thread-less (SPEC-012 U3): a sparse update merges into the held account
+        // limits. It never starts a read and never fails the turn.
+        if method == "account/rateLimits/updated" {
+            if let Some(update) = super::limits::update(params)
+                && state
+                    .provider_limits()
+                    .merge_account_update(ProviderKind::Codex, update)
+            {
+                crate::agent::limits::publish(state, ProviderKind::Codex);
+            }
             return Ok(());
         }
         if params["threadId"].as_str() != Some(&self.thread_id) {
@@ -985,6 +1016,11 @@ impl TurnSession {
         method: &str,
         params: &Value,
     ) -> Result<(), WorkbenchError> {
+        self.work_steps.record(
+            state,
+            &run.run_id,
+            super::work_steps::notification(method, params),
+        )?;
         match method {
             "item/started" => {
                 if params["item"]["type"] == "agentMessage" {
@@ -1017,6 +1053,12 @@ impl TurnSession {
                 self.refresh_preview(run);
             }
             "item/completed" => self.complete_item(state, run, &params["item"])?,
+            // An invalid report is dropped; the previous observation stays (SPEC-012 D5).
+            "thread/tokenUsage/updated" => {
+                if let Some(report) = super::usage::report(params) {
+                    self.context_usage.record(run, report);
+                }
+            }
             "turn/completed" => {
                 let status = params["turn"]["status"]
                     .as_str()
@@ -1212,6 +1254,12 @@ mod tests {
                 {"method": "turn/start", "steps": [
                     {"respond": {"turn": {"id": "fixture-turn"}}},
                     {"emit": {"method": "item/completed", "params": {
+                        "threadId": "other-thread", "turnId": "fixture-turn", "item": {
+                            "id": "foreign", "type": "commandExecution", "command": "foreign command", "exitCode": 0}}}},
+                    {"emit": {"method": "item/completed", "params": {
+                        "threadId": "fixture-thread", "turnId": "fixture-turn", "item": {
+                            "id": "command", "type": "commandExecution", "command": "cargo test", "exitCode": 0}}}},
+                    {"emit": {"method": "item/completed", "params": {
                         "threadId": "fixture-thread", "turnId": "fixture-turn", "item": item}}},
                     {"emit": {"method": "turn/completed", "params": {
                         "threadId": "fixture-thread",
@@ -1233,7 +1281,9 @@ mod tests {
         let start_id = transport.begin_request("turn/start", json!({})).unwrap();
         // The acknowledgement is received but not processed, and the deadline has passed.
         transport.hold_received(1, Duration::from_secs(5));
-        let mut session = TurnSession::new(transport, "fixture-thread".into(), start_id);
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session =
+            TurnSession::new(transport, "fixture-thread".into(), start_id, work_steps);
         session.start = StartState::Awaiting {
             deadline: Instant::now() - Duration::from_secs(1),
             observed_turn_id: None,
@@ -1243,6 +1293,13 @@ mod tests {
             .drive(&app.core, &mut run, &capture, &stop, &receiver)
             .unwrap();
         assert!(session.is_acknowledged());
+        let steps = app.run_work_steps(&run.run_id).unwrap().unwrap();
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0].kind, crate::agent::RunWorkStepKind::Command);
+        assert_eq!(
+            steps[0].detail.as_deref(),
+            Some("cargo test\nExit status: 0")
+        );
         drop(completed);
     }
 }

@@ -40,13 +40,22 @@ export function isActiveStatus(status: AgentRunStatus): boolean {
   }
 }
 
+/**
+ * Whether a run has a status line of its own. A run that completed, or is working (the work line
+ * says so), has nothing to add until the core recorded its containment, which the line labels and
+ * opens as Run details; every other state (waiting, failed, stopped, interrupted) is always stated.
+ */
+export function showsRunLine(status: AgentRunStatus, containmentRecorded: boolean): boolean {
+  return containmentRecorded || (status !== "Completed" && status !== "Running");
+}
+
 /** The status line's wording. */
 export function statusLabel(status: AgentRunStatus): string {
   switch (status) {
     case "Preparing":
-      return "Preparing Codex";
+      return "Preparing the agent";
     case "Running":
-      return "Codex is working";
+      return "The agent is working";
     case "WaitingForAnswers":
       return "Waiting for your answer";
     case "Completed":
@@ -79,7 +88,7 @@ export function steeringLabel(status: AgentSteeringStatus): string {
     case "Sending":
       return "Sending";
     case "Delivered":
-      return "Delivered to Codex";
+      return "Delivered to the agent";
     case "Rejected":
       return "Rejected";
     case "Uncertain":
@@ -119,7 +128,7 @@ export const allowsOtherAnswer = (question: AgentQuestion): boolean => question.
 /** The question form's title: what answering does to the agent. */
 export function questionTitle(request: AgentQuestionRequest, live: boolean): string {
   if (!live) return "Retained question";
-  if (isBlockingRequest(request)) return "Answer to continue";
+  if (isBlockingRequest(request)) return "The agent is waiting for your answer";
   return isAsyncMessageRequest(request) ? "Answer when ready · agent is continuing" : "Answer requested";
 }
 
@@ -178,11 +187,6 @@ const residualRiskTexts: Readonly<Record<ResidualRisk, string>> = {
 
 /** Where the documented residual risks are explained. */
 export const residualRiskDocument = "Agent file access in docs/features/agent-and-proposals.md";
-
-/** Whether the label is a caution that the person should see as such (a stronger signal than text alone). */
-export function isWeakEnforcement(enforcement: Enforcement): boolean {
-  return enforcement === "Unverified" || enforcement === "NotSandboxed";
-}
 
 export function toolClassLabel(toolClass: ToolClass): string {
   switch (toolClass) {

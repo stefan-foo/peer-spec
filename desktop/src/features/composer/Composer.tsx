@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useWorkbenchData } from "../../app/workbenchData";
@@ -6,26 +6,22 @@ import {
   Button,
   Icon,
   IconButton,
-  InfoButton,
   InlineNotice,
-  PopUpButton,
-  type PopUpOption,
+  SegmentedControl,
   useFocusAfterBusy,
 } from "../../components";
-import type {
-  AgentModel,
-  DiscussionComposerMode,
-  Draft,
-  FollowUp,
-  SubmitReceipt,
-} from "../../generated/bindings";
+import type { DiscussionComposerMode, Draft, FollowUp, SubmitReceipt } from "../../generated/bindings";
 import { discoverSkills } from "../../ipc/composer";
 import { AgentRunArea } from "../agent/AgentRunArea";
 import { useActivityPresenter } from "../editing/ActivityPresenter";
 import { EditingReceipt } from "../editing/EditingReceipt";
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
+import { ContextMeter } from "../usage/ContextMeter";
 import { useAgentRun } from "../agent/useRunData";
-import { agentModelKey, modelKey } from "../settings/agentChoice";
+import { WorkerRunArea } from "../agent/WorkerRunArea";
+import { isActiveStatus } from "../agent/runPresentation";
+import { useSpecificationEditing } from "../editing/useEditing";
+import { sessionDestination } from "../editing/oneSessionModel";
 import { useAgentModels } from "./AgentModels";
 import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
@@ -38,10 +34,10 @@ import {
   offeredModes,
   placeholderFor,
   queuesForNextTurn,
-  selectedProviderName,
   sendAdvice,
 } from "./composerAdvice";
-import { type ComposerSession, draftOwner } from "./composerSession";
+import { draftOwner } from "./composerSession";
+import { ComposerOptions } from "./ComposerOptions";
 import { useComposerSession, useComposerSnapshot } from "./ComposerSessions";
 import { FollowUpList, useFollowUps } from "./FollowUps";
 import { SkillInput } from "./SkillInput";
@@ -52,12 +48,17 @@ const steerShortcut = shortcutLabel({ key: "enter" }, currentPlatform);
 import "./composer.css";
 
 /**
- * Where a composer is shown; the compact one (the inline card) has tighter spacing, and Home's
- * start composer is a card of its own.
+ * Where a composer is shown; the compact one (the floating comment composer) has tighter spacing,
+ * and Home's start composer is a card of its own.
  */
 export type ComposerPresentation = "pane" | "inline" | "page" | "start";
 
-const capitalized = (value: string): string => value.charAt(0).toUpperCase() + value.slice(1);
+/** Alt+1, Alt+2 and Alt+3 choose Comment, Ask and Agent in any composer (SPEC-015 REQ-090.4). */
+const modeShortcuts: Readonly<Record<string, DiscussionComposerMode>> = {
+  Digit1: "comment",
+  Digit2: "ask",
+  Digit3: "agent",
+};
 
 /**
  * The composer of one discussion or of a new one (`conversations-review.md` §6): the notices, the
@@ -95,6 +96,19 @@ export function Composer({
   const { cache } = useWorkbenchData();
   const [pasteFailure, setPasteFailure] = useState<string | null>(null);
   const conversationId = snapshot.draft.conversation_id;
+  const editing = useSpecificationEditing(specificationId);
+  const destination =
+    snapshot.mode === "comment"
+      ? null
+      : sessionDestination(editing.activity, conversationId, snapshot.projection.text.trim() !== "");
+  const worker = editing.activity?.jobs.find(
+    (job) =>
+      job.mode === "SingleWorker" && job.conversation_id === conversationId && isActiveStatus(job.run.status),
+  );
+  // Project-page messages always address the sender's agent (REQ-091.6).
+  useEffect(() => {
+    if (specificationId === null && snapshot.loaded && snapshot.mode === "comment") session.setMode("ask");
+  }, [specificationId, snapshot.loaded, snapshot.mode, session]);
   const activeRunId = snapshot.activeRunId;
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
@@ -160,17 +174,26 @@ export function Composer({
   }, [running]);
   useFocusAfterBusy(snapshot.stopping);
   const refining = snapshot.refinement.kind === "running";
-  const showsAgentControls = snapshot.mode !== "comment" || activeRunId !== null;
-  const label = modeLabel(snapshot.mode, snapshot.state);
+  // The start composer addresses the agent whatever mode the draft saved (SPEC-015 D6): it has no mode control.
+  const starting = presentation === "start";
+  const showsAgentControls = starting || snapshot.mode !== "comment" || activeRunId !== null;
+  const label = modeLabel(snapshot.mode);
+
+  // The runs whose notices can change the discussion's context reading, and its selected model's provider.
+  const latestRunId = snapshot.latestRunId;
+  const meterRuns = useMemo(
+    () => [latestRunId, activeRunId].filter((id): id is string => id !== null),
+    [latestRunId, activeRunId],
+  );
+  const selectedProvider =
+    snapshot.model?.model.provider ??
+    snapshot.state?.selection?.model.provider ??
+    models.configuration?.model.provider ??
+    null;
 
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, runStatus);
   const queues = queuesForNextTurn(snapshot);
-  const providerName = selectedProviderName(
-    snapshot.model?.model,
-    snapshot.state?.selection?.model,
-    models.configuration?.model,
-  );
 
   const send = () => {
     if (!advice.canSend) return;
@@ -180,6 +203,17 @@ export function Composer({
   const steer = () => {
     if (steerable) void session.submit("steer");
   };
+  const modeLocked = busy || snapshot.submissionPending;
+  const switchModeByKey = (event: KeyboardEvent<HTMLElement>) => {
+    if (starting || !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    // The physical digit key: Alt changes the character some layouts produce.
+    const mode = modeShortcuts[event.code];
+    if (mode === undefined) return;
+    event.preventDefault();
+    if (modeLocked || !offeredModes(snapshot.mode, snapshot.state).some((offered) => offered.value === mode))
+      return;
+    session.setMode(mode);
+  };
   const editFollowUp = (followUp: FollowUp) => {
     void session.editFollowUp(followUp).then((taken) => {
       if (taken) setReturnedFocus((count) => count + 1);
@@ -187,7 +221,7 @@ export function Composer({
   };
 
   return (
-    <div className="composer" data-presentation={presentation}>
+    <div className="composer" data-presentation={presentation} onKeyDown={switchModeByKey}>
       {models.failure !== null && <InlineNotice>{models.failure}</InlineNotice>}
       <RecoveryBlockerList
         placement={conversationId === null ? null : { kind: "discussion", id: conversationId }}
@@ -235,7 +269,7 @@ export function Composer({
               <Button
                 size="small"
                 variant="borderless"
-                title="Open Settings to set up Codex and its default model on the Agent page"
+                title="Open Settings to set up the agent and its default model on the Agent page"
                 onClick={() => {
                   runAppCommand("open_settings");
                 }}
@@ -288,8 +322,8 @@ export function Composer({
         projection={snapshot.projection}
         disabled={!snapshot.loaded}
         readOnly={busy}
-        label="Comment"
-        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null, providerName)}
+        label={starting ? "Message" : "Comment"}
+        placeholder={placeholder ?? placeholderFor(snapshot.mode, snapshot.state, specificationId === null)}
         catalog={(operationId) => discoverSkills(operationId, owner)}
         focusRequest={focusRequest + returnedFocus}
         onSend={send}
@@ -311,217 +345,105 @@ export function Composer({
       />
       <div className="composer-controls">
         {leading}
-        <div className="composer-refine">
-          {refining ? (
-            <>
-              <span className="composer-progress" role="status" aria-label="Refining prompt" />
-              <IconButton
-                size="small"
-                label="Cancel prompt refinement"
-                title="Cancel prompt refinement and keep the draft"
-                icon={<Icon name="close" size={12} />}
-                onClick={() => {
-                  session.cancelRefinement();
-                }}
-              />
-            </>
-          ) : (
-            <Button
-              size="small"
-              disabled={!hasText || busy}
-              title="Refine this draft using your global instructions and model"
-              onClick={() => {
-                session.refine();
-              }}
-            >
-              <Icon name="agent" size={12} />
-              Refine
-            </Button>
-          )}
-          {snapshot.refinement.kind === "done" && (
+        {!starting && (
+          <SegmentedControl<DiscussionComposerMode>
+            label="Message mode"
+            size="small"
+            segments={offeredModes(snapshot.mode, snapshot.state)
+              .filter((mode) => specificationId !== null || mode.value !== "comment")
+              .map((mode) => ({ value: mode.value, label: mode.label }))}
+            value={snapshot.mode}
+            disabled={modeLocked}
+            onChange={(mode) => {
+              session.setMode(mode);
+            }}
+          />
+        )}
+        <span className="composer-controls-spacer" />
+        {refining && (
+          <>
+            <span className="composer-progress" role="status" aria-label="Refining prompt" />
             <IconButton
               size="small"
-              label="Undo refinement"
-              disabled={busy}
-              icon={<Icon name="reopen" size={12} />}
+              variant="borderless"
+              label="Cancel prompt refinement"
+              title="Cancel prompt refinement and keep the draft"
+              icon={<Icon name="close" size={12} />}
               onClick={() => {
-                session.undoRefinement();
+                session.cancelRefinement();
               }}
             />
-          )}
-        </div>
-        <span className="composer-controls-spacer" />
-        {showsAgentControls && <AgentControls session={session} />}
-        <PopUpButton<DiscussionComposerMode>
-          label="Message mode"
-          size="small"
-          options={offeredModes(snapshot.mode, snapshot.state).map((mode) => ({
-            value: mode.value,
-            label: mode.value === snapshot.mode ? label : mode.label,
-          }))}
-          value={snapshot.mode}
-          disabled={busy || snapshot.submissionPending}
-          onChange={(mode) => {
-            session.setMode(mode);
-          }}
-        />
+          </>
+        )}
+        {snapshot.refinement.kind === "done" && (
+          <IconButton
+            size="small"
+            variant="borderless"
+            label="Undo refinement"
+            disabled={busy}
+            icon={<Icon name="reopen" size={12} />}
+            onClick={() => {
+              session.undoRefinement();
+            }}
+          />
+        )}
         {/* While the turn is running a message waits for it (Queue) or steers it now (Steer). */}
+        {destination !== null && (
+          <span className="composer-session-destination" role="status" title={destination}>
+            {destination}
+          </span>
+        )}
+        {conversationId !== null && showsAgentControls && (
+          <ContextMeter
+            conversationId={conversationId}
+            runIds={meterRuns}
+            fallbackProvider={selectedProvider}
+          />
+        )}
+        <ComposerOptions session={session} agentControls={showsAgentControls} hasText={hasText} busy={busy} />
         {queues && (
           <Button
             size="small"
             variant="borderless"
-            title={`Send into the running ${providerName} turn now (${steerShortcut})`}
+            title={`Send into the running turn now (${steerShortcut})`}
             disabled={!steerable}
             onClick={steer}
           >
             Steer now
           </Button>
         )}
-        {/* While the turn is running Stop replaces Send; Send stays beside it for a follow-up. */}
-        {(!running || hasText) && (
-          <IconButton
-            variant="prominent"
-            size="small"
-            label={
-              advice.resume ? "Continue conversation" : queues ? "Queue for next turn" : `Send (${label})`
-            }
-            title={`${advice.help} (Enter); Shift+Enter adds a line`}
-            icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={12} />}
-            disabled={!advice.canSend}
-            onClick={send}
-          />
-        )}
+        {/* While the turn is running Stop sits beside Send, which queues or steers a follow-up. */}
         {running && (
-          <IconButton
-            variant="prominent"
+          <Button
             size="small"
-            label={`Stop ${providerName}`}
-            title={`Stop the active ${providerName} turn (Esc)`}
-            icon={<span className="agent-stop-glyph" />}
+            title="Stop the active agent turn (Esc)"
             disabled={snapshot.stopping}
             onClick={() => {
               void session.stopRun();
             }}
-          />
+          >
+            Stop
+          </Button>
         )}
-      </div>
-    </div>
-  );
-}
-
-/**
- * The model and its reasoning effort for this message (`conversations-review.md` §6.2), beside the
- * integrations the message uses. Choosing saves the discussion’s own selection and leaves the
- * Settings defaults alone. The launch discovers the models (SPEC-014 D12); until a discovery
- * settled with models the model is a button that asks the provider for them. Discovery never
- * happens because a composer rendered.
- */
-function AgentControls({ session }: { session: ComposerSession }) {
-  const snapshot = useComposerSnapshot(session);
-  const models = useAgentModels();
-  const busy =
-    models.discovering ||
-    snapshot.posting ||
-    snapshot.activeRunId !== null ||
-    snapshot.pendingAction?.admitting === true;
-  const explicit = snapshot.model;
-  const selection = snapshot.state?.selection ?? null;
-  // Models of every provider share the picker, so a model is its provider and identifier.
-  const current = explicit?.model ?? selection?.model ?? models.configuration?.model ?? null;
-  const modelValue = current === null ? "" : modelKey(current);
-  const effort =
-    explicit?.reasoning_effort ?? selection?.reasoning_effort ?? models.configuration?.reasoning_effort ?? "";
-  const available = models.setup?.models ?? null;
-  const selected: AgentModel | undefined = available?.find((model) => agentModelKey(model) === modelValue);
-  const name =
-    selected?.display_name ??
-    (current === null || current.model_id === "" ? "Choose model" : current.model_id);
-
-  const choose = (model: AgentModel, reasoning: string) => {
-    session.setModel({
-      model: { provider: model.provider, model_id: model.id },
-      reasoning_effort: reasoning,
-    });
-  };
-
-  const modelOptions: PopUpOption<string>[] = [
-    ...(selected === undefined ? [{ value: modelValue, label: name, disabled: modelValue === "" }] : []),
-    ...(available ?? []).map((model) => ({ value: agentModelKey(model), label: model.display_name })),
-  ];
-  const integrations = models.configuration;
-
-  // The icon buttons lead, so the pickers keep their place whatever the selected names' widths.
-  return (
-    <div className="composer-agent-controls">
-      {available !== null && (
         <IconButton
+          variant="prominent"
           size="small"
-          variant="borderless"
-          label="Refresh models"
-          disabled={busy}
-          icon={<Icon name="refresh" size={12} />}
-          onClick={() => {
-            models.discover();
-          }}
+          label={
+            advice.resume
+              ? "Continue conversation"
+              : queues
+                ? "Queue for next turn"
+                : starting
+                  ? "Send"
+                  : `Send (${label})`
+          }
+          title={`${advice.help} (Enter); Shift+Enter adds a line`}
+          icon={advice.resume ? <span className="agent-play-glyph" /> : <Icon name="send" size={14} />}
+          disabled={!advice.canSend}
+          onClick={send}
         />
-      )}
-      {integrations !== undefined && integrations !== null && (
-        <InfoButton title="About the integrations of this message" details={integrationsText(integrations)} />
-      )}
-      {available === null ? (
-        <Button
-          size="small"
-          disabled={busy}
-          title="Load the available models"
-          onClick={() => {
-            models.discover();
-          }}
-        >
-          <Icon name="model" size={12} />
-          {models.discovering ? "Loading models…" : name}
-        </Button>
-      ) : (
-        <>
-          <PopUpButton<string>
-            label="Model"
-            size="small"
-            options={modelOptions}
-            value={modelValue}
-            disabled={busy}
-            onChange={(key) => {
-              const model = available.find((entry) => agentModelKey(entry) === key);
-              if (model !== undefined) {
-                choose(
-                  model,
-                  model.reasoning_efforts.includes(effort) ? effort : model.default_reasoning_effort,
-                );
-              }
-            }}
-          />
-          {selected !== undefined && (
-            <PopUpButton<string>
-              label="Reasoning effort"
-              size="small"
-              options={selected.reasoning_efforts.map((value) => ({ value, label: capitalized(value) }))}
-              value={effort}
-              disabled={busy}
-              onChange={(value) => {
-                choose(selected, value);
-              }}
-            />
-          )}
-        </>
-      )}
+      </div>
+      {worker !== undefined && <WorkerRunArea runId={worker.run.run_id} />}
     </div>
   );
-}
-
-/** What the message's provider session may use: the Settings switches, which a message does not override. */
-function integrationsText(configuration: {
-  mcp_servers_enabled?: boolean;
-  plugins_enabled?: boolean;
-  skills_enabled?: boolean;
-}): string {
-  const state = (enabled: boolean | undefined): string => (enabled === false ? "off" : "on");
-  return `This message uses the integrations chosen in Settings: MCP servers ${state(configuration.mcp_servers_enabled)}, plugins ${state(configuration.plugins_enabled)}, skills ${state(configuration.skills_enabled)}. The model and effort you choose here apply to this discussion only.`;
 }

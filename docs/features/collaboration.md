@@ -69,7 +69,7 @@ Connecting, `Check that ‹host› sees the same code: 123 456` with **Codes dif
 `Waiting for ‹host› to admit you…`, then opens the specification. A failed join says whether the
 host could not be reached, its key changed, it declined or the request expired.
 
-A joined specification is an ordinary specification in the sidebar whose files only the host
+A joined specification is an ordinary specification in the navigator whose files only the host
 changes. Its title bar shows `Shared by ‹host›` with the link state (Connected, Reconnecting…,
 Paused, Sharing ended), the avatar row, **Reconnect** while the link is paused or the person left,
 and **Leave**. A Viewer reads: the composers and the new-discussion controls are replaced by a
@@ -93,7 +93,7 @@ on feature/x @abc1234 · you are on main @def5678`, with an info icon explaining
 blocked. Code matches when the commits are equal, whatever the branch names (a new branch from
 `dev` with no commits of its own matches `dev`); uncommitted changes count only outside the
 project's specification roots, so editing specification files never warns. In a joined
-specification the sidebar footer shows **Link your checkout…** (your local projects of the same
+specification the navigator footer shows **Link your checkout…** (your local projects of the same
 repository first, then **Choose folder…**); once linked it shows the checkout's branch, and its
 menu shows the path with **Unlink**. A different repository is refused, and so is a folder that is
 not the checkout of a local project you trust: add it as a project and trust it first. Your agents

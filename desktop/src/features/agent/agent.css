@@ -16,6 +16,11 @@
   overflow-y: auto;
 }
 
+/* A completed run with nothing to report leaves the area empty: it takes no room. */
+.agent-run-area:empty {
+  display: none;
+}
+
 .composer[data-presentation="inline"] .agent-run-area {
   gap: var(--space-2-5);
 }
@@ -228,10 +233,11 @@
 .agent-question {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: 4px;
   min-width: 0;
-  padding: var(--space-3-5);
-  background: color-mix(in srgb, var(--color-text) 5%, transparent);
+  padding: 8px;
+  background: var(--surface-paper);
+  border: 1px solid var(--attention);
   border-radius: var(--radius-field);
 }
 
@@ -241,34 +247,23 @@
   align-items: center;
   margin: 0;
   font-size: var(--font-size-subheadline);
-  font-weight: var(--font-weight-medium);
-}
-
-.agent-question-nav {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
+  font-weight: 600;
+  color: var(--attention);
   justify-content: space-between;
+  padding: 0 4px;
 }
 
 .agent-question-position {
   font-size: var(--font-size-caption);
-  color: var(--color-text-secondary);
-}
-
-.agent-question-arrow {
-  display: inline-flex;
-}
-
-.agent-question-arrow[data-direction="previous"] {
-  transform: scaleX(-1);
+  color: var(--text-3);
+  font-weight: 400;
 }
 
 /* Ordinary questions show whole; a tall one scrolls inside the form (320 in Swift, less in a short window). */
 .agent-question-content {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: 4px;
   max-height: min(320px, 40vh);
   padding: var(--space-1);
   margin: calc(-1 * var(--space-1));
@@ -296,17 +291,17 @@
 
 .agent-question-option {
   display: flex;
-  gap: var(--space-4);
+  gap: 10px;
   align-items: flex-start;
   width: 100%;
-  padding: var(--space-3);
+  padding: 7px 8px;
   font: inherit;
   color: var(--color-text);
   text-align: start;
   cursor: default;
   background: transparent;
-  border: 0;
-  border-radius: var(--radius-medium);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
 }
 
 .agent-question-option:hover:not(:disabled) {
@@ -330,6 +325,24 @@
 
 .agent-question-option[aria-pressed="true"] .agent-question-option-mark {
   color: var(--color-link);
+}
+.agent-question-option[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--color-accent-soft);
+}
+.agent-question-option-mark kbd {
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+  font: 11px var(--font-family-ui);
+  color: var(--text-3);
+}
+.agent-question-option[aria-pressed="true"] kbd {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .agent-question-option-text {
@@ -397,7 +410,7 @@
 .agent-stop-glyph {
   width: 9px;
   height: 9px;
-  border-radius: 1.5px;
+  border-radius: var(--radius-hair);
 }
 
 .agent-play-glyph {

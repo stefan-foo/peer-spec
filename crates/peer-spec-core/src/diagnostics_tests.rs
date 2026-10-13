@@ -86,7 +86,7 @@ impl Fixture {
         self.app
             .save_prompt_refinement_settings(PromptRefinementSettings {
                 instructions: "REFINEMENT-MARKER".into(),
-                model: None,
+                model: crate::preferences::ModelDefault::Inherit,
             })
             .unwrap();
     }

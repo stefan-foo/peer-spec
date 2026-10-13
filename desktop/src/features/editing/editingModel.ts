@@ -14,12 +14,26 @@ import type {
  */
 
 /**
- * The agent modes the desktop app offers, in sentence case (DESIGN.md 60). Single worker stays a
- * core mode that another app can select; this app shows it read-only and offers these two.
+ * The agent modes of a specification, in sentence case (SPEC-015 REQ-089.5, REQ-099): separate
+ * sessions whose edits run at the same time, separate sessions whose edits run in order, or one
+ * session for every question and edit (the core's Single worker).
  */
-export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string }> = [
-  { value: "ParallelSessions", label: "At the same time" },
-  { value: "SequentialSessions", label: "One at a time" },
+export const modeChoices: ReadonlyArray<{ value: EditingMode; label: string; description: string }> = [
+  {
+    value: "ParallelSessions",
+    label: "Separate sessions",
+    description: "Edits at the same time; questions right away",
+  },
+  {
+    value: "SequentialSessions",
+    label: "Separate sessions, edits in order",
+    description: "Questions still right away",
+  },
+  {
+    value: "SingleWorker",
+    label: "One session",
+    description: "Questions and edits in order, shared context",
+  },
 ];
 
 /** The short name of a mode. */
@@ -30,7 +44,7 @@ export function modeName(mode: EditingMode): string {
     case "SequentialSessions":
       return "One at a time";
     case "SingleWorker":
-      return "Single worker";
+      return "One session";
   }
 }
 
@@ -42,7 +56,7 @@ export function modeDescription(mode: EditingMode): string {
     case "SequentialSessions":
       return "Agent edits run one at a time, in order";
     case "SingleWorker":
-      return "A single worker runs submitted requests";
+      return "One session runs every question and edit in order";
   }
 }
 
@@ -50,12 +64,8 @@ export function modeDescription(mode: EditingMode): string {
 export const agentModeInfo = {
   title: "About agent modes",
   details:
-    "Applies to this specification. At the same time lets each discussion’s agent edit independently. One at a time queues Agent requests and runs them in order, each after the previous result is reviewed; a failed or rejected request pauses the queue until you retry it or resume. Ask always runs at once. Existing work keeps its submitted choices.",
+    "Applies to this specification. With edits at the same time, each discussion’s agent edits independently. With edits in order, Agent requests queue and run one after another, each after the previous result is reviewed; a failed or rejected request pauses the queue until you retry it or resume. In both, Ask runs at once. One session sends every question and edit, in order, to one session that keeps its context, with replies in their origin discussions. Existing work keeps its submitted choices.",
 };
-
-/** Why a specification in Single worker mode shows that mode read-only. */
-export const singleWorkerNote =
-  "Single worker was chosen in another app and is not offered here. Choose At the same time or One at a time to switch.";
 
 /** The state of a request as a person reads it. */
 export function jobStateLabel(state: EditingJobState): string {
@@ -223,14 +233,6 @@ export function pendingJobsOf(activity: EditingActivity | null, conversationId: 
   return activity.jobs
     .filter((job) => job.conversation_id === conversationId && job.queue_position !== null)
     .sort((a, b) => (a.queue_position ?? 0) - (b.queue_position ?? 0));
-}
-
-/** This discussion's waiting request, which is the one that holds a place in the queue. */
-export function waitingJobOf(
-  activity: EditingActivity | null,
-  conversationId: string | null,
-): EditingJob | null {
-  return pendingJobsOf(activity, conversationId)[0] ?? null;
 }
 
 /**

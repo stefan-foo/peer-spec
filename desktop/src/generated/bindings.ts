@@ -279,7 +279,7 @@ export type AttachmentBasis = "SameRevision" | "UniqueChangedRevision";
 
 /**
  *  Durable attention and unread agent replies across the open catalog. Items are bounded,
- *  while `attention_count` covers every NeedsInput and ReadyForReview discussion.
+ *  while `attention_count` covers every NeedsInput ("needs you") discussion (REQ-091.1).
  */
 export type BellPage = {
 	items: DiscussionInboxRow[],
@@ -371,7 +371,7 @@ export type ChangeKind =
  */
 ({ CollaborationChanged: {
 	generation: number | null,
-} }) & { CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A shared specification changed on this device: as host, its state, options, people with
  *  access, connections, open files, pending requests or invite link; as guest, the replica's
@@ -380,16 +380,16 @@ export type ChangeKind =
  */
 ({ ShareChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; SteeringChanged?: never } | 
 /**  Immutable creation evidence was published or its review decision changed. */
 ({ CreationProposalChanged: {
 	conversation_id: string,
 	proposal_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  The published catalog changed; `generation` is its publication generation. */
 ({ CatalogChanged: {
 	generation: number,
-} }) & { CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The core changed or learned of a change to a document's saved bytes; `revision` is the
  *  content digest that `Workbench::document_revision` reports for them.
@@ -398,7 +398,7 @@ export type ChangeKind =
 	specification_id: string,
 	relative_path: string,
 	revision: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A discussion's messages, resolution, title, read state or composer selection changed;
  *  `version` is its committed change version.
@@ -406,7 +406,7 @@ export type ChangeKind =
 ({ ConversationChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An agent run's snapshot changed (including `Queued` and `Applying` statuses and previews);
  *  `version` is its committed snapshot version.
@@ -414,7 +414,7 @@ export type ChangeKind =
 ({ RunChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A steering request of a run was admitted or changed status; `version` counts the run's
  *  committed steering changes.
@@ -422,7 +422,7 @@ export type ChangeKind =
 ({ SteeringChanged: {
 	run_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never } | 
 /**
  *  A discussion's follow-ups (messages waiting for its turn to end) were queued, edited,
  *  removed, held or delivered; `version` is the value `Workbench::list_follow_ups` reports.
@@ -430,7 +430,7 @@ export type ChangeKind =
 ({ FollowUpsChanged: {
 	conversation_id: string,
 	version: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's editing mode, options, queue, job state or pause reason changed;
  *  `revision` is the value `Workbench::editing_queue_revision` returns.
@@ -438,12 +438,12 @@ export type ChangeKind =
 ({ EditingChanged: {
 	specification_id: string,
 	revision: number,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  A long operation registered under an interface-chosen identifier settled. */
 ({ OperationSettled: {
 	operation_id: string,
 	outcome: OperationOutcome,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A long operation registered under an interface-chosen identifier reported progress
  *  (fetch and branch switch; design §6, DR-18). Not tied to a commit and not versioned;
@@ -452,14 +452,14 @@ export type ChangeKind =
 ({ OperationProgressed: {
 	operation_id: string,
 	progress: OperationProgress,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  A specification's recovery state changed: a source operation needs or finished recovery,
  *  or its editing queue could not record why it stopped. Re-read its recovery and activity.
  */
 ({ RecoveryChanged: {
 	specification_id: string,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  An application setting was saved (by this or another window of the person's interface):
  *  re-read the settings of `area`. Not versioned and not tied to a specification; every save
@@ -467,7 +467,7 @@ export type ChangeKind =
  */
 ({ SettingsChanged: {
 	area: SettingsArea,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**
  *  The exclusive group or attention of one or more discussions changed. Re-read the inbox,
  *  counts and the destination's discussion lists. The fields name the owner: a specification
@@ -479,7 +479,15 @@ export type ChangeKind =
 ({ DiscussionGroupChanged: {
 	project_id: string | null,
 	specification_id: string | null,
-} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; ProviderLimitsChanged?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
+/**
+ *  A provider's account limits changed: a refresh started or settled, a provider update or a
+ *  limit event of a run was merged, or saved settings made them stale. Not versioned and not
+ *  tied to a commit (the limits are held in memory); re-read `Workbench::provider_limits`.
+ */
+({ ProviderLimitsChanged: {
+	provider: ProviderKind,
+} }) & { CatalogChanged?: never; CollaborationChanged?: never; ConversationChanged?: never; CreationProposalChanged?: never; DiscussionGroupChanged?: never; DocumentChanged?: never; EditingChanged?: never; FollowUpsChanged?: never; OperationProgressed?: never; OperationSettled?: never; RecoveryChanged?: never; RunChanged?: never; SettingsChanged?: never; ShareChanged?: never; SteeringChanged?: never } | 
 /**  Notices were missed or cannot be described; re-read every visible snapshot. */
 "Resync";
 
@@ -662,6 +670,73 @@ export type ContainmentStatusView = {
 	provider: ProviderState,
 };
 
+/**
+ *  One provider report of how full a context was after a request (SPEC-012 D3). Stored in the
+ *  reporting run's snapshot; immutable once recorded except by a newer report of the same run.
+ */
+export type ContextObservation = {
+	context_id: string,
+	run_id: string,
+	/**  The run's effective model, else its requested model. */
+	model: ModelRef,
+	/**  UTC time the core received the report (`2026-10-12T10:08:03Z`). */
+	observed_at: string,
+	/**  The last request's footprint: the numerator of the meter (never a cumulative count). */
+	footprint_tokens: number,
+	/**  The reported context window; `None` when the provider did not report a positive one. */
+	window_tokens: number | null,
+	/**
+	 *  The footprint is derived from reported counters rather than reported as one figure
+	 *  (Claude Code, U5).
+	 */
+	approximate: boolean,
+	/**  The last request's counts. */
+	last: TokenCounts,
+	/**  The context's cumulative counts when the provider reports them (Codex thread totals). */
+	cumulative: TokenCounts | null,
+};
+
+/**  Whose context a discussion's reading describes. */
+export type ContextScope = 
+/**  The discussion's own context. */
+"Personal" | 
+/**
+ *  The specification's shared worker context, which every discussion continues in One
+ *  session (U6).
+ */
+{ SharedWorker: {
+	specification_id: string,
+} };
+
+/**  What is known about the context's fill. */
+export type ContextState = 
+/**  The discussion has no agent context yet (or it was reset). */
+"NoContext" | 
+/**  The context exists, but no run of it reported usage. */
+"NotReportedYet" | { Reported: ContextObservation } | 
+/**  A stored observation the core cannot decode; shown as unavailable, never as zero. */
+"Unreadable";
+
+/**  A discussion's context reading for the meter (SPEC-012 D3, REQ-095). */
+export type ContextUsage = {
+	conversation_id: string,
+	scope: ContextScope,
+	/**  The context the reading describes; `None` with [`ContextState::NoContext`]. */
+	context_id: string | null,
+	/**  The provider of the context's latest run; `None` when no run exists. */
+	provider: ProviderKind | null,
+	capabilities: UsageCapabilities | null,
+	state: ContextState,
+	/**
+	 *  Rounded `footprint / window` in percent; may exceed 100 (the interface clamps only the
+	 *  drawing). `None` explains itself through `gap`.
+	 */
+	percent_used: number | null,
+	gap: UsageGap | null,
+	/**  The discussion saved a model other than the observation's, so the reading is historical. */
+	selected_model_differs: boolean,
+};
+
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
 export type Conversation = {
 	scope: DiscussionScope,
@@ -677,6 +752,16 @@ export type Conversation = {
 	resolved: boolean,
 	/**  Global committed message order; absent until the first posted message. */
 	latest_message_ordinal: number | null,
+};
+
+/**
+ *  One local run's committed work evidence for a conversation transcript. Missing capture is
+ *  explicit for older runs and turns that never started; status comes from the same row.
+ */
+export type ConversationRunWorkSteps = {
+	run_id: string,
+	status: AgentRunStatus,
+	steps: RunWorkStep[] | null,
 };
 
 /**  One conversation with the derived state its interface needs, read in one consistent snapshot. */
@@ -866,11 +951,21 @@ export type DiscussionFilter = "All" |
  *  Exclusive placement of an open discussion in the inbox, in priority order (REQ-077.2).
  *  Resolved discussions have no group. Derived from committed state, never persisted or timed.
  */
-export type DiscussionGroup = "NeedsInput" | "ReadyForReview" | "Working" | "Unread" | "Recent";
+export type DiscussionGroup = 
+/**
+ *  The one definition of "needs you" (REQ-091.1): the discussion waits for the person's
+ *  answer or decision. A question of a turn in progress waits for an answer, the newest own
+ *  run failed or stopped without a confirmed outcome, or the specification's paused queue is
+ *  held by one of its requests (`NEEDS_YOU`). A suggestion waiting for review is not
+ *  "needs you"; it is [`DiscussionGroup::ReadyForReview`].
+ */
+"NeedsInput" | 
+/**  A suggestion waits for review and nothing in [`DiscussionGroup::NeedsInput`] applies. */
+"ReadyForReview" | "Working" | "Unread" | "Recent";
 
 /**
  *  Counts of all open discussions in the requested catalog/project scope, independent of paging
- *  and of the visibility filter. Waiting for you is `needs_input + ready_for_review` (REQ-078.1).
+ *  and of the visibility filter. Waiting for you counts NeedsInput only (REQ-078.1, REQ-091.1).
  */
 export type DiscussionGroupCounts = {
 	needs_input: number,
@@ -1008,6 +1103,17 @@ export type DocumentInventory = {
 /**  Supported presentation kinds; unsupported files remain explicit inventory entries. */
 export type DocumentKind = "Markdown" | "Image" | "Unsupported" | "SourceText";
 
+/**
+ *  Where the person last read one document: the Read view's scroll position as a share of the
+ *  document, so that it survives a changed text size or window width.
+ */
+export type DocumentReading = {
+	specification_id: string,
+	relative_path: string,
+	/**  From 0 (top) to 10000 (end), in ten-thousandths of the scrollable height. */
+	scroll_position: number,
+};
+
 /**  Verified source coordinates ready for a separately revision-checked discussion creation. */
 export type DocumentSelection = {
 	start_utf16: number,
@@ -1069,6 +1175,13 @@ export type EditingActivity = {
 	mode_change_pending: boolean,
 	options: EditingOptions,
 	uses_app_default: boolean,
+	/**  Effective specification approval before any discussion override; resolved by the core. */
+	automatically_apply_edits: boolean,
+	/**
+	 *  The specification's own "Auto-accept edits", or `None` while it follows the app's agent edit
+	 *  preference. Independent of [`Self::options`]: setting it never pins the other options.
+	 */
+	automatically_apply_edits_override: boolean | null,
 	jobs: EditingJob[],
 	/**
 	 *  Why a paused ordered queue does not continue; absent when the queue runs, is empty of
@@ -1107,6 +1220,8 @@ export type EditingJob = {
 	 *  order, including a paused queue; absent for any other job.
 	 */
 	queue_position: number | null,
+	/**  One-based place in One session, counting an active request before waiting requests. */
+	session_position: number | null,
 	/**  The job's state needs the person's attention ([`EditingJobState::needs_attention`]). */
 	needs_attention: boolean,
 	/**
@@ -1147,7 +1262,9 @@ export type EditingJob = {
 export type EditingJobState = "Queued" | "Running" | "WaitingForReview" | "Applied" | "AlreadySatisfied" | "NoChanges" | "Failed" | "Cancelled" | "Rejected" | "RecoveryRequired" | "NeedsResubmission" | "Skipped" | "NeedsClarification";
 
 /**  Per-specification execution policy; changes activate after existing editing work settles. */
-export type EditingMode = "ParallelSessions" | "SequentialSessions" | "SingleWorker";
+export type EditingMode = "ParallelSessions" | "SequentialSessions" | 
+/**  One persistent specification session for every Ask and Edit, in submission order. */
+"SingleWorker";
 
 /**  Defaults for subsequently submitted jobs; specification overrides replace this explicit snapshot. */
 export type EditingOptions = {
@@ -1326,6 +1443,12 @@ export type ImageDocument = {
 	/**  Lowercase hex SHA-256 of the saved bytes. */
 	revision: string,
 };
+
+/**
+ *  The anchor of one inline discussion, or why it could not be read; one unreadable anchor does
+ *  not hide the others of its specification.
+ */
+export type InlineAnchorRead = ({ Read: DiscussionAnchor }) & { Failed?: never } | ({ Failed: WorkbenchFailure }) & { Read?: never };
 
 /**  Model and effort used for initial defaults or an explicit discussion selection. */
 export type InlineChatDefaults = {
@@ -1515,6 +1638,106 @@ export type Lane =
 /**  Stop, cancel and shutdown preparation. Always admitted. */
 "Control";
 
+/**  One metered bucket. Percentages of different buckets or windows are never added (R5.2). */
+export type LimitBucket = {
+	/**  The provider's bucket identifier, verbatim (`codex`, `five_hour`, ...). */
+	id: string | null,
+	label: string | null,
+	plan_type: string | null,
+	status: LimitStatus | null,
+	/**  UTC time this bucket was last read or updated. */
+	observed_at: string,
+	windows: LimitWindow[],
+};
+
+/**  The provider-reported state of a bucket. */
+export type LimitStatus = "Allowed" | 
+/**  Allowed, with a warning that the limit is near. */
+"Warning" | 
+/**  The limit is reached; `reason` is the provider's own value, verbatim. */
+{ Reached: {
+	reason: string | null,
+} };
+
+/**  One usage window of a bucket; every figure is unavailable unless reported. */
+export type LimitWindow = {
+	slot: LimitWindowSlot,
+	/**  Percent used, 0 to 100. */
+	used_percent: number | null,
+	duration_minutes: number | null,
+	/**  UTC time the window resets. */
+	resets_at: string | null,
+	/**
+	 *  Claude Code's `utilization` exactly as reported. Its scale is unverified (pending the
+	 *  user's real runs, U8), so it never fills `used_percent`.
+	 */
+	reported_utilization: number | null,
+};
+
+/**  Which of a bucket's windows this is. */
+export type LimitWindowSlot = "Primary" | "Secondary" | 
+/**  The one window a run event reports (Claude Code). */
+"Reported";
+
+/**
+ *  The latest refresh's failure. `detail` is bounded and redacted and is built from Peer Spec's
+ *  own messages, never from a response body, so it holds no credential, token or e-mail.
+ */
+export type LimitsFailure = {
+	kind: LimitsFailureKind,
+	detail: string,
+	/**  UTC time of the failure. */
+	at: string,
+};
+
+/**  What kind of failure the latest refresh had. */
+export type LimitsFailureKind = 
+/**  The provider is turned off in Settings. */
+"Disabled" | "NotInstalled" | 
+/**  The provider could not start, rejected a request or did not answer in time. */
+"ProviderFailed" | 
+/**  The provider answered in a shape Peer Spec does not read. */
+"Malformed";
+
+/**  Why a refresh was asked for. */
+export type LimitsRefresh = 
+/**  A usage view opened: reuses a refresh completed within [`LIMITS_FRESH_FOR`]. */
+"Opened" | 
+/**  The explicit Refresh: reads again unless a refresh is running. */
+"Requested";
+
+/**  Account limits are shared by every client of the account, not owned by one discussion. */
+export type LimitsScope = "AccountWide";
+
+/**  The latest limits of one provider's account. */
+export type LimitsSnapshot = {
+	source: LimitsSource,
+	/**  UTC time of the read, or of the latest event reported in a run. */
+	read_at: string,
+	/**  `read_at` plus [`LIMITS_FRESH_FOR`]; afterwards the interface labels it "Last reported". */
+	fresh_until: string,
+	stale: StaleReason | null,
+	/**  The provider's own statement whether ordinary included usage is allowed; never inferred. */
+	ordinary_usage_allowed: boolean | null,
+	buckets: LimitBucket[],
+};
+
+/**  Where a snapshot came from. */
+export type LimitsSource = 
+/**  A model-free account read (Codex `account/rateLimits/read`), with later merged updates. */
+"AccountRead" | 
+/**  Events the provider reported during the user's own runs (Claude Code). */
+"ReportedInRuns";
+
+/**  What is known about a provider's account limits. */
+export type LimitsState = 
+/**  Nothing was read or reported in this session. */
+"Unread" | 
+/**  The provider reports no account limits. */
+"Unsupported" | "NotSignedIn" | 
+/**  Signed in without a subscription: no allowance is shown. */
+({ NotSubscription: NonSubscriptionAuth }) & { Read?: never } | ({ Read: LimitsSnapshot }) & { NotSubscription?: never };
+
 /**
  *  One active mention of a body as an interface receives it. The `utf8` offsets index the body's
  *  bytes and the `utf16` offsets its UTF-16 code units (JavaScript string and TextKit indices),
@@ -1583,10 +1806,47 @@ export type MessagePage = {
  */
 export type MessageSync = "Committed" | "Pending" | "Rejected";
 
+/**  An auxiliary action either follows Discussions at admission or keeps its explicit selection. */
+export type ModelDefault = { kind: "inherit" } | { kind: "explicit"; selection: InlineChatDefaults };
+
+/**  A consistent presentation snapshot: filtered picker models and Advanced's toggle rows. */
+export type ModelPickerState = {
+	models: AgentModel[],
+	rows: ModelVisibilityRow[],
+	/**  No shown model is reported. Hidden choices stay hidden until the person shows one. */
+	unavailable: boolean,
+};
+
+/**
+ *  Explicit reasoning visibility for one provider-qualified model. Unlisted models offer all
+ *  their supported levels; listed models always retain at least one level.
+ */
+export type ModelReasoningVisibility = {
+	model: ModelRef,
+	shown_reasoning_efforts: string[],
+};
+
 /**  One model of one provider: what a choice, a configuration, a run and a worker override name. */
 export type ModelRef = {
 	provider: ProviderKind,
 	model_id: string,
+};
+
+/**
+ *  Personal picker choices in `model-visibility.json`. An absent model list offers newly
+ *  discovered models too. Reasoning restrictions belong to individual models, never providers.
+ */
+export type ModelVisibility = {
+	shown_models: ModelRef[] | null,
+	model_reasoning: ModelReasoningVisibility[],
+};
+
+/**  A model row in Advanced, including hidden models and their supported levels. */
+export type ModelVisibilityRow = {
+	model: AgentModel,
+	shown: boolean,
+	can_toggle: boolean,
+	reasoning: ReasoningVisibilityToggle[],
 };
 
 export type NearbyJoinMode = 
@@ -1607,6 +1867,11 @@ export type NearbyShare = {
 	/**  This device already paired with the host of this session. */
 	known_host: boolean,
 };
+
+/**  A signed-in authentication that has no subscription allowance to show (R5.3, U3). */
+export type NonSubscriptionAuth = "ApiKey" | "AmazonBedrock" | 
+/**  The configured model provider needs no OpenAI authentication. */
+"NoOpenAiAuth";
 
 /**  A document the interface displays, with the revision it displays. */
 export type OpenDocument = {
@@ -1717,16 +1982,43 @@ export type PersonRef = {
 	is_self: boolean,
 };
 
-/**  Saved presentation choices; absence of the file selects the initial platform defaults. */
+/**
+ *  Saved presentation choices; absence of the file selects the initial platform defaults.
+ *  Fields added later read their default from older files.
+ * 
+ *  The Discussions panel (SPEC-015 DD-03) keeps the earlier inline chat rail's fields and
+ *  serialized names: `inline_chat_rail_docked` is whether the panel is pinned and
+ *  `inline_chat_rail_expanded` whether it is open.
+ */
 export type PresentationPreferences = {
 	appearance: string,
 	external_application_path: string,
 	inline_discussion_tab_layout?: string,
+	/**  Whether the Discussions panel is pinned beside the document. */
 	inline_chat_rail_docked?: boolean,
+	/**  Whether the Discussions panel is open. */
 	inline_chat_rail_expanded?: boolean,
 	project_sort?: string,
 	specification_sort?: string,
 	manual_project_order?: string[],
+	/**  Whether the navigator is pinned; an unpinned one opens over the content. */
+	navigator_pinned?: boolean,
+	/**  The pinned navigator's width in pixels, 200 to 360 ([`NAVIGATOR_WIDTH`]). */
+	navigator_width?: number,
+	/**  The pinned Discussions panel's width in pixels, 300 to 520 ([`DISCUSSIONS_PANEL_WIDTH`]). */
+	discussions_panel_width?: number,
+	/**
+	 *  The ids of the projects collapsed in the navigator; every other project is expanded, so a
+	 *  newly added project starts expanded. Collapse all lists every open project and expand
+	 *  all clears the list. Ids of closed projects may remain; at most
+	 *  1000 ([`MAX_COLLAPSED_PROJECTS`]), each once.
+	 */
+	collapsed_projects?: string[],
+	reader_font?: ReaderFont,
+	/**  The reading text size in pixels, 12 to 22 ([`READER_SIZE`]). */
+	reader_size?: number,
+	reader_measure?: ReaderMeasure,
+	reader_line_spacing?: ReaderLineSpacing,
 };
 
 /**  A registered project and its configured discovery scope. */
@@ -1773,11 +2065,11 @@ export type ProjectTrust = "Trusted" | "Untrusted";
 
 /**
  *  Personal instructions can contain the same pinned skill mentions as the message composer.
- *  An absent model requires explicit global setup; discussion model choices never substitute for it.
+ *  Inherited models resolve from the current app Discussions defaults at run admission.
  */
 export type PromptRefinementSettings = {
 	instructions: string,
-	model: InlineChatDefaults | null,
+	model: ModelDefault,
 };
 
 /**  One row of the enforcement matrix: a property of one tool class and its label. */
@@ -1969,6 +2261,19 @@ export type ProviderKind = "Codex" |
  */
 "ClaudeCode";
 
+/**  One provider's account limits as the interface shows them (SPEC-012 D3). */
+export type ProviderLimits = {
+	provider: ProviderKind,
+	scope: LimitsScope,
+	state: LimitsState,
+	/**  The latest refresh's failure; the state keeps the last successful data (R5.4). */
+	last_failure: LimitsFailure | null,
+	/**  Whether the interface may offer Refresh limits. */
+	refresh: UsageActionSupport,
+	/**  A refresh is running; its settlement publishes `ProviderLimitsChanged`. */
+	refreshing: boolean,
+};
+
 /**  What the provider reported when the status was read. */
 export type ProviderState = 
 /**
@@ -2056,6 +2361,40 @@ export type QueuePauseReason =
 export type ReadTarget = {
 	conversation_id: string,
 	message_version: number,
+};
+
+/**
+ *  The reading font of documents and discussion messages (REQ-094.3). Interfaces map each to
+ *  their platform's family.
+ */
+export type ReaderFont = "system_sans" | "system_serif" | "monospace" | "charter";
+
+/**  The reading line spacing. */
+export type ReaderLineSpacing = "compact" | "comfortable";
+
+/**
+ *  The reading line width: narrow 60, medium 70 or wide 90 characters, or full, which sets no
+ *  maximum and fills the reading area. A build older than `full` cannot read preferences saved
+ *  with it (the file's unknown-variant refusal), the same as for any other added value.
+ */
+export type ReaderMeasure = "narrow" | "medium" | "wide" | "full";
+
+/**
+ *  The documents the person read most recently, newest first, one entry per document and at
+ *  most 200 ([`MAX_READ_DOCUMENTS`], SPEC-015 Q2). Saved in `reading-history.json`, separate from
+ *  `presentation.json` so that recording a position rewrites neither the layout choices nor
+ *  races with their whole-snapshot saves. The newest entry of a specification is its last open
+ *  document; the specifications in order of their newest entry are the recent specifications.
+ */
+export type ReadingHistory = {
+	documents: DocumentReading[],
+};
+
+/**  One supported reasoning toggle, with eligibility decided by the core. */
+export type ReasoningVisibilityToggle = {
+	effort: string,
+	shown: boolean,
+	can_toggle: boolean,
 };
 
 /**
@@ -2295,6 +2634,20 @@ export type RunContainmentView = {
 	/**  `null` only for an empty record. */
 	weakest_label: Enforcement | null,
 } & RunContainment;
+
+/**  Provider-reported work metadata; no raw reasoning, tool output or file contents are retained. */
+export type RunWorkStep = {
+	kind: RunWorkStepKind,
+	label: string,
+	detail: string | null,
+	/**  UTC observation time of a reported start; absent for completion-only evidence. */
+	started_at: string | null,
+	/**  UTC observation time of a reported completion; Stop never infers completion. */
+	ended_at: string | null,
+};
+
+/**  A provider's reported activity class. Truncated is a retention notice, never agent activity. */
+export type RunWorkStepKind = "ReasoningSummary" | "FileRead" | "Search" | "Command" | "FileEdit" | "ToolCall" | "Truncated";
 
 /**
  *  Whether the provider's own sandbox is set up for Peer Spec's policy (D14). Peer Spec never
@@ -2600,6 +2953,41 @@ export type SourceSpan = {
 /**  A renderer location is either text with UTF-16 endpoints or a complete diagram source block. */
 export type SourceSpanKind = "Text" | "Diagram";
 
+/**
+ *  One posted inline discussion of a specification with its anchor, as
+ *  [`Workbench::discussion_anchors`] lists it.
+ */
+export type SpecificationDiscussionAnchor = {
+	/**  The discussion as a list row shows it (title, resolved, unread). */
+	summary: DiscussionSummary,
+	anchor: InlineAnchorRead,
+};
+
+/**  The one state mark a specification row shows, by priority: what needs the person first. */
+export type SpecificationMark = 
+/**  At least one discussion needs the person ([`DiscussionGroup::NeedsInput`]). */
+"NeedsYou" | 
+/**  None needs the person and at least one has changes to review ([`DiscussionGroup::ReadyForReview`]). */
+"ChangesToReview" | 
+/**  Neither applies and the agent is working in at least one ([`DiscussionGroup::Working`]). */
+"AgentWorking";
+
+/**
+ *  A specification with at least one state mark, and the counts behind it. Each open discussion
+ *  counts in the one group the discussion list shows it in, so a discussion that is working and
+ *  has a suggestion to review counts as changes to review only.
+ */
+export type SpecificationMarks = {
+	specification_id: string,
+	mark: SpecificationMark,
+	/**  Discussions that need the person. */
+	needs_you: number,
+	/**  Discussions with changes to review that do not need the person. */
+	changes_to_review: number,
+	/**  Discussions where the agent is working that need nothing from the person and have nothing to review. */
+	working: number,
+};
+
 /**  Immutable first source history of a specification created from a project discussion. */
 export type SpecificationOrigin = {
 	creation_proposal_id: string,
@@ -2623,6 +3011,13 @@ export type SpecificationRow = {
 
 /**  How specifications are ordered inside a project and among standalone specifications. */
 export type SpecificationSort = "LastUpdate" | "LastActivity" | "AlphabeticalAscending" | "AlphabeticalDescending";
+
+/**  Why a snapshot is no longer current. */
+export type StaleReason = 
+/**  The latest refresh failed; this is the last successful read. */
+"RefreshFailed" | 
+/**  The provider's settings were saved after this read (executable or switch changed). */
+"ProviderSettingsChanged";
 
 /**
  *  Finite storage groups; run working files, provider temporary files and unreferenced saved
@@ -2771,6 +3166,22 @@ export type SuggestedCheckout = {
 };
 
 /**
+ *  Token counts as the provider reported them for one scope; `None` is unavailable, never zero.
+ * 
+ *  `cached_input` and `cache_write_input` are parts of `input`, and `reasoning_output` is part of
+ *  `output`: none of them is added to a total again (R2.2). Claude Code reports no total, and its
+ *  `input` is the sum of its three reported input counters (SPEC-012 D6).
+ */
+export type TokenCounts = {
+	input: number | null,
+	cached_input: number | null,
+	cache_write_input: number | null,
+	output: number | null,
+	reasoning_output: number | null,
+	total: number | null,
+};
+
+/**
  *  A class of provider tools whose enforcement can differ (T0.9, design §5.2): the matrix has
  *  one row per tool class and property.
  */
@@ -2791,6 +3202,62 @@ export type TurnStartReason =
 export type UnattachedReason = "UnverifiedFileIdentity" | "DifferentFileIdentity" | "InvalidCurrentSource" | "OriginalRangeInvalid" | "RemovedContent" | { DuplicateMatch: {
 	occurrences: number,
 } } | "ContextMismatch" | "RelocationLimit";
+
+/**  Whether the interface may offer one usage action (SPEC-012 D2). */
+export type UsageActionSupport = "Available" | 
+/**  The interface shows the action disabled with the reason, or leaves it out. */
+{ Unavailable: {
+	reason: UsageActionUnavailable,
+} };
+
+/**  Why a usage action is unavailable. */
+export type UsageActionUnavailable = 
+/**  Peer Spec does not perform it yet (Compact now before SPEC-012 Increment 2, U7). */
+"NotYetSupported" | 
+/**
+ *  The provider offers no way to do it that Peer Spec may use (for example, Claude Code
+ *  limits are read only from the user's own runs, SPEC-010 REQ-068.4).
+ */
+"NotOfferedByProvider";
+
+/**
+ *  What one provider reports about context and account usage, and which usage actions the
+ *  interface may offer (SPEC-012 D2). The only place that says what each provider reports.
+ */
+export type UsageCapabilities = {
+	provider: ProviderKind,
+	/**  The last request's context footprint. */
+	context_footprint: UsageSupport,
+	/**  The context window the footprint is measured against. */
+	context_window: UsageSupport,
+	/**  Account-wide limit buckets and windows. */
+	account_limits: UsageSupport,
+	/**  Refresh limits: a model-free metadata read that starts the provider program. */
+	refresh_limits: UsageActionSupport,
+	/**  Compact the context immediately, outside a turn. */
+	compact_now: UsageActionSupport,
+};
+
+/**  Why the meter shows no percentage. */
+export type UsageGap = 
+/**  The context's provider does not report its footprint. */
+"ProviderDoesNotReport" | 
+/**  The provider reported a footprint but no positive context window. */
+"WindowUnknown" | 
+/**  No run of this context has reported usage yet. */
+"NoRunYet" | 
+/**  The stored report cannot be read. */
+"InvalidReport";
+
+/**
+ *  How completely a provider reports one usage figure (SPEC-012 D2). A figure a provider does not
+ *  report stays unavailable; it is never zero, estimated or taken from a model table (R2.3).
+ */
+export type UsageSupport = 
+/**  The provider reports it whenever the figure exists. */
+"Reported" | 
+/**  The provider reports it only sometimes, or only an approximation of it. */
+"Partial" | "NotReported";
 
 /**  A UTF-8 half-open byte range in the exact saved source bytes. */
 export type Utf8Range = {

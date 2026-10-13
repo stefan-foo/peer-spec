@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, createElement as h, useSyncExternalStore } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { EntityCache } from "../../app/entityCache";
 import { click, mount, query } from "../../components/mountForTest";
@@ -74,6 +74,94 @@ describe("reader decision failure", () => {
       ),
     ).toBe(false);
     release();
+    mounted.unmount();
+  });
+});
+
+describe("held review key decisions", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  async function mountReader(decide: ReturnType<typeof vi.fn>) {
+    const cache = new EntityCache();
+    const presentation = reviewPresentation("p1", "c1", [{ path: "requirements.md", spans: [2, 4] }]);
+    const reviews = new ReviewStore(cache, {
+      list: () => Promise.resolve([reviewRow(presentation)]),
+      latest: () => Promise.resolve(null),
+      presentation: () => Promise.resolve(presentation),
+      decide: decide as never,
+    });
+    const collector = new SpecificationReview("spec", cache, reviews, {
+      outstanding: () =>
+        Promise.resolve({ proposals: [presentation.detail.summary], affected_paths: ["requirements.md"] }),
+      documents: () => Promise.resolve(reviewDocuments),
+    });
+    mocks.state.mockImplementation(() => ({
+      ...useSyncExternalStore(collector.subscribe, collector.getSnapshot),
+      review: collector,
+    }));
+    mocks.controls.mockReturnValue({ mode: "read", canSwitchMode: true, setMode: vi.fn() });
+    let current: ReturnType<typeof useReaderReview> | null = null;
+    function Reader() {
+      current = useReaderReview("spec", "requirements.md", "r1", "Requirements", vi.fn());
+      return h("section", null, current.toolbar);
+    }
+    const mounted = mount(h(Reader));
+    await act(async () => {
+      collector.attach();
+      await collector.refresh();
+    });
+    return { mounted, review: () => current as unknown as ReturnType<typeof useReaderReview> };
+  }
+
+  it("sends nothing until the undo window ends and never when undone", async () => {
+    vi.useFakeTimers();
+    const decide = vi.fn(() => Promise.reject(new Error("not reached")));
+    const { mounted, review } = await mountReader(decide);
+    // No change is focused yet: A does nothing.
+    act(() => {
+      review().decideFocused("accept");
+    });
+    expect(review().undoable).toBe(false);
+    act(() => {
+      review().step(1);
+    });
+    act(() => {
+      review().decideFocused("accept");
+    });
+    expect(review().undoable).toBe(true);
+    expect(mounted.container.textContent).toContain("Accepting change in requirements.md");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(4_900);
+    });
+    expect(decide).not.toHaveBeenCalled();
+    act(() => {
+      review().undo();
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+    expect(decide).not.toHaveBeenCalled();
+    expect(mounted.container.textContent).toContain("Decision undone");
+    mounted.unmount();
+  });
+
+  it("sends the held decision once the window ends", async () => {
+    vi.useFakeTimers();
+    const decide = vi.fn(() => Promise.reject(new Error("refused")));
+    const { mounted, review } = await mountReader(decide);
+    act(() => {
+      review().step(1);
+    });
+    act(() => {
+      review().decideFocused("reject");
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(decide).toHaveBeenCalledTimes(1);
+    expect(review().undoable).toBe(false);
     mounted.unmount();
   });
 });

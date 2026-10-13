@@ -5,10 +5,12 @@ import {
   cancelQueuedEdit,
   editingActivity,
   editingDispatchFailure,
+  nextWorkerContext,
   pauseEditingQueue,
   retryEditingJob,
   reviseQueuedEdit,
   resumeEditingQueue,
+  saveSpecificationAutomaticEditApproval,
   saveSpecificationEditingOptions,
   selectEditingMode,
 } from "../../ipc/editingActivity";
@@ -24,6 +26,11 @@ export interface EditingApi {
     options: EditingOptions | null,
     revision: number,
   ) => Promise<EditingActivity>;
+  saveAutoAccept: (
+    specificationId: string,
+    value: boolean | null,
+    revision: number,
+  ) => Promise<EditingActivity>;
   selectMode: (specificationId: string, mode: EditingMode, revision: number) => Promise<EditingActivity>;
   pause: (specificationId: string, revision: number) => Promise<EditingActivity>;
   resume: (
@@ -32,6 +39,7 @@ export interface EditingApi {
     continueAfterFailure: boolean,
   ) => Promise<EditingActivity>;
   cancel: (jobId: string, version: number) => Promise<unknown>;
+  nextContext: (specificationId: string, revision: number, compact: boolean) => Promise<EditingActivity>;
   retry: (jobId: string, version: number, newId: string) => Promise<EditingActivity>;
   revise: (
     jobId: string,
@@ -48,10 +56,12 @@ const hostApi: EditingApi = {
   activity: editingActivity,
   dispatchFailure: editingDispatchFailure,
   saveOptions: saveSpecificationEditingOptions,
+  saveAutoAccept: saveSpecificationAutomaticEditApproval,
   selectMode: selectEditingMode,
   pause: pauseEditingQueue,
   resume: resumeEditingQueue,
   cancel: cancelQueuedEdit,
+  nextContext: nextWorkerContext,
   retry: retryEditingJob,
   revise: reviseQueuedEdit,
   stop: stopAgent,
@@ -102,6 +112,7 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
     const id = this.specificationId;
     const stopEditing = this.cache.subscribe(entityKeys.editing(id), refresh);
     const stopRecovery = this.cache.subscribe(entityKeys.recovery(id), refresh);
+    const stopDefaults = this.cache.subscribe(entityKeys.settings("AgentEdits"), refresh);
     const stopRuns = this.followNotices((notice) => {
       const { kind } = notice;
       if (typeof kind !== "object" || !("RunChanged" in kind)) return false;
@@ -111,6 +122,7 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
     return () => {
       stopEditing();
       stopRecovery();
+      stopDefaults();
       stopRuns();
     };
   }
@@ -188,6 +200,16 @@ export class SpecificationEditing extends ChangeFollowingStore<EditingView> {
   /** Saves the specification's own options, or `null` to use the app defaults again. */
   saveOptions(options: EditingOptions | null): Promise<boolean> {
     return this.command((shown) => this.api.saveOptions(this.specificationId, options, shown.revision));
+  }
+
+  /** Saves the specification's own "Auto-accept edits", or `null` to follow the app default again. */
+  setAutoAccept(value: boolean | null): Promise<boolean> {
+    return this.command((shown) => this.api.saveAutoAccept(this.specificationId, value, shown.revision));
+  }
+
+  /** Chooses the context One session gives its next request: compacted, or fresh. */
+  chooseNextContext(compact: boolean): Promise<boolean> {
+    return this.command((shown) => this.api.nextContext(this.specificationId, shown.revision, compact));
   }
 
   /**

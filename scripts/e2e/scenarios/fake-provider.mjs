@@ -6,14 +6,17 @@ import { join } from "node:path";
 
 /** Calls a host command in the window, as the interface does. */
 export const invoke = (window, command, args = {}) => window.evaluate(
-  `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)})`,
+  // A command's error is a plain value; rethrown as an Error so the failure names it.
+  `window.__TAURI_INTERNALS__.invoke(${JSON.stringify(command)}, ${JSON.stringify(args)}).catch((error) => {
+    throw new Error(${JSON.stringify(command)} + ": " + (typeof error === "string" ? error : JSON.stringify(error)));
+  })`,
 );
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null }) {
   const boundary = {
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
-    approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "peer-ask", extends: null },
+    approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "${/params/permissions}", extends: null },
     cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}", instructionSources: [],
     thread: { id: "fixture-thread", ephemeral: false, cwd: "${/params/cwd}", environments: [{
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
@@ -38,14 +41,31 @@ function providerScript(finalText) {
       },
     } } },
     rules: [
-      { method: "model/list", steps: [{ respond: { data: [{ model: "fixture", displayName: "Fixture", description: "",
-        supportedReasoningEfforts: [{ reasoningEffort: "high" }], defaultReasoningEffort: "high", hidden: false }], nextCursor: null } }] },
+      { method: "model/list", steps: [{ respond: { data: models.map((model) => ({ model: model.id, displayName: model.displayName, description: "",
+        supportedReasoningEfforts: model.efforts.map((reasoningEffort) => ({ reasoningEffort })), defaultReasoningEffort: model.defaultEffort, hidden: false })), nextCursor: null } }] },
       { method: "config/read", steps: [{ respond: { config: { windows: { sandbox: "elevated" }, web_search: "disabled", features: {} } } }] },
       ...probeRules,
+      // Account limits: a model-free read that never starts a thread (SPEC-012 T6); no e-mail is reported.
+      ...(usage === null ? [] : [
+        { method: "account/read", steps: [{ respond: { account: { type: "chatgpt", planType: "plus" }, requiresOpenaiAuth: true } }] },
+        { method: "account/rateLimits/read", steps: [{ respond: { rateLimits: null, ordinaryUsageAllowed: true, accountId: "fixture-account",
+          rateLimitsByLimitId: { codex: { limitId: "codex", limitName: "Codex", planType: "plus", rateLimitReachedType: null, credits: null,
+            primary: { usedPercent: usage.fiveHourPercent, windowDurationMins: 300, resetsAt: usage.fiveHourResetsAt },
+            secondary: { usedPercent: usage.weeklyPercent, windowDurationMins: 10080, resetsAt: usage.weeklyResetsAt } } } } }] },
+      ]),
       { method: "thread/start", steps: [{ respond: boundary }] },
       { method: "thread/resume", steps: [{ respond: boundary }] },
       { method: "turn/start", steps: [
         { respond: { turn: { id: "fixture-turn" } } },
+        ...(usage === null ? [] : [{ emit: { method: "thread/tokenUsage/updated", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
+          tokenUsage: { last: { totalTokens: usage.footprint, inputTokens: usage.footprint - 200, cachedInputTokens: 1000, outputTokens: 200, reasoningOutputTokens: 50 },
+            total: { totalTokens: usage.footprint * 4, inputTokens: usage.footprint * 4 - 800, cachedInputTokens: 4000, outputTokens: 800, reasoningOutputTokens: 200 },
+            modelContextWindow: usage.window } } } }]),
+        ...(workSteps ? [{ emit: { method: "item/started", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
+          item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command"}}}}] : []),
+        ...(releaseFile === null ? [] : [{wait_file: releaseFile}]),
+        ...(workSteps ? [{sleep_ms: 1200}, { emit: { method: "item/completed", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
+          item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command", exitCode: 0}}}}] : []),
         { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
           item: { id: "fixture-answer", type: "agentMessage", phase: "final_answer", text: finalText } } } },
         { emit: { method: "turn/completed", params: { threadId: "${/params/threadId}", turn: { id: "fixture-turn", status: "completed" } } } },
@@ -54,17 +74,24 @@ function providerScript(finalText) {
   };
 }
 
+/** The models the fake provider advertises unless a scenario names others. */
+const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high"], defaultEffort: "high" }];
+
 /**
  * Copies the fake into the run directory with a script whose turns all answer `finalText` (the
- * provider's final JSON), and saves it as the app's Codex with the fixture model.
+ * provider's final JSON), and saves it as the app's Codex with its first model. `models` lists
+ * what `model/list` reports: `{ id, displayName, efforts, defaultEffort }` each. `workSteps` adds a
+ * reported command to each turn and `releaseFile` holds each turn until that file exists. `usage`
+ * (`{ footprint, window, fiveHourPercent, fiveHourResetsAt, weeklyPercent, weeklyResetsAt }`, resets
+ * in Unix seconds) makes each turn report its token usage and answers the account limits read.
  */
-export async function installFakeProvider(app, finalText) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, "provider.exe");
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText)));
+  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage })));
   await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
-    model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", mcp_servers_enabled: false,
+    model: { provider: "Codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort, mcp_servers_enabled: false,
     plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });
 }

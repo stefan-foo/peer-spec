@@ -1,0 +1,280 @@
+//! Codex app-server work metadata. Raw reasoning, command output and file diffs never enter evidence.
+use crate::agent::work_steps::{DETAIL_LIMIT, RunWorkStepKind as Kind, StepUpdate, bounded};
+use serde_json::Value;
+
+/// Decodes only item lifecycle and summary events; the session has already verified turn ownership.
+pub(super) fn notification(method: &str, params: &Value) -> Vec<StepUpdate> {
+    if method == "item/reasoning/summaryTextDelta" || method == "item/reasoning/summaryPartAdded" {
+        let Some(id) = params["itemId"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 1024)
+        else {
+            return Vec::new();
+        };
+        let detail = if method.ends_with("summaryPartAdded") {
+            Some("\n")
+        } else {
+            params["delta"].as_str()
+        };
+        return detail
+            .map(|detail| {
+                vec![step(
+                    id,
+                    Kind::ReasoningSummary,
+                    "Reasoning summary",
+                    Some(detail.to_owned()),
+                    method.ends_with("summaryTextDelta"),
+                    false,
+                    true,
+                )]
+            })
+            .unwrap_or_default();
+    }
+    if !matches!(method, "item/started" | "item/completed") {
+        return Vec::new();
+    }
+    let item = &params["item"];
+    let Some(id) = item["id"]
+        .as_str()
+        .filter(|id| !id.is_empty() && id.len() <= 1024)
+    else {
+        return Vec::new();
+    };
+    let started = method == "item/started";
+    let ended = method == "item/completed";
+    let mut steps = Vec::new();
+    match item["type"].as_str() {
+        Some("reasoning") => {
+            let summary = item["summary"].as_array().map(|parts| {
+                parts
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|part| bounded(part, DETAIL_LIMIT))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            });
+            steps.push(step(
+                id,
+                Kind::ReasoningSummary,
+                "Reasoning summary",
+                summary.filter(|summary| !summary.is_empty()),
+                started,
+                ended,
+                false,
+            ));
+        }
+        Some("commandExecution") => {
+            if let Some(command) = item["command"].as_str() {
+                let mut detail = bounded(command, DETAIL_LIMIT - 64);
+                if let Some(code) = item["exitCode"].as_i64() {
+                    detail.push_str(&format!("\nExit status: {code}"));
+                } else if let Some(status) = item["status"].as_str() {
+                    detail.push_str(&format!("\nStatus: {status}"));
+                }
+                steps.push(step(
+                    id,
+                    Kind::Command,
+                    command,
+                    Some(detail),
+                    started,
+                    ended,
+                    false,
+                ));
+            }
+            if let Some(actions) = item["commandActions"].as_array() {
+                for (index, action) in actions.iter().take(200).enumerate() {
+                    let identity = format!("{id}/action/{index}");
+                    match action["type"].as_str() {
+                        Some("read") => {
+                            if let Some(path) = action["path"].as_str() {
+                                steps.push(step(
+                                    &identity,
+                                    Kind::FileRead,
+                                    path,
+                                    None,
+                                    started,
+                                    ended,
+                                    false,
+                                ));
+                            }
+                        }
+                        Some("search") => {
+                            if let Some(query) = action["query"].as_str() {
+                                steps.push(step(
+                                    &identity,
+                                    Kind::Search,
+                                    query,
+                                    action["path"].as_str().map(str::to_owned),
+                                    started,
+                                    ended,
+                                    false,
+                                ));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some("fileChange") => {
+            if let Some(changes) = item["changes"].as_array() {
+                for (index, change) in changes.iter().take(200).enumerate() {
+                    if let Some(path) = change["path"].as_str() {
+                        steps.push(step(
+                            &format!("{id}/file/{index}"),
+                            Kind::FileEdit,
+                            path,
+                            item["status"].as_str().map(str::to_owned),
+                            started,
+                            ended,
+                            false,
+                        ));
+                    }
+                }
+            }
+        }
+        Some("webSearch") => {
+            if let Some(query) = item["query"].as_str() {
+                steps.push(step(id, Kind::Search, query, None, started, ended, false));
+            }
+        }
+        Some("imageView") => {
+            if let Some(path) = item["path"].as_str() {
+                steps.push(step(id, Kind::FileRead, path, None, started, ended, false));
+            }
+        }
+        Some("mcpToolCall") => {
+            if let (Some(server), Some(tool)) = (item["server"].as_str(), item["tool"].as_str()) {
+                steps.push(step(
+                    id,
+                    Kind::ToolCall,
+                    &format!("{server}/{tool}"),
+                    item["status"].as_str().map(str::to_owned),
+                    started,
+                    ended,
+                    false,
+                ));
+            }
+        }
+        Some("dynamicToolCall") => {
+            if let Some(tool) = item["tool"].as_str() {
+                steps.push(step(
+                    id,
+                    Kind::ToolCall,
+                    tool,
+                    item["status"].as_str().map(str::to_owned),
+                    started,
+                    ended,
+                    false,
+                ));
+            }
+        }
+        _ => {}
+    }
+    steps
+}
+
+fn step(
+    id: &str,
+    kind: Kind,
+    label: &str,
+    detail: Option<String>,
+    started: bool,
+    ended: bool,
+    append_detail: bool,
+) -> StepUpdate {
+    StepUpdate {
+        id: id.to_owned(),
+        kind,
+        label: bounded(label, 256),
+        detail: detail.map(|detail| bounded(&detail, DETAIL_LIMIT)),
+        started,
+        ended,
+        append_detail,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::review::test_support::ProposalFixture;
+    use serde_json::json;
+
+    #[test]
+    fn codex_work_steps_capture_reported_metadata_and_ignore_raw_reasoning_and_outputs() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let events = [
+            (
+                "item/started",
+                json!({"item":{"id":"reason","type":"reasoning","summary":[],"content":["PRIVATE RAW REASONING"]}}),
+            ),
+            (
+                "item/reasoning/textDelta",
+                json!({"itemId":"reason","delta":"PRIVATE RAW DELTA"}),
+            ),
+            (
+                "item/reasoning/summaryTextDelta",
+                json!({"itemId":"reason","summaryIndex":0,"delta":"Checking the requirements"}),
+            ),
+            (
+                "item/completed",
+                json!({"item":{"id":"reason","type":"reasoning","summary":["Checked the requirements"],"content":["PRIVATE RAW REASONING"]}}),
+            ),
+            (
+                "item/started",
+                json!({"item":{"id":"command","type":"commandExecution","command":"rg REQ-099 requirements.md","status":"inProgress","commandActions":[{"type":"read","path":"requirements.md"},{"type":"search","query":"REQ-099","path":"."}]}}),
+            ),
+            (
+                "item/commandExecution/outputDelta",
+                json!({"itemId":"command","delta":"PRIVATE COMMAND OUTPUT"}),
+            ),
+            (
+                "item/completed",
+                json!({"item":{"id":"command","type":"commandExecution","command":"rg REQ-099 requirements.md","exitCode":1,"status":"failed"}}),
+            ),
+            (
+                "item/completed",
+                json!({"item":{"id":"files","type":"fileChange","status":"completed","changes":[{"path":"scratch/requirements.md","kind":"update","diff":"PRIVATE FILE DIFF"}]}}),
+            ),
+            (
+                "item/completed",
+                json!({"item":{"id":"mcp","type":"mcpToolCall","server":"docs","tool":"search","status":"completed","arguments":{"token":"PRIVATE ARGUMENT"},"result":"PRIVATE TOOL RESULT"}}),
+            ),
+            (
+                "item/completed",
+                json!({"item":{"id":"dynamic","type":"dynamicToolCall","tool":"read_docs","status":"completed"}}),
+            ),
+            (
+                "item/completed",
+                json!({"item":{"id":"web","type":"webSearch","query":"agent protocol"}}),
+            ),
+        ];
+        let mut capture = crate::agent::work_steps::begin(&app.core, &fixture.run_id).unwrap();
+        for (method, params) in events {
+            capture
+                .record(&app.core, &fixture.run_id, notification(method, &params))
+                .unwrap();
+        }
+        let steps = app.run_work_steps(&fixture.run_id).unwrap().unwrap();
+        assert_eq!(
+            steps.iter().map(|step| step.kind).collect::<Vec<_>>(),
+            [
+                Kind::ReasoningSummary,
+                Kind::Command,
+                Kind::FileRead,
+                Kind::Search,
+                Kind::FileEdit,
+                Kind::ToolCall,
+                Kind::ToolCall,
+                Kind::Search
+            ]
+        );
+        assert_eq!(steps[0].detail.as_deref(), Some("Checked the requirements"));
+        assert!(steps[0].ended_at.is_some());
+        assert!(steps[1].detail.as_ref().unwrap().contains("Exit status: 1"));
+        assert_eq!(steps[4].started_at, None);
+        assert!(steps[4].ended_at.is_some());
+        assert!(!serde_json::to_string(&steps).unwrap().contains("PRIVATE"));
+    }
+}

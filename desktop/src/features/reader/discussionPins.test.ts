@@ -1,0 +1,58 @@
+import { describe, expect, it } from "vitest";
+
+import type { DiscussionSummary } from "../../generated/bindings";
+import type { AnchoredSpan } from "./anchoredSpans";
+import { discussionPins } from "./discussionPins";
+
+const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
+  id: "c1",
+  specification_id: "s",
+  project_id: null,
+  scope: "Inline",
+  title: "Paging",
+  ordinal: 1,
+  message_version: 1,
+  resolution_version: 0,
+  read_message_version: 1,
+  resolved: false,
+  latest_message_ordinal: 1,
+  is_unread: false,
+  has_unread_agent_reply: false,
+  last_activity_at: null,
+  preview: null,
+  attention: null,
+  group: "Recent",
+  ...overrides,
+});
+
+const passage = (id: string): AnchoredSpan => ({
+  id,
+  startSpan: 0,
+  endSpan: 1,
+  range: { startSpan: 0, startOffset: 2, endSpan: 1, endOffset: 3 },
+});
+
+describe("discussionPins", () => {
+  it("pins each passage with its discussion's state and title, a draft as a draft", () => {
+    const pins = discussionPins([
+      { anchored: passage("needs"), summary: summary({ group: "NeedsInput" }) },
+      { anchored: passage("review"), summary: summary({ group: "ReadyForReview" }) },
+      { anchored: passage("open"), summary: summary({}) },
+      { anchored: passage("draft"), summary: null },
+    ]);
+    expect(pins.map(({ markerID, state, label }) => ({ markerID, state, label }))).toEqual([
+      { markerID: "needs", state: "needsYou", label: "Paging" },
+      { markerID: "review", state: "review", label: "Paging" },
+      { markerID: "open", state: "open", label: "Paging" },
+      { markerID: "draft", state: "draft", label: "Draft discussion" },
+    ]);
+    expect(pins[0]?.range).toEqual(passage("needs").range);
+    expect(pins[0]?.initials).toBeNull();
+  });
+
+  it("leaves out resolved discussions", () => {
+    expect(
+      discussionPins([{ anchored: passage("done"), summary: summary({ resolved: true, group: null }) }]),
+    ).toEqual([]);
+  });
+});

@@ -24,7 +24,14 @@
 //! - `malformed`: print a line that is not JSON after `init`.
 //! - `wait_for_interrupt`: after streaming, wait for an interrupt control request, acknowledge it
 //!   and end with the error result of an interrupted turn.
-//! - `result`: members that replace those of the terminal `result` line.
+//! - `result`: members that replace those of the terminal `result` line (for example `usage` and
+//!   `modelUsage`).
+//! - `usage`: after streaming, print a main-conversation `assistant` line with a `Read` tool block
+//!   and this `message.usage`.
+//! - `subagent_usage`: also print a sub-agent `assistant` line (`parent_tool_use_id` set) with
+//!   this `message.usage`.
+//! - `rate_limit_info`: the `rate_limit_info` member of the `rate_limit_event` line (absent by
+//!   default).
 //!
 //! A turn reads one user message, prints `system/init`, streams the output as partial JSON of
 //! the structured-output tool, prints the result, then waits for stdin to close.
@@ -183,7 +190,25 @@ fn turn(arguments: &[String], script: &Value) {
                 "delta": {"type": "input_json_delta", "partial_json": chunk}}}),
         );
     }
-    emit(&json!({"type": "rate_limit_event", "session_id": session}));
+    if !script["usage"].is_null() {
+        emit(
+            &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
+            "message": {"model": model, "usage": script["usage"], "content": [{"type": "tool_use",
+                "id": "toolu_read", "name": "Read", "input": {"file_path": "README.md"}}]}}),
+        );
+    }
+    if !script["subagent_usage"].is_null() {
+        emit(
+            &json!({"type": "assistant", "parent_tool_use_id": "toolu_read", "session_id": session,
+            "message": {"model": model, "usage": script["subagent_usage"],
+                "content": [{"type": "text", "text": "Sub-agent text"}]}}),
+        );
+    }
+    let mut rate_limit = json!({"type": "rate_limit_event", "session_id": session});
+    if !script["rate_limit_info"].is_null() {
+        rate_limit["rate_limit_info"] = script["rate_limit_info"].clone();
+    }
+    emit(&rate_limit);
     if script["wait_for_interrupt"] == true {
         for line in lines.by_ref() {
             let Ok(line) = line else { return };

@@ -184,6 +184,18 @@ impl Workbench {
                 "specification_sort": p.specification_sort,
                 "manual_project_order_length": p.manual_project_order.len(),
                 "external_application_configured": !p.external_application_path.is_empty(),
+                "navigator_pinned": p.navigator_pinned,
+                "navigator_width": p.navigator_width,
+                "discussions_panel_width": p.discussions_panel_width,
+                "collapsed_projects_length": p.collapsed_projects.len(),
+                "reader_font": p.reader_font,
+                "reader_size": p.reader_size,
+                "reader_measure": p.reader_measure,
+                "reader_line_spacing": p.reader_line_spacing,
+            })),
+            "model_visibility": section(self.model_visibility(), |v| json!({
+                "shown_models_length": v.shown_models.as_ref().map(Vec::len),
+                "model_reasoning_length": v.model_reasoning.len(),
             })),
             "provider_switches": section(self.agent_switches(), |s| json!({
                 "mcp_servers_enabled": s.mcp_servers_enabled,
@@ -203,11 +215,14 @@ impl Workbench {
                 }
             }),
             "inline_chat_defaults": section(self.inline_chat_defaults(), |d| selection(&d)),
-            "diagram_repair_defaults": section(self.diagram_repair_defaults(), |d| selection(&d)),
+            "diagram_repair_defaults": section(self.diagram_repair_defaults(), |d| match d {
+                crate::preferences::ModelDefault::Inherit => json!({"kind": "inherit"}),
+                crate::preferences::ModelDefault::Explicit { selection: value } => json!({"kind": "explicit", "selection": selection(&Some(value))}),
+            }),
             "prompt_refinement": section(self.prompt_refinement_settings(), |s| json!({
                 "instructions_customised":
                     s.instructions != crate::agent::refinement::PromptRefinementSettings::default().instructions,
-                "model": selection(&s.model),
+                "model": s.model,
             })),
             "comment_prompts_customised": section(self.agent_prompt_settings(), |s| {
                 json!(s.templates != s.defaults)

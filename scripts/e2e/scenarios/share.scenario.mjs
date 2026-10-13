@@ -58,7 +58,7 @@ export async function run(app) {
   if (!group.avatars[0].startsWith("Alex (you)")) throw new StepFailure(`The first avatar is ${JSON.stringify(group.avatars[0])}.`);
   await window.screenshot("05-toolbar-shared");
 
-  // Narrow windows: the avatar row leaves first, then the Share label; the button stays (WindowToolbar.css).
+  // Narrow windows: the avatar row leaves first, then the Share label; the button stays (TitleBar.css).
   // The content column is the window width less the sidebar, about 310 px.
   for (const width of [1200, 1100, 1000, 900]) {
     await viewport(window, width, 800);
@@ -66,12 +66,12 @@ export async function run(app) {
       const group = document.querySelector(".toolbar-group-sharing");
       const visible = (selector) => { const element = group.querySelector(selector); return element !== null && element.checkVisibility(); };
       const bar = document.querySelector(".toolbar");
-      return { avatars: visible(".avatar-row"), share: visible("button"), overflow: bar.scrollWidth > bar.clientWidth };
+      return { avatars: visible(".avatar-row"), share: visible("button"), overflow: bar.scrollWidth > bar.clientWidth, excess: bar.scrollWidth - bar.clientWidth, parts: [...bar.children].map((part) => part.className.split(' ')[0] + ':' + Math.round(part.getBoundingClientRect().width)).join(' ') + ' bar:' + bar.clientWidth };
     })()`);
     // Wide enough, the avatar row is drawn: at the default window the whole group is shown.
     if (width === 1200 && !shown.avatars) throw new StepFailure("The avatar row is hidden at the default window width.");
     if (!shown.share) throw new StepFailure(`The Share button is hidden at ${String(width)} px.`);
-    if (shown.overflow) throw new StepFailure(`The title bar overflows at ${String(width)} px.`);
+    if (shown.overflow) throw new StepFailure(`The title bar overflows by ${String(shown.excess)} px (${shown.parts}) at ${String(width)} px.`);
     await assertTitleBarFits(window, `at ${String(width)} px`);
     await window.screenshot(`06-toolbar-${String(width)}`);
   }

@@ -2,7 +2,7 @@
 import { act, createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { click, fire, mount, query, queryOf } from "../../components/mountForTest";
+import { fire, mount, queryOf } from "../../components/mountForTest";
 import type { AgentModel } from "../../generated/bindings";
 import type { ModelPair } from "./agentChoice";
 import { ModelDefaultRow } from "./ModelDefaultRow";
@@ -27,13 +27,13 @@ const models: AgentModel[] = [
 ];
 const savedPair: ModelPair = { model: { provider: "Codex", model_id: "a" }, reasoning_effort: "high" };
 
-function row(saved: ModelPair | null, write: (pair: ModelPair) => Promise<void>, copyFrom?: ModelPair) {
-  return h(ModelDefaultRow, { label: "Diagram repair", saved, models, discovering: false, write, copyFrom });
+function row(saved: ModelPair | null, write: (pair: ModelPair | null) => Promise<void>, inherit = false) {
+  return h(ModelDefaultRow, { label: "Diagram repair", saved, models, discovering: false, write, inherit });
 }
 
 describe("a model default row", () => {
   it("saves the new model with its own default effort at once", async () => {
-    const write = vi.fn<(pair: ModelPair) => Promise<void>>().mockResolvedValue(undefined);
+    const write = vi.fn<(pair: ModelPair | null) => Promise<void>>().mockResolvedValue(undefined);
     const view = mount(row(savedPair, write));
     const select = queryOf(view.container, "select[aria-label='Diagram repair model']", HTMLSelectElement);
     select.value = "Codex:b";
@@ -48,33 +48,120 @@ describe("a model default row", () => {
     view.unmount();
   });
 
-  it("shows a saved model the provider no longer lists as saved and unavailable, and locks its effort", () => {
+  it("excludes a hidden saved model from options and locks its effort", () => {
     const gone: ModelPair = { model: { provider: "Codex", model_id: "old" }, reasoning_effort: "high" };
     const view = mount(row(gone, () => Promise.resolve()));
     const select = queryOf(view.container, "select[aria-label='Diagram repair model']", HTMLSelectElement);
-    expect(select.selectedOptions[0]?.textContent).toBe("old (saved, unavailable)");
+    expect([...select.options].some((option) => option.value === "Codex:old")).toBe(false);
     expect(
       queryOf(view.container, "select[aria-label='Diagram repair reasoning']", HTMLSelectElement).disabled,
     ).toBe(true);
     view.unmount();
   });
 
-  it("copies the discussion default into an unset row, and only then offers it", async () => {
-    const write = vi.fn<(pair: ModelPair) => Promise<void>>().mockResolvedValue(undefined);
-    const unset = mount(row(null, write, savedPair));
-    const copy = [...unset.container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Copy discussion default",
+  it("offers inheritance first, disables independent reasoning, and can switch explicit choices back", async () => {
+    const write = vi.fn<(pair: ModelPair | null) => Promise<void>>().mockResolvedValue(undefined);
+    const unset = mount(row(null, write, true));
+    const inherited = queryOf(
+      unset.container,
+      "select[aria-label='Diagram repair model']",
+      HTMLSelectElement,
     );
-    expect(copy).toBeDefined();
-    click(copy ?? query(unset.container, "button"));
+    expect(inherited.options[0]?.textContent).toBe("Same as Discussions");
+    expect(inherited.value).toBe("inherit");
+    expect(
+      queryOf(unset.container, "select[aria-label='Diagram repair reasoning']", HTMLSelectElement).disabled,
+    ).toBe(true);
+    inherited.value = "Codex:b";
+    fire(inherited, "change");
     await act(async () => {
       await Promise.resolve();
     });
-    expect(write).toHaveBeenCalledExactlyOnceWith(savedPair);
+    expect(write).toHaveBeenCalledExactlyOnceWith({
+      model: { provider: "Codex", model_id: "b" },
+      reasoning_effort: "medium",
+    });
     unset.unmount();
 
-    const set = mount(row(savedPair, write, savedPair));
-    expect(set.container.textContent).not.toContain("Copy discussion default");
+    write.mockClear();
+    const set = mount(row(savedPair, write, true));
+    const select = queryOf(set.container, "select[aria-label='Diagram repair model']", HTMLSelectElement);
+    select.value = "inherit";
+    fire(select, "change");
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(write).toHaveBeenCalledExactlyOnceWith(null);
     set.unmount();
+  });
+
+  it("shows the sole model and level as plain text for Discussions", () => {
+    const model = models[0];
+    if (model === undefined) throw new Error("Expected model fixture");
+    const view = mount(
+      h(ModelDefaultRow, {
+        label: "Discussions",
+        saved: { ...savedPair, reasoning_effort: "low" },
+        models: [{ ...model, reasoning_efforts: ["low"] }],
+        discovering: false,
+        write: vi.fn(),
+      }),
+    );
+    expect(view.container.textContent).toContain("Model a");
+    expect(view.container.textContent).toContain("Low");
+    expect(view.container.querySelector("select")).toBeNull();
+    view.unmount();
+  });
+
+  it("shows a sole selected model as text while keeping its reasoning choices", () => {
+    const model = models[0];
+    if (model === undefined) throw new Error("Expected model fixture");
+    const view = mount(
+      h(ModelDefaultRow, {
+        label: "Discussions",
+        saved: savedPair,
+        models: [model],
+        discovering: false,
+        write: vi.fn(),
+      }),
+    );
+    expect(view.container.querySelector("select[aria-label='Discussions model']")).toBeNull();
+    expect(view.container.textContent).toContain("Model a");
+    expect(
+      queryOf(view.container, "select[aria-label='Discussions reasoning']", HTMLSelectElement).options,
+    ).toHaveLength(2);
+    view.unmount();
+  });
+
+  it("shows a sole selected level as text while retaining model and inheritance choices", () => {
+    const view = mount(
+      row({ model: { provider: "Codex", model_id: "b" }, reasoning_effort: "medium" }, vi.fn(), true),
+    );
+    expect(view.container.querySelector("select[aria-label='Diagram repair reasoning']")).toBeNull();
+    expect(view.container.textContent).toContain("Medium");
+    expect(
+      queryOf(view.container, "select[aria-label='Diagram repair model']", HTMLSelectElement).options[0]
+        ?.value,
+    ).toBe("inherit");
+    view.unmount();
+  });
+
+  it("keeps the setup picker for unset Discussions even with one available pair", () => {
+    const model = models[1];
+    if (model === undefined) throw new Error("Expected model fixture");
+    const view = mount(
+      h(ModelDefaultRow, {
+        label: "Discussions",
+        saved: null,
+        models: [model],
+        discovering: false,
+        write: vi.fn(),
+      }),
+    );
+    const select = queryOf(view.container, "select[aria-label='Discussions model']", HTMLSelectElement);
+    expect(select.value).toBe("");
+    expect(select.disabled).toBe(false);
+    expect(select.options[1]?.value).toBe("Codex:b");
+    view.unmount();
   });
 });

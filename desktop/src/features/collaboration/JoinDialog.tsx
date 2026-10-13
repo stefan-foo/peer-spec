@@ -2,14 +2,7 @@ import { type ReactElement, useCallback, useEffect, useRef, useState } from "rea
 
 import { Button, InlineNotice, ModalDialog } from "../../components";
 import type { JoinId, JoinTarget, NearbyShare } from "../../generated/bindings";
-import {
-  beginJoin,
-  cancelJoin,
-  joinStatus,
-  nearbyShares,
-  startNearbyBrowse,
-  stopNearbyBrowse,
-} from "../../ipc/collaboration";
+import { beginJoin, cancelJoin, joinStatus } from "../../ipc/collaboration";
 import { describeFailure } from "../../ipc/host";
 import {
   invitationLink,
@@ -19,12 +12,12 @@ import {
   usableName,
   type JoinView,
 } from "./collaborationModel";
+import { useNearbyShares } from "./useNearbyShares";
 import { useCollaborationEnabled, useDisplayName } from "./useSharing";
 
 import "./collaboration.css";
 
-/** How often the nearby list and a join in progress are read while the dialog is open. */
-const nearbyPollMilliseconds = 1000;
+/** How often a join in progress is read while the dialog is open. */
 const joinPollMilliseconds = 500;
 
 /** A join the dialog started: what it was for, and its identity in the core. */
@@ -44,10 +37,13 @@ interface StartedJoin {
 export function JoinDialog({
   onClose,
   onJoined,
+  nearbySession,
 }: {
   onClose: () => void;
   /** The join completed: the specification now exists in the catalog. */
   onJoined: (specificationId: string) => void;
+  /** Joins this nearby listing as soon as it is found and a name is usable (Join on Home). */
+  nearbySession?: string;
 }): ReactElement {
   const enabled = useCollaborationEnabled();
   const displayName = useDisplayName();
@@ -100,6 +96,7 @@ export function JoinDialog({
             link={link}
             onLink={setLink}
             canJoin={usable !== null && !starting}
+            nearbySession={nearbySession}
             onNearby={(share) => {
               void begin({ Nearby: { session: share.session } }, share.host_name);
             }}
@@ -138,6 +135,7 @@ function JoinChoices({
   link,
   onLink,
   canJoin,
+  nearbySession,
   onNearby,
   onLinkJoin,
 }: {
@@ -147,10 +145,19 @@ function JoinChoices({
   link: string;
   onLink: (link: string) => void;
   canJoin: boolean;
+  nearbySession: string | undefined;
   onNearby: (share: NearbyShare) => void;
   onLinkJoin: () => void;
 }): ReactElement {
   const nearby = useNearbyShares(active);
+  // The listing the person chose on Home is joined once, as soon as it is found.
+  const requested = useRef(false);
+  const requestedShare = nearby.shares.find((share) => share.session === nearbySession);
+  useEffect(() => {
+    if (requested.current || requestedShare === undefined || !canJoin) return;
+    requested.current = true;
+    onNearby(requestedShare);
+  }, [requestedShare, canJoin, onNearby]);
   return (
     <>
       <label className="dialog-field">
@@ -225,46 +232,6 @@ function JoinChoices({
       </form>
     </>
   );
-}
-
-/**
- * The shares found nearby, polled about once a second while `active` and the dialog is open. The
- * search starts when the dialog opens and stops when it closes; nothing is searched otherwise.
- */
-function useNearbyShares(active: boolean): { shares: NearbyShare[]; failure: string | null } {
-  const [shares, setShares] = useState<NearbyShare[]>([]);
-  const [failure, setFailure] = useState<string | null>(null);
-  useEffect(() => {
-    if (!active) return;
-    let current = true;
-    let timer: number | undefined;
-    const poll = () => {
-      nearbyShares().then(
-        (found) => {
-          if (!current) return;
-          setShares(found);
-          timer = window.setTimeout(poll, nearbyPollMilliseconds);
-        },
-        (error: unknown) => {
-          if (current) setFailure(describeFailure(error));
-        },
-      );
-    };
-    startNearbyBrowse().then(
-      () => {
-        if (current) poll();
-      },
-      (error: unknown) => {
-        if (current) setFailure(describeFailure(error));
-      },
-    );
-    return () => {
-      current = false;
-      window.clearTimeout(timer);
-      void stopNearbyBrowse().catch(() => undefined);
-    };
-  }, [active]);
-  return { shares, failure };
 }
 
 /**

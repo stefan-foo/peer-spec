@@ -12,12 +12,9 @@ vi.mock("../../ipc/appCommands", () => ({ listenAppCommands: () => Promise.resol
 
 const openDiscussion = vi.fn();
 vi.mock("../discussions/DiscussionsContext", () => ({
-  useDiscussions: () => ({
-    specificationId: "s1",
-    anchors: { anchors: new Map() },
-    selectAtPassage: vi.fn(),
-    openDiscussion,
-  }),
+  useDiscussionScope: () => ({ specificationId: "s1" }),
+  useDiscussionAnchors: () => ({ anchors: new Map() }),
+  useDiscussionActions: () => ({ selectAtPassage: vi.fn(), openDiscussion }),
 }));
 vi.mock("../discussions/useDiscussionList", () => ({
   useDiscussionList: () => ({

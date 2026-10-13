@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useDiscussions } from "./DiscussionsContext";
+import { useDiscussionActions, useDiscussionAnchors, useDiscussionScope } from "./DiscussionsContext";
 import { attachmentOf } from "./discussionModel";
 
 interface Request {
@@ -10,13 +10,15 @@ interface Request {
 
 /**
  * Opens an inline discussion of a specification that is not shown yet (Home's waiting strip) where
- * it lives: at its passage card in Document once the caller shows that specification and its
- * anchors are read, or in the Discussions view when the core cannot locate the passage, where it
- * can be reattached. The returned function only records the request; the caller shows the
+ * it lives: its thread in the Discussions panel with the document scrolled to its passage, once the
+ * caller shows that specification and its anchors are read, or only its thread when the core cannot
+ * locate the passage, where it can be reattached. The returned function only records the request; the caller shows the
  * specification. Showing another specification meanwhile abandons the request.
  */
 export function useOpenAtPassage(): (specificationId: string, id: string) => void {
-  const { specificationId, anchors, selectAtPassage, openDiscussion } = useDiscussions();
+  const { specificationId } = useDiscussionScope();
+  const anchors = useDiscussionAnchors();
+  const { selectAtPassage, openDiscussion } = useDiscussionActions();
   const [request, setRequest] = useState<Request | null>(null);
   const handled = useRef<Request | null>(null);
   const { loaded, anchors: located } = anchors;

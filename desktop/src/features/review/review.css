@@ -61,10 +61,6 @@
   border-top: 1px solid var(--color-separator);
 }
 
-.proposal-suggestions[data-presentation="inline"] {
-  max-height: 200px;
-}
-
 .proposal-card {
   display: flex;
   flex-direction: column;
@@ -72,7 +68,7 @@
   padding: var(--space-4);
   background: var(--color-notice-fill);
   border: 1px solid var(--color-separator);
-  border-radius: 7px;
+  border-radius: var(--radius-field);
 }
 
 .proposal-secondary {
@@ -220,13 +216,30 @@
     border: 1px solid CanvasText;
   }
 }
-/* The reader owns scroll; this toolbar stays outside its scrolling views. */
+/*
+ * The review pill (prototype `.revbar`): it floats centred at the bottom of the document, outside
+ * the reader's scrolling views, on the raised surface with the popover shadow.
+ */
 .reader-review-bar {
-  flex: none;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--color-separator);
-  background: var(--color-toolbar);
-  font-size: var(--font-size-caption);
+  position: absolute;
+  bottom: 16px;
+  left: 50%;
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: calc(100% - 32px);
+  min-height: 40px;
+  padding: 4px 8px 4px 14px;
+  background: var(--surface-raised);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-menu);
+  transform: translateX(-50%);
+}
+/* The bar takes the focus only to keep it when a stepped control is disabled; it draws no ring. */
+.reader-review-bar:focus {
+  outline: none;
 }
 .reader-review-row,
 .reader-review-unplaced,
@@ -236,15 +249,92 @@
   gap: 6px;
   flex-wrap: wrap;
 }
-.reader-review-counts,
+.reader-review-row {
+  flex-wrap: nowrap;
+  min-height: 32px;
+  gap: 8px;
+  white-space: nowrap;
+}
 .proposal-record-text {
   flex: 1 1 180px;
+}
+/* "Change 2 of 3" with "3 left · requirements.md" beside it; the per-file counts are its tooltip. */
+.reader-review-counts {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.reader-review-counts small {
+  margin-left: 6px;
+  font-size: var(--font-size-caption);
+  font-weight: 400;
+  color: var(--text-3);
+}
+.reader-review-bar kbd {
+  margin-left: 2px;
+  padding: 0 4px;
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--text-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-small);
+}
+.reader-review-bar .ps-button[data-variant="prominent"] kbd {
+  color: inherit;
+  border-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+/* Undo of a held decision: an inverse pill above the review bar (prototype `.toast`). */
+.reader-undo-toast {
+  position: absolute;
+  bottom: 66px;
+  left: 50%;
+  z-index: var(--z-toast);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  max-width: calc(100% - 32px);
+  padding: 7px 8px 7px 12px;
+  font-size: 12.5px;
+  color: var(--surface-paper);
+  white-space: nowrap;
+  background: var(--text);
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-toast);
+  transform: translateX(-50%);
+}
+.reader-undo-toast > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reader-undo-toast button {
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: inherit;
+  text-decoration: underline;
+  cursor: default;
+  background: transparent;
+  border: 0;
+}
+.reader-undo-toast button:focus-visible {
+  outline: var(--size-focus-ring) solid var(--surface-paper);
+  outline-offset: 2px;
 }
 .reader-review-unplaced {
   color: var(--color-text-secondary);
 }
+.reader-review-position,
+.reader-review-total {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 .reader-suggestion-control-slot {
-  z-index: 2;
+  z-index: var(--z-lifted);
   overflow: hidden;
   pointer-events: none;
 }
@@ -254,7 +344,17 @@
   align-items: center;
   gap: 6px;
   height: 100%;
+  font-size: var(--font-size-caption);
   pointer-events: auto;
+}
+/* "Agent · suggested change" under the change block (prototype `.chgblk .who`). */
+.reader-suggestion-origin {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .reader-review-announcement {
   position: absolute;

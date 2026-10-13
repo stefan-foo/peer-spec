@@ -7,7 +7,6 @@ import type {
   DiscussionScope,
   DiscussionSummary,
   PersonRef,
-  SourceSpan,
   UnattachedReason,
 } from "../../generated/bindings";
 import type { IconName } from "../../components";
@@ -16,8 +15,8 @@ import { calendarDaysBetween, shortDate } from "../../components/localTime";
 /**
  * Presentation of discussions (SPEC-008 T3.1). Ordering, filtering, unread state, paging, the
  * preview, the attention state and the location of an inline discussion in the current source are
- * the core's; this file only words what the core reported, formats times and maps a verified
- * location to the renderer's source spans.
+ * the core's; this file only words what the core reported and formats times. The reader maps a
+ * verified location to the renderer's source spans (`reader/anchoredSpans`).
  */
 
 /** Where the core found an inline discussion’s passage in the current source of its file. */
@@ -136,25 +135,22 @@ export function rowStatus(summary: DiscussionSummary, attachment: Attachment | u
 }
 
 /**
- * The visible second line of a posted row: what is not the usual state (resolved, a passage the
- * core cannot locate), where an inline discussion is (`location`, from {@link rowLocation}), then
- * the newest message. Open, attached and unread are left to the icon and the unread dot; the full
- * status stays available to assistive technology through `rowStatus`. The line is always present,
- * so every posted row has the same height.
+ * The file an inline discussion's passage is in: where the core locates it now, else the file it
+ * was started in. `null` without an anchor (a specification-wide discussion, or one still read).
  */
-export function rowSecondLine(
-  summary: DiscussionSummary,
-  attachment: Attachment | undefined,
-  location: string | null,
-): string {
-  const parts: string[] = [];
-  if (summary.resolved) parts.push("Resolved");
-  if (summary.scope === "Inline" && attachment !== undefined && attachment.kind !== "attached") {
-    parts.push(attachment.kind === "unattached" ? "Unattached" : "Source unavailable");
-  }
-  if (location !== null) parts.push(location);
-  parts.push(previewLine(summary.preview) ?? "No messages");
-  return parts.join(" · ");
+export function placePath(anchor: DiscussionAnchor | undefined): string | null {
+  if (anchor === undefined) return null;
+  const attachment = attachmentOf(anchor);
+  return attachment.kind === "attached" ? attachment.path : anchor.original.relative_path;
+}
+
+/**
+ * Where a row's discussion is, at the row's right (SPEC-015 REQ-089.2): "Whole spec" for a
+ * specification-wide discussion, else the file its passage is in (`placePath`); `null` while an
+ * inline discussion's anchor is read.
+ */
+export function rowPlace(scope: DiscussionScope, anchor: DiscussionAnchor | undefined): string | null {
+  return scope === "Global" ? "Whole spec" : placePath(anchor);
 }
 
 /**
@@ -180,11 +176,10 @@ export interface AttentionBadge {
 }
 
 /**
- * Whether the core's group of a discussion is one that waits for the person (the groups its
- * Waiting for you count adds up): the agent asked a question or finished work to review.
+ * The core's sole needs-you group; review has its own group and count (REQ-091.1).
  */
 export function waitsForPerson(group: DiscussionGroup | null): boolean {
-  return group === "NeedsInput" || group === "ReadyForReview";
+  return group === "NeedsInput";
 }
 
 /** The badge of the core's attention state of a discussion. */
@@ -243,65 +238,21 @@ export function activityTime(recordedAt: string | null, now: Date): { text: stri
   return { text, full };
 }
 
-/** The product name of an agent provider: `codex` is Codex, `claude` is Claude Code. */
-export function agentName(provider: string): string {
-  switch (provider) {
-    case "codex":
-      return "Codex";
-    case "claude":
-      return "Claude Code";
-    default:
-      return provider.charAt(0).toUpperCase() + provider.slice(1);
-  }
-}
-
 /** Whether the message was written by the person using this app (a person or their own agent). */
 export function isOwnMessage(author: Actor, person: PersonRef): boolean {
   return author === "LocalHuman" && person.is_self;
 }
 
+/** What the interface calls an agent: "Agent", whatever the provider (SPEC-015 D8). */
+export const agentLabel = "Agent";
+
 /**
- * Who a message is from, as the transcript names it (SPEC-009 revision 2026-10-10, "Names"): the
- * person's own message is "You"; another person's is their name; an agent of this person is the
- * agent's name ("Codex"); another person's agent is "‹Agent› · ‹Name›'s agent".
+ * Who a message is from, as the transcript names it (SPEC-009 revision 2026-10-10, "Names", with
+ * SPEC-015 D8): the person's own message is "You"; another person's is their name; an agent of this
+ * person is "Agent"; another person's agent is "Agent · ‹Name›'s agent". The provider is named only
+ * in Settings.
  */
 export function authorLabel(author: Actor, person: PersonRef): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
-  const agent = agentName(author.Provider.provider);
-  return person.is_self ? agent : `${agent} · ${person.label}'s agent`;
-}
-
-/** What a marker needs to find its source span: the shown document and its source map. */
-export interface MarkerDocument {
-  relativePath: string;
-  revision: string;
-  spans: ReadonlyArray<Pick<SourceSpan, "start_utf8" | "end_utf8">>;
-}
-
-/**
- * The renderer's discussion markers for the shown document: each inline discussion whose
- * current, core-verified attachment lies in this exact revision of this file, mapped to the first
- * source span its range touches. An unattached or stale discussion has no marker.
- */
-export function discussionMarkers(
-  anchors: Iterable<readonly [string, DiscussionAnchor]>,
-  document: MarkerDocument,
-): Record<string, number> {
-  const markers: Record<string, number> = {};
-  for (const [id, anchor] of anchors) {
-    const attachment = attachmentOf(anchor);
-    if (
-      attachment.kind !== "attached" ||
-      attachment.path !== document.relativePath ||
-      attachment.revision !== document.revision ||
-      attachment.start >= attachment.end
-    ) {
-      continue;
-    }
-    const index = document.spans.findIndex(
-      (span) => span.start_utf8 < attachment.end && attachment.start < span.end_utf8,
-    );
-    if (index >= 0) markers[id] = index;
-  }
-  return markers;
+  return person.is_self ? agentLabel : `${agentLabel} · ${person.label}'s agent`;
 }

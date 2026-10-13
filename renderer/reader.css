@@ -63,6 +63,15 @@ body {
 .discussion-message-menu:hover { background: color-mix(in srgb, CanvasText 10%, Canvas); }
 .discussion-message-menu:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
 .discussion-message-body { margin-left: 32px; }
+.discussion-agent-owner { color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.discussion-owner-1 { color: CanvasText; background: color-mix(in srgb, CanvasText 14%, Canvas); }
+.discussion-owner-2 { color: MarkText; background: color-mix(in srgb, Mark 30%, Canvas); }
+.discussion-work-line { font-size: 0.86em; color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.discussion-work-line summary { cursor: pointer; padding-block: 4px; }
+.discussion-work-line summary:focus-visible { outline: 2px solid LinkText; }
+.discussion-work-line ol { border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); padding-left: 16px; margin-left: 4px; }
+.discussion-work-line li { margin-block: 4px; overflow-wrap: anywhere; }
+.discussion-work-line li p { margin-block: 2px; white-space: pre-wrap; }
 /* Native message rows own their rounded surface; keep the web canvas transparent.
    Padding belongs to the measured root so font changes cannot clip the last line. */
 html:has(.native-message-body), body:has(.native-message-body) { background: transparent; }
@@ -83,9 +92,16 @@ h1, h2, h3, h4, h5, h6 {
   scroll-margin-top: 24px;
 }
 
-h1, h2 {
-  padding-bottom: 0.25em;
-  border-bottom: 1px solid color-mix(in srgb, CanvasText 18%, transparent);
+/* The redesign's heading scale (SPEC-015): sizes follow the reader's own text size; no rules under headings. */
+h1 { margin: 0 0 0.23em; font-size: 1.73em; font-weight: 650; letter-spacing: -0.01em; }
+h2 { margin: 1.58em 0 0.42em; font-size: 1.27em; font-weight: 600; }
+h3 { margin: 1.42em 0 0.39em; font-size: 1.03em; font-weight: 600; }
+
+/* A selection is a translucent accent tint over the text, like the design's picked passage, not the system's
+   opaque highlight; a host that defines no accent keeps the system colour. */
+::selection {
+  background: color-mix(in srgb, var(--accent, Highlight) 22%, transparent);
+  color: inherit;
 }
 
 a {
@@ -317,6 +333,44 @@ aside[role="note"], .diagram-error, .diagram-limit {
   white-space: nowrap;
 }
 
+/*
+ * Pointer mode (SPEC-015 REQ-090): the text cursor over a word, a small "+" (the system cell cursor; the
+ * frame's content security policy allows no data: image for a drawn one) over the empty part of an element,
+ * and the normal pointer over code and diagrams. One box follows the target and glides between targets.
+ */
+html.pointer-mode #document { cursor: cell; }
+html.pointer-mode #document * { cursor: inherit; }
+html.pointer-mode.pointer-over-text #document { cursor: text; }
+html.pointer-mode.pointer-over-object #document { cursor: default; }
+
+.pointer-target-box {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  pointer-events: none;
+  border: 1.5px dashed LinkText;
+  border-radius: 4px;
+  background: color-mix(in srgb, LinkText 7%, transparent);
+  opacity: 0;
+  transition:
+    transform 110ms cubic-bezier(0.2, 0, 0, 1),
+    width 110ms cubic-bezier(0.2, 0, 0, 1),
+    height 110ms cubic-bezier(0.2, 0, 0, 1),
+    opacity 120ms;
+  will-change: transform;
+}
+.pointer-target-box.pointer-target-visible { opacity: 1; }
+.pointer-target-box[data-kind="text"] {
+  border-style: solid;
+  border-radius: 3px;
+  background: color-mix(in srgb, LinkText 18%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .pointer-target-box { transition: opacity 120ms; }
+}
+
 /* Application-owned native hosts occupy these blocks; renderer markup slots remain display-only. */
 .peer-spec-inline-slot {
   display: flow-root;
@@ -334,6 +388,109 @@ aside[role="note"], .diagram-error, .diagram-limit {
 .discussion-marker:hover, .discussion-start-control:hover {
   color: LinkText;
   background: color-mix(in srgb, LinkText 12%, Canvas);
+}
+
+/*
+ * Discussion pins (SPEC-015 REQ-090.6), drawn once a host lists them (peerSpecSetDiscussionPins): they replace
+ * the block markers and the focused block's outline. Anchored passages are CSS highlights; a pin is a 20 px
+ * circle in a layer over the document, so neither changes layout. The colours are the host's tokens
+ * (hosts/tauri.html): amber ring = needs you, accent ring = changes to review, text ring = the open thread.
+ */
+html.discussion-pins .discussion-marker { display: none; }
+html.discussion-pins .discussion-source-focused { outline: none; background: none; }
+
+::highlight(peer-spec-discussion-anchor) {
+  background-color: var(--anchor-quiet);
+  text-decoration: underline 2px var(--anchor-line);
+  text-underline-offset: 4px;
+}
+::highlight(peer-spec-discussion-anchor-open) { background-color: var(--anchor); }
+
+.discussion-anchor-element {
+  border-radius: 4px;
+  background: var(--anchor-quiet);
+  box-shadow: 0 0 0 4px var(--anchor-quiet);
+}
+.discussion-anchor-element.discussion-anchor-element-open {
+  background: var(--anchor);
+  box-shadow: 0 0 0 4px var(--anchor);
+}
+
+/* The room a pin takes at its passage's end (renderer.js, "Discussion pins"): wider than the pin and its ring, so
+   the pin covers no text. It holds no text and takes no pointer or selection. */
+.discussion-pin-space {
+  display: inline-block;
+  width: 28px;
+  height: 20px;
+  vertical-align: middle;
+  pointer-events: none;
+  user-select: none;
+}
+
+.discussion-pin-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.discussion-pin {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  padding: 0;
+  -webkit-appearance: none;
+  appearance: none;
+  border: 0;
+  border-radius: 50%;
+  background: var(--text-2);
+  color: var(--content-canvas);
+  font: 600 9px/1 system-ui, sans-serif;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  pointer-events: auto;
+  user-select: none;
+  box-shadow: 0 0 0 2px var(--content-canvas);
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}
+.discussion-pin[hidden] { display: none; }
+.discussion-pin svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+.discussion-pin:hover { transform: scale(1.12); }
+.discussion-pin:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.discussion-pin[data-state="needsYou"] { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--attention); }
+.discussion-pin[data-state="review"] { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--accent); }
+.discussion-pin[data-state="draft"] { background: var(--accent); color: var(--accent-on); }
+.discussion-pin.discussion-pin-open { box-shadow: 0 0 0 2px var(--content-canvas), 0 0 0 3.5px var(--text); }
+.discussion-pin-count {
+  position: absolute;
+  top: -5px;
+  right: -7px;
+  min-width: 12px;
+  padding: 1px 3px;
+  border-radius: 7px;
+  background: var(--accent);
+  color: var(--accent-on);
+  font: 600 9px/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 1.5px var(--content-canvas);
+}
+@media (prefers-reduced-motion: reduce) {
+  .discussion-pin { transition: none; }
+  .discussion-pin:hover { transform: none; }
 }
 
 /* Native inline presentation identifies its current rendered source block only. */
@@ -358,24 +515,33 @@ aside[role="note"], .diagram-error, .diagram-limit {
   }
 }
 
-/* Suggested source remains selectable content; accept/reject controls are native siblings. */
+/*
+ * Suggested source remains selectable content; accept/reject controls are native siblings. The
+ * change reads as the prototype's change block (`.chgblk`): a 1 px ring card, removed text struck
+ * through on a red tint and added text on a green tint. The diff stays by line: the core reports
+ * changed lines, not changed words.
+ */
 .peer-spec-proposal-diff {
-  font: 0.9em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
-  border: 1px solid color-mix(in srgb, CanvasText 16%, transparent);
-  border-radius: 6px;
+  font: 0.9em/1.5 ui-monospace, SFMono-Regular, "Cascadia Mono", Consolas, monospace;
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px color-mix(in srgb, CanvasText 14%, transparent);
   overflow-x: auto;
   margin-block: 8px 0;
+  padding-block: 6px;
 }
 .peer-spec-proposal-row { display: flex; white-space: pre; min-width: max-content; }
-.peer-spec-proposal-number { display: inline-grid; grid-template-columns: 3ch 3ch; gap: 1ch; text-align: right; padding-inline: 0.5em; opacity: 0.65; user-select: none; }
+.peer-spec-proposal-number { display: inline-grid; grid-template-columns: 3ch 3ch; gap: 1ch; text-align: right; padding-inline: 0.5em; opacity: 0.55; user-select: none; }
 .peer-spec-proposal-sign { width: 1.5em; text-align: center; user-select: none; }
 .peer-spec-proposal-source { white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 8px; }
-.peer-spec-proposal-diff { --removed: #b42332; --added: #176b35; }
-@media (prefers-color-scheme: dark) {
-  .peer-spec-proposal-diff { --removed: #ff8a8a; --added: #79d99b; }
+.peer-spec-proposal-diff {
+  --removed: light-dark(#b42318, #ff9e95);
+  --removed-fill: light-dark(#fdecec, rgba(248, 96, 86, 0.15));
+  --added: light-dark(#17663a, #86dca8);
+  --added-fill: light-dark(#e7f5ec, rgba(63, 185, 107, 0.16));
 }
-.peer-spec-proposal-removed { background: color-mix(in srgb, var(--removed) 15%, Canvas); }
-.peer-spec-proposal-added { background: color-mix(in srgb, var(--added) 15%, Canvas); }
+.peer-spec-proposal-removed { color: var(--removed); background: var(--removed-fill); }
+.peer-spec-proposal-removed .peer-spec-proposal-source { text-decoration: line-through; text-decoration-thickness: 1px; }
+.peer-spec-proposal-added { color: var(--added); background: var(--added-fill); }
 .peer-spec-proposal-removed .peer-spec-proposal-sign { color: var(--removed); }
 .peer-spec-proposal-added .peer-spec-proposal-sign { color: var(--added); }
 .peer-spec-proposal-line-ending { opacity: 0.65; font-style: italic; }

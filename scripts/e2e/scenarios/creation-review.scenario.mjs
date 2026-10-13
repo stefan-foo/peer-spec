@@ -2,12 +2,21 @@
 // specification through the scripted fake provider; the review shows its files and destination,
 // re-checks an edited folder, and Create specification writes it and moves the discussion.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
-import { addFixtureProject, FIXTURE_PROJECT_NAME, READER_FRAME, selectedFileTab } from "./fixture-project.mjs";
+import {
+  addFixtureProject,
+  FIXTURE_PROJECT_NAME,
+  PANEL_LIST,
+  PANEL_THREAD,
+  READER_FRAME,
+  selectedFileTab,
+  showDiscussionsPanel,
+  showPanelList,
+} from "./fixture-project.mjs";
 
 export const name = "creation-review";
 export const description =
@@ -37,7 +46,7 @@ const FILES = [
 /** Chooses the Light or Dark appearance in Settings > General, as the appearance scenario does. */
 async function appearance(window, choice) {
   await window.press(",", { ctrl: true });
-  await window.waitForSelector("dialog.settings-dialog");
+  await window.waitForSelector(".settings-view");
   await window.clickByName("General", { role: "option" });
   await window.clickByName(choice, { role: "radio" });
   const theme = choice.toLowerCase();
@@ -45,7 +54,7 @@ async function appearance(window, choice) {
     window.evaluate(`document.documentElement.dataset.theme === ${JSON.stringify(theme)}`),
   );
   await window.press("Escape");
-  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector("dialog.settings-dialog") === null`));
+  await window.waitUntil("Settings to close", () => window.evaluate(`document.querySelector(".settings-view") === null`));
 }
 
 const previewText = (window) => window.evaluate(`document.querySelector(${JSON.stringify(PREVIEW)})?.innerText ?? ""`);
@@ -72,23 +81,19 @@ async function openReview(window) {
   await window.waitUntil("the proposed destination", async () => (await previewText(window)).includes(FOLDER));
 }
 
-/** From the project's page, its start composer in Agent mode posts `request` and starts the turn. */
-async function askForSpecification(window, request) {
+/** From the project's page, its start composer (everything typed there goes to the agent) posts `request` and starts the turn. */
+async function askForSpecification(window, request, onWorking = null) {
   await window.waitForSelector(`main.home[aria-label=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`);
-  const chosen = await window.evaluate(`(() => {
-    const select = document.querySelector(${JSON.stringify(`${START} select[aria-label="Message mode"]`)});
-    if (select === null || ![...select.options].some((option) => option.value === "agent")) return false;
-    select.value = "agent";
-    select.dispatchEvent(new Event("change", { bubbles: true }));
-    return true;
-  })()`);
-  if (!chosen) throw new StepFailure("The project's start composer offers no Agent mode.");
+  if (await window.evaluate(`document.querySelector(${JSON.stringify(`${START} [aria-label="Message mode"]`)}) !== null`)) {
+    throw new StepFailure("The project's start composer offers a message mode.");
+  }
   await window.click(`${START} textarea`);
   await window.type(request);
-  await window.waitUntil("Send to be available in Agent mode", () =>
+  await window.waitUntil("Send to be available", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(SEND)})?.disabled === false`), { timeout: 30_000 });
   await window.press("Enter");
   await window.waitForSelector(THREAD, { timeout: 20_000 });
+  if (onWorking !== null) await onWorking();
   await waitForPendingCard(window);
 }
 
@@ -107,16 +112,41 @@ export async function run(app) {
   });
   const root = catalog.projects[0]?.roots[0];
   if (root === undefined) throw new Error("The fixture project has no specification location.");
+  const releaseFile = join(app.runDirectory, "release-work-steps");
   await installFakeProvider(app, JSON.stringify({ answer: "I propose an exports specification.", creation: {
     rationale: "Reviews need an export format before sharing.", predecessor_id: null, title: "Exports",
     root, folder: FOLDER, files: FILES,
-  } }));
+  } }), {workSteps: true, releaseFile});
 
   const destination = join(app.projectDirectory, root, FOLDER);
 
   // Adding a project shows its page. The first proposal is rejected: nothing is written, the
   // card stays as read-only history and the review offers no decision.
-  await askForSpecification(window, REQUEST);
+  await askForSpecification(window, REQUEST, async () => {
+    await window.waitUntil("SCN-301 live work steps and elapsed time", () => window.evaluate(`(() => {
+      const work = document.querySelector(${JSON.stringify(`${THREAD} .agent-work-line details`)});
+      const summary = work?.querySelector('summary')?.textContent ?? '';
+      const live = work?.querySelector('li[data-live]')?.textContent ?? '';
+      // Prototype workBlock: a running line reads "Working · 0:05" and lists the step the agent is on.
+      return work?.open === true && /^Working · \\d+:\\d{2}$/.test(summary) && live.includes('fixture reported command');
+    })()`));
+    await window.screenshot("00-live-agent-work");
+    writeFileSync(releaseFile, "release");
+  });
+  // SCN-301: the committed answer starts with a collapsed summary of reported work only.
+  await window.waitUntil("the agent reply's work summary", () => window.evaluateInFrame(
+    `${THREAD} iframe.content-surface-frame`, `(() => {
+      const work = document.querySelector('.discussion-work-line');
+      return work !== null && !work.open && work.querySelector('summary').textContent.includes('1 command');
+    })()`));
+  const reportedWork = await window.evaluateInFrame(`${THREAD} iframe.content-surface-frame`, `(() => {
+    const work = document.querySelector('.discussion-work-line');
+    work.open = true;
+    return work.textContent;
+  })()`);
+  if (!reportedWork.includes("fixture reported command") || reportedWork.includes("1 edit")) {
+    throw new StepFailure(`SCN-301 reported work: ${JSON.stringify(reportedWork)}`);
+  }
   await openReview(window);
   await window.clickByName("Reject", { role: "button" });
   // The card sits under the modal, so it is read from the DOM rather than waited for as visible.
@@ -197,20 +227,21 @@ export async function run(app) {
     }
   }
   await window.waitUntil("the new specification's requirements in the reader", () =>
-    window.evaluateInFrame(`.content-view:has(main.reader) ${READER_FRAME}`, `document.querySelector("h1")?.textContent.includes("E2E-002 Exports") ?? false`),
+    window.evaluateInFrame(`main.reader ${READER_FRAME}`, `document.querySelector("h1")?.textContent.includes("E2E-002 Exports") ?? false`),
     { timeout: 30_000 });
   const tab = await selectedFileTab(window);
   if (tab !== "Requirements") throw new StepFailure(`The file strip selects ${JSON.stringify(tab)}; expected Requirements.`);
   await window.screenshot("07-created-requirements");
 
-  // The discussion moved into the specification: first in its list, selected, its card Created.
-  await window.focusApplicationPage();
-  await window.press("d", { ctrl: true, shift: true });
-  await window.waitForSelector(".discussions-view .discussion-row");
-  const first = await window.evaluate(`document.querySelector(".discussions-view .discussion-row-title")?.textContent ?? ""`);
+  // The discussion moved into the specification: open in the Discussions panel with its card
+  // Created, and first in the specification's list.
+  await showDiscussionsPanel(window);
+  await window.waitForSelector(`${PANEL_THREAD} ${CARD}[data-status="Created"]`, { timeout: 20_000 });
+  await window.screenshot("08-moved-discussion");
+  await showPanelList(window);
+  await window.waitForSelector(`${PANEL_LIST} .discussion-row`);
+  const first = await window.evaluate(`document.querySelector(${JSON.stringify(`${PANEL_LIST} .discussion-row-title`)})?.textContent ?? ""`);
   if (!REQUEST.startsWith(first.replace(/…$/, ""))) {
     throw new StepFailure(`The specification's first discussion is ${JSON.stringify(first)}; expected the moved one.`);
   }
-  await window.waitForSelector(`.discussions-view-thread ${CARD}[data-status="Created"]`, { timeout: 20_000 });
-  await window.screenshot("08-moved-discussion");
 }

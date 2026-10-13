@@ -11,6 +11,7 @@ mod composer;
 mod continuity;
 mod follow_ups;
 mod launch_discovery;
+mod limits;
 pub(crate) mod output;
 mod ownership;
 mod persistence;
@@ -35,6 +36,8 @@ mod stop;
 mod submission;
 mod text_edits;
 mod types;
+mod usage;
+mod work_steps;
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
@@ -49,10 +52,17 @@ pub(crate) use follow_ups::{
     WAITING_FOLLOW_UP, hold_after_restart as hold_follow_ups_after_restart, publish_follow_ups,
     upgrade_to_13,
 };
+pub(crate) use limits::ProviderLimitsStore;
+pub use limits::{
+    LIMITS_FRESH_FOR, LimitBucket, LimitStatus, LimitWindow, LimitWindowSlot, LimitsFailure,
+    LimitsFailureKind, LimitsRefresh, LimitsScope, LimitsSnapshot, LimitsSource, LimitsState,
+    NonSubscriptionAuth, ProviderLimits, StaleReason,
+};
 pub(crate) use ownership::RunLease;
 #[cfg(test)]
 pub(crate) use persistence::publish_run;
 pub(crate) use persistence::{load as load_run, recover};
+pub(crate) use persistence::{save_default_model, saved_default_model};
 pub(crate) use policy::CONTAINMENT_POLICY_VERSION;
 pub use policy::{
     ContainmentPolicyNotice, ContainmentProperty, ContainmentStatus, Enforcement, Integration,
@@ -61,7 +71,10 @@ pub use policy::{
 };
 pub(crate) use providers::codex::provider_cache::ProviderCache;
 pub(crate) use providers::legacy_model;
-pub use providers::{Capability, ModelRef, ProviderKind};
+pub use providers::{
+    Capability, ModelRef, ProviderKind, UsageActionSupport, UsageActionUnavailable,
+    UsageCapabilities, UsageSupport,
+};
 pub(crate) use questions::AWAITING_ANSWER;
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
@@ -80,6 +93,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 pub use submission::{SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason};
 pub use types::*;
+pub use usage::{
+    ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
+};
+pub use work_steps::{ConversationRunWorkSteps, RunWorkStep, RunWorkStepKind};
 
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
@@ -388,6 +405,23 @@ impl Workbench {
         persistence::configuration(&self.writer()?.store)
     }
 
+    /// Latest settled provider models; reads metadata only and starts nothing.
+    pub(crate) fn discovered_models(&self) -> Vec<AgentModel> {
+        self.agents.latest_discovery.models()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn record_test_models(&self, models: Vec<AgentModel>) {
+        self.agents.latest_discovery.record(&AgentSetup {
+            executable_path: String::new(),
+            available: true,
+            diagnostic: None,
+            models,
+            configuration: None,
+            providers: Vec::new(),
+        });
+    }
+
     /// Reads the saved provider switches (MCP servers, plugins, skills, debug diagnostics), which
     /// exist whether or not a default model was saved. A store that never saved them reports
     /// [`AgentSwitches::default`].
@@ -585,7 +619,8 @@ impl Workbench {
     /// Saves Codex's settings, keeping the model selection, the switches and Claude Code's
     /// section. A saved path must be absolute; it is checked when discovery or a turn starts.
     /// Turning Codex off does not change saved model choices that name its models: their turns are
-    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`].
+    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and
+    /// marks held account limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
     pub fn save_codex_settings(&self, settings: CodexSettings) -> Result<(), WorkbenchError> {
         if let Some(path) = &settings.executable_path
             && (path.len() > 4096 || !Path::new(path).is_absolute())
@@ -596,7 +631,10 @@ impl Workbench {
         }
         let state = self.writer()?;
         persistence::save_codex(&state.store, &settings)?;
-        state.publish_settings_changed(SettingsArea::Agent)
+        state.publish_settings_changed(SettingsArea::Agent)?;
+        drop(state);
+        self.limits_settings_changed(ProviderKind::Codex);
+        Ok(())
     }
 
     /// The saved Claude Code section of `settings.toml` (SPEC-010 E12); off when none is saved.
@@ -608,7 +646,8 @@ impl Workbench {
     /// Saves Claude Code's section, keeping the Codex selection and the switches. A saved path
     /// must be absolute; it is checked when Claude Code's status is read or a turn starts. Turning
     /// Claude Code off does not change saved model choices that name its models: their turns are
-    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`].
+    /// refused until it is turned on again. Publishes [`crate::ChangeKind::SettingsChanged`], and
+    /// marks held run-reported limits stale with [`crate::ChangeKind::ProviderLimitsChanged`].
     pub fn save_claude_code_settings(
         &self,
         settings: ClaudeCodeSettings,
@@ -622,7 +661,19 @@ impl Workbench {
         }
         let state = self.writer()?;
         persistence::save_claude(&state.store, &settings)?;
-        state.publish_settings_changed(SettingsArea::Agent)
+        state.publish_settings_changed(SettingsArea::Agent)?;
+        drop(state);
+        self.limits_settings_changed(ProviderKind::ClaudeCode);
+        Ok(())
+    }
+
+    /// Marks the provider's held account limits stale after its settings were saved, since they
+    /// may belong to another executable or account, and lets the next opened usage view read again
+    /// (SPEC-012 D4, R5.4).
+    fn limits_settings_changed(&self, provider: ProviderKind) {
+        if self.core.provider_limits().settings_changed(provider) {
+            limits::publish(&self.core, provider);
+        }
     }
 
     /// Reads Claude Code's installation for Settings (REQ-063.2): its executable, version and
@@ -721,12 +772,17 @@ impl Workbench {
                 .project_id
                 .is_some()
         };
-        if intent == AgentActionIntent::RequestEdit
-            && !in_project
-            && self
-                .editing_activity_for_conversation(conversation_id)?
-                .effective_mode
-                != scheduling::EditingMode::ParallelSessions
+        let mode = if !in_project {
+            Some(
+                self.editing_activity_for_conversation(conversation_id)?
+                    .effective_mode,
+            )
+        } else {
+            None
+        };
+        if mode == Some(scheduling::EditingMode::SingleWorker)
+            || (intent == AgentActionIntent::RequestEdit
+                && mode == Some(scheduling::EditingMode::SequentialSessions))
         {
             return self.enqueue_editing_action_with_choice(
                 conversation_id,
@@ -736,6 +792,7 @@ impl Workbench {
                 refinement_proposal_id,
                 None,
                 choice,
+                intent,
             );
         }
         self.begin_captured_action(
@@ -813,7 +870,7 @@ impl Workbench {
             run_now_version,
         } = request;
         crate::conversations::deletion::require_live(transaction, conversation_id)?;
-        if action_request.0 == AgentActionIntent::Answer {
+        if action_request.0 == AgentActionIntent::Answer && queued.is_none() {
             scheduling::require_ask_available(&state.store, conversation_id)?;
         }
         if let Some(version) = run_now_version {
@@ -858,6 +915,15 @@ impl Workbench {
                 // An untrusted project refuses new turns and queued dispatches before any
                 // process (D39).
                 crate::projects::require_trusted_specification(transaction, specification_id)?;
+                if queued.is_none() && action_request.0 == AgentActionIntent::Answer {
+                    let worker: bool = transaction.query_row("SELECT effective_mode='SingleWorker' FROM editing_specs WHERE specification_id=?1", [specification_id], |row| row.get(0))?;
+                    if worker {
+                        return Err(WorkbenchError::Conflict(
+                            "The specification now uses One session. Retry to join its queue."
+                                .into(),
+                        ));
+                    }
+                }
                 if action_request.0 == AgentActionIntent::RequestEdit {
                     scheduling::generation(state, specification_id)?;
                     if queued.is_none() {
@@ -920,7 +986,9 @@ impl Workbench {
         let frozen = match (queued, preparation) {
             (Some(mut input), _) => {
                 scheduling::require_dispatch(state, run_id)?;
-                input.refresh_queued_session(state)?;
+                if !editing_worker {
+                    input.refresh_queued_session(state)?;
+                }
                 input
             }
             (None, Some(TurnPreparation { context, choice })) => {
@@ -947,6 +1015,13 @@ impl Workbench {
             }
         };
         let configuration = frozen.configuration.clone();
+        if queued_dispatch {
+            let input = serde_json::to_string(&frozen)?;
+            transaction.execute(
+                "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+                params![run_id, input, crate::files::digest(input.as_bytes())],
+            )?;
+        }
         let context_id =
             if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
                 context
@@ -989,14 +1064,7 @@ impl Workbench {
         )?;
         let input = serde_json::to_string(&frozen)?;
         let digest = crate::files::digest(input.as_bytes());
-        if queued_dispatch {
-            // The input refreshed at dispatch (session context, worker selection) is what runs, so
-            // it replaces the queued admission; recovery and receipts read what actually ran.
-            transaction.execute(
-                "INSERT INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3) ON CONFLICT(run_id) DO UPDATE SET input=excluded.input,digest=excluded.digest",
-                params![run_id, input, digest],
-            )?;
-        } else {
+        if !queued_dispatch {
             transaction.execute(
                 "INSERT OR IGNORE INTO agent_admissions(run_id,input,digest) VALUES(?1,?2,?3)",
                 params![run_id, input, digest],
@@ -1305,6 +1373,8 @@ impl Workbench {
         }
         let deadline = Instant::now() + CLOSE_WAIT;
         self.agents.latest_discovery.cancel();
+        // Refresh limits starts no more, and a running one ends its provider child.
+        self.core.provider_limits().close_refreshes();
         // From here no follow-up is delivered and no queue dispatcher starts; waiting follow-ups
         // are held when the store opens again.
         self.agents.begin_closing(&self.core);
@@ -1324,6 +1394,10 @@ impl Workbench {
         // within its teardown bound). A discovery still ending at the bound does not hold the
         // close: it writes nothing durable (only the in-memory provider cache).
         self.agents.latest_discovery.wait_until_settled(deadline);
+        // Likewise a cancelled Refresh limits: it writes nothing durable (only memory).
+        self.core
+            .provider_limits()
+            .wait_until_refreshes_end(deadline);
         self.core.close();
         Ok(())
     }

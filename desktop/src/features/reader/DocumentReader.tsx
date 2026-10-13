@@ -9,34 +9,46 @@ import type {
   DocumentSnapshot,
   RenderedSelection,
   SpecificationRow,
+  SubmitReceipt,
 } from "../../generated/bindings";
-import { readDraftAnchor, startInlineDiscussionDraft } from "../../ipc/composer";
+import { readDraftAnchor, saveComposerPreferences, startInlineDiscussionDraft } from "../../ipc/composer";
 import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussions";
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
-import { useDiscussions } from "../discussions/DiscussionsContext";
-import {
-  attachmentOf,
-  attentionBadge,
-  discussionMarkers,
-  displayTitle,
-  linesLabel,
-  waitsForPerson,
-} from "../discussions/discussionModel";
-import { DiscussionRail, type RailEntry } from "../discussions/DiscussionRail";
-import { InlineDiscussionCard } from "../discussions/InlineDiscussionCard";
+import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
+import { anchoredSpans, SourceSpanMap } from "./anchoredSpans";
+import { CommentComposer } from "./CommentComposer";
+import {
+  type CommentTarget,
+  type CommentTargetKind,
+  type PointerMode,
+  type SelectedPassage,
+  type TargetRect,
+  composerModeOf,
+  pointerModeOfKey,
+} from "./commentTarget";
 import {
   type AnchorReveal,
   type ContentDiscussions,
+  type ContentReading,
   ContentSurface,
   type SurfaceContent,
 } from "./ContentSurface";
+import { SelectionCommentBar } from "./SelectionCommentBar";
+import { discussionPins } from "./discussionPins";
 import { FindBar, type FindTarget } from "./FindBar";
 import { imageMarkup } from "./imageMarkup";
+import { readingRecords } from "./readingRecords";
 import { useReaderControls } from "./ReaderControls";
 import { SourceView } from "./SourceView";
-import { discussionEndSpans } from "./scrollOverview";
+import { useDocumentDiscussions } from "./useDocumentDiscussions";
+
+/** The window’s recorded readings as the content surface restores and updates them. */
+const persistedReading: ContentReading = {
+  positionOf: (document) => readingRecords.positionOf(document),
+  onSettled: readingRecords.settled,
+};
 
 /** What opening a document produced: its text and rendering, or an image reference. */
 type Opened =
@@ -75,7 +87,7 @@ export function DocumentReader({
 }) {
   const path = document.relative_path;
   const controls = useReaderControls();
-  const { mode, zoom, positions, find, closeFind, railShown, toggleRail } = controls;
+  const { mode, zoom, positions, find, closeFind, pointerMode, setPointerMode } = controls;
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
@@ -166,6 +178,10 @@ export function DocumentReader({
   }, []);
 
   const key = useMemo(() => ({ specificationId: specification.id, path }), [specification.id, path]);
+  // Showing a document makes it the specification’s last one (Continue on Home, reopening it).
+  useEffect(() => {
+    readingRecords.shown(key);
+  }, [key]);
   const result = opened?.path === path ? opened.result : null;
   useOpenDocument(
     result?.kind === "text" || result?.kind === "image"
@@ -184,60 +200,73 @@ export function DocumentReader({
     return result?.kind === "image" ? { document: key, markup: result.markup } : null;
   }, [result, document.kind, key]);
 
-  // The discussions of this document: a marker on each block an inline discussion (or an unposted
-  // one) is attached to, and the control on each block that starts a discussion there (T3.2) or,
-  // while one is being reattached, picks its new block (T3.1).
-  const discussions = useDiscussions();
-  const { showInDocument, showDraftInDocument } = discussions;
+  // The discussions of this document: a marker on each passage an inline discussion (or an unposted
+  // one) is attached to, which opens its thread in the Discussions panel, and the pointer mode that
+  // starts a discussion on a target or, while one is being reattached, picks its new passage.
   const {
     anchors,
-    drafts,
+    draftAnchors,
+    unposted,
     reattach,
-    inline,
-    inlineDraft,
-    openInline,
-    closeInline,
-    openInlineDraft,
-    closeInlineDraft,
-    beginInlineDraft,
-    cancelReattach,
     reveal: revealRequest,
-  } = discussions;
-  // The card belongs to the document it was opened in.
-  useEffect(() => {
-    if (inline !== null && inline.path !== path) closeInline();
-  }, [inline, path, closeInline]);
-  useEffect(() => {
-    if (inlineDraft !== null && inlineDraft.path !== path) closeInlineDraft();
-  }, [inlineDraft, path, closeInlineDraft]);
+    openId,
+    canComment,
+    actions: {
+      beginInlineDraft,
+      cancelReattach,
+      forgetEmptyDraft,
+      openDiscussion,
+      openDraft,
+      selectAtPassage,
+      showDraftInDocument,
+      revealed: passageRevealed,
+    },
+  } = useDocumentDiscussions();
   const [reattachFailure, setReattachFailure] = useState<string | null>(null);
   const [startFailure, setStartFailure] = useState<string | null>(null);
   const shownRevision = result?.kind === "text" ? result.snapshot.revision : null;
   const review = useReaderReview(specification.id, path, shownRevision, document.title, onOpenDocument);
   const shownSpans = result?.kind === "text" ? result.snapshot.source_spans : null;
-  const markers = useMemo(
+  // The source map of the shown revision, built once per reading.
+  const sourceMap = useMemo(
     () =>
       shownRevision === null || shownSpans === null
-        ? {}
-        : discussionMarkers([...anchors.anchors, ...drafts.anchors], {
-            relativePath: path,
-            revision: shownRevision,
-            spans: shownSpans,
-          }),
-    [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
+        ? null
+        : new SourceSpanMap(path, shownRevision, shownSpans),
+    [path, shownRevision, shownSpans],
+  );
+  // The passages of posted and unposted discussions in the shown revision, mapped once; markers,
+  // passage ends and pins all derive from them.
+  const postedPassages = useMemo(
+    () => (sourceMap === null ? [] : anchoredSpans(anchors.anchors, sourceMap)),
+    [anchors.anchors, sourceMap],
+  );
+  const draftPassages = useMemo(
+    () => (sourceMap === null ? [] : anchoredSpans(draftAnchors, sourceMap)),
+    [draftAnchors, sourceMap],
+  );
+  const { markers, endSpans } = useMemo(() => {
+    const starts: Record<string, number> = {};
+    const ends: Record<string, number> = {};
+    for (const passage of [...postedPassages, ...draftPassages]) {
+      starts[passage.id] = passage.startSpan;
+      ends[passage.id] = passage.endSpan;
+    }
+    return { markers: starts, endSpans: ends };
+  }, [postedPassages, draftPassages]);
+  // The anchored discussions in the text (SPEC-015 REQ-090.6): a pin at the end of each passage.
+  const pins = useMemo(
+    () =>
+      discussionPins([
+        ...postedPassages.flatMap((anchored) => {
+          const summary = anchors.summaries.get(anchored.id);
+          return summary === undefined ? [] : [{ anchored, summary }];
+        }),
+        ...draftPassages.map((anchored) => ({ anchored, summary: null })),
+      ]),
+    [postedPassages, draftPassages, anchors.summaries],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
-  const endSpans = useMemo(
-    () =>
-      shownRevision === null || shownSpans === null
-        ? {}
-        : discussionEndSpans([...anchors.anchors, ...drafts.anchors], {
-            relativePath: path,
-            revision: shownRevision,
-            spans: shownSpans,
-          }),
-    [anchors.anchors, drafts.anchors, path, shownRevision, shownSpans],
-  );
   const overviewMarkers = useMemo(
     () =>
       Object.keys(markers).flatMap((id) => {
@@ -277,13 +306,37 @@ export function DocumentReader({
     },
     [reattaching, shownRevision, specification.id, path, cancelReattach, reload],
   );
-  // A block's control starts a discussion on it: the core captures the exact passage and the
-  // composer opens in a card there. Nothing is saved until the person writes.
+  // The floating composer of a target the person pointed at (REQ-090.4): its unposted discussion
+  // and where the target is. The Discussions panel shows that discussion once it is posted.
+  const [pointedDraft, setPointedDraft] = useState<{
+    draftId: string;
+    rect: TargetRect;
+    kind: CommentTargetKind;
+  } | null>(null);
+  // The reader's text selection, with the reading it was made in: another reading has none.
+  const [selection, setSelection] = useState<{
+    path: string;
+    revision: string | null;
+    passage: SelectedPassage;
+  } | null>(null);
+  const selected =
+    selection !== null && selection.path === path && selection.revision === shownRevision
+      ? selection.passage
+      : null;
+  const onSelection = useCallback(
+    (passage: SelectedPassage | null) => {
+      setSelection(passage === null ? null : { path, revision: shownRevision, passage });
+    },
+    [path, shownRevision],
+  );
+  // A target starts a discussion on it: the core captures the exact passage and the composer opens
+  // there in the chosen mode. Nothing is saved until the person writes.
   const startNewDiscussion = useCallback(
-    (selection: RenderedSelection) => {
+    (target: CommentTarget) => {
       if (shownRevision === null) return;
+      setSelection(null);
       const start = async () => {
-        const range = await resolveRenderedSelection(specification.id, path, shownRevision, selection);
+        const range = await resolveRenderedSelection(specification.id, path, shownRevision, target.selection);
         const draft = await startInlineDiscussionDraft(
           specification.id,
           crypto.randomUUID(),
@@ -291,153 +344,173 @@ export function DocumentReader({
           shownRevision,
           range,
         );
+        const preferences = { ...draft.composer_preferences, mode: composerModeOf(target.mode) };
+        if (preferences.mode !== draft.composer_preferences.mode) {
+          await saveComposerPreferences(draft.id, preferences);
+        }
         const anchor = await readDraftAnchor(draft.id);
         setStartFailure(null);
-        beginInlineDraft(draft, anchor, path);
+        beginInlineDraft({ ...draft, composer_preferences: preferences }, anchor);
+        // A target the frame could not measure opens its composer in the Discussions panel instead.
+        const kind = anchor?.original.kind === "WholeDiagram" ? "diagram" : target.kind;
+        if (target.rect === null) {
+          setPointedDraft(null);
+          openDraft(draft.id);
+        } else {
+          setPointedDraft({ draftId: draft.id, rect: target.rect, kind });
+        }
       };
       start().catch((error: unknown) => {
         setStartFailure(describeFailure(error));
       });
     },
-    [shownRevision, specification.id, path, beginInlineDraft],
+    [shownRevision, specification.id, path, beginInlineDraft, openDraft],
   );
-  // The open card's discussion (or unposted discussion), when this document has its block.
-  const cardConversationId =
-    inline !== null && inline.path === path && inline.conversationId in markers
-      ? inline.conversationId
-      : null;
-  const cardDraft =
-    inlineDraft !== null && inlineDraft.path === path && inlineDraft.draftId in markers
-      ? drafts.drafts.find((draft) => draft.id === inlineDraft.draftId)
-      : undefined;
-  const cardId = cardConversationId ?? cardDraft?.id ?? null;
-  // The marker of the open card's block closes it, as its label says; any other opens its card.
-  const toggleCard = useCallback(
+  // The discussion open in the panel, when this document holds its passage: its marker is the
+  // focused one.
+  const focusedId = openId !== null && openId in markers ? openId : null;
+  const pointedCard =
+    pointedDraft === null ? undefined : unposted.find((draft) => draft.id === pointedDraft.draftId);
+  const cancelPointedDraft = useCallback(() => {
+    if (pointedDraft !== null) forgetEmptyDraft(pointedDraft.draftId);
+    setPointedDraft(null);
+  }, [pointedDraft, forgetEmptyDraft]);
+  // The composer became its discussion, which the panel now shows: pointing is done.
+  const pointedPosted = useCallback(
+    (receipt: SubmitReceipt) => {
+      setPointedDraft(null);
+      setPointerMode(null);
+      openDiscussion(receipt.conversation_id);
+    },
+    [setPointerMode, openDiscussion],
+  );
+  const canStart = shownRevision !== null && canComment;
+  // What pointing does: nothing, or choose the passage a reattachment waits for, or start a discussion.
+  const interaction: "none" | "reattach" | "start" =
+    shownRevision === null ? "none" : reattaching !== null ? "reattach" : canStart ? "start" : "none";
+  // The frame points while the person chose a mode, and while a reattachment waits for its passage.
+  // An open composer pauses it: Escape there cancels the composer first.
+  const framePointerMode: PointerMode | null =
+    pointedCard !== undefined || interaction === "none"
+      ? null
+      : interaction === "reattach"
+        ? "comment"
+        : pointerMode;
+  const onTarget = useMemo(() => {
+    switch (interaction) {
+      case "none":
+        return null;
+      case "reattach":
+        return (target: CommentTarget) => {
+          startReattachment(target.selection);
+        };
+      case "start":
+        return startNewDiscussion;
+    }
+  }, [interaction, startReattachment, startNewDiscussion]);
+  const onPointerModeRequest = useCallback(
+    (requested: PointerMode | null) => {
+      if (reattaching !== null) {
+        if (requested === null) cancelReattach();
+      } else if (canStart) {
+        setPointerMode(requested);
+      }
+    },
+    [reattaching, canStart, cancelReattach, setPointerMode],
+  );
+  const pointedQuote =
+    pointedCard === undefined || pointedDraft?.kind === "diagram"
+      ? null
+      : (draftAnchors.get(pointedCard.id)?.original.selected_source ?? null);
+  const offersSelection = framePointerMode === null && canStart;
+  const overlay = useMemo(() => {
+    if (pointedCard !== undefined && pointedDraft !== null) {
+      return (
+        <CommentComposer
+          draft={pointedCard}
+          rect={pointedDraft.rect}
+          kind={pointedDraft.kind}
+          quote={pointedQuote}
+          onCancel={cancelPointedDraft}
+          onPosted={pointedPosted}
+        />
+      );
+    }
+    const rect = selected?.rect ?? null;
+    if (selected === null || rect === null || !offersSelection) return null;
+    return (
+      <SelectionCommentBar
+        rect={rect}
+        onChoose={(chosen) => {
+          startNewDiscussion({ mode: chosen, kind: "selection", selection: selected.selection, rect });
+        }}
+      />
+    );
+  }, [
+    pointedCard,
+    pointedDraft,
+    pointedQuote,
+    cancelPointedDraft,
+    pointedPosted,
+    selected,
+    offersSelection,
+    startNewDiscussion,
+  ]);
+  // A marker opens its discussion's thread (or unposted composer) in the Discussions panel.
+  const openMarker = useCallback(
     (ids: readonly string[]) => {
       const first = ids[0];
       if (first === undefined) return;
-      if (cardId !== null && ids.includes(cardId)) {
-        closeInline();
-        closeInlineDraft();
-      } else if (drafts.anchors.has(first)) {
-        openInlineDraft(first, path);
-      } else {
-        openInline(first, path);
-      }
+      if (draftAnchors.has(first)) openDraft(first);
+      else openDiscussion(first);
     },
-    [cardId, drafts.anchors, path, openInline, closeInline, openInlineDraft, closeInlineDraft],
+    [draftAnchors, openDraft, openDiscussion],
   );
-  // The rail beside the text: each discussion with a marker in this document, as the core lists it.
-  const railEntries = useMemo<RailEntry[]>(
-    () =>
-      Object.keys(markers).map((id) => {
-        const summary = anchors.summaries.get(id);
-        const anchor = anchors.anchors.get(id) ?? drafts.anchors.get(id);
-        const attachment = anchor === undefined ? undefined : attachmentOf(anchor);
-        const location =
-          attachment?.kind === "attached" ? linesLabel(attachment.firstLine, attachment.lastLine) : null;
-        return summary === undefined
-          ? {
-              id,
-              title: "New discussion",
-              location,
-              unread: false,
-              resolved: false,
-              unposted: true,
-              attention: null,
-            }
-          : {
-              id,
-              title: displayTitle(summary.title),
-              location,
-              unread: summary.is_unread,
-              resolved: summary.resolved,
-              unposted: false,
-              attention: summary.attention === null ? null : attentionBadge(summary.attention),
-            };
-      }),
-    [markers, anchors.summaries, anchors.anchors, drafts.anchors],
-  );
-  const closeCard = useCallback(() => {
-    closeInline();
-    closeInlineDraft();
-  }, [closeInline, closeInlineDraft]);
   const surfaceDiscussions = useMemo<ContentDiscussions>(
     () => ({
       markers,
+      pins,
       endSpans,
       overviewMarkers,
       onOverviewMarker: (id: string) => {
-        if (anchors.anchors.has(id)) showInDocument(id);
-        else showDraftInDocument(id);
+        if (anchors.anchors.has(id)) {
+          selectAtPassage(id);
+        } else {
+          openDraft(id);
+          showDraftInDocument(id);
+        }
       },
-      focused: cardId,
+      focused: focusedId,
       reveal:
         revealRequest === null
           ? null
           : { id: revealRequest.conversationId, path: revealRequest.path, serial: revealRequest.serial },
-      onRevealed: discussions.revealed,
-      onMarker: toggleCard,
-      onStart:
-        shownRevision === null
-          ? null
-          : reattaching !== null
-            ? startReattachment
-            : discussions.canComment
-              ? startNewDiscussion
-              : null,
-      card:
-        cardDraft !== undefined ? (
-          <InlineDiscussionCard
-            subject={{ kind: "draft", draft: cardDraft }}
-            path={path}
-            onOpenDocument={onOpenDocument}
-          />
-        ) : cardConversationId === null ? null : (
-          <InlineDiscussionCard
-            subject={{ kind: "conversation", conversationId: cardConversationId }}
-            path={path}
-            onOpenDocument={onOpenDocument}
-          />
-        ),
-      rail:
-        railEntries.length === 0 ? null : (
-          <DiscussionRail
-            entries={railEntries}
-            openId={cardId}
-            shown={railShown}
-            onToggle={toggleRail}
-            onActivate={(id) => {
-              toggleCard([id]);
-            }}
-            onClose={closeCard}
-          />
-        ),
+      onRevealed: passageRevealed,
+      onMarker: openMarker,
+      pointerMode: framePointerMode,
+      onPointerModeRequest,
+      onTarget,
+      onSelection,
+      overlay,
     }),
     [
       markers,
+      pins,
       endSpans,
       overviewMarkers,
       anchors.anchors,
-      showInDocument,
+      selectAtPassage,
+      openDraft,
       showDraftInDocument,
-      cardId,
-      cardDraft,
-      cardConversationId,
-      path,
+      focusedId,
       revealRequest,
-      discussions.revealed,
-      discussions.canComment,
-      toggleCard,
-      closeCard,
-      railEntries,
-      railShown,
-      toggleRail,
-      shownRevision,
-      reattaching,
-      startNewDiscussion,
-      startReattachment,
-      onOpenDocument,
+      passageRevealed,
+      openMarker,
+      framePointerMode,
+      onPointerModeRequest,
+      onTarget,
+      onSelection,
+      overlay,
     ],
   );
 
@@ -462,10 +535,7 @@ export function DocumentReader({
         const target = event.target;
         if (
           event.defaultPrevented ||
-          event.ctrlKey ||
           event.altKey ||
-          event.metaKey ||
-          event.shiftKey ||
           event.nativeEvent.isComposing ||
           (target instanceof Element &&
             target.closest(
@@ -473,9 +543,37 @@ export function DocumentReader({
             ))
         )
           return;
-        if (event.key === "]" || event.key === "[") {
+        // Ctrl+Z (Cmd+Z) cancels a held review decision while its notice shows.
+        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "z") {
+          if (review.undoable) {
+            event.preventDefault();
+            review.undo();
+          }
+          return;
+        }
+        if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+        // Review keys: [ ] and J K step through changes. A and R decide the focused change and take
+        // precedence; without a focused change, C, A or E points at the document to comment, ask or
+        // edit, and the same key or Escape leaves.
+        if (event.key === "]" || event.key === "j" || event.key === "[" || event.key === "k") {
           event.preventDefault();
-          review.step(event.key === "]" ? 1 : -1);
+          review.step(event.key === "]" || event.key === "j" ? 1 : -1);
+          return;
+        }
+        if (event.key === "a" || event.key === "r") {
+          const handled = event.repeat || review.decideFocused(event.key === "a" ? "accept" : "reject");
+          if (handled || event.key === "r") {
+            if (handled) event.preventDefault();
+            return;
+          }
+        }
+        const requested = pointerModeOfKey(event.key);
+        if (requested !== null && canStart && reattaching === null && mode === "read") {
+          event.preventDefault();
+          setPointerMode(pointerMode === requested ? null : requested);
+        } else if (event.key === "Escape" && pointerMode !== null) {
+          event.preventDefault();
+          setPointerMode(null);
         }
       }}
     >
@@ -492,8 +590,8 @@ export function DocumentReader({
             cancelReattach();
           }}
         >
-          Hover the block this discussion belongs to and choose its discussion control. The messages and the
-          original passage stay as they are.
+          Point at the passage this discussion belongs to and click it, or press Esc to cancel. The messages
+          and the original passage stay as they are.
         </InlineNotice>
       )}
       {startFailure !== null && (
@@ -527,6 +625,7 @@ export function DocumentReader({
         </InlineNotice>
       )}
       <div className="reader-views">
+        {result === null && <span className="reader-progress" aria-hidden="true" />}
         {result === null && <LoadingStatus>Loading document…</LoadingStatus>}
         {showsSurface && (
           <ContentSurface
@@ -541,6 +640,7 @@ export function DocumentReader({
             onFindTarget={setReadTarget}
             suggestions={review.suggestions}
             {...(document.kind === "Markdown" ? { discussions: surfaceDiscussions } : {})}
+            reading={persistedReading}
           />
         )}
         {showsSource && (
