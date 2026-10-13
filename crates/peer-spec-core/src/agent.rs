@@ -1027,9 +1027,11 @@ impl Workbench {
             if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
                 context
             } else {
+                // A closed context (SPEC-016 D14) counts as absent: the turn starts a fresh one.
                 transaction
                     .query_row(
-                        "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
+                        "SELECT context_id FROM agent_contexts
+                         WHERE conversation_id=?1 AND closed_reason IS NULL",
                         [conversation_id],
                         |row| row.get::<_, String>(0),
                     )
@@ -1037,8 +1039,13 @@ impl Workbench {
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
             };
         if !editing_worker {
+            // Keeps an open context and replaces a closed one; the closed context's continuity
+            // record stays as evidence.
             transaction.execute(
-                "INSERT OR IGNORE INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
+                "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)
+                 ON CONFLICT(conversation_id) DO UPDATE SET context_id=excluded.context_id,
+                     provider_thread_id=NULL,closed_reason=NULL
+                 WHERE agent_contexts.closed_reason IS NOT NULL",
                 params![conversation_id, context_id],
             )?;
         }

@@ -45,8 +45,7 @@ pub(crate) const PROPOSAL_ENTRY_LIMIT: usize = files::INVENTORY_LIMIT;
 /// A derived proposal's after text is at most this many bytes in total (REQ-101.3).
 pub(crate) const PROPOSAL_TEXT_LIMIT: u64 = 4 * 1024 * 1024;
 
-/// The `agent_workspaces` table (DD-01). The schema upgrade that creates it in stores is SPEC-016
-/// T2; until then only tests create it.
+/// The `agent_workspaces` table (DD-01), created by the schema 28 upgrade ([`upgrade_to_28`]).
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE agent_workspaces (
   context_id TEXT PRIMARY KEY,
@@ -63,6 +62,19 @@ CREATE TABLE agent_workspaces (
   synced_at TEXT NOT NULL);
 CREATE INDEX agent_workspaces_specification ON agent_workspaces(specification_id);
 ";
+
+/// Schema 27 → 28 (SPEC-016 DD-09, A3), inside the store's one upgrade transaction with foreign
+/// keys off: `proposals` is rebuilt with the `revert` origin, its reverted proposal and actor
+/// ([`crate::review::upgrade_to_28`]); `agent_workspaces` is created; every agent context is
+/// closed with `PolicyUpgrade` and the worker contexts are released
+/// ([`super::persistence::upgrade_to_28`]). Proposal, operation and receipt rows are kept as they
+/// are: their evidence is read in both shapes. Editing jobs and follow-ups need no change.
+/// Builds before schema 28 refuse an upgraded store as newer.
+pub(crate) fn upgrade_to_28(connection: &Connection) -> Result<(), WorkbenchError> {
+    crate::review::upgrade_to_28(connection)?;
+    connection.execute_batch(SCHEMA)?;
+    super::persistence::upgrade_to_28(connection)
+}
 
 /// Who owns a workspace; removal follows the owner's lifetime (REQ-102.11). Stored as
 /// `conversation:<id>`, `worker:<specification id>` or `reconciliation:<run id>`.
@@ -163,25 +175,8 @@ pub(crate) struct WorkspaceRecord {
     pub synced_at: String,
 }
 
-/// The kind of one derived file (REQ-101.1).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum EntryKind {
-    Modified,
-    Added,
-    Deleted,
-}
-
-/// One derived file (A2 JSON). `before_digest` is absent for `Added`, `after_digest` for
-/// `Deleted`. A `Deleted` and an `Added` entry with the same digest are presented as a rename.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Entry {
-    pub relative_path: String,
-    pub kind: EntryKind,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before_digest: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after_digest: Option<String>,
-}
+/// One derived file and its kind: the proposal evidence entry (A2), owned by `review`.
+pub(crate) use crate::review::{Entry, EntryKind};
 
 /// Why a workspace file was left out of a derived proposal (REQ-101.2, REQ-101.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

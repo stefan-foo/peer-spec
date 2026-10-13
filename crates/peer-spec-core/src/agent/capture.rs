@@ -700,7 +700,8 @@ pub(super) fn freeze_prepared(
         .connection
         .query_row(
             "SELECT c.sent_messages FROM agent_continuity c \
-         JOIN agent_contexts a ON a.context_id=c.context_id WHERE a.conversation_id=?1",
+         JOIN agent_contexts a ON a.context_id=c.context_id \
+         WHERE a.conversation_id=?1 AND a.closed_reason IS NULL",
             [conversation_id],
             |row| row.get(0),
         )

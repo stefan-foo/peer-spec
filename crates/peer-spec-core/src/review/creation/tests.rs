@@ -516,7 +516,7 @@ fn creation_origin_keeps_local_evidence_and_verifies_peer_publications() {
             operation: uuid::Uuid::nil().to_string(),
         },
     };
-    peer.summary.group_digest = group_digest(&peer);
+    peer.summary.group_digest = group_digest(&peer).unwrap();
     assert_ne!(peer.summary.group_digest, local.summary.group_digest);
     insert(db, &peer).unwrap();
     let id = peer.summary.proposal_id.clone();

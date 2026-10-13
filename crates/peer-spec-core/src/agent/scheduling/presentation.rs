@@ -324,7 +324,12 @@ fn annotate_jobs(
         let prerequisite_choices = if can_revise {
             jobs[..index]
                 .iter()
-                .filter(|earlier| earlier.state != EditingJobState::Skipped)
+                .filter(|earlier| {
+                    !matches!(
+                        earlier.state,
+                        EditingJobState::Skipped | EditingJobState::Superseded
+                    )
+                })
                 .map(|earlier| earlier.job_id.clone())
                 .collect()
         } else {

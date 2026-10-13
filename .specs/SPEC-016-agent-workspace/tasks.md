@@ -140,6 +140,22 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core storage::upgrade`; `pw
 
 Depends on T1 (record type).
 
+Status (T2), 2026-10-13: implemented; schema 28 (main and this branch were at 27). The review pipeline now
+carries `Entry` lists (`Entry`/`EntryKind` moved from `agent::workspace` to `review::types`); new proposals record
+`entries` under `proposal-entries-group`/`peer-proposal-entries-group`; retained rows keep `replacements` and their
+digests (checked against digests recorded from the unchanged encoder). Until T4, review and application refuse
+`Added`/`Deleted` entries and the acceptance digest keeps the replacements encoding. Old operation journals read in
+both shapes and are written back as `entries`. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
+storage:: review:: workspace storage_maintenance scheduling collaboration:: action_tests agent::usage continuity
+conversations:: creation files::` (519 passed, every test named above, the `review::persistence` tests and
+`a_closed_context_is_replaced_by_a_fresh_one_at_the_next_turn`; 2 failed that also fail without T2:
+`three_files_are_verified_pending_and_never_automatic_with_review_attention` and
+`the_replica_upgrade_adds_its_tables_and_keeps_existing_rows`, which reruns the non-repeatable step 27);
+`--test agent_runs --test baseline_store` passed; the FFI crate compiles; `python scripts/check-platform-boundary.py`
+passes. Not run: the desktop crate (its CEF build files were locked by a running desktop app); macOS
+(`./scripts/test-core.sh -p peer-spec-core storage::`, `build-app.sh`). Not done: the notice data for the closed
+context beyond the row's `closed_reason` (T11), desktop bindings (T11).
+
 ### T3 — Derivation, publication, predecessor, structured output (L)
 
 Owner: `review.rs` (`publish_derived`; the "only Request edit publishes" guard kept), `review/presentation.rs` (rename

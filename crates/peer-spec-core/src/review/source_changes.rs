@@ -119,10 +119,11 @@ pub(super) fn apply(
         accepted_block_count: preview.accepted_block_count,
         application: SourceApplication {
             inventory: proposal.inventory.clone(),
-            replacements: proposal.replacements.clone(),
+            entries: proposal.entries.clone(),
         },
     };
-    for (index, replacement) in proposal.replacements.iter().enumerate() {
+    for (index, replacement) in proposal.entries.iter().enumerate() {
+        let (before_digest, after_digest) = replacement.modified_digests()?;
         let (parent, _) = parent(&root, &replacement.relative_path)?;
         let source =
             files::open_relative(&root, &SpecPath::parse(&replacement.relative_path)?, false)?;
@@ -131,8 +132,8 @@ pub(super) fn apply(
                 "Hard-linked source cannot be replaced by this proposal workflow.".into(),
             ));
         }
-        persistence::object(journal.directory(), &replacement.before_digest)?;
-        persistence::object(journal.directory(), &replacement.after_digest)?;
+        persistence::object(journal.directory(), before_digest)?;
+        persistence::object(journal.directory(), after_digest)?;
         operation.exchanges.push(Exchange {
             relative_path: replacement.relative_path.clone(),
             parent_identity: files::identity(&parent)?,
@@ -238,7 +239,8 @@ fn apply_prepared(
     operation: &SourceOperation,
 ) -> Result<(), WorkbenchError> {
     let staging = staging::create(journal, root, operation)?;
-    for (exchange, replacement) in operation.exchanges.iter().zip(&proposal.replacements) {
+    for (exchange, replacement) in operation.exchanges.iter().zip(&proposal.entries) {
+        let (_, after_digest) = replacement.modified_digests()?;
         let (parent, name) = parent(root, &exchange.relative_path)?;
         if files::identity(&parent)? != exchange.parent_identity {
             return Err(WorkbenchError::Conflict(
@@ -247,7 +249,7 @@ fn apply_prepared(
         }
         let source = files::open_child(&parent, &name, false)?;
         let mode = platform::access_mode(&source.metadata()?);
-        let bytes = persistence::object(journal.directory(), &replacement.after_digest)?;
+        let bytes = persistence::object(journal.directory(), after_digest)?;
         journal.record(
             &operation.id,
             StepKind::StageIntent,
@@ -271,7 +273,7 @@ fn apply_prepared(
             Some(&exchange.relative_path),
             &Observation {
                 identity: Some(files::identity(&stage)?),
-                digest: Some(replacement.after_digest.clone()),
+                digest: Some(after_digest.to_owned()),
                 ..Observation::default()
             },
         )?;
@@ -285,9 +287,10 @@ fn apply_prepared(
     for (index, (exchange, replacement)) in operation
         .exchanges
         .iter()
-        .zip(&proposal.replacements)
+        .zip(&proposal.entries)
         .enumerate()
     {
+        let (before_digest, after_digest) = replacement.modified_digests()?;
         let staging = staging::directory(root, operation, &steps)?;
         files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
         let (parent, name) = parent(root, &exchange.relative_path)?;
@@ -297,14 +300,9 @@ fn apply_prepared(
             ));
         }
         let before = before_entry(proposal, &exchange.relative_path)?;
-        require_file(&parent, &name, &before.identity, &replacement.before_digest)?;
+        require_file(&parent, &name, &before.identity, before_digest)?;
         let staged = staged_identity(&steps, exchange)?;
-        require_file(
-            &staging,
-            &exchange.stage_name,
-            &staged,
-            &replacement.after_digest,
-        )?;
+        require_file(&staging, &exchange.stage_name, &staged, after_digest)?;
         match platform::SOURCE_REPLACEMENT {
             SourceReplacement::Exchange => {
                 swap(
@@ -322,7 +320,7 @@ fn apply_prepared(
                     &staging,
                     &exchange.stage_name,
                     &before.identity,
-                    &replacement.before_digest,
+                    before_digest,
                 )?;
             }
             SourceReplacement::MoveAsideThenInstall => {
@@ -332,15 +330,10 @@ fn apply_prepared(
                 )?;
                 install(journal, operation, exchange, &parent, &name, &staging)?;
                 // The moved original is retained; never unlink or blindly move it back.
-                require_file(
-                    &staging,
-                    &original,
-                    &before.identity,
-                    &replacement.before_digest,
-                )?;
+                require_file(&staging, &original, &before.identity, before_digest)?;
             }
         }
-        require_file(&parent, &name, &staged, &replacement.after_digest)?;
+        require_file(&parent, &name, &staged, after_digest)?;
     }
     let steps = journal.steps(&operation.id)?;
     match observe(operation, &steps, || Ok(root.try_clone()?)) {
@@ -554,18 +547,20 @@ fn before_entry<'a>(proposal: &'a Proposal, path: &str) -> Result<&'a SourceEntr
         })
 }
 
-fn replacement<'a>(
+/// The before and after digests the operation's application records for `path`.
+fn replaced_digests<'a>(
     operation: &'a SourceOperation,
     path: &str,
-) -> Result<&'a Replacement, WorkbenchError> {
+) -> Result<(&'a str, &'a str), WorkbenchError> {
     operation
         .application
-        .replacements
+        .entries
         .iter()
-        .find(|replacement| replacement.relative_path == path)
+        .find(|entry| entry.relative_path == path)
         .ok_or_else(|| {
             WorkbenchError::RecoveryRequired("Source journal paths differ from the plan.".into())
-        })
+        })?
+        .modified_digests()
 }
 
 fn staged_identity(steps: &Steps, exchange: &Exchange) -> Result<String, WorkbenchError> {
@@ -833,7 +828,7 @@ fn verify_installed(
     exchange: &Exchange,
     steps: &Steps,
 ) -> Result<(), WorkbenchError> {
-    let replacement = replacement(operation, &exchange.relative_path)?;
+    let (before_digest, after_digest) = replaced_digests(operation, &exchange.relative_path)?;
     let before = operation
         .application
         .inventory
@@ -849,12 +844,12 @@ fn verify_installed(
         ));
     }
     let staged = staged_identity(steps, exchange)?;
-    require_file(&parent, &name, &staged, &replacement.after_digest)?;
+    require_file(&parent, &name, &staged, after_digest)?;
     require_file(
         staging,
         &original_entry(exchange, steps)?,
         &before.identity,
-        &replacement.before_digest,
+        before_digest,
     )
 }
 
@@ -872,11 +867,12 @@ fn finalize(
         rusqlite::TransactionBehavior::Immediate,
     )?;
     if note.is_none() {
-        for (exchange, replacement) in operation
+        for (exchange, applied) in operation
             .exchanges
             .iter()
-            .zip(&operation.application.replacements)
+            .zip(&operation.application.entries)
         {
+            let (_, after_digest) = applied.modified_digests()?;
             crate::journal::record(
                 &transaction,
                 &store.directory,
@@ -884,7 +880,7 @@ fn finalize(
                 StepKind::Verified,
                 Some(&exchange.relative_path),
                 &Observation {
-                    digest: Some(replacement.after_digest.clone()),
+                    digest: Some(after_digest.to_owned()),
                     ..Observation::default()
                 },
             )?;
@@ -1469,7 +1465,7 @@ fn complete(
         if state == ExchangeState::Exchanged {
             continue;
         }
-        let replacement = replacement(operation, &exchange.relative_path)?;
+        let (before_digest, after_digest) = replaced_digests(operation, &exchange.relative_path)?;
         let before = before_entry(proposal, &exchange.relative_path)?;
         let (parent, name) = parent(&root, &exchange.relative_path)?;
         if files::identity(&parent)? != exchange.parent_identity {
@@ -1490,23 +1486,21 @@ fn complete(
                 &staging,
                 &original_slot(&steps, exchange)?,
                 &before.identity,
-                &replacement.before_digest,
+                before_digest,
             )?;
         } else {
-            require_file(&parent, &name, &before.identity, &replacement.before_digest).map_err(
-                |_| {
-                    WorkbenchError::Conflict(format!(
-                        "{} changed since it was reviewed. Choose Revert or Abandon.",
-                        exchange.relative_path
-                    ))
-                },
-            )?;
+            require_file(&parent, &name, &before.identity, before_digest).map_err(|_| {
+                WorkbenchError::Conflict(format!(
+                    "{} changed since it was reviewed. Choose Revert or Abandon.",
+                    exchange.relative_path
+                ))
+            })?;
         }
         require_file(
             &staging,
             &exchange.stage_name,
             &staged_identity(&steps, exchange)?,
-            &replacement.after_digest,
+            after_digest,
         )?;
         pending.push(PendingInstall {
             exchange: exchange.clone(),
@@ -1588,7 +1582,7 @@ fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), W
         if state == ExchangeState::NotExchanged {
             continue;
         }
-        let replacement = replacement(operation, &exchange.relative_path)?;
+        let (_, after_digest) = replaced_digests(operation, &exchange.relative_path)?;
         let (parent, name) = parent(&root, &exchange.relative_path)?;
         if files::identity(&parent)? != exchange.parent_identity {
             return Err(WorkbenchError::Conflict(format!(
@@ -1608,7 +1602,7 @@ fn revert(journal: Journal<'_>, operation: &mut SourceOperation) -> Result<(), W
                 &parent,
                 &name,
                 &staged_identity(&steps, exchange)?,
-                &replacement.after_digest,
+                after_digest,
             )
             .map_err(|_| {
                 WorkbenchError::Conflict(format!(
@@ -1704,7 +1698,7 @@ fn record_conflict_evidence(
 ) -> Result<(), WorkbenchError> {
     let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
     let mut current = Vec::new();
-    for replacement in &proposal.replacements {
+    for replacement in &proposal.entries {
         let relative = SpecPath::parse(&replacement.relative_path)?;
         let file = match files::read_verified_file_with_cancellation(
             &root,
