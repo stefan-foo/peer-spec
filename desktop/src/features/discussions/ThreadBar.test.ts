@@ -14,23 +14,12 @@ const panel = () => ({
 });
 
 describe("discussion header navigation", () => {
-  it("exposes the passage jump separately from expanding the chat", () => {
+  it("keeps expansion separate from the clickable attached passage", () => {
     const placement = panel();
-    const show = vi.fn();
-    const view = mount(h(ThreadBar, { panel: placement, title: "Question", onShowInDocument: show }));
-    click(query(view.container, '[aria-label="Show in document"]'));
-    expect(show).toHaveBeenCalledOnce();
-    expect(placement.onExpandedChange).not.toHaveBeenCalled();
+    const view = mount(h(ThreadBar, { panel: placement, title: "Question" }));
+    expect(view.container.querySelector('[aria-label="Show in document"]')).toBeNull();
     click(query(view.container, '[aria-label="Open chat"]'));
     expect(placement.onExpandedChange).toHaveBeenCalledWith(true);
-    expect(show).toHaveBeenCalledOnce();
-    view.unmount();
-  });
-
-  it("keeps expansion available without offering a jump to an unavailable passage", () => {
-    const view = mount(h(ThreadBar, { panel: panel(), title: "Unattached question" }));
-    expect(view.container.querySelector('[aria-label="Show in document"]')).toBeNull();
-    expect(query(view.container, '[aria-label="Open chat"]')).toBeDefined();
     view.unmount();
   });
 });

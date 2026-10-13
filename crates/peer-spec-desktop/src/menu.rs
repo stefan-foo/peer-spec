@@ -29,6 +29,11 @@ const CLOSE_PROJECT: &str = "close_project";
 const REFRESH_PROJECT: &str = "refresh_project";
 const SEARCH_PROJECTS: &str = "search_projects";
 const TOGGLE_SIDEBAR: &str = "toggle_sidebar";
+const TOGGLE_DISCUSSIONS_PANEL: &str = "toggle_discussions_panel";
+const EXPAND_THREAD: &str = "expand_thread";
+const SWITCH_SPECIFICATION: &str = "switch_specification";
+const SHOW_REPOSITORIES: &str = "show_repositories";
+const OPEN_PALETTE: &str = "open_palette";
 const SHOW_NOTIFICATIONS: &str = "show_notifications";
 const SHOW_ACTIVITY: &str = "show_activity";
 const FIND_IN_DOCUMENT: &str = "find_in_document";
@@ -107,6 +112,43 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         "Search projects and specifications",
         true,
         Some("CmdOrCtrl+Shift+F"),
+    )?;
+    // A rendered document is an opaque iframe: its key events cannot bubble to the shell.
+    // Native accelerators keep these commands available while the document has focus.
+    let palette = MenuItem::with_id(
+        app,
+        OPEN_PALETTE,
+        "Command palette",
+        true,
+        Some("CmdOrCtrl+K"),
+    )?;
+    let switch_specification = MenuItem::with_id(
+        app,
+        SWITCH_SPECIFICATION,
+        "Switch specification…",
+        true,
+        Some("CmdOrCtrl+P"),
+    )?;
+    let discussions = MenuItem::with_id(
+        app,
+        TOGGLE_DISCUSSIONS_PANEL,
+        "Show or hide discussions",
+        true,
+        Some("CmdOrCtrl+Shift+D"),
+    )?;
+    let expand_thread = MenuItem::with_id(
+        app,
+        EXPAND_THREAD,
+        "Expand thread",
+        true,
+        Some("CmdOrCtrl+Shift+Enter"),
+    )?;
+    let repositories = MenuItem::with_id(
+        app,
+        SHOW_REPOSITORIES,
+        "Git branches and worktrees…",
+        true,
+        Some("CmdOrCtrl+Shift+B"),
     )?;
     let agent_work = MenuItem::with_id(
         app,
@@ -218,6 +260,11 @@ pub(crate) fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &[
             &toggle_sidebar,
             &search,
+            &palette,
+            &switch_specification,
+            &discussions,
+            &expand_thread,
+            &repositories,
             &agent_work,
             &edit_history,
             &PredefinedMenuItem::separator(app)?,

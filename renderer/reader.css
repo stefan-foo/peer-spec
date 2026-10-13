@@ -72,6 +72,18 @@ body {
 .discussion-work-line ol { border-left: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); padding-left: 16px; margin-left: 4px; }
 .discussion-work-line li { margin-block: 4px; overflow-wrap: anywhere; }
 .discussion-work-line li p { margin-block: 2px; white-space: pre-wrap; }
+.discussion-work-line li { list-style: none; }
+.discussion-work-line li code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.discussion-work-line .work-verb { margin-right: 6px; }
+.discussion-work-line .work-text { color: CanvasText; }
+.discussion-work-line small { margin-left: 6px; }
+.discussion-work-line .work-response pre {
+  padding: 8px;
+  margin-block: 2px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* Native message rows own their rounded surface; keep the web canvas transparent.
    Padding belongs to the measured root so font changes cannot clip the last line. */
 html:has(.native-message-body), body:has(.native-message-body) { background: transparent; }
@@ -549,3 +561,33 @@ html.discussion-pins .discussion-source-focused { outline: none; background: non
 /* The native reader overview owns vertical scrolling; horizontal code/diagram scrollers remain intact. */
 html.reader-overview-scrolling { scrollbar-width: none; }
 html.reader-overview-scrolling::-webkit-scrollbar { width: 0; }
+
+/* A passage with multiple discussions chooses a named thread without changing source content. */
+.discussion-chooser {
+  position: absolute;
+  z-index: 20;
+  display: grid;
+  width: max-content;
+  max-width: min(320px, 90%);
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid color-mix(in srgb, CanvasText 20%, transparent);
+  border-radius: 6px;
+  background: Canvas;
+  color: CanvasText;
+  box-shadow: 0 4px 16px #0003;
+}
+.discussion-chooser button {
+  border: 0;
+  border-radius: 4px;
+  padding: 6px 10px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.discussion-chooser button:hover, .discussion-chooser button:focus-visible {
+  background: color-mix(in srgb, Highlight 20%, Canvas);
+}

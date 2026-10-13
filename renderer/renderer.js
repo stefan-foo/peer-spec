@@ -1158,7 +1158,7 @@
   const pointerModes = new Set(["comment", "ask", "edit"]);
   const pointerElementSelector = "li, p, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, .diagram-source";
   const pointerObjectSelector = "pre, .diagram-source";
-  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .diagram-repair-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space`;
+  const pointerExcludedSelector = `${ownedInlineSlotSelector}, .discussion-marker, .discussion-start-control, .diagram-repair-control, .pointer-target-box, .discussion-pin-layer, .discussion-pin-space, .discussion-chooser`;
   const wordSegmenter = new Intl.Segmenter(undefined, { granularity: "word" });
   const pointerModeKeys = new Map([["c", "comment"], ["a", "ask"], ["e", "edit"]]);
   const pointerSteppingKeys = new Set(["Escape", "Enter", "ArrowDown", "ArrowUp"]);
@@ -1328,6 +1328,8 @@
     if (!pointerRangeSelection(range)) return null;
     const element = range.commonAncestorContainer instanceof Element
       ? range.commonAncestorContainer : range.commonAncestorContainer.parentElement;
+    const code = element?.closest("pre");
+    if (code && range.toString() === code.textContent) return pointerElementTarget(code);
     return element ? { kind: "selection", element, range: range.cloneRange() } : null;
   }
 
@@ -1420,7 +1422,7 @@
     const requested = pointerModeKeys.get(event.key.toLowerCase());
     if (!requested && !pointerSteppingKeys.has(event.key)) return;
     const element = event.target instanceof Element ? event.target : null;
-    if (element?.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
+    if (element?.closest("input, textarea, select, .discussion-chooser, [contenteditable]:not([contenteditable='false'])")) return;
     // A discussion transcript is not a document to comment on.
     if (documentRoot.querySelector(":scope > .discussion-transcript, :scope > .native-message-body")) return;
     if (requested && !event.shiftKey) {
@@ -1598,11 +1600,18 @@
     return null;
   }
 
-  // A passage as a DOM Range, or a whole diagram as its block; null when the source map does not hold it.
+  // A passage as a DOM Range, or a whole code block/diagram as its block; null when the source map does not hold it.
   function discussionPinTarget(range) {
     const start = sourceElementForSpan(range.startSpan);
     if (start?.classList.contains("diagram-source")) {
       return range.startSpan === range.endSpan ? discussionCreationBlock(start) : null;
+    }
+    const code = start?.closest("pre");
+    if (code) {
+      const whole = pointerElementSelection(code);
+      if (whole && ["startSpan", "startOffset", "endSpan", "endOffset"].every(key => range[key] === whole[key])) {
+        return code;
+      }
     }
     const from = discussionPinBoundary(range.startSpan, range.startOffset);
     const to = discussionPinBoundary(range.endSpan, range.endOffset);
@@ -1646,6 +1655,96 @@
     parent.normalize();
   }
 
+  // A shared passage offers its named discussions before choosing one; selection sends the existing marker event.
+  let discussionChooser = null;
+  let discussionChooserTrigger = null;
+  function closeDiscussionChooser(restoreFocus = false) {
+    discussionChooser?.remove();
+    discussionChooser = null;
+    discussionChooserTrigger?.removeAttribute("aria-expanded");
+    if (restoreFocus && discussionChooserTrigger?.isConnected) discussionChooserTrigger.focus();
+    discussionChooserTrigger = null;
+  }
+
+  function chooseDiscussionPins(pins, trigger) {
+    closeDiscussionChooser();
+    if (pins.length === 1) {
+      sendDiscussionMarker(pins[0].markerID, normalizedGeometry(trigger.getBoundingClientRect()), [pins[0].markerID]);
+      return;
+    }
+    const menu = document.createElement("div");
+    menu.className = "discussion-chooser";
+    menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", "Discussions on this passage");
+    const generation = sourceGeneration;
+    pins.forEach((pin, index) => {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.setAttribute("role", "menuitem");
+      item.tabIndex = index === 0 ? 0 : -1;
+      item.textContent = pin.label;
+      item.addEventListener("click", event => {
+        event.stopPropagation();
+        closeDiscussionChooser();
+        if (generation === sourceGeneration) {
+          sendDiscussionMarker(pin.markerID, normalizedGeometry(trigger.getBoundingClientRect()), [pin.markerID]);
+        }
+      });
+      menu.appendChild(item);
+    });
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Tab") {
+        closeDiscussionChooser(true);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeDiscussionChooser(true);
+        return;
+      }
+      if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const items = Array.from(menu.children);
+      const current = items.indexOf(document.activeElement);
+      const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+        : (current + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length;
+      items.forEach((item, index) => { item.tabIndex = index === next ? 0 : -1; });
+      items[next].focus();
+    });
+    menu.addEventListener("focusout", event => {
+      if (!menu.contains(event.relatedTarget)) closeDiscussionChooser();
+    });
+    discussionChooser = menu;
+    discussionChooserTrigger = trigger;
+    trigger.setAttribute("aria-expanded", "true");
+    documentRoot.appendChild(menu);
+    const rootRect = documentRoot.getBoundingClientRect();
+    const rect = trigger.getBoundingClientRect();
+    const scale = documentRoot.currentCSSZoom || 1;
+    menu.style.left = `${Math.max(0, Math.min((rect.left - rootRect.left) / scale, documentRoot.clientWidth - menu.offsetWidth))}px`;
+    menu.style.maxHeight = `${Math.max(40, Math.min(240, viewportHeight() / scale - 16))}px`;
+    const below = (rect.bottom - rootRect.top) / scale + 4;
+    const above = (rect.top - rootRect.top) / scale - menu.offsetHeight - 4;
+    menu.style.top = `${Math.max(0, viewportY(rect.bottom) + menu.offsetHeight * scale + 4 > viewportHeight() ? above : below)}px`;
+    menu.firstElementChild.focus();
+  }
+
+  document.addEventListener("pointerdown", event => {
+    if (discussionChooser && !discussionChooser.contains(event.target)) closeDiscussionChooser();
+  });
+  document.addEventListener("click", event => {
+    if (pointerMode !== null || event.defaultPrevented || event.detail > 1 || !window.getSelection()?.isCollapsed) return;
+    const element = event.target instanceof Element ? event.target : event.target?.parentElement;
+    if (!element || element.closest("a, button, .discussion-chooser")) return;
+    const groups = discussionPinGroups.filter(group => group.target instanceof Range
+      ? rangeHoldsPoint(group.target, event.clientX, event.clientY) : group.target.contains(element));
+    if (groups.length === 0) return;
+    event.preventDefault();
+    chooseDiscussionPins(groups.flatMap(group => group.pins), groups[0].button);
+  });
+
   function createDiscussionPinGroup(key, signature, pins) {
     const target = discussionPinTarget(pins[0].range);
     if (target === null) return null;
@@ -1667,18 +1766,18 @@
       button.appendChild(text);
     }
     if (pins.length > 1) {
+      button.setAttribute("aria-haspopup", "menu");
       const count = document.createElement("span");
       count.className = "discussion-pin-count";
       count.setAttribute("aria-hidden", "true");
       count.textContent = String(pins.length);
       button.appendChild(count);
     }
-    const markerIDs = pins.map(pin => pin.markerID);
     // A button: Enter and Space choose it as a click does.
     button.addEventListener("click", event => {
       event.preventDefault();
       event.stopPropagation();
-      sendDiscussionMarker(markerIDs[0], normalizedGeometry(button.getBoundingClientRect()), markerIDs);
+      chooseDiscussionPins(pins, button);
     });
     const space = target instanceof Range ? insertDiscussionPinSpace(pins[0].range) : null;
     return { key, signature, end: pins[0].range, pins, button, target, space };
@@ -1687,6 +1786,7 @@
   // Brings the placed pins to the listed ones: a pin whose discussions did not change keeps its button (and
   // focus) and its space; the others are replaced. A render replaced the document, and with it every pin.
   function installDiscussionPins() {
+    closeDiscussionChooser();
     if (!discussionPinLayer?.isConnected) {
       discussionPinGroups = [];
       discussionPinLayer = null;

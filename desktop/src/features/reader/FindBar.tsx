@@ -67,6 +67,8 @@ export function FindBar({
   // Search again, from the first match, when the query or the searched view changes.
   useEffect(() => {
     if (target === null) return;
+    target.clear();
+    if (query === "") return;
     let current = true;
     const timer = window.setTimeout(() => {
       target.find(query, "first").then(
@@ -81,6 +83,7 @@ export function FindBar({
     return () => {
       current = false;
       window.clearTimeout(timer);
+      target.clear();
     };
   }, [target, query]);
 
