@@ -25,7 +25,7 @@ pub use presentation::{
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use std::collections::HashSet;
-pub(crate) use types::RefinementEvidence;
+pub(crate) use types::{RefinementEvidence, SourceEntry};
 use types::*;
 pub use types::{
     OutstandingProposals, PeerPublication, ProposalBlock, ProposalCurrentFile, ProposalDetail,
@@ -979,7 +979,7 @@ fn group_digest(proposal: &Proposal) -> String {
 }
 
 /// `digest-v2` of a captured source inventory: the proposal's base revision.
-fn base_revision(inventory: &[SourceEntry]) -> String {
+pub(crate) fn base_revision(inventory: &[SourceEntry]) -> String {
     let mut encoder = crate::digest::DigestEncoder::new("base-revision");
     encode_inventory(&mut encoder, inventory);
     encoder.finish()
