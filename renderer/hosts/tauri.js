@@ -167,6 +167,8 @@
   // tooltip. File citations appear only in messages, which the host opens with `open_reference` (T1.26).
   const documentAttribute = protocol.references.document.attribute;
   const fragmentAttribute = protocol.references.document.fragmentAttribute;
+  const citationAttribute = protocol.references.citation.attribute;
+  const citationLineAttribute = protocol.references.citation.lineAttribute;
   const inertLinkTitle = "External links are unavailable in the local reader";
 
   function followedLink(event) {
@@ -178,6 +180,14 @@
     const link = followedLink(event);
     if (!link) return;
     event.preventDefault();
+    const citation = link.getAttribute(citationAttribute);
+    if (citation !== null && renderedGeneration !== "") {
+      send("message", {
+        name: "openFileCitation",
+        payload: { generation: renderedGeneration, path: citation, line: Number(link.getAttribute(citationLineAttribute)) }
+      });
+      return;
+    }
     const path = link.getAttribute(documentAttribute);
     if (path !== null && renderedGeneration !== "") {
       send("message", {
@@ -191,7 +201,7 @@
   }, true);
   document.addEventListener("mouseover", event => {
     const link = followedLink(event);
-    if (link && !link.hasAttribute(documentAttribute) && link.title === "") link.title = inertLinkTitle;
+    if (link && !link.hasAttribute(documentAttribute) && !link.hasAttribute(citationAttribute) && link.title === "") link.title = inertLinkTitle;
   });
 
   // --- Unavailable images (SCN-220) --------------------------------------------------------------------------
@@ -224,14 +234,14 @@
   let magnification = 1;
 
   // The reading presentation (REQ-094.3): line width as a count of characters, line spacing as a line height.
-  // Settings' live preview (desktop/src/features/settings/ReadingSettings.tsx) repeats these values.
+  // Settings' live preview and the thread chrome use the same presets.
   // "full" sets no maximum: the column fills the frame (tauri.html caps the width at 100%).
-  const measures = { narrow: "60ch", medium: "70ch", wide: "90ch", full: "100%" };
+  const measures = { narrow: "60ch", medium: "70ch", wide: "100ch", full: "100%" };
   const lineSpacings = { compact: "1.45", comfortable: "1.6" };
 
   // The host's theme: its appearance (which may differ from the system's), font stacks and reading
   // presentation. `fontFamily` is the reading font's stack.
-  window.peerSpecSetPresentation = function (appearance, fontFamily, monospaceFamily, fontSize, measure, lineSpacing) {
+  window.peerSpecSetPresentation = function (appearance, fontFamily, monospaceFamily, fontSize, measure, lineSpacing, widthPercent = null) {
     if (appearance !== "light" && appearance !== "dark") {
       throw new Error(`the appearance "${String(appearance)}" is neither light nor dark`);
     }
@@ -244,13 +254,17 @@
     if (!Object.prototype.hasOwnProperty.call(lineSpacings, lineSpacing)) {
       throw new Error(`the line spacing "${String(lineSpacing)}" is not one of ${Object.keys(lineSpacings).join(", ")}`);
     }
+    if (widthPercent !== null && (!Number.isInteger(widthPercent) || widthPercent < 30 || widthPercent > 100)) {
+      throw new Error("the custom reading width is outside 30 to 100 percent");
+    }
     root.style.colorScheme = appearance;
     root.dataset.appearance = appearance;
     root.style.setProperty("--host-font-family", String(fontFamily));
     root.style.setProperty("--host-monospace-family", String(monospaceFamily));
     root.style.setProperty("--host-font-size", `${fontSize}px`);
     root.style.setProperty("--host-line-height", lineSpacings[lineSpacing]);
-    root.style.setProperty("--host-measure", measures[measure]);
+    root.style.setProperty("--host-measure", widthPercent === null ? measures[measure] : `${widthPercent}%`);
+    root.style.setProperty("--host-document-width", widthPercent === null ? `calc(${measures[measure]} + 96px)` : `${widthPercent}%`);
     return true;
   };
 
@@ -347,6 +361,13 @@
     if (event.key === "F6" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.isComposing && !event.defaultPrevented) {
       const generation = pendingRenders > 0 ? renderingGeneration : renderedGeneration;
       if (generation !== "" && send("message", { name: "cycleFocus", payload: { generation, backward: event.shiftKey } })) {
+        event.preventDefault();
+      }
+      return;
+    }
+    if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented) {
+      const generation = pendingRenders > 0 ? renderingGeneration : renderedGeneration;
+      if (generation !== "" && send("message", { name: "escape", payload: { generation } })) {
         event.preventDefault();
       }
       return;

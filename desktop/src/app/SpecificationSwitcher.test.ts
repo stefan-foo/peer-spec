@@ -2,7 +2,7 @@
 import { createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { click, fire, mount, query } from "../components/mountForTest";
+import { click, fire, mount, pressKey, query } from "../components/mountForTest";
 import type { ProjectRow, SpecificationRow } from "../generated/bindings";
 import { SpecificationSwitcher, specificationSubline } from "./SpecificationSwitcher";
 
@@ -95,6 +95,45 @@ describe("SpecificationSwitcher", () => {
     );
     expect(onSelectSpecification).toHaveBeenCalledWith("s2");
     view.unmount();
+  });
+
+  it("anchors the top-layer menu below the specification and follows the titlebar on resize", () => {
+    let left = 280;
+    const measure = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      return this.matches(".titlebar-crumb-specification")
+        ? new DOMRect(left, 8, 200, 28)
+        : new DOMRect(0, 0, 320, 200);
+    });
+    const showPopover = vi.spyOn(HTMLElement.prototype, "showPopover");
+    const view = mount(
+      h(SpecificationSwitcher, {
+        specification: shown,
+        project,
+        onSelectSpecification: vi.fn(),
+        onShowProject: vi.fn(),
+      }),
+    );
+    try {
+      const button = query(view.container, ".titlebar-crumb-specification");
+      pressKey(button, "ArrowDown");
+      const menu = query(document.body, '[role="menu"]');
+      expect(menu.getAttribute("popover")).toBe("manual");
+      expect(showPopover).toHaveBeenCalled();
+      expect(menu.style.left).toBe("280px");
+      expect(menu.style.top).toBe("40px");
+      left = 440;
+      window.dispatchEvent(new Event("resize"));
+      expect(menu.style.left).toBe("440px");
+      pressKey(menu, "Escape");
+      expect(document.querySelector('[role="menu"]')).toBeNull();
+      expect(document.activeElement).toBe(button);
+    } finally {
+      view.unmount();
+      measure.mockRestore();
+      showPopover.mockRestore();
+    }
   });
 
   it("describes a row by its last activity and its marks", () => {

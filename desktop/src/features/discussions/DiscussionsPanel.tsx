@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { runAppCommand, useAppCommand } from "../../app/appCommands";
 import { Icon, IconButton, type MenuAction, MenuButton } from "../../components";
@@ -31,7 +31,7 @@ export interface PanelPlacement {
   floating: boolean;
   /** The panel floats only because the window is too narrow: pinning is not possible now. */
   temporarilyFloating: boolean;
-  /** The open thread takes the document area. */
+  /** The discussion browser takes the document area, including its list. */
   expanded: boolean;
   onPinnedChange: (pinned: boolean) => void;
   onClose: () => void;
@@ -65,9 +65,8 @@ function enter(element: HTMLElement): void {
  * focused. A thread whose passage is in a document is opened at its passage: the document it is in
  * is shown and scrolled there. The list's header holds the title with the count of open
  * discussions, New discussion, the specification's menu (agent mode, Resolve all, Edit history),
- * the pin and, while the panel floats, Close. An open thread covers it with its own one-line bar
- * (`ThreadBar`): Back, the title, Resolve, Expand (the thread takes the document area; Escape or
- * the same control restores it) and its menu. `needsYou` is the caller's reading of what needs the
+ * Open discussion browser, the pin and, while the panel floats, Close. An open thread covers it with its own one-line bar
+ * (`ThreadBar`): Back, the title, Resolve, Open chat (the browser takes the document area; Back returns to its expanded list) and its menu. `needsYou` is the caller's reading of what needs the
  * person; `shown` is whether the panel is on screen.
  */
 export function DiscussionsPanel({
@@ -102,13 +101,13 @@ export function DiscussionsPanel({
 
   const unposted = unpostedDrafts.find((draft) => draft.id === selectedDraftId);
   const showsThread = threadOpen && (unposted !== undefined || selectedId !== null);
-  const { onExpandedChange } = placement;
+  const { onExpandedChange, floating, expanded, onClose } = placement;
   const pinned = placement.pinned && !placement.temporarilyFloating;
   // Ctrl+Shift+Enter expands the open thread over the document, and restores it (§7.3).
   const toggleExpanded = useCallback(() => {
     onExpandedChange(!placement.expanded);
   }, [onExpandedChange, placement.expanded]);
-  useAppCommand("expand_thread", toggleExpanded, showsThread && shown);
+  useAppCommand("expand_thread", toggleExpanded, shown && specificationId !== null);
 
   // The thread slides in when the panel drills into it; focus follows the way it was opened.
   const shownThread = showsThread ? (unposted?.id ?? selectedId) : null;
@@ -127,9 +126,8 @@ export function DiscussionsPanel({
 
   const backToList = useCallback(() => {
     after.current = "focusList";
-    onExpandedChange(false);
     discussions.showList();
-  }, [discussions, onExpandedChange]);
+  }, [discussions]);
 
   const threadControls: ThreadPanelControls = {
     expanded: placement.expanded,
@@ -151,14 +149,39 @@ export function DiscussionsPanel({
     else discussions.openDiscussion(entry);
   };
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.key !== "Escape") return;
-    if (event.target instanceof Element && event.target.closest("dialog") !== null) return;
-    event.preventDefault();
-    if (placement.expanded) onExpandedChange(false);
-    else if (showsThread) backToList();
-    else if (placement.floating) placement.onClose();
-  };
+  const handleKeyDown = useCallback(
+    (event: KeyboardEvent<HTMLElement> | globalThis.KeyboardEvent) => {
+      if (
+        event.defaultPrevented ||
+        event.key !== "Escape" ||
+        event.ctrlKey ||
+        event.altKey ||
+        event.metaKey ||
+        event.shiftKey ||
+        ("nativeEvent" in event ? event.nativeEvent.isComposing : event.isComposing)
+      )
+        return;
+      if (event.target instanceof Element && event.target.closest("dialog, [popover]") !== null) return;
+      if (showsThread) {
+        event.preventDefault();
+        backToList();
+      } else if (floating && !expanded) {
+        event.preventDefault();
+        onClose();
+      }
+    },
+    [backToList, showsThread, floating, expanded, onClose],
+  );
+
+  // WebKit can leave focus outside the panel after a mouse click expands it. Menus and dialogs
+  // retain their own Escape handling; the frame forwards its key separately through ContentSurface.
+  useEffect(() => {
+    if (!shown || !placement.expanded || !showsThread) return;
+    window.addEventListener("keydown", handleKeyDown);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [shown, placement.expanded, showsThread, handleKeyDown]);
 
   const menuActions: MenuAction[] = [
     { kind: "header", label: "Agent for this specification" },
@@ -185,6 +208,7 @@ export function DiscussionsPanel({
       ref={root}
       className="discussions-panel"
       aria-label="Discussions"
+      data-expanded={placement.expanded || undefined}
       data-thread={showsThread || undefined}
       onKeyDown={handleKeyDown}
     >
@@ -199,6 +223,15 @@ export function DiscussionsPanel({
           disabled={specificationId === null || !canComment}
           icon={<Icon name="add" />}
           onClick={discussions.newDiscussion}
+        />
+        <IconButton
+          variant="borderless"
+          size="small"
+          label={placement.expanded ? "Show discussions beside specification" : "Open discussion browser"}
+          icon={<Icon name="openExternally" />}
+          aria-pressed={placement.expanded}
+          disabled={specificationId === null}
+          onClick={toggleExpanded}
         />
         <MenuButton
           label="This specification"

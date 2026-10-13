@@ -6,8 +6,9 @@
 //! inside that job: quitting Peer Spec would end the editor with any unsaved work. So on Windows
 //! the host runs the shell call in a short-lived copy of its own executable started outside the
 //! job (`--shell-open <path>` or `--shell-reveal <path>`), which waits for nothing but the shell
-//! call and reports a failure on standard error. Elsewhere the call runs in process: macOS opens
-//! through Launch Services, so the opened application is never a child.
+//! call and reports a failure on standard error. macOS uses Launch Services for generic apps;
+//! IntelliJ uses its bundle launcher with detached streams and a separate process group, so
+//! opening does not wait for the editor to exit or end it when Peer Spec exits.
 //!
 //! Dependency direction: used by the host's commands and its entry point; uses the opener
 //! plugin's Rust functions and the core's application job.
@@ -94,6 +95,99 @@ impl ShellAction {
     }
 }
 
+/// Opens a core-checked file using the saved macOS application. IntelliJ's documented launcher
+/// receives only the file and line, letting the IDE reuse its already-open containing project or
+/// open a standalone file. Starting IntelliJ returns after process creation, not editor completion.
+/// Its streams and process group are detached; a background thread reaps its child on exit.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_in_editor(
+    path: &std::path::Path,
+    line: u32,
+    application: &str,
+) -> Result<(), ShellFailure> {
+    if application.is_empty() {
+        return ShellAction::Open(path.to_owned()).perform();
+    }
+    let application = std::path::Path::new(application);
+    if !application.is_absolute()
+        || application
+            .extension()
+            .is_none_or(|extension| extension != "app")
+        || !application.is_dir()
+    {
+        return Err(ShellFailure("The saved editor is not an installed application bundle. Choose an existing application.".into()));
+    }
+    let identity = std::process::Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
+        .arg(application.join("Contents/Info.plist"))
+        .output()
+        .map_err(|error| {
+            ShellFailure(format!("The editor's identity could not be read: {error}"))
+        })?;
+    if !identity.status.success() {
+        return Err(ShellFailure(
+            "The saved editor's application identity could not be read.".into(),
+        ));
+    }
+    let identifier = String::from_utf8_lossy(&identity.stdout);
+    let intellij = matches!(
+        identifier.trim(),
+        "com.jetbrains.intellij" | "com.jetbrains.intellij.ce"
+    );
+    let mut command = editor_command(path, line, application, intellij);
+    if intellij {
+        use std::os::unix::process::CommandExt;
+        let mut child = command
+            .process_group(0)
+            .spawn()
+            .map_err(|error| ShellFailure(format!("The editor could not be started: {error}")))?;
+        std::thread::spawn(move || {
+            if let Err(error) = child.wait() {
+                eprintln!("The external editor process could not be reaped: {error}");
+            }
+        });
+        return Ok(());
+    }
+    let output = command
+        .output()
+        .map_err(|error| ShellFailure(format!("The editor could not be started: {error}")))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(ShellFailure(format!(
+            "The editor could not be opened: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        )))
+    }
+}
+
+/// Builds a shell-free request. IntelliJ receives a file and line through its bundle launcher;
+/// other applications receive a normal Launch Services document-open event.
+#[cfg(target_os = "macos")]
+fn editor_command(
+    path: &std::path::Path,
+    line: u32,
+    application: &std::path::Path,
+    intellij: bool,
+) -> std::process::Command {
+    let mut command = if intellij {
+        let mut command = std::process::Command::new(application.join("Contents/MacOS/idea"));
+        command
+            .arg("--line")
+            .arg(line.to_string())
+            .arg(path)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        command
+    } else {
+        let mut command = std::process::Command::new("/usr/bin/open");
+        command.arg("-a").arg(application).arg("--").arg(path);
+        command
+    };
+    command.stdin(std::process::Stdio::null());
+    command
+}
+
 /// The shell action this process was started to perform outside the application job, if its
 /// arguments (after the program name) are exactly one shell option and a path. The entry point
 /// checks this before anything else, so such a process never opens a workbench or a window.
@@ -121,6 +215,99 @@ pub(crate) fn serve(action: &ShellAction) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A citation cannot turn filename punctuation into editor options or shell commands. The
+    /// project path is deliberately absent: IntelliJ decides which already-open project owns it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn intellij_receives_a_file_and_line_without_opening_another_project() {
+        let path = std::path::Path::new("/repo/a b;$(touch injected)&.rs");
+        let application = std::path::Path::new("/Applications/IntelliJ IDEA.app");
+        let command = editor_command(path, 42, application, true);
+        assert_eq!(
+            command.get_program(),
+            application.join("Contents/MacOS/idea")
+        );
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["--line", "42", path.to_str().unwrap()]
+        );
+    }
+
+    /// The fake installed bundle records the actual argv and keeps running behind an explicit
+    /// finish gate. Returning while that gate is closed proves the request did not wait for it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn intellij_launch_returns_while_the_editor_is_running() {
+        use std::os::unix::fs::PermissionsExt;
+        use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+        let root = std::env::temp_dir().join(format!(
+            "peer-editor-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let application = root.join("IntelliJ Test.app");
+        std::fs::create_dir_all(application.join("Contents/MacOS")).unwrap();
+        std::fs::write(application.join("Contents/Info.plist"),
+            "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict><key>CFBundleIdentifier</key><string>com.jetbrains.intellij</string></dict></plist>").unwrap();
+        let arguments = root.join("arguments");
+        let finish = root.join("finish");
+        let completed = root.join("completed");
+        let launcher = application.join("Contents/MacOS/idea");
+        // This fixture path is generated by the test, never supplied by a citation or user.
+        std::fs::write(&launcher, format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nfor attempt in 1 2 3 4 5; do\n  test -f '{}' && break\n  sleep 1\ndone\ntouch '{}'\n",
+            arguments.display(), finish.display(), completed.display()
+        )).unwrap();
+        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let file = std::path::Path::new("/repo/a b;$(touch injected)&.rs");
+        open_in_editor(file, 42, application.to_str().unwrap()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !arguments.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let running = !completed.exists();
+        // Release the child even if an assertion below fails.
+        std::fs::write(&finish, "").unwrap();
+        assert!(running, "the request waited for the editor to finish");
+        assert_eq!(
+            std::fs::read_to_string(&arguments).unwrap(),
+            "--line\n42\n/repo/a b;$(touch injected)&.rs\n"
+        );
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !completed.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(completed.exists(), "the editor fixture did not exit");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn other_saved_applications_receive_a_document_without_ide_arguments() {
+        let command = editor_command(
+            std::path::Path::new("/repo/image.png"),
+            1,
+            std::path::Path::new("/Applications/Preview.app"),
+            false,
+        );
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["-a", "/Applications/Preview.app", "--", "/repo/image.png"]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_missing_or_non_bundle_editor_is_refused_before_launch() {
+        for application in ["/missing/editor.app", "/bin/sh", "relative.app"] {
+            assert!(open_in_editor(std::path::Path::new("/repo/file.md"), 1, application).is_err());
+        }
+    }
 
     /// Only an exact shell option and one path select the shell action; the application's own
     /// arguments, and a shell option with extra arguments, start the application as before.

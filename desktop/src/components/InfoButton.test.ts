@@ -1,13 +1,15 @@
 // @vitest-environment happy-dom
 import { act, createElement as h } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type MockInstance, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { InfoButton } from "./InfoButton";
 import { click, fire, mount, pressKey, query } from "./mountForTest";
 
+let showPopover: MockInstance<HTMLElement["showPopover"]>;
+
 const details = "A single worker runs submitted requests one at a time.";
 
-/** The popover is portalled to the document body, outside the button's container. */
+/** The explanation enters the browser top layer while retaining its interaction ancestry. */
 function popover(): Element | null {
   return document.querySelector(".ps-info-popover");
 }
@@ -15,9 +17,11 @@ function popover(): Element | null {
 describe("InfoButton", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    showPopover = vi.spyOn(HTMLElement.prototype, "showPopover");
   });
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
   });
 
   it("names the topic and describes it for assistive technology without opening", () => {
@@ -36,10 +40,26 @@ describe("InfoButton", () => {
     const button = query(view.container, "button");
     click(button);
     expect(button.getAttribute("aria-expanded")).toBe("true");
+    expect(showPopover).toHaveBeenCalledOnce();
     expect(popover()?.textContent).toBe(details);
     expect(button.getAttribute("aria-controls")).toBe(popover()?.id);
     click(button);
     expect(popover()).toBeNull();
+    view.unmount();
+  });
+
+  it("keeps help inside a modal's interaction boundary while showing it in the top layer", () => {
+    const view = mount(h("dialog", { open: true }, h(InfoButton, { title: "About editing mode", details })));
+    const dialog = query(view.container, "dialog");
+    const button = query(dialog, "button");
+    click(button);
+    expect(showPopover).toHaveBeenCalledOnce();
+    expect(popover()?.getAttribute("popover")).toBe("manual");
+    expect(popover()?.closest("dialog")).toBe(dialog);
+    expect(popover()?.textContent).toBe(details);
+    pressKey(button, "Escape");
+    expect(popover()).toBeNull();
+    expect(dialog.hasAttribute("open")).toBe(true);
     view.unmount();
   });
 
@@ -51,6 +71,15 @@ describe("InfoButton", () => {
     pressKey(button, "Escape");
     expect(popover()).toBeNull();
     expect(document.activeElement).toBe(button);
+    view.unmount();
+  });
+
+  it("consumes Escape when mouse activation leaves focus outside the info button", () => {
+    const view = mount(h(InfoButton, { title: "About editing mode", details }));
+    click(query(view.container, "button"));
+    const event = pressKey(document.body, "Escape");
+    expect(event.defaultPrevented).toBe(true);
+    expect(popover()).toBeNull();
     view.unmount();
   });
 

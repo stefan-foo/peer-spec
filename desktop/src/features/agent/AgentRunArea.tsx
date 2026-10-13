@@ -1,11 +1,10 @@
 import { type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
 
-import { Button, Icon, InlineNotice } from "../../components";
+import { Button, Icon, IconButton, InlineNotice } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
-import { EnforcementTag } from "./ContainmentMatrix";
 import { useDiscussionCreations } from "../review/creationStore";
 import { RunDetails } from "./RunDetails";
 import {
@@ -28,7 +27,7 @@ const provisionalMaximumHeight = 150;
 /**
  * The part of a discussion's composer that shows what Codex is doing for it (`agent.md` §5,
  * `conversations-review.md` §6, §8), in every presentation: the run's status line with its
- * containment label and details, the streamed provisional answer, the run's error, the question
+ * details of containment, the streamed provisional answer, the run's error, the question
  * forms of a turn that waits for answers, the agent action Continue conversation retained, and the
  * delivery of a steering comment. Everything shown is the core's: the run's state and text, the
  * enforcement record and its weakest label, the questions and their delivery, and the steering
@@ -80,25 +79,18 @@ export function AgentRunArea({
                 {statusLabel(shown.status)}
               </span>
               {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
-              {weakest !== null && (
-                <span className="agent-run-containment">
-                  Containment
-                  <EnforcementTag enforcement={weakest} />
-                </span>
-              )}
               <span className="agent-run-spacer" />
-              <Button
+              <IconButton
                 size="small"
                 variant="borderless"
+                label="Run details"
+                icon={<Icon name="information" size={14} />}
                 aria-expanded={detailsFor === shown.run_id}
                 aria-controls={detailsFor === shown.run_id ? detailsId : undefined}
-                title="The model, the enforcement matrix and its weakest label for this run"
                 onClick={() => {
                   setDetailsFor(detailsFor === shown.run_id ? null : shown.run_id);
                 }}
-              >
-                Run details
-              </Button>
+              />
             </div>
           )}
           {detailsFor === shown.run_id && (
