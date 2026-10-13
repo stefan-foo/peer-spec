@@ -81,6 +81,8 @@ export interface ContentDiscussions {
   onTarget: ((target: CommentTarget) => void) | null;
   /** The reader's text selection changed (`null`: none), with its rectangle in the scroll content. */
   onSelection?: (passage: SelectedPassage | null) => void;
+  /** An explicit repair action; `isCurrent` protects asynchronous work from a replaced reading. */
+  onRepairDiagram?: (sourceSpan: number, error: string, isCurrent: () => boolean) => void;
   /**
    * Content laid over the document at scroll-content coordinates: the floating
    * composer at a target and the bar a selection offers. Only its own elements take pointer input.
@@ -114,6 +116,10 @@ interface ContentSurfaceProps {
   onRevealed: (serial: number) => void;
   /** The user followed a link to another document of the specification; the core validated it. */
   onOpenDocument: (path: string, fragment: string | null) => void;
+  /** A checked frame citation; the owning discussion resolves its authority in the core. */
+  onOpenFileCitation?: (path: string, line: number) => void;
+  /** Escape in the frame returns an open discussion to its list; documents have no Back action. */
+  onEscape?: (() => void) | undefined;
   /** Gives the find bar this surface's find; `null` when the surface goes away. */
   onFindTarget: (target: FindTarget | null) => void;
   /** Where a view never read before starts: at its top (documents) or its end (transcripts). */
@@ -203,6 +209,8 @@ export function ContentSurface({
   reveal,
   onRevealed,
   onOpenDocument,
+  onOpenFileCitation,
+  onEscape,
   onFindTarget,
   startAt = "top",
   discussions,
@@ -232,9 +240,29 @@ export function ContentSurface({
   );
   const theme = useResolvedTheme();
   // What the frame's messages need, without recreating the channel when it changes.
-  const latest = useRef({ positions, onOpenDocument, discussions, onEndInView, reading });
+  const latest = useRef({
+    content,
+    hidden,
+    positions,
+    onOpenDocument,
+    onOpenFileCitation,
+    onEscape,
+    discussions,
+    onEndInView,
+    reading,
+  });
   useEffect(() => {
-    latest.current = { positions, onOpenDocument, discussions, onEndInView, reading };
+    latest.current = {
+      content,
+      hidden,
+      positions,
+      onOpenDocument,
+      onOpenFileCitation,
+      onEscape,
+      discussions,
+      onEndInView,
+      reading,
+    };
   });
   // The persisted position a newly opened document is still to be scrolled to, once its height is known.
   const restoring = useRef<number | null>(null);
@@ -287,7 +315,8 @@ export function ContentSurface({
     if (!readyRef.current || channel === null || scroller === null) return;
     // The frame keeps its own offset until the host applied its last scroll request.
     const viewport = {
-      y: scroller.scrollTop,
+      // WebKit can report a negative scrollTop while bouncing past the top.
+      y: Math.max(0, scroller.scrollTop),
       height: scroller.clientHeight,
       scrollSequence: heightOrder.appliedScroll,
     };
@@ -339,14 +368,12 @@ export function ContentSurface({
       pendingRenders.current === 0 &&
       heightOrder.covers(gate.height, gate.scroll)
     ) {
-      latest.current.positions.set(shown, "read", { x: 0, y: scroller.scrollTop });
+      const y = Math.max(0, scroller.scrollTop);
+      latest.current.positions.set(shown, "read", { x: 0, y });
       const frame = frameRef.current;
       const room = frame === null ? 0 : frame.offsetHeight - scroller.clientHeight;
       if (restoring.current === null && latest.current.reading !== undefined) {
-        latest.current.reading.onSettled(
-          shown,
-          room > 0 ? (scroller.scrollTop / room) * endOfPersistedRange : 0,
-        );
+        latest.current.reading.onSettled(shown, room > 0 ? Math.min(1, y / room) * endOfPersistedRange : 0);
       }
     }
     if (trailing.current > 0) updateTrailingSpace();
@@ -418,11 +445,25 @@ export function ContentSurface({
             if (shell !== null && shell !== undefined && typeof backward === "boolean") {
               focusNextRegion(shell, backward ? -1 : 1);
             }
+          } else if (name === "escape") {
+            if (
+              !latest.current.hidden &&
+              latest.current.content !== null &&
+              payloadField(payload, "generation") === channelRef.current?.generation
+            ) {
+              latest.current.onEscape?.();
+            }
           } else if (name === "openDocumentLink") {
             const path = payloadField(payload, "path");
             const fragment = payloadField(payload, "fragment");
             if (typeof path === "string") {
               latest.current.onOpenDocument(path, typeof fragment === "string" ? fragment : null);
+            }
+          } else if (name === "openFileCitation") {
+            const path = payloadField(payload, "path");
+            const line = payloadField(payload, "line");
+            if (typeof path === "string" && typeof line === "number") {
+              latest.current.onOpenFileCitation?.(path, line);
             }
           } else if (name === "discussionMarker") {
             const ids = payloadField(payload, "markerIDs");
@@ -438,6 +479,25 @@ export function ContentSurface({
           } else if (name === "sourceSelection") {
             const passage = parseSelectedPassage(payload, frameSize());
             if (passage !== undefined) latest.current.discussions?.onSelection?.(passage);
+          } else if (name === "repairDiagram") {
+            const generation = payloadField(payload, "generation");
+            const span = payloadField(payload, "sourceSpan");
+            const error = payloadField(payload, "error");
+            const content = latest.current.content;
+            const isCurrent = () =>
+              content !== null &&
+              latest.current.content === content &&
+              !latest.current.hidden &&
+              generation === channelRef.current?.generation;
+            if (
+              isCurrent() &&
+              typeof span === "number" &&
+              Number.isSafeInteger(span) &&
+              span >= 0 &&
+              typeof error === "string"
+            ) {
+              latest.current.discussions?.onRepairDiagram?.(span, error, isCurrent);
+            }
           } else if (name === "diagramViewports") {
             setDiagramReport(parseDiagramReport(payload));
           } else if (name === "inlineSlots") {
@@ -521,10 +581,11 @@ export function ContentSurface({
       });
       // The place in the same document is found from what is visible now.
       syncViewport();
+      const renderMarkers = latest.current.discussions?.markers ?? {};
       const result = await channel.call("render", {
         markup: content.markup,
         generationID: generation,
-        discussionMarkers: latest.current.discussions?.markers ?? {},
+        discussionMarkers: renderMarkers,
         preservePosition: sameDocument,
         // A view never read before starts at its top (or its end), not where the previous one was
         // scrolled to.
@@ -538,7 +599,7 @@ export function ContentSurface({
           scroll: sequenceField(result, "scrollSequence"),
         };
         renderedRef.current = content.document;
-        appliedMarkers.current = JSON.stringify(latest.current.discussions?.markers ?? {});
+        appliedMarkers.current = JSON.stringify(renderMarkers);
         setRendered(content.document);
         setRenderedGeneration(generation);
       }
@@ -653,16 +714,33 @@ export function ContentSurface({
   }, [ready, rendered, overviewEnabled, overviewEndSpansKey, report]);
   useEffect(() => {
     const channel = channelRef.current;
-    if (!ready || channel === null || rendered === null || markers === undefined) return;
+    if (
+      !ready ||
+      channel === null ||
+      renderedGeneration === null ||
+      channel.generation !== renderedGeneration ||
+      markers === undefined
+    )
+      return;
     const serialized = JSON.stringify(markers);
     if (serialized === appliedMarkers.current) return;
-    appliedMarkers.current = serialized;
-    channel
-      .call("setDiscussionMarkers", { markers, generationID: channel.generation })
-      .catch((error: unknown) => {
+    channel.call("setDiscussionMarkers", { markers, generationID: renderedGeneration }).then(
+      (accepted) => {
+        if (channel.generation !== renderedGeneration) return;
+        if (accepted !== true) {
+          report({
+            kind: "failed",
+            message: "The discussion locations could not be shown in this document.",
+          });
+        } else if (JSON.stringify(latest.current.discussions?.markers ?? {}) === serialized) {
+          appliedMarkers.current = serialized;
+        }
+      },
+      (error: unknown) => {
         report({ kind: "failed", message: `The discussion markers could not be shown: ${String(error)}` });
-      });
-  }, [ready, rendered, markers, report]);
+      },
+    );
+  }, [ready, renderedGeneration, markers, report]);
 
   // Pins are valid for the generation they are sent for, so every render sends them again.
   // Compared by value, as the passage ends are.
@@ -699,6 +777,8 @@ export function ContentSurface({
     if (
       !ready ||
       channel === null ||
+      renderedGeneration === null ||
+      renderedGeneration !== channel.generation ||
       discussionReveal === null ||
       onMarkerRevealed === undefined ||
       rendered?.path !== discussionReveal.path ||
@@ -707,20 +787,25 @@ export function ContentSurface({
       return;
     }
     if (markers?.[discussionReveal.id] === undefined) {
-      // Not on this revision of the document any more; there is nothing to bring into view.
+      // A passage not attached to this revision has no source location to reveal.
       onMarkerRevealed(discussionReveal.serial);
       return;
     }
     channel
       .call("focusDiscussion", {
         markerID: discussionReveal.id,
-        generationID: channel.generation,
+        generationID: renderedGeneration,
         reveal: true,
         // The open discussion's passage is brought near the top, so even the last block needs room.
         reserveScrollSpace: true,
       })
       .then(
-        () => {
+        (revealed) => {
+          if (revealed !== true)
+            report({
+              kind: "failed",
+              message: "The discussion passage could not be shown. Reopen the document and try again.",
+            });
           onMarkerRevealed(discussionReveal.serial);
         },
         (error: unknown) => {
@@ -728,7 +813,7 @@ export function ContentSurface({
           onMarkerRevealed(discussionReveal.serial);
         },
       );
-  }, [ready, rendered, content, discussionReveal, markers, onMarkerRevealed, report]);
+  }, [ready, rendered, renderedGeneration, content, discussionReveal, markers, onMarkerRevealed, report]);
 
   // The pointer mode (REQ-090). The frame keeps it across renders and learns it again when it
   // reloads. Entering it gives the frame keyboard focus, so Escape, Enter and the arrow keys reach it.

@@ -170,6 +170,32 @@ describe("SpecificationEditing", () => {
     release();
   });
 
+  it("skips one failed request through versioned cancellation without resuming the queue", async () => {
+    const failed = job("failed", { state: "Failed", version: 7 });
+    const waiting = job("next", { queue_position: 1 });
+    const { state, api } = host(
+      activity([failed, waiting], { paused: true, pause_reason: "RequestFailed", revision: 4 }),
+    );
+    api.cancel = vi.fn(() => {
+      state.current = activity([job("failed", { state: "Skipped", version: 8 }), waiting], {
+        paused: true,
+        pause_reason: "User",
+        revision: 5,
+      });
+      return Promise.resolve(null);
+    });
+    const model = new SpecificationEditing("spec", new EntityCache(), api);
+    const release = model.attach();
+    await settled();
+    expect(await model.remove(failed)).toBe(true);
+    expect(api.cancel).toHaveBeenCalledExactlyOnceWith("failed", 7);
+    expect(api.resume).not.toHaveBeenCalled();
+    expect(api.pause).not.toHaveBeenCalled();
+    expect(model.getSnapshot().activity).toMatchObject({ paused: true, pause_reason: "User", revision: 5 });
+    expect(model.getSnapshot().activity?.jobs[1]).toBe(waiting);
+    release();
+  });
+
   it("runs one command at a time", async () => {
     const cache = new EntityCache();
     const { state, api } = host(activity([job("a")]));

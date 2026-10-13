@@ -25,7 +25,7 @@
   gap: var(--space-2-5);
 }
 
-/* The status line: a spinner while the turn is active, the state, then the containment label. */
+/* The status line: a spinner while the turn is active, the state, model and details icon. */
 .agent-run-line {
   display: flex;
   flex-wrap: wrap;
@@ -49,12 +49,6 @@
   /* A clipped line box is shorter than the font's ascent plus descent, which cuts descenders in Segoe UI. */
   padding-block: var(--clip-bleed);
   margin-block: calc(-1 * var(--clip-bleed));
-}
-
-.agent-run-containment {
-  display: inline-flex;
-  gap: var(--space-2);
-  align-items: center;
 }
 
 .agent-run-spacer {

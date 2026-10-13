@@ -107,6 +107,7 @@ pub const FRAME_VERSION_KEY: &str = "peerSpecProtocol";
 const LIMITS: &[(&str, u64)] = &[
     ("maximumAnchorBytes", MAXIMUM_ANCHOR_BYTES),
     ("maximumAnchorSlugScalars", MAXIMUM_ANCHOR_SLUG_SCALARS),
+    ("maximumCitationLine", u32::MAX as u64),
     ("maximumDiagnosticBytes", MAXIMUM_DIAGNOSTIC_BYTES),
     ("maximumDiagnosticCharacters", MAXIMUM_DIAGNOSTIC_CHARACTERS),
     ("maximumDiagramCharacters", MAXIMUM_DIAGRAM_CHARACTERS),
@@ -411,6 +412,11 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "escape",
+        purpose: "Unhandled Escape in the Tauri frame asks the host to return an open discussion to its list. The host owns navigation; the macOS shim does not post it.",
+        fields: &[GENERATION],
+    },
+    Message {
         name: "focusedDiscussionPlacement",
         purpose: "Where the focused discussion's source block is, for the native discussion card.",
         fields: &[
@@ -441,6 +447,15 @@ const MESSAGES: &[Message] = &[
             Field::new("fragment", Kind::String)
                 .nullable()
                 .limited("maximumAnchorBytes"),
+        ],
+    },
+    Message {
+        name: "openFileCitation",
+        purpose: "The user followed a file citation in a message; the host resolves it against the discussion owner before opening or revealing it.",
+        fields: &[
+            GENERATION,
+            Field::new("path", Kind::String).limited("maximumReferencePathBytes"),
+            Field::new("line", Kind::Integer).limited("maximumCitationLine"),
         ],
     },
     Message {
@@ -684,7 +699,7 @@ const HOST_MESSAGES: &[HostMessage] = &[
     HostMessage {
         name: "setPresentation",
         function: "peerSpecSetPresentation",
-        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system.",
+        purpose: "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system.",
         arguments: &[
             Field::new("appearance", Kind::String),
             Field::new("fontFamily", Kind::String).limited("maximumIdentifierBytes"),
@@ -694,6 +709,9 @@ const HOST_MESSAGES: &[HostMessage] = &[
                 .non_negative(),
             Field::new("measure", Kind::String).limited("maximumIdentifierBytes"),
             Field::new("lineSpacing", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("widthPercent", Kind::Integer)
+                .nullable()
+                .non_negative(),
         ],
     },
     HostMessage {
@@ -1022,6 +1040,16 @@ fn check_renderer_message(name: &str, payload: &Value, generation: &str) -> Fram
 fn check_meaning(name: &str, payload: &Map<String, Value>) -> Result<(), String> {
     match name {
         "openDocumentLink" => check_document_link(payload),
+        "openFileCitation" => {
+            let path = payload["path"].as_str().unwrap_or_default();
+            if path.is_empty() || path.chars().any(char::is_control) {
+                return Err("path is empty or holds a control character".into());
+            }
+            if payload["line"].as_u64() == Some(0) {
+                return Err("line must be positive".into());
+            }
+            Ok(())
+        }
         "commentTarget" => {
             one_of("mode", &payload["mode"], POINTER_MODES)?;
             one_of("kind", &payload["kind"], COMMENT_TARGET_KINDS)
@@ -1392,6 +1420,42 @@ mod tests {
     }
 
     #[test]
+    fn a_file_citation_requires_a_bounded_path_positive_line_and_current_generation() {
+        let citation = |path: &str, line: Value, generation: &str| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "openFileCitation",
+                         "payload": { "generation": generation, "path": path, "line": line } }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            citation("src/Über.rs", json!(42), "3"),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            citation("src/a.rs", json!(42), "2"),
+            FrameMessage::Superseded { .. }
+        ));
+        for (path, line) in [
+            ("", json!(1)),
+            ("src/a\n.rs", json!(1)),
+            ("src/a.rs", json!(0)),
+            ("src/a.rs", json!(-1)),
+            ("src/a.rs", json!(1.5)),
+            ("src/a.rs", json!(u64::from(u32::MAX) + 1)),
+        ] {
+            assert!(matches!(
+                citation(path, line, "3"),
+                FrameMessage::Rejected { .. }
+            ));
+        }
+        assert!(matches!(
+            citation(&"a".repeat(4097), json!(1), "3"),
+            FrameMessage::Rejected { .. }
+        ));
+    }
+
+    #[test]
     fn a_comment_target_names_a_known_mode_and_kind() {
         let target = |mode: &str, kind: &str| {
             check_frame_message(
@@ -1477,7 +1541,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_fourteen_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_sixteen_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
@@ -1488,9 +1552,11 @@ mod tests {
                 "diagramViewports",
                 "discussionMarker",
                 "documentHeight",
+                "escape",
                 "focusedDiscussionPlacement",
                 "inlineSlots",
                 "openDocumentLink",
+                "openFileCitation",
                 "pointerModeRequest",
                 "repairDiagram",
                 "scrollOverview",
@@ -1498,6 +1564,25 @@ mod tests {
                 "startDiscussion",
             ]
         );
+    }
+
+    #[test]
+    fn escape_requires_the_current_generation() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "escape", "payload": payload }),
+                "3",
+            )
+        };
+        assert!(matches!(
+            check(json!({ "generation": "3" })),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            check(json!({ "generation": "2" })),
+            FrameMessage::Superseded { .. }
+        ));
+        assert!(matches!(check(json!({})), FrameMessage::Rejected { .. }));
     }
 
     #[test]

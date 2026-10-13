@@ -142,3 +142,8 @@ export function diagramRepairDefaults(): Promise<ModelDefault> {
 export function saveDiagramRepairDefaults(defaults: ModelDefault): Promise<null> {
   return call("save_diagram_repair_defaults", { defaults });
 }
+
+/** Resolves the repair model in the core; `null` requires setup and starts no provider. */
+export function effectiveDiagramRepairDefaults(): Promise<InlineChatDefaults | null> {
+  return call("effective_diagram_repair_defaults");
+}

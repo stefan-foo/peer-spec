@@ -176,15 +176,15 @@ interface TitleBarProps {
 
 /**
  * The content column's part of the title bar (REQ-088), one row that never wraps. In a bar of 1000 px
- * or more the search field is centred on the bar, between the start group (navigator toggle, app
- * menu, breadcrumb) and the end group (sharing, agent status, Discussions toggle); in a narrower bar
- * the groups dissolve into the one flowing row below. From the start:
+ * or more the search-and-sharing group is centred on the bar, between the start group (navigator
+ * toggle, app menu, breadcrumb) and the end group (agent status, Discussions toggle); in a narrower
+ * bar the groups dissolve into the one flowing row below. From the start:
  * the navigator toggle (only while the navigator is hidden), the app menu on Windows and Linux, the
  * breadcrumb `project › specification` whose specification opens the switcher, the search field that
- * opens the command palette, the sharing controls of a shared or joined specification, the agent
- * status in a slot of reserved width, the Discussions panel toggle (its place stays reserved while no
- * specification is shown), and the window buttons. The search field and the tools keep their place
- * whatever the agents do and whichever view is shown.
+ * opens the command palette, the Share button and then the people in a shared specification (or the
+ * joined-specification controls), the agent status in a slot of reserved width, the Discussions panel
+ * toggle (its place stays reserved while no specification is shown), and the window buttons. The
+ * search field and the tools keep their place whatever the agents do and whichever view is shown.
  *
  * When the bar is short its parts give way in a fixed order, in CSS (TitleBar.css): the search field
  * shortens to 120 px, then the agent status shortens to its count, then the specification name ends in
@@ -227,9 +227,11 @@ export function TitleBar({
           />
         </div>
         <div className="toolbar-flexible-space" />
-        <SearchField />
-        <div className="toolbar-end">
+        <div className="toolbar-search-sharing">
+          <SearchField />
           <CollaborationControls specification={specification} shownPath={shownPath} />
+        </div>
+        <div className="toolbar-end">
           <AgentStatus specificationId={specification?.id ?? null} onOpen={onOpenAgentDiscussion} />
           <span className="titlebar-panel-toggle" aria-hidden={specification === null ? true : undefined}>
             {specification !== null && (
