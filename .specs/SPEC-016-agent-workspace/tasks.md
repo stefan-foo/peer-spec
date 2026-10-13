@@ -375,6 +375,24 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core codex::policy`; `pwsh 
 
 Depends on T1 (paths), T2 (contexts closed).
 
+Status (T6), 2026-10-14: implemented without compatibility (user): policy version 3 is the only one that runs
+(`ContainmentPolicy` is one struct with the denied reads; v1/v2, their instructions and tests are deleted; older
+contexts are refused with "Start a new agent context explicitly"). `ScratchOnlyWrites` stays only so stored run records
+decode. The workspace is the only non-temporary write entry; cwd and `runtimeWorkspaceRoots` use it; the boundary names
+it `/peer-workspace`. The prompt template is frozen at admission (`PromptInput`) and rendered at capture build, where
+`{{specification_path}}` becomes the workspace. Seam for T8: `workspace::held_working_directory` gives a run its
+workspace only when the record's `running_run_id` is that run, so until T8 holds workspaces no app run has one and a
+specification Request edit turn ends with "holds no agent workspace. Ask the agent again." Differences from the design:
+repository instruction files go in a separate context entry `peerspec_repository_instructions` (root down to the
+specification's parent; the specification folder's own files are already in the workspace copy) rather than appended
+to the action; no `workspace.notes` sentence (T8); the desktop label for `WorkspaceOnlyWrites` comes with T11's
+bindings; Codex `apply_patch` inside the workspace is not separately proven (the probe uses shell writes). Ran on
+Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- codex:: probe policy capture continuity repository
+steering claude review_comments scheduling action_tests stop_tests persistence workspace` (301 passed), the two real
+probes in `evidence/README.md` (passed, run one at a time), the FFI crate compiles (`--no-run`),
+`python scripts/check-platform-boundary.py` passes. Written, not run (macOS): `./scripts/test-core.sh -p
+peer-spec-core -- --ignored real_workspace_thread_writes_only_its_workspace`. SCN-308's full flow waits for T8.
+
 ### T7 — Claude Code grant and the commands setting (L) — gate G2
 
 Owner: `agent/providers/claude/invocation.rs` (contract 2), `claude/stream.rs` (`verify_init` both forms; capability

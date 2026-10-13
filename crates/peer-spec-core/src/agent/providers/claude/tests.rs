@@ -238,7 +238,7 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
             .contains("<peerspec_action kind=\"application\">")
     );
 
-    let second = claude.finished(AgentActionIntent::RequestEdit);
+    let second = claude.finished(AgentActionIntent::Answer);
     assert_eq!(
         second.status,
         AgentRunStatus::Completed,
@@ -249,17 +249,6 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     let second_argv = argv(&invocations[1]);
     assert_eq!(after(&second_argv, "--resume"), Some(session.as_str()));
     assert!(!second_argv.iter().any(|a| a == "--session-id"));
-    // Request edit asks for inline replacements: Claude Code has no tool that writes files.
-    let text = lines(&claude.requests)
-        .into_iter()
-        .rev()
-        .find(|line| line["type"] == "user")
-        .unwrap()["message"]["content"][0]["text"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    assert!(text.contains("never staged_file"), "{text}");
-    assert!(!text.contains("compute its SHA-256"));
 }
 
 /// SCN-240, SCN-241: a session start outside the invocation contract (another model, a managed

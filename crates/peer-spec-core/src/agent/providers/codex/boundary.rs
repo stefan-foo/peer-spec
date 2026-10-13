@@ -6,7 +6,7 @@ use crate::WorkbenchError;
 use crate::agent::{
     AgentConfiguration,
     capture::Capture,
-    continuity::{instructions, refused},
+    continuity::{DEVELOPER_INSTRUCTIONS, refused},
     policy::ContainmentPolicy,
     unavailable,
 };
@@ -27,8 +27,11 @@ pub(in crate::agent) struct Boundary {
     effective: Value,
     instruction_sources: Vec<String>,
 }
-/// The requested boundary of a thread under `policy`: its configuration, repository, stable
-/// overrides and developer instructions. A context resumes only while these are unchanged.
+/// The requested boundary of a thread under `policy`: its configuration, repository, working
+/// directory (the context's workspace when it has one, SPEC-016 DD-08), stable overrides and
+/// developer instructions. A context resumes only while these are unchanged. The capture, scratch
+/// and workspace appear in the permission profile under the symbolic paths `/peer-capture`,
+/// `/peer-scratch` and `/peer-workspace`; the workspace's real path is the recorded `cwd`.
 pub(in crate::agent) fn requested(
     configuration: &AgentConfiguration,
     capture: &Capture,
@@ -42,6 +45,10 @@ pub(in crate::agent) fn requested(
         Vec::new(),
         Path::new("/peer-capture"),
         &capture.repository.root,
+        capture
+            .workspace
+            .as_ref()
+            .map(|_| Path::new("/peer-workspace")),
         Path::new("/peer-scratch"),
         configuration,
         policy,
@@ -59,8 +66,9 @@ pub(in crate::agent) fn requested(
         .ok_or_else(refused)?
         .remove("debug_diagnostics");
     Ok(
-        json!({"version":1,"configuration":configuration,"repository":capture.repository,
-        "overrides":stable,"developerInstructions":instructions(policy)}),
+        json!({"version":2,"configuration":configuration,"repository":capture.repository,
+        "cwd":capture.working_directory(),"overrides":stable,
+        "developerInstructions":DEVELOPER_INSTRUCTIONS}),
     )
 }
 
@@ -83,25 +91,21 @@ impl Boundary {
         response: &Value,
         configuration: &AgentConfiguration,
         capture: &Capture,
-        policy: &ContainmentPolicy,
     ) -> Result<Self, WorkbenchError> {
-        policy::verify_thread(
-            response,
-            configuration,
-            &capture.repository.working_directory,
-        )?;
+        let cwd = capture.working_directory();
+        policy::verify_thread(response, configuration, cwd)?;
         let runtime_workspace_roots = policy::runtime_workspace_roots(
             &capture.repository.root,
             &capture.directory,
+            capture.workspace.as_deref(),
             configuration,
-            policy,
         )?;
         let thread = &response["thread"];
         if thread["id"].as_str().is_none_or(str::is_empty)
             || thread["ephemeral"] != false
-            || thread["cwd"] != json!(capture.repository.working_directory)
+            || thread["cwd"] != json!(cwd)
             || response["runtimeWorkspaceRoots"] != json!(runtime_workspace_roots)
-            || thread["environments"][0]["cwd"] != json!(capture.repository.working_directory)
+            || thread["environments"][0]["cwd"] != json!(cwd)
             || thread["environments"][0]["runtimeWorkspaceRoots"] != json!(runtime_workspace_roots)
             || thread["environments"][0]["environmentId"]
                 .as_str()

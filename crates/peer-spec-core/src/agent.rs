@@ -1546,7 +1546,17 @@ fn prepare_run(
     let checkpoint = || stop.check();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
-        let capture = capture::build(&directory, &run.run_id, frozen, &cancellation, &checkpoint)?;
+        // The workspace this run holds, which its provider works in (SPEC-016 DD-08). Turn
+        // preparation reserves and synchronizes it from T8; until then only tests hold one.
+        let workspace = workspace::held_working_directory(&*state.reads()?, &directory, &run)?;
+        let capture = capture::build(
+            &directory,
+            &run.run_id,
+            frozen,
+            workspace.as_deref(),
+            &cancellation,
+            &checkpoint,
+        )?;
         stop.check_now()?;
         let state = state
             .writer()

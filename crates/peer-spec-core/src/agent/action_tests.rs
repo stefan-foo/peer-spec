@@ -112,7 +112,7 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
             (AgentActionIntent::Answer, trigger),
         )
         .unwrap();
-        serde_json::to_value(frozen).unwrap()["manifest"]["rendered_prompt"]
+        serde_json::to_value(frozen).unwrap()["manifest"]["prompt_input"]["request"]
             .as_str()
             .unwrap()
             .to_owned()

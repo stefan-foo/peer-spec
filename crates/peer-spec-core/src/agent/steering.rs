@@ -68,6 +68,8 @@ pub(super) fn register(
 pub(super) struct PreparedSteering {
     templates: super::prompts::AgentPromptTemplates,
     repository: Option<(DiscussionOwner, super::repository::RepositoryContext)>,
+    /// The data directory, where the run's workspace is (SPEC-016 REQ-110.6).
+    data_directory: std::path::PathBuf,
 }
 
 impl PreparedSteering {
@@ -95,6 +97,7 @@ impl PreparedSteering {
         Ok(Self {
             templates,
             repository,
+            data_directory: core.directory().to_owned(),
         })
     }
 }
@@ -242,11 +245,17 @@ pub(super) fn admit(
                     ));
                 }
             };
+            // The run's workspace, when it holds one, is its specification (REQ-110.6).
+            let workspace =
+                super::workspace::held_working_directory(db, &prepared.data_directory, &run)?;
             super::prompts::render(
                 &templates.steer,
                 &body,
                 &repository.root.to_string_lossy(),
-                &repository.working_directory.to_string_lossy(),
+                &workspace
+                    .as_deref()
+                    .unwrap_or(&repository.working_directory)
+                    .to_string_lossy(),
             )?
         } else {
             super::prompts::render(&templates.steer, &body, "", "")?

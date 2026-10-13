@@ -76,6 +76,7 @@ fn scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay() {
             &directory,
             &run_id,
             frozen,
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -2013,6 +2014,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             input,
+            Some(&fixture.root.join("workspace")),
             &Cancellation::new(),
             &|| Ok(()),
         )
