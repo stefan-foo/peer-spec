@@ -1,9 +1,15 @@
 import { type ReactElement, useState } from "react";
 
 import { usePresentationPreferences } from "../../app/usePresentationPreferences";
-import { InlineNotice, PopUpButton, SegmentedControl } from "../../components";
+import { InlineNotice, PopUpButton, SegmentedControl, Switch } from "../../components";
 import type { ReaderFont, ReaderLineSpacing, ReaderMeasure } from "../../generated/bindings";
-import { type ReadingPreferences, readingPreferencesOf, updateReadingPreferences } from "../../ipc/catalog";
+import {
+  type ReadingPreferences,
+  discussionTetherOf,
+  readingPreferencesOf,
+  updateDiscussionTether,
+  updateReadingPreferences,
+} from "../../ipc/catalog";
 import {
   readingColumnWidth,
   readerFontChoices,
@@ -37,7 +43,8 @@ const previewText =
 
 /**
  * The Reading section of General (REQ-094.3, D11): font, size, line width and line spacing of
- * documents and discussion messages, with a live preview. Each control saves at once into the
+ * documents and discussion messages, with a live preview, and whether the open discussion is
+ * connected to its passage (the discussion tether). Each control saves at once into the
  * presentation preferences; each size step updates the preview and saves immediately. The open
  * documents and messages follow the saved values.
  */
@@ -57,6 +64,8 @@ export function ReadingSettings(): ReactElement {
   const { load: loadSize } = size;
   const { load: loadMeasure } = measure;
   const { load: loadSpacing } = spacing;
+  const tether = useSavedChoice<boolean>(updateDiscussionTether);
+  const { load: loadTether } = tether;
   // Reads again when another window saved the presentation preferences.
   usePresentationPreferences((saved) => {
     const reading: ReadingPreferences = readingPreferencesOf(saved);
@@ -66,6 +75,7 @@ export function ReadingSettings(): ReactElement {
     loadMeasure({ preset: reading.reader_measure, percent: reading.reader_width_percent });
     if (reading.reader_width_percent !== null) setPercentText(String(reading.reader_width_percent));
     loadSpacing(reading.reader_line_spacing);
+    loadTether(discussionTetherOf(saved));
   }, setLoadFailure);
 
   const shownSize = size.value;
@@ -207,6 +217,20 @@ export function ReadingSettings(): ReactElement {
             <p>{previewText}</p>
           </div>
         </>
+      )}
+      {tether.value !== null && (
+        <SettingsRow
+          label="Connect open discussion to its passage"
+          status={tether.status}
+          onRetry={tether.retry}
+        >
+          <Switch
+            label="Connect open discussion to its passage"
+            checked={tether.value}
+            disabled={tether.busy}
+            onChange={tether.choose}
+          />
+        </SettingsRow>
       )}
       {loadFailure !== null && <InlineNotice>{loadFailure}</InlineNotice>}
     </SettingsSection>

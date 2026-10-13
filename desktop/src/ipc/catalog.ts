@@ -161,6 +161,19 @@ export function updateLayoutPreferences(change: Partial<LayoutPreferences>): Pro
   return updatePresentationPreferences((saved) => ({ ...saved, ...change }));
 }
 
+/**
+ * Whether the open block discussion's pin is connected to its passage in the Discussions panel
+ * beside the reader (the discussion tether), from saved `preferences`.
+ */
+export function discussionTetherOf(preferences: PresentationPreferences): boolean {
+  return returned(preferences.discussion_tether, "discussion_tether");
+}
+
+/** Saves whether the discussion tether is drawn. */
+export function updateDiscussionTether(enabled: boolean): Promise<void> {
+  return updatePresentationPreferences((saved) => ({ ...saved, discussion_tether: enabled }));
+}
+
 /** Saves `change` to the reading fields; the core refuses a size outside 12 to 22 px. */
 export function updateReadingPreferences(change: Partial<ReadingPreferences>): Promise<void> {
   return updatePresentationPreferences((saved) => ({ ...saved, ...change }));

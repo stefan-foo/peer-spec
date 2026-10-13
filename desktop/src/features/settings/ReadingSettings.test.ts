@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { mount, queryOf } from "../../components/mountForTest";
 import type { PresentationPreferences } from "../../generated/bindings";
-import { presentationPreferences, updateReadingPreferences } from "../../ipc/catalog";
+import { presentationPreferences, updateDiscussionTether, updateReadingPreferences } from "../../ipc/catalog";
 import { ReadingSettings } from "./ReadingSettings";
 
 vi.mock("../../app/useSettingsChanged", () => ({ useSettingsRevision: () => 0 }));
@@ -16,6 +16,7 @@ vi.mock("../../ipc/catalog", async (original) => ({
   ...(await original<typeof import("../../ipc/catalog")>()),
   presentationPreferences: vi.fn(),
   updateReadingPreferences: vi.fn(),
+  updateDiscussionTether: vi.fn(),
 }));
 
 const saved: PresentationPreferences = {
@@ -26,6 +27,7 @@ const saved: PresentationPreferences = {
   reader_size: 15,
   reader_measure: "wide",
   reader_line_spacing: "comfortable",
+  discussion_tether: false,
 };
 
 async function settle(): Promise<void> {
@@ -46,6 +48,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   vi.mocked(presentationPreferences).mockResolvedValue(saved);
   vi.mocked(updateReadingPreferences).mockResolvedValue();
+  vi.mocked(updateDiscussionTether).mockResolvedValue();
 });
 
 describe("Reading width settings", () => {
@@ -112,6 +115,26 @@ describe("Reading width settings", () => {
       reader_width_percent: 75,
     });
     expect(queryOf(view.container, '[aria-label="Reading preview"]', HTMLDivElement).style.width).toBe("75%");
+    view.unmount();
+  });
+});
+
+describe("Discussion tether setting", () => {
+  it("starts off and saves the switch at once", async () => {
+    const view = mount(h(ReadingSettings));
+    await settle();
+    const toggle = queryOf(
+      view.container,
+      'button[role="switch"][aria-label="Connect open discussion to its passage"]',
+      HTMLButtonElement,
+    );
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    act(() => {
+      toggle.click();
+    });
+    await settle();
+    expect(updateDiscussionTether).toHaveBeenCalledWith(true);
+    expect(updateReadingPreferences).not.toHaveBeenCalled();
     view.unmount();
   });
 });
