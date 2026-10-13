@@ -304,6 +304,12 @@ pub(in crate::agent) fn rpc_rejection(method: &str, error: &Value) -> WorkbenchE
     ).trim())
 }
 
+/// The guidance for a failed turn: [`error_guidance`], else a generic account and configuration hint.
+pub(super) fn turn_failure_guidance(error: &Value) -> &'static str {
+    error_guidance(error)
+        .unwrap_or("Check the agent’s account and configuration before trying again.")
+}
+
 /// Names only documented error categories and HTTP statuses. Provider messages, additional
 /// details, credentials and source never enter retained diagnostics through this projection.
 pub(super) fn error_guidance(error: &Value) -> Option<&'static str> {

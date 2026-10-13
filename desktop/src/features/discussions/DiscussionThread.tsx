@@ -77,7 +77,7 @@ export interface PageThreadChrome {
  * native app's discussion window does, without what needs the main window's reader (Show in
  * document, Reattach, document links). Under the transcript of every presentation are the
  * discussion’s proposed specifications (`CreationProposals`, from Agent turns in a project
- * discussion), its suggestions (`ProposalSuggestions`) and its composer (`ThreadComposer`), where a
+ * discussion), its suggestions (`useTranscriptSuggestions`, placed after their messages, with the rest in a footer) and its composer (`ThreadComposer`), where a
  * reply is written, saved and sent.
  */
 export function DiscussionThread({

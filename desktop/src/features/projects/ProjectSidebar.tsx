@@ -1023,7 +1023,7 @@ export function ProjectSidebar({
               }}
             />
           )}
-          {footerTrailing}
+          {footerTrailing !== undefined && <span className="sidebar-footer-trailing">{footerTrailing}</span>}
         </div>
       )}
       {dialog?.kind === "add" && (

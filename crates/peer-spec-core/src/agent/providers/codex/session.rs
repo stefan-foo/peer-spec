@@ -1066,9 +1066,7 @@ impl TurnSession {
                 if status != "completed" {
                     return Err(unavailable(&format!(
                         "Codex turn ended with status {status}. {} Retained output is provisional.",
-                        transport::error_guidance(&params["turn"]["error"]).unwrap_or(
-                            "Check the agent’s account and configuration before trying again."
-                        )
+                        transport::turn_failure_guidance(&params["turn"]["error"])
                     )));
                 }
                 // Outstanding answer receipts can arrive after the terminal event.
@@ -1078,9 +1076,7 @@ impl TurnSession {
             "error" if params["willRetry"] != true => {
                 return Err(unavailable(&format!(
                     "Codex reported a turn error. {} Retained output is provisional.",
-                    transport::error_guidance(&params["error"]).unwrap_or(
-                        "Check the agent’s account and configuration before trying again."
-                    )
+                    transport::turn_failure_guidance(&params["error"])
                 )));
             }
             // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.

@@ -188,9 +188,7 @@ impl RefinementTurn {
                 if params["turn"]["status"] != "completed" {
                     return Err(unavailable(&format!(
                         "Refinement did not complete. {} Your draft was kept.",
-                        transport::error_guidance(&params["turn"]["error"]).unwrap_or(
-                            "Check the agent’s account and configuration before trying again."
-                        )
+                        transport::turn_failure_guidance(&params["turn"]["error"])
                     )));
                 }
                 self.completed = true;
@@ -198,9 +196,7 @@ impl RefinementTurn {
             "error" if params["willRetry"] != true => {
                 return Err(unavailable(&format!(
                     "Codex reported a refinement error. {} Your draft was kept.",
-                    transport::error_guidance(&params["error"]).unwrap_or(
-                        "Check the agent’s account and configuration before trying again."
-                    )
+                    transport::turn_failure_guidance(&params["error"])
                 )));
             }
             _ => {}

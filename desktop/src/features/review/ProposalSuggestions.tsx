@@ -6,7 +6,7 @@ import type { ContentSuggestions } from "../reader/ContentSurface";
 import { FullReviewDialog } from "./FullReviewDialog";
 import { passageId } from "./inlineReviewModel";
 import { SuggestionCard, type SuggestionResolution } from "./SuggestionCard";
-import { transcriptSuggestions } from "./transcriptSuggestions";
+import { firstTranscriptSpan, transcriptSuggestions } from "./transcriptSuggestions";
 import { useDiscussionReview } from "./useDiscussionReview";
 
 /**
@@ -24,7 +24,12 @@ export function useTranscriptSuggestions(
   const { review } = state;
   const [reviewing, setReviewing] = useState<string | null>(null);
   const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
-  const placement = useMemo(() => transcriptSuggestions(messages, state.rows), [messages, state.rows]);
+  // The transcript's span scan depends on the messages only, not on each record change.
+  const firstSpan = useMemo(() => firstTranscriptSpan(messages), [messages]);
+  const placement = useMemo(
+    () => transcriptSuggestions(messages, state.rows, firstSpan),
+    [messages, state.rows, firstSpan],
+  );
   const measure = useCallback((id: string, height: number) => {
     setHeights((current) => {
       if (current.get(id) === height) return current;
