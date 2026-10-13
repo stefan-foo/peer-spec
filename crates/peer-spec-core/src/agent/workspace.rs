@@ -5,7 +5,8 @@
 //! Layout: `<data dir>/agent-workspaces/<context id>/specification/` is the copy and every turn's
 //! working directory; `trash-<sync id>/` beside it receives what one synchronization moved out and
 //! is removed after the record is written ([`finish_preparation`]). Neither is ever walked as part
-//! of the copy.
+//! of the copy. A trash folder that cannot be removed yet (a file another program holds open) is
+//! left for the next preparation of the context, which tries again before it synchronizes.
 //!
 //! Dependency direction: this module depends on `files` (walks and verified reads), `platform`
 //! (descriptor-relative creation and renames), `review` (the base entry and its revision encoding)
@@ -27,8 +28,9 @@ use crate::storage::ObjectStore;
 use crate::{DocumentKind, WorkbenchError};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::fs::File;
+use std::fs::{File, Metadata};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -59,7 +61,9 @@ CREATE TABLE agent_workspaces (
   base_revision TEXT NOT NULL,
   proposal_id TEXT REFERENCES proposals(id),
   notes TEXT NOT NULL DEFAULT '[]',
-  synced_at TEXT NOT NULL);
+  synced_at TEXT NOT NULL,
+  copy_files TEXT NOT NULL DEFAULT '[]',
+  last_used_at TEXT NOT NULL);
 CREATE INDEX agent_workspaces_specification ON agent_workspaces(specification_id);
 ";
 
@@ -150,7 +154,8 @@ impl SettledState {
 pub(crate) type BaseEntry = crate::review::SourceEntry;
 
 /// One context's workspace record (`agent_workspaces`, DD-01). Paths are relative and the root
-/// is named by identity, never by an absolute path (REQ-108.3).
+/// is named by identity, never by an absolute path (REQ-108.3). Every write of the record also
+/// records when the workspace was last used (`last_used_at`), which orders the storage budget.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WorkspaceRecord {
     pub context_id: String,
@@ -173,6 +178,29 @@ pub(crate) struct WorkspaceRecord {
     /// What happened since the context's previous turn (DD-07).
     pub notes: Vec<WorkspaceNote>,
     pub synced_at: String,
+    /// The copy's files as the last synchronization left them, sorted by path.
+    pub copy: Vec<CopyFile>,
+}
+
+/// One file of the copy as a synchronization left it: the bytes it holds and the [`stamp`] that
+/// shows it is untouched since. A file whose stamp still matches is not read again (DD-02).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct CopyFile {
+    pub relative_path: String,
+    pub digest: String,
+    pub stamp: String,
+}
+
+/// The metadata that shows a copy file is untouched: its size, modification time and volume file
+/// index. Any change means its bytes are read and hashed again.
+fn stamp(metadata: &Metadata, index: platform::FileIndex) -> String {
+    format!(
+        "{}:{}:{:x}:{:x}",
+        metadata.len(),
+        platform::modified_time(metadata).as_nanoseconds(),
+        index.device,
+        index.file
+    )
 }
 
 /// One derived file and its kind: the proposal evidence entry (A2), owned by `review`.
@@ -340,7 +368,7 @@ pub(crate) fn load(
     let row = connection
         .query_row(
             "SELECT owner,specification_id,settled_state,running_run_id,carried,root_identity,
-                    base,base_revision,proposal_id,notes,synced_at
+                    base,base_revision,proposal_id,notes,synced_at,copy_files
              FROM agent_workspaces WHERE context_id=?1",
             [context_id],
             |row| {
@@ -356,6 +384,7 @@ pub(crate) fn load(
                     row.get::<_, Option<String>>(8)?,
                     row.get::<_, String>(9)?,
                     row.get::<_, String>(10)?,
+                    row.get::<_, String>(11)?,
                 ))
             },
         )
@@ -372,6 +401,7 @@ pub(crate) fn load(
         proposal_id,
         notes,
         synced_at,
+        copy,
     )) = row
     else {
         return Ok(None);
@@ -389,25 +419,29 @@ pub(crate) fn load(
         proposal_id,
         notes: serde_json::from_str(&notes)?,
         synced_at,
+        copy: serde_json::from_str(&copy)?,
     }))
 }
 
-/// Writes one context's workspace record, replacing the previous one. The caller's transaction
-/// decides when it becomes visible; until it commits the previous record stays.
+/// Writes one context's workspace record, replacing the previous one, and records it as used now.
+/// The caller's transaction decides when it becomes visible; until it commits the previous record
+/// stays.
 pub(crate) fn store(
     connection: &Connection,
     record: &WorkspaceRecord,
 ) -> Result<(), WorkbenchError> {
     connection.execute(
         "INSERT INTO agent_workspaces(context_id,owner,specification_id,settled_state,
-             running_run_id,carried,root_identity,base,base_revision,proposal_id,notes,synced_at)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)
+             running_run_id,carried,root_identity,base,base_revision,proposal_id,notes,synced_at,
+             copy_files,last_used_at)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)
          ON CONFLICT(context_id) DO UPDATE SET owner=excluded.owner,
              specification_id=excluded.specification_id,settled_state=excluded.settled_state,
              running_run_id=excluded.running_run_id,carried=excluded.carried,
              root_identity=excluded.root_identity,base=excluded.base,
              base_revision=excluded.base_revision,proposal_id=excluded.proposal_id,
-             notes=excluded.notes,synced_at=excluded.synced_at",
+             notes=excluded.notes,synced_at=excluded.synced_at,copy_files=excluded.copy_files,
+             last_used_at=excluded.last_used_at",
         params![
             record.context_id,
             record.owner.encode(),
@@ -421,13 +455,21 @@ pub(crate) fn store(
             record.proposal_id,
             serde_json::to_string(&record.notes)?,
             record.synced_at,
+            serde_json::to_string(&record.copy)?,
+            now(),
         ],
     )?;
     Ok(())
 }
 
+/// The current UTC time as the record's timestamps store it.
+fn now() -> String {
+    crate::diagnostics_log::utc_timestamp(std::time::SystemTime::now())
+}
+
 /// Removes a closed context's record, in the transaction that closes the context. Its files are
-/// removed after commit with [`remove_files`].
+/// removed after commit with [`remove_files`] or, once the folder has no record, by storage
+/// maintenance.
 pub(crate) fn forget(connection: &Connection, context_id: &str) -> Result<(), WorkbenchError> {
     connection.execute(
         "DELETE FROM agent_workspaces WHERE context_id=?1",
@@ -436,9 +478,24 @@ pub(crate) fn forget(connection: &Connection, context_id: &str) -> Result<(), Wo
     Ok(())
 }
 
+/// Removes the workspace record of the discussion's agent context, in the transaction that ends
+/// that context (the discussion is deleted, or Start fresh resets it). The folder is left to
+/// storage maintenance, which removes a workspace folder without a record.
+pub(crate) fn forget_conversation_context(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "DELETE FROM agent_workspaces
+         WHERE context_id IN (SELECT context_id FROM agent_contexts WHERE conversation_id=?1)",
+        [conversation_id],
+    )?;
+    Ok(())
+}
+
 /// Removes a context's workspace folder, outside the writer. A missing folder is already removed.
 pub(crate) fn remove_files(data_directory: &Path, context_id: &str) -> Result<(), WorkbenchError> {
-    remove_tree(&context_directory(data_directory, context_id)?)
+    files::remove_owned_tree(&context_directory(data_directory, context_id)?)
 }
 
 /// The working directory of a context's turns: `<data dir>/agent-workspaces/<id>/specification`.
@@ -460,7 +517,10 @@ fn context_directory(data_directory: &Path, context_id: &str) -> Result<PathBuf,
 /// writer. The copy is continued when it holds exactly what its settled state says and the
 /// specification is unchanged since its base; otherwise it is reset to the current specification
 /// and, for a `Collected` workspace, the pending proposal's entries are re-applied all or none.
-/// A missing or unverifiable copy is recreated. Every base object is installed in the store.
+/// A missing or unverifiable copy is recreated, and so is a copy the reset cannot address or
+/// change in place: one deeper or larger than a walk may go, one holding an unreadable entry, or
+/// one in which a folder lost the owner's write permission. Only files whose stamp changed since
+/// the last synchronization are read. Every base object is installed in the store.
 ///
 /// Errors: the specification folder was replaced (`Conflict`), exceeds the capture limits
 /// (`Limit`) or changed while it was copied (`Conflict`); a refinement whose entries cannot all
@@ -497,25 +557,33 @@ pub(crate) fn prepare(
     remove_leftover_trash(&context, &context_path, cancellation)?;
     let sync_id = uuid::Uuid::new_v4().to_string();
     let mut trash = Trash::new(context_path.join(format!("{TRASH_PREFIX}{sync_id}")));
+    let working_directory = context_path.join(SPECIFICATION_FOLDER);
     let workspace = match files::open_child(&context, SPECIFICATION_FOLDER, true) {
         Ok(root) => Some(root),
-        Err(error) if platform::open_refusal(&error) == Some(OpenRefusal::NotFound) => None,
-        Err(error)
-            if matches!(
-                platform::open_refusal(&error),
-                Some(OpenRefusal::Link | OpenRefusal::NotADirectory)
-            ) =>
-        {
+        Err(error) => match platform::open_refusal(&error) {
+            Some(OpenRefusal::NotFound) => None,
             // A link or a file in place of the copy: move it aside unopened and recreate.
-            trash.take(&context, &context, SPECIFICATION_FOLDER)?;
-            None
-        }
-        Err(error) => return Err(error.into()),
+            Some(OpenRefusal::Link | OpenRefusal::NotADirectory) => {
+                trash.take(&context, &context, SPECIFICATION_FOLDER)?;
+                None
+            }
+            // A folder the owner can no longer open: move it aside and recreate.
+            _ => {
+                set_copy_aside(&context, &working_directory, &mut trash)?;
+                None
+            }
+        },
     };
-    let observed = workspace
-        .as_ref()
-        .map(|root| Observed::walk(root, cancellation))
-        .transpose()?;
+    let recorded = record.as_ref().map_or(&[][..], |record| &record.copy[..]);
+    let observed = match &workspace {
+        Some(root) => match Observed::walk(root, recorded, cancellation) {
+            Ok(observed) => Some(observed),
+            // Deeper or larger than the walk may go, or not listable: replaced whole below.
+            Err(WorkbenchError::Limit(_) | WorkbenchError::Io(_)) => None,
+            Err(error) => return Err(error),
+        },
+        None => None,
+    };
     let mut notes = record
         .as_ref()
         .map(|record| record.notes.clone())
@@ -526,26 +594,28 @@ pub(crate) fn prepare(
                 && record.proposal_id.as_deref() == Some(pending.proposal_id.as_str())
         })
     });
-    let working_directory = context_path.join(SPECIFICATION_FOLDER);
 
     // The files the settled state says the copy holds, and what differs from them.
     let mut differences = Vec::new();
-    let mut expected_known = true;
+    let mut expected = None;
     if let (Some(record), Some(observed), Some(root)) = (&record, &observed, &workspace) {
         let base = from_base(&record.base)?;
-        let expected = match pending {
+        match pending.map(|pending| reapplied(&base, pending)) {
+            None => {
+                differences = observed.differences(root, &base, cancellation)?;
+                expected = Some(base);
+            }
+            Some(Ok(files)) => {
+                differences = observed.differences(root, &files, cancellation)?;
+                expected = Some(files);
+            }
             // Entries derived against this base always apply to it; if they do not, what the
             // copy should hold is unknown and the reset below reports what it re-applies.
-            Some(pending) => reapplied(&base, pending).unwrap_or_else(|_| {
-                expected_known = false;
-                base
-            }),
-            None => base,
-        };
-        differences = observed.differences(root, &expected, cancellation)?;
+            Some(Err(_)) => differences = observed.differences(root, &base, cancellation)?,
+        }
     }
     let continuable = refine.is_none()
-        && expected_known
+        && expected.is_some()
         && observed.as_ref().is_some_and(Observed::addressable)
         && differences.is_empty()
         && record.as_ref().is_some_and(|record| {
@@ -557,10 +627,14 @@ pub(crate) fn prepare(
                     SettledState::NeedsSync | SettledState::Unverifiable => false,
                 }
         });
-    if continuable && let Some(record) = &record {
+    if continuable
+        && let (Some(record), Some(observed), Some(expected)) = (&record, &observed, &expected)
+    {
         let mut record = record.clone();
         record.carried = record.settled == SettledState::Collected;
         record.notes = Vec::new();
+        // The copy holds every expected file; a file only touched is not read again next time.
+        record.copy = observed.copy_files(expected);
         return Ok(Preparation {
             record,
             notes,
@@ -607,51 +681,58 @@ pub(crate) fn prepare(
         }
     }
 
-    let reused = match (workspace, observed) {
-        (Some(root), Some(observed)) if observed.addressable() => {
-            let discarded = observed.discarded(&root, &differences, &target, cancellation)?;
-            if !discarded.is_empty() {
-                notes.push(WorkspaceNote::Discarded { paths: discarded });
+    let mut reset = None;
+    if let (Some(root), Some(observed)) = (&workspace, &observed)
+        && observed.addressable()
+    {
+        let discarded = observed.discarded(root, &differences, &target, cancellation)?;
+        match observed.reset(
+            root,
+            &context,
+            &target,
+            &mut trash,
+            &source,
+            objects,
+            cancellation,
+        ) {
+            Ok(copy) => {
+                if !discarded.is_empty() {
+                    notes.push(WorkspaceNote::Discarded { paths: discarded });
+                }
+                reset = Some(copy);
             }
-            observed.clear(&root, &context, &target, &mut trash, cancellation)?;
-            Some((root, observed))
+            // An entry the copy cannot change in place (a folder without the owner's write
+            // permission, a file the platform refuses to move): the copy is replaced whole.
+            Err(WorkbenchError::Io(_)) => {}
+            Err(error) => return Err(error),
         }
-        (root, _) => {
-            if root.is_some() {
-                // An entry the copy cannot address by name: replace the whole copy.
+    }
+    let copy = match reset {
+        Some(copy) => copy,
+        None => {
+            if let Some(root) = workspace {
                 drop(root);
-                trash.take(&context, &context, SPECIFICATION_FOLDER)?;
+                set_copy_aside(&context, &working_directory, &mut trash)?;
             }
             if record.is_some() {
                 notes.push(WorkspaceNote::Recreated);
             }
-            None
-        }
-    };
-    let root = match reused {
-        Some((root, observed)) => {
-            write_target(
-                &root,
-                Some(&observed),
-                &target,
-                &source,
-                objects,
-                cancellation,
-            )?;
-            root
-        }
-        None => {
             platform::create_child_directory(
                 &context,
                 SPECIFICATION_FOLDER.as_ref(),
                 AccessMode::SHARED_DIRECTORY,
             )?;
             let root = files::open_child(&context, SPECIFICATION_FOLDER, true)?;
-            write_target(&root, None, &target, &source, objects, cancellation)?;
-            root
+            write_target(
+                &root,
+                &target,
+                &HashMap::new(),
+                &source,
+                objects,
+                cancellation,
+            )?
         }
     };
-    drop(root);
     let carried = settled == SettledState::Collected;
     Ok(Preparation {
         record: WorkspaceRecord {
@@ -666,7 +747,8 @@ pub(crate) fn prepare(
             base: current,
             proposal_id,
             notes: Vec::new(),
-            synced_at: crate::diagnostics_log::utc_timestamp(std::time::SystemTime::now()),
+            synced_at: now(),
+            copy,
         },
         notes,
         working_directory,
@@ -678,9 +760,20 @@ pub(crate) fn prepare(
 /// leaves the folder for the next preparation of the context, which removes leftover trash first.
 pub(crate) fn finish_preparation(preparation: &Preparation) -> Result<(), WorkbenchError> {
     match &preparation.trash {
-        Some(trash) => remove_tree(trash),
+        Some(trash) => files::remove_owned_tree(trash),
         None => Ok(()),
     }
+}
+
+/// Moves the copy, or whatever folder is in its place, into the trash. The owner's access to it is
+/// restored first: on Unix a folder moves to another parent only while the owner may write it.
+fn set_copy_aside(
+    context: &File,
+    working_directory: &Path,
+    trash: &mut Trash,
+) -> Result<(), WorkbenchError> {
+    platform::allow_owner_removal(working_directory)?;
+    trash.take(context, context, SPECIFICATION_FOLDER)
 }
 
 /// Compares the context's copy with its base after a completed turn (DD-03), on the run's thread
@@ -716,6 +809,11 @@ pub(crate) fn derive(
         .iter()
         .map(|entry| (entry.relative_path.as_str(), entry))
         .collect();
+    let copy: HashMap<&str, &CopyFile> = record
+        .copy
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file))
+        .collect();
     let mut excluded: Vec<ExcludedFile> = walk
         .excluded
         .iter()
@@ -729,11 +827,12 @@ pub(crate) fn derive(
             },
         })
         .collect();
-    let mut present: HashSet<&str> = walk
+    let excluded_labels: HashSet<&str> = walk
         .excluded
         .iter()
         .map(|(path, _)| path.as_str())
         .collect();
+    let mut present: HashSet<&str> = HashSet::new();
     let mut entries = Vec::new();
     let mut after_text_bytes = 0_u64;
     for file in &walk.files {
@@ -745,6 +844,12 @@ pub(crate) fn derive(
         if let Some(before) = before
             && before.size as u64 == size
         {
+            // Untouched since the synchronization that wrote the base bytes: not read again.
+            if copy.get(path).is_some_and(|copy| {
+                copy.digest == before.digest && copy.stamp == stamp(&file.metadata, file.index)
+            }) {
+                continue;
+            }
             match read_workspace_file(&root, &file.relative, files::ASSET_LIMIT, cancellation)? {
                 Some(read) if files::digest(&read) == before.digest => continue,
                 Some(read) => bytes = Some(read),
@@ -797,9 +902,15 @@ pub(crate) fn derive(
             after_digest: Some(after_digest),
         });
     }
-    // A base file that is now a link or otherwise excluded is reported, not deleted.
+    // A base file that is now a link or otherwise excluded, or that lies below an excluded folder
+    // (a link, a skipped or an unreadable folder), is reported, not deleted.
     for entry in &record.base {
-        if !present.contains(entry.relative_path.as_str()) {
+        let path = entry.relative_path.as_str();
+        let left_out = excluded_labels.contains(path)
+            || path
+                .match_indices('/')
+                .any(|(end, _)| excluded_labels.contains(&path[..end]));
+        if !present.contains(path) && !left_out {
             entries.push(Entry {
                 relative_path: entry.relative_path.clone(),
                 kind: EntryKind::Deleted,
@@ -958,8 +1069,9 @@ pub(crate) fn record_derivation(
         }
     };
     connection.execute(
-        "UPDATE agent_workspaces SET settled_state=?2,proposal_id=?3 WHERE context_id=?1",
-        params![record.context_id, settled.as_str(), proposal_id],
+        "UPDATE agent_workspaces SET settled_state=?2,proposal_id=?3,last_used_at=?4
+         WHERE context_id=?1",
+        params![record.context_id, settled.as_str(), proposal_id, now()],
     )?;
     Ok(())
 }
@@ -969,8 +1081,8 @@ pub(crate) fn record_derivation(
 /// decisions set it; an unheld workspace is unchanged.
 pub(crate) fn release(connection: &Connection, run_id: &str) -> Result<(), WorkbenchError> {
     connection.execute(
-        "UPDATE agent_workspaces SET running_run_id=NULL WHERE running_run_id=?1",
-        [run_id],
+        "UPDATE agent_workspaces SET running_run_id=NULL,last_used_at=?2 WHERE running_run_id=?1",
+        params![run_id, now()],
     )?;
     Ok(())
 }
@@ -1067,12 +1179,15 @@ struct ReapplyRefusal {
 }
 
 /// `files` with every entry applied, or none (REQ-102.5): `Added` where the path is absent,
-/// `Modified` and `Deleted` where the file is still at the entry's before digest. Shared by the
-/// `Collected` reset and refinement (REQ-102.9).
+/// `Modified` and `Deleted` where the file is still at the entry's before digest, and no written
+/// file where the result has a folder of that name or a file in place of one of its folders (an
+/// added `adrs/x.md` while `adrs` is a file). Shared by the `Collected` reset and refinement
+/// (REQ-102.9).
 fn reapplied(files: &TargetFiles, entries: &PendingEntries) -> Result<TargetFiles, ReapplyRefusal> {
     let mut result = files.clone();
     let mut blocking = Vec::new();
     let mut applied = Vec::new();
+    let mut written = Vec::new();
     for entry in &entries.entries {
         let Ok(path) = SpecPath::parse(&entry.relative_path) else {
             blocking.push(entry.relative_path.clone());
@@ -1096,17 +1211,31 @@ fn reapplied(files: &TargetFiles, entries: &PendingEntries) -> Result<TargetFile
         match &entry.after_digest {
             Some(digest) if entry.kind != EntryKind::Deleted => {
                 result.insert(
-                    path,
+                    path.clone(),
                     TargetFile {
                         digest: digest.clone(),
                         size: None,
                         source: TargetSource::Object,
                     },
                 );
+                written.push((entry.relative_path.clone(), path));
             }
             _ => {
                 result.remove(&path);
             }
+        }
+    }
+    let folders: HashSet<SpecPath> = result
+        .keys()
+        .flat_map(|path| std::iter::successors(path.parent(), SpecPath::parent))
+        .collect();
+    for (label, path) in written {
+        if folders.contains(&path)
+            || std::iter::successors(path.parent(), SpecPath::parent)
+                .any(|folder| result.contains_key(&folder))
+        {
+            applied.retain(|applied| applied != &label);
+            blocking.push(label);
         }
     }
     if blocking.is_empty() {
@@ -1119,21 +1248,82 @@ fn reapplied(files: &TargetFiles, entries: &PendingEntries) -> Result<TargetFile
     }
 }
 
-/// The copy as one walk saw it, with digests read only where a size matches.
+/// The copy as one walk saw it. A file's digest is read only where its size matches, only when
+/// its stamp differs from the one the last synchronization recorded, and at most once.
 struct Observed {
     walk: files::DerivationWalk,
-    sizes: HashMap<SpecPath, u64>,
+    /// Each walked file's size and stamp.
+    seen: HashMap<SpecPath, (u64, String)>,
+    /// The copy files the last synchronization recorded, by path.
+    recorded: HashMap<String, CopyFile>,
+    /// Digests read so far; `None` for a file that could not be read.
+    read: RefCell<HashMap<SpecPath, Option<String>>>,
 }
 
 impl Observed {
-    fn walk(root: &File, cancellation: &Cancellation) -> Result<Self, WorkbenchError> {
+    fn walk(
+        root: &File,
+        recorded: &[CopyFile],
+        cancellation: &Cancellation,
+    ) -> Result<Self, WorkbenchError> {
         let walk = files::derivation_walk(root, cancellation)?;
-        let sizes = walk
+        let seen = walk
             .files
             .iter()
-            .map(|file| (file.relative.clone(), file.metadata.len()))
+            .map(|file| {
+                (
+                    file.relative.clone(),
+                    (file.metadata.len(), stamp(&file.metadata, file.index)),
+                )
+            })
             .collect();
-        Ok(Self { walk, sizes })
+        let recorded = recorded
+            .iter()
+            .map(|file| (file.relative_path.clone(), file.clone()))
+            .collect();
+        Ok(Self {
+            walk,
+            seen,
+            recorded,
+            read: RefCell::default(),
+        })
+    }
+
+    /// The digest of the copy file at `path`, whose current stamp is `stamp`: the recorded digest
+    /// while the stamp is unchanged, otherwise its bytes hashed.
+    fn digest(
+        &self,
+        root: &File,
+        path: &SpecPath,
+        stamp: &str,
+        cancellation: &Cancellation,
+    ) -> Result<Option<String>, WorkbenchError> {
+        if let Some(recorded) = self.recorded.get(path.as_str())
+            && recorded.stamp == stamp
+        {
+            return Ok(Some(recorded.digest.clone()));
+        }
+        if let Some(digest) = self.read.borrow().get(path) {
+            return Ok(digest.clone());
+        }
+        let digest = read_workspace_file(root, path, files::ASSET_LIMIT, cancellation)?
+            .map(|bytes| files::digest(&bytes));
+        self.read.borrow_mut().insert(path.clone(), digest.clone());
+        Ok(digest)
+    }
+
+    /// The copy files of `target`, every one of which the copy holds, with their current stamps.
+    fn copy_files(&self, target: &TargetFiles) -> Vec<CopyFile> {
+        target
+            .iter()
+            .filter_map(|(path, file)| {
+                self.seen.get(path).map(|(_, stamp)| CopyFile {
+                    relative_path: path.as_str().to_owned(),
+                    digest: file.digest.clone(),
+                    stamp: stamp.clone(),
+                })
+            })
+            .collect()
     }
 
     /// Every excluded entry can be moved by its name. A name that is not Unicode, collides by
@@ -1146,7 +1336,7 @@ impl Observed {
     }
 
     /// Whether the copy holds `file` at `path`: a regular single-link file of the same size
-    /// (when known) and digest. Only a size match is read.
+    /// (when known) and digest.
     fn holds(
         &self,
         root: &File,
@@ -1154,16 +1344,40 @@ impl Observed {
         file: &TargetFile,
         cancellation: &Cancellation,
     ) -> Result<bool, WorkbenchError> {
-        let Some(size) = self.sizes.get(path) else {
+        let Some((size, stamp)) = self.seen.get(path) else {
             return Ok(false);
         };
         if file.size.is_some_and(|expected| expected != *size) {
             return Ok(false);
         }
-        Ok(
-            read_workspace_file(root, path, files::ASSET_LIMIT, cancellation)?
-                .is_some_and(|bytes| files::digest(&bytes) == file.digest),
-        )
+        Ok(self.digest(root, path, stamp, cancellation)?.as_deref() == Some(file.digest.as_str()))
+    }
+
+    /// Makes the copy hold exactly `target` (DD-02): everything else moves into the trash,
+    /// including a target file the copy holds with other bytes (a read-only file cannot be
+    /// replaced by a rename on Windows), then every missing target file is written under its
+    /// free name. Returns the copy files as they are now.
+    #[allow(clippy::too_many_arguments)]
+    fn reset(
+        &self,
+        root: &File,
+        context: &File,
+        target: &TargetFiles,
+        trash: &mut Trash,
+        source: &File,
+        objects: &ObjectStore,
+        cancellation: &Cancellation,
+    ) -> Result<Vec<CopyFile>, WorkbenchError> {
+        let mut kept = HashMap::new();
+        for (path, file) in target {
+            if self.holds(root, path, file, cancellation)?
+                && let Some((_, stamp)) = self.seen.get(path)
+            {
+                kept.insert(path.clone(), stamp.clone());
+            }
+        }
+        self.clear(root, context, &kept, target, trash, cancellation)?;
+        write_target(root, target, &kept, source, objects, cancellation)
     }
 
     /// The paths at which the copy differs from `expected`, sorted: changed or missing expected
@@ -1216,13 +1430,14 @@ impl Observed {
         Ok(discarded)
     }
 
-    /// Moves everything the target does not hold into the trash: folders no target file lies
-    /// below (shallowest first, with their contents), excluded entries, and files outside the
-    /// target. Never writes into, follows or removes a workspace entry in place (REQ-100.4).
+    /// Moves everything except the `kept` target files into the trash: folders no target file
+    /// lies below (shallowest first, with their contents), excluded entries, and every other
+    /// file. Never writes into, follows or removes a workspace entry in place (REQ-100.4).
     fn clear(
         &self,
         root: &File,
         context: &File,
+        kept: &HashMap<SpecPath, String>,
         target: &TargetFiles,
         trash: &mut Trash,
         cancellation: &Cancellation,
@@ -1252,7 +1467,7 @@ impl Observed {
             self.walk
                 .files
                 .iter()
-                .filter(|file| !target.contains_key(&file.relative))
+                .filter(|file| !kept.contains_key(&file.relative))
                 .map(|file| file.relative.clone()),
         );
         extra.sort_by_key(SpecPath::depth);
@@ -1272,53 +1487,72 @@ impl Observed {
     }
 }
 
-/// Writes every target file the copy does not already hold as a fresh file renamed over its
-/// name (REQ-100.4), creating missing folders. Specification bytes are verified against the
-/// target digest when read again.
+/// Writes every target file not `kept` as a fresh file renamed onto its free name (REQ-100.4),
+/// creating missing folders; the caller has moved whatever held the name aside. Specification
+/// bytes are verified against the target digest when read again. Returns every target file with
+/// its stamp: the observed one when kept, otherwise the written file's.
 fn write_target(
     root: &File,
-    observed: Option<&Observed>,
     target: &TargetFiles,
+    kept: &HashMap<SpecPath, String>,
     source: &File,
     objects: &ObjectStore,
     cancellation: &Cancellation,
-) -> Result<(), WorkbenchError> {
+) -> Result<Vec<CopyFile>, WorkbenchError> {
+    let mut copy = Vec::with_capacity(target.len());
     for (path, file) in target {
         cancellation.check()?;
-        if let Some(observed) = observed
-            && observed.holds(root, path, file, cancellation)?
-        {
-            continue;
-        }
-        let bytes = match file.source {
-            TargetSource::Specification => {
-                let bytes = files::read_verified_with_cancellation(
-                    source,
-                    path,
-                    files::ASSET_LIMIT,
-                    cancellation,
-                )?;
-                if files::digest(&bytes) != file.digest {
-                    return Err(WorkbenchError::Conflict(
-                        "The specification changed while its agent workspace was prepared. Try again.".into(),
-                    ));
-                }
-                bytes
-            }
-            TargetSource::Object => {
-                crate::review::creation::object(objects.directory(), &file.digest)?
-            }
+        let stamp = match kept.get(path) {
+            Some(stamp) => stamp.clone(),
+            None => write_file(root, path, file, source, objects, cancellation)?,
         };
-        let parent = folders(root, path.parent().as_ref())?;
-        let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
-        let mut staged =
-            platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
-        staged.write_all(&bytes)?;
-        staged.sync_all()?;
-        drop(staged);
-        platform::rename_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())?;
+        copy.push(CopyFile {
+            relative_path: path.as_str().to_owned(),
+            digest: file.digest.clone(),
+            stamp,
+        });
     }
-    Ok(())
+    Ok(copy)
+}
+
+/// Writes one target file through a fresh stage renamed onto its free name and returns the
+/// written file's stamp.
+fn write_file(
+    root: &File,
+    path: &SpecPath,
+    file: &TargetFile,
+    source: &File,
+    objects: &ObjectStore,
+    cancellation: &Cancellation,
+) -> Result<String, WorkbenchError> {
+    let bytes = match file.source {
+        TargetSource::Specification => {
+            let bytes = files::read_verified_with_cancellation(
+                source,
+                path,
+                files::ASSET_LIMIT,
+                cancellation,
+            )?;
+            if files::digest(&bytes) != file.digest {
+                return Err(WorkbenchError::Conflict(
+                    "The specification changed while its agent workspace was prepared. Try again."
+                        .into(),
+                ));
+            }
+            bytes
+        }
+        TargetSource::Object => crate::review::creation::object(objects.directory(), &file.digest)?,
+    };
+    let parent = folders(root, path.parent().as_ref())?;
+    let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
+    let mut staged =
+        platform::create_new_child_file(&parent, stage.as_ref(), AccessMode::SHARED_FILE)?;
+    staged.write_all(&bytes)?;
+    staged.sync_all()?;
+    drop(staged);
+    platform::rename_no_replace(&parent, stage.as_ref(), &parent, path.file_name().as_ref())?;
+    let written = files::open_child(&parent, path.file_name(), false)?;
+    Ok(stamp(&written.metadata()?, platform::file_index(&written)?))
 }
 
 /// Opens `relative` below `root`, creating each missing folder one name at a time.
@@ -1408,32 +1642,25 @@ fn open_context(path: &Path) -> Result<File, WorkbenchError> {
     })
 }
 
-/// Removes trash folders an interrupted earlier preparation of this context left behind.
+/// Removes trash folders an earlier preparation of this context left behind. A folder that
+/// cannot be removed yet (a file another program still holds open) is left for a later
+/// preparation and never holds up this one.
 fn remove_leftover_trash(
     context: &File,
     context_path: &Path,
     cancellation: &Cancellation,
 ) -> Result<(), WorkbenchError> {
     for name in files::names_with_cancellation(context, cancellation)? {
-        if name.starts_with(TRASH_PREFIX) {
-            remove_tree(&context_path.join(name))?;
+        if name.starts_with(TRASH_PREFIX)
+            && let Err(error) = files::remove_owned_tree(&context_path.join(name))
+        {
+            crate::diagnostics_log::warning(
+                "agent workspace",
+                format_args!("A leftover synchronization folder is kept for now: {error}"),
+            );
         }
     }
     Ok(())
-}
-
-/// Removes a core-owned folder tree without following links. A missing folder is already removed;
-/// a link or file in its place is refused.
-fn remove_tree(path: &Path) -> Result<(), WorkbenchError> {
-    match std::fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error.into()),
-        Ok(metadata) if !metadata.is_dir() => Err(WorkbenchError::RecoveryRequired(
-            "An agent workspace folder was replaced by a link or another file type.".into(),
-        )),
-        // Rust's remove_dir_all does not follow symbolic links (nor, on Windows, junctions).
-        Ok(_) => Ok(std::fs::remove_dir_all(path)?),
-    }
 }
 
 /// One workspace as storage maintenance judges it (DD-12, Q3).
@@ -1441,29 +1668,76 @@ fn remove_tree(path: &Path) -> Result<(), WorkbenchError> {
 pub(crate) struct RetentionRecord {
     pub settled: SettledState,
     pub running: bool,
-    pub synced_at: String,
+    /// When the record was last written; orders the storage budget.
+    pub last_used_at: String,
+    /// The context is still its owner's current one (see [`retention_record`]).
+    pub current: bool,
 }
 
 /// Every workspace record by context, for storage maintenance.
 pub(crate) fn retention_records(
     connection: &Connection,
 ) -> Result<HashMap<String, RetentionRecord>, WorkbenchError> {
-    let mut query = connection.prepare(
-        "SELECT context_id,settled_state,running_run_id IS NOT NULL,synced_at FROM agent_workspaces",
-    )?;
-    let mut rows = query.query([])?;
-    let mut records = HashMap::new();
-    while let Some(row) = rows.next()? {
-        records.insert(
-            row.get::<_, String>(0)?,
-            RetentionRecord {
-                settled: SettledState::parse(&row.get::<_, String>(1)?)?,
-                running: row.get(2)?,
-                synced_at: row.get(3)?,
-            },
-        );
+    let mut query = connection.prepare("SELECT context_id FROM agent_workspaces")?;
+    let ids = query
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut records = HashMap::with_capacity(ids.len());
+    for id in ids {
+        if let Some(record) = retention_record(connection, &id)? {
+            records.insert(id, record);
+        }
     }
     Ok(records)
+}
+
+/// One context's workspace as storage maintenance judges it. Its context is current while the
+/// owner still uses it: the discussion's open agent context, or the specification's worker
+/// context. A reconciliation context lives only as long as its run, which `running` and the
+/// maintenance check for live runs cover.
+pub(crate) fn retention_record(
+    connection: &Connection,
+    context_id: &str,
+) -> Result<Option<RetentionRecord>, WorkbenchError> {
+    let Some((owner, settled, running, last_used_at)) = connection
+        .query_row(
+            "SELECT owner,settled_state,running_run_id IS NOT NULL,last_used_at
+             FROM agent_workspaces WHERE context_id=?1",
+            [context_id],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, bool>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let current = match WorkspaceOwner::parse(&owner)? {
+        WorkspaceOwner::Conversation(conversation_id) => connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_contexts WHERE conversation_id=?1
+                 AND context_id=?2 AND closed_reason IS NULL)",
+            params![conversation_id, context_id],
+            |row| row.get(0),
+        )?,
+        WorkspaceOwner::Worker(specification_id) => connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM editing_specs WHERE specification_id=?1
+                 AND worker_context_id=?2)",
+            params![specification_id, context_id],
+            |row| row.get(0),
+        )?,
+        WorkspaceOwner::Reconciliation(_) => false,
+    };
+    Ok(Some(RetentionRecord {
+        settled: SettledState::parse(&settled)?,
+        running,
+        last_used_at,
+        current,
+    }))
 }
 
 /// Test stand-in for turn preparation (SPEC-016 T8): synchronizes the context's workspace for

@@ -158,6 +158,11 @@ fn retained_operation_evidence_reads_as_modified_entries() {
     assert_eq!(written["application"]["entries"][0]["kind"], "Modified");
     let reread: SourceOperation = serde_json::from_value(written).unwrap();
     assert_eq!(reread.remaining, operation.remaining);
+
+    // An entry of a kind this build does not know is refused, not read as a replacement.
+    let mut unknown: serde_json::Value = serde_json::from_str(&journal).unwrap();
+    unknown["remaining"][0]["kind"] = serde_json::json!("Renamed");
+    assert!(serde_json::from_value::<SourceOperation>(unknown).is_err());
 }
 
 /// A revert proposal (SPEC-016 DD-05) stores its reverted proposal and actor in their columns and

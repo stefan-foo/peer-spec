@@ -220,6 +220,22 @@ tests compile but still prompt for edits), the FFI crate compiles, `python scrip
 Not run: the desktop crate and bindings (T11), the e2e scenarios that drive Request edit (need T8's workspace),
 macOS.
 
+Fixes after the T1/T2 review, 2026-10-14: a copy that cannot be walked (over 20 levels or 10,000 entries, an
+unlistable folder) or changed in place (a folder without owner write permission, a held file) is replaced whole and
+noted `Recreated`; a target file that differs moves into the trash before the stage takes its free name
+(`rename_no_replace`; read-only files on Windows); trash removal restores owner access first
+(`platform::allow_owner_removal`, `files::remove_owned_tree`, also used by storage maintenance) and leftover trash
+that still cannot be removed no longer fails preparation; base files below an excluded folder are not derived as
+`Deleted`; re-apply blocks an entry whose path conflicts with a file or folder of the result; legacy replacements in
+`SourceOperation.remaining` are read only without a `kind`. `agent_workspaces` (schema 28, unreleased, so its DDL
+changed in place) gains `copy_files` (per-file digest and stamp: size, modification time, file index; only files
+whose stamp changed are hashed at turn start and derivation) and `last_used_at` (set on every record write; orders
+the Q3 budget). Discussion deletion, Start fresh and the replacement of a closed context at admission forget the
+context's workspace record (`workspace::forget_conversation_context`, `forget`); maintenance removes a record whose
+context is no longer its owner's current one and has no live run, with its folder. Ran on Windows: `pwsh
+scripts/test-core.ps1 -p peer-spec-core --lib -- agent::workspace:: ...` (26 passed, the Unix permission test ignored
+on Windows: written, runs on macOS), `python scripts/check-platform-boundary.py` passes. Not run: macOS.
+
 ### T4 — Preview and installation per kind (L)
 
 Owner: `review/preview.rs`, `review/relocation.rs`, `review/blocks.rs`, `review/source_changes.rs` (steps),
@@ -402,6 +418,9 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core workspace::lifecycle`;
 `pwsh scripts/test-core.ps1 -p peer-spec-core dispatch`.
 
 Depends on T3, T4, T5, T6, T7 (or T7's recorded fallback).
+
+Status note (T8), from the T1/T2 review 2026-10-13: dispatch admits a dependent job only when its prerequisite is
+`Applied` or `AlreadySatisfied`; a `Superseded` prerequisite must be redirected the way a `Skipped` one is.
 
 ### T9 — Refinement and reconciliation on the workspace (M)
 
