@@ -13,7 +13,7 @@ use objects::OBJECT_LAYOUT_FILE;
 #[cfg(test)]
 use objects::install_object;
 pub(crate) use objects::{ObjectEntry, ObjectStore, object_path};
-pub(crate) use settings::write_personal_settings;
+pub(crate) use settings::{create_personal_file, write_personal_settings};
 
 use crate::domain::*;
 use crate::files;
@@ -122,14 +122,15 @@ pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;
 const OBJECT_LAYOUT: u32 = 1;
 const DATABASE_FILE: &str = "workbench.sqlite";
 /// The data-directory files that hold the store's records (the database and its SQLite side
-/// files) and the personal provider settings. Agent commands are denied reading them (SPEC-008
-/// T1.23); a file that does not exist yet is still named.
+/// files), the personal provider settings and the collaboration user key. Agent commands are
+/// denied reading them (SPEC-008 T1.23); a file that does not exist yet is still named.
 pub(crate) const PRIVATE_STORE_FILES: &[&str] = &[
     DATABASE_FILE,
     "workbench.sqlite-wal",
     "workbench.sqlite-shm",
     "workbench.sqlite-journal",
     "settings.toml",
+    crate::collaboration::identity::USER_KEY_FILE,
 ];
 pub(crate) const OBJECTS_DIRECTORY: &str = "objects";
 /// Explicit wait for the writer lock instead of relying on the library default (C-15).
