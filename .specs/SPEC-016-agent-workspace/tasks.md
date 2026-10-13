@@ -93,8 +93,8 @@ Owner: `storage.rs` (UPGRADES; upgrade before recovery), `review/persistence.rs`
 `reverted_proposal_id`, actor; evidence reader for both shapes; digest domains incl. peer), `review/types.rs`
 (`entries`, `kind`, `SourceApplication` kind), `digest.rs` (domains), `agent/persistence.rs` (`closed_reason`),
 `continuity.rs`, `agent/scheduling/state.rs` (`Superseded` in every job-state list, including `UNSETTLED_STATES` and
-the presentation states; jobs across the upgrade), `agent/follow_ups.rs` (`deliver` column), `agent/steering.rs`
-(`delivery_id`), `agent_workspaces` DDL including `carried`.
+the presentation states; jobs across the upgrade), `agent_workspaces` DDL including `carried`. (No `discussion_follow_ups` or `agent_steering` column: D20 as amended
+2026-10-13.)
 
 - DD-09. Old evidence reads as `Modified`; old group digests verify; every context closed with `PolicyUpgrade`;
   queued jobs kept; SCN-320.
@@ -491,56 +491,74 @@ Validation: as T11; `node scripts/e2e/run.mjs revert-applied`.
 
 Depends on T10, T11. Part of the merge set (gating rule).
 
-### T14 — Queued messages: this-turn rows, batches, Claude Code delivery, composer (L)
+### T14 — Steer now for every provider: Claude Code in-turn delivery and Codex steering fix (L)
 
-Owner: `agent/follow_ups.rs` (`deliver` kind; merge only within a kind and never `ThisTurn`; `has_turn` counts the
-worker's run of this discussion's job, D22; batch posting in `deliver_or_hold` with explicit message ids),
-`agent/steering.rs` (claim → `Sending` unposted, post on evidence, `delivery_id`, provider-neutral `finish` wording),
-`agent/providers.rs` (`steer_turn` per session, not per provider), `agent/capture.rs` (prompt covers the batch's named
-messages), `agent/submission.rs`, `agent/persistence.rs` and `providers/codex/session.rs` (terminal-save order),
-`agent/providers/codex/` steering send (batch body), `agent/providers/claude/turn.rs` and `stream.rs`
-(streamed-input delivery with uuid and `priority: "next"`, `started` lifecycle as evidence, cancel-queued at `result`,
-`Uncertain` rules, capability gate), `claude/tests.rs` and the fake Claude Code (mid-turn user message, lifecycle
-events, cancel-queued), `desktop/src/features/composer` (Enter / Ctrl+Enter, row kinds and menu),
-`docs/features/agent-and-proposals.md` "Follow-ups" and "Queued messages".
+Added 2026-10-13 (user): also align the running turn's progress flow (`desktop/src/features/agent/WorkLine.tsx`,
+`workLineModel.ts`, `workLine.css`, and how the agent's interim messages sit beside it) with Claude Code and Codex:
+one chronological stream where the agent's reasoning, its interim messages and its commands/reads/edits interleave
+with the same visual weight, instead of reasoning reading as a separate block from the commands. Small change only:
+capture the current look with a fake-provider run first, keep the fold-when-settled behaviour, no new controls.
+
+Owner: `agent/steering.rs` (admit and claim from the follow-up row's body, `message_id` = the row's id, post on
+evidence, provider-neutral `finish` wording, hold the row on `Uncertain`), `agent/follow_ups.rs` (`send_follow_up_now`
+and `post_and_act` no longer post when steering, `WAITING_FOLLOW_UP` excludes sending rows, `has_turn` counts the
+worker's run of this discussion's job, D22; the follow-up list read model reports sending and the reason Steer now is
+disabled), `agent/providers.rs` (`steer_turn` per session, not per provider), `agent/persistence.rs` and
+`providers/codex/session.rs` (terminal-save order, Codex steering fix), `agent/providers/claude/turn.rs` and
+`stream.rs` (streamed-input delivery with uuid and `priority: "next"`, `started` lifecycle as evidence, cancel-queued
+at `result`, `Uncertain` rules, capability gate), `claude/tests.rs` and the fake Claude Code (mid-turn user message,
+lifecycle events, cancel-queued), `desktop/src/features/composer/FollowUps.tsx` (Steer now enabled for Claude Code
+sessions, disabled with the reason as tooltip, "Sending" row state),
+`docs/features/agent-and-proposals.md` "Follow-ups" and "Queued messages". No new composer controls, keys, labels,
+row kinds or menus; no schema change (DD-09).
 
 - DD-13a; SCN-327, SCN-328, SCN-329, SCN-333, SCN-334; no provider-side "later" priority; proof with the real Claude
   Code on this host under contract 2's flags (`--restricted`, permission mode, `--json-schema`, `--resume`; the first
   probe on 2.1.293 is in analysis §7). The SPEC-010 E7 interrupt-then-queue path is removed.
-- Tests: two `ThisTurn` rows before a claim → one delivery naming both, posted only on evidence; one queued after
-  the claim → next batch; rows of different modes split; `ThisTurn` rows never merge; batch bounded by the message
-  limit; leftovers at turn end → next turn as one batch after derivation with their ids, `AfterTurn` row waits;
-  stopped turn holds both kinds; One session worker run counts as the discussion's turn; session without
-  `msg_lifecycle_v1` never claims; batch only `queued` at `result` → cancelled and returned; unconfirmed cancel or
-  lifecycle after `result` → `Uncertain`, not re-sent; composer key tests.
+- Codex: the user reported unspecified problems steering Codex. Reproduce them first with a short real probe (the
+  installed Codex, a turn that runs several tool calls, Steer now on a queued row; record what happened in
+  `evidence/queued-messages-probe.md`), then fix the cause. The fix gets a regression test; if the cause cannot be
+  reproduced, say so in the evidence and keep the session-protocol tests green.
+- Tests: Steer now on one of two rows delivers only that row, posted only on evidence, the other row stays; a row
+  being steered cannot be edited, removed or steered again; a rejected steering row makes its row waiting again;
+  leftovers at turn end start the next turn as today after derivation; stopped turn holds rows; One session worker run
+  counts as the discussion's turn; session without `msg_lifecycle_v1` has Steer now disabled with the reason and the
+  row starts the next turn; a message only `queued` at `result` → cancelled and the row returned to the list;
+  unconfirmed cancel or lifecycle after `result` → `Uncertain`, row held, not re-sent; list model test for the
+  enabled, disabled-with-reason and sending states.
 
 Steps:
 1. Probe first: with the installed Claude Code under contract 2's flags, record raw `system/init` capabilities, the
    `command_lifecycle` JSON and the cancel-queued control request and response into
-   `evidence/queued-messages-probe.md` (A8 unverified items).
-2. `agent/follow_ups.rs`: `deliver` on `FollowUpRequest`, merge rule, `WAITING_FOLLOW_UP`, `has_turn` (D22),
-   claim transaction, `first_batch` in `deliver_or_hold` (A8).
-3. `agent/submission.rs::act` (`:465`): batch message ids; `agent/capture.rs`: the prompt covers those messages.
-4. `agent/steering.rs`: `delivery_id`, post on evidence, provider-neutral `finish` wording; `agent/providers.rs`
+   `evidence/queued-messages-probe.md` (A8 unverified items). With the installed Codex, reproduce the reported Steer
+   now problems and record the cause.
+2. `agent/steering.rs` and `agent/follow_ups.rs`: Steer now admits a steering row for the follow-up row without
+   posting or deleting it; evidence posts the message with the row's id and deletes the row; `WAITING_FOLLOW_UP`,
+   `has_turn` (D22), provider-neutral `finish` wording and the `Uncertain` hold (A8). `agent/providers.rs`
    `steer_turn` per session.
-5. `agent/providers/codex/session.rs`: batch body in `turn/steer` (`:683-686`); its RPC response is the evidence.
-6. `agent/providers/claude/turn.rs` and `stream.rs`: keep stdin open, write batches (A8), parse lifecycle and
+3. `agent/providers/codex/session.rs`: fix the reproduced Codex steering cause; its RPC response stays the evidence.
+4. `agent/providers/claude/turn.rs` and `stream.rs`: keep stdin open, write the message (A8), parse lifecycle and
    `result.user_message_uuids`, cancel-queued at `result`, `Uncertain` rules, capability gate; stop draining the
    command channel (`turn.rs:266-267`).
-7. `tools/fake-claude/main.rs` keys `read_messages`, `lifecycle`, `cancel_queued` (A11).
-8. `desktop/src/features/composer`: Enter queues `ThisTurn` during a turn, Ctrl+Enter `AfterTurn`, row menu.
-9. Remove the SPEC-010 E7 interrupt-then-queue path and the "steer" buttons.
+5. `tools/fake-claude/main.rs` keys `read_messages`, `lifecycle`, `cancel_queued` (A11).
+6. `desktop/src/features/composer/FollowUps.tsx`: Steer now enabled for Claude Code sessions, disabled with the
+   reason as tooltip where the core reports it missing; "Sending" row state. Check it in the real window at 1200×800
+   in light and dark with the existing e2e harness (fake Claude Code with and without `msg_lifecycle_v1`), and
+   capture both into `evidence/e2e/`.
+7. Remove the SPEC-010 E7 interrupt-then-queue path.
 
 Done when:
 - `follow_ups`, `steering` and `claude::turn` tests for each listed case pass (names start with the SCN where one
   applies: `scn_327_…`, `scn_328_…`, `scn_329_…`, `scn_333_…`, `scn_334_…`).
 - `npx vitest run src/features/composer` passes.
-- `evidence/queued-messages-probe.md` complete.
+- `evidence/queued-messages-probe.md` complete, including the Codex reproduction and cause.
+- The e2e captures of the follow-up list with Steer now enabled and disabled exist for light and dark at 1200×800.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core follow_ups`; `pwsh scripts/test-core.ps1 -p peer-spec-core steering`;
-`pwsh scripts/test-core.ps1 -p peer-spec-core claude::turn`; `npx vitest run src/features/composer` in `desktop/`.
+`pwsh scripts/test-core.ps1 -p peer-spec-core claude::turn`; `npx vitest run src/features/composer` in `desktop/`;
+`pwsh scripts/run-desktop.ps1 -BuildOnly`, then the e2e scenario for the follow-up list.
 
-Depends on T2 (columns), T7 (Claude contract), T8. Not part of the merge set; D20 needs the user's confirmation first.
+Depends on T7 (Claude contract), T8. Not part of the merge set. (T2 adds nothing for it; the 2026-10-13 amendment of D20 removed its columns.)
 
 ### T15 — Documentation, evidence, GWT (S)
 
@@ -555,10 +573,10 @@ Depends on T2 (columns), T7 (Claude contract), T8. Not part of the merge set; D2
 Steps:
 1. `docs/features/agent-and-proposals.md`: rewrite "Claude Code provider" (`:30`, read-only tools and steering
    refused), "Agent file access" (`:34-38`), "Proposal staging and cleanup", "Proposal production", "Proposal diff
-   limits", "Suggestion history"; rewrite the steering bullet of "Agent runs in the desktop app" (`:160`, Enter keeps a
-   follow-up and Ctrl+Enter steers) and "Follow-ups: send after this turn" (`:182-190`, keys at `:184`) for D20:
-   Enter queues for this turn, Ctrl+Enter after this turn; add "Revert", "Claude Code commands", "Queued messages",
-   each with its focused validation command.
+   limits", "Suggestion history"; update the steering bullet of "Agent runs in the desktop app" (`:160`) and "Follow-ups: send after this turn"
+   (`:182-190`) for D20: the keys and the follow-up list stay as they are; Steer now works for Codex and Claude Code
+   and is disabled with a reason where a Claude Code session cannot take messages; add "Revert", "Claude Code
+   commands", "Queued messages", each with its focused validation command.
 2. `docs/features/settings-and-storage.md` (T11 entry checked), `docs/features/collaboration.md` (T12 entry checked).
 3. `AGENTS.md` repository map: `agent::workspace`.
 4. `evidence/`: check every file listed in `evidence/README.md` exists and says what ran and what did not.
@@ -574,7 +592,7 @@ Depends on T1–T13.
 ## Dependency summary
 
 T1 → T2 → {T3, T4, T6, T7}; T4 → T5; {T3, T5, T6, T7} → T8 → {T9, T10, T11}; T3, T4 → T12; T10, T11 → T13;
-T2, T7, T8 → T14; T1–T13 → T15. Merge set: T1–T13 and T15 (gating rule). T6 and T7 are independent of each other
+T7, T8 → T14; T1–T13 → T15. Merge set: T1–T13 and T15 (gating rule). T6 and T7 are independent of each other
 and of T3–T5.
 
 ## What is written here but can only run on macOS
