@@ -40,6 +40,8 @@
   /* The passage of the open thread; other anchored passages are a tint plus an underline */
   --anchor: light-dark(rgba(245, 166, 0, 0.42), rgba(255, 190, 40, 0.3));
   --anchor-quiet: light-dark(rgba(245, 166, 0, 0.16), rgba(255, 190, 40, 0.1));
+  /* The discussion tether's amber: the renderer's --anchor-line hue, opaque; the ribbon sets its opacity */
+  --tether: light-dark(rgb(214, 140, 0), rgb(240, 180, 60));
 
   /* Surfaces in the names the components use */
   --color-window: var(--surface-chrome);

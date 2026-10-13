@@ -644,7 +644,8 @@
   function sendFocusedDiscussionPlacement(markerID, geometry) {
     const marker = focusedDiscussionMarker();
     const markerIDs = marker ? discussionMarkerGroups.get(marker) || [] : [];
-    window.peerSpecPostToHost("focusedDiscussionPlacement", { generation: sourceGeneration, sequence: ++placementSequence, markerID, markerIDs, geometry: geometry || null, inlineGeometry: inlineDiscussionGeometry(markerID) });
+    window.peerSpecPostToHost("focusedDiscussionPlacement", { generation: sourceGeneration, sequence: ++placementSequence, markerID, markerIDs, geometry: geometry || null, inlineGeometry: inlineDiscussionGeometry(markerID),
+      pin: discussionTetherEnabled ? openDiscussionPinPlacement() : null });
   }
 
   function normalizedGeometry(rect) {
@@ -1558,6 +1559,9 @@
   let discussionPinGroups = [];
   let discussionPinLayer = null;
   let discussionPinLayoutFrame = null;
+  // Whether the host draws the discussion tether (peerSpecSetDiscussionTether): focused placements then carry
+  // the open pin, and every pin layout reports it again. Off, nothing is measured for it.
+  let discussionTetherEnabled = false;
 
   function isDiscussionPin(pin) {
     if (!pin || typeof pin !== "object" || Array.isArray(pin)) return false;
@@ -1876,29 +1880,62 @@
 
   // Each pin is centred on the space reserved at its passage's end; a diagram's on its top right corner.
   function positionDiscussionPins() {
+    // The tether follows the open pin wherever the pins are laid out, and leaves it once it is gone.
+    if (discussionTetherEnabled) scheduleFocusedDiscussionPlacement();
     if (discussionPinGroups.length === 0) return;
     const rootRect = documentRoot.getBoundingClientRect();
+    // Client rectangles are magnified (peerSpecSetMagnification); the pins' offsets are CSS pixels of the root.
+    const scale = documentRoot.currentCSSZoom || 1;
+    const size = discussionPinSize * scale;
     // Reads before writes: one layout for every pin.
     const places = discussionPinGroups.map(group => {
       if (!(group.target instanceof Range)) {
         if (!group.target.isConnected) return null;
         const rect = group.target.getBoundingClientRect();
-        return { left: rect.right - discussionPinSize / 2, top: rect.top - discussionPinSize / 2 };
+        return { left: rect.right - size / 2, top: rect.top - size / 2 };
       }
       if (!group.space?.isConnected) return null;
       const rect = group.space.getBoundingClientRect();
-      return { left: rect.left + (rect.width - discussionPinSize) / 2,
-        top: rect.top + (rect.height - discussionPinSize) / 2 };
+      return { left: rect.left + (rect.width - size) / 2, top: rect.top + (rect.height - size) / 2 };
     });
     discussionPinGroups.forEach((group, index) => {
       const place = places[index];
       const valid = place !== null && [place.left, place.top, rootRect.left, rootRect.top].every(Number.isFinite);
       group.button.hidden = !valid;
       if (!valid) return;
-      group.button.style.left = `${place.left - rootRect.left}px`;
-      group.button.style.top = `${place.top - rootRect.top}px`;
+      group.button.style.left = `${(place.left - rootRect.left) / scale}px`;
+      group.button.style.top = `${(place.top - rootRect.top) / scale}px`;
     });
   }
+
+  // The pin that holds the open discussion, for the host's tether: its square in client coordinates (a hovered
+  // pin's scale left out) and the right edge of the reading column. Null when no drawn pin holds it, or when
+  // it lies beyond what a report may carry.
+  function openDiscussionPinPlacement() {
+    const group = discussionPinGroups.find(group => group.pins.some(pin => pin.markerID === focusedDiscussionMarkerID));
+    if (!group || group.button.hidden || !group.button.isConnected) return null;
+    const rect = group.button.getBoundingClientRect();
+    const rootRect = documentRoot.getBoundingClientRect();
+    const scale = documentRoot.currentCSSZoom || 1;
+    const size = discussionPinSize * scale;
+    const padding = Number.parseFloat(getComputedStyle(documentRoot).paddingRight);
+    const placement = {
+      x: rect.left + (rect.width - size) / 2,
+      y: rect.top + (rect.height - size) / 2,
+      width: size,
+      height: size,
+      columnRight: rootRect.right - (Number.isFinite(padding) ? padding * scale : 0)
+    };
+    const fits = Object.values(placement).every(value => Number.isFinite(value) && Math.abs(value) <= limits.maximumGeometryMagnitude);
+    return fits ? placement : null;
+  }
+
+  window.peerSpecSetDiscussionTether = function (enabled) {
+    if (typeof enabled !== "boolean") throw new Error("the discussion tether is neither on nor off");
+    discussionTetherEnabled = enabled;
+    if (enabled) scheduleFocusedDiscussionPlacement();
+    return true;
+  };
 
   function discussionSourceElement(markerID) {
     const sourceID = renderedDiscussionMarkers[markerID];

@@ -339,6 +339,20 @@ const RECORDS: &[Record] = &[
         ],
     },
     Record {
+        name: "openDiscussionPin",
+        fields: &[
+            Field::new("x", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("y", Kind::Number).limited("maximumGeometryMagnitude"),
+            Field::new("width", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("height", Kind::Number)
+                .limited("maximumGeometryMagnitude")
+                .non_negative(),
+            Field::new("columnRight", Kind::Number).limited("maximumGeometryMagnitude"),
+        ],
+    },
+    Record {
         name: "inlineSlot",
         fields: &[
             Field::new("id", Kind::String).limited("maximumIdentifierBytes"),
@@ -418,7 +432,7 @@ const MESSAGES: &[Message] = &[
     },
     Message {
         name: "focusedDiscussionPlacement",
-        purpose: "Where the focused discussion's source block is, for the native discussion card.",
+        purpose: "Where the focused discussion's source block is, for the native discussion card. While the host asked for the discussion tether (setDiscussionTether), `pin` is the pin that holds the focused discussion in frame client coordinates, with the right edge of the reading column (`columnRight`); otherwise, and while that pin is not drawn, it is null. Posted again whenever the pins move while the tether is on.",
         fields: &[
             GENERATION,
             Field::new("sequence", Kind::Integer).limited("maximumPlacementSequence"),
@@ -426,6 +440,7 @@ const MESSAGES: &[Message] = &[
             Field::new("markerIDs", Kind::Strings).limited("maximumIdentifierBytes"),
             Field::new("geometry", Kind::Record("viewportRectangle")).nullable(),
             Field::new("inlineGeometry", Kind::Record("documentPlacement")).nullable(),
+            Field::new("pin", Kind::Record("openDiscussionPin")).nullable(),
         ],
     },
     Message {
@@ -659,6 +674,12 @@ const HOST_MESSAGES: &[HostMessage] = &[
             Field::new("pins", Kind::Records("discussionPin")).limited("maximumDiscussionPins"),
             GENERATION_ID,
         ],
+    },
+    HostMessage {
+        name: "setDiscussionTether",
+        function: "peerSpecSetDiscussionTether",
+        purpose: "Turns the open pin's geometry in focusedDiscussionPlacement (`pin`) on or off, for a host that connects the open discussion's pin to its thread. Off when the renderer loads; while off the renderer measures nothing for it.",
+        arguments: &[Field::new("enabled", Kind::Boolean)],
     },
     HostMessage {
         name: "setFocusedDiscussion",
@@ -1499,6 +1520,39 @@ mod tests {
         ));
         assert!(matches!(
             request(json!("pointer")),
+            FrameMessage::Rejected { .. }
+        ));
+    }
+
+    #[test]
+    fn a_focused_placement_carries_the_open_pin_only_as_a_checked_rectangle() {
+        let placement = |pin: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "focusedDiscussionPlacement",
+                    "payload": { "generation": "3", "sequence": 1, "markerID": "a", "markerIDs": ["a"],
+                                 "geometry": null, "inlineGeometry": null, "pin": pin } }),
+                "3",
+            )
+        };
+        let pin = json!({ "x": 410.5, "y": 1200, "width": 20, "height": 20, "columnRight": 620 });
+        assert!(matches!(
+            placement(json!(null)),
+            FrameMessage::RendererMessage { .. }
+        ));
+        assert!(matches!(
+            placement(pin.clone()),
+            FrameMessage::RendererMessage { .. }
+        ));
+        let mut negative = pin.clone();
+        negative["width"] = json!(-1);
+        assert!(matches!(
+            placement(negative),
+            FrameMessage::Rejected { .. }
+        ));
+        let mut incomplete = pin;
+        incomplete.as_object_mut().unwrap().remove("columnRight");
+        assert!(matches!(
+            placement(incomplete),
             FrameMessage::Rejected { .. }
         ));
     }
