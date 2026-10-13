@@ -129,7 +129,7 @@ export function SpecificationSwitcher({
           else show();
         }}
         onKeyDown={(event) => {
-          if (event.key === "ArrowDown") {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
             show();
           }

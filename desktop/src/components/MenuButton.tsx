@@ -399,11 +399,11 @@ function MenuPanel({
         focusAt(event.key === "Home" ? 0 : items.length - 1);
         break;
       case "Enter":
-        if (!inFilter) {
+        if (!inFilter && !items[index]?.matches(".ps-menu-item")) {
           return;
         }
-        // Choose the first remaining entry, as typing a name and pressing Return does in a list.
-        items[0]?.click();
+        // Return activates the focused row, or the first match while typing in the filter.
+        (inFilter ? items[0] : items[index])?.click();
         break;
       case "ArrowRight": {
         const entry = actions.find((action) => entryRefs.current.get(entryId(action)) === items[index]);

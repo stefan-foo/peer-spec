@@ -1065,7 +1065,10 @@ impl TurnSession {
                     .ok_or_else(|| unavailable("Provider terminal status is missing."))?;
                 if status != "completed" {
                     return Err(unavailable(&format!(
-                        "Codex turn ended with status {status}. Retained output is provisional."
+                        "Codex turn ended with status {status}. {} Retained output is provisional.",
+                        transport::error_guidance(&params["turn"]["error"]).unwrap_or(
+                            "Check the agent’s account and configuration before trying again."
+                        )
                     )));
                 }
                 // Outstanding answer receipts can arrive after the terminal event.
@@ -1073,9 +1076,12 @@ impl TurnSession {
                 self.terminal_received = true;
             }
             "error" if params["willRetry"] != true => {
-                return Err(unavailable(
-                    "Codex reported a turn error. Retained output is provisional.",
-                ));
+                return Err(unavailable(&format!(
+                    "Codex reported a turn error. {} Retained output is provisional.",
+                    transport::error_guidance(&params["error"]).unwrap_or(
+                        "Check the agent’s account and configuration before trying again."
+                    )
+                )));
             }
             // Codex owns its retry/backoff. Do not resubmit input or fail the conversation.
             _ => {}
@@ -1212,6 +1218,61 @@ fn async_question_request(item: &Value) -> Result<AgentQuestionRequest, Workbenc
 mod tests {
     use super::*;
     use crate::review::test_support::ProposalFixture;
+
+    #[test]
+    fn codex_error_guidance_is_safe_and_only_terminal_events_fail_the_owned_turn() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = app.agent_run(&fixture.run_id).unwrap();
+        let executable = crate::test_support::fake_provider::install(
+            &fixture.root,
+            "error-provider",
+            &json!({"rules":[{"method":"initialize","steps":[{"respond":{}}]}],"default":[]}),
+        );
+        let stop = StopCheckpoint::from(&Cancellation::new());
+        let transport =
+            Transport::spawn(&executable, &fixture.root, &fixture.root, &[], &stop, false).unwrap();
+        let work_steps = crate::agent::work_steps::begin(&app.core, &run.run_id).unwrap();
+        let mut session = TurnSession::new(transport, "thread".into(), 1, work_steps);
+        session.acknowledge("turn".into());
+        let notification = |method: &str, params: Value| {
+            serde_json::from_value(json!({"method":method,"params":params})).unwrap()
+        };
+        let mut params = json!({"threadId":"thread","turnId":"turn","willRetry":true,
+            "error":{"codexErrorInfo":"unauthorized","message":"SECRET","additionalDetails":"SECRET"}});
+        session
+            .handle_provider_frame(&app.core, &mut run, notification("error", params.clone()))
+            .unwrap();
+        params["willRetry"] = json!(false);
+        params["turnId"] = json!("foreign-turn");
+        session
+            .handle_provider_frame(&app.core, &mut run, notification("error", params.clone()))
+            .unwrap();
+        params["turnId"] = json!("turn");
+        let error = session
+            .handle_provider_frame(&app.core, &mut run, notification("error", params))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("Sign in to Codex again"));
+        assert!(error.contains("Retained output is provisional"));
+        assert!(!error.contains("SECRET"));
+        let error = session
+            .handle_provider_frame(
+                &app.core,
+                &mut run,
+                notification(
+                    "turn/completed",
+                    json!({
+                        "threadId":"thread","turn":{"id":"turn","status":"failed","error":{
+                            "codexErrorInfo":"usageLimitExceeded","message":"SECRET"}}
+                    }),
+                ),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("usage limit was reached"));
+        assert!(!error.contains("SECRET"));
+    }
 
     /// C-07: an acknowledgement that arrived while the worker was busy past the 30 s deadline is
     /// processed before the deadline is judged, so the turn completes instead of failing.

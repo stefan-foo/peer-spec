@@ -127,7 +127,10 @@ export function workLineModel(
       kind: step.kind,
       verb: stepVerbs[step.kind],
       label: step.label,
-      detail: step.detail,
+      detail:
+        step.kind === "Command" && step.detail?.startsWith(`${step.label}\n`) === true
+          ? step.detail.slice(step.label.length + 1)
+          : step.detail,
       live: active && index === reported.length - 1 && step.ended_at === null && step.kind !== "Truncated",
       completion:
         step.kind === "Truncated" || step.ended_at !== null

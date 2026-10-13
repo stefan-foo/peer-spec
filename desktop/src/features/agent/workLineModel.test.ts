@@ -69,6 +69,18 @@ describe("provider work line", () => {
     expect(model.steps.some((step) => step.live)).toBe(false);
     expect(model.steps[1]?.detail).toBeNull();
   });
+  it("shows the reported command result once without repeating an identical invocation", () => {
+    const model = workLineModel(
+      "Completed",
+      [
+        step("Command", { label: "cargo test", detail: "cargo test\nExit status: 1" }),
+        step("Command", { label: "a truncated…", detail: "a truncated command\nExit status: 0" }),
+      ],
+      Date.parse(end),
+    );
+    expect(model.steps[0]?.detail).toBe("Exit status: 1");
+    expect(model.steps[1]?.detail).toBe("a truncated command\nExit status: 0");
+  });
 });
 
 describe("current activity", () => {
