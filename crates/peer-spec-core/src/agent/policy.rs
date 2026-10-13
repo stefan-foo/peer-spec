@@ -1,33 +1,32 @@
 //! Provider-neutral containment policy (SPEC-008 design §5.1; D5, D14, D19–D21; REQ-053.2,
-//! 053.3, 053.7, 053.9): what the commands of an agent context may read, the policy version every
-//! context records, and the per-run containment record.
+//! 053.3, 053.7, 053.9; SPEC-016 REQ-105): what the commands of an agent context may read and
+//! write, the policy version every context records, and the per-run containment record.
 //!
-//! **Versions.** A context keeps resuming under the version it recorded (D20, SCN-258); a new
-//! context records [`CONTAINMENT_POLICY_VERSION`]. Each version is one [`ContainmentPolicy`]
-//! variant, so an older version stays reproducible byte for byte: its provider overrides and
-//! developer instructions are part of the context's continuity boundary.
+//! **Version 3** is the only policy this build runs: reads of everything the user can read
+//! except a per-OS credential catalog (with the user's additions and the store's own files)
+//! (D21, DR-05, DR-06); writes only to the context's workspace (the private specification copy,
+//! SPEC-016 DD-08) and the run's scratch; no network for commands. A session without a workspace
+//! (a project discussion, prompt refinement) writes only to scratch. Peer Spec does not filter
+//! the environment: commands get what the provider builds from the user's own configuration;
+//! only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
 //!
-//! - **1, [`ContainmentPolicy::Initial`]:** broad reads with no deny entries; writes only to the
-//!   run's scratch and no network for commands. Every context created before schema 12 ran
-//!   under it.
-//! - **2, [`ContainmentPolicy::CredentialCatalog`]:** version 1 plus a per-OS credential catalog
-//!   of denied reads (with the user's additions and the store's own files) (D21, DR-05, DR-06).
-//!   Peer Spec does not filter the environment: commands get what Codex builds from the user's
-//!   own Codex configuration; only `TMPDIR`, `TEMP` and `TMP` point to the run's scratch.
+//! A context keeps the version it recorded. Versions 1 and 2 (scratch-only writes) are no longer
+//! run: the schema 28 upgrade closed every context recorded under them (SPEC-016 D14), so one that
+//! is still found is refused and the user starts a new agent context.
 //!
 //! The mechanism is whatever the installed provider supports on each OS (D14); Peer Spec sets
 //! nothing up. Before a session opens, the enforcement probe (`agent::probe`, T1.24) checks each
-//! property of the context's version on this OS; the provider labels the result per tool class
-//! in the run's enforcement matrix ([`RunContainment`]). Codex enforces version 2 on Windows only
-//! in its elevated sandbox mode (P2, `evidence/proof-p2-windows.md`), where loopback connections
-//! stay reachable: that property is recorded as partial with its residual risk, not refused (D5,
-//! open for the user). Linux has the same policy shape and is unverified.
+//! property on this OS; the provider labels the result per tool class in the run's enforcement
+//! matrix ([`RunContainment`]). Codex enforces the policy on Windows only in its elevated sandbox
+//! mode (P2, `evidence/proof-p2-windows.md`), where loopback connections stay reachable: that
+//! property is recorded as partial with its residual risk, not refused (D5). Linux has the same
+//! policy shape and is unverified.
 //!
 //! **User extension.** `containment.json` in the data directory may add denied read locations:
 //! `{"version": 1, "denied_reads": ["~/secrets", "D:\\keys"]}`.
 //! The file is the user's own and only ever read; a malformed file refuses the turn rather than
-//! being ignored. Additions apply to version 2 contexts; a changed extension changes a context's
-//! boundary, so its next turn asks for a new context, like a changed integration setting.
+//! being ignored. A changed extension changes a context's boundary, so its next turn asks for a
+//! new context, like a changed integration setting.
 //!
 //! Dependency direction: uses `platform` (host OS and the user's folders) and `storage` (the
 //! store's file names); `providers::codex::policy` translates a policy into Codex configuration.
@@ -39,8 +38,9 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
-/// The containment policy version a new agent context records (D20).
-pub(crate) const CONTAINMENT_POLICY_VERSION: i64 = 2;
+/// The containment policy version a new agent context records (D20), and the only version this
+/// build runs (SPEC-016 REQ-105.7).
+pub(crate) const CONTAINMENT_POLICY_VERSION: i64 = 3;
 
 /// The user's additions to the catalog, in the data directory.
 const EXTENSION_FILE: &str = "containment.json";
@@ -49,18 +49,11 @@ const EXTENSION_LIMIT: u64 = 64 * 1024;
 /// Most entries in the extension file's list.
 const EXTENSION_ENTRIES: usize = 256;
 
-/// The containment policy one agent context runs under. See the module documentation.
+/// The containment policy (version 3) resolved for this host and data directory. See the module
+/// documentation. Where commands may write is the session's (its workspace and scratch), not the
+/// policy's: the policy is the same for every context on this host.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::agent) enum ContainmentPolicy {
-    /// Version 1, kept so contexts recorded under it resume unchanged.
-    Initial,
-    /// Version 2, the current policy.
-    CredentialCatalog(CredentialCatalog),
-}
-
-/// The resolved rules of policy version 2 on this host.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::agent) struct CredentialCatalog {
+pub(in crate::agent) struct ContainmentPolicy {
     /// Absolute locations agent commands may not read, whether or not they exist now: the OS's
     /// credential catalog, the user's additions and the store's private files.
     pub denied_reads: Vec<PathBuf>,
@@ -69,77 +62,52 @@ pub(in crate::agent) struct CredentialCatalog {
 impl ContainmentPolicy {
     /// The policy a new context records, resolved for this host and `data_directory`.
     pub(in crate::agent) fn current(data_directory: &Path) -> Result<Self, WorkbenchError> {
-        Self::for_version(CONTAINMENT_POLICY_VERSION, data_directory)
+        Self::resolve(
+            platform::HOST_OS,
+            &platform::user_folders(),
+            data_directory,
+            &Extension::load(data_directory)?,
+        )
     }
 
-    /// The policy of a context that recorded `version`. A version this build does not know (a
-    /// newer build's) is refused rather than run under another policy.
+    /// The policy of a context that recorded `version`. Any version but the current one is
+    /// refused rather than run under another policy: an older context was closed by the schema
+    /// 28 upgrade, a newer one belongs to a newer build.
     pub(in crate::agent) fn for_version(
         version: i64,
         data_directory: &Path,
     ) -> Result<Self, WorkbenchError> {
-        match version {
-            1 => Ok(Self::Initial),
-            2 => Ok(Self::CredentialCatalog(CredentialCatalog::resolve(
-                platform::HOST_OS,
-                &platform::user_folders(),
-                data_directory,
-                &Extension::load(data_directory)?,
-            )?)),
-            _ => Err(WorkbenchError::Unavailable(format!(
-                "This agent context records containment policy version {version}, which this version of Peer Spec does not know. Start a new agent context explicitly."
-            ))),
+        if version != CONTAINMENT_POLICY_VERSION {
+            return Err(WorkbenchError::Unavailable(format!(
+                "This agent context records containment policy version {version}, which this version of Peer Spec does not run. Start a new agent context explicitly."
+            )));
         }
+        Self::current(data_directory)
     }
 
     /// The version this policy is.
     pub(in crate::agent) fn version(&self) -> i64 {
-        match self {
-            Self::Initial => 1,
-            Self::CredentialCatalog(_) => 2,
-        }
+        CONTAINMENT_POLICY_VERSION
     }
 
     /// This policy with `paths` also denied, for the enforcement probe, which checks denied reads
-    /// against its own fixtures. Version 1 has no denied reads and is returned unchanged.
+    /// against its own fixtures.
     pub(in crate::agent) fn with_denied_reads(&self, paths: &[PathBuf]) -> Self {
-        match self {
-            Self::Initial => Self::Initial,
-            Self::CredentialCatalog(catalog) => {
-                let mut catalog = catalog.clone();
-                catalog.denied_reads.extend_from_slice(paths);
-                Self::CredentialCatalog(catalog)
-            }
-        }
+        let mut policy = self.clone();
+        policy.denied_reads.extend_from_slice(paths);
+        policy
     }
 
-    /// Whether this version denies reads of a credential catalog
-    /// ([`ContainmentProperty::DeniedReads`]). Every version keeps writes in scratch, has no
-    /// network for commands and keeps disabled integrations unavailable.
-    pub(in crate::agent) fn has(&self, property: ContainmentProperty) -> bool {
-        match property {
-            ContainmentProperty::DeniedReads => matches!(self, Self::CredentialCatalog(_)),
-            ContainmentProperty::ScratchOnlyWrites
-            | ContainmentProperty::NoNetwork
-            | ContainmentProperty::DisabledIntegrations => true,
-        }
-    }
-
-    /// The containment properties of this version, in matrix order.
+    /// The containment properties of the policy, in matrix order.
     pub(in crate::agent) fn properties(&self) -> Vec<ContainmentProperty> {
-        [
+        vec![
             ContainmentProperty::DeniedReads,
-            ContainmentProperty::ScratchOnlyWrites,
+            ContainmentProperty::WorkspaceOnlyWrites,
             ContainmentProperty::NoNetwork,
             ContainmentProperty::DisabledIntegrations,
         ]
-        .into_iter()
-        .filter(|property| self.has(*property))
-        .collect()
     }
-}
 
-impl CredentialCatalog {
     fn resolve(
         os: HostOs,
         folders: &UserFolders,
@@ -173,7 +141,7 @@ impl CredentialCatalog {
     }
 }
 
-/// Where a catalog location is relative to.
+// Where a catalog location is relative to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Base {
     Home,
@@ -399,8 +367,11 @@ impl Extension {
 pub enum ContainmentProperty {
     /// Reads of the credential catalog fail.
     DeniedReads,
-    /// Writes outside the run's scratch fail.
+    /// Writes outside the run's scratch fail. Recorded by runs under policy versions 1 and 2; kept
+    /// so their records stay readable.
     ScratchOnlyWrites,
+    /// Writes outside the context's workspace and the run's scratch fail (SPEC-016 REQ-105.7).
+    WorkspaceOnlyWrites,
     /// Commands cannot open network connections.
     NoNetwork,
     /// Integrations the user disabled are absent from the provider session.
@@ -413,6 +384,7 @@ impl ContainmentProperty {
         match self {
             Self::DeniedReads => "denied reads",
             Self::ScratchOnlyWrites => "writes only to scratch",
+            Self::WorkspaceOnlyWrites => "writes only to its workspace",
             Self::NoNetwork => "no network",
             Self::DisabledIntegrations => "disabled integrations unavailable",
         }
@@ -675,7 +647,7 @@ mod tests {
     #[test]
     fn every_os_catalog_denies_the_required_credential_categories() {
         for os in [HostOs::Macos, HostOs::Linux, HostOs::Windows] {
-            let catalog = CredentialCatalog::resolve(
+            let catalog = ContainmentPolicy::resolve(
                 os,
                 &folders(),
                 Path::new("/data"),
@@ -730,7 +702,7 @@ mod tests {
         let mut missing = folders();
         missing.local_app_data = None;
         assert!(matches!(
-            CredentialCatalog::resolve(
+            ContainmentPolicy::resolve(
                 HostOs::Windows,
                 &missing,
                 Path::new("/data"),
@@ -739,7 +711,7 @@ mod tests {
             Err(WorkbenchError::Unavailable(_))
         ));
         // macOS and Linux name no application-data folder.
-        CredentialCatalog::resolve(
+        ContainmentPolicy::resolve(
             HostOs::Macos,
             &missing,
             Path::new("/data"),
@@ -758,7 +730,7 @@ mod tests {
         )
         .unwrap();
         let catalog =
-            CredentialCatalog::resolve(HostOs::Linux, &folders(), Path::new("/data"), &extension)
+            ContainmentPolicy::resolve(HostOs::Linux, &folders(), Path::new("/data"), &extension)
                 .unwrap();
         assert!(
             catalog
@@ -772,7 +744,7 @@ mod tests {
         ] {
             let extension = Extension::parse(invalid).unwrap();
             assert!(
-                CredentialCatalog::resolve(HostOs::Linux, &folders(), Path::new("/d"), &extension)
+                ContainmentPolicy::resolve(HostOs::Linux, &folders(), Path::new("/d"), &extension)
                     .is_err()
             );
         }
@@ -795,62 +767,43 @@ mod tests {
         std::fs::remove_dir_all(directory).unwrap();
     }
 
+    /// SPEC-016 REQ-105.7: only version 3 runs; a context recorded under an older version (closed
+    /// by the schema 28 upgrade) or a newer one is refused, and the policy writes only to its
+    /// workspace.
     #[test]
-    fn versions_resolve_and_an_unknown_version_is_refused() {
-        let directory = std::env::temp_dir();
-        assert_eq!(
-            ContainmentPolicy::for_version(1, &directory).unwrap(),
-            ContainmentPolicy::Initial
-        );
-        assert_eq!(
-            ContainmentPolicy::current(&directory).unwrap().version(),
-            CONTAINMENT_POLICY_VERSION
-        );
-        assert!(
-            ContainmentPolicy::for_version(CONTAINMENT_POLICY_VERSION + 1, &directory).is_err()
-        );
-        assert!(ContainmentPolicy::for_version(0, &directory).is_err());
-        assert_eq!(
-            ContainmentPolicyNotice::for_context(1),
-            Some(ContainmentPolicyNotice {
-                context_version: 1,
-                current_version: CONTAINMENT_POLICY_VERSION
-            })
-        );
-        assert_eq!(
-            ContainmentPolicyNotice::for_context(CONTAINMENT_POLICY_VERSION),
-            None
-        );
-    }
-
-    #[test]
-    fn each_version_has_its_properties() {
+    fn only_the_workspace_policy_runs() {
         use ContainmentProperty::*;
-        let catalog = ContainmentPolicy::CredentialCatalog(CredentialCatalog {
-            denied_reads: Vec::new(),
-        });
+        let directory = std::env::temp_dir();
+        let current = ContainmentPolicy::current(&directory).unwrap();
+        assert_eq!(current.version(), 3);
         assert_eq!(
-            ContainmentPolicy::Initial.properties(),
-            vec![ScratchOnlyWrites, NoNetwork, DisabledIntegrations]
+            ContainmentPolicy::for_version(3, &directory).unwrap(),
+            current
         );
+        for version in [0, 1, 2, 4] {
+            assert!(
+                ContainmentPolicy::for_version(version, &directory).is_err(),
+                "{version}"
+            );
+        }
         assert_eq!(
-            catalog.properties(),
+            current.properties(),
             vec![
                 DeniedReads,
-                ScratchOnlyWrites,
+                WorkspaceOnlyWrites,
                 NoNetwork,
                 DisabledIntegrations
             ]
         );
-        let fixture = PathBuf::from("/fixture/denied");
+        assert_eq!(WorkspaceOnlyWrites.name(), "writes only to its workspace");
         assert_eq!(
-            ContainmentPolicy::Initial.with_denied_reads(std::slice::from_ref(&fixture)),
-            ContainmentPolicy::Initial
+            ContainmentPolicyNotice::for_context(2),
+            Some(ContainmentPolicyNotice {
+                context_version: 2,
+                current_version: 3
+            })
         );
-        assert!(matches!(
-            catalog.with_denied_reads(std::slice::from_ref(&fixture)),
-            ContainmentPolicy::CredentialCatalog(probed) if probed.denied_reads == vec![fixture]
-        ));
+        assert_eq!(ContainmentPolicyNotice::for_context(3), None);
     }
 
     /// REQ-053.8: the run shows the weakest label of its matrix and its integrations.
@@ -865,14 +818,16 @@ mod tests {
         };
         let mut record = RunContainment::new(
             ProviderKind::Codex,
-            &ContainmentPolicy::Initial,
+            &ContainmentPolicy {
+                denied_reads: Vec::new(),
+            },
             vec![row(Enforcement::OsEnforced), row(Enforcement::Partial)],
             vec![IntegrationRecord::new(
                 Integration::McpServers,
                 IntegrationState::Disabled,
             )],
         );
-        assert_eq!(record.policy_version, 1);
+        assert_eq!(record.policy_version, 3);
         assert_eq!(record.probe_version, peer_spec_probe::PROBE_VERSION);
         assert_eq!(record.weakest_label(), Some(Enforcement::ProviderEnforced));
         record.integrations = Vec::new();

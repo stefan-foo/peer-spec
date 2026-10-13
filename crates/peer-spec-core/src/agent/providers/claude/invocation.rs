@@ -28,7 +28,7 @@
 //! (REQ-064.5).
 use crate::agent::policy::ContainmentPolicy;
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// The version of this contract, recorded in each context's boundary.
@@ -124,11 +124,8 @@ pub(in crate::agent) fn opt_out(command: &mut Command) {
 /// The inline `--settings` of a turn: one `Read` deny rule pair per denied location of the
 /// policy. Claude Code applies `Read` rules to its search tools too.
 pub(in crate::agent) fn settings(policy: &ContainmentPolicy) -> Value {
-    let denied: Vec<PathBuf> = match policy {
-        ContainmentPolicy::Initial => Vec::new(),
-        ContainmentPolicy::CredentialCatalog(catalog) => catalog.denied_reads.clone(),
-    };
-    let rules: Vec<String> = denied
+    let rules: Vec<String> = policy
+        .denied_reads
         .iter()
         .flat_map(|path| {
             let rule = rule_path(path);
@@ -159,17 +156,12 @@ mod tests {
     fn deny_rules_use_the_absolute_rule_form_on_every_os() {
         assert_eq!(rule_path(Path::new("/Users/a/.ssh")), "//Users/a/.ssh");
         assert_eq!(rule_path(Path::new(r"C:\Users\a\.aws")), "//c/Users/a/.aws");
-        let catalog =
-            ContainmentPolicy::CredentialCatalog(crate::agent::policy::CredentialCatalog {
-                denied_reads: vec![PathBuf::from("/home/a/.ssh")],
-            });
+        let policy = ContainmentPolicy {
+            denied_reads: vec![std::path::PathBuf::from("/home/a/.ssh")],
+        };
         assert_eq!(
-            settings(&catalog),
+            settings(&policy),
             json!({"permissions": {"deny": ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"]}})
-        );
-        assert_eq!(
-            settings(&ContainmentPolicy::Initial),
-            json!({"permissions": {"deny": []}})
         );
     }
 }

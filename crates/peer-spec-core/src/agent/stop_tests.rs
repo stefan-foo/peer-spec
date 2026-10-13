@@ -157,7 +157,9 @@ fn durable_stop_is_observed_during_every_provider_check_within_one_second() {
             &runtime,
             &scratch,
             &configuration(&runtime),
-            &crate::agent::policy::ContainmentPolicy::Initial,
+            &crate::agent::policy::ContainmentPolicy {
+                denied_reads: Vec::new(),
+            },
             stop,
         )
         .map(drop)

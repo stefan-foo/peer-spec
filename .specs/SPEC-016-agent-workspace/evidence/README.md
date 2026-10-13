@@ -15,3 +15,28 @@ field or a lint result.
 
 The tasks' own `Done when` lists name the focused tests; this folder holds only what a test run does not show by
 itself.
+
+## T6 / G2 — Codex confinement (2026-10-14)
+
+Host: Windows 11 Pro 10.0.26200, codex-cli 0.160.0, elevated sandbox; policy version 3; no model turn. Both tests use
+disposable folders in the home folder and remove them.
+
+- `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- --ignored real_windows_probe_passes_on_fixtures`: passed.
+  The probe plan of policy 3 ran in Codex's sandbox (`command/exec`, profile `peer-ask`) with an owner-only run folder:
+  scratch write and workspace write allowed; repository, live specification, capture, data directory outside the
+  workspace and outside-folder writes refused; denied reads, TCP and UDP refused; the core then read, renamed and
+  removed the file the sandbox created in the workspace.
+- `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- --ignored --nocapture real_workspace_thread_writes_only_its_workspace`:
+  passed. Enforcement probe passed, then `thread/start` with cwd = workspace below an owner-only data directory was
+  accepted with model, effort, `peer-ask` and cwd unchanged and the workspace in `runtimeWorkspaceRoots`. One
+  `command/exec` of the probe: writes to `workspace/tasks.md`, a new `workspace/added.md` and `scratch/result`
+  succeeded; writes to the live `spec/tasks.md`, a new file in the repository, `data/other.txt` and a new
+  `data/new.txt` were refused and left the files unchanged or absent; the core read, renamed and removed `added.md`.
+- Instruction files (DD-07): `instructionSources` was `~/.codex/AGENTS.md`, `~/AGENTS.md` (an ancestor of the test
+  folder) and the workspace's own `AGENTS.md`. Codex does not load the repository's or the live specification
+  folder's `AGENTS.md` from the read grant, so Peer Spec supplies the files from the repository root down to the
+  specification's parent as text (context entry `peerspec_repository_instructions`).
+- Running both tests at once made the second's probe report "the scratch write was refused"; run alone, it passed.
+  The Codex Windows sandbox setup does not tolerate two concurrent first runs in this test process.
+- Not run: SCN-308's full flow (needs T8's turn wiring). macOS Seatbelt, written, not run:
+  `./scripts/test-core.sh -p peer-spec-core -- --ignored real_workspace_thread_writes_only_its_workspace`.
