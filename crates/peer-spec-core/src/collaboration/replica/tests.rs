@@ -789,18 +789,23 @@ fn the_replica_upgrade_adds_its_tables_and_keeps_existing_rows() {
             .unwrap()
             .id
     };
-    // The same store at schema 21: before the replica tables (schema 22). Later steps run again
-    // over their own (already upgraded) tables.
+    // The same store without the replica tables, as schema 21 had it, then the replica steps
+    // (schema 22, 24 and 26) in one transaction. Only these steps run again: the other steps are
+    // not repeatable over their own upgraded tables, and a real schema 21 store never has them.
     {
         let database = rusqlite::Connection::open(state.join("workbench.sqlite")).unwrap();
         database
             .execute_batch(
                 "DROP TABLE replica_checkouts;
                  DROP TABLE replica_sent; DROP TABLE replica_outbox; DROP TABLE replica_files;
-                 DROP TABLE replica_members; DROP TABLE replica_bindings;
-                 PRAGMA user_version=21;",
+                 DROP TABLE replica_members; DROP TABLE replica_bindings;",
             )
             .unwrap();
+        let transaction = database.unchecked_transaction().unwrap();
+        crate::collaboration::replica::upgrade_to_22(&transaction).unwrap();
+        crate::collaboration::replica::upgrade_to_24(&transaction).unwrap();
+        crate::collaboration::replica::upgrade_to_26(&transaction).unwrap();
+        transaction.commit().unwrap();
     }
     let app = Workbench::new(state.to_str().unwrap()).unwrap();
     let reads = app.core.reads().unwrap();
@@ -811,12 +816,13 @@ fn the_replica_upgrade_adds_its_tables_and_keeps_existing_rows() {
     let tables: i64 = reads
         .query_row(
             "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN
-             ('replica_bindings','replica_members','replica_files','replica_outbox','replica_sent')",
+             ('replica_bindings','replica_members','replica_files','replica_outbox','replica_sent',
+              'replica_checkouts')",
             [],
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(tables, 5);
+    assert_eq!(tables, 6);
     let kept: i64 = reads
         .query_row(
             "SELECT count(*) FROM specifications WHERE id=?1",

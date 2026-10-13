@@ -37,7 +37,6 @@ pub(crate) fn modified_time(metadata: &Metadata) -> Timestamp {
 }
 
 /// The device and inode of the open file.
-#[cfg(test)]
 pub(crate) fn file_index(file: &File) -> io::Result<FileIndex> {
     let metadata = file.metadata()?;
     Ok(FileIndex {

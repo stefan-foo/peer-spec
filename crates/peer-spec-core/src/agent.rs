@@ -1039,6 +1039,19 @@ impl Workbench {
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
             };
         if !editing_worker {
+            // A closed context's workspace record goes with it; storage maintenance removes the
+            // folder.
+            if let Some(closed) = transaction
+                .query_row(
+                    "SELECT context_id FROM agent_contexts
+                     WHERE conversation_id=?1 AND closed_reason IS NOT NULL",
+                    [conversation_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+            {
+                workspace::forget(transaction, &closed)?;
+            }
             // Keeps an open context and replaces a closed one; the closed context's continuity
             // record stays as evidence.
             transaction.execute(
@@ -1430,6 +1443,8 @@ impl Workbench {
                 "Stop the active turn before starting a new agent context.".into(),
             ));
         }
+        // The context's workspace record goes with it; storage maintenance removes the folder.
+        workspace::forget_conversation_context(&transaction, conversation_id)?;
         transaction.execute(
             "DELETE FROM agent_contexts WHERE conversation_id=?1",
             [conversation_id],
