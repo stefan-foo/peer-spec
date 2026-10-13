@@ -128,7 +128,9 @@ pub(in crate::agent) fn turn(
     let prompt = capture.turn_prompt()?;
     let mut input = vec![json!({"type":"text","text":prompt})];
     input.extend(capture.skill_inputs.iter().cloned());
-    let additional_context = capture.additional_context()?;
+    // Codex's commands always run in its OS sandbox (DD-08).
+    let additional_context =
+        capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)?;
     {
         let guard = state
             .writer()

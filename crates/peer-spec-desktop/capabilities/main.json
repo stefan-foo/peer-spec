@@ -149,6 +149,8 @@
     "allow-containment-status",
     "allow-claude-code-settings",
     "allow-save-claude-code-settings",
+    "allow-claude-code-commands",
+    "allow-save-claude-code-commands",
     "allow-codex-settings",
     "allow-save-codex-settings",
     "allow-context-usage",

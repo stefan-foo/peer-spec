@@ -169,6 +169,24 @@ pub(crate) enum CodexRelocation {
     Reresolve,
 }
 
+/// The OS sandbox Claude Code confines its commands with when Peer Spec lets it run them
+/// (SPEC-016 DD-08). Where none exists, Claude Code's commands run unconfined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandSandbox {
+    /// macOS Seatbelt, configured through Claude Code's `sandbox` settings.
+    Seatbelt,
+}
+
+/// The command sandbox Claude Code has on this OS. Windows has none: Claude Code 2.1.296 refuses
+/// its `sandbox` settings there ("the Windows sandbox is not active on this session"). Linux has
+/// no platform module yet (T1.6).
+pub(crate) fn command_sandbox() -> Option<CommandSandbox> {
+    match HOST_OS {
+        HostOs::Macos => Some(CommandSandbox::Seatbelt),
+        HostOs::Windows | HostOs::Linux => None,
+    }
+}
+
 /// Why the OS would not start a regular file directly as a native program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ProgramRefusal {

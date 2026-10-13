@@ -19,9 +19,9 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeSettings, CodexSettings, ComposerState,
-    ConversationRunWorkSteps, FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest,
-    RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
+    AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings,
+    CodexSettings, ComposerState, ConversationRunWorkSteps, FollowUpDelivery, FollowUpList,
+    FollowUpReceipt, FollowUpRequest, RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -168,6 +168,7 @@ fn types() -> Types {
         .register::<peer_spec_core::agent::LimitsRefresh>()
         .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ClaudeCodeSettings>()
+        .register::<ClaudeCodeCommands>()
         .register::<CodexSettings>()
         .register::<InlineChatDefaults>()
         .register::<AgentSkill>()

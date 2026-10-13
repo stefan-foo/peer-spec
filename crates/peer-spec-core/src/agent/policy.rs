@@ -396,7 +396,8 @@ impl ContainmentProperty {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum ToolClass {
-    /// Commands the provider runs in its command sandbox (Codex shell and unified exec).
+    /// Commands the provider runs: Codex shell and unified exec in its command sandbox, and
+    /// Claude Code's Bash when the user lets it run commands, sandboxed where the OS allows.
     ShellCommands,
     /// File reads and writes the provider performs itself (Codex `apply_patch`, `view_image`).
     FileTools,
@@ -417,7 +418,8 @@ pub enum Enforcement {
     Partial,
     /// Not verified on this OS yet.
     Unverified,
-    /// An enabled integration that runs outside the command sandbox.
+    /// Runs outside any sandbox: an enabled integration, or Claude Code's commands on an OS
+    /// without its command sandbox (Windows).
     NotSandboxed,
 }
 

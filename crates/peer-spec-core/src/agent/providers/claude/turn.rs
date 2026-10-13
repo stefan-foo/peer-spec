@@ -5,8 +5,9 @@
 //! 2. Loads the context's continuity: a bound context resumes its Claude Code session, whose
 //!    boundary must match; a new one gets a session identity chosen here. The continuity fence
 //!    is set before the process starts, as for Codex.
-//! 3. Starts one process per turn (`invocation`), sends one user message with the turn prompt and
-//!    the rendered context, and reads its lines (`stream`) until `result`.
+//! 3. Chooses the turn's grant from its workspace and the user's commands setting, starts one
+//!    process per turn in the working directory (`invocation`), sends one user message with the
+//!    turn prompt and the rendered context, and reads its lines (`stream`) until `result`.
 //! 4. At `system/init`: verifies the report, binds a new session, records the posted messages it
 //!    now holds and the run's containment record.
 //! 5. A stop sends Claude Code's interrupt control request, waits a short grace for its `result`,
@@ -16,7 +17,7 @@
 //! as prose in the answer (E8 end-and-resume is a later increment); the run's command channel is
 //! drained and ignored, because no question or steering reaches a Claude Code turn.
 use super::executable;
-use super::invocation::{CONTRACT_VERSION, Invocation, Session};
+use super::invocation::{CONTRACT_VERSION, Grant, Invocation, Session};
 use super::stream::{Expected, Line, Stream};
 use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
@@ -60,8 +61,10 @@ pub(in crate::agent) fn turn(
             "Claude Code cannot run reconciliation turns in Peer Spec yet. No agent turn was started.",
         ));
     }
-    let settings = persistence::settings_at(state.directory(), || state.reads())?.claude;
-    let executable = executable::require_ready(&settings, &capture.scratch, stop.cancellation())?;
+    let settings = persistence::settings_at(state.directory(), || state.reads())?;
+    let executable =
+        executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())?;
+    let grant = Grant::for_turn(capture.workspace.as_deref(), settings.claude_commands);
     let policy = {
         let guard = state
             .writer()
@@ -92,20 +95,18 @@ pub(in crate::agent) fn turn(
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
     let schema = capture.output_schema()?;
-    let message = user_message(capture)?;
+    let message = user_message(capture, grant)?;
     let invocation = Invocation {
         executable: &executable,
         model: &configuration.model.model_id,
         effort: &configuration.reasoning_effort,
         session: &session,
-        readable: [
-            &capture.repository.working_directory,
-            &capture.repository.root,
-            &capture.directory,
-        ],
+        repository: &capture.repository.root,
+        capture: &capture.directory,
         instructions: continuity::DEVELOPER_INSTRUCTIONS,
         schema: &schema,
         policy: &policy,
+        grant,
     };
     stop.check()?;
     {
@@ -118,7 +119,7 @@ pub(in crate::agent) fn turn(
     // to start or to accept the message clears the fence (C-09), like a rejected thread opening.
     let started = ProviderProcess::<Value>::spawn(
         invocation.command(),
-        &capture.scratch,
+        capture.working_directory(),
         &capture.scratch,
         "Claude Code",
     )
@@ -146,6 +147,7 @@ pub(in crate::agent) fn turn(
         session,
         requested,
         policy: &policy,
+        grant,
         creation: capture.uses_creation()?,
         last_persisted: Instant::now(),
         dirty: false,
@@ -162,23 +164,27 @@ pub(in crate::agent) fn turn(
 }
 
 /// The context boundary a Claude Code session keeps: resuming it with another contract, policy,
-/// repository or deny list is refused (D20).
+/// working directory (the workspace), repository or deny list is refused (D20). The grant is not
+/// part of it: a session resumes with another tool set (proven), so the commands setting applies
+/// from the next turn (SPEC-016, changed 2026-10-14).
 fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
+    let read_rules = json!(super::invocation::read_rules(policy));
     json!({
         "provider": ProviderKind::ClaudeCode.id(),
         "contract": CONTRACT_VERSION,
         "policy_version": policy.version(),
-        "working_directory": capture.repository.working_directory,
+        "working_directory": capture.working_directory(),
         "repository_root": capture.repository.root,
-        "settings_digest": crate::files::digest(super::invocation::settings(policy).to_string().as_bytes()),
+        "settings_digest": crate::files::digest(read_rules.to_string().as_bytes()),
     })
 }
 
 /// The one user message of a turn: the turn prompt, then each application or untrusted context
-/// entry in its own marked section (Codex receives the same entries as structured context).
-fn user_message(capture: &Capture) -> Result<Value, WorkbenchError> {
+/// entry in its own marked section (Codex receives the same entries as structured context). The
+/// action states the editing means of `grant`.
+fn user_message(capture: &Capture, grant: Grant<'_>) -> Result<Value, WorkbenchError> {
     let mut text = capture.turn_prompt()?;
-    if let Value::Object(entries) = capture.additional_context()? {
+    if let Value::Object(entries) = capture.additional_context(grant.editing_means())? {
         for (name, entry) in entries {
             let kind = entry["kind"].as_str().unwrap_or("untrusted");
             let value = entry["value"].as_str().unwrap_or_default();
@@ -193,32 +199,53 @@ fn user_message(capture: &Capture) -> Result<Value, WorkbenchError> {
     }))
 }
 
-/// The enforcement matrix of a Claude Code run under `policy` (REQ-066.2): its read-only file
-/// tools are confined by Claude Code itself (working directories and `Read` deny rules) on every
-/// OS, it has no shell and no write tool, and integrations are verified off at session start.
-/// None of these rows is probed yet.
-pub(in crate::agent) fn matrix(policy: &ContainmentPolicy) -> Vec<PropertyRecord> {
-    policy
-        .properties()
-        .into_iter()
-        .filter_map(|property| {
-            let tool_class = match property {
-                ContainmentProperty::DeniedReads
-                | ContainmentProperty::WorkspaceOnlyWrites
-                | ContainmentProperty::ScratchOnlyWrites => ToolClass::FileTools,
-                ContainmentProperty::DisabledIntegrations => ToolClass::Integrations,
-                // No tool runs commands, so there is nothing to keep off the network.
-                ContainmentProperty::NoNetwork => return None,
-            };
-            Some(PropertyRecord {
-                tool_class,
+/// The enforcement matrix of a Claude Code run under `policy` with `grant` (REQ-066.2, SPEC-016
+/// DD-08). Its file tools are confined by Claude Code itself (working directories, the `Edit`
+/// allow rule for the workspace and `Read` deny rules) on every OS, and integrations are verified
+/// off at session start. With commands, Bash gets its own rows: confined by the OS sandbox where
+/// one exists (unverified until the macOS proof, SCN-322, runs) and not sandboxed at all where
+/// none exists (Windows), so the matrix never claims that unconfined commands are contained. None
+/// of these rows is probed.
+pub(in crate::agent) fn matrix(
+    policy: &ContainmentPolicy,
+    grant: Grant<'_>,
+) -> Vec<PropertyRecord> {
+    let record = |tool_class, property, enforcement| PropertyRecord {
+        tool_class,
+        property,
+        enforcement,
+        residual_risk: None,
+        probed: false,
+    };
+    let mut rows = Vec::new();
+    for property in policy.properties() {
+        match property {
+            ContainmentProperty::DeniedReads
+            | ContainmentProperty::WorkspaceOnlyWrites
+            | ContainmentProperty::ScratchOnlyWrites => rows.push(record(
+                ToolClass::FileTools,
                 property,
-                enforcement: Enforcement::ProviderEnforced,
-                residual_risk: None,
-                probed: false,
-            })
-        })
-        .collect()
+                Enforcement::ProviderEnforced,
+            )),
+            ContainmentProperty::DisabledIntegrations => rows.push(record(
+                ToolClass::Integrations,
+                property,
+                Enforcement::ProviderEnforced,
+            )),
+            // File tools open no connection; only commands can reach the network.
+            ContainmentProperty::NoNetwork => {}
+        }
+        if let Grant::Commands { sandbox, .. } = grant
+            && property != ContainmentProperty::DisabledIntegrations
+        {
+            let enforcement = match sandbox {
+                Some(_) => Enforcement::Unverified,
+                None => Enforcement::NotSandboxed,
+            };
+            rows.push(record(ToolClass::ShellCommands, property, enforcement));
+        }
+    }
+    rows
 }
 
 /// The integrations of a verified session start: none is available.
@@ -241,6 +268,7 @@ struct Live<'a> {
     session: Session,
     requested: Value,
     policy: &'a ContainmentPolicy,
+    grant: Grant<'a>,
     creation: bool,
     last_persisted: Instant,
     /// The preview changed since the last persisted snapshot.
@@ -304,6 +332,7 @@ impl Live<'_> {
                 session_id: self.session.id(),
                 model: &configuration.model.model_id,
                 minimum_version: executable::MINIMUM_VERSION,
+                tools: self.grant.tools(),
             };
             match self.stream.line(&line, &expected)? {
                 Line::Init(init) => {
@@ -389,7 +418,7 @@ impl Live<'_> {
             &RunContainment::new(
                 ProviderKind::ClaudeCode,
                 self.policy,
-                matrix(self.policy),
+                matrix(self.policy, self.grant),
                 integrations(),
             ),
         )?;

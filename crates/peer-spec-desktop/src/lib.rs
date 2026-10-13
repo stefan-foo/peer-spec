@@ -248,6 +248,8 @@ pub fn run() {
             commands::agent_settings::containment_status,
             commands::agent_settings::claude_code_settings,
             commands::agent_settings::save_claude_code_settings,
+            commands::agent_settings::claude_code_commands,
+            commands::agent_settings::save_claude_code_commands,
             commands::agent_settings::codex_settings,
             commands::agent_settings::save_codex_settings,
             commands::usage::context_usage,
