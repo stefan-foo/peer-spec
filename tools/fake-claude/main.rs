@@ -4,7 +4,7 @@
 //!
 //! # Invocation
 //!
-//! - `fake-claude --version`: prints `version` (default `2.1.293 (Claude Code)`). With
+//! - `fake-claude --version`: prints `version` (default `2.1.296 (Claude Code)`). With
 //!   `hold_output_seconds`, it first starts a copy of itself (`--hold-output <seconds>`) that
 //!   inherits stdout and sleeps that long after this process exits.
 //! - `fake-claude auth status`: prints `auth` as JSON (default signed in with an account field
@@ -19,7 +19,7 @@
 //!   with the telemetry, authentication and configuration-location variables it saw.
 //! - `requests`: a file that gets every stdin line verbatim.
 //! - `init`: members that replace those of the default `system/init` report (which echoes the
-//!   session and model of the command line).
+//!   session, model, permission mode and `--tools` of the command line).
 //! - `output`: the structured output (default an answer with `proposal: null`).
 //! - `malformed`: print a line that is not JSON after `init`.
 //! - `wait_for_interrupt`: after streaming, wait for an interrupt control request, acknowledge it
@@ -32,6 +32,9 @@
 //!   this `message.usage`.
 //! - `rate_limit_info`: the `rate_limit_info` member of the `rate_limit_event` line (absent by
 //!   default).
+//! - `edits`: changes made in the working directory before the result, as an agent's tools would:
+//!   `{"write": [{"path", "text"}], "delete": [path], "rename": [[from, to]]}`, paths relative to
+//!   the working directory, applied in that order.
 //!
 //! A turn reads one user message, prints `system/init`, streams the output as partial JSON of
 //! the structured-output tool, prints the result, then waits for stdin to close.
@@ -63,7 +66,7 @@ fn main() {
             "{}",
             script["version"]
                 .as_str()
-                .unwrap_or("2.1.293 (Claude Code)")
+                .unwrap_or("2.1.296 (Claude Code)")
         );
         return;
     }
@@ -156,12 +159,16 @@ fn turn(arguments: &[String], script: &Value) {
         return;
     };
     append(&script["requests"], &message);
+    let mut tools: Vec<&str> = flag(arguments, "--tools")
+        .map(|tools| tools.split(',').collect())
+        .unwrap_or_default();
+    tools.push("StructuredOutput");
     emit(&merged(
         json!({"type": "system", "subtype": "init", "session_id": session, "model": model,
             "permissionMode": flag(arguments, "--permission-mode"),
-            "tools": ["Glob", "Grep", "Read", "StructuredOutput"], "mcp_servers": [],
+            "tools": tools, "mcp_servers": [],
             "plugins": [{"name": "cc-plugin-agents-md", "path": "builtin", "source": "cc-plugin-agents-md@builtin"}],
-            "claude_code_version": "2.1.293", "capabilities": ["interrupt_receipt_v1"]}),
+            "claude_code_version": "2.1.296", "capabilities": ["interrupt_receipt_v1"]}),
         &script["init"],
     ));
     if script["malformed"] == true {
@@ -204,6 +211,7 @@ fn turn(arguments: &[String], script: &Value) {
                 "content": [{"type": "text", "text": "Sub-agent text"}]}}),
         );
     }
+    edit(&script["edits"]);
     let mut rate_limit = json!({"type": "rate_limit_event", "session_id": session});
     if !script["rate_limit_info"].is_null() {
         rate_limit["rate_limit_info"] = script["rate_limit_info"].clone();
@@ -243,5 +251,22 @@ fn turn(arguments: &[String], script: &Value) {
     for line in lines {
         let Ok(line) = line else { return };
         append(&script["requests"], &line);
+    }
+}
+
+/// Applies the script's `edits` in the working directory.
+fn edit(edits: &Value) {
+    for file in edits["write"].as_array().into_iter().flatten() {
+        let path = PathBuf::from(file["path"].as_str().unwrap());
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, file["text"].as_str().unwrap()).unwrap();
+    }
+    for path in edits["delete"].as_array().into_iter().flatten() {
+        std::fs::remove_file(path.as_str().unwrap()).unwrap();
+    }
+    for pair in edits["rename"].as_array().into_iter().flatten() {
+        std::fs::rename(pair[0].as_str().unwrap(), pair[1].as_str().unwrap()).unwrap();
     }
 }

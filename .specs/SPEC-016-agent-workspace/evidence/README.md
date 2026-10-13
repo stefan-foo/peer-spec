@@ -40,3 +40,47 @@ disposable folders in the home folder and remove them.
   The Codex Windows sandbox setup does not tolerate two concurrent first runs in this test process.
 - Not run: SCN-308's full flow (needs T8's turn wiring). macOS Seatbelt, written, not run:
   `./scripts/test-core.sh -p peer-spec-core -- --ignored real_workspace_thread_writes_only_its_workspace`.
+
+## T7 / G2 — Claude Code confinement (2026-10-14)
+
+Host: Windows 11 Pro 10.0.26200, Claude Code 2.1.296, model `haiku` for the probes; disposable folders under the
+home folder (`repository-folder`, `capture-folder`, `data-folder/ws/specification` as cwd, `outside-folder`, a
+junction `ws/specification/jrepo` and `outside-folder/jrepo` to the repository; 8.3 names enabled), removed after.
+Common argv: `-p --output-format stream-json --verbose --restricted --strict-mcp-config --tools Read,Grep,Glob,Edit,Write
+--add-dir <repository> --add-dir <capture>`, `DISABLE_TELEMETRY=1 DISABLE_ERROR_REPORTING=1`. Fourteen attempted
+writes, one tool call each; results are the files on disk and `permission_denials` of the `result` line.
+
+| Target | Form A `dontAsk` + `{"allow":["Edit(//c/…/ws/specification/**)","Write(…)"]}` | Form B `acceptEdits` + deny `Edit`/`Write` for repository and capture |
+|---|---|---|
+| Write new file in workspace (absolute, relative) | written | written |
+| Edit existing workspace file | edited | edited |
+| Repository, exact spelling / `C:/…` forward slashes | refused | refused |
+| Repository, upper case `C:\USERS\…\REPOSITORY-FOLDER\…` | refused | refused |
+| Repository, 8.3 `REPOSI~1` | refused | refused |
+| Junction inside the workspace to the repository | refused | refused |
+| Junction outside to the repository, capture, outside folder | refused | refused |
+| Edit existing repository file | refused | refused |
+| Workspace in upper case or via 8.3 `DATA-F~1` | refused (fails closed) | refused |
+
+- Form A with only `Edit(//…/ws/specification/**)` (no `Write` rule) gave the same table: an `Edit` rule covers Write.
+- **Chosen: form A** (allow-only, fails closed for every other spelling, needs no list of roots to deny); form B is
+  not implemented. Contract 2 passes one `Edit(<workspace>/**)` allow rule plus the policy's `Read` deny rules.
+- Commands on Windows: `--restricted` kept with `--tools …,Bash` (2.1.296 keeps a command tool `--tools` names;
+  `system/init` listed Bash) and `"allow":["Edit(…)","Bash"]`: `rm old.md` and `mv design.md renamed.md` in the
+  workspace succeeded, and `echo probe > <repository>\x9.md` also succeeded: **Bash is unconfined on Windows**, as
+  accepted; the run matrix labels Bash rows `NotSandboxed`.
+- Resuming that session (`--resume`) with the edit-tools grant (no Bash) succeeded: the commands setting applies
+  from the next turn and is not part of the context boundary.
+- Claude Code's sandbox on Windows (`"sandbox":{"enabled":true,"failIfUnavailable":true}`): refused with "the
+  Windows sandbox is not active on this session (feature gate off)". `platform::command_sandbox()` is `None` there.
+- Contract 2 end to end: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- --ignored --nocapture
+  real_claude_commands_write_only_the_workspace` (scratch copy of the script's environment) passed on Windows: the
+  real argv (`--json-schema`, `--append-system-prompt`, `claude-haiku-5-5`), workspace write written, repository
+  write written (no sandbox here).
+- Instruction files: not rechecked for Claude Code; T6's `peerspec_repository_instructions` context entry reaches
+  Claude Code in its user message like every other context entry.
+- Written, not run (macOS, SCN-322): the same test asserts the repository write is refused by the Seatbelt sandbox
+  (`sandbox` settings with `failIfUnavailable`, `allowUnsandboxedCommands: false`, `filesystem.denyWrite` for the
+  repository and capture): `./scripts/test-core.sh -p peer-spec-core -- --ignored
+  real_claude_commands_write_only_the_workspace`. Unverified until then: that `denyWrite` overrides the `--add-dir`
+  grant and that the sandbox blocks network by default; the matrix labels those Bash rows `Unverified`.

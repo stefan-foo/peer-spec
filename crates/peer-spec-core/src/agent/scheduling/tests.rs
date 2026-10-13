@@ -2028,7 +2028,9 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
                 .contains("Ask answer: cancellation keeps verified history")
         );
         assert!(
-            capture.additional_context().unwrap()["peerspec_action"]["value"]
+            capture
+                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+                .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
                 .contains("pending editing requests together")

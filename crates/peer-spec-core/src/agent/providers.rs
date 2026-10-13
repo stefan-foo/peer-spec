@@ -219,21 +219,11 @@ impl ProviderKind {
             Self::Fake => true,
         }
     }
-
-    /// How the provider's turns can change the context's workspace, as a Request edit turn's
-    /// instructions state it (SPEC-016 DD-07): Codex's commands run in its OS sandbox, which
-    /// confines their writes to the workspace and scratch; Claude Code has its edit tools.
-    pub(super) fn editing_means(self) -> EditingMeans {
-        match self {
-            Self::Codex => EditingMeans::ConfinedCommands,
-            Self::ClaudeCode => EditingMeans::EditTools,
-            #[cfg(test)]
-            Self::Fake => EditingMeans::ConfinedCommands,
-        }
-    }
 }
 
-/// How an agent can change its workspace (SPEC-016 DD-07, A7).
+/// How a turn's agent can change its workspace, as a Request edit turn's instructions state it
+/// (SPEC-016 DD-07, A7). Codex's commands always run in its OS sandbox; a Claude Code turn's means
+/// follow its grant (`claude::invocation::Grant`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum EditingMeans {
     /// The provider's own file-editing tools only; it cannot delete or rename files.
@@ -241,6 +231,9 @@ pub(super) enum EditingMeans {
     /// Edit tools, and commands whose writes the provider's OS sandbox confines to the
     /// workspace and the run's scratch.
     ConfinedCommands,
+    /// Edit tools, and commands that no sandbox confines (Claude Code on an OS without its
+    /// command sandbox): only the instructions keep them inside the workspace and scratch.
+    UnconfinedCommands,
 }
 
 /// The models of providers that list them without discovery, for the shared selector: Claude
