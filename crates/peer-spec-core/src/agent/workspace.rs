@@ -389,7 +389,10 @@ pub(crate) fn load(
 
 /// Writes one context's workspace record, replacing the previous one. The caller's transaction
 /// decides when it becomes visible; until it commits the previous record stays.
-pub(crate) fn store(connection: &Connection, record: &WorkspaceRecord) -> Result<(), WorkbenchError> {
+pub(crate) fn store(
+    connection: &Connection,
+    record: &WorkspaceRecord,
+) -> Result<(), WorkbenchError> {
     connection.execute(
         "INSERT INTO agent_workspaces(context_id,owner,specification_id,settled_state,
              running_run_id,carried,root_identity,base,base_revision,proposal_id,notes,synced_at)
@@ -718,7 +721,11 @@ pub(crate) fn derive(
             },
         })
         .collect();
-    let mut present: HashSet<&str> = walk.excluded.iter().map(|(path, _)| path.as_str()).collect();
+    let mut present: HashSet<&str> = walk
+        .excluded
+        .iter()
+        .map(|(path, _)| path.as_str())
+        .collect();
     let mut entries = Vec::new();
     let mut after_text_bytes = 0_u64;
     for file in &walk.files {
@@ -752,13 +759,15 @@ pub(crate) fn derive(
         }
         let bytes = match bytes {
             Some(bytes) => bytes,
-            None => match read_workspace_file(&root, &file.relative, files::TEXT_LIMIT, cancellation)? {
-                Some(bytes) => bytes,
-                None => {
-                    excluded.push(excluded_file(path, ExcludedReason::Unreadable));
-                    continue;
+            None => {
+                match read_workspace_file(&root, &file.relative, files::TEXT_LIMIT, cancellation)? {
+                    Some(bytes) => bytes,
+                    None => {
+                        excluded.push(excluded_file(path, ExcludedReason::Unreadable));
+                        continue;
+                    }
                 }
-            },
+            }
         };
         if std::str::from_utf8(&bytes).is_err() || bytes.contains(&0) {
             excluded.push(excluded_file(path, ExcludedReason::NotText));
@@ -792,15 +801,15 @@ pub(crate) fn derive(
         }
     }
     entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    let proposal =
-        if entries.len() > PROPOSAL_ENTRY_LIMIT || after_text_bytes > PROPOSAL_TEXT_LIMIT {
-            DerivedProposal::TooLarge {
-                entry_count: entries.len(),
-                after_text_bytes,
-            }
-        } else {
-            DerivedProposal::Entries(entries)
-        };
+    let proposal = if entries.len() > PROPOSAL_ENTRY_LIMIT || after_text_bytes > PROPOSAL_TEXT_LIMIT
+    {
+        DerivedProposal::TooLarge {
+            entry_count: entries.len(),
+            after_text_bytes,
+        }
+    } else {
+        DerivedProposal::Entries(entries)
+    };
     Ok(Derivation { proposal, excluded })
 }
 
@@ -1068,8 +1077,9 @@ impl Observed {
             .flat_map(|path| std::iter::successors(path.parent(), SpecPath::parent))
             .collect();
         let mut moved: Vec<SpecPath> = Vec::new();
-        let under_moved =
-            |path: &SpecPath, moved: &[SpecPath]| moved.iter().any(|folder| path.starts_with(folder));
+        let under_moved = |path: &SpecPath, moved: &[SpecPath]| {
+            moved.iter().any(|folder| path.starts_with(folder))
+        };
         let mut extra: Vec<SpecPath> = self
             .walk
             .folders
@@ -1140,7 +1150,9 @@ fn write_target(
                 }
                 bytes
             }
-            TargetSource::Object => crate::review::creation::object(objects.directory(), &file.digest)?,
+            TargetSource::Object => {
+                crate::review::creation::object(objects.directory(), &file.digest)?
+            }
         };
         let parent = folders(root, path.parent().as_ref())?;
         let stage = format!("{SYNC_STAGE_PREFIX}{}", uuid::Uuid::new_v4());
