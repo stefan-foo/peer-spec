@@ -282,12 +282,11 @@ fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_rest
         accepted.summary.status,
         crate::review::ProposalStatus::Accepted
     );
-    assert!(
-        accepted
-            .files
-            .iter()
-            .any(|file| file.before_source.contains("Original"))
-    );
+    assert!(accepted.files.iter().any(|file| {
+        file.before_source
+            .as_deref()
+            .is_some_and(|source| source.contains("Original"))
+    }));
     // An unavailable old specification keeps its discussion and captured proposal history.
     std::fs::remove_dir_all(fixture.root.join("spec")).unwrap();
     let catalog = app

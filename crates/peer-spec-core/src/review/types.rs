@@ -196,15 +196,22 @@ pub struct OutstandingProposals {
 }
 
 /// Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
+///
+/// The side a kind lacks is absent, never empty text: an `Added` file has no before source or
+/// revision, a `Deleted` file no after source, revision or HTML. Whole-file changes have no
+/// blocks until per-kind review exists (SPEC-016 T4).
 #[derive(Clone, Debug, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ProposalFile {
     pub relative_path: String,
-    pub before_source: String,
-    pub after_source: String,
+    pub kind: EntryKind,
+    pub before_source: Option<String>,
+    pub after_source: Option<String>,
     pub after_html: Option<String>,
-    pub before_revision: String,
-    pub after_revision: String,
+    pub before_revision: Option<String>,
+    pub after_revision: Option<String>,
+    /// Set on the `Added` half of a rename: the `Deleted` path whose bytes it carries unchanged.
+    pub renamed_from: Option<String>,
     pub blocks: Vec<ProposalBlock>,
 }
 
@@ -252,9 +259,11 @@ pub(crate) struct SourceEntry {
     pub size: usize,
 }
 
-/// The kind of one affected file (SPEC-016 REQ-101.1).
+/// The kind of one affected file (SPEC-016 REQ-101.1). Interfaces name it `ProposalEntryKind`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum EntryKind {
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename = "ProposalEntryKind")]
+pub enum EntryKind {
     Modified,
     Added,
     Deleted,

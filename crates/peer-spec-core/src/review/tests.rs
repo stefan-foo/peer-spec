@@ -58,7 +58,10 @@ fn coherent_acceptance_preserves_exact_bytes_origin_history_and_idempotency() {
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     assert_eq!(proposal.summary.conversation_id, fixture.conversation_id);
-    assert_eq!(proposal.files[0].before_source, "# Original\r\nCafé 🚀\r\n");
+    assert_eq!(
+        proposal.files[0].before_source.as_deref(),
+        Some("# Original\r\nCafé 🚀\r\n")
+    );
     assert!(matches!(
         app.accept_proposal(
             &proposal.summary.proposal_id,

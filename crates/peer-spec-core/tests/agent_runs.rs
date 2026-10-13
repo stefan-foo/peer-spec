@@ -611,18 +611,24 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     assert_eq!(first.summary.affected_paths, ["README.md"]);
     assert_eq!(first.files.len(), 1);
     assert_eq!(first.files[0].relative_path, "README.md");
-    assert_eq!(first.files[0].before_source.as_bytes(), before.as_bytes());
-    assert_eq!(first.files[0].before_revision, displayed.revision);
+    assert_eq!(
+        first.files[0].before_source.as_deref().unwrap().as_bytes(),
+        before.as_bytes()
+    );
+    assert_eq!(
+        first.files[0].before_revision,
+        Some(displayed.revision.clone())
+    );
     let accepted_source = before.replacen("APRICOT-791", "APRICOT-792", 1);
     assert_eq!(
-        first.files[0].after_source.as_bytes(),
+        first.files[0].after_source.as_deref().unwrap().as_bytes(),
         accepted_source.as_bytes()
     );
     let after_digest = Sha256::digest(accepted_source.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    assert_eq!(first.files[0].after_revision, after_digest);
+    assert_eq!(first.files[0].after_revision, Some(after_digest));
     assert_eq!(first.summary.group_digest.len(), 64);
     assert_eq!(first.summary.base_revision.len(), 64);
     assert_eq!(
@@ -653,7 +659,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
             .read_document(&f.specification_id, "README.md")
             .unwrap()
             .revision,
-        first.files[0].after_revision
+        first.files[0].after_revision.clone().unwrap()
     );
     let thread = f.app().read_conversation(&conversation).unwrap();
     assert!(!thread.resolved);
@@ -701,7 +707,11 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     assert_eq!(revised.files.len(), 1);
     assert_eq!(revised.files[0].relative_path, "README.md");
     assert_eq!(
-        revised.files[0].before_source.as_bytes(),
+        revised.files[0]
+            .before_source
+            .as_deref()
+            .unwrap()
+            .as_bytes(),
         accepted_source.as_bytes()
     );
     assert_eq!(
@@ -710,7 +720,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     );
     assert_eq!(
         revised.files[0].after_source,
-        accepted_source.replacen("APRICOT-792", "APRICOT-793", 1)
+        Some(accepted_source.replacen("APRICOT-792", "APRICOT-793", 1))
     );
     assert_eq!(
         std::fs::read(&source_path).unwrap(),
@@ -740,8 +750,11 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     assert_eq!(retained[0].status, ProposalStatus::Accepted);
     assert_eq!(retained[1].status, ProposalStatus::Rejected);
     let original_history = reopened.read_proposal(&first.summary.proposal_id).unwrap();
-    assert_eq!(original_history.files[0].before_source, before);
-    assert_eq!(original_history.files[0].after_source, accepted_source);
+    assert_eq!(original_history.files[0].before_source, Some(before));
+    assert_eq!(
+        original_history.files[0].after_source,
+        Some(accepted_source)
+    );
     assert_eq!(
         original_history.summary.group_digest,
         first.summary.group_digest
@@ -1078,9 +1091,9 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
             "rules.yaml" => "enabled: true\n".into(),
             other => panic!("unexpected proposed file: {other}"),
         };
-        assert_eq!(file.after_source, expected);
+        assert_eq!(file.after_source, Some(expected));
         assert_eq!(
-            std::fs::read_to_string(f.root.join("spec").join(&file.relative_path)).unwrap(),
+            Some(std::fs::read_to_string(f.root.join("spec").join(&file.relative_path)).unwrap()),
             file.before_source
         );
     }
