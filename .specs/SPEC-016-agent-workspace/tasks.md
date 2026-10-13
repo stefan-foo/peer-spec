@@ -87,6 +87,17 @@ Done when:
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core workspace`.
 
+Status (T1), 2026-10-13: implemented. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib workspace`
+(16 passed, every test named above plus `the_workspace_budget_keeps_the_newest_within_count_and_bytes`,
+`forgetting_a_closed_context_removes_its_workspace_record_and_files`, `workspace_notes_keep_their_json_shape`),
+`--lib files::` (8 passed) and `--lib storage_maintenance` (15 passed); the core library builds without warnings and
+the FFI crate compiles. Not done in T1, for T2: the `SELECT base FROM agent_workspaces` entry in
+`storage_maintenance::REFERENCE_QUERIES` (the table does not exist in stores before T2, so the sweep would fail);
+`reserve`, `record_preparation`, `release`, `note_decision`, `record_derivation` belong to T3/T8. Not run: macOS
+(`./scripts/test-core.sh -p peer-spec-core workspace`); `python scripts/check-platform-boundary.py` reports only the
+pre-existing `test_support/fake_provider.rs` lines, none in the files T1 changed. The desktop bindings
+(`StorageCategory::AgentWorkspaces`) are regenerated in T11.
+
 ### T2 — One schema upgrade and evidence shape (L) — gate G3
 
 Owner: `storage.rs` (UPGRADES; upgrade before recovery), `review/persistence.rs` (proposals rebuild: origin `revert`,
