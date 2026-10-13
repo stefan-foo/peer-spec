@@ -3,6 +3,9 @@
 use super::*;
 use crate::Workbench;
 
+/// The turn that holds the fixture's workspace when it derives.
+const RUN: &str = "1b2c3d4e-0000-4000-8000-000000000001";
+
 /// A live specification, a disposable data directory with its object store, and one context.
 struct Fixture {
     root: PathBuf,
@@ -67,12 +70,14 @@ impl Fixture {
         preparation
     }
 
+    /// Derives as the turn `RUN`, which holds the workspace.
     fn derive(&self, record: &WorkspaceRecord) -> Derivation {
+        let mut held = record.clone();
+        held.running_run_id = Some(RUN.into());
         derive(
             self.data(),
-            record,
-            &record.base_revision,
-            &record.root_identity,
+            &held,
+            RUN,
             self.app.core.objects(),
             &Cancellation::new(),
         )
@@ -135,11 +140,11 @@ fn entries(derivation: Derivation) -> Vec<Entry> {
     }
 }
 
-fn discarded(notes: &[Note]) -> Vec<String> {
+fn discarded(notes: &[WorkspaceNote]) -> Vec<String> {
     notes
         .iter()
         .find_map(|note| match note {
-            Note::Discarded { paths } => Some(paths.clone()),
+            WorkspaceNote::Discarded { paths } => Some(paths.clone()),
             _ => None,
         })
         .unwrap_or_default()
@@ -202,7 +207,7 @@ fn reset_reports_changed_added_and_removed_files_as_discarded() {
     let preparation = fixture.prepare(Some(record), None);
     assert_eq!(
         preparation.notes,
-        [Note::Discarded {
+        [WorkspaceNote::Discarded {
             paths: vec![
                 "adrs/001.md".into(),
                 "design.md".into(),
@@ -300,7 +305,7 @@ fn stopped_turn_edits_are_discarded_and_pending_entries_kept() {
         discarded(&preparation.notes),
         ["adrs/004-x.md", "requirements.md"]
     );
-    assert!(preparation.notes.contains(&Note::Reapplied {
+    assert!(preparation.notes.contains(&WorkspaceNote::Reapplied {
         proposal_id: pending.proposal_id.clone(),
         paths: vec!["adrs/004-x.md".into(), "design.md".into()],
     }));
@@ -345,7 +350,7 @@ fn a_moved_target_blocks_every_reapply() {
     let preparation = fixture.prepare(Some(record), Some(&pending));
     assert_eq!(
         preparation.notes,
-        [Note::NotReapplied {
+        [WorkspaceNote::NotReapplied {
             proposal_id: pending.proposal_id,
             blocking: vec!["design.md".into()],
             skipped: vec!["adrs/004-x.md".into()],
@@ -364,14 +369,14 @@ fn a_missing_workspace_is_recreated() {
     let record = fixture.prepare(None, None).record;
     std::fs::remove_dir_all(fixture.copy()).unwrap();
     let preparation = fixture.prepare(Some(record.clone()), None);
-    assert_eq!(preparation.notes, [Note::Recreated]);
+    assert_eq!(preparation.notes, [WorkspaceNote::Recreated]);
     assert_eq!(fixture.read("design.md"), "# Design\n");
 
     // A file in place of the copy is moved aside unopened and the copy recreated.
     std::fs::remove_dir_all(fixture.copy()).unwrap();
     std::fs::write(fixture.copy(), "not a folder").unwrap();
     let preparation = fixture.prepare(Some(record.clone()), None);
-    assert_eq!(preparation.notes, [Note::Recreated]);
+    assert_eq!(preparation.notes, [WorkspaceNote::Recreated]);
     assert_eq!(fixture.read("adrs/001.md"), "# ADR 1\n");
 
     // An unverifiable record is synchronized even when its files look right.
@@ -391,7 +396,7 @@ fn a_crash_before_the_record_write_leaves_the_previous_record() {
         .unwrap();
     connection.execute_batch(SCHEMA).unwrap();
     let mut first = fixture.prepare(None, None).record;
-    first.notes = vec![Note::Rejected {
+    first.notes = vec![WorkspaceNote::Rejected {
         proposal_id: "p1".into(),
     }];
     store(&connection, &first).unwrap();
@@ -415,7 +420,7 @@ fn a_crash_before_the_record_write_leaves_the_previous_record() {
     let preparation = fixture.prepare(load(&connection, &fixture.context_id).unwrap(), None);
     assert_eq!(
         preparation.notes,
-        [Note::Rejected {
+        [WorkspaceNote::Rejected {
             proposal_id: "p1".into()
         }]
     );
@@ -487,11 +492,11 @@ fn derivation_reports_each_kind_and_rename() {
         serde_json::json!({"relative_path": "adrs/004-x.md", "kind": "Added", "after_digest": digest("# ADR 4\n")})
     );
 
+    // A turn that does not hold the workspace cannot claim its edits.
     let error = derive(
         fixture.data(),
         &record,
-        "another revision",
-        &record.root_identity,
+        RUN,
         fixture.app.core.objects(),
         &Cancellation::new(),
     )
@@ -590,7 +595,7 @@ fn workspace_notes_keep_their_json_shape() {
         {"kind": "Recreated"},
         {"kind": "MayContainRejected", "proposal_id": "p3"}
     ]);
-    let notes: Vec<Note> = serde_json::from_value(json.clone()).unwrap();
+    let notes: Vec<WorkspaceNote> = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(notes.len(), 14);
     assert_eq!(serde_json::to_value(&notes).unwrap(), json);
 }

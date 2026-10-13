@@ -1073,6 +1073,9 @@ mod tests {
             error: None,
             question_request: None,
             capture: core::AgentCaptureState::Pending,
+            excluded_files: Vec::new(),
+            discarded_files: Vec::new(),
+            workspace_notes: Vec::new(),
         }
     }
 

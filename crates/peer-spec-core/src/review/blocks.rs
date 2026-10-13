@@ -155,7 +155,10 @@ mod tests {
             "enabled: true\n"
         );
         let original = app.read_proposal(&proposal.summary.proposal_id).unwrap();
-        assert_eq!(original.files[0].before_source, "# Original\r\nCafé 🚀\r\n");
+        assert_eq!(
+            original.files[0].before_source.as_deref(),
+            Some("# Original\r\nCafé 🚀\r\n")
+        );
         assert_eq!(
             fixture
                 .database()

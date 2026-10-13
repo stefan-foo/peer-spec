@@ -697,6 +697,8 @@ pub(super) fn save(connection: &Connection, run: &AgentRun) -> Result<(), Workbe
             "DELETE FROM agent_reservations WHERE run_id=?1",
             [&run.run_id],
         )?;
+        // Every terminal path (completion, failure, stop, recovery, owner loss) passes here.
+        super::workspace::release(connection, &run.run_id)?;
     }
     if let Some(transaction) = transaction {
         transaction.commit()?;

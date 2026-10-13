@@ -34,7 +34,6 @@ pub mod skills;
 pub(crate) mod steering;
 mod stop;
 mod submission;
-mod text_edits;
 mod types;
 mod usage;
 mod work_steps;
@@ -98,6 +97,7 @@ pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
 };
 pub use work_steps::{ConversationRunWorkSteps, RunWorkStep, RunWorkStepKind};
+pub use workspace::{ExcludedFile, ExcludedReason, WorkspaceNote};
 
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
@@ -1056,6 +1056,9 @@ impl Workbench {
             project_id: admitted_project.map(str::to_owned),
             captured_message_version: expected_message_version,
             context_id,
+            excluded_files: Vec::new(),
+            discarded_files: Vec::new(),
+            workspace_notes: Vec::new(),
             status: AgentRunStatus::Preparing,
             requested_model: configuration.model.clone(),
             requested_reasoning_effort: configuration.reasoning_effort.clone(),

@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod staged;
+pub(crate) use staged::{StagedFile, read_staged};
+
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE creation_proposals (
  ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,

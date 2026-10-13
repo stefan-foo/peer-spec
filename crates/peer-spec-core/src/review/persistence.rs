@@ -447,34 +447,42 @@ pub(super) fn detail(
         accepted_block_count,
         conflict,
     } = records;
+    let source = |digest: &str| {
+        String::from_utf8(object(directory, digest)?).map_err(|_| {
+            WorkbenchError::RecoveryRequired("Retained proposal source is not UTF-8.".into())
+        })
+    };
+    let mut renames = rename_pairs(&proposal.entries);
     let files = proposal
         .entries
         .iter()
-        .map(|entry| {
-            let (before_digest, after_digest) = entry.modified_digests()?;
-            let source = |digest: &str| {
-                String::from_utf8(object(directory, digest)?).map_err(|_| {
-                    WorkbenchError::RecoveryRequired(
-                        "Retained proposal source is not UTF-8.".into(),
-                    )
-                })
+        .enumerate()
+        .map(|(index, entry)| {
+            let before_source = entry.before_digest.as_deref().map(source).transpose()?;
+            let after_source = entry.after_digest.as_deref().map(source).transpose()?;
+            let after_html = after_source.as_deref().and_then(|after| {
+                matches!(
+                    files::kind(&entry.relative_path),
+                    crate::DocumentKind::Markdown
+                )
+                .then(|| crate::reader::render_message(after))
+            });
+            let blocks = match (entry.kind, &before_source, &after_source) {
+                (EntryKind::Modified, Some(before), Some(after)) => {
+                    super::blocks::compute(before, after)?
+                }
+                _ => Vec::new(),
             };
-            let after_source = source(after_digest)?;
-            let after_html = matches!(
-                files::kind(&entry.relative_path),
-                crate::DocumentKind::Markdown
-            )
-            .then(|| crate::reader::render_message(&after_source));
-            let before_source = source(before_digest)?;
-            let blocks = super::blocks::compute(&before_source, &after_source)?;
             Ok(ProposalFile {
                 relative_path: entry.relative_path.clone(),
+                kind: entry.kind,
                 before_source,
-                blocks,
                 after_source,
                 after_html,
-                before_revision: before_digest.to_owned(),
-                after_revision: after_digest.to_owned(),
+                before_revision: entry.before_digest.clone(),
+                after_revision: entry.after_digest.clone(),
+                renamed_from: renames.remove(&index),
+                blocks,
             })
         })
         .collect::<Result<Vec<_>, WorkbenchError>>()?;
@@ -502,6 +510,29 @@ pub(super) fn detail(
         acceptance_diagnostic: None,
         accepted_block_count,
     })
+}
+
+/// Pairs each `Added` entry with a `Deleted` entry whose before bytes are its after bytes: a
+/// rename. Pairs are one to one, in entry order; returns the `Added` entry's index and the
+/// `Deleted` path it was renamed from.
+fn rename_pairs(entries: &[Entry]) -> std::collections::HashMap<usize, String> {
+    let mut deleted: Vec<&Entry> = entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::Deleted)
+        .collect();
+    let mut pairs = std::collections::HashMap::new();
+    for (index, entry) in entries.iter().enumerate() {
+        if entry.kind != EntryKind::Added {
+            continue;
+        }
+        if let Some(position) = deleted
+            .iter()
+            .position(|candidate| candidate.before_digest == entry.after_digest)
+        {
+            pairs.insert(index, deleted.remove(position).relative_path.clone());
+        }
+    }
+    pairs
 }
 
 #[cfg(test)]

@@ -218,6 +218,16 @@ pub(super) fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> W
     drop(app);
     fixture.app()
 }
+/// Prepares `run`'s workspace as a turn start does, held by the run, and writes `files` into it as
+/// the agent's own tools would. Returns the workspace.
+fn edit_workspace(app: &Workbench, run: &AgentRun, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let workspace = crate::agent::workspace::prepare_held_for_test(&app.core, run);
+    for (path, text) in files {
+        std::fs::write(workspace.join(path), text).unwrap();
+    }
+    workspace
+}
+
 pub(super) fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&str>) -> AgentRun {
     let message = app.latest_human_message(conversation).unwrap().unwrap();
     app.enqueue_editing_action(
@@ -759,7 +769,12 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
     assert!(matches!(run.capture, AgentCaptureState::Ready { .. }));
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed first change","proposal":{"rationale":"Update title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest(b"# Original\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"),"after_source":"# First saved result\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
+    edit_workspace(
+        &app,
+        &run,
+        &[("README.md", "# First saved result\r\nCafé 🚀\r\n")],
+    );
+    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed first change","proposal":{"rationale":"Update title"}}).to_string()).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     assert!(
         app.dispatch_editing_head(&fixture.specification_id)
@@ -1109,12 +1124,21 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     app.stop_all_agents().unwrap();
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    edit_workspace(
+        &app,
+        &run,
+        &[("README.md", "# Requested title\r\nCafé 🚀\r\n")],
+    );
     std::fs::write(
         fixture.root.join("spec/README.md"),
         "# Competing title\r\nCafé 🚀\r\n",
     )
     .unwrap();
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Original proposal","proposal":{"rationale":"Change title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest(b"# Original\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"),"after_source":"# Requested title\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
+    let output = output::CompletedOutput::parse(
+        &serde_json::json!({"answer":"Original proposal","proposal":{"rationale":"Change title"}})
+            .to_string(),
+    )
+    .unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     assert_eq!(
         app.agent_run(&run.run_id).unwrap().status,
@@ -1146,6 +1170,12 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
             |r| r.get(0),
         )
         .unwrap();
+    assert_eq!(
+        Some(original_proposal),
+        app.agent_run_proposal(&run.run_id)
+            .unwrap()
+            .map(|proposal| proposal.proposal_id)
+    );
     let mut child = app.agent_run(&replacement).unwrap();
     assert_ne!(child.context_id, run.context_id);
     assert_eq!(
@@ -1174,8 +1204,14 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     assert_eq!(manifest["conflict_policy"], "CleanMerge");
     child.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &child).unwrap();
-    let expanded=output::CompletedOutput::parse(&serde_json::json!({"answer":"Invalid expansion","reconciliation_decision":"Compatible","proposal":{"rationale":"Expands scope","predecessor_id":original_proposal,"edits":[{"relative_path":"rules.yaml","expected_revision":crate::files::digest(b"enabled: false\n"),"after_source":"enabled: true\n"}]}}).to_string()).unwrap();
-    assert!(output::commit(&app.core, &child, &expanded).is_err());
+    // A derived entry outside the original proposal's files expands its scope.
+    let workspace = edit_workspace(&app, &child, &[("rules.yaml", "enabled: true\n")]);
+    let expanded=output::CompletedOutput::parse(&serde_json::json!({"answer":"Invalid expansion","reconciliation_decision":"Compatible","proposal":{"rationale":"Expands scope"}}).to_string()).unwrap();
+    assert!(matches!(
+        output::commit(&app.core, &child, &expanded),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    std::fs::write(workspace.join("rules.yaml"), "enabled: false\n").unwrap();
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
         "enabled: false\n"
@@ -1207,7 +1243,8 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
     let mut run = action_tests::await_terminal(&app, &first.run_id);
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Review both files","proposal":{"rationale":"Complete result requires both changes","predecessor_id":null,"edits":fixture.edits()}}).to_string()).unwrap();
+    fixture.edit_workspace(&app, &run);
+    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Review both files","proposal":{"rationale":"Complete result requires both changes"}}).to_string()).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
@@ -1569,7 +1606,12 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
     let mut run = action_tests::await_terminal(&app, &first.run_id);
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    let result=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed bypass change","proposal":{"rationale":"Update title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest("# Original\r\nCafé 🚀\r\n".as_bytes()),"after_source":"# Bypassed result\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
+    edit_workspace(
+        &app,
+        &run,
+        &[("README.md", "# Bypassed result\r\nCafé 🚀\r\n")],
+    );
+    let result=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed bypass change","proposal":{"rationale":"Update title"}}).to_string()).unwrap();
     output::commit(&app.core, &run, &result).unwrap();
     unpause_without_dispatch(&app, &fixture.specification_id);
     assert!(
