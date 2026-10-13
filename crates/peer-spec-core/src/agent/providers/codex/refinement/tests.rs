@@ -93,6 +93,38 @@ fn commentary_and_async_messages_do_not_become_the_refined_draft() {
 }
 
 #[test]
+fn codex_error_guidance_is_retained_only_for_terminal_matching_refinement_events() {
+    let mut turn = RefinementTurn::default();
+    turn.receive(&acknowledgement(), "thread", 7).unwrap();
+    let mut notification = frame(json!({"method":"error","params":{
+        "threadId":"thread","turnId":"turn","willRetry":true,
+        "error":{"codexErrorInfo":"unauthorized","message":"SECRET"}
+    }}));
+    turn.receive(&notification, "thread", 7).unwrap();
+    notification.params["willRetry"] = json!(false);
+    notification.params["turnId"] = json!("another-turn");
+    turn.receive(&notification, "thread", 7).unwrap();
+    notification.params["turnId"] = json!("turn");
+    let error = turn
+        .receive(&notification, "thread", 7)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("Sign in to Codex again"));
+    assert!(error.contains("Your draft was kept"));
+    assert!(!error.contains("SECRET"));
+
+    let mut terminal = completed("failed");
+    terminal.params["turn"]["error"] =
+        json!({"codexErrorInfo":"rateLimitExceeded","message":"SECRET"});
+    let error = turn
+        .receive(&terminal, "thread", 7)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("rate limited"));
+    assert!(!error.contains("SECRET"));
+}
+
+#[test]
 fn stalled_refinement_is_cancellable_and_timeout_is_bounded() {
     let root =
         std::env::temp_dir().join(format!("peer-refinement-provider-{}", uuid::Uuid::new_v4()));

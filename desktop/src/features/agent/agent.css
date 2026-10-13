@@ -36,6 +36,31 @@
   color: var(--color-text-secondary);
 }
 
+/* Work scrolls beneath its active status, keeping the input outside this scroll region. */
+.agent-run-line[data-active] {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-raised);
+  flex-shrink: 0;
+  padding-block: var(--space-2);
+  background: var(--surface-chrome);
+}
+
+.agent-run-tooltip {
+  display: block;
+  width: min(720px, calc(100vw - 16px));
+  max-width: min(720px, calc(100vw - 16px));
+  column-width: 300px;
+  column-count: 2;
+  column-gap: 20px;
+  white-space: pre-line;
+}
+
+.agent-run-tooltip .ps-tooltip-line {
+  display: block;
+  break-inside: avoid;
+}
+
 .agent-run-status {
   font-size: var(--font-size-callout);
   color: var(--color-text);

@@ -3,9 +3,10 @@ import { Button, InlineNotice } from "../../components";
 import { stopAgent } from "../../ipc/agentRuns";
 import { describeFailure } from "../../ipc/host";
 import { RunQuestions } from "./RunQuestions";
-import { isActiveStatus } from "./runPresentation";
+import { isActiveStatus, statusLabel } from "./runPresentation";
 import { useAgentRun } from "./useRunData";
 import { WorkLine } from "./WorkLine";
+import { RunFailure } from "./RunFailure";
 
 /** One session's origin composer follows its worker run, whose own RunChanged notices carry questions. */
 export function WorkerRunArea({ runId }: { runId: string }) {
@@ -29,11 +30,16 @@ export function WorkerRunArea({ runId }: { runId: string }) {
       {stopFailure !== null && <InlineNotice>{stopFailure}</InlineNotice>}
       {run !== null && (
         <>
+          {isActiveStatus(run.status) && (
+            <div className="agent-run-line" data-active role="status">
+              {statusLabel(run.status)}
+            </div>
+          )}
           <WorkLine run={run} />
           {run.provisional_text !== "" && run.status !== "Completed" && (
             <p className="agent-provisional-text">{run.provisional_text}</p>
           )}
-          {run.error !== null && <InlineNotice>{run.error}</InlineNotice>}
+          <RunFailure run={run} />
           {isActiveStatus(run.status) && (
             <Button
               size="small"

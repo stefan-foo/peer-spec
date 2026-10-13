@@ -26,11 +26,7 @@ export function UnpostedDiscussion({ draft, panel }: { draft: Draft; panel: Thre
 
   return (
     <div className="discussion-thread" data-presentation="pane">
-      <ThreadBar
-        panel={panel}
-        title={<h2 className="discussion-title">New discussion</h2>}
-        onShowInDocument={showInDocument}
-      />
+      <ThreadBar panel={panel} title={<h2 className="discussion-title">New discussion</h2>} />
       {inline && anchor !== undefined && attachment !== undefined && (
         <PassageHeader anchor={anchor} attachment={attachment} onShowInDocument={showInDocument} />
       )}

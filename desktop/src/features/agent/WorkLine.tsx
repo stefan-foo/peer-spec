@@ -50,14 +50,21 @@ export function WorkLine({ run }: { run: AgentRun }) {
                 const thought = step.kind === "ReasoningSummary";
                 return (
                   <li key={index} data-thought={thought || undefined} data-live={step.live || undefined}>
-                    <span className="agent-work-verb">{step.verb}</span>
                     {thought ? (
-                      <span className="agent-work-text">{step.detail ?? step.label}</span>
+                      <p className="agent-work-text">{step.detail ?? step.label}</p>
                     ) : (
-                      <code>{step.label}</code>
+                      <>
+                        <span className="agent-work-verb">{step.verb}</span>
+                        <code>{step.label}</code>
+                      </>
                     )}
                     {step.completion !== null && <small>{step.completion}</small>}
-                    {!thought && step.detail !== null && <p>{step.detail}</p>}
+                    {!thought && step.detail !== null && (
+                      <details className="agent-work-response">
+                        <summary>{step.kind === "Command" ? "Command details" : "Details"}</summary>
+                        <pre>{step.detail}</pre>
+                      </details>
+                    )}
                   </li>
                 );
               })}

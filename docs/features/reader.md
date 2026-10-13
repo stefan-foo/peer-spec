@@ -111,3 +111,10 @@ The Tauri app serves the shared renderer from its compiled-in `peerspec-renderer
 Build the Tauri bundle with `./scripts/run-desktop.sh --build-only`. Focused regressions: `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol app_windows::tests` and `./scripts/test-core.sh -p peer-spec-desktop --features tauri/custom-protocol content::`. Frontend checks, from `desktop/`: `npm test -- src/features/reader/tauriKeyboard.test.ts src/features/reader/tauriPresentation.test.ts src/app/appCommands.test.ts`. A real bundle smoke check on 2026-10-13 confirmed the fixture reader, Mermaid, code highlighting, Read/Source switching and Cmd+F search.
 
 Discussion passage navigation waits for the matching render generation. Anchors loaded during rendering or refresh are sent after rendering, so the overview and **Show in document** keep their source locations. Focused regression: in `desktop/`, run `npm test -- src/features/reader/ContentSurface.test.ts`.
+
+
+## Desktop find highlight cleanup
+
+Changing Find in document clears the previous highlights immediately while the new query is searched.
+An empty query, a query with no matches, closing Find, or leaving its view removes its highlights.
+Focused check from `desktop/`: `npm test -- src/features/reader/FindBar.test.ts src/features/reader/tauriFind.test.ts`.

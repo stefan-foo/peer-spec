@@ -433,4 +433,85 @@ describe("discussion markers arriving during rendering", () => {
       mocks.call.mockClear();
     },
   );
+  it("keeps review focus during measured-height updates and hides controls for a new placement", async () => {
+    let release: ((accepted: boolean) => void) | undefined;
+    let pending = false;
+    mocks.call.mockImplementation((name: string) =>
+      name === "setInlineSlots" && pending
+        ? new Promise<boolean>((resolve) => {
+            release = resolve;
+          })
+        : Promise.resolve(name === "setInlineSlots" ? true : {}),
+    );
+    const slot = {
+      id: "history",
+      spanIndex: 2,
+      markup: "",
+      controlsHeight: 80,
+      controls: h("button", null, "Review exact source"),
+    };
+    const props = {
+      title: "Discussion",
+      content: {
+        document: { specificationId: "spec", path: "discussion" },
+        markup: '<article data-ps-source="2">Reply</article>',
+      },
+      hidden: false,
+      zoom: 2,
+      positions: new ReadingPositions(),
+      reveal: null,
+      onRevealed: vi.fn(),
+      onOpenDocument: vi.fn(),
+      onFindTarget: vi.fn(),
+      suggestions: { slots: [slot], reveal: null, onRevealed: vi.fn() },
+    };
+    const view = mount(h(ContentSurface, props));
+    await act(async () => {
+      mocks.events?.ready();
+      await Promise.resolve();
+    });
+    act(() => {
+      mocks.events?.rendererMessage("inlineSlots", {
+        generation: "1",
+        slots: [{ id: "history-actions", x: 0, y: 50, width: 300, height: 80 }],
+      });
+    });
+    const button = query(view.container, ".reader-suggestion-control-slot button");
+    button.focus();
+    pending = true;
+    await act(async () => {
+      view.rerender(
+        h(ContentSurface, {
+          ...props,
+          suggestions: { ...props.suggestions, slots: [{ ...slot, controlsHeight: 120 }] },
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(query(view.container, ".reader-suggestion-control-slot button")).toBe(button);
+    expect(document.activeElement).toBe(button);
+    expect(mocks.call).toHaveBeenLastCalledWith("setInlineSlots", {
+      generationID: "1",
+      slots: [
+        { id: "history", spanIndex: 2, height: 0, markup: "" },
+        { id: "history-actions", spanIndex: 2, height: 60 },
+      ],
+    });
+    await act(async () => {
+      release?.(true);
+      await Promise.resolve();
+    });
+    expect(document.activeElement).toBe(button);
+    await act(async () => {
+      view.rerender(
+        h(ContentSurface, {
+          ...props,
+          suggestions: { ...props.suggestions, slots: [{ ...slot, spanIndex: 3 }] },
+        }),
+      );
+      await Promise.resolve();
+    });
+    expect(view.container.querySelector(".reader-suggestion-control-slot")).toBeNull();
+    view.unmount();
+  });
 });

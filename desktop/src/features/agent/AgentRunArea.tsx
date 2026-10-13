@@ -1,12 +1,13 @@
-import { type ReactElement, useId, useLayoutEffect, useRef, useState } from "react";
+import { type ReactElement, useLayoutEffect, useRef } from "react";
 
-import { Button, Icon, IconButton, InlineNotice } from "../../components";
+import { Button, Icon, InlineNotice, Tooltip } from "../../components";
 import type { AgentRun } from "../../generated/bindings";
 import type { ComposerSession, ComposerSnapshot } from "../composer/composerSession";
 import { QuestionForm } from "./QuestionForm";
 import { useQuestionSessions } from "./QuestionSessions";
 import { useDiscussionCreations } from "../review/creationStore";
-import { RunDetails } from "./RunDetails";
+import { RunFailure } from "./RunFailure";
+import { runDetailsText } from "./RunDetails";
 import {
   isActiveStatus,
   modelAndEffort,
@@ -57,9 +58,8 @@ export function AgentRunArea({
   const weakest = containment?.weakest_label ?? null;
   const { outcome } = useRunOutcome(runId, status);
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
-  const [detailsFor, setDetailsFor] = useState<string | null>(null);
-  const detailsId = useId();
   const { pendingAction: pending, steering, stopFailure } = snapshot;
+  const details = shown === null ? "" : runDetailsText(shown, containment, containmentFailure);
 
   const nothing =
     shown === null && readFailure === null && pending === null && steering === null && stopFailure === null;
@@ -70,9 +70,8 @@ export function AgentRunArea({
       {readFailure !== null && <InlineNotice title="Couldn’t read the agent run">{readFailure}</InlineNotice>}
       {shown !== null && (
         <>
-          <WorkLine run={shown} />
-          {showsRunLine(shown.status, weakest !== null) && (
-            <div className="agent-run-line" title={modelAndEffort(shown)}>
+          {(active || showsRunLine(shown.status, weakest !== null)) && (
+            <div className="agent-run-line" data-active={active || undefined}>
               {active && <span className="composer-progress" aria-hidden="true" />}
               {/* A run of another discussion is another element, so a switch is not announced as a change. */}
               <span key={shown.run_id} className="agent-run-status" role="status">
@@ -80,28 +79,29 @@ export function AgentRunArea({
               </span>
               {!active && <span className="agent-run-model">{modelAndEffort(shown)}</span>}
               <span className="agent-run-spacer" />
-              <IconButton
-                size="small"
-                variant="borderless"
-                label="Run details"
-                icon={<Icon name="information" size={14} />}
-                aria-expanded={detailsFor === shown.run_id}
-                aria-controls={detailsFor === shown.run_id ? detailsId : undefined}
-                onClick={() => {
-                  setDetailsFor(detailsFor === shown.run_id ? null : shown.run_id);
-                }}
-              />
+              <Tooltip label={details} bubbleClassName="agent-run-tooltip">
+                {({ ref, describedBy }) => (
+                  <button
+                    ref={ref}
+                    type="button"
+                    className="ps-button"
+                    data-size="small"
+                    data-variant="borderless"
+                    data-icon-only="true"
+                    aria-label="Run details"
+                    aria-describedby={describedBy}
+                  >
+                    <Icon name="information" size={14} />
+                  </button>
+                )}
+              </Tooltip>
             </div>
           )}
-          {detailsFor === shown.run_id && (
-            <div id={detailsId}>
-              <RunDetails run={shown} containment={containment} failure={containmentFailure} />
-            </div>
-          )}
+          <WorkLine run={shown} />
           {shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}
-          {shown.error !== null && <InlineNotice>{shown.error}</InlineNotice>}
+          <RunFailure run={shown} />
           {outcome !== null && suggestedNothing(outcome.intent, shown.status, outcome.proposal) && (
             <NothingSuggested run={shown} />
           )}
