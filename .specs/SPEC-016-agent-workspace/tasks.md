@@ -39,12 +39,16 @@ sit behind a runtime switch, so the branch is the switch. T14 may follow the mer
 
 ## Scope trim (2026-10-14, user: "do not implement bloat that won't have any value")
 
-- **Claude Code commands setting dropped** (REQ-105.4, D13, D19, SCN-322; the commands parts of T7 and T13): Claude
-  Code runs with edit tools confined to the workspace on every platform, `--restricted` always; it cannot delete or
-  rename files and is told so. No setting, composer notice or matrix row for it. A later change may add it if missed.
-- **T12 without capability negotiation**: Peer Spec is single-user by default and no older peers exist in use, so the
-  wire edit simply gains the entry kinds (the `kind` field stays optional for decoding); no negotiated capability,
-  drain-time refusal or notice.
+- **Claude Code commands setting kept, changed** (user, 2026-10-14; replaces REQ-105.4/D13/D19 where they differ):
+  "Allow Claude Code to run commands" in Settings › Agent is **on by default** and offered on **every platform**.
+  macOS: Bash runs in Claude Code's sandbox confined to the workspace and temporary folders. Windows: no sandbox exists,
+  so Bash runs unconfined (the user accepts that it can change the real repository outside review); the switch's info
+  popover and the containment matrix say so. With it off, Claude Code has the confined edit tools only and is told it
+  cannot delete or rename. The setting applies from the next turn when continuity allows; otherwise to new contexts
+  (D19) without a composer notice.
+- **T12 unchanged** (user, 2026-10-14: "Peer Spec must support LAN"): guest edits gain the entry kinds with the
+  negotiated capability and whole refusal for a peer without it, since peers on different versions are realistic once
+  the updater ships.
 - **T15 trimmed**: no `gwt.yaml`; evidence is one `evidence/README.md` noting what ran and what did not (macOS items
   with their commands); the feature docs are still updated.
 - **One e2e scenario** covers review of added/deleted files and Revert (T11 and T13 share it).
