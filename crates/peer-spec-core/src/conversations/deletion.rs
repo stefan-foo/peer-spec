@@ -144,6 +144,9 @@ impl Workbench {
                 params![draft.draft.id, conversation_id, expected_revision_token],
             )?;
         }
+        // The agent context ends with the discussion: its workspace record goes before the
+        // context row, and storage maintenance removes the folder (SPEC-016 DD-12).
+        crate::agent::workspace::forget_conversation_context(&transaction, conversation_id)?;
         for sql in [
             "DELETE FROM submissions WHERE draft_id IN (SELECT id FROM drafts WHERE conversation_id=?1)",
             "DELETE FROM message_versions WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",

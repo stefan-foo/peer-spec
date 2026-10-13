@@ -107,6 +107,15 @@ impl Fixture {
         std::fs::read_to_string(self.workspace(relative)).unwrap()
     }
 
+    /// The trash folders left beside the copy.
+    fn trash_folders(&self) -> Vec<String> {
+        std::fs::read_dir(self.copy().parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.starts_with(TRASH_PREFIX))
+            .collect()
+    }
+
     /// The record after a turn published `entries` as the pending proposal `proposal_id`.
     fn collected(
         &self,
@@ -598,4 +607,176 @@ fn workspace_notes_keep_their_json_shape() {
     let notes: Vec<WorkspaceNote> = serde_json::from_value(json.clone()).unwrap();
     assert_eq!(notes.len(), 14);
     assert_eq!(serde_json::to_value(&notes).unwrap(), json);
+}
+
+/// A copy deeper than 20 folder levels or with more than 10,000 entries cannot be walked: it is
+/// replaced whole instead of failing every later turn's preparation.
+#[test]
+fn a_copy_too_deep_or_too_large_to_walk_is_recreated() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    let deep = vec!["d"; 22].join("/");
+    fixture.write(&format!("{deep}/x.md"), "# Deep\n");
+    let preparation = fixture.prepare(Some(record), None);
+    assert_eq!(preparation.notes, [WorkspaceNote::Recreated]);
+    assert!(!fixture.workspace("d").exists());
+    assert_eq!(fixture.read("design.md"), "# Design\n");
+    assert!(fixture.trash_folders().is_empty());
+
+    let many = fixture.workspace("many");
+    std::fs::create_dir_all(&many).unwrap();
+    for index in 0..10_001 {
+        std::fs::File::create(many.join(format!("{index}.md"))).unwrap();
+    }
+    let preparation = fixture.prepare(Some(preparation.record), None);
+    assert_eq!(preparation.notes, [WorkspaceNote::Recreated]);
+    assert!(!many.exists());
+    assert_eq!(fixture.read("adrs/001.md"), "# ADR 1\n");
+    assert!(fixture.trash_folders().is_empty());
+}
+
+/// A changed read-only file (which Windows refuses to replace by a rename) moves into the trash
+/// and the base bytes are written under its free name.
+#[test]
+fn a_read_only_changed_file_is_replaced_through_the_trash() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("design.md", "# Stray edit\n");
+    let mut permissions = std::fs::metadata(fixture.workspace("design.md"))
+        .unwrap()
+        .permissions();
+    permissions.set_readonly(true);
+    std::fs::set_permissions(fixture.workspace("design.md"), permissions).unwrap();
+
+    let preparation = fixture.prepare(Some(record), None);
+    assert_eq!(
+        preparation.notes,
+        [WorkspaceNote::Discarded {
+            paths: vec!["design.md".into()]
+        }]
+    );
+    assert_eq!(fixture.read("design.md"), "# Design\n");
+    assert!(fixture.trash_folders().is_empty());
+}
+
+/// A leftover trash folder that cannot be removed yet does not hold up the preparation; a later
+/// one removes it.
+#[test]
+fn leftover_trash_that_cannot_be_removed_does_not_block_preparation() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    let leftover = fixture.copy().parent().unwrap().join("trash-leftover");
+    std::fs::create_dir_all(&leftover).unwrap();
+    std::fs::write(leftover.join("held.md"), "# Held\n").unwrap();
+    let held = platform::fixtures::hold_without_delete_sharing(&leftover.join("held.md"));
+
+    let preparation = fixture.prepare(Some(record), None);
+    assert!(preparation.notes.is_empty());
+    drop(held);
+    fixture.prepare(Some(preparation.record), None);
+    assert!(!leftover.exists());
+}
+
+/// A folder in which the agent took the owner's write permission away cannot be changed in
+/// place, and one the owner cannot list cannot be walked: both copies are replaced whole and
+/// their trash is removed after the owner's access is restored.
+#[cfg_attr(not(unix), ignore = "Unix permission bits deny owner removal")]
+#[test]
+fn folders_without_owner_access_are_replaced_whole() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("adrs/stray.md", "# Stray\n");
+    platform::set_access_mode(&fixture.workspace("adrs"), AccessMode::OWNER_READ_EXECUTE).unwrap();
+    let preparation = fixture.prepare(Some(record), None);
+    assert_eq!(preparation.notes, [WorkspaceNote::Recreated]);
+    assert_eq!(fixture.read("adrs/001.md"), "# ADR 1\n");
+    assert!(!fixture.workspace("adrs/stray.md").exists());
+    assert!(fixture.trash_folders().is_empty());
+
+    std::fs::create_dir_all(fixture.workspace("locked")).unwrap();
+    // The folder is moved into the trash and removed, so its mode is never restored by path.
+    std::mem::forget(platform::fixtures::make_unreadable(
+        &fixture.workspace("locked"),
+    ));
+    let preparation = fixture.prepare(Some(preparation.record), None);
+    assert_eq!(preparation.notes, [WorkspaceNote::Recreated]);
+    assert!(!fixture.workspace("locked").exists());
+    assert_eq!(fixture.read("design.md"), "# Design\n");
+    assert!(fixture.trash_folders().is_empty());
+}
+
+/// A base file below a folder that became a link is excluded with the folder, not derived as
+/// deleted.
+#[test]
+fn files_below_an_excluded_folder_are_not_deleted() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    std::fs::remove_dir_all(fixture.workspace("adrs")).unwrap();
+    crate::platform::symlink(fixture.spec("adrs"), fixture.workspace("adrs")).unwrap();
+
+    let derivation = fixture.derive(&record);
+    assert_eq!(
+        derivation.excluded,
+        [ExcludedFile {
+            relative_path: "adrs".into(),
+            reason: ExcludedReason::Link
+        }]
+    );
+    assert!(entries(derivation).is_empty());
+}
+
+/// An added file whose folder name became a file in the specification cannot be written: the
+/// carried entries are not re-applied, instead of failing every preparation.
+#[test]
+fn an_added_file_below_a_name_that_is_now_a_file_is_not_reapplied() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("adrs/004-x.md", "# ADR 4\n");
+    let (record, pending) = fixture.collected(&record, entries(fixture.derive(&record)));
+    std::fs::remove_dir_all(fixture.spec("adrs")).unwrap();
+    std::fs::write(fixture.spec("adrs"), "# ADRs in one file\n").unwrap();
+
+    let preparation = fixture.prepare(Some(record), Some(&pending));
+    assert_eq!(
+        preparation.notes,
+        [WorkspaceNote::NotReapplied {
+            proposal_id: pending.proposal_id,
+            blocking: vec!["adrs/004-x.md".into()],
+            skipped: Vec::new(),
+        }]
+    );
+    assert_eq!(fixture.read("adrs"), "# ADRs in one file\n");
+    assert_eq!(preparation.record.settled, SettledState::Synced);
+}
+
+/// A copy file whose stamp changed is read again: only touched, it is still continued and its
+/// new stamp recorded; the same size with other bytes is found and discarded.
+#[test]
+fn a_changed_stamp_is_checked_by_its_bytes() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    let stamp = |record: &WorkspaceRecord| {
+        record
+            .copy
+            .iter()
+            .find(|file| file.relative_path == "design.md")
+            .unwrap()
+            .stamp
+            .clone()
+    };
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(fixture.workspace("design.md"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+        .unwrap();
+    let continued = fixture.prepare(Some(record.clone()), None);
+    assert!(continued.notes.is_empty());
+    assert!(continued.trash.is_none());
+    assert_ne!(stamp(&continued.record), stamp(&record));
+
+    fixture.write("design.md", "# Dezign\n");
+    let preparation = fixture.prepare(Some(continued.record), None);
+    assert_eq!(discarded(&preparation.notes), ["design.md"]);
+    assert_eq!(fixture.read("design.md"), "# Design\n");
 }

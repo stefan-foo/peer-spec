@@ -214,13 +214,24 @@ fn three_files_are_verified_pending_and_never_automatic_with_review_attention() 
     .unwrap();
     assert_eq!(capture["automatically_apply_edits"], false);
     assert!(!fixture.root.join("project/specs").exists());
-    assert_eq!(app.bell(50).unwrap().attention_count, 1);
+    // Review attention: the discussion waits in the bell's Ready for review group; the needs-you
+    // count covers only NeedsInput (SPEC-015 REQ-091.1).
+    let ready_for_review = || {
+        let bell = app.bell(50).unwrap();
+        assert_eq!(bell.attention_count, 0);
+        bell.items.iter().any(|row| {
+            row.discussion.id == run.conversation_id
+                && row.discussion.group
+                    == Some(crate::conversations::DiscussionGroup::ReadyForReview)
+        })
+    };
+    assert!(ready_for_review());
     assert_eq!(
         app.list_agent_run_summaries(&run.conversation_id).unwrap()[0].creation_proposal_id,
         Some(summary.proposal_id.clone())
     );
     app.reject_creation_proposal(&summary.proposal_id).unwrap();
-    assert_eq!(app.bell(50).unwrap().attention_count, 0);
+    assert!(!ready_for_review());
     assert_eq!(
         app.read_creation_proposal(&summary.proposal_id)
             .unwrap()

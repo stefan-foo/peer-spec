@@ -473,12 +473,23 @@ impl TryFrom<&Entry> for Replacement {
 }
 
 /// An entry list item as source operations store it: an entry with its kind, or a replacement
-/// written before schema 28.
-#[derive(Deserialize)]
-#[serde(untagged)]
+/// written before schema 28. Only an item without a `kind` key is read as a replacement, so an
+/// entry of an unknown kind is refused instead of being read as a modification.
 enum StoredEntry {
     Entry(Entry),
     Replacement(Replacement),
+}
+
+impl<'de> Deserialize<'de> for StoredEntry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let item = serde_json::Value::deserialize(deserializer)?;
+        let read = if item.get("kind").is_some() {
+            Entry::deserialize(item).map(Self::Entry)
+        } else {
+            Replacement::deserialize(item).map(Self::Replacement)
+        };
+        read.map_err(serde::de::Error::custom)
+    }
 }
 
 /// Reads `SourceOperation.remaining` in either item form.

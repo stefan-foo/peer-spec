@@ -484,10 +484,17 @@ pub(crate) enum WalkExclusion {
     Unreadable,
 }
 
+/// One regular single-link file the derivation walk found, with its volume file index.
+pub(crate) struct WalkedFile {
+    pub relative: SpecPath,
+    pub metadata: Metadata,
+    pub index: platform::FileIndex,
+}
+
 /// Every regular file and folder below a walked root, and every entry left out with its reason.
 /// `excluded` paths are `/`-joined labels; a lossy label names an entry whose name is not Unicode.
 pub(crate) struct DerivationWalk {
-    pub files: Vec<InventoryFile>,
+    pub files: Vec<WalkedFile>,
     /// Folders that were entered, parents before children.
     pub folders: Vec<SpecPath>,
     pub excluded: Vec<(String, WalkExclusion)>,
@@ -605,15 +612,63 @@ fn derivation_folder(
         } else if !metadata.is_file() {
             output.excluded.push((label, WalkExclusion::Unreadable));
         } else {
-            match platform::link_count(&child) {
-                Ok(1) => output.files.push(InventoryFile { relative, metadata }),
-                Ok(_) => output.excluded.push((label, WalkExclusion::Link)),
-                Err(_) => output.excluded.push((label, WalkExclusion::Unreadable)),
+            match (platform::link_count(&child), platform::file_index(&child)) {
+                (Ok(1), Ok(index)) => output.files.push(WalkedFile {
+                    relative,
+                    metadata,
+                    index,
+                }),
+                (Ok(count), _) if count != 1 => output.excluded.push((label, WalkExclusion::Link)),
+                _ => output.excluded.push((label, WalkExclusion::Unreadable)),
             }
         }
     }
     Ok(())
 }
+
+/// Removes a folder tree the core owns (a run folder, scratch, an agent workspace or its trash)
+/// without following links. A missing folder is already removed; a link or file in its place is
+/// refused. When removal is refused because another program took the owner's write or search
+/// permission away inside the tree, the owner's access to every folder in it is restored
+/// ([`platform::allow_owner_removal`]) and removal is tried once more. A file another program
+/// holds open without delete sharing still fails it (Windows).
+pub(crate) fn remove_owned_tree(path: &Path) -> Result<(), WorkbenchError> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err(WorkbenchError::RecoveryRequired(
+                "A folder Peer Spec owns was replaced by a link or another file type. Removal was refused.".into(),
+            ));
+        }
+        Ok(_) => {}
+    }
+    // Rust's remove_dir_all does not follow symbolic links (nor, on Windows, junctions).
+    match std::fs::remove_dir_all(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            allow_owner_removal_below(path)?;
+            Ok(std::fs::remove_dir_all(path)?)
+        }
+        result => Ok(result?),
+    }
+}
+
+/// Restores the owner's access to `root` and every folder below it, parents first, so their
+/// entries can be listed and removed. Links are never followed.
+fn allow_owner_removal_below(root: &Path) -> std::io::Result<()> {
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        platform::allow_owner_removal(&folder)?;
+        for entry in std::fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The inventory entry named by `relative`, found by walking only that path: every folder on
 /// the way is listed for the exact name, and nothing else is visited. `None` when the path is
 /// excluded, a link, missing, or not a regular file. Whole-inventory limits do not apply.

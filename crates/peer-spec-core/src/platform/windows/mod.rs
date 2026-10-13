@@ -28,8 +28,8 @@ mod volume;
 pub(crate) mod fixtures;
 
 pub(crate) use access::{
-    access_mode, create_directory_with, grants_group_or_other, inherit_access, is_executable,
-    set_access_mode, set_file_access_mode,
+    access_mode, allow_owner_removal, create_directory_with, grants_group_or_other, inherit_access,
+    is_executable, set_access_mode, set_file_access_mode,
 };
 pub(crate) use credentials::{credential_delete, credential_read, credential_write};
 #[cfg(test)]
@@ -42,9 +42,7 @@ pub(crate) use fs::{
     sync_directory_path,
 };
 pub(crate) use identity::object_identity;
-#[cfg(test)]
-pub(crate) use metadata::file_index;
-pub(crate) use metadata::{link_count, modified_time, name_case, path_stat};
+pub(crate) use metadata::{file_index, link_count, modified_time, name_case, path_stat};
 pub(crate) use paths::{canonicalize, reported_path, user_folders};
 pub(crate) use process::{
     ProcessTree, contain_application_processes, exit_signal, git_install_locations,
