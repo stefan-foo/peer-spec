@@ -109,7 +109,10 @@ struct InboxDiscussionRow: View {
                     Text(row.title.isEmpty ? "Untitled discussion" : row.title).lineLimit(1)
                     Text([row.specificationTitle ?? row.projectTitle, row.statusLabel].compactMap { $0 }.joined(separator: " · "))
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    if let preview = row.preview { Text(preview.text).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                    if let preview = row.preview {
+                        Text("\(preview.author.attributionLabel(person: preview.person)): \(preview.text)")
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
                     if row.specificationId == nil { Text("Project discussion · Desktop app required").font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer(minLength: 0)

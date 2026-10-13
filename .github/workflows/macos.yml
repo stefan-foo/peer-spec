@@ -85,6 +85,7 @@ jobs:
           ./scripts/test-diagram-zoom.sh
           ./scripts/test-native-transcript.sh
           ./scripts/test-native-conversations.sh
+          ./scripts/test-native-conversations.sh --provider-settings-only
           ./scripts/test-native-conversations.sh --follow-ups-only
           ./scripts/test-native-conversations.sh --open-document-views-only
           ./scripts/test-native-proposals.sh

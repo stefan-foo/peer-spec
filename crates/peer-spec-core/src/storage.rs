@@ -372,6 +372,23 @@ fn create_baseline(connection: &Connection) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
+/// Builds the historical schema used by the interrupted README-creation fixture.
+/// Starting from the frozen baseline keeps later tables out of the old store.
+#[cfg(test)]
+pub(crate) fn create_schema_15_fixture(connection: &Connection) {
+    create_baseline(connection).unwrap();
+    connection
+        .execute_batch("PRAGMA foreign_keys=OFF;")
+        .unwrap();
+    let transaction = connection.unchecked_transaction().unwrap();
+    for step in &UPGRADES[..(15 - BASELINE_VERSION) as usize] {
+        (step.apply)(&transaction).unwrap();
+    }
+    transaction.pragma_update(None, "user_version", 15).unwrap();
+    transaction.commit().unwrap();
+    connection.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
+}
+
 /// Brings a store from its recorded schema to [`SCHEMA_VERSION`] in one immediate transaction:
 /// every pending step runs, then `user_version` is set, so a failure leaves the store at its
 /// earlier version, unmodified. A store already current is not written.

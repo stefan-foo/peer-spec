@@ -1630,3 +1630,6 @@ Each obligation runs on every target and is owned by the task in brackets: the S
 | SCN-250 | T3.4 |
 | SCN-258 | T1.21, T1.23 |
 | SCN-251 | T1.15 |
+
+
+Native completion 2026-10-12: latest main `3e80511` integrated (schema 26); provider-qualified model settings and collaboration message provenance adapted through additive UniFFI. Core, native, packaging and security results and explicit remaining parity/proof limits are recorded in [native adaptation evidence](evidence/native-macos-adaptation.md). This does not mark cross-platform pilot readiness or unimplemented native presentation items complete.

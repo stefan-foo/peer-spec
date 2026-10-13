@@ -43,6 +43,7 @@ impl From<core::DiscussionInboxRow> for InboxDiscussion {
             last_activity_at: discussion.last_activity_at,
             preview: discussion.preview.map(|value| DiscussionPreview {
                 author: MessageActor::from(value.author),
+                person: value.person.into(),
                 text: value.text,
             }),
         }

@@ -17,7 +17,8 @@ struct NativeAdaptationDriver {
 
     static func runChecks() async throws {
         let skipPaletteFocus = CommandLine.arguments.last == "--without-palette-focus"
-        guard CommandLine.arguments.count == (skipPaletteFocus ? 4 : 3), CommandLine.arguments[2].hasPrefix("/") else {
+        let activitySettingsOnly = CommandLine.arguments.last == "--activity-settings-only"
+        guard CommandLine.arguments.count == (skipPaletteFocus || activitySettingsOnly ? 4 : 3), CommandLine.arguments[2].hasPrefix("/") else {
             fatalError("Pass a core-seeded disposable proposal fixture and an absolute snapshot directory")
         }
         NSApp.accessibilitySetValue(true, forAttribute: NSAccessibility.Attribute(rawValue: "AXEnhancedUserInterface"))
@@ -28,6 +29,10 @@ struct NativeAdaptationDriver {
         await model.start()
         guard let core = model.workbench, let inbox = model.discussionInbox,
               let workspace = model.conversations else { fatalError("Native workbench did not open") }
+        if activitySettingsOnly {
+            try await checkActivitySettings(model: model, root: root, database: database)
+            return
+        }
         model.select(nil)
         try await wait("pending proposal reaches native inbox") { inbox.waitingCount == 1 }
         guard let reviewRow = inbox.waiting.first, reviewRow.group == .readyForReview,
@@ -159,6 +164,106 @@ struct NativeAdaptationDriver {
         try await checkGitProgress(model: model, project: project, repository: repository, window: window)
         try await checkDiagnostics(model: model, core: core, state: state, database: database)
         print("NATIVE_ADAPTATION_HOME=PASS COMMAND_PALETTE=\(skipPaletteFocus ? "SKIP" : "PASS") DOCUMENT_INVENTORY=PASS INBOX_NOTICE_COUNTS=PASS DURABLE_READ_VERSIONS=PASS RETAINED_DRAFT=PASS PROJECT_OWNER=PASS GIT_PROGRESS_CANCEL=PASS DIAGNOSTICS_EXPORT=PASS")
+    }
+
+    /// Keeps the production status → Activity → settings hierarchy mounted through updates,
+    /// saves and ancestor destruction. A direct toolbar Activity fixture misses this crash path.
+    private static func checkActivitySettings(model: WorkbenchViewModel, root: URL, database: String) async throws {
+        await model.openSpecification(path: root.appendingPathComponent("spec").path)
+        model.selectDocument(path: "README.md")
+        guard let spec = model.selectedSpecification, let workspace = model.conversations else {
+            fatalError("Missing Activity settings fixture")
+        }
+        let activity = workspace.agentSettings.editingActivity(for: spec.id)
+        await activity.refresh()
+        let runsBefore = try sql(database, "SELECT count(*) FROM agent_runs;")
+        let admissionsBefore = try sql(database, "SELECT count(*) FROM agent_admissions;")
+        let source = root.appendingPathComponent("spec/README.md")
+        let sourceBefore = try Data(contentsOf: source)
+        let window = makeWindow(model: model)
+        defer { window.close() }
+
+        func nativeButton(_ window: NSWindow, _ identifier: String) -> NSButton? {
+            func find(_ view: NSView) -> NSButton? {
+                if let button = view as? NSButton, button.accessibilityIdentifier() == identifier { return button }
+                return view.subviews.lazy.compactMap { find($0) }.first
+            }
+            return window.contentView.flatMap { find($0) }
+        }
+        func openActivity() async throws -> (NSWindow, NSWindow) {
+            press(element(window, "native-agent-status"))
+            try await wait("status mounts Activity anchor") {
+                NSApp.windows.contains { $0.isVisible && nativeButton($0, "agent-activity") != nil }
+            }
+            guard let status = NSApp.windows.first(where: { $0.isVisible && nativeButton($0, "agent-activity") != nil }),
+                  let button = nativeButton(status, "agent-activity") else { fatalError("Missing status Activity anchor") }
+            button.performClick(nil)
+            try await wait("nested Activity opens") {
+                activity.isPresented && NSApp.windows.contains { $0.isVisible && nativeButton($0, "configure-activity-settings") != nil }
+            }
+            guard let inspector = NSApp.windows.first(where: { $0.isVisible && nativeButton($0, "configure-activity-settings") != nil }) else {
+                fatalError("Missing nested Activity")
+            }
+            return (status, inspector)
+        }
+        func openSettings(_ inspector: NSWindow, status: NSWindow) async throws -> NSWindow {
+            guard let button = nativeButton(inspector, "configure-activity-settings") else { fatalError("Missing settings anchor") }
+            button.performClick(nil)
+            try await wait("nested settings opens") {
+                NSApp.windows.contains { $0 !== window && $0 !== status && $0 !== inspector && $0.isVisible && element($0, "save-worker-settings") != nil }
+            }
+            guard let settings = NSApp.windows.first(where: {
+                $0 !== window && $0 !== status && $0 !== inspector && $0.isVisible && element($0, "save-worker-settings") != nil
+            }) else { fatalError("Missing nested Activity settings") }
+            precondition(status.isVisible && inspector.isVisible && labels(settings).contains("Conflict handling"))
+            return settings
+        }
+
+        for (name, size, appearance) in [
+            ("wide-light", NSSize(width: 1280, height: 820), NSAppearance.Name.aqua),
+            ("narrow-dark", NSSize(width: 900, height: 600), NSAppearance.Name.darkAqua)
+        ] {
+            window.setContentSize(size)
+            window.appearance = NSAppearance(named: appearance)
+            try await wait("production status toolbar") { element(window, "native-agent-status") != nil }
+            let (status, inspector) = try await openActivity()
+            let originalOptions = activity.snapshot?.options
+            let cancelled = try await openSettings(inspector, status: status)
+            await activity.refresh()
+            try await Task.sleep(for: .milliseconds(300))
+            precondition(activity.isPresented && inspector.isVisible && cancelled.isVisible,
+                         "A snapshot update must retain all three nested popovers")
+            try snapshot(cancelled, "activity-settings-\(name)")
+            press(elements(cancelled).first { attribute($0, "accessibilityLabel") as? String == "Cancel" })
+            try await wait("settings cancellation retains Activity") { !cancelled.isVisible && inspector.isVisible }
+            precondition(activity.snapshot?.options == originalOptions)
+            let saved = try await openSettings(inspector, status: status)
+            press(element(saved, "save-worker-settings"))
+            try await wait("settings save retains Activity") { !activity.isSaving && !saved.isVisible && inspector.isVisible }
+            precondition(activity.failure == nil && activity.snapshot?.options == originalOptions)
+            let abandoned = try await openSettings(inspector, status: status)
+            // Navigation removes the anchor and destroys the ancestor hosting graph with settings open.
+            model.select(nil)
+            try await wait("ancestor teardown dismisses nested popovers") {
+                !activity.isPresented && !inspector.isVisible && !abandoned.isVisible && element(window, "workbench-home") != nil
+            }
+            await model.openSpecification(path: root.appendingPathComponent("spec").path)
+            model.selectDocument(path: "README.md")
+            // Close the status graph itself, then reopen to prove teardown did not leave stale ownership.
+            if status.isVisible { press(element(window, "native-agent-status")) }
+            try await wait("status closes") { !status.isVisible }
+            let (reopenedStatus, reopenedInspector) = try await openActivity()
+            let reopened = try await openSettings(reopenedInspector, status: reopenedStatus)
+            press(element(window, "native-agent-status"))
+            try await wait("status teardown dismisses Activity settings") {
+                !reopenedStatus.isVisible && !reopenedInspector.isVisible && !reopened.isVisible && !activity.isPresented
+            }
+        }
+        let runsAfter = try sql(database, "SELECT count(*) FROM agent_runs;")
+        let admissionsAfter = try sql(database, "SELECT count(*) FROM agent_admissions;")
+        let sourceAfter = try Data(contentsOf: source)
+        precondition(runsAfter == runsBefore && admissionsAfter == admissionsBefore && sourceAfter == sourceBefore)
+        print("NATIVE_ACTIVITY_SETTINGS=PASS NESTED_REFRESH=PASS CANCEL_SAVE=PASS ANCESTOR_TEARDOWN_REOPEN=PASS PROVIDER_NOT_STARTED=PASS SOURCE_UNCHANGED=PASS")
     }
 
     private static func checkDiagnostics(model: WorkbenchViewModel, core: Workbench, state: URL, database: String) async throws {

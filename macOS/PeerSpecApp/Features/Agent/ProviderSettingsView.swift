@@ -37,7 +37,7 @@ struct AppSettingsView: View {
     }
 }
 
-/// Groups persistent Codex preferences into native navigation sections and retains drafts until saved.
+/// Groups persistent agent preferences into native navigation sections and retains drafts until saved.
 struct ProviderSettingsView: View {
     @ObservedObject var settings: AgentSettings
     @ObservedObject var model: WorkbenchViewModel
@@ -51,6 +51,7 @@ struct ProviderSettingsView: View {
     /// Identifies the independently browsable groups in provider settings.
     private enum Section: String, CaseIterable {
         case appearance = "Appearance"
+        case providers = "Providers"
         case inlineChat = "Inline chat"
         case capabilities = "Capabilities"
         case prompts = "Prompts"
@@ -64,6 +65,7 @@ struct ProviderSettingsView: View {
         var icon: String {
             switch self {
             case .appearance: "paintpalette"
+            case .providers: "cpu"
             case .inlineChat: "bubble.left.and.bubble.right"
             case .capabilities: "puzzlepiece.extension"
             case .prompts: "text.alignleft"
@@ -179,6 +181,10 @@ struct ProviderSettingsView: View {
     @ViewBuilder
     private var sectionContent: some View {
         switch section {
+        case .providers:
+            ProviderInstallationView(settings: settings, provider: .codex)
+            Divider()
+            ProviderInstallationView(settings: settings, provider: .claudeCode)
         case .collaboration:
             if let workbench = model.workbench {
                 CollaborationSettingsView(workbench: workbench, changes: model.changes)
@@ -190,12 +196,12 @@ struct ProviderSettingsView: View {
         case .agentEdits:
             if let specification = model.selectedSpecification {
                 SpecificationAgentModeSettings(activity: settings.editingActivity(for: specification.id),
-                                               optionsDraft: $editingOptionsDraft, models: settings.setup?.models ?? [],
+                                               optionsDraft: $editingOptionsDraft, models: settings.models,
                                                isSavingDefaults: settings.isSavingEditPreferences)
                 Divider()
             } else if let options = editingOptionsDraft {
                 Text("Select a specification to choose its agent mode.").font(.callout).foregroundStyle(.secondary)
-                EditingOptionsForm(options: options, models: settings.setup?.models ?? [], isAppSettings: true,
+                EditingOptionsForm(options: options, models: settings.models, isAppSettings: true,
                                    selectedMode: .parallelSessions) { value in
                     if let value { editingOptionsDraft = value }
                 }
@@ -240,12 +246,12 @@ struct ProviderSettingsView: View {
             .disabled(!model.preferencesLoaded || model.isSavingPreferences)
             .accessibilityIdentifier("inline-discussion-tab-layout")
             Divider()
-            if let models = settings.setup?.models, !models.isEmpty {
+            if !settings.models.isEmpty {
                 SettingsPicker("Default model", selection: Binding(
-                    get: { settings.defaultModelID }, set: { settings.selectDefaultModel($0) }
+                    get: { settings.defaultModelReference.selectionID }, set: { settings.selectDefaultModel($0) }
                 )) {
-                    ForEach(models, id: \.id) { model in
-                        Text(model.displayName).tag(model.id)
+                    ForEach(settings.models, id: \.selectionID) { model in
+                        Text(model.displayName).tag(model.selectionID)
                     }
                 }
                 .accessibilityIdentifier("default-codex-model")
@@ -257,7 +263,7 @@ struct ProviderSettingsView: View {
                 .disabled(settings.defaultSupportedEfforts.isEmpty)
                 .accessibilityIdentifier("default-codex-reasoning")
             } else {
-                Text("Load available Codex models to choose a default.")
+                Text("Load available agent models to choose a default.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             Button(settings.isDiscovering ? "Loading models…" : "Refresh models") {
@@ -302,19 +308,19 @@ struct ProviderSettingsView: View {
         case .diagramRepair:
             HStack(spacing: 8) {
                 Text("Fix failed Mermaid diagrams").font(.headline)
-                InfoHelp("Diagram repair help", details: "The Fix diagram button creates a diagram discussion and asks Codex to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.")
+                InfoHelp("Diagram repair help", details: "The Fix diagram button creates a diagram discussion and asks the selected agent to propose a correction for review. It includes the rendering error and uses this model and reasoning choice. The source changes only after you accept a proposal.")
             }
             SettingsPicker("Model", selection: Binding(
-                get: { settings.diagramRepairModelID },
+                get: { settings.diagramRepairModelID.isEmpty ? "" : settings.diagramRepairModelReference.selectionID },
                 set: { settings.selectDiagramRepairModel($0) }
             )) {
                 Text("Choose a model").tag("")
                 if !settings.diagramRepairModelID.isEmpty &&
-                    !(settings.setup?.models.contains { $0.id == settings.diagramRepairModelID } ?? false) {
-                    Text("\(settings.diagramRepairModelID) (saved)").tag(settings.diagramRepairModelID)
+                    !(settings.models.contains { $0.reference == settings.diagramRepairModelReference }) {
+                    Text("\(settings.diagramRepairModelID) (saved)").tag(settings.diagramRepairModelReference.selectionID)
                 }
-                ForEach(settings.setup?.models ?? [], id: \.id) { model in
-                    Text(model.displayName).tag(model.id)
+                ForEach(settings.models, id: \.selectionID) { model in
+                    Text(model.displayName).tag(model.selectionID)
                 }
             }
             .accessibilityIdentifier("diagram-repair-model")

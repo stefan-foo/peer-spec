@@ -88,6 +88,7 @@ pub struct DiscussionSummary {
 #[derive(uniffi::Record)]
 pub struct DiscussionPreview {
     pub author: MessageActor,
+    pub person: crate::conversations::MessagePerson,
     pub text: String,
 }
 
@@ -150,6 +151,7 @@ impl TryFrom<core::DiscussionSummary> for DiscussionSummary {
             last_activity_at: value.last_activity_at,
             preview: value.preview.map(|preview| DiscussionPreview {
                 author: preview.author.into(),
+                person: preview.person.into(),
                 text: preview.text,
             }),
             attention: value.attention.map(Into::into),

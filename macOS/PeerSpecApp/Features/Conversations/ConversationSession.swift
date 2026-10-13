@@ -128,7 +128,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         return job
     }
     var composerStopHelp: String {
-        composerEditingRun != nil ? "Stop this session's job; continue within five seconds or skip it" : "Stop the active Codex turn"
+        composerEditingRun != nil ? "Stop this session's job; continue within five seconds or skip it" : "Stop the active agent turn"
     }
     var composerModeDidChange: @MainActor (ComposerMode) -> Void = { _ in }
     @Published private(set) var modelSelection: InlineChatDefaults? { didSet { scheduleSave() } }
@@ -138,14 +138,15 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     var modelID: String { currentModelSelection.model.modelId }
     var reasoningEffort: String { currentModelSelection.reasoningEffort }
-    var selectedModel: AgentModel? { agentSettings.setup?.models.first { $0.id == modelID } }
+    var modelSelectionID: String { currentModelSelection.model.selectionID }
+    var selectedModel: AgentModel? { agentSettings.models.first { $0.reference == currentModelSelection.model } }
     var supportedEfforts: [String] { selectedModel?.reasoningEfforts ?? [] }
     /// What the composer's pickers show: the discussion's own choice, else the Settings defaults. The core applies
     /// the same precedence, and the specification's worker override, and validates the result when it admits or
     /// dispatches a turn; `composerState` reports it.
     private var currentModelSelection: InlineChatDefaults {
         InlineChatDefaults(
-            model: modelSelection?.model ?? .codex(agentSettings.modelID),
+            model: modelSelection?.model ?? agentSettings.modelReference,
             reasoningEffort: modelSelection?.reasoningEffort ?? agentSettings.reasoningEffort
         )
     }
@@ -166,14 +167,14 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     func selectModel(_ id: String) {
-        guard !isClosing, let model = agentSettings.setup?.models.first(where: { $0.id == id }) else { return }
-        modelSelection = InlineChatDefaults(model: .codex(id), reasoningEffort:
+        guard !isClosing, let model = agentSettings.models.model(for: id) else { return }
+        modelSelection = InlineChatDefaults(model: model.reference, reasoningEffort:
             model.reasoningEfforts.contains(reasoningEffort) ? reasoningEffort : model.defaultReasoningEffort)
     }
 
     func selectReasoningEffort(_ effort: String) {
         guard !isClosing, supportedEfforts.contains(effort) else { return }
-        modelSelection = InlineChatDefaults(model: .codex(modelID), reasoningEffort: effort)
+        modelSelection = InlineChatDefaults(model: currentModelSelection.model, reasoningEffort: effort)
     }
     @Published var editingMessage: Message?
     @Published var correctionText = ""
@@ -501,8 +502,8 @@ final class ConversationSession: ObservableObject, Identifiable {
         }
     }
 
-    /// A visible discussion follows other actors' changes: new messages reload the transcript, and resolution,
-    /// title or read-state changes update the shown conversation. Hidden sessions load when they are opened.
+    /// A visible discussion follows other actors' changes, including delivery transitions that do not advance
+    /// the message version. Hidden sessions load when they are opened.
     private func conversationNoticeArrived(_ conversationID: String) {
         guard conversationID == saved.conversationId, visibleEditorCount > 0, !isClosing, !isDeleted else { return }
         conversationRefresh.request()
@@ -532,23 +533,10 @@ final class ConversationSession: ObservableObject, Identifiable {
 
     private func reconcileConversation() async {
         guard visibleEditorCount > 0, !isClosing, !isDeleted, !isPosting,
-              let conversationID = saved.conversationId else { return }
-        do {
-            let snapshot = try await workbench.conversationSnapshot(conversationId: conversationID)
-            guard !isDeleted, !isPosting, let shown = conversation else { return }
-            newerContainmentPolicy = snapshot.newerContainmentPolicy
-            editableMessageID = snapshot.editableMessageId
-            let current = snapshot.conversation
-            guard shown != current else { return }
-            if current.messageVersion > shown.messageVersion {
-                await loadMessages(after: pageAfter)
-            } else {
-                applyResolutionReceipt(current)
-            }
-        } catch {
-            guard !isDeleted, !WorkbenchErrorPresentation.isCancellation(error) else { return }
-            failure = "Discussion could not refresh: \(WorkbenchErrorPresentation.describe(error))"
-        }
+              saved.conversationId != nil else { return }
+        // Sync and person changes are not message-version changes. Re-read this bounded page and its snapshot
+        // together so a confirmed or rejected message cannot remain stuck in Sending after its notice.
+        await loadMessages(after: pageAfter)
     }
 
     /// Reads the core's composer answer for this discussion, or for its draft until the first post: the
@@ -1672,7 +1660,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     /// Only this presentation's own transient work is checked here: a send or start still in flight, or closing.
     var editableMessage: Message? {
         guard !isClosing, !isPosting, !agent.isStarting, let editableMessageID else { return nil }
-        return messages.first { $0.id == editableMessageID }
+        return messages.first { $0.id == editableMessageID && $0.isOwn }
     }
 
     func edit(_ message: Message) {
@@ -1688,7 +1676,7 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     func saveCorrection() {
-        guard let message = editingMessage, !isCorrecting, !isClosing else { return }
+        guard let message = editingMessage, message.isOwn, !isCorrecting, !isClosing else { return }
         isCorrecting = true
         let text = correctionText
         correctionTask = Task {
