@@ -717,10 +717,24 @@ fn maintenance_keeps_running_collected_and_needs_sync_workspaces() {
         record
     };
     let running = make(SettledState::Synced, true, "2026-01-01T00:00:00Z".into());
-    let collected = make(SettledState::Collected, false, "2026-01-01T00:00:00Z".into());
-    let needs_sync = make(SettledState::NeedsSync, false, "2026-01-01T00:00:00Z".into());
+    let collected = make(
+        SettledState::Collected,
+        false,
+        "2026-01-01T00:00:00Z".into(),
+    );
+    let needs_sync = make(
+        SettledState::NeedsSync,
+        false,
+        "2026-01-01T00:00:00Z".into(),
+    );
     let synced: Vec<_> = (0..21)
-        .map(|day| make(SettledState::Synced, false, format!("2026-02-{:02}T00:00:00Z", day + 1)))
+        .map(|day| {
+            make(
+                SettledState::Synced,
+                false,
+                format!("2026-02-{:02}T00:00:00Z", day + 1),
+            )
+        })
         .collect();
     let orphan = uuid::Uuid::new_v4().to_string();
     std::fs::create_dir_all(workspace::working_directory(&data, &orphan).unwrap()).unwrap();
@@ -729,7 +743,10 @@ fn maintenance_keeps_running_collected_and_needs_sync_workspaces() {
     let usage = app.storage_usage(&Cancellation::new()).unwrap();
     let workspaces = row(&usage, StorageCategory::AgentWorkspaces);
     assert!(workspaces.bytes > 0);
-    assert_eq!(workspaces.removable_items, 2, "the oldest Synced one and the orphan");
+    assert_eq!(
+        workspaces.removable_items, 2,
+        "the oldest Synced one and the orphan"
+    );
     assert_eq!(workspaces.retained_items, 23);
 
     // A deletion attempt while a turn prepares the workspace inventory had listed: the turn's
@@ -764,8 +781,16 @@ fn maintenance_keeps_running_collected_and_needs_sync_workspaces() {
     {
         let state = app.writer().unwrap();
         let connection = &state.store.connection;
-        assert!(workspace::load(connection, &synced[0].context_id).unwrap().is_none());
-        assert!(workspace::load(connection, &running.context_id).unwrap().is_some());
+        assert!(
+            workspace::load(connection, &synced[0].context_id)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            workspace::load(connection, &running.context_id)
+                .unwrap()
+                .is_some()
+        );
     }
     assert_eq!(
         row(&result.usage, StorageCategory::AgentWorkspaces).removable_items,
