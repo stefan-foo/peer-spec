@@ -102,7 +102,7 @@ export function CollaborationSettings(): ReactElement {
         info={{
           title: "About collaboration",
           details:
-            "Enabling collaboration allows local network sessions. It starts no session or network activity. Turning it off ends hosting, leaves joined sessions and stops discovery and reconnects. Copies, history, drafts and device identity are kept. Enabling it again never restarts a session. An agent is not required.",
+            "Enabling collaboration allows local network sessions. It starts no session or network activity. Turning it off ends hosting, leaves joined sessions and stops discovery and reconnects. Copies, history, drafts and your collaboration key are kept. Enabling it again never restarts a session. An agent is not required.",
         }}
         status={
           busy

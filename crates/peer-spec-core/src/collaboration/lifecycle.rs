@@ -475,20 +475,6 @@ impl Workbench {
     ) -> Result<CollaborationRegistration, CollaborationGateError> {
         self.core.collaboration.register(component)
     }
-
-    /// Read the stable installation namespace. Does not create/load any credential or key.
-    pub fn collaboration_identity_namespace(
-        &self,
-    ) -> Result<super::identity::IdentityNamespace, WorkbenchError> {
-        let writer = self.writer()?;
-        read_capability(&writer.store.connection)
-            .map(|saved| saved.namespace)
-            .map_err(|_| {
-                WorkbenchError::RecoveryRequired(
-                    "The collaboration installation record is missing or invalid.".into(),
-                )
-            })
-    }
 }
 
 #[cfg(test)]

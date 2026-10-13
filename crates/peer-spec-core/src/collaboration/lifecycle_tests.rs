@@ -1,6 +1,4 @@
 use super::*;
-use crate::collaboration::identity::IdentityNamespace;
-use crate::collaboration::protocol::scalar::WireUuid;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 struct Fixture(std::path::PathBuf);
@@ -59,16 +57,11 @@ fn initial_off_and_on_off_persist_without_a_provider_or_auto_start() {
         workbench.register_collaboration_component(FakeComponent::new()),
         Err(CollaborationGateError::Inactive)
     ));
-    let namespace = workbench.collaboration_identity_namespace().unwrap();
     let state = workbench.set_collaboration_enabled(true).unwrap();
     assert_eq!(state.phase, CollaborationPhase::EnabledIdle);
     drop(workbench);
     let reopened = fixture.open();
     assert_eq!(reopened.collaboration_state().unwrap(), state);
-    assert_eq!(
-        reopened.collaboration_identity_namespace().unwrap(),
-        namespace
-    );
     let off = reopened.set_collaboration_enabled(false).unwrap();
     drop(reopened);
     assert_eq!(fixture.open().collaboration_state().unwrap(), off);
@@ -323,17 +316,12 @@ fn callbacks_and_disable_are_serialized_and_close_stops_forgotten_registrations(
 }
 
 #[test]
-fn invalid_uuid_cannot_become_an_identity_namespace() {
+fn an_invalid_installation_uuid_makes_the_stored_capability_invalid() {
     let fixture = Fixture::new();
     let workbench = fixture.open();
-    let uuid = WireUuid(uuid::Uuid::new_v4());
-    assert_ne!(
-        workbench.collaboration_identity_namespace().unwrap(),
-        IdentityNamespace::for_installation(uuid)
-    );
-    workbench
-        .writer()
-        .unwrap()
+    let writer = workbench.writer().unwrap();
+    assert!(read_capability(&writer.store.connection).is_ok());
+    writer
         .store
         .connection
         .execute(
@@ -341,7 +329,10 @@ fn invalid_uuid_cannot_become_an_identity_namespace() {
             ["z".repeat(36)],
         )
         .unwrap();
-    assert!(workbench.collaboration_identity_namespace().is_err());
+    assert!(matches!(
+        read_capability(&writer.store.connection),
+        Err(CollaborationFailure::InvalidStoredState)
+    ));
 }
 
 #[test]
