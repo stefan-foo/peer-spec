@@ -318,6 +318,25 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core recovery`.
 
 Depends on T4.
 
+Status (T4/T5), 2026-10-14: implemented; the T2 interim refusal is gone (`Entry::modified_digests` remains only for
+sending an edit to a host, T12, and refinement capture, T9). `Exchange` gains `kind` (absent in old journals: `Modified`),
+optional `parent_identity` (`Added` under a missing folder: its `FolderCreated` row) and optional `stage_name` (none for
+`Deleted`). Order Deleted → Modified → Added; Revert undoes in the opposite order so a case-only rename frees the old
+name first. `preview::target_inventory` also refuses an existing `Added` target (case-only rename partner exempt), so
+review, the pre-admission check and the post-staging check all cover SCN-317. Whole-file blocks use
+`proposal-entry-block`; a rename pair shares one id. Differences from A4: a `Deleted` file whose original slot is empty is
+"not changed" (our rename never ran) rather than Partial; a `Deleted`-only proposal killed after its move is complete and
+settles `Applied` (SCN-316's blocker needs another file still to change; the test uses Deleted + Modified); a folder left
+by an interrupted `FolderIntent` gets its `FolderCreated` row when Complete reaches it; an accepted deletion is announced
+as `Resync`. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::source_changes
+review::preview review::recovery_tests review::derive_tests review::blocks review::staging_tests recovery` (58 passed,
+every test named in T4/T5 "Done when"; 1 failed outside this change:
+`agent::scheduling::tests::scheduling_cancel_settled_request_refuses_active_review_recovery_and_parallel_work`), the FFI
+crate compiles, `python scripts/check-platform-boundary.py` passes. Written, not run (macOS): the exchange-path rows of
+`a_crash_at_every_journaled_step_of_each_kind_is_classified_after_restart` (`MIXED_EXCHANGE_CRASH_POINTS`) and the kind
+tests on APFS: `./scripts/test-core.sh -p peer-spec-core review::recovery_tests review::source_changes review::preview`.
+No separate crash-matrix evidence file (scope trim); the tables in `review/recovery_tests.rs` are the record.
+
 ### T6 — Codex grant, probe, boundary, instructions (L) — gate G2
 
 Owner: `agent/providers/codex/policy.rs`, `codex/thread.rs` and `opening.rs` (cwd), `codex/boundary.rs`,

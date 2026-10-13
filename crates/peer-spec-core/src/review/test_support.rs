@@ -162,6 +162,64 @@ impl ProposalFixture {
         }
         workspace
     }
+    /// A new turn of `intent` in the fixture's discussion and agent context `context_id`, running.
+    pub(crate) fn turn(&self, app: &Workbench, context_id: &str, intent: &str) -> AgentRun {
+        let mut run = app.agent_run(&self.run_id).unwrap();
+        run.run_id = uuid::Uuid::new_v4().to_string();
+        run.context_id = context_id.into();
+        run.status = AgentRunStatus::Running;
+        let manifest = json!({"specification_id": self.specification_id,
+            "conversation_id": self.conversation_id, "sources": [],
+            "proposal_id": uuid::Uuid::new_v4().to_string(), "prior_proposals": [],
+            "action": {"intent": intent, "trigger_message_id": "trigger", "trigger_message_version": 1}})
+        .to_string();
+        run.capture = crate::agent::AgentCaptureState::Ready {
+            digest: files::digest(manifest.as_bytes()),
+        };
+        let database = self.database();
+        database
+            .execute(
+                "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+                params![
+                    run.run_id,
+                    run.conversation_id,
+                    serde_json::to_string(&run).unwrap()
+                ],
+            )
+            .unwrap();
+        database
+            .execute(
+                "INSERT INTO agent_captures(run_id,manifest,digest) VALUES(?1,?2,?3)",
+                params![run.run_id, manifest, run.capture.digest().unwrap()],
+            )
+            .unwrap();
+        run
+    }
+
+    /// Publishes the proposal a Request edit turn derives after `change` edits its workspace
+    /// (SPEC-016 DD-03), so a test gets `Added`, `Deleted` and renamed files as an agent makes
+    /// them. Panics when the change publishes nothing.
+    pub(crate) fn propose_workspace(
+        &self,
+        app: &Workbench,
+        change: impl FnOnce(&std::path::Path),
+    ) -> ProposalDetail {
+        let context_id = app.agent_run(&self.run_id).unwrap().context_id;
+        let run = self.turn(app, &context_id, "RequestEdit");
+        change(&crate::agent::workspace::prepare_held_for_test(
+            &app.core, &run,
+        ));
+        crate::agent::output::FinalOutput::parse(
+            r#"{"answer":"The changes are in review.","proposal":{"rationale":"Revise the files"}}"#,
+            false,
+        )
+        .unwrap()
+        .commit(&app.core, &run)
+        .unwrap();
+        let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
+        app.read_proposal(&summary.proposal_id).unwrap()
+    }
+
     pub(crate) fn propose(&self, app: &Workbench) -> ProposalDetail {
         app.publish_run_proposal(
             &self.run_id,
