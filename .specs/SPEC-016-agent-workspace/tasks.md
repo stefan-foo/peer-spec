@@ -37,6 +37,18 @@ sit behind a runtime switch, so the branch is the switch. T14 may follow the mer
 | End-to-end on the real window | `pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs <scenario>` |
 | macOS (written here, run there) | `./scripts/test-core.sh -p peer-spec-core <filter>`, `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`, `./scripts/test-native-proposals.sh` |
 
+## Scope trim (2026-10-14, user: "do not implement bloat that won't have any value")
+
+- **Claude Code commands setting dropped** (REQ-105.4, D13, D19, SCN-322; the commands parts of T7 and T13): Claude
+  Code runs with edit tools confined to the workspace on every platform, `--restricted` always; it cannot delete or
+  rename files and is told so. No setting, composer notice or matrix row for it. A later change may add it if missed.
+- **T12 without capability negotiation**: Peer Spec is single-user by default and no older peers exist in use, so the
+  wire edit simply gains the entry kinds (the `kind` field stays optional for decoding); no negotiated capability,
+  drain-time refusal or notice.
+- **T15 trimmed**: no `gwt.yaml`; evidence is one `evidence/README.md` noting what ran and what did not (macOS items
+  with their commands); the feature docs are still updated.
+- **One e2e scenario** covers review of added/deleted files and Revert (T11 and T13 share it).
+
 ## Tasks
 
 ### T1 — Workspace module: record, reset, re-apply, derivation walk (L)
