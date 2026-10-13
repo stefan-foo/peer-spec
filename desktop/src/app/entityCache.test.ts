@@ -206,6 +206,15 @@ describe("noticeEffect", () => {
     });
   });
 
+  it("keeps one entity per provider's account limits", () => {
+    expect(noticeEffect({ ProviderLimitsChanged: { provider: "ClaudeCode" } })).toEqual({
+      kind: "entity",
+      key: entityKeys.providerLimits("ClaudeCode"),
+      version: null,
+    });
+    expect(entityKeys.providerLimits("Codex")).not.toBe(entityKeys.providerLimits("ClaudeCode"));
+  });
+
   it("makes the discussion lists re-read when what a discussion needs changed", () => {
     expect(noticeEffect({ DiscussionGroupChanged: { project_id: null, specification_id: "s" } })).toEqual({
       kind: "entity",

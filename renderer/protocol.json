@@ -141,21 +141,6 @@
       "function": "peerSpecFocusDiscussion",
       "purpose": "Focuses a discussion marker (null clears it), optionally revealing its block."
     },
-    "focusDiscussionMarker": {
-      "arguments": [
-        {
-          "limit": "maximumIdentifierBytes",
-          "name": "markerID",
-          "type": "string"
-        },
-        {
-          "name": "generationID",
-          "type": "string"
-        }
-      ],
-      "function": "peerSpecFocusDiscussionMarker",
-      "purpose": "Moves keyboard focus to a discussion's marker without scrolling; the host's card returns focus there when it closes."
-    },
     "highlightDiscussionFind": {
       "arguments": [
         {
@@ -311,7 +296,7 @@
         }
       ],
       "function": "peerSpecSetDiscussionCreationEnabled",
-      "purpose": "Shows or hides the controls that start a discussion on a selection."
+      "purpose": "Shows or hides the block start controls (startDiscussion): the native macOS app's affordance until it adopts pointer mode. The Tauri host uses setPointerMode instead."
     },
     "setDiscussionMarkers": {
       "arguments": [
@@ -327,6 +312,22 @@
       ],
       "function": "peerSpecSetDiscussionMarkers",
       "purpose": "Replaces the discussion markers by span without rendering again."
+    },
+    "setDiscussionPins": {
+      "arguments": [
+        {
+          "items": "discussionPin",
+          "limit": "maximumDiscussionPins",
+          "name": "pins",
+          "type": "array"
+        },
+        {
+          "name": "generationID",
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetDiscussionPins",
+      "purpose": "Replaces the pins of anchored discussions (SPEC-015 REQ-090.6): each discussion's passage as renderer endpoints (a whole diagram is one span with zero offsets), tinted and underlined, with a pin at its end that shows the starter's initials (null: a discussion glyph) and is labelled with the title. `state` is `needsYou`, `review`, `open` or `draft`; the open thread (setFocusedDiscussion) is tinted strongly. Pins at one place stack with a count; choosing one posts discussionMarker. Once called, the block markers of setDiscussionMarkers are not drawn."
     },
     "setFocusedDiscussion": {
       "arguments": [
@@ -381,6 +382,17 @@
       "function": "peerSpecSetOverviewScrolling",
       "purpose": "Turns overview scroll reports on or off, with each marker's last span."
     },
+    "setPointerMode": {
+      "arguments": [
+        {
+          "name": "mode",
+          "nullable": true,
+          "type": "string"
+        }
+      ],
+      "function": "peerSpecSetPointerMode",
+      "purpose": "Enters comment, ask or edit pointer mode (`comment`, `ask`, `edit`) or leaves it (null). In pointer mode the frame boxes the word, element or diagram under the pointer and posts commentTarget for a click, a drag or Enter; arrow keys move the target between elements. Kept across renders until the host changes it."
+    },
     "setPresentation": {
       "arguments": [
         {
@@ -396,10 +408,26 @@
           "limit": "maximumIdentifierBytes",
           "name": "monospaceFamily",
           "type": "string"
+        },
+        {
+          "limit": "maximumReaderSize",
+          "minimum": 0,
+          "name": "fontSize",
+          "type": "number"
+        },
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "measure",
+          "type": "string"
+        },
+        {
+          "limit": "maximumIdentifierBytes",
+          "name": "lineSpacing",
+          "type": "string"
         }
       ],
       "function": "peerSpecSetPresentation",
-      "purpose": "Sets the appearance (`light` or `dark`) and the font stacks of the host's theme. Defined by the Tauri host's shim only; the native app's web view follows the system."
+      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system."
     },
     "setReaderViewport": {
       "arguments": [
@@ -437,7 +465,7 @@
         }
       ],
       "function": "peerSpecStartDiscussionOnFocusedBlock",
-      "purpose": "Starts a discussion on the focused marker's block, as its control would."
+      "purpose": "Starts a discussion on the focused marker's block, as its start control would (native macOS app only, with setDiscussionCreationEnabled)."
     },
     "zoomDiagram": {
       "arguments": [
@@ -478,6 +506,8 @@
     "maximumDiagramScale": 8,
     "maximumDiagramViewports": 128,
     "maximumDiagrams": 20,
+    "maximumDiscussionPins": 1024,
+    "maximumDiscussionTitleBytes": 512,
     "maximumFindQueryBytes": 1024,
     "maximumGeometryMagnitude": 1000000,
     "maximumIdentifierBytes": 512,
@@ -485,14 +515,41 @@
     "maximumInlineSlotMarkupCharacters": 1000000,
     "maximumInlineSlots": 128,
     "maximumPlacementSequence": 9007199254740991,
+    "maximumReaderSize": 22,
     "maximumReferencePathBytes": 4096,
     "maximumRepairErrorBytes": 4096,
     "maximumRepairErrorCharacters": 1024,
     "maximumSpanIndex": 65535,
     "maximumTextOffset": 2097152,
-    "minimumDiagramScale": 1
+    "minimumDiagramScale": 1,
+    "minimumReaderSize": 12
   },
   "messages": {
+    "commentTarget": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "geometry": {
+          "nullable": true,
+          "record": "viewportRectangle",
+          "type": "record"
+        },
+        "kind": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "mode": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "selection": {
+          "record": "selection",
+          "type": "record"
+        }
+      },
+      "purpose": "In pointer mode (setPointerMode) the person chose a target, or pressed C, A or E with text selected: a word, a selection, the smallest source-mapped element, or a whole diagram (one span, zero offsets), with the mode to open the composer in (`comment`, `ask` or `edit`)."
+    },
     "contentHeight": {
       "fields": {
         "generation": {
@@ -504,6 +561,17 @@
         }
       },
       "purpose": "The measured height of a message transcript, so the host can size its view."
+    },
+    "cycleFocus": {
+      "fields": {
+        "backward": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "string"
+        }
+      },
+      "purpose": "F6 or Shift+F6 in the Tauri frame asks the shell to focus the next or previous region. The shell owns region order; the macOS shim does not post it."
     },
     "diagramViewports": {
       "fields": {
@@ -643,6 +711,19 @@
       },
       "purpose": "The user followed a link to another document of the specification; the host opens it, never the frame."
     },
+    "pointerModeRequest": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "mode": {
+          "limit": "maximumIdentifierBytes",
+          "nullable": true,
+          "type": "string"
+        }
+      },
+      "purpose": "C, A, E or Escape pressed in the frame with nothing selected: the pointer mode the person asked for (`comment`, `ask`, `edit`, or null to leave it). The host owns the mode and answers with setPointerMode."
+    },
     "repairDiagram": {
       "fields": {
         "error": {
@@ -720,7 +801,7 @@
           "type": "record"
         }
       },
-      "purpose": "The user asked to start a discussion on a source selection."
+      "purpose": "The user asked to start a discussion on a source selection from a block's start control. Sent only while setDiscussionCreationEnabled is on, which the native macOS app uses until it adopts pointer mode (SPEC-015 REQ-090)."
     }
   },
   "protocolVersion": 1,
@@ -749,6 +830,28 @@
       "y": {
         "limit": "maximumGeometryMagnitude",
         "type": "number"
+      }
+    },
+    "discussionPin": {
+      "initials": {
+        "limit": "maximumIdentifierBytes",
+        "nullable": true,
+        "type": "string"
+      },
+      "label": {
+        "limit": "maximumDiscussionTitleBytes",
+        "type": "string"
+      },
+      "markerID": {
+        "limit": "maximumIdentifierBytes",
+        "type": "string"
+      },
+      "range": {
+        "record": "selection",
+        "type": "record"
+      },
+      "state": {
+        "type": "string"
       }
     },
     "documentPlacement": {

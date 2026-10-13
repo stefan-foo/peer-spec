@@ -1,5 +1,7 @@
 import type { ReactElement } from "react";
 
+import "./PathText.css";
+
 /**
  * Splits `path` so that the end, the last two segments, can stay visible while the start is
  * shortened. A path with fewer segments is all tail.

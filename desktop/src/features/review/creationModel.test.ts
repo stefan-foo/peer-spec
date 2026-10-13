@@ -8,7 +8,12 @@ import type {
   CreationProposalSummary,
   DocumentEntry,
 } from "../../generated/bindings";
-import { createdSpecificationDocument, creationFileItems, creationProposer, revisionNumbers } from "./creationModel";
+import {
+  createdSpecificationDocument,
+  creationFileItems,
+  creationProposer,
+  revisionNumbers,
+} from "./creationModel";
 import { type CreationApi, CreationStore } from "./creationStore";
 
 function summary(
@@ -174,6 +179,6 @@ describe("creationProposer", () => {
         operation: "operation",
       },
     };
-    expect(creationProposer(published)).toBe("Claude Code · Ana's agent");
+    expect(creationProposer(published)).toBe("Agent · Ana's agent");
   });
 });

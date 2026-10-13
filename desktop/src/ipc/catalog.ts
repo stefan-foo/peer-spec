@@ -3,7 +3,9 @@ import type {
   CatalogSort,
   CatalogVisibility,
   DiscussionOwner,
+  DocumentReading,
   PresentationPreferences,
+  ReadingHistory,
   SpecificationRow,
 } from "../generated/bindings";
 import { call } from "./host";
@@ -94,4 +96,89 @@ export async function updatePresentationPreferences(
   change: (saved: PresentationPreferences) => PresentationPreferences,
 ): Promise<void> {
   await savePresentationPreferences(change(await presentationPreferences()));
+}
+
+/**
+ * The window layout fields of the presentation preferences (SPEC-015 DD-03). The Discussions
+ * panel keeps the earlier rail's fields: `inline_chat_rail_docked` is pinned and
+ * `inline_chat_rail_expanded` is open. `collapsed_projects` lists the collapsed project ids;
+ * every other project is expanded.
+ */
+export type LayoutPreferences = Required<
+  Pick<
+    PresentationPreferences,
+    | "navigator_pinned"
+    | "navigator_width"
+    | "inline_chat_rail_docked"
+    | "inline_chat_rail_expanded"
+    | "discussions_panel_width"
+    | "collapsed_projects"
+  >
+>;
+
+/** The reading fields of the presentation preferences (REQ-094.3). */
+export type ReadingPreferences = Required<
+  Pick<PresentationPreferences, "reader_font" | "reader_size" | "reader_measure" | "reader_line_spacing">
+>;
+
+/**
+ * `value`, which the core always returns. The binding marks the field optional only because the
+ * core reads older saved files without it.
+ */
+function returned<T>(value: T | undefined, field: string): T {
+  if (value === undefined) throw new Error(`The saved presentation preferences have no ${field}.`);
+  return value;
+}
+
+/** The layout fields of saved `preferences`. */
+export function layoutPreferencesOf(preferences: PresentationPreferences): LayoutPreferences {
+  return {
+    navigator_pinned: returned(preferences.navigator_pinned, "navigator_pinned"),
+    navigator_width: returned(preferences.navigator_width, "navigator_width"),
+    inline_chat_rail_docked: returned(preferences.inline_chat_rail_docked, "inline_chat_rail_docked"),
+    inline_chat_rail_expanded: returned(preferences.inline_chat_rail_expanded, "inline_chat_rail_expanded"),
+    discussions_panel_width: returned(preferences.discussions_panel_width, "discussions_panel_width"),
+    collapsed_projects: returned(preferences.collapsed_projects, "collapsed_projects"),
+  };
+}
+
+/** The reading fields of saved `preferences`. */
+export function readingPreferencesOf(preferences: PresentationPreferences): ReadingPreferences {
+  return {
+    reader_font: returned(preferences.reader_font, "reader_font"),
+    reader_size: returned(preferences.reader_size, "reader_size"),
+    reader_measure: returned(preferences.reader_measure, "reader_measure"),
+    reader_line_spacing: returned(preferences.reader_line_spacing, "reader_line_spacing"),
+  };
+}
+
+/** Saves `change` to the layout fields; the core refuses widths outside their ranges. */
+export function updateLayoutPreferences(change: Partial<LayoutPreferences>): Promise<void> {
+  return updatePresentationPreferences((saved) => ({ ...saved, ...change }));
+}
+
+/** Saves `change` to the reading fields; the core refuses a size outside 12 to 22 px. */
+export function updateReadingPreferences(change: Partial<ReadingPreferences>): Promise<void> {
+  return updatePresentationPreferences((saved) => ({ ...saved, ...change }));
+}
+
+/** `reading_history`: the documents read most recently, newest first, at most 200. */
+export function readingHistory(): Promise<ReadingHistory> {
+  return call("reading_history");
+}
+
+/**
+ * `recent_specifications`: the last document read in each registered specification, newest
+ * first: the recent specifications and where each was left.
+ */
+export function recentSpecifications(): Promise<DocumentReading[]> {
+  return call("recent_specifications");
+}
+
+/**
+ * `record_document_reading`: records where a document was read (`scroll_position` in
+ * ten-thousandths of its scrollable height), making it the newest entry of the history.
+ */
+export function recordDocumentReading(reading: DocumentReading): Promise<null> {
+  return call("record_document_reading", { reading });
 }

@@ -1,0 +1,548 @@
+//! Core-owned picker filtering, per-model toggle eligibility and default repair.
+//! Provider discovery supplies the supported choices; preferences never start a provider.
+use super::{InlineChatDefaults, MAX_SHOWN_CHOICES, ModelDefault};
+use crate::agent::{AgentModel, ModelRef};
+use crate::{SettingsArea, Workbench, WorkbenchError};
+use serde::{Deserialize, Serialize};
+
+#[cfg(test)]
+#[path = "model_visibility_tests.rs"]
+mod tests;
+
+/// Explicit reasoning visibility for one provider-qualified model. Unlisted models offer all
+/// their supported levels; listed models always retain at least one level.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ModelReasoningVisibility {
+    pub model: ModelRef,
+    pub shown_reasoning_efforts: Vec<String>,
+}
+
+/// Personal picker choices in `model-visibility.json`. An absent model list offers newly
+/// discovered models too. Reasoning restrictions belong to individual models, never providers.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ModelVisibility {
+    #[serde(deserialize_with = "crate::wire::required_option")]
+    #[cfg_attr(feature = "specta", specta(type = Option<Vec<ModelRef>>))]
+    pub shown_models: Option<Vec<ModelRef>>,
+    pub model_reasoning: Vec<ModelReasoningVisibility>,
+}
+
+/// One supported reasoning toggle, with eligibility decided by the core.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ReasoningVisibilityToggle {
+    pub effort: String,
+    pub shown: bool,
+    pub can_toggle: bool,
+}
+
+/// A model row in Advanced, including hidden models and their supported levels.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ModelVisibilityRow {
+    pub model: AgentModel,
+    pub shown: bool,
+    pub can_toggle: bool,
+    pub reasoning: Vec<ReasoningVisibilityToggle>,
+}
+
+/// A consistent presentation snapshot: filtered picker models and Advanced's toggle rows.
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ModelPickerState {
+    pub models: Vec<AgentModel>,
+    pub rows: Vec<ModelVisibilityRow>,
+    /// No shown model is reported. Hidden choices stay hidden until the person shows one.
+    pub unavailable: bool,
+}
+
+/// Previous strict file shape. It is accepted only through this typed upgrade.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyVisibility {
+    #[serde(deserialize_with = "crate::wire::required_option")]
+    shown_models: Option<Vec<ModelRef>>,
+    #[serde(deserialize_with = "crate::wire::required_option")]
+    shown_reasoning_efforts: Option<Vec<String>>,
+}
+
+fn distinct<T: Eq + std::hash::Hash>(values: &[T]) -> bool {
+    !values.is_empty()
+        && values.len() <= MAX_SHOWN_CHOICES
+        && values
+            .iter()
+            .collect::<std::collections::HashSet<_>>()
+            .len()
+            == values.len()
+}
+
+impl ModelVisibility {
+    /// Provider capabilities can change between launches. Keep saved restrictions intersected
+    /// with the new catalog, retaining the first supported level if their intersection is empty.
+    fn reconcile_supported(&mut self, models: &[AgentModel]) -> Result<bool, WorkbenchError> {
+        let before = self.clone();
+        for entry in &mut self.model_reasoning {
+            if let Some(model) = models.iter().find(|model| model.is(&entry.model)) {
+                entry
+                    .shown_reasoning_efforts
+                    .retain(|effort| model.reasoning_efforts.contains(effort));
+                if entry.shown_reasoning_efforts.is_empty() {
+                    entry.shown_reasoning_efforts.push(
+                        model
+                            .reasoning_efforts
+                            .first()
+                            .ok_or_else(|| {
+                                WorkbenchError::InvalidInput(
+                                    "A provider model has no reasoning levels.".into(),
+                                )
+                            })?
+                            .clone(),
+                    );
+                }
+            }
+        }
+        Ok(*self != before)
+    }
+    fn validate(&self) -> Result<(), WorkbenchError> {
+        let valid_ref = |model: &ModelRef| !model.model_id.trim().is_empty();
+        if self
+            .shown_models
+            .as_ref()
+            .is_some_and(|models| !distinct(models) || !models.iter().all(valid_ref))
+            || self.model_reasoning.len() > MAX_SHOWN_CHOICES
+            || self
+                .model_reasoning
+                .iter()
+                .enumerate()
+                .any(|(index, entry)| {
+                    !valid_ref(&entry.model)
+                        || !distinct(&entry.shown_reasoning_efforts)
+                        || entry
+                            .shown_reasoning_efforts
+                            .iter()
+                            .any(|effort| effort.trim().is_empty())
+                        || self.model_reasoning[..index]
+                            .iter()
+                            .any(|earlier| earlier.model == entry.model)
+                })
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Show at least one model and one reasoning level per model, each listed once."
+                    .into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn shown(&self, model: &AgentModel) -> bool {
+        self.shown_models
+            .as_ref()
+            .is_none_or(|shown| shown.iter().any(|entry| model.is(entry)))
+    }
+
+    fn efforts(&self, model: &AgentModel) -> Vec<String> {
+        let entry = self
+            .model_reasoning
+            .iter()
+            .find(|entry| model.is(&entry.model));
+        model
+            .reasoning_efforts
+            .iter()
+            .filter(|effort| {
+                entry.is_none_or(|entry| entry.shown_reasoning_efforts.contains(effort))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn validate_supported(&self, models: &[AgentModel]) -> Result<(), WorkbenchError> {
+        self.validate()?;
+        if models.is_empty() {
+            return Err(WorkbenchError::Unavailable(
+                "Refresh models before changing visibility.".into(),
+            ));
+        }
+        if !models.iter().any(|model| self.shown(model))
+            || models
+                .iter()
+                .any(|model| self.shown(model) && self.efforts(model).is_empty())
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "Keep at least one model shown and a supported reasoning level for every shown model.".into(),
+            ));
+        }
+        for entry in &self.model_reasoning {
+            if let Some(model) = models.iter().find(|model| model.is(&entry.model)) {
+                if entry
+                    .shown_reasoning_efforts
+                    .iter()
+                    .any(|effort| !model.reasoning_efforts.contains(effort))
+                {
+                    return Err(WorkbenchError::InvalidInput(
+                        "Unknown reasoning level for this model.".into(),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn picker_state(&self, models: &[AgentModel]) -> ModelPickerState {
+        let narrowed: Vec<_> = models
+            .iter()
+            .filter(|model| self.shown(model))
+            .filter_map(|model| {
+                let efforts = self.efforts(model);
+                let first = efforts.first()?;
+                let mut model = model.clone();
+                if !efforts.contains(&model.default_reasoning_effort) {
+                    model.default_reasoning_effort = first.clone();
+                }
+                model.reasoning_efforts = efforts;
+                Some(model)
+            })
+            .collect();
+        let unavailable = narrowed.is_empty() && !models.is_empty();
+        let rows = models
+            .iter()
+            .map(|model| {
+                let shown = self.shown(model);
+                let efforts = self.efforts(model);
+                ModelVisibilityRow {
+                    model: model.clone(),
+                    shown,
+                    can_toggle: !shown || narrowed.len() > 1,
+                    reasoning: model
+                        .reasoning_efforts
+                        .iter()
+                        .map(|effort| ReasoningVisibilityToggle {
+                            effort: effort.clone(),
+                            shown: efforts.contains(effort),
+                            can_toggle: shown && (!efforts.contains(effort) || efforts.len() > 1),
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        ModelPickerState {
+            models: narrowed,
+            rows,
+            unavailable,
+        }
+    }
+}
+
+impl LegacyVisibility {
+    fn upgrade(self, models: &[AgentModel]) -> Result<ModelVisibility, WorkbenchError> {
+        let mut upgraded = ModelVisibility {
+            shown_models: self.shown_models,
+            model_reasoning: Vec::new(),
+        };
+        upgraded.validate()?;
+        if let Some(global) = self.shown_reasoning_efforts {
+            if !distinct(&global) || global.iter().any(|effort| effort.trim().is_empty()) {
+                return Err(WorkbenchError::InvalidInput(
+                    "Invalid legacy reasoning visibility.".into(),
+                ));
+            }
+            if models.is_empty() {
+                return Err(WorkbenchError::Unavailable(
+                    "Refresh models to upgrade reasoning visibility.".into(),
+                ));
+            }
+            for model in models {
+                upgraded.model_reasoning.push(ModelReasoningVisibility {
+                    model: ModelRef {
+                        provider: model.provider,
+                        model_id: model.id.clone(),
+                    },
+                    shown_reasoning_efforts: global.clone(),
+                });
+            }
+            upgraded.reconcile_supported(models)?;
+            // Keep restrictions on unavailable saved models; intersect them when they return.
+            for model in upgraded.shown_models.as_deref().unwrap_or_default() {
+                if !models.iter().any(|candidate| candidate.is(model)) {
+                    upgraded.model_reasoning.push(ModelReasoningVisibility {
+                        model: model.clone(),
+                        shown_reasoning_efforts: global.clone(),
+                    });
+                }
+            }
+        }
+        upgraded.validate()?;
+        Ok(upgraded)
+    }
+}
+
+impl Workbench {
+    /// Reads strict preferences and atomically upgrades the global legacy list against the latest
+    /// provider metadata. A legacy restricted file waits for discovery rather than inventing levels.
+    pub fn model_visibility(&self) -> Result<ModelVisibility, WorkbenchError> {
+        let models = self.discovered_models();
+        let state = self.writer()?;
+        read_visibility(&state, &models)
+    }
+
+    /// Picker and table state from the core's latest discovery; reads settings without starting it.
+    pub fn model_picker_state(&self) -> Result<ModelPickerState, WorkbenchError> {
+        let models = self.discovered_models();
+        let state = self.writer()?;
+        Ok(read_visibility(&state, &models)?.picker_state(&models))
+    }
+
+    /// Changes one table toggle and applies the same invariants and default repair as a full save.
+    pub fn toggle_model_visibility(
+        &self,
+        model: ModelRef,
+        effort: Option<String>,
+        shown: bool,
+    ) -> Result<(), WorkbenchError> {
+        let models = self.discovered_models();
+        let writer = self.writer()?;
+        let mut visibility = read_visibility(&writer, &models)?;
+        let state = visibility.picker_state(&models);
+        let row = state
+            .rows
+            .iter()
+            .find(|row| row.model.is(&model))
+            .ok_or_else(|| {
+                WorkbenchError::InvalidInput("Unknown model visibility toggle.".into())
+            })?;
+        if let Some(effort) = effort {
+            let toggle = row
+                .reasoning
+                .iter()
+                .find(|toggle| toggle.effort == effort)
+                .ok_or_else(|| {
+                    WorkbenchError::InvalidInput("Unknown reasoning visibility toggle.".into())
+                })?;
+            if !toggle.can_toggle && toggle.shown != shown {
+                return Err(WorkbenchError::InvalidInput(
+                    "Keep one supported reasoning level shown.".into(),
+                ));
+            }
+            let efforts: Vec<_> = row
+                .reasoning
+                .iter()
+                .filter(|toggle| {
+                    if toggle.effort == effort {
+                        shown
+                    } else {
+                        toggle.shown
+                    }
+                })
+                .map(|toggle| toggle.effort.clone())
+                .collect();
+            visibility
+                .model_reasoning
+                .retain(|entry| entry.model != model);
+            if efforts.len() != row.model.reasoning_efforts.len() {
+                visibility.model_reasoning.push(ModelReasoningVisibility {
+                    model,
+                    shown_reasoning_efforts: efforts,
+                });
+            }
+        } else {
+            // Unavailable saved models still belong to the person's list. A table edit changes
+            // only its target, rather than replacing that list with the current discovery.
+            let mut refs = visibility.shown_models.clone().unwrap_or_else(|| {
+                models
+                    .iter()
+                    .map(|model| ModelRef {
+                        provider: model.provider,
+                        model_id: model.id.clone(),
+                    })
+                    .collect()
+            });
+            if shown {
+                if !refs.contains(&model) {
+                    refs.push(model);
+                }
+            } else {
+                refs.retain(|entry| *entry != model);
+            }
+            visibility.shown_models = if refs.len() == models.len()
+                && models
+                    .iter()
+                    .all(|model| refs.iter().any(|entry| model.is(entry)))
+            {
+                None
+            } else {
+                Some(refs)
+            };
+        }
+        save_visibility(&writer, &visibility, &models)
+    }
+
+    /// Validates supported choices, moves hidden explicit defaults, then publishes visibility.
+    /// All files are owned by the serialized writer. Visibility is written last: a failed default
+    /// write never publishes hidden choices; already completed writes remain explicit on retry.
+    pub fn save_model_visibility(&self, visibility: ModelVisibility) -> Result<(), WorkbenchError> {
+        let models = self.discovered_models();
+        let state = self.writer()?;
+        save_visibility(&state, &visibility, &models)
+    }
+}
+
+fn read_visibility(
+    state: &crate::WriterSection<'_>,
+    models: &[AgentModel],
+) -> Result<ModelVisibility, WorkbenchError> {
+    validate_model_levels(models)?;
+    let path = state.store.directory.join("model-visibility.json");
+    if !path.try_exists()? {
+        let visibility = ModelVisibility::default();
+        repair_defaults(state, &visibility, models)?;
+        return Ok(visibility);
+    }
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Current(ModelVisibility),
+        Legacy(LegacyVisibility),
+    }
+    let stored = serde_json::from_slice::<Stored>(&std::fs::read(path)?).map_err(|error| {
+        WorkbenchError::InvalidInput(format!("Invalid model-visibility.json: {error}"))
+    })?;
+    let (mut visibility, upgrade) = match stored {
+        Stored::Current(visibility) => (visibility, false),
+        Stored::Legacy(legacy) => (legacy.upgrade(models)?, true),
+    };
+    visibility.validate()?;
+    let reconciled = visibility.reconcile_supported(models)?;
+    // Metadata can arrive after an unrestricted upgrade or change without modifying a saved
+    // restriction. Repair defaults independently of whether the visibility file needs a write.
+    repair_defaults(state, &visibility, models)?;
+    if upgrade || reconciled {
+        state.save_personal_settings(
+            "model-visibility.json",
+            &serde_json::to_vec_pretty(&visibility)?,
+            SettingsArea::Agent,
+        )?;
+    }
+    Ok(visibility)
+}
+
+fn save_visibility(
+    state: &crate::WriterSection<'_>,
+    visibility: &ModelVisibility,
+    models: &[AgentModel],
+) -> Result<(), WorkbenchError> {
+    validate_model_levels(models)?;
+    visibility.validate_supported(models)?;
+    repair_defaults(state, visibility, models)?;
+    state.save_personal_settings(
+        "model-visibility.json",
+        &serde_json::to_vec_pretty(visibility)?,
+        SettingsArea::Agent,
+    )
+}
+
+/// Repairs only affected defaults when discovery supplies a shown choice. Repeating a snapshot
+/// read writes nothing once those defaults are repaired; unavailable choices stay explicit.
+fn repair_defaults(
+    state: &crate::WriterSection<'_>,
+    visibility: &ModelVisibility,
+    models: &[AgentModel],
+) -> Result<(), WorkbenchError> {
+    let pickable = visibility.picker_state(models).models;
+    let Some(first) = pickable.first() else {
+        return Ok(());
+    };
+    let fallback = InlineChatDefaults {
+        model: ModelRef {
+            provider: first.provider,
+            model_id: first.id.clone(),
+        },
+        reasoning_effort: first.reasoning_efforts[0].clone(),
+    };
+    let hidden = |selection: &InlineChatDefaults| {
+        if models.iter().any(|model| model.is(&selection.model)) {
+            !pickable.iter().any(|model| {
+                model.is(&selection.model)
+                    && model
+                        .reasoning_efforts
+                        .contains(&selection.reasoning_effort)
+            })
+        } else {
+            // Discovery absence is not a visibility edit. Keep an unknown saved choice unless
+            // its model or level is explicitly excluded by the preference.
+            visibility
+                .shown_models
+                .as_ref()
+                .is_some_and(|shown| !shown.contains(&selection.model))
+                || visibility.model_reasoning.iter().any(|entry| {
+                    entry.model == selection.model
+                        && !entry
+                            .shown_reasoning_efforts
+                            .contains(&selection.reasoning_effort)
+                })
+        }
+    };
+    // Read and validate every snapshot under the writer before replacing any file.
+    let discussions = super::discussion_defaults_at(&state.store)?;
+    let provider_default = crate::agent::saved_default_model(&state.store)?;
+    let (mut refiner, upgrade_refiner) =
+        crate::agent::refinement::load_stored(&state.store.directory)?;
+    let (mut diagram, upgrade_diagram) = super::diagram_defaults_at(&state.store.directory)?;
+    let move_refiner =
+        matches!(&refiner.model, ModelDefault::Explicit { selection } if hidden(selection));
+    let move_diagram =
+        matches!(&diagram, ModelDefault::Explicit { selection } if hidden(selection));
+    if move_refiner {
+        refiner.model = ModelDefault::Explicit {
+            selection: fallback.clone(),
+        };
+    }
+    if move_diagram {
+        diagram = ModelDefault::Explicit {
+            selection: fallback.clone(),
+        };
+    }
+    if provider_default.as_ref().is_some_and(hidden) {
+        crate::agent::save_default_model(&state.store, &fallback)?;
+        state.publish_settings_changed(SettingsArea::Agent)?;
+    }
+    if discussions.as_ref().is_some_and(hidden) {
+        state.save_personal_settings(
+            "inline-chat-defaults.json",
+            &serde_json::to_vec_pretty(&fallback)?,
+            SettingsArea::InlineChatDefaults,
+        )?;
+    }
+    if move_refiner || upgrade_refiner {
+        state.save_personal_settings(
+            "prompt-refinement.json",
+            &crate::agent::refinement::settings_bytes(refiner)?,
+            SettingsArea::PromptRefinement,
+        )?;
+    }
+    if move_diagram || upgrade_diagram {
+        state.save_personal_settings(
+            "diagram-repair-defaults.json",
+            &serde_json::to_vec_pretty(&diagram)?,
+            SettingsArea::DiagramRepairDefaults,
+        )?;
+    }
+    Ok(())
+}
+
+/// A reported model without levels cannot satisfy the visibility contract. Refuse its metadata
+/// before filtering or upgrading preferences instead of silently dropping the model.
+fn validate_model_levels(models: &[AgentModel]) -> Result<(), WorkbenchError> {
+    if let Some(model) = models
+        .iter()
+        .find(|model| model.reasoning_efforts.is_empty())
+    {
+        return Err(WorkbenchError::Unavailable(format!(
+            "Provider model {} reports no reasoning levels. Refresh models before changing visibility.",
+            model.id
+        )));
+    }
+    Ok(())
+}

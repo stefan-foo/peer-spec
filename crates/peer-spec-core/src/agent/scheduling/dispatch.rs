@@ -530,10 +530,7 @@ impl Workbench {
                 run_id: &job.job_id,
                 expected_message_version: job.run.captured_message_version,
                 refinement_proposal_id: identity.selected_refinement_proposal_id.as_deref(),
-                action: (
-                    AgentActionIntent::RequestEdit,
-                    &identity.action.trigger_message_id,
-                ),
+                action: (identity.action.intent, &identity.action.trigger_message_id),
                 queued: Some(frozen),
                 run_now_version: None,
             },
@@ -637,7 +634,7 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
     for job in view
         .jobs
         .iter()
-        .filter(|j| j.mode == EditingMode::ParallelSessions)
+        .filter(|j| j.mode == EditingMode::ParallelSessions && j.state != EditingJobState::Queued)
     {
         let changed = tx.execute(
             "UPDATE editing_jobs SET state=?2,version=version+1 WHERE id=?1 AND state!=?2",
@@ -648,7 +645,7 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
         }
     }
     view.jobs
-        .retain(|j| j.mode != EditingMode::ParallelSessions);
+        .retain(|j| j.mode != EditingMode::ParallelSessions || j.state == EditingJobState::Queued);
     for job in &mut view.jobs {
         if job.state == EditingJobState::Running
             || job.state == EditingJobState::WaitingForReview
@@ -766,7 +763,7 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
         persistence::publish_run(state, &job.job_id)?;
         return Ok(HeadClaim::Wait);
     }
-    let (count,busy):(i64,bool)=tx.query_row("SELECT (SELECT COUNT(*) FROM agent_reservations),EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id WHERE (r.conversation_id=?1 AND r.editing_worker=CASE WHEN (SELECT mode FROM editing_jobs WHERE id=?3)='SingleWorker' THEN 1 ELSE 0 END) OR (r.specification_id=?2 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit'))",params![job.conversation_id,id,job.job_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
+    let (count,busy):(i64,bool)=tx.query_row("SELECT (SELECT COUNT(*) FROM agent_reservations),EXISTS(SELECT 1 FROM agent_reservations r JOIN agent_admissions a ON a.run_id=r.run_id WHERE (r.conversation_id=?1 AND r.editing_worker=CASE WHEN (SELECT mode FROM editing_jobs WHERE id=?3)='SingleWorker' THEN 1 ELSE 0 END) OR (r.specification_id=?2 AND json_extract(a.input,'$.manifest.action.intent')='RequestEdit' AND (SELECT mode FROM editing_jobs WHERE id=?3)!='ParallelSessions'))",params![job.conversation_id,id,job.job_id],|r|Ok((r.get(0)?,r.get(1)?)))?;
     if count >= 4 || busy {
         tx.commit()?;
         return Ok(HeadClaim::Wait);
@@ -781,9 +778,20 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
     let mut frozen = persistence::admission(&tx, &job.job_id)?;
     frozen.dispatch_generation(view.generation);
     if job.mode == EditingMode::SingleWorker {
+        frozen.use_worker_context();
         // REQ-054.2: a worker job's model and effort are frozen at dispatch from the
         // specification's worker configuration; the admission persists this refreshed input.
         frozen.apply_worker_selection(&view.options);
+        let next: Option<String> = tx.query_row(
+            "SELECT next_context_action FROM editing_specs WHERE specification_id=?1",
+            [id],
+            |row| row.get(0),
+        )?;
+        frozen.worker_context_action(next.as_deref())?;
+        tx.execute(
+            "UPDATE editing_specs SET next_context_action=NULL WHERE specification_id=?1",
+            [id],
+        )?;
         let receipts=tx.prepare("SELECT receipt FROM editing_worker_receipts r JOIN editing_jobs j ON j.id=r.job_id WHERE j.specification_id=?1 ORDER BY j.ordinal DESC LIMIT 20")?.query_map([id],|r|r.get::<_,String>(0))?.collect::<Result<Vec<_>,_>>()?;
         frozen.include_worker_checkpoint(
             receipts
@@ -792,6 +800,12 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
                 .collect::<Result<Vec<_>, _>>()?,
         );
     }
+    // Retain a claimed context action if admission must retry after a capacity race.
+    let input = serde_json::to_string(&frozen)?;
+    tx.execute(
+        "UPDATE agent_admissions SET input=?2,digest=?3 WHERE run_id=?1",
+        params![job.job_id, input, crate::files::digest(input.as_bytes())],
+    )?;
     tx.execute("UPDATE editing_jobs SET state='Running',generation=?2,version=version+1 WHERE id=?1 AND state IN('Queued','NeedsResubmission')",params![job.job_id,view.generation])?;
     bump_revision(&tx, id)?;
     tx.commit()?;

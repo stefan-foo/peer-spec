@@ -172,6 +172,7 @@ fn single_worker_jobs_take_the_worker_selection_at_dispatch_and_persist_it() {
             None,
             None,
             Some(choice("chat-model", "high")),
+            AgentActionIntent::RequestEdit,
         )
         .unwrap();
     assert_eq!(job.requested_model, ModelRef::codex("chat-model"));

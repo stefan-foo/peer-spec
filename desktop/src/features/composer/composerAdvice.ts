@@ -4,10 +4,8 @@ import type {
   ComposerState,
   DiscussionComposerMode,
   EditingMode,
-  ModelRef,
   SendUnavailableReason,
 } from "../../generated/bindings";
-import { providerNames } from "../settings/providerState";
 import type { ComposerSnapshot } from "./composerSession";
 
 /**
@@ -19,9 +17,13 @@ import type { ComposerSnapshot } from "./composerSession";
 
 /** The modes of the next message, as the pop-up lists them. */
 export const composerModes: ReadonlyArray<{ value: DiscussionComposerMode; label: string; help: string }> = [
-  { value: "comment", label: "Comment", help: "Save a note without starting Codex" },
-  { value: "ask", label: "Ask", help: "Post your message and ask Codex to discuss it" },
-  { value: "agent", label: "Agent", help: "Post your message and ask Codex to propose changes for review" },
+  { value: "comment", label: "Comment", help: "Save a note without starting the agent" },
+  { value: "ask", label: "Ask", help: "Post your message and ask the agent to discuss it" },
+  {
+    value: "agent",
+    label: "Edit",
+    help: "Post your message and ask the agent to propose changes for review",
+  },
 ];
 
 /**
@@ -37,21 +39,9 @@ export function offeredModes(
   );
 }
 
-/** What the mode is called: Agent hands the draft to the specification’s worker in a Single worker specification. */
-export function modeLabel(mode: DiscussionComposerMode, state: ComposerState | null): string {
-  if (mode === "agent" && state?.editing_action === "SubmitWork") return "Submit work";
+/** Message modes keep their names independently of the session destination. */
+export function modeLabel(mode: DiscussionComposerMode): string {
   return composerModes.find((entry) => entry.value === mode)?.label ?? mode;
-}
-
-/**
- * The name of the provider the next message goes to: the discussion's own model choice, else the
- * core's selection for it, else the Settings default; the neutral "the agent" while none is known.
- */
-export function selectedProviderName(
-  ...choices: ReadonlyArray<Pick<ModelRef, "provider"> | null | undefined>
-): string {
-  const choice = choices.find((candidate) => candidate !== null && candidate !== undefined);
-  return choice === undefined ? "the agent" : providerNames[choice.provider];
 }
 
 /**
@@ -63,13 +53,12 @@ export function placeholderFor(
   mode: DiscussionComposerMode,
   state: ComposerState | null,
   inProject = false,
-  providerName = "the agent",
 ): string {
   switch (mode) {
     case "comment":
       return "Add a comment";
     case "ask":
-      return `Ask ${providerName} about this`;
+      return "Ask the agent about this";
     case "agent":
       if (inProject) return "Describe the specification you want";
       return state?.editing_action === "SubmitWork"
@@ -86,7 +75,7 @@ export function editingModeLabel(mode: EditingMode): string {
     case "SequentialSessions":
       return "Sequential sessions";
     case "SingleWorker":
-      return "Single worker";
+      return "One session";
   }
 }
 
@@ -96,7 +85,7 @@ export function editingModeLabel(mode: EditingMode): string {
  */
 export function sendUnavailableMessage(reason: SendUnavailableReason): string {
   if (reason === "ProviderNotConfigured") {
-    return "Codex is not set up. Configure it in Settings before sending.";
+    return "The agent is not set up. Configure it in Settings before sending.";
   }
   if (reason === "ModelMissing") return "Choose a model before sending.";
   if ("ProviderUnavailable" in reason)
@@ -208,7 +197,7 @@ export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
   );
 }
 
-/** Whether the reason is resolved in the Agent settings (set up Codex, choose its default model). */
+/** Whether the reason is resolved in the Agent settings (set up the agent, choose its default model). */
 export function needsAgentSettings(reason: SendUnavailableReason | null): boolean {
   if (reason === null) return false;
   if (reason === "ProviderNotConfigured" || reason === "ModelMissing") return true;
@@ -234,7 +223,7 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
       : "Queue this chat for editing";
   }
   if (mode !== "comment" && steersTurn(snapshot)) {
-    return "Queue this message for Codex’s next turn; it is sent when the current turn ends";
+    return "Queue this message for the agent’s next turn; it is sent when the current turn ends";
   }
   return base;
 }
@@ -254,8 +243,8 @@ export function canSteerNow(
 /** What Continue conversation does, in the words of the mode. */
 function resumeHelp(mode: DiscussionComposerMode): string {
   return mode === "ask"
-    ? "Ask Codex about your latest comment"
-    : "Ask Codex to propose changes from your latest comment";
+    ? "Ask the agent about your latest comment"
+    : "Ask the agent to propose changes from your latest comment";
 }
 
 /** The advice for the composer as it is shown now. */
@@ -306,7 +295,7 @@ export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): Send
     return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
   }
   if (discoveringModels) {
-    const notice = "Loading available Codex models…";
+    const notice = "Loading available agent models…";
     return { canSend: false, notice, help: notice, resume: false };
   }
   if (state === null) {

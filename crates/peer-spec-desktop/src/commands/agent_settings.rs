@@ -4,11 +4,14 @@
 //! `composer.rs` commands, shared with the composers. The core validates every value and owns the
 //! files; these commands only forward its calls on the lane the native app's FFI uses.
 
+use peer_spec_core::agent::ModelRef;
 use peer_spec_core::agent::{
     AgentConfiguration, AgentSwitches, ClaudeCodeSettings, CodexSettings, ContainmentStatus,
     ProviderState,
 };
-use peer_spec_core::preferences::InlineChatDefaults;
+use peer_spec_core::preferences::{
+    InlineChatDefaults, ModelDefault, ModelPickerState, ModelVisibility,
+};
 use peer_spec_core::{Lane, WorkbenchFailure};
 use serde::Serialize;
 use tauri::State;
@@ -54,6 +57,54 @@ pub async fn save_agent_switches(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_agent_switches(switches)
+    })
+    .await
+}
+
+/// Which models and reasoning levels the pickers offer; nothing is discovered.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn model_visibility(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<ModelVisibility, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    workbench.latest_agent_setup().await;
+    submit(Lane::Interactive, move |_| workbench.model_visibility()).await
+}
+
+/// Filtered picker choices and Advanced toggle eligibility, from settled provider metadata.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn model_picker_state(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<ModelPickerState, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    workbench.latest_agent_setup().await;
+    submit(Lane::Interactive, move |_| workbench.model_picker_state()).await
+}
+
+/// Changes one supported visibility toggle; the core repairs hidden defaults before publishing.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn toggle_model_visibility(
+    launched: State<'_, LaunchedWorkbench>,
+    model: ModelRef,
+    effort: Option<String>,
+    shown: bool,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.toggle_model_visibility(model, effort, shown)
+    })
+    .await
+}
+
+/// Saves which models and reasoning levels the pickers offer; the core refuses hiding every one.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_model_visibility(
+    launched: State<'_, LaunchedWorkbench>,
+    visibility: ModelVisibility,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_model_visibility(visibility)
     })
     .await
 }
@@ -137,14 +188,16 @@ pub async fn configure_agent(
     .await
 }
 
-/// The saved default model and reasoning effort of new inline discussions; `null` when none is
-/// saved.
+/// The current Discussions default, including a legacy provider selection; `null` requires setup.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn inline_chat_defaults(
     launched: State<'_, LaunchedWorkbench>,
 ) -> Result<Option<InlineChatDefaults>, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| workbench.inline_chat_defaults()).await
+    submit(Lane::Interactive, move |_| {
+        workbench.discussion_model_defaults()
+    })
+    .await
 }
 
 /// Saves the default model and reasoning effort of new inline discussions.
@@ -160,12 +213,11 @@ pub async fn save_inline_chat_defaults(
     .await
 }
 
-/// The saved model and reasoning effort of one-click diagram repair; `null` leaves the action
-/// unconfigured.
+/// Diagram repair's inheritance or explicit preference; starts no provider.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn diagram_repair_defaults(
     launched: State<'_, LaunchedWorkbench>,
-) -> Result<Option<InlineChatDefaults>, WorkbenchFailure> {
+) -> Result<ModelDefault, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Interactive, move |_| {
         workbench.diagram_repair_defaults()
@@ -177,7 +229,7 @@ pub async fn diagram_repair_defaults(
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_diagram_repair_defaults(
     launched: State<'_, LaunchedWorkbench>,
-    defaults: InlineChatDefaults,
+    defaults: ModelDefault,
 ) -> Result<(), WorkbenchFailure> {
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {

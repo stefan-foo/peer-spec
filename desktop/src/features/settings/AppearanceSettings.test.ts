@@ -4,9 +4,29 @@ import { describe, expect, it, vi } from "vitest";
 
 import { mount, pressKey, query } from "../../components/mountForTest";
 import { AppearanceSettings } from "./AppearanceSettings";
+import { SettingsSearchContext } from "./settingsSearch";
 
 describe("AppearanceSettings", () => {
-  it("is a radio group with one tab stop on the selected card that the arrow keys move", () => {
+  it.each(["theme", "appearance", "system", "light", "dark"])(
+    "shows the theme choices when searching %s",
+    (query) => {
+      const view = mount(
+        h(
+          SettingsSearchContext,
+          { value: { query, titleMatches: false } },
+          h(AppearanceSettings, {
+            appearance: { preference: "system", setPreference: vi.fn(), reload: vi.fn(), failure: null },
+          }),
+        ),
+      );
+      expect(
+        [...view.container.querySelectorAll('[role="radio"]')].map((radio) => radio.textContent),
+      ).toEqual(["System", "Light", "Dark"]);
+      view.unmount();
+    },
+  );
+
+  it("is a radio group with one tab stop on the selected segment that the arrow keys move", () => {
     const setPreference = vi.fn();
     const view = mount(
       h(AppearanceSettings, {

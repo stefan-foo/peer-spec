@@ -23,10 +23,12 @@ function host(initial: EditingActivity) {
     },
     dispatchFailure: () => Promise.resolve(null),
     saveOptions: unexpected,
+    saveAutoAccept: unexpected,
     selectMode: unexpected,
     pause: vi.fn(unexpected),
     resume: vi.fn(unexpected),
     cancel: unexpected,
+    nextContext: unexpected,
     retry: vi.fn(unexpected),
     revise: unexpected,
     stop: unexpected,
@@ -37,6 +39,31 @@ function host(initial: EditingActivity) {
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("SpecificationEditing", () => {
+  it("saves and clears approval through its independent command without saving options", async () => {
+    const cache = new EntityCache();
+    const { state, api } = host(activity([], { revision: 4 }));
+    api.saveOptions = vi.fn(api.saveOptions);
+    api.saveAutoAccept = vi.fn((_id: string, value: boolean | null) => {
+      state.current = {
+        ...state.current,
+        revision: state.current.revision + 1,
+        automatically_apply_edits: value ?? false,
+        automatically_apply_edits_override: value,
+      };
+      return Promise.resolve(state.current);
+    });
+    const model = new SpecificationEditing("spec", cache, api);
+    const release = model.attach();
+    await settled();
+    expect(await model.setAutoAccept(true)).toBe(true);
+    expect(api.saveAutoAccept).toHaveBeenCalledWith("spec", true, 4);
+    expect(await model.setAutoAccept(null)).toBe(true);
+    expect(api.saveAutoAccept).toHaveBeenCalledWith("spec", null, 5);
+    expect(api.saveOptions).not.toHaveBeenCalled();
+    expect(model.getSnapshot().activity?.uses_app_default).toBe(true);
+    release();
+  });
+
   it("reads again when the change feed announces an editing change, and not on its own (SCN-250)", async () => {
     const cache = new EntityCache();
     const { state, api } = host(activity([job("a")], { revision: 1 }));

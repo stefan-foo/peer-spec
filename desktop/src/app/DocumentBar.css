@@ -1,0 +1,54 @@
+/*
+ * The document bar under the title bar (DocumentBar.tsx): 36 px, on the document's own surface,
+ * a hairline below. The tabs (FileStrip.css) take the room on the left; the tools keep theirs on the
+ * right and never wrap or shrink, so a narrow bar shortens the tab labels first.
+ */
+.document-bar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  height: var(--size-document-bar-height);
+  padding: 0 var(--space-3) 0 var(--space-3-5);
+  overflow: clip;
+  user-select: none;
+  background: var(--color-content);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.document-bar-tools {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-3);
+  align-items: center;
+  margin-left: auto;
+}
+
+.document-bar-tabs-space {
+  flex: 1 1 auto;
+}
+
+.document-bar-zoom {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2-5);
+  font-size: var(--font-size-callout);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
+}
+
+/* The files could not be listed; the navigator says why. */
+.document-bar-note {
+  flex: 1 1 auto;
+  font-size: var(--font-size-callout);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+/* A narrow column: the View menu shows the zoom too, so the value leaves before the tabs shorten. */
+@container content (width < 760px) {
+  .document-bar-zoom {
+    display: none;
+  }
+}

@@ -1,8 +1,8 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useSettingsRevision } from "../../app/useSettingsChanged";
-import { Button, InfoButton, InlineNotice, SegmentedControl } from "../../components";
-import type { AgentPromptSettings, PromptRefinementSettings } from "../../generated/bindings";
+import { Button, InlineNotice, SegmentedControl } from "../../components";
+import type { AgentPromptSettings } from "../../generated/bindings";
 import { locateSkillMentions } from "../../ipc/composer";
 import { describeFailure, hasHost } from "../../ipc/host";
 import {
@@ -26,6 +26,7 @@ import {
   withTemplate,
 } from "./prompts";
 import { SettingsPage } from "./SettingsPage";
+import { SettingsSection } from "./SettingsSection";
 
 import "./PromptsSettings.css";
 
@@ -47,13 +48,11 @@ const sameInstructions = (a: Projection, b: Projection): boolean => sourceOf(a) 
  * mounted while they are unsaved and asks before closing). Everything is read and saved locally,
  * so the page works without Codex; only the `$` skill suggestions start the provider's metadata
  * discovery, and only when a `$` is typed. The refiner's model is chosen on the Agent page; its
- * instructions cannot be saved until one is set.
+ * instructions can be saved independently of the model preference.
  */
 export function PromptsSettings(): ReactElement {
   const [action, setAction] = useState<PromptAction>("ask");
   const [defaults, setDefaults] = useState<AgentPromptSettings | null>(null);
-  // The model saved with the instructions (`null` until one is chosen); `undefined` until read.
-  const [refinerModel, setRefinerModel] = useState<PromptRefinementSettings["model"] | undefined>(undefined);
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const [retries, setRetries] = useState(0);
   // Another window saved the templates or the refiner: only the stored values change; a draft stays.
@@ -69,7 +68,6 @@ export function PromptsSettings(): ReactElement {
   const refiner = useDraftState<Projection>(async (instructions) => {
     // The core saves instructions and model as one value; the model is read just before saving.
     const current = await promptRefinementSettings();
-    setRefinerModel(current.model);
     await savePromptRefinementSettings(refinementToSave(current, sourceOf(instructions)));
   }, sameInstructions);
   const loadComment = comment.load;
@@ -100,7 +98,6 @@ export function PromptsSettings(): ReactElement {
         setDefaults(prompts);
         loadComment(prompts.templates);
         loadRefiner(projectBody(refinement.instructions, located));
-        setRefinerModel(refinement.model);
         setSkillFailure(failure);
       })
       .catch((error: unknown) => {
@@ -173,19 +170,6 @@ export function PromptsSettings(): ReactElement {
     );
   };
 
-  const modelNote =
-    refinerModel === undefined ? null : refinerModel === null ? (
-      <InlineNotice severity="warning">
-        Choose a model for the prompt refiner under Models on the Agent page. Instructions cannot be saved
-        until one is set.
-      </InlineNotice>
-    ) : (
-      <p className="settings-caption">
-        Uses {refinerModel.model.model_id} with {refinerModel.reasoning_effort} reasoning. Change it on the
-        Agent page.
-      </p>
-    );
-
   return (
     <SettingsPage
       title="Prompts"
@@ -201,100 +185,106 @@ export function PromptsSettings(): ReactElement {
         />
       }
     >
-      <div className="settings-heading">
-        <h3>Comment prompts</h3>
-        <InfoButton
-          title="About comment prompts"
-          details={
+      <SettingsSection
+        title="Comment prompts"
+        description="The wording behind Ask, Request edit and Steer."
+        info={{
+          title: "About comment prompts",
+          details:
             defaults === null
               ? commentPromptsInfo
-              : `${commentPromptsInfo} Configuration file: ${defaults.file_path}`
-          }
-        />
-      </div>
-      {loadFailure !== null && (
-        <div className="settings-row-notice">
-          <InlineNotice>{loadFailure}</InlineNotice>
-          <Button
-            onClick={() => {
-              setRetries((count) => count + 1);
-            }}
-          >
-            Retry
-          </Button>
-        </div>
-      )}
-      {templates !== null && defaults !== null && (
-        <>
-          <SegmentedControl<PromptAction>
-            label="Action"
-            segments={promptActions}
-            value={action}
-            disabled={comment.saving}
-            onChange={(next) => {
-              setAction(next);
-              setPreview(null);
-              setPreviewFailure(null);
-            }}
-          />
-          <textarea
-            className="settings-code-editor"
-            aria-label={`${actionLabel} prompt template`}
-            spellCheck={false}
-            disabled={comment.saving}
-            value={text}
-            onChange={(event) => {
-              editTemplate(event.target.value);
-            }}
-          />
-          <div className="settings-actions">
+              : `${commentPromptsInfo} Configuration file: ${defaults.file_path}`,
+        }}
+      >
+        {loadFailure !== null && (
+          <div className="settings-row-notice">
+            <InlineNotice>{loadFailure}</InlineNotice>
             <Button
-              disabled={comment.saving}
               onClick={() => {
-                setPreview(null);
-                setPreviewFailure(null);
-                editComment(defaults.defaults);
+                setRetries((count) => count + 1);
               }}
             >
-              Restore all defaults
-            </Button>
-            <span className="settings-spacer" />
-            <Button disabled={comment.saving || previewing} onClick={showPreview}>
-              {previewing ? "Rendering…" : "Preview sample"}
+              Retry
             </Button>
           </div>
-          {preview !== null && (
-            <pre className="settings-preview" role="region" aria-label="Rendered sample prompt" tabIndex={0}>
-              {preview.text}
-            </pre>
-          )}
-          {previewFailure !== null && <InlineNotice>{previewFailure}</InlineNotice>}
-        </>
-      )}
-      <hr className="settings-rule" />
+        )}
+        {templates !== null && defaults !== null && (
+          <>
+            <SegmentedControl<PromptAction>
+              label="Action"
+              segments={promptActions}
+              value={action}
+              disabled={comment.saving}
+              onChange={(next) => {
+                setAction(next);
+                setPreview(null);
+                setPreviewFailure(null);
+              }}
+            />
+            <textarea
+              className="settings-code-editor"
+              aria-label={`${actionLabel} prompt template`}
+              spellCheck={false}
+              disabled={comment.saving}
+              value={text}
+              onChange={(event) => {
+                editTemplate(event.target.value);
+              }}
+            />
+            <div className="settings-actions">
+              <Button
+                disabled={comment.saving}
+                onClick={() => {
+                  setPreview(null);
+                  setPreviewFailure(null);
+                  editComment(defaults.defaults);
+                }}
+              >
+                Restore all defaults
+              </Button>
+              <span className="settings-spacer" />
+              <Button disabled={comment.saving || previewing} onClick={showPreview}>
+                {previewing ? "Rendering…" : "Preview sample"}
+              </Button>
+            </div>
+            {preview !== null && (
+              <pre
+                className="settings-preview"
+                role="region"
+                aria-label="Rendered sample prompt"
+                tabIndex={0}
+              >
+                {preview.text}
+              </pre>
+            )}
+            {previewFailure !== null && <InlineNotice>{previewFailure}</InlineNotice>}
+          </>
+        )}
+      </SettingsSection>
 
-      <div className="settings-heading">
-        <h3>Prompt refiner</h3>
-        <InfoButton title="About refiner instructions" details={refinerInfo} />
-      </div>
-      {refiner.value !== null && (
-        <>
-          <SkillInput
-            editor={instructionsEditor}
-            projection={refiner.value}
-            disabled={refiner.saving}
-            label="Prompt refiner instructions"
-            placeholder=""
-            catalog={personalSkills}
-            focusRequest={0}
-            submitsOnReturn={false}
-            onSend={() => undefined}
-            onFailure={setSkillFailure}
-          />
-          {skillFailure !== null && <InlineNotice>{skillFailure}</InlineNotice>}
-          {modelNote}
-        </>
-      )}
+      <SettingsSection
+        title="Prompt refiner"
+        description="The instructions the refiner follows when it rewrites a draft."
+        info={{ title: "About refiner instructions", details: refinerInfo }}
+      >
+        {refiner.value !== null && (
+          <>
+            <SkillInput
+              editor={instructionsEditor}
+              projection={refiner.value}
+              disabled={refiner.saving}
+              label="Prompt refiner instructions"
+              placeholder=""
+              catalog={personalSkills}
+              focusRequest={0}
+              submitsOnReturn={false}
+              onSend={() => undefined}
+              onFailure={setSkillFailure}
+            />
+            {skillFailure !== null && <InlineNotice>{skillFailure}</InlineNotice>}
+          </>
+        )}
+      </SettingsSection>
     </SettingsPage>
   );
 }

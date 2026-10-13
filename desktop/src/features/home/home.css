@@ -1,20 +1,25 @@
 /*
- * Home and a project's page (SPEC-014 D6, D11, option C): one centered column, at most 640 wide,
- * with the title and New specification…, the start composer as a card, then the "Waiting for
- * you" strip (a project page: the project's discussions). It sits where the reader is. The
- * sidebar's Home row is here too, so the two share one definition of "Home".
+ * Home and a project's page (SPEC-015 REQ-096): one centered column with the title, the start
+ * composer as a card, then lists of two-line rows (Needs you, Working, Shared with you, Continue;
+ * a project page: its specifications as a table, and its discussions), centred and growing with the
+ * window rather than spanning it. Everything in the column shares its text edge; only the hover
+ * background of a row reaches 8 px past it. It sits where the reader is. The sidebar's Home row is here too, so the
+ * two share one definition of "Home".
  */
 .home {
   justify-content: flex-start;
-  padding-top: 15vh;
+  /* Prototype `.pg`: 32 px above, 36 px at the sides, 60 px below. */
+  padding: var(--space-7) 36px 60px;
 }
 
 .home-column {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-6);
   width: 100%;
-  max-width: 640px;
+  /* Grows with the window, about three quarters of the content, between a reading width and a cap. */
+  max-width: clamp(640px, 75%, 1040px);
+  margin-inline: auto;
 }
 
 .home-heading {
@@ -24,28 +29,37 @@
   justify-content: space-between;
 }
 
-.home-heading-actions {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
+.home-heading-text {
+  min-width: 0;
+}
+
+/* The project's folder under its name. */
+.home-path {
+  margin: var(--space-1) 0 0;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-secondary);
 }
 
 .home-title {
   margin: 0;
-  font-size: var(--font-size-title2);
+  font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
 }
 
-/* The start composer: the discussion composer as a card, its project the first control of its row. */
-.home-start-composer {
-  margin-top: var(--space-3);
+/* "2 need you · 2 working" under the title (prototype `.pg .sub`). */
+.home-subtitle {
+  margin: 2px 0 0;
+  color: var(--color-text-secondary);
 }
 
+/* The start composer: the discussion composer as a card (prototype `.startc`), its project the first control of its row. */
 .home-start-composer .composer[data-presentation="start"] {
-  padding: var(--space-3);
+  gap: var(--space-3);
+  padding: var(--space-3-5);
   background: var(--color-content);
   border: 1px solid var(--color-separator);
-  border-radius: var(--radius-large);
+  border-radius: var(--radius-popover);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
 
 /* Holds the card's usual height while its composer opens, so the page does not jump. */
@@ -53,7 +67,7 @@
   min-height: 120px;
 }
 
-/* The project pop-up: a compact borderless control, the folder glyph, the name and a chevron. */
+/* The project pop-up (prototype `.chip`): a small bordered pill with the name and a chevron. */
 .home-project-selector {
   display: inline-flex;
   flex: 0 1 auto;
@@ -68,13 +82,13 @@
   align-items: center;
   min-width: 0;
   height: var(--size-control-height);
-  padding: 0 var(--space-2);
+  padding: 0 9px;
   font: inherit;
   font-size: var(--font-size-caption);
-  color: var(--color-text);
+  color: var(--color-text-secondary);
   background: transparent;
-  border: 0;
-  border-radius: var(--radius-medium);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-pill);
   cursor: default;
 }
 
@@ -85,7 +99,8 @@
 
 .home-project-button:hover,
 .home-project-button[aria-expanded="true"] {
-  background: var(--color-borderless-hover);
+  color: var(--color-text);
+  border-color: var(--color-text-tertiary);
 }
 
 .home-project-button:focus-visible {
@@ -100,11 +115,284 @@
   white-space: nowrap;
 }
 
+/* The empty line shares the title's text edge. */
 .home-empty {
-  margin: var(--space-6) 0 0;
-  padding: 0 var(--space-3);
+  margin: 0;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
+}
+
+/*
+ * Home's lists: one column under the composer, and from a content width of 1100 px two columns
+ * (prototype `.cols`, 1.35 : 1 with a 28 px gap): what needs you and what runs, beside what was
+ * shared with you and what to continue.
+ */
+.home-lanes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+
+@container content (width >= 1100px) {
+  .home-lanes {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    column-gap: 28px;
+  }
+}
+
+.home-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+}
+
+.home-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.home-section-title {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--size-control-height-small);
+  margin: 0;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+}
+
+.home-section-count {
+  font-weight: var(--font-weight-regular);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-tertiary);
+}
+
+/* The rows keep 8 px of padding for their hover background; the container takes it back so their text lines up with the heading. */
+.home-rows {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  margin: 0 calc(-1 * var(--space-3));
+  list-style: none;
+}
+
+/* A row: its kind or state, the row itself (title and caption) and the control that resolves it. */
+.home-row-line {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: 28px;
+  padding: calc(var(--space-3) + 1px) var(--space-3);
+  border-radius: var(--radius-medium);
+}
+
+.home-row-line:hover {
+  background: var(--color-row-hover);
+}
+
+.home-row-kind {
+  display: inline-flex;
+  flex: 0 0 auto;
+  justify-content: flex-start;
+  min-width: 64px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-accent);
+  white-space: nowrap;
+}
+
+.home-row-kind:empty {
+  display: none;
+}
+
+/* A Working row's state: the spinner and the reported working time ("0:42"). */
+.home-row-working {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.home-row-kind[data-attention="Question"] {
+  color: var(--attention);
+}
+
+.home-row-kind[data-attention="RunFailed"] {
+  color: var(--color-error);
+}
+
+.home-row-kind[data-attention="QueuePaused"] {
+  color: var(--color-warning);
+}
+
+.home-row-main {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-items: stretch;
+  justify-content: center;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+
+/* A row whose whole line is the control (Continue, a specification): the line takes the hover. */
+button.home-row-line {
+  width: 100%;
+  font: inherit;
+  color: var(--color-text);
+  text-align: start;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+
+button.home-row-line:focus-visible,
+.home-row-main:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.home-row-line[data-unavailable="true"] .home-row-title {
+  color: var(--color-text-secondary);
+}
+
+.home-row-title {
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-row-caption {
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-caption);
+  color: var(--color-text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The question of a row, answered under it. */
+.home-row-answer {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+
+/* A project page's specifications: Name, Last activity, Needs you, Changes to review. */
+.home-table {
+  table-layout: fixed;
+  width: calc(100% + 2 * var(--space-3));
+  margin: 0 calc(-1 * var(--space-3));
+  border-collapse: collapse;
+}
+
+.home-table th {
+  padding: var(--space-2-5) var(--space-3);
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  text-align: start;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.home-table td {
+  padding: var(--space-3);
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.home-table .home-table-activity {
+  width: 7.5rem;
+}
+
+td.home-table-activity {
+  color: var(--color-text-secondary);
+}
+
+.home-table .home-table-needs-you {
+  width: 6rem;
+}
+
+.home-table .home-table-changes {
+  width: 9rem;
+}
+
+td.home-table-needs-you {
+  font-weight: var(--font-weight-semibold);
+  color: var(--attention);
+}
+
+td.home-table-changes {
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-accent);
+}
+
+/* The row is one control: the name's button stretches over it. */
+.home-table tbody tr {
+  position: relative;
+}
+
+.home-table tbody tr:hover td {
+  background: var(--color-row-hover);
+}
+
+.home-table-open {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  font: inherit;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  background: none;
+  border: 0;
+  cursor: default;
+}
+
+.home-table-open::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+}
+
+.home-table-open:focus-visible {
+  outline: none;
+}
+
+.home-table tbody tr:has(.home-table-open:focus-visible) {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: -2px;
+}
+
+.home-table-open[data-unavailable="true"] {
+  color: var(--color-text-secondary);
+}
+
+.home-table-working {
+  margin-left: var(--space-2-5);
+  vertical-align: middle;
 }
 
 /* A project discussion over the page's width, like the Discussions view's thread column. */
@@ -112,32 +400,7 @@
   flex: 1 1 auto;
 }
 
-.home-waiting {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  margin-top: var(--space-6);
-}
-
-.home-waiting-heading {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  min-height: var(--size-control-height-small);
-  padding: 0 var(--space-3);
-}
-
-.home-waiting-heading h2 {
-  margin: 0;
-  font-size: var(--font-size-caption);
-  font-weight: var(--font-weight-semibold);
-  color: var(--color-text-secondary);
-}
-
-.home-waiting-spacer {
-  flex: 1 1 auto;
-}
-
+/* The rows Agent status draws (InboxRow). */
 .home-waiting-list {
   display: flex;
   flex-direction: column;
@@ -214,7 +477,7 @@
   width: 8px;
   height: 8px;
   background: var(--color-accent);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 .home-waiting-time {
@@ -242,7 +505,7 @@
   align-items: center;
   min-height: var(--size-row-height);
   margin: 0 var(--space-3) var(--space-1);
-  padding: 0 var(--space-1);
+  padding: 0 var(--space-3);
   font: inherit;
   color: var(--color-text);
   text-align: start;
@@ -258,17 +521,12 @@
 }
 
 .sidebar-home-row[data-selected="true"] {
+  font-weight: var(--font-weight-medium);
   background: var(--color-selection-inactive);
 }
 
 .sidebar-home-row[data-selected="true"]:focus-visible {
   background: var(--color-selection-active);
-}
-
-.sidebar-home-icon {
-  display: inline-flex;
-  flex: 0 0 auto;
-  color: var(--color-text-secondary);
 }
 
 .sidebar-home-label {
@@ -278,20 +536,16 @@
 
 .sidebar-home-count {
   flex: 0 0 auto;
-  min-width: 18px;
-  padding: 0 var(--space-2);
   font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
   font-variant-numeric: tabular-nums;
   line-height: 16px;
-  color: var(--color-accent-text);
-  text-align: center;
-  background: var(--color-accent);
-  border-radius: 8px;
+  color: var(--attention);
+  text-align: end;
 }
 
 @media (forced-colors: active) {
-  .sidebar-home-row[data-selected="true"],
-  .sidebar-home-row[data-selected="true"] .sidebar-home-icon {
+  .sidebar-home-row[data-selected="true"] {
     color: HighlightText;
   }
 }

@@ -1,29 +1,113 @@
 /*
- * Settings panel, after the native Settings window (desktop/design/swift-reference/app-shell.md
- * §7: left navigation 175 wide, content padding 24; 208 here so "Storage and diagnostics" fits one line) and the design tokens. The panel is 720 x 560
- * and never taller than the window minus 48 (the window minimum is 900 x 600, so it is 552 high there), so the page content
- * scrolls inside the panel and nothing clips.
+ * The Settings view (desktop/design/v1-redesign/proposal.md 6.6): a full-window view above the
+ * workspace with its own title bar, a section list (220 wide, with the search field) and the chosen
+ * section's content, left-aligned and at most 720 wide. The content scrolls inside the view and nothing clips.
  */
 
-.settings-dialog {
-  box-sizing: border-box;
-  width: min(720px, calc(100vw - 2 * var(--space-6)));
-  height: min(560px, calc(100vh - 2 * var(--space-6)));
-  padding: 0;
-  overflow: hidden;
+.settings-view {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-dialog);
+  display: flex;
+  flex-direction: column;
+  color: var(--color-text);
+  background: var(--color-content);
 }
 
-.settings-dialog[open] {
+.settings-titlebar {
+  background: var(--color-toolbar);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.settings-view[data-chrome="overlay"] .settings-titlebar {
+  padding-left: var(--size-traffic-lights);
+}
+
+.settings-titlebar-content {
   display: flex;
+  flex: 1 1 auto;
+  gap: var(--space-3);
+  align-items: center;
+  min-width: 0;
+  padding: 0 var(--space-3);
+}
+
+.settings-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.settings-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  animation: settings-enter var(--dur-slow) var(--ease-enter);
+}
+
+@keyframes settings-enter {
+  from {
+    opacity: 0;
+    transform: scale(0.985);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-body {
+    animation: settings-fade var(--dur-fast) linear;
+  }
+}
+
+@keyframes settings-fade {
+  from {
+    opacity: 0;
+  }
 }
 
 .settings-nav {
   display: flex;
-  flex: 0 0 208px;
+  flex: 0 0 220px;
   flex-direction: column;
   box-sizing: border-box;
   background: var(--color-sidebar);
   border-right: 1px solid var(--color-separator);
+}
+
+.settings-nav .settings-search {
+  margin: var(--space-3-5) var(--space-3) 0;
+}
+
+.settings-search,
+.settings-table-search {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  height: var(--size-toolbar-item);
+  padding: 0 var(--space-2-5);
+  color: var(--color-text-tertiary);
+  background: var(--color-field);
+  border: 0.5px solid var(--color-field-border);
+  border-radius: var(--radius-medium);
+  box-shadow: var(--shadow-inset);
+}
+
+.settings-search:focus-within,
+.settings-table-search:focus-within {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+.settings-search input,
+.settings-table-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  outline: 0;
 }
 
 /* The list is the focus target, so it fills the navigation to its bottom edge. */
@@ -38,6 +122,19 @@
   gap: var(--space-3);
   align-items: center;
   font-size: var(--font-size-body);
+}
+
+/* Section rows are single lines, 28 px tall. */
+.settings-nav .ps-list-row {
+  display: flex;
+  align-items: center;
+  padding-block: 0;
+  padding-inline: var(--space-3);
+}
+
+.settings-nav .ps-list-row > .settings-nav-row {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 /* One line; a title too long for a narrower navigation is cut with an ellipsis and has a tooltip. */
@@ -63,13 +160,18 @@
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  justify-content: space-between;
-  padding: var(--space-6) var(--space-6) var(--space-5);
+  max-width: calc(720px + 80px);
+  padding: 26px 40px var(--space-5);
+}
+
+.settings-empty {
+  margin: var(--space-6);
+  color: var(--color-text-secondary);
 }
 
 .settings-header h2 {
   margin: 0;
-  font-size: var(--font-size-title3);
+  font-size: var(--font-size-title);
   font-weight: var(--font-weight-semibold);
 }
 
@@ -88,7 +190,7 @@
 .settings-page-scroll {
   flex: 1 1 auto;
   min-height: 0;
-  padding: 0 var(--space-6) var(--space-6);
+  padding: 0 40px 60px;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
@@ -99,20 +201,51 @@
 }
 
 .settings-pane-body {
+  max-width: 720px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-7);
   font-size: var(--font-size-body);
 }
 
-.settings-lead,
-.settings-body,
-.settings-caption,
-.settings-note {
+/*
+ * A section: the heading, one muted line, then its content. Rows sit flush under each other (their
+ * hairlines separate them); every other block of a section is set off from what is above it.
+ */
+.settings-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section > :not(.settings-section-header, .settings-section-description, .settings-row, :empty) {
+  margin-top: var(--space-4);
+}
+
+.settings-section-header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  min-height: var(--size-control-height);
+}
+
+.settings-section-header h3 {
+  margin: 0;
+  font-size: var(--font-size-title3);
+  font-weight: var(--font-weight-semibold);
+}
+
+.settings-section-description {
+  margin: var(--space-1) 0 var(--space-3);
+  font-size: var(--font-size-caption);
+  line-height: 16px;
+  color: var(--color-text-secondary);
+}
+
+.settings-text,
+.settings-caption {
   margin: 0;
 }
 
-.settings-lead,
 .settings-secondary,
 .settings-caption {
   color: var(--color-text-secondary);
@@ -122,29 +255,13 @@
   font-size: var(--font-size-caption);
 }
 
-.settings-note {
-  display: flex;
-  gap: var(--space-3);
-  align-items: center;
-  font-size: var(--font-size-callout);
-  color: var(--color-text-secondary);
-}
-
-.settings-rule {
-  width: 100%;
-  margin: 0;
-  border: 0;
-  border-top: 1px solid var(--color-separator);
-}
-
 .settings-heading {
   display: flex;
   gap: var(--space-3);
   align-items: center;
 }
 
-.settings-heading h3,
-.settings-subheading {
+.settings-heading h3 {
   margin: 0;
   font-size: var(--font-size-body);
   font-weight: var(--font-weight-semibold);
@@ -165,35 +282,6 @@
   margin: 0;
   min-width: 0;
   user-select: text;
-}
-
-/* A path is one line: its start is shortened first and the last two segments stay (PathText). */
-.settings-path {
-  display: flex;
-  min-width: 0;
-  font-family: var(--font-family-mono);
-  font-size: var(--font-size-callout);
-  white-space: pre;
-  user-select: text;
-}
-
-.settings-path-head,
-.settings-path-tail {
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed));
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.settings-path-head {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-/* The tail keeps its full text unless it alone is wider than the line. */
-.settings-path-tail {
-  flex: 0 0 auto;
-  max-width: 100%;
 }
 
 .settings-list {
@@ -245,126 +333,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Appearance cards: height 88, inner radius 8, outer ring radius 12 (2 accent when selected). */
-.appearance-choices {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: var(--space-5);
-}
-
-.appearance-choice {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  align-items: stretch;
-  padding: 0;
-  font: inherit;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  cursor: default;
-}
-
-.appearance-card {
-  display: block;
-  padding: 4px;
-  border: 1px solid light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.25));
-  border-radius: 12px;
-}
-
-.appearance-choice[data-selected="true"] .appearance-card {
-  border: 2px solid var(--color-accent);
-  padding: 3px;
-}
-
-.appearance-choice:focus-visible .appearance-card {
-  outline: var(--size-focus-ring) solid var(--color-focus-ring);
-  outline-offset: 2px;
-}
-
-.appearance-label {
-  display: flex;
-  gap: 5px;
-  align-items: center;
-  justify-content: center;
-  font-size: var(--font-size-callout);
-}
-
-.appearance-choice[data-selected="true"] .appearance-label .ps-icon {
-  color: var(--color-accent);
-}
-
-.appearance-preview {
-  position: relative;
-  display: block;
-  height: 88px;
-  overflow: hidden;
-  border-radius: 8px;
-}
-
-.appearance-window {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-}
-
-.appearance-window[data-preview="light"] {
-  --preview-bar: #e8e8e8;
-  --preview-sidebar: #f0f0f0;
-  --preview-page: #ffffff;
-  --preview-line: #c9c9c9;
-}
-
-.appearance-window[data-preview="dark"] {
-  --preview-bar: #3a3a3a;
-  --preview-sidebar: #2a2a2a;
-  --preview-page: #1e1e1e;
-  --preview-line: #555555;
-}
-
-.appearance-window-bar {
-  flex: 0 0 14px;
-  background: var(--preview-bar);
-}
-
-.appearance-window-body {
-  display: flex;
-  flex: 1 1 auto;
-}
-
-.appearance-window-sidebar {
-  flex: 0 0 28%;
-  background: var(--preview-sidebar);
-}
-
-.appearance-window-page {
-  display: flex;
-  flex: 1 1 auto;
-  flex-direction: column;
-  gap: 6px;
-  padding: 10px;
-  background: var(--preview-page);
-}
-
-.appearance-window-page span {
-  display: block;
-  height: 5px;
-  background: var(--preview-line);
-  border-radius: 2px;
-}
-
-.appearance-window-page span:last-child {
-  width: 60%;
-}
-
-/* The System card shows the light window with the dark one on its right half. */
-.appearance-preview-dark-half {
-  position: absolute;
-  inset: 0;
-  clip-path: inset(0 0 0 50%);
-}
-
 .settings-export-result {
   display: flex;
   gap: var(--space-3);
@@ -385,24 +353,41 @@
   margin: 0;
 }
 
-.settings-status:empty {
-  margin-top: calc(-1 * var(--space-4));
-}
-
 /*
- * A setting row: label, control, info column (20) and a status column of fixed width, so a status
- * appearing never moves the control. A failed write adds a notice with Retry under the row.
+ * A setting row: the label with its info icon and save status, then the control flush with the end
+ * of the section, so a status appearing never moves the control. A hairline closes the row. A
+ * failed write adds a notice with Retry under the row.
  */
 .settings-row {
   display: grid;
   /*
-   * The label takes its full width (one line) while the window allows, and wraps at its longest
-   * word before it would overflow; the control column shrinks, so the two never overlap.
+   * Every row aligns its controls in the same column; long labels wrap within the remaining room.
    */
-  grid-template-columns: minmax(min-content, max-content) minmax(0, 1fr) 20px 56px;
-  column-gap: var(--space-3);
+  grid-template-columns: minmax(0, 1fr) 240px;
+  column-gap: var(--space-4);
   align-items: center;
   min-height: var(--size-row-height);
+  padding: var(--space-3-5) 0;
+  border-bottom: 1px solid var(--color-separator);
+}
+
+@media (max-width: 760px) {
+  .settings-header,
+  .settings-page-scroll {
+    padding-inline: var(--space-5);
+  }
+
+  .settings-row {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--space-3);
+  }
+}
+
+.settings-row-heading {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
 }
 
 .settings-row-label {
@@ -416,20 +401,17 @@
   justify-content: flex-end;
 }
 
-/*
- * The pop-up of a row is 250 wide, so the pop-ups of a page line up. Only a direct child: the model
- * and reasoning pop-ups nested in a model pair size themselves (.agent-model-choice).
- */
+/* The pop-up of a row is 240 wide, so the pop-ups of a page line up. */
 .settings-row-control > .ps-popup {
-  flex: 0 0 250px;
-  width: 250px;
+  flex: 0 1 240px;
+  width: 240px;
 }
 
 /* A text field of a row, like the dialogs' fields and as wide as a row's pop-up. */
 .settings-text-input {
   box-sizing: border-box;
-  flex: 0 0 250px;
-  width: 250px;
+  flex: 0 1 240px;
+  width: 240px;
   min-width: 0;
   height: var(--size-control-height);
   padding: 0 var(--space-2-5);
@@ -439,7 +421,7 @@
   background: var(--color-field);
   border: 0.5px solid var(--color-field-border);
   border-radius: var(--radius-medium);
-  box-shadow: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+  box-shadow: var(--shadow-inset);
 }
 
 .settings-text-input:focus-visible {
@@ -447,17 +429,10 @@
   outline-offset: 0;
 }
 
-.settings-row-info {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
 .settings-row-status {
   display: flex;
   gap: var(--space-2);
   align-items: center;
-  justify-content: flex-end;
   font-size: var(--font-size-caption);
   color: var(--color-text-secondary);
 }
@@ -476,7 +451,7 @@
   height: 12px;
   border: 1.5px solid var(--color-text-tertiary);
   border-top-color: var(--color-text-secondary);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
   animation: settings-spin 0.8s linear infinite;
 }
 
@@ -551,7 +526,7 @@
   width: 8px;
   height: 8px;
   background: var(--color-accent);
-  border-radius: 50%;
+  border-radius: var(--radius-round);
 }
 
 /* A short state tag after a row's label, such as "Not sandboxed" (D19). */
@@ -574,9 +549,9 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3-5) var(--space-4);
   border: 1px solid var(--color-separator);
-  border-radius: var(--radius-medium);
+  border-radius: var(--radius-field);
 }
 
 .agent-provider-line {
@@ -584,6 +559,45 @@
   gap: var(--space-3);
   align-items: center;
   min-height: var(--size-control-height);
+}
+
+/* The state dot: green when ready, the warning color when it cannot run turns, quiet otherwise. */
+.agent-provider-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  background: var(--color-text-tertiary);
+  border-radius: var(--radius-round);
+}
+
+.agent-provider-dot[data-state="ready"] {
+  background: var(--diff-add-text);
+}
+
+.agent-provider-dot[data-state="unavailable"] {
+  background: var(--color-warning);
+}
+
+/* The program's path takes the line's room; its start gives way first (PathText). */
+.agent-provider-path {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--color-text-tertiary);
+}
+
+.agent-provider-state::before {
+  margin-right: var(--space-3);
+  color: var(--color-text-tertiary);
+  content: "·";
+}
+
+.agent-provider-more {
+  font-size: var(--font-size-callout);
+}
+
+.agent-provider-more > .agent-provider-detail {
+  margin-top: var(--space-3);
 }
 
 .agent-provider-name {
@@ -629,42 +643,17 @@
   align-items: center;
 }
 
-/*
- * The model and reasoning pop-ups of a model row; the model one gets the room. The model pop-up
- * has flex-basis 0 and shrinks (min-width 0) up to its maximum width; the reasoning one keeps room
- * for its value ("Medium", "Choose...") and gives up little of it, so a narrow window never
- * pushes the pair over the info and status columns.
- */
-.agent-model-choice {
-  display: flex;
-  flex: 1 1 0;
-  gap: var(--space-3);
-  align-items: center;
+/* A default model's name or level when it is the only choice: plain text, one line. */
+.agent-model-name {
   min-width: 0;
-  max-width: calc(152px + 96px + var(--space-3));
-}
-
-.agent-model-choice > .ps-popup:nth-last-child(2) {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 152px;
-}
-
-.agent-model-choice > .ps-popup:last-child {
-  flex: 0 1 96px;
-  min-width: 88px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .agent-model-warning {
   display: inline-flex;
   color: var(--color-warning);
-}
-
-/* Offered under an unset row, at the control's edge. */
-.agent-model-copy {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: calc(-1 * var(--space-2));
 }
 
 @media (forced-colors: active) {
@@ -685,5 +674,223 @@
 
   .agent-model-warning {
     color: ButtonText;
+  }
+}
+
+/* Reading: the size stepper (prototype `.stepper`) and the live preview. */
+.settings-reading-preview {
+  margin: 14px 0 0;
+  padding: 16px 20px;
+  overflow-wrap: break-word;
+  background: var(--surface-paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-large);
+}
+
+.settings-reading-preview p {
+  margin: 0;
+}
+.settings-reading-preview-heading {
+  font-size: 1.03em;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.settings-row-description {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.settings-size-stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  overflow: hidden;
+}
+.settings-size-stepper button {
+  width: 28px;
+  height: 26px;
+  padding: 0;
+  font-size: 15px;
+  border: 0;
+  background: var(--surface-raised);
+  color: var(--text);
+}
+.settings-size-stepper button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.settings-size-stepper button:disabled {
+  color: var(--color-text-disabled);
+}
+.settings-size-stepper output {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+  line-height: 26px;
+  text-align: center;
+  font-weight: 500;
+  border-inline: 1px solid var(--line);
+}
+
+/*
+ * Tables (VS Code's Language Models list): a quiet header row, compact rows with a hover
+ * highlight, no borders between rows. The defaults table (Used for, Model, Reasoning) and
+ * the models table (show, Name, Reasoning) share them and differ only in their columns.
+ */
+.settings-table {
+  --settings-table-columns: minmax(0, 1fr) 200px 130px;
+
+  display: flex;
+  flex-direction: column;
+  font-size: var(--font-size-body);
+}
+
+.settings-table-head,
+.settings-table-row {
+  display: grid;
+  grid-template-columns: var(--settings-table-columns);
+  column-gap: var(--space-3);
+  align-items: center;
+  padding-inline: var(--space-3);
+}
+
+.settings-table-head {
+  min-height: 28px;
+  font-size: var(--font-size-caption);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text-secondary);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.settings-table-row {
+  min-height: 36px;
+  border-radius: var(--radius-medium);
+}
+
+.settings-table-row:hover {
+  background: var(--color-row-hover);
+}
+
+/* A row that is hidden from the pickers reads quieter, its controls stay usable. */
+.settings-table-row[data-hidden] .settings-table-label {
+  color: var(--color-text-tertiary);
+}
+
+.settings-table-name {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.settings-table-label {
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-table-cell {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+}
+
+.settings-table-cell > .ps-popup {
+  flex: 1 1 auto;
+  width: 100%;
+}
+
+.settings-table-notice {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: var(--space-3);
+  align-items: flex-start;
+  padding-block: var(--space-2) var(--space-3);
+}
+
+.settings-model-table {
+  --settings-table-columns: 28px minmax(0, 1fr) minmax(0, 1.4fr);
+}
+
+.settings-table-search {
+  margin-bottom: var(--space-2);
+}
+
+/* The show toggle: an eye in the accent while the model is shown, a muted crossed-out eye while hidden. */
+.settings-model-eye {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  color: var(--color-text-tertiary);
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+}
+
+.settings-model-eye[aria-pressed="true"] {
+  color: var(--color-accent);
+}
+
+.settings-model-eye:hover:not([aria-disabled="true"]) {
+  background: var(--color-borderless-hover);
+}
+
+/* The reasoning levels: small chips; a shown level is filled, a hidden one is muted. */
+.settings-reasoning-chips {
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.settings-reasoning-chip {
+  min-width: 0;
+  padding: 1px var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  line-height: 18px;
+  color: var(--color-text-tertiary);
+  cursor: default;
+  background: transparent;
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+.settings-reasoning-chip[aria-pressed="true"] {
+  color: var(--color-accent);
+  background: var(--color-accent-soft);
+  border-color: transparent;
+}
+
+.settings-reasoning-chip:hover:not([aria-disabled="true"]) {
+  color: var(--color-text);
+}
+
+.settings-reasoning-chip[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
+  color: var(--color-accent);
+}
+
+/* Refused by the core or saving: drawn disabled, still focusable (and its tooltip reachable). */
+.settings-model-eye[aria-disabled="true"],
+.settings-reasoning-chip[aria-disabled="true"] {
+  opacity: 0.5;
+}
+
+.settings-model-eye:focus-visible,
+.settings-reasoning-chip:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 1px;
+}
+
+@media (forced-colors: active) {
+  .settings-reasoning-chip[aria-pressed="true"] {
+    color: HighlightText;
+    background: Highlight;
+    forced-color-adjust: none;
   }
 }

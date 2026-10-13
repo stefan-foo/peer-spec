@@ -1,6 +1,6 @@
 import type { ProjectRow } from "../../generated/bindings";
 import { Icon } from "../../components";
-import { type RepositoryEntry, footerTitle, worktreeLabel } from "./repositoryModel";
+import { type RepositoryEntry, footerTitle } from "./repositoryModel";
 
 interface RepositoryFooterProps {
   project: ProjectRow;
@@ -9,9 +9,9 @@ interface RepositoryFooterProps {
 }
 
 /**
- * The sidebar's Git control for the current project (the native `RepositorySidebarControl`):
- * location icon, the checkout, an orange dot for local changes and a chevron. It opens the Git
- * browser. Absent when the project is outside Git; unavailable Git shows as `Git unavailable`.
+ * The sidebar's Git control for the current project (prototype `.nav-foot .br`): the branch icon,
+ * the checkout and an orange dot for local changes, with the theme menu right after it. It opens
+ * the Git browser. Absent when the project is outside Git; unavailable Git shows as `Git unavailable`.
  */
 export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterProps) {
   const title = footerTitle(entry);
@@ -34,26 +34,6 @@ export function RepositoryFooter({ project, entry, onOpen }: RepositoryFooterPro
       </span>
       <span className="sidebar-footer-label">{title}</span>
       {hasChanges && <span className="repository-changes-dot" role="img" aria-label="Local changes" />}
-      <Icon name="disclosure" size={9} />
     </button>
-  );
-}
-
-/** The project-row badge: where the checkout is (main or linked worktree) and what it has out. */
-export function WorktreeBadge({ entry }: { entry: RepositoryEntry }) {
-  const { snapshot } = entry;
-  if (snapshot === null || snapshot === undefined) {
-    return null;
-  }
-  const label = worktreeLabel(snapshot);
-  return (
-    <span
-      className="tree-badge"
-      role="img"
-      title={`${label}\n${snapshot.root}`}
-      aria-label={`${label}, ${snapshot.root}`}
-    >
-      <Icon name="branch" size={12} />
-    </span>
   );
 }

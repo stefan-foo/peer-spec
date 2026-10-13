@@ -9,7 +9,6 @@ import {
   modeLabel,
   offeredModes,
   placeholderFor,
-  selectedProviderName,
   sendAdvice,
   sendUnavailableMessage,
 } from "./composerAdvice";
@@ -95,7 +94,7 @@ describe("sendAdvice", () => {
   it("shows the core's reason and holds an Ask back with it", () => {
     const advice = advise({ state: { ...readyState, send_unavailable: "ProviderNotConfigured" } });
     expect(advice.canSend).toBe(false);
-    expect(advice.notice).toBe("Codex is not set up. Configure it in Settings before sending.");
+    expect(advice.notice).toBe("The agent is not set up. Configure it in Settings before sending.");
     expect(advice.help).toBe(advice.notice);
   });
 
@@ -114,7 +113,7 @@ describe("sendAdvice", () => {
     expect(advise({ projection: { text: "  \n", mentions: [] } }).canSend).toBe(false);
     expect(advise({ posting: true }).canSend).toBe(false);
     const discovering = advise({}, true);
-    expect(discovering).toMatchObject({ canSend: false, notice: "Loading available Codex models…" });
+    expect(discovering).toMatchObject({ canSend: false, notice: "Loading available agent models…" });
   });
 
   it("queues for the turn in progress, and waits for the answer first", () => {
@@ -164,9 +163,9 @@ describe("Continue conversation", () => {
 
   it("acts on the newest posted comment when an Ask or Agent composer is empty", () => {
     expect(advise(empty)).toMatchObject({ canSend: true, resume: true });
-    expect(advise({ ...empty, mode: "ask" }).help).toBe("Ask Codex about your latest comment");
+    expect(advise({ ...empty, mode: "ask" }).help).toBe("Ask the agent about your latest comment");
     expect(advise({ ...empty, mode: "agent" }).help).toBe(
-      "Ask Codex to propose changes from your latest comment",
+      "Ask the agent to propose changes from your latest comment",
     );
   });
 
@@ -219,17 +218,17 @@ describe("wording", () => {
       "The agent is unavailable: missing",
     );
     expect(sendUnavailableMessage({ ModeChangePending: { selected_mode: "SingleWorker" } })).toContain(
-      "Switching to Single worker.",
+      "Switching to One session.",
     );
     expect(sendUnavailableMessage({ EffortUnsupported: { model: "m", effort: "x" } })).toBe(
       "Choose a supported reasoning effort for this model.",
     );
   });
 
-  it("calls the agent mode Submit work when the worker takes the draft", () => {
-    expect(modeLabel("agent", { ...readyState, editing_action: "SubmitWork" })).toBe("Submit work");
-    expect(modeLabel("agent", readyState)).toBe("Agent");
-    expect(modeLabel("ask", null)).toBe("Ask");
+  it("keeps Ask/Edit names independent of the session destination", () => {
+    expect(modeLabel("agent")).toBe("Edit");
+    expect(modeLabel("comment")).toBe("Comment");
+    expect(modeLabel("ask")).toBe("Ask");
   });
 
   it("asks for a specification in a project discussion's Agent mode", () => {
@@ -237,17 +236,8 @@ describe("wording", () => {
     expect(placeholderFor("agent", readyState)).toBe("Describe the change you want");
   });
 
-  it("names the selected provider in the Ask prompt, not Codex by default", () => {
-    expect(placeholderFor("ask", readyState, false, "Claude Code")).toBe("Ask Claude Code about this");
+  it("words the Ask prompt without a provider name", () => {
     expect(placeholderFor("ask", readyState)).toBe("Ask the agent about this");
-  });
-
-  it("takes the provider from the discussion's choice, then the core's selection, then the default", () => {
-    const claude = { provider: "ClaudeCode" } as const;
-    const codex = { provider: "Codex" } as const;
-    expect(selectedProviderName(claude, codex, codex)).toBe("Claude Code");
-    expect(selectedProviderName(undefined, null, codex)).toBe("Codex");
-    expect(selectedProviderName(undefined, null, undefined)).toBe("the agent");
   });
 
   it("offers Agent only where the core offers it, and keeps a saved Agent choice listed", () => {

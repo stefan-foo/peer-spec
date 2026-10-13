@@ -6,6 +6,7 @@ import {
   enforcementLabel,
   isActiveStatus,
   questionTitle,
+  showsRunLine,
   statusLabel,
   steeringLabel,
   suggestedNothing,
@@ -26,8 +27,8 @@ const everyStatus: readonly AgentRunStatus[] = [
 describe("run status", () => {
   it("names every core state as the native app does", () => {
     expect(everyStatus.map(statusLabel)).toEqual([
-      "Preparing Codex",
-      "Codex is working",
+      "Preparing the agent",
+      "The agent is working",
       "Waiting for your answer",
       "Completed",
       "Stopped",
@@ -53,7 +54,7 @@ describe("steering and answers", () => {
   it("does not call queued or sent steering delivered, and tells uncertainty to check first", () => {
     expect(steeringLabel("Queued")).toBe("Queued");
     expect(steeringLabel("Sending")).toBe("Sending");
-    expect(steeringLabel("Delivered")).toBe("Delivered to Codex");
+    expect(steeringLabel("Delivered")).toBe("Delivered to the agent");
     expect(steeringLabel("Uncertain")).toContain("check before another action");
   });
 
@@ -69,8 +70,8 @@ describe("steering and answers", () => {
       questions: [],
       ...flags,
     });
-    expect(questionTitle(request({ is_blocking: true }), true)).toBe("Answer to continue");
-    expect(questionTitle(request({}), true)).toBe("Answer to continue");
+    expect(questionTitle(request({ is_blocking: true }), true)).toBe("The agent is waiting for your answer");
+    expect(questionTitle(request({}), true)).toBe("The agent is waiting for your answer");
     expect(questionTitle(request({ is_blocking: false, is_async_message: true }), true)).toBe(
       "Answer when ready · agent is continuing",
     );
@@ -95,5 +96,19 @@ describe("enforcement labels", () => {
     expect(enforcementLabel("OsEnforced")).toBe("OS-enforced");
     expect(enforcementLabel("NotSandboxed")).toBe("Not sandboxed");
     expect(enforcementLabel("ProviderEnforced")).toBe("Provider-enforced");
+  });
+});
+
+describe("showsRunLine", () => {
+  it("leaves a completed or working run to the work line until containment is recorded", () => {
+    expect(showsRunLine("Completed", false)).toBe(false);
+    expect(showsRunLine("Running", false)).toBe(false);
+    expect(showsRunLine("Completed", true)).toBe(true);
+  });
+
+  it("always states a run that waits, failed, stopped or was interrupted", () => {
+    for (const status of ["Preparing", "WaitingForAnswers", "Failed", "Stopped", "Interrupted"] as const) {
+      expect(showsRunLine(status, false)).toBe(true);
+    }
   });
 });

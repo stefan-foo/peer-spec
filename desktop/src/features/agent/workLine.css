@@ -1,0 +1,147 @@
+/*
+ * The work line (prototype .work): a disclosure in tertiary text, accent while the agent works, with
+ * a chevron that turns 90 degrees when opened and the steps as a list ruled at the left.
+ */
+.agent-work-line {
+  margin: 2px 0 var(--space-3);
+  font-size: 12.5px;
+  color: var(--color-text-tertiary);
+}
+
+.agent-work-line[data-active] {
+  color: var(--color-accent);
+}
+
+.agent-work-line summary {
+  display: inline-flex;
+  gap: var(--space-2-5);
+  align-items: center;
+  max-width: 100%;
+  padding: var(--space-1) var(--space-2) var(--space-1) 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+  list-style: none;
+  border-radius: var(--radius-small);
+}
+
+.agent-work-line summary::-webkit-details-marker {
+  display: none;
+}
+
+.agent-work-line summary:hover {
+  color: var(--color-text);
+}
+
+.agent-work-line summary:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+}
+
+.agent-work-chevron {
+  display: inline-flex;
+  flex: none;
+  transition: transform var(--dur-fast) var(--ease-move);
+}
+
+.agent-work-line details[open] > summary .agent-work-chevron {
+  transform: rotate(90deg);
+}
+
+.agent-work-line ol {
+  display: grid;
+  gap: 5px;
+  padding: 0 0 0 12px;
+  margin: 4px 0 0 5px;
+  list-style: none;
+  border-left: 1px solid var(--line);
+}
+
+/* A step: the verb column ("Read", "Searched"), the path in monospace, then its meta. */
+.agent-work-line li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--color-text-secondary);
+}
+
+.agent-work-verb {
+  flex: none;
+  min-width: 58px;
+  color: var(--text-3);
+}
+
+.agent-work-line li code {
+  min-width: 0;
+  overflow: hidden;
+  font: 11.5px var(--font-family-mono);
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-work-line li[data-thought] .agent-work-text {
+  flex: 1 1 0;
+  min-width: 0;
+  font-style: italic;
+  line-height: 1.45;
+  color: var(--text-3);
+}
+
+.agent-work-line li p {
+  flex-basis: 100%;
+  margin: 2px 0 0 64px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.agent-work-line li small {
+  font-size: 11.5px;
+  color: var(--color-text-tertiary);
+}
+
+/* New steps slide in and the step the agent is on shimmers; Reduce Motion keeps them still. */
+@media (prefers-reduced-motion: no-preference) {
+  .agent-work-line li {
+    animation: agent-work-step-in 160ms var(--ease-enter);
+  }
+
+  .agent-work-line li[data-live] code,
+  .agent-work-line li[data-live] .agent-work-text {
+    color: transparent;
+    background: linear-gradient(90deg, var(--text-3) 0%, var(--text) 50%, var(--text-3) 100%);
+    background-size: 200% 100%;
+    background-clip: text;
+    animation: agent-work-shimmer 1.4s linear infinite;
+  }
+}
+
+@keyframes agent-work-shimmer {
+  from {
+    background-position: 100% 0;
+  }
+
+  to {
+    background-position: -100% 0;
+  }
+}
+
+@keyframes agent-work-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-work-chevron {
+    transition: none;
+  }
+}

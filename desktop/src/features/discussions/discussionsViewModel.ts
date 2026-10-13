@@ -1,40 +1,11 @@
-import type { DiscussionSummary, Draft } from "../../generated/bindings";
+import type { DiscussionScope, DiscussionSummary, Draft } from "../../generated/bindings";
 
 /**
- * Presentation of a specification's two views (desktop/DESIGN.md, improvement 67): Document, the
- * reader at full width, and Discussions, the one list of every discussion of the specification
- * beside one thread. Which discussions need the person, which are open and in what order is the
+ * Presentation of the Discussions panel's list (SPEC-015 REQ-089): the one list of every discussion
+ * of the specification. Which discussions need the person, which are open and in what order is the
  * core's (`discussion_summaries` with its filters); this file only groups what the core returned,
- * removes a discussion the earlier group already holds, and decides the layout for a width.
+ * removes a discussion the earlier group already holds, and keeps the rows of the chosen place.
  */
-
-/** The view of a specification that the content area shows. */
-export type SpecificationView = "document" | "discussions";
-
-/** The view each specification was left in; a specification not in the map shows Document. */
-export type SpecificationViews = ReadonlyMap<string, SpecificationView>;
-
-/** The view `specificationId` shows: the one it was left in, else Document. */
-export function viewOf(views: SpecificationViews, specificationId: string | null): SpecificationView {
-  return specificationId === null ? "document" : (views.get(specificationId) ?? "document");
-}
-
-/** `views` with `specificationId` showing `view`; the same map when nothing changes. */
-export function withView(
-  views: SpecificationViews,
-  specificationId: string,
-  view: SpecificationView,
-): SpecificationViews {
-  if (viewOf(views, specificationId) === view) return views;
-  const next = new Map(views);
-  next.set(specificationId, view);
-  return next;
-}
-
-/** The other view: Ctrl+Shift+D and the Discussions tab switch between the two. */
-export function toggledView(view: SpecificationView): SpecificationView {
-  return view === "document" ? "discussions" : "document";
-}
 
 /** The groups of the list, in their order. */
 export type DiscussionGroup = "needsYou" | "open" | "resolved";
@@ -104,33 +75,56 @@ export function groupHeadingAt(entries: ReadonlyArray<DiscussionEntry>, index: n
 }
 
 /**
- * The entry the view selects when it has no selection: the first row (the first that needs the
- * person, else the newest open one), so the thread column is never empty while there are rows.
- */
-export function firstEntryId(entries: ReadonlyArray<DiscussionEntry>): string | null {
-  const first = entries[0];
-  return first === undefined ? null : entryId(first);
-}
-
-/**
- * The Discussions tab's count of the discussions that need the person: the loaded rows, with "+"
+ * The panel toggle's count of the discussions that need the person: the loaded rows, with "+"
  * when the core has more pages; `null` (no pill) when none needs the person.
  */
 export function needsYouCountLabel(count: number, hasMore: boolean): string | null {
+  return countLabel(count, hasMore);
+}
+
+/** A count of loaded rows, with "+" when the core has more pages; `null` when there are none. */
+export function countLabel(count: number, hasMore: boolean): string | null {
   if (count === 0) return null;
   return hasMore ? `${String(count)}+` : String(count);
 }
 
-/** Below this content width the view is one column: the list, or the thread with a Back control. */
-export const singleColumnBelow = 760;
-/** Content at least this wide gives the list its wider default. */
-const wideContent = 1100;
+/**
+ * How many discussions the panel's title counts: the open ones, among them those that need the
+ * person, each once (the `Open` pages do not exclude the `NeedsAttention` ones they overlap).
+ */
+export function openDiscussionCount(
+  needsYou: ReadonlyArray<DiscussionSummary>,
+  open: ReadonlyArray<DiscussionSummary>,
+): number {
+  return new Set([...needsYou, ...open].map((summary) => summary.id)).size;
+}
 
-/** How the Discussions view lays out its list and thread in `contentWidth` pixels. */
-export type DiscussionsLayout = { kind: "split"; listWidth: number } | { kind: "single" };
+/** Which discussions the list shows by where they are (REQ-089.1). */
+export type PlaceFilter = "all" | "document" | "specification";
 
-/** The layout for a content area `contentWidth` wide (the sidebar never gives way to it). */
-export function discussionsLayout(contentWidth: number): DiscussionsLayout {
-  if (contentWidth < singleColumnBelow) return { kind: "single" };
-  return { kind: "split", listWidth: contentWidth >= wideContent ? 340 : 300 };
+export const placeFilterLabels: Readonly<Record<PlaceFilter, string>> = {
+  all: "All places",
+  document: "This document",
+  specification: "Whole specification",
+};
+
+/**
+ * Whether a discussion of `scope` whose passage is in `path` (`null`: not known, or none) is
+ * listed under `filter` while `shownPath` is the document shown: every discussion, the inline
+ * discussions of the shown document, or the specification-wide ones.
+ */
+export function inPlace(
+  filter: PlaceFilter,
+  scope: DiscussionScope,
+  path: string | null,
+  shownPath: string | null,
+): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "specification":
+      return scope === "Global";
+    case "document":
+      return scope === "Inline" && path !== null && path === shownPath;
+  }
 }

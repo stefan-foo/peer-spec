@@ -26,22 +26,14 @@ export function withTemplate(
   return { ...templates, [action]: text };
 }
 
-/** Why refiner instructions cannot be saved yet; the model is chosen on the Agent page. */
-export const refinerModelRequired =
-  "Choose a model for the prompt refiner on the Agent page, then save these instructions.";
-
 /**
  * The refiner settings to save for edited `instructions`. The core saves instructions and model as
  * one value, so the model comes from `current` (read just before saving, not from when the page
- * opened). Without a model the core would store instructions that no refinement can use, and Swift
- * blocked that save too, so this refuses with the reason instead.
+ * opened). Inheritance remains inheritance when instructions change.
  */
 export function refinementToSave(
   current: PromptRefinementSettings,
   instructions: string,
 ): PromptRefinementSettings {
-  if (current.model === null) {
-    throw new Error(refinerModelRequired);
-  }
   return { instructions, model: current.model };
 }

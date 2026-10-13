@@ -1,6 +1,7 @@
 /*
- * Design tokens (SPEC-008 T2.6, D36, design §7.2). The native macOS app is the visual reference;
- * desktop/DESIGN.md records where every value comes from. Components use only these tokens.
+ * Design tokens (SPEC-008 T2.6, D36, design §7.2; SPEC-015 T1, proposal section 5). desktop/DESIGN.md
+ * records where every value comes from. Components use only these tokens: no color, radius,
+ * shadow or z-index literal outside this file.
  *
  * Appearance: `color-scheme: light dark` follows the system, and each color is one `light-dark()`
  * pair, so there is a single definition per token. `data-theme="light"` or `"dark"` on the root
@@ -13,60 +14,91 @@
 :root {
   color-scheme: light dark;
 
-  /* Surfaces (macOS: windowBackground, sidebar material, controlBackground, textBackground) */
-  --color-window: light-dark(#ececec, #323232);
-  --color-sidebar: light-dark(#f0f0f0, #282828);
-  --color-toolbar: light-dark(#fbfbfb, #232323);
-  --color-content: light-dark(#ffffff, #1e1e1e);
-  --color-list: light-dark(#fcfcfc, #262626);
+  /*
+   * Margin design language (proposal section 5.1). The document surface is the brightest (light)
+   * or deepest (dark) area; chrome is one step off it, separated by 1 px lines. One accent for
+   * focus, the active item and the primary action; amber only for "needs you"; green and red only
+   * in diffs and decision states. Text roles measured on paper, chrome and raised in both themes:
+   * --text 11.2+, --text-2 6.1+, --text-3 5.0+, --accent 4.8+, --attention 4.7+ (all above 4.5:1).
+   * Over hover fills --text-3 stays above 4.5:1; over the selected fill use --text-2.
+   */
+  --surface-paper: light-dark(#ffffff, #1b1c1f);
+  --surface-chrome: light-dark(#f5f6f8, #222327);
+  --surface-raised: light-dark(#ffffff, #2b2d32);
+  --surface-hover: light-dark(rgba(20, 30, 50, 0.05), rgba(255, 255, 255, 0.06));
+  --surface-selected: light-dark(rgba(20, 30, 50, 0.12), rgba(255, 255, 255, 0.09));
+  --line: light-dark(#e2e4e9, #33353b);
+  --text: light-dark(#1c1e22, #e7e8eb);
+  --text-2: light-dark(#565b64, #a9adb5);
+  /* Adjusted from the proposal (#6c717b, #8e939c): those fall below 4.5:1 on hover fills and, in dark, on raised */
+  --text-3: light-dark(#656a74, #979ca5);
+  --accent: light-dark(#0b62d6, #4a9bff);
+  /* Text on an accent fill: white on the light accent (5.6:1), near-black on the dark one (6.4:1) */
+  --accent-on: light-dark(#ffffff, #08162b);
+  --attention: light-dark(#a55a00, #f0a845);
+  --diff-add-text: light-dark(#17663a, #86dca8);
+  /* The passage of the open thread; other anchored passages are a tint plus an underline */
+  --anchor: light-dark(rgba(245, 166, 0, 0.42), rgba(255, 190, 40, 0.3));
+  --anchor-quiet: light-dark(rgba(245, 166, 0, 0.16), rgba(255, 190, 40, 0.1));
+
+  /* Surfaces in the names the components use */
+  --color-window: var(--surface-chrome);
+  --color-sidebar: var(--surface-chrome);
+  --color-toolbar: var(--surface-chrome);
+  --color-content: var(--surface-paper);
+  --color-list: var(--surface-paper);
   --color-field: light-dark(#ffffff, rgba(255, 255, 255, 0.06));
-  --color-popover: light-dark(#f6f6f6, #3a3a3a);
+  --color-popover: var(--surface-raised);
 
   /* Lines */
-  --color-separator: light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.1));
-  --color-divider: light-dark(#dcdcdc, #0d0d0d);
+  --color-separator: var(--line);
+  --color-divider: var(--line);
   --color-field-border: light-dark(rgba(0, 0, 0, 0.14), rgba(255, 255, 255, 0.14));
+  --color-border-strong: light-dark(rgba(0, 0, 0, 0.25), rgba(255, 255, 255, 0.25));
+  --color-scrim: light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.5));
 
-  /* Text: macOS label colors; secondary is darker than the system value for 4.5:1 contrast */
-  --color-text: light-dark(rgba(0, 0, 0, 0.85), rgba(255, 255, 255, 0.85));
-  --color-text-secondary: light-dark(rgba(0, 0, 0, 0.6), rgba(255, 255, 255, 0.65));
-  --color-text-tertiary: light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.3));
+  /* Text */
+  --color-text: var(--text);
+  --color-text-secondary: var(--text-2);
+  --color-text-tertiary: var(--text-3);
   --color-text-disabled: light-dark(rgba(0, 0, 0, 0.3), rgba(255, 255, 255, 0.3));
 
   /* Accent and selection */
-  --color-accent: light-dark(#007aff, #0a84ff);
-  --color-accent-text: #ffffff;
-  /* Accent as small text on the sidebar and window colors: 4.5:1, which --color-accent is not */
-  --color-link: light-dark(#0062cc, #5aaaff);
-  --color-selection-inactive: light-dark(#dcdcdc, #464646);
-  --color-selection-active: light-dark(#bcc6da, #3f4a5e);
-  --color-focus-ring: light-dark(#007aff, #0a84ff);
+  --color-accent: var(--accent);
+  --color-accent-text: var(--accent-on);
+  --color-link: var(--accent);
+  --color-selection-inactive: var(--surface-selected);
+  --color-selection-active: var(--surface-selected);
+  --color-focus-ring: var(--accent);
+  /* A quiet accent fill: the One session strip and a pressed header toggle (prototype --acc-soft) */
+  --color-accent-soft: light-dark(
+    color-mix(in srgb, var(--accent) 10%, transparent),
+    color-mix(in srgb, var(--accent) 16%, transparent)
+  );
 
   /* Bordered controls: buttons, pop-up buttons, icon buttons */
-  --color-control: light-dark(#ffffff, rgba(255, 255, 255, 0.25));
-  --color-control-hover: light-dark(#f5f5f5, rgba(255, 255, 255, 0.32));
-  --color-control-pressed: light-dark(#e4e4e4, rgba(255, 255, 255, 0.4));
-  --color-control-border: light-dark(rgba(0, 0, 0, 0.1), transparent);
-  --shadow-control: 0 0.5px 1.5px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.35));
-  --color-borderless-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.1));
-  --color-borderless-pressed: light-dark(rgba(0, 0, 0, 0.11), rgba(255, 255, 255, 0.16));
-  --color-row-hover: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.05));
+  --color-control: var(--surface-raised);
+  --color-control-pressed: light-dark(#e4e4e4, rgba(255, 255, 255, 0.23));
+  --color-control-border: var(--line);
+  /* Borderless buttons and toolbar items (prototype `.ib`): the soft --hover fill, --selected while pressed */
+  --color-borderless-hover: var(--surface-hover);
+  --color-borderless-pressed: var(--surface-selected);
+  --color-row-hover: var(--surface-hover);
+  --color-switch-thumb: #ffffff;
 
-  /* Menus (macOS menu, Windows 11 context menu): popover fill, accent highlight */
-  --color-menu: light-dark(rgba(246, 246, 246, 0.98), rgba(44, 44, 44, 0.98));
-  --shadow-menu:
-    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
-    0 8px 24px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.45));
+  /* Menus (macOS menu, Windows 11 context menu): raised fill, accent highlight */
+  --color-menu: var(--surface-raised);
 
   /* Windows caption buttons (Windows 11 title bar) */
   --color-caption-hover: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
   --color-caption-pressed: light-dark(rgba(0, 0, 0, 0.04), rgba(255, 255, 255, 0.05));
   --color-caption-close: #c42b1c;
   --color-caption-close-pressed: #c84031;
+  --color-caption-close-text: #ffffff;
 
   /* Segmented control */
-  --color-segment-track: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.1));
-  --color-segment-selected: light-dark(#ffffff, rgba(255, 255, 255, 0.3));
+  --color-segment-track: light-dark(rgba(0, 0, 0, 0.07), rgba(255, 255, 255, 0.08));
+  --color-segment-selected: light-dark(#ffffff, rgba(255, 255, 255, 0.18));
 
   /* Notices (InlineNotice.swift): severity color, 3.5 percent fill, 24 percent border */
   --color-error: light-dark(#9e403d, #e0918c);
@@ -76,19 +108,32 @@
   --color-destructive: light-dark(#d70015, #ff8a80);
   --color-notice-fill: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.035));
 
-  /* Type: SwiftUI text styles at macOS point sizes, in rem so text scaling follows the root size */
-  --font-size-mini: 0.625rem; /* 10px; mini controls only */
-  --font-size-caption: 0.6875rem; /* 11px; SwiftUI caption is 10, raised for legibility */
-  --font-size-subheadline: 0.6875rem; /* 11px */
+  /* Elevation: only things that float (popovers, unpinned panels, dialogs, toasts) cast a shadow */
+  --shadow-control: 0 0.5px 1.5px light-dark(rgba(0, 0, 0, 0.25), rgba(0, 0, 0, 0.35));
+  --shadow-thumb: 0 0.5px 2px rgba(0, 0, 0, 0.35);
+  --shadow-inset: inset 0 0.5px 1px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.3));
+  --elevation-popover:
+    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
+    0 8px 24px light-dark(rgba(0, 0, 0, 0.16), rgba(0, 0, 0, 0.45));
+  --elevation-panel:
+    0 0 0 0.5px light-dark(rgba(0, 0, 0, 0.12), rgba(0, 0, 0, 0.6)),
+    0 12px 32px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.5));
+  --elevation-toast: 0 4px 16px light-dark(rgba(0, 0, 0, 0.3), rgba(0, 0, 0, 0.5));
+  --shadow-menu: var(--elevation-popover);
+
+  /* Type: text styles in rem so text scaling follows the root size; UI text is never below 12px */
+  --font-size-mini: 0.75rem; /* 12px; mini controls (16 px tall) */
+  --font-size-caption: 0.75rem; /* 12px / 16px */
+  --font-size-subheadline: 0.75rem; /* 12px */
   --font-size-callout: 0.75rem; /* 12px */
-  --font-size-body: 0.8125rem; /* 13px; body, headline and controls */
+  --font-size-body: 0.8125rem; /* 13px / 18px; body, headline and controls */
   --font-size-title3: 0.9375rem; /* 15px */
   --font-size-title2: 1.0625rem; /* 17px */
+  --font-size-title: 1.25rem; /* 20px / 26px, 600: page titles of the redesign */
   --font-size-title1: 1.375rem; /* 22px */
   --font-weight-regular: 400;
   --font-weight-medium: 500;
   --font-weight-semibold: 600;
-  --font-weight-bold: 700;
   --line-height-body: 1.3;
   --line-height-tight: 1.15;
   --line-height-prose: 1.45;
@@ -114,42 +159,61 @@
   --space-6: 24px;
   --space-7: 32px;
 
-  /* Radii */
+  /* Radii: 4 controls, 6 rows, 8 popovers, 12 dialogs; the last three are shapes, not sizes */
+  --radius-hair: 2px; /* bars, marks and the top of a tab */
   --radius-small: 4px;
   --radius-medium: 6px;
-  --radius-field: 8px;
-  --radius-large: 10px;
+  --radius-field: 7px;
+  --radius-popover: 10px;
+  --radius-large: 8px;
   --radius-sheet: 12px;
+  --radius-none: 0;
+  --radius-round: 50%;
+  --radius-pill: 999px;
+
+  /*
+   * Layers. The local steps order siblings inside one component; the named layers order what
+   * floats over the window. A native dialog opens in the top layer and needs no value; --z-dialog
+   * is for a dialog that is not one.
+   */
+  --z-below: -1;
+  --z-raised: 1;
+  --z-lifted: 2;
+  --z-floating: 3;
+  --z-sidebar-overlay: 10;
+  --z-panel-overlay: 20;
+  --z-popover: 30;
+  --z-dialog: 40;
+  --z-tooltip: 50;
+  --z-toast: 60;
 
   /* Layout */
   --size-toolbar-height: 40px; /* the unified title bar */
   --size-toolbar-item: 28px; /* icon button hit area; small 24 */
   --size-toolbar-item-small: 24px;
+  --size-document-bar-height: 36px; /* the bar of document tabs under the title bar */
   --size-traffic-lights: 76px; /* room the macOS window buttons need at the start */
   --size-caption-button: 46px; /* Windows caption button width */
-  --size-sidebar-width: 310px;
-  --size-sidebar-min: 250px;
-  --size-sidebar-max: 440px;
-  --size-inspector-width: 420px;
-  --size-inspector-min: 340px;
-  --size-inspector-max: 600px;
   --size-request-list-width: 290px;
   --size-request-list-min: 240px;
-  --size-request-list-max: 320px;
-  --size-detail-min: 300px;
-  --size-control-height: 22px;
-  --size-control-height-small: 19px;
+  --size-control-height: 24px; /* prototype .btn */
+  --size-control-height-small: 24px;
+  --size-combo-height: 28px; /* prototype .combo: pop-up buttons in Settings and dialogs */
   --size-control-height-mini: 16px;
   --size-row-height: 28px;
   --size-row-height-two-line: 36px;
   --size-popover-width: 280px;
   --size-divider-hit: 9px;
 
-  /* Motion */
-  --motion-duration-short: 120ms;
-  --motion-duration-medium: 180ms;
-  --motion-duration-long: 220ms;
-  --motion-easing-standard: ease-in-out;
+  /* Motion (proposal section 5.2) */
+  --dur-fast: 120ms; /* hover, tooltips, popover exit */
+  --dur-panel: 200ms; /* panel pin and unpin, show and hide, drill-in */
+  --dur-slow: 250ms; /* expand thread, Settings page enter */
+  --dur-fade: 120ms; /* opacity cross-fades keep this under reduced motion */
+  --ease-enter: cubic-bezier(0.2, 0, 0, 1);
+  --ease-move: cubic-bezier(0.2, 0, 0, 1);
+  --motion-duration-short: var(--dur-fast);
+  --motion-easing-standard: var(--ease-move);
 }
 
 :root[data-theme="light"] {
@@ -161,15 +225,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* Every duration becomes 0; --dur-fade is the one cross-fade that stays */
   :root {
-    --motion-duration-short: 0ms;
-    --motion-duration-medium: 0ms;
-    --motion-duration-long: 0ms;
+    --dur-fast: 0ms;
+    --dur-panel: 0ms;
+    --dur-slow: 0ms;
   }
 }
 
 @media (forced-colors: active) {
   :root {
+    --accent: Highlight;
     --color-focus-ring: Highlight;
     --color-link: LinkText;
     --color-selection-inactive: Highlight;

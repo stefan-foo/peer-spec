@@ -15,11 +15,33 @@ describe("Tauri frame presentation", () => {
       appearance: string,
       font: string,
       mono: string,
+      size: number,
+      measure: string,
+      lineSpacing: string,
     ) => boolean;
-    expect(present("dark", "Segoe UI", "Consolas")).toBe(true);
+    expect(present("dark", "Segoe UI", "Consolas", 15, "medium", "comfortable")).toBe(true);
     expect(document.documentElement.dataset["appearance"]).toBe("dark");
     expect(document.documentElement.style.colorScheme).toBe("dark");
-    expect(present("light", "Segoe UI", "Consolas")).toBe(true);
+    expect(present("light", "Segoe UI", "Consolas", 15, "medium", "comfortable")).toBe(true);
     expect(document.documentElement.style.colorScheme).toBe("light");
+  });
+
+  it("applies the reading size, line width and line spacing as the frame's variables", () => {
+    Object.assign(window, {
+      peerSpecProtocol: protocol,
+      peerSpecTauriOrigins: { asset: "asset:", renderer: "renderer:" },
+    });
+    (0, eval)(shim);
+    const present = Reflect.get(window, "peerSpecSetPresentation") as (...args: unknown[]) => boolean;
+    expect(present("light", "Charter", "Consolas", 18, "wide", "compact")).toBe(true);
+    const style = document.documentElement.style;
+    expect(style.getPropertyValue("--host-font-size")).toBe("18px");
+    expect(style.getPropertyValue("--host-measure")).toBe("90ch");
+    expect(style.getPropertyValue("--host-line-height")).toBe("1.45");
+    // Full width sets no maximum: the column fills the frame.
+    expect(present("light", "Charter", "Consolas", 18, "full", "compact")).toBe(true);
+    expect(style.getPropertyValue("--host-measure")).toBe("100%");
+    expect(() => present("light", "Charter", "Consolas", 11, "wide", "compact")).toThrow(/text size/);
+    expect(() => present("light", "Charter", "Consolas", 15, "huge", "compact")).toThrow(/line width/);
   });
 });

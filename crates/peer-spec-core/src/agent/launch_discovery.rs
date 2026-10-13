@@ -52,6 +52,13 @@ enum State {
 }
 
 impl LatestDiscovery {
+    /// Returns only settled metadata; preference reads never wait while holding the writer.
+    pub(crate) fn models(&self) -> Vec<super::AgentModel> {
+        match &recover_lock(&self.slot).state {
+            State::Settled(Some(setup)) => setup.models.clone(),
+            _ => Vec::new(),
+        }
+    }
     /// Marks the launch discovery running and returns its token; `None` when a discovery already
     /// started, so a launch discovers once.
     fn begin(&self) -> Option<Cancellation> {

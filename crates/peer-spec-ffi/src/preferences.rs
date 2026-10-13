@@ -53,13 +53,14 @@ impl Workbench {
         .await
     }
 
+    /// Effective repair choice resolved by the core immediately before the native repair action.
     pub async fn diagram_repair_defaults(
         &self,
     ) -> Result<Option<InlineChatDefaults>, WorkbenchError> {
         let inner = self.inner.clone();
         run(Lane::Interactive, move |_| {
             Ok(inner
-                .diagram_repair_defaults()?
+                .effective_diagram_repair_defaults()?
                 .map(|value| InlineChatDefaults {
                     model: value.model.into(),
                     reasoning_effort: value.reasoning_effort,
@@ -74,9 +75,11 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
         run(Lane::Mutation, move |_| {
-            inner.save_diagram_repair_defaults(core::InlineChatDefaults {
-                model: defaults.model.into(),
-                reasoning_effort: defaults.reasoning_effort,
+            inner.save_diagram_repair_defaults(core::ModelDefault::Explicit {
+                selection: core::InlineChatDefaults {
+                    model: defaults.model.into(),
+                    reasoning_effort: defaults.reasoning_effort,
+                },
             })
         })
         .await
@@ -135,6 +138,9 @@ impl Workbench {
     ) -> Result<(), WorkbenchError> {
         let inner = self.inner.clone();
         run(Lane::Mutation, move |_| {
+            // The native app does not present the SPEC-015 layout and reading fields; they keep
+            // their saved values.
+            let saved = inner.presentation_preferences()?;
             inner.save_presentation_preferences(core::PresentationPreferences {
                 appearance: preferences.appearance,
                 external_application_path: preferences.external_application_path,
@@ -144,6 +150,7 @@ impl Workbench {
                 project_sort: preferences.project_sort,
                 specification_sort: preferences.specification_sort,
                 manual_project_order: preferences.manual_project_order,
+                ..saved
             })
         })
         .await

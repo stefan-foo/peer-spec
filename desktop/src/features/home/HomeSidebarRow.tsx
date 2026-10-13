@@ -1,6 +1,6 @@
-import { Icon } from "../../components";
 import { useHome } from "./HomeState";
 import { countLabel } from "./homeModel";
+import { Icon } from "../../components";
 
 /**
  * The sidebar's first row, above the Projects header: Home, selected while the window shows Home
@@ -20,9 +20,7 @@ export function HomeSidebarRow({ selected, onSelect }: { selected: boolean; onSe
       aria-label={count === 0 ? "Home" : `Home, ${String(count)} waiting for you`}
       onClick={onSelect}
     >
-      <span className="sidebar-home-icon">
-        <Icon name="home" size={14} />
-      </span>
+      <Icon name="home" />
       <span className="sidebar-home-label">Home</span>
       {count > 0 && (
         <span className="sidebar-home-count" title="Waiting for you" aria-hidden="true">

@@ -9,13 +9,13 @@ controls opt-in traces for future agent runs.
 Focused native validation: `./scripts/test-native-adaptation.sh` (explicit export, host facts,
 checked receipt and no provider run).
 
-Appearance, the Settings window, per-discussion choices and storage maintenance.
+Appearance, the Settings window (macOS) and page (desktop), per-discussion choices and storage maintenance.
 
 ## Appearance
 
 View → Appearance offers System, Light and Dark across native and rendered surfaces.
 
-## Settings window and inline chat defaults
+## Settings window and inline chat defaults (macOS)
 
 Peer Spec → Settings (⌘,) groups Appearance, Inline chat, Capabilities, Prompts and Diagnostics in one native window. The reader toolbar has no settings button; its document controls align to the right. Inline Chat saves defaults in `inline-chat-defaults.json`. Each discussion autosaves its own Comment/Ask/Agent mode, model and reasoning effort and restores them across navigation and app restarts. Changing one discussion does not change another or overwrite the defaults. New discussions inherit the last selected Comment/Ask/Agent mode in the current window, initially Comment, and use the model/effort defaults. Existing discussions retain their own selections. Empty unposted composers remain transient. Quit waits for pending choice saves and reports failures. A discussion's model and effort are its own choice; Settings supplies the defaults and a Single worker specification's worker model and effort apply when the worker job is dispatched, so Send is not disabled by an unavailable worker model.
 
@@ -25,14 +25,50 @@ Windows settings replacement retries transient sharing violations within a bound
 
 Settings save independent choices immediately: appearance, discussion tab layout, provider capabilities, diagnostics and automatic approval. Related model/reasoning choices, worker defaults and prompt editors use **Save**. Settings labels align left; compact, equal-width menus align on the right in Settings, worker configuration and the prompt refiner. Worker drafts remain intact while switching settings pages. Changing a specification's agent mode in Settings → Agent edits saves one selection and applies it immediately when idle, or after existing work and review finish. It does not require restarting. Queues restore paused after an app launch and require explicit Resume. Run `scripts/test-native-proposals.sh --settings-feedback-only` for settings persistence and layout checks, and `--editing-coordination-only` for the mounted Activity and pending mode controls.
 
-## Desktop Settings: Prompts and Agent edits
+## Desktop Settings page
 
-The desktop app (Windows and Linux) opens Settings in the window (Ctrl+, or the sidebar Settings button) as seven pages; this section covers two of them. Choice controls save when changed, show "Saved" beside the row, and on a failure show the stored value again with the error and **Retry**. Text drafts use a footer with **Revert** and **Save**; the page keeps its draft while you switch pages, and closing Settings with unsaved text asks to Save, Discard or Cancel. A setting saved in one window refreshes the same page in other windows (a draft you are editing stays); the integration switches and diagnostics save without a default model.
+The desktop app (Windows and Linux) opens Settings (Ctrl+,, the app menu, the command palette or the navigator footer's gear) as a full-window page above the workspace: its own title bar with **Back** (Esc), the title and the window buttons, a section list with a search field, and the chosen section. The workspace stays loaded underneath and returns as it was. Search lists the sections whose title or settings match and hides the rows that do not; Esc clears the search first, then leaves Settings. Sections: **General**, **Agent**, **Prompts**, **Storage and diagnostics** and **About**. Every page is a list of sections, each a heading, one muted line saying what it holds and its rows or tables; longer explanations sit behind an (i) popover. The navigator's footer holds the branch (with the local-changes dot), right after it a **Theme** menu (System, Light, Dark; its button shows a desktop, a sun or a moon for the current choice): the same saved preference as General › Theme, and at its end the **Settings** gear (Windows and Linux). Both are quiet borderless buttons that show a soft fill only on hover. Choice controls save when changed, show "Saved" beside the row, and on a failure show the stored value again with the error and **Retry**. Text drafts use a footer with **Revert** and **Save**; the page keeps its draft while you switch sections, and leaving Settings with unsaved text asks to Save, Discard or Cancel. A setting saved in one window refreshes the same section in other windows (a draft you are editing stays). Per-specification options are not here: a specification's agent mode, Edit history and its own Auto-accept edits are in the Discussions panel's ⋯ menu.
 
-- **Prompts.** Comment prompts edit the Ask, Request edit and Steer wording in a monospace editor. **Restore all defaults** replaces the draft only; Save writes `prompts.json`. **Preview sample** renders the current template with a sample comment through the core, so it shows the same errors a save would. The prompt refiner's instructions use the same `$` skill editor as the composers (personal skills only; Enter adds a line); the refiner's model is chosen on the Agent page and the instructions cannot be saved until one is set. Both load and save without Codex.
-- **Agent edits.** **Auto-approve agent changes**, **Conflict handling**, **Worker context**, **Fresh context after inactivity**, **Worker model** and **Worker reasoning** each save at once. The Single worker defaults are always shown, whether or not a specification is open. Each change reads the saved defaults, changes one field and saves the whole value, so a field changed elsewhere is not overwritten. Models load from Codex only when you choose **Load models**; a saved model that is not offered stays listed as unavailable. Above them, **This specification** names the specification shown in the window and offers its **Agent mode** (the same control as in Activity); without one it says to select a specification. See [Editing coordination in the desktop app](agent-and-proposals.md#editing-coordination-in-the-desktop-app).
+- **General.** Theme (System, Light or Dark in a segmented control); **Reading** (font, size 12 to 22 px with 15 as the default, line width narrow, medium, wide or **Full width** (no maximum; the choice is saved as `full` in `presentation.json`, which builds older than this one cannot read), and line spacing compact or comfortable, with a live preview); Collaboration. Reading applies at once to the open documents and to discussion messages, and is saved in `presentation.json`.
+- **Agent.** The provider (the only place the interface names it), **Default models** (a table of Discussions, Prompt refiner and Diagram repair with their model and reasoning), **Models**, **Edits** and **Safety**. Prompt refiner and Diagram repair offer **Same as Discussions** first: each new action follows the app's current Discussions model and reasoning. An explicit selection stays independent. **Models** is a table in the style of an editor's language-model list: a search field, then one row per provider model with a show toggle (an eye, crossed out while the model is hidden), its name and its reasoning levels as chips (a shown level is filled, a hidden one muted). The provider reports no context size, so the table has no such column. Every toggle saves at once; the last shown model and the last shown level of each shown model cannot be turned off, and those toggles are drawn disabled with the reason in a tooltip (a hidden model's levels say to show the model first); a toggle stays focused while its change saves. Hidden choices disappear from all desktop model pickers, including the default rows. A default whose model or level you hide moves to the first shown model and its first shown level; inheritance remains inheritance. A picker with one model and one level reads as plain text such as "Astra · Low"; the provider's `xhigh` level reads "Very high" everywhere. The choice is stored in `model-visibility.json`. If no shown model is reported, the pickers stay empty and Models offers available models to restore a choice. **Edits** has **Auto-accept agent changes** (the app default), **Conflict handling** and **Default for new specifications** (At the same time, One at a time or One session); each saves at once, reading the saved defaults and changing one field. **Safety** holds the MCP, plugin and skill switches, web search and the protection check.
+- **Prompts.** Comment prompts edit the Ask, Request edit and Steer wording in a monospace editor. **Restore all defaults** replaces the draft only; Save writes `prompts.json`. **Preview sample** renders the current template with a sample comment through the core, so it shows the same errors a save would. The prompt refiner's instructions use the same `$` skill editor as the composers (personal skills only; Enter adds a line). The model preference is chosen on the Agent section; instructions can be saved while following Discussions. Both load and save without Codex. If Discussions itself has no default, an inherited action still requires model setup before it can run.
 
-Validate with `cargo test -p peer-spec-desktop` (command permissions, bindings) and, in `desktop/`, `npm run typecheck`, `npm run lint` and `npm test`.
+Validate with `pwsh scripts/test-core.ps1 -p peer-spec-core renderer_protocol` (the reading presentation the renderer receives), in `desktop/` `npm run typecheck`, `npm run lint` and `npx vitest run`, and on the real window `node scripts/e2e/run.mjs settings settings-page`.
+
+Settings suspends workspace commands while keeping Quit available; Back restores the mounted
+workspace and its focus. On Windows the Settings title bar holds Back, the title and the window
+buttons. Form controls share a 240 px column. Model visibility cannot hide the last supported
+reasoning level of a shown model. A composer with one model and one level shows a noninteractive
+text label; hidden saved choices are not offered again in its menu. Focused frontend checks:
+`npx vitest run src/features/settings src/features/composer/ComposerOptions.test.ts src/app/appCommands.test.ts`.
+
+A search with no matches preserves unsaved Settings drafts. If Save fails while closing, Settings
+clears the search and shows the page whose draft failed. A discussion with a hidden saved reasoning
+level can choose the remaining shown level from its model menu, even when there is only one.
+
+Existing global reasoning visibility upgrades to independent lists, intersecting the old set with
+each model's supported levels and retaining its first supported level when that intersection is
+empty. A restricted legacy file waits for provider metadata; it is left intact if metadata is
+unavailable. Existing explicit refiner and diagram choices remain explicit; an unset refiner or
+missing diagram default follows Discussions. The core upgrades these strict preference files
+atomically; older builds cannot read the upgraded files. There is no database schema change.
+
+Model toggles retain saved shown models that discovery temporarily omits. An unavailable saved
+default stays explicit unless its model or level is hidden; the picker marks it unavailable.
+When metadata arrives or supported levels change, the core repairs affected defaults even if
+the visibility file itself needs no change. A provider model reporting no reasoning levels is
+an actionable error, and a failed picker refresh clears the previous choices. In Settings,
+each selected model or reasoning control with one choice becomes text; an unset Discussions
+default retains its setup picker, and auxiliary rows retain Same as Discussions.
+
+The prompt refiner captures instructions, the effective model and provider switches together
+at admission. An explicit refiner or a configured Discussions default can run without a separate
+provider-wide model default. Disabled providers and unsupported refinement providers are refused
+before execution; unknown models and unsupported efforts are checked before the provider thread starts.
+
+Focused model-contract checks: `pwsh scripts/test-core.ps1 -p peer-spec-core preferences::model_visibility --lib`
+and `pwsh scripts/test-core.ps1 -p peer-spec-core agent::refinement --lib`; in `desktop/`,
+`npx vitest run src/features/settings src/features/composer src/ipc/prompts.test.ts`.
 
 ## Diagnostics export and application log
 

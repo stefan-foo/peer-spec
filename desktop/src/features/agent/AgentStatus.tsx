@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
-import { useAppCommand } from "../../app/appCommands";
+import { commandShortcutLabel, useAppCommand } from "../../app/appCommands";
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
 import { useWorkbenchData } from "../../app/workbenchData";
-import { Button, Icon, InlineNotice, useMinuteClock } from "../../components";
+import { Button, Icon, IconButton, InlineNotice, useMinuteClock } from "../../components";
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "../../components/anchoredOverlay";
 import type { DiscussionInboxRow } from "../../generated/bindings";
 import { stopAgent } from "../../ipc/agentRuns";
@@ -18,6 +18,8 @@ import { useSpecificationEditing } from "../editing/useEditing";
 import { useHome } from "../home/HomeState";
 import { InboxRow } from "../home/InboxRow";
 import { agentStatusModel, agentStatusSections, replyReadTargets } from "./agentStatusModel";
+import { isActiveStatus } from "./runPresentation";
+import { useAgentRun } from "./useRunData";
 
 import "./agentStatus.css";
 
@@ -80,26 +82,45 @@ export function AgentStatus({
     }
   };
   return (
-    <span className="agent-status">
-      <button
-        ref={button}
-        type="button"
-        className="agent-status-button"
-        data-state={model?.kind ?? "loading"}
-        aria-label={`Agent status${model?.text === null || model === null ? "" : `, ${model.text}`}`}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={toggle}
-      >
-        <span
-          className={
-            model?.kind === "working" ? "agent-status-glyph agent-status-working-glyph" : "agent-status-glyph"
-          }
+    <span className="agent-status" data-state={model?.kind ?? "loading"}>
+      <span className="agent-status-fit">
+        <button
+          ref={button}
+          type="button"
+          className="agent-status-button"
+          data-state={model?.kind ?? "loading"}
+          aria-label={`Agent work${model?.text === null || model === null ? "" : `, ${model.text}`}`}
+          title={`Agent work${model === null || model.text === null ? "" : `: ${model.text.replace(" · ", ", ")}`} · ${commandShortcutLabel("show_notifications")}`}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={toggle}
         >
-          <Icon name="agent" />
-        </span>
-        {model?.text}
-      </button>
+          {model === null || model.kind === "idle" ? (
+            <span className="agent-status-glyph">
+              <Icon name="agent" />
+            </span>
+          ) : (
+            <>
+              {model.needsYou > 0 && (
+                <span className="agent-status-segment" data-kind="needs-you">
+                  <span className="agent-status-dot" aria-hidden="true" />
+                  <span className="agent-status-words">{String(model.needsYou)} need you</span>
+                  <span className="agent-status-count">{model.needsYou}</span>
+                </span>
+              )}
+              {model.running > 0 && (
+                <span className="agent-status-segment" data-kind="running">
+                  <span className="agent-status-glyph agent-status-working-glyph" aria-hidden="true">
+                    <Icon name="agent" />
+                  </span>
+                  <span className="agent-status-words">{String(model.running)} running</span>
+                  <span className="agent-status-count">{model.running}</span>
+                </span>
+              )}
+            </>
+          )}
+        </button>
+      </span>
       {open && (
         <div
           ref={popover}
@@ -116,7 +137,21 @@ export function AgentStatus({
             }
           }}
         >
-          <h2 id={titleId}>Agent status</h2>
+          <header className="agent-status-header">
+            <h2 id={titleId}>Agent work</h2>
+            <span className="agent-status-scope">all projects</span>
+            <IconButton
+              variant="toolbar"
+              size="small"
+              label="Close"
+              shortcut="Esc"
+              icon={<Icon name="close" />}
+              onClick={() => {
+                close();
+                button.current?.focus();
+              }}
+            />
+          </header>
           {waiting.failure !== null && (
             <InlineNotice title="Couldn’t read agent status">{waiting.failure}</InlineNotice>
           )}
@@ -124,11 +159,12 @@ export function AgentStatus({
           {sections === null && waiting.failure === null && <p>Loading agent status…</p>}
           {sections !== null && (
             <>
-              <section aria-label="Needs you">
-                <h3>Needs you</h3>
-                {sections.needsYou.length === 0 ? (
-                  <p>Nothing needs you</p>
-                ) : (
+              {sections.needsYou.length === 0 && sections.working.length === 0 && (
+                <p>Nothing needs your attention</p>
+              )}
+              {sections.needsYou.length > 0 && (
+                <section aria-label="Needs you">
+                  <h3>Needs you · {sections.needsYou.length}</h3>
                   <ul className="home-waiting-list">
                     {sections.needsYou.map((item) => (
                       <li key={item.discussion.id}>
@@ -136,39 +172,33 @@ export function AgentStatus({
                       </li>
                     ))}
                   </ul>
-                )}
-              </section>
-              <section aria-label="Working">
-                <h3>Working</h3>
-                {sections.working.length === 0 ? (
-                  <p>
-                    {inbox?.counts.working === 0 ? "No work in progress" : "More working discussions below"}
-                  </p>
-                ) : (
+                </section>
+              )}
+              {sections.working.length > 0 && (
+                <section aria-label="Working">
+                  <h3>Working · {inbox?.counts.working ?? sections.working.length}</h3>
                   <ul className="home-waiting-list">
                     {sections.working.map((item) => (
                       <WorkingRow key={item.discussion.id} item={item} now={now} onOpen={openRow} />
                     ))}
                   </ul>
-                )}
-              </section>
-              <section aria-label="Replies">
-                <div className="agent-status-section-heading">
-                  <h3>Replies</h3>
-                  <Button
-                    size="small"
-                    variant="borderless"
-                    disabled={busy || targets.length === 0}
-                    onClick={() => {
-                      void markRead();
-                    }}
-                  >
-                    Mark replies read
-                  </Button>
-                </div>
-                {sections.replies.length === 0 ? (
-                  <p>No unread replies</p>
-                ) : (
+                </section>
+              )}
+              {sections.replies.length > 0 && (
+                <section aria-label="Replies">
+                  <div className="agent-status-section-heading">
+                    <h3>Replies</h3>
+                    <Button
+                      size="small"
+                      variant="borderless"
+                      disabled={busy || targets.length === 0}
+                      onClick={() => {
+                        void markRead();
+                      }}
+                    >
+                      Mark replies read
+                    </Button>
+                  </div>
                   <ul className="home-waiting-list">
                     {sections.replies.map((item) => (
                       <li key={item.discussion.id}>
@@ -176,8 +206,8 @@ export function AgentStatus({
                       </li>
                     ))}
                   </ul>
-                )}
-              </section>
+                </section>
+              )}
               {waiting.more && (
                 <Button size="small" variant="borderless" onClick={waiting.showMore}>
                   Show more discussions
@@ -237,7 +267,16 @@ function WorkingRow({
   onOpen: (item: DiscussionInboxRow) => void;
 }) {
   const { cache } = useWorkbenchData();
+  const editing = useSpecificationEditing(item.specification_id);
+  const worker = editing.activity?.jobs.find(
+    (job) =>
+      job.conversation_id === item.discussion.id &&
+      job.mode === "SingleWorker" &&
+      isActiveStatus(job.run.status),
+  );
   const [activeRunId, setActiveRunId] = useState<string | null>(null);
+  const { run: workerRun } = useAgentRun(worker?.run.run_id ?? null);
+  const stopRunId = workerRun !== null && isActiveStatus(workerRun.status) ? workerRun.run_id : activeRunId;
   const [failure, setFailure] = useState<string | null>(null);
   const [stopping, setStopping] = useState(false);
   const refresh = useCoalescedRead(item.discussion.id, conversationKey, async (id, current) => {
@@ -271,12 +310,12 @@ function WorkingRow({
     <li>
       <div className="agent-status-working-row">
         <InboxRow item={item} now={now} onOpen={onOpen} />
-        {activeRunId !== null && (
+        {stopRunId !== null && (
           <Button
             size="small"
             disabled={stopping}
             onClick={() => {
-              void stop(activeRunId);
+              void stop(stopRunId);
             }}
           >
             Stop

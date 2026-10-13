@@ -296,6 +296,9 @@ fn annotate_jobs(
         .iter()
         .map(|(_, id, requires)| (id.as_str(), requires.as_deref()))
         .collect();
+    let active_session_request = jobs
+        .iter()
+        .any(|job| job.mode == EditingMode::SingleWorker && job.run.status.is_active());
     for (position, (index, _, _)) in waiting.iter().enumerate() {
         let swapped = |other: usize| {
             let mut candidate = order.clone();
@@ -304,8 +307,16 @@ fn annotate_jobs(
         };
         let job = &mut jobs[*index];
         job.queue_position = Some(position as u64 + 1);
-        job.can_move_earlier = ordered && position > 0 && swapped(position - 1);
-        job.can_move_later = ordered && position + 1 < order.len() && swapped(position + 1);
+        job.session_position = (job.mode == EditingMode::SingleWorker)
+            .then_some(position as u64 + 1 + u64::from(active_session_request));
+        job.can_move_earlier = ordered
+            && effective_mode != EditingMode::SingleWorker
+            && position > 0
+            && swapped(position - 1);
+        job.can_move_later = ordered
+            && effective_mode != EditingMode::SingleWorker
+            && position + 1 < order.len()
+            && swapped(position + 1);
     }
     for index in 0..jobs.len() {
         let in_queue = ordered && jobs[index].mode != EditingMode::ParallelSessions;
@@ -320,6 +331,9 @@ fn annotate_jobs(
             Vec::new()
         };
         let job = &mut jobs[index];
+        if job.mode == EditingMode::SingleWorker && job.run.status.is_active() {
+            job.session_position = Some(1);
+        }
         job.needs_attention = job.state.needs_attention();
         job.can_run_now = run_now.contains(&job.job_id);
         job.can_revise = can_revise;

@@ -1,31 +1,42 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { Icon, IconButton, SplitView } from "../components";
+import { Icon, IconButton, InlineNotice } from "../components";
 import { CodeContextNotice } from "../features/collaboration/CodeContext";
 import { JoinDialog } from "../features/collaboration/JoinDialog";
 import { ActivityPresenterProvider } from "../features/editing/ActivityPresenter";
-import { ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
-import { DiscussionsProvider, useDiscussions } from "../features/discussions/DiscussionsContext";
-import { DiscussionsView } from "../features/discussions/DiscussionsView";
+import { type ProjectActions, ProjectSidebar, type SelectedEntry } from "../features/projects/ProjectSidebar";
+import {
+  DiscussionsProvider,
+  useDiscussionActions,
+  useDiscussionScope,
+  useReattachRequest,
+} from "../features/discussions/DiscussionsContext";
+import { DiscussionsPanel } from "../features/discussions/DiscussionsPanel";
 import { type DiscussionList, useDiscussionList } from "../features/discussions/useDiscussionList";
 import { CommandPalette } from "../features/palette/CommandPalette";
 import { useOpenAtPassage } from "../features/discussions/useOpenAtPassage";
+import { SpecificationMarksProvider } from "../features/projects/useSpecificationMarks";
 import { HomeProvider, useHome } from "../features/home/HomeState";
-import { HomeSidebarRow } from "../features/home/HomeSidebarRow";
 import { HomeView, ProjectPage } from "../features/home/HomeView";
 import { composerProjectAfterSelection } from "../features/home/startComposerModel";
-import { type CatalogSelection, specificationShownInDocument } from "../features/projects/treeModel";
+import type { CatalogSelection } from "../features/projects/treeModel";
 import { ReaderControlsProvider, type ReaderDocument } from "../features/reader/ReaderControls";
 import { ReaderPlaceholder } from "../features/reader/ReaderPlaceholder";
-import { SettingsDialog } from "../features/settings/SettingsDialog";
+import { SettingsView } from "../features/settings/SettingsView";
 import { type HostState, loadHostState } from "../ipc/appInfo";
 import type { DiscussionInboxRow, DiscussionOwner, SubmitReceipt } from "../generated/bindings";
 import { currentPlatform } from "../theme/platform";
 import type { AppearanceModel } from "../theme/useAppearance";
-import { SidebarTitleBar, WindowToolbar } from "./WindowToolbar";
+import { PointerModeControl } from "../features/reader/PointerModeControl";
+import { DocumentBar } from "./DocumentBar";
+import { RegionDivider } from "./RegionDivider";
+import { useRegionCycling } from "./regionCycle";
+import { SidebarTitleBar, TitleBar } from "./TitleBar";
+import { ThemeMenu } from "./ThemeMenu";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
-import { readerMinimum, sidebarMaximum, sidebarMinimum } from "./windowLayout";
+import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
+import { draggableMaximum, navigatorWidth, panelWidth } from "./windowLayout";
 import { AppearanceSync } from "./AppearanceSync";
 import { QuitFlowDialogs } from "./QuitFlowDialogs";
 import { WorkbenchDataProvider } from "./workbenchData";
@@ -33,19 +44,42 @@ import { OpenDocumentNotice, OpenDocumentsProvider } from "./OpenDocuments";
 
 const chrome = windowChromeFor(currentPlatform);
 
+/** How long the pointer rests at the window's left edge before an unpinned navigator opens (REQ-086.2). */
+const edgeHoverMilliseconds = 300;
+
 /**
- * The main window (T2.7): a full-height projects sidebar and the content column under one unified
- * title-bar toolbar, as in the native app. The sidebar column carries its own part of the title
- * bar (the sidebar toggle), so the divider runs through the whole window height; the content
- * column carries the location and the document controls. Hiding the sidebar keeps it mounted, so
- * the tree keeps its expansion, search and width. `appearance` is the saved appearance the
- * startup gate already applied; Settings changes it.
+ * The main window (SPEC-015 DD-01): the navigator on the left, the content column (title bar,
+ * document bar, document) in the middle and, while a specification is shown, the Discussions panel
+ * on the right. The navigator carries its own part of the title bar (its toggle and pin). The
+ * layout (`useWorkspaceLayout`) is created here, above the discussions state, so that opening a
+ * thread anywhere can open the panel. `appearance` is the saved appearance the startup gate
+ * already applied; Settings changes it.
  */
 export function App({ appearance }: { appearance: AppearanceModel }) {
+  // Above the layout, which follows saved presentation changes through the workbench's change feed.
+  return (
+    <WorkbenchDataProvider>
+      <SpecificationMarksProvider>
+        <WindowContent appearance={appearance} />
+      </SpecificationMarksProvider>
+    </WorkbenchDataProvider>
+  );
+}
+
+/** The window under the workbench's data: the layout, the discussions state and the workbench. */
+function WindowContent({ appearance }: { appearance: AppearanceModel }) {
   const [selection, setSelection] = useState<CatalogSelection | null>(null);
   const [selectedEntry, setSelectedEntry] = useState<SelectedEntry | null>(null);
 
   const shownEntry = selection === null ? null : selectedEntry;
+  const navigatorRegion = useRef<HTMLDivElement>(null);
+  const mainRegion = useRef<HTMLDivElement>(null);
+  const panelRegion = useRef<HTMLElement>(null);
+  const layout = useWorkspaceLayout(shownEntry?.kind === "specification", {
+    navigator: navigatorRegion,
+    main: mainRegion,
+    panel: panelRegion,
+  });
   // The document the reader shows, which the toolbar's presentation and zoom controls act on.
   const readerDocument = useMemo<ReaderDocument | null>(
     () =>
@@ -80,40 +114,53 @@ export function App({ appearance }: { appearance: AppearanceModel }) {
   );
 
   return (
-    <WorkbenchDataProvider>
-      <OpenDocumentsProvider>
-        <AppearanceSync appearance={appearance} />
-        <DiscussionsProvider
-          owner={discussionsOwner}
-          openDocument={openDocument}
-          openSpecification={openSpecification}
-        >
-          <HomeProvider>
-            <ReaderControlsProvider document={readerDocument}>
-              <ActivityPresenterProvider>
-                <Workbench
-                  appearance={appearance}
-                  selection={selection}
-                  onSelectionChange={setSelection}
-                  onSelectedEntryChange={setSelectedEntry}
-                  shownEntry={shownEntry}
-                  onOpenDocument={openDocument}
-                />
-              </ActivityPresenterProvider>
-            </ReaderControlsProvider>
-          </HomeProvider>
-        </DiscussionsProvider>
-      </OpenDocumentsProvider>
-    </WorkbenchDataProvider>
+    <OpenDocumentsProvider>
+      <AppearanceSync appearance={appearance} />
+      <DiscussionsProvider
+        owner={discussionsOwner}
+        openDocument={openDocument}
+        openSpecification={openSpecification}
+        showPanel={layout.openPanel}
+      >
+        <HomeProvider>
+          <ReaderControlsProvider document={readerDocument}>
+            <ActivityPresenterProvider>
+              <Workbench
+                appearance={appearance}
+                layout={layout}
+                navigatorRegion={navigatorRegion}
+                mainRegion={mainRegion}
+                panelRegion={panelRegion}
+                selection={selection}
+                onSelectionChange={setSelection}
+                onSelectedEntryChange={setSelectedEntry}
+                shownEntry={shownEntry}
+                onOpenDocument={openDocument}
+              />
+            </ActivityPresenterProvider>
+          </ReaderControlsProvider>
+        </HomeProvider>
+      </DiscussionsProvider>
+    </OpenDocumentsProvider>
   );
 }
 
+/** Where a side region is drawn: as a column beside the content, over the content, or not at all. */
+type RegionState = "column" | "overlay" | "hidden";
+
 /**
- * The window layout inside the providers: the sidebar and the content column. The Discussions view
- * takes the content column's place, never the sidebar's (desktop/DESIGN.md, improvement 67).
+ * The window layout inside the providers: the navigator, the content column and the Discussions
+ * panel, each placed as `layout` says (REQ-086). An unpinned navigator opens over the content on
+ * its toggle, Ctrl+B or a rest at the window's left edge, and closes on Escape, a press outside it
+ * or focus leaving it. An unpinned panel floats over the document's right side; Expand lets the
+ * open thread take the document area, which is then inert.
  */
 function Workbench({
   appearance,
+  layout,
+  navigatorRegion,
+  mainRegion,
+  panelRegion,
   selection,
   onSelectionChange,
   onSelectedEntryChange,
@@ -121,6 +168,10 @@ function Workbench({
   onOpenDocument,
 }: {
   appearance: AppearanceModel;
+  layout: WorkspaceLayout;
+  navigatorRegion: RefObject<HTMLDivElement | null>;
+  mainRegion: RefObject<HTMLDivElement | null>;
+  panelRegion: RefObject<HTMLElement | null>;
   selection: CatalogSelection | null;
   onSelectionChange: (selection: CatalogSelection | null) => void;
   onSelectedEntryChange: (entry: SelectedEntry | null) => void;
@@ -129,13 +180,16 @@ function Workbench({
 }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
-  const [sidebarVisible, setSidebarVisible] = useState(true);
   const [host, setHost] = useState<HostState>({ kind: "loading" });
-  const { specificationId, showViewOf, openDiscussionIn, openProjectDiscussion } = useDiscussions();
+  const shell = useRef<HTMLDivElement>(null);
+  useRegionCycling(shell);
+  const { specificationId } = useDiscussionScope();
+  const { openDiscussionIn, openProjectDiscussion } = useDiscussionActions();
+  const reattach = useReattachRequest();
   const { chooseComposerProject } = useHome();
   const openDiscussionAtPassageIn = useOpenAtPassage();
-  // One reading of what needs the person in the shown specification, for the Discussions tab's count
-  // and the Discussions view's first group.
+  // One reading of what needs the person in the shown specification, for the panel toggle's count
+  // and the panel's first group.
   const needsYou = useDiscussionList(specificationId, "NeedsAttention");
 
   useEffect(() => {
@@ -150,14 +204,29 @@ function Workbench({
     };
   }, []);
 
-  const toggleSidebar = useCallback(() => {
-    setSidebarVisible((visible) => !visible);
-  }, []);
+  const {
+    effective,
+    navigatorVisible,
+    panelAvailable,
+    panelOpen,
+    expanded,
+    toggleNavigator,
+    peekNavigator,
+    closeNavigatorPeek,
+    togglePanel,
+    setExpanded,
+  } = layout;
+  const navigatorPinned = effective?.navigator.pinned ?? true;
+  const navigatorState: RegionState = !navigatorVisible ? "hidden" : navigatorPinned ? "column" : "overlay";
+  const panelState: RegionState =
+    !panelAvailable || !panelOpen ? "hidden" : (effective?.panel.pinned ?? true) ? "column" : "overlay";
+  const threadExpanded = expanded && panelState !== "hidden";
 
-  // The commands of the keymap (Ctrl+Alt+S shows or hides the sidebar, like View > Show or hide
-  // sidebar) reach the controls that registered them from the keyboard and the host menu.
+  // The commands of the keymap (Ctrl+B shows or hides the navigator, Ctrl+Shift+D the panel) reach
+  // the controls that registered them from the keyboard and the host menu.
   useAppCommandSources();
-  useAppCommand("toggle_sidebar", toggleSidebar);
+  useAppCommand("toggle_sidebar", toggleNavigator);
+  useAppCommand("toggle_discussions_panel", togglePanel, panelAvailable);
   const openSettings = useCallback(() => {
     setSettingsOpen(true);
   }, []);
@@ -167,6 +236,43 @@ function Workbench({
   }, []);
   useAppCommand("join_specification", openJoin);
 
+  // A new passage is chosen in the document, which an expanded thread covers.
+  useEffect(() => {
+    if (reattach !== null) setExpanded(false);
+  }, [reattach, setExpanded]);
+
+  // The navigator over the content closes on a press outside it or when focus moves outside it.
+  useEffect(() => {
+    if (navigatorState !== "overlay" || settingsOpen) return;
+    const outside = (target: EventTarget | null): boolean =>
+      target instanceof Node &&
+      navigatorRegion.current?.contains(target) !== true &&
+      !(target instanceof Element && target.closest('[data-focus-key="navigator-toggle"]') !== null);
+    const onPointerDown = (event: PointerEvent) => {
+      if (outside(event.target)) closeNavigatorPeek();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (outside(event.target)) closeNavigatorPeek();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("focusin", onFocusIn);
+    };
+  }, [navigatorState, navigatorRegion, closeNavigatorPeek, settingsOpen]);
+
+  // A rest at the window's left edge opens an unpinned navigator.
+  const edgeTimer = useRef<number | null>(null);
+  const clearEdgeTimer = useCallback(() => {
+    if (edgeTimer.current !== null) window.clearTimeout(edgeTimer.current);
+    edgeTimer.current = null;
+  }, []);
+  useEffect(() => {
+    if (settingsOpen) clearEdgeTimer();
+    return clearEdgeTimer;
+  }, [clearEdgeTimer, settingsOpen]);
+
   // Choosing a project row in the sidebar also chooses it in Home's start composer (SPEC-014 D11);
   // Home, a specification or a document keep the composer's last project.
   useEffect(() => {
@@ -174,16 +280,13 @@ function Workbench({
     if (chosen !== null) chooseComposerProject(chosen);
   }, [selection, chooseComposerProject]);
 
-  // Choosing something in the sidebar shows it: a specification other than the selected one, or a
-  // file, opens in Document even where its Discussions view was shown. Selections that open a
-  // discussion (below) are not sidebar choices and keep the view they ask for.
+  // Choosing something in the navigator shows it; a navigator over the content then closes.
   const selectFromSidebar = useCallback(
     (target: CatalogSelection | null) => {
-      const document = specificationShownInDocument(selection, target);
-      if (document !== null) showViewOf(document, "document");
+      if (navigatorState === "overlay" && target !== null && target.kind !== "project") closeNavigatorPeek();
       onSelectionChange(target);
     },
-    [selection, showViewOf, onSelectionChange],
+    [navigatorState, closeNavigatorPeek, onSelectionChange],
   );
 
   // A project discussion opens on its project page with its thread shown.
@@ -200,6 +303,25 @@ function Workbench({
     },
     [onSelectionChange],
   );
+  const selectSpecification = useCallback(
+    (specificationId: string) => {
+      selectFromSidebar({ kind: "specification", id: specificationId });
+    },
+    [selectFromSidebar],
+  );
+  // Continue on Home opens the document a specification was left at.
+  const selectDocument = useCallback(
+    (specificationId: string, path: string) => {
+      selectFromSidebar({ kind: "document", specificationId, path });
+    },
+    [selectFromSidebar],
+  );
+  // The project page’s ⋯ menu is the navigator’s: the sidebar hands over its builder.
+  const projectActionsRef = useRef<ProjectActions | null>(null);
+  const projectActionsOf = useCallback<ProjectActions>(
+    (project) => projectActionsRef.current?.(project) ?? [],
+    [],
+  );
   const started = useCallback(
     (projectId: string, receipt: SubmitReceipt) => {
       showProjectDiscussion(projectId, receipt.conversation_id);
@@ -207,9 +329,9 @@ function Workbench({
     [showProjectDiscussion],
   );
 
-  // A discussion chosen in Home's "Waiting for you", a project page or Agent Status opens where it
-  // lives: a project discussion on its project page, a specification discussion selected in its
-  // specification's Discussions view, a block discussion at its passage card in Document.
+  // A discussion chosen in Home's "Needs you", a project page or Agent Status opens where it
+  // lives: a project discussion on its project page, a specification discussion in its
+  // specification's Discussions panel, a block discussion there with its passage shown.
   const openWaiting = useCallback(
     ({ discussion }: DiscussionInboxRow) => {
       const specificationId = discussion.specification_id;
@@ -227,81 +349,181 @@ function Workbench({
     [onSelectionChange, openDiscussionIn, openDiscussionAtPassageIn, showProjectDiscussion],
   );
 
+  // Nothing is drawn until the saved layout was read, so the window does not open in another one.
+  if (effective === null) return <div className="shell" data-chrome={chrome} />;
+
+  const navigatorRoom = navigatorState === "column" ? effective.navigator.width : 0;
+  const panelRoom = panelState === "column" ? effective.panel.width : 0;
+  const shellStyle = {
+    "--navigator-width": `${String(effective.navigator.width)}px`,
+    "--panel-width": `${String(effective.panel.width)}px`,
+  } as CSSProperties;
+  const shownPath =
+    shownEntry?.kind === "specification" ? (shownEntry.document?.relative_path ?? null) : null;
+
   return (
-    <div className="shell" data-chrome={chrome}>
-      <SplitView
-        orientation="horizontal"
-        panes={[
-          {
-            id: "sidebar",
-            label: "Projects sidebar",
-            defaultSize: 310,
-            minSize: sidebarMinimum,
-            maxSize: sidebarMaximum,
-            collapsed: !sidebarVisible,
-            content: (
-              <div className="shell-sidebar">
-                <SidebarTitleBar chrome={chrome} onToggleSidebar={toggleSidebar} />
-                <HomeSidebarRow
-                  selected={selection === null}
-                  onSelect={() => {
-                    onSelectionChange(null);
-                  }}
-                />
-                <ProjectSidebar
-                  selection={selection}
-                  onSelectionChange={selectFromSidebar}
-                  onOpenSpecificationDocument={onSelectionChange}
-                  onSelectedEntryChange={onSelectedEntryChange}
-                  footerLeading={
-                    // macOS opens Settings from the app menu.
-                    currentPlatform === "macos" ? undefined : (
-                      <IconButton
-                        label="Settings"
-                        shortcut={commandShortcutLabel("open_settings")}
-                        icon={<Icon name="settings" />}
-                        onClick={openSettings}
-                      />
-                    )
-                  }
-                />
-              </div>
-            ),
-          },
-          {
-            id: "content",
-            label: "Reader",
-            minSize: readerMinimum,
-            content: (
-              <div className="shell-content">
-                <WindowToolbar
-                  chrome={chrome}
-                  sidebarVisible={sidebarVisible}
-                  onToggleSidebar={toggleSidebar}
-                  selected={shownEntry}
-                  onSelect={onSelectionChange}
-                  needsYou={needsYou}
-                  onOpenAgentDiscussion={openWaiting}
-                />
-                <OpenDocumentNotice />
-                <CodeContextNotice
-                  specificationId={shownEntry?.kind === "specification" ? shownEntry.specification.id : null}
-                />
-                <ContentArea
-                  host={host}
-                  selected={shownEntry}
-                  showsHome={selection === null}
-                  needsYou={needsYou}
-                  onOpenDocument={onOpenDocument}
-                  onOpenWaiting={openWaiting}
-                  onShowProject={showProject}
-                  onStarted={started}
-                />
-              </div>
-            ),
-          },
-        ]}
-      />
+    <div
+      ref={shell}
+      className="shell"
+      data-chrome={chrome}
+      data-navigator={navigatorState}
+      data-panel={panelState}
+      data-expanded={threadExpanded || undefined}
+      style={shellStyle}
+    >
+      <div
+        ref={navigatorRegion}
+        id="shell-navigator"
+        className="shell-navigator"
+        data-state={navigatorState}
+        data-hidden-region={navigatorState === "hidden" || undefined}
+        inert={navigatorState === "hidden"}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || event.defaultPrevented || navigatorState !== "overlay") return;
+          event.preventDefault();
+          closeNavigatorPeek();
+          shell.current
+            ?.querySelector<HTMLElement>('.titlebar-content [data-focus-key="navigator-toggle"]')
+            ?.focus();
+        }}
+      >
+        <SidebarTitleBar
+          chrome={chrome}
+          appMenuVisible={navigatorState === "column"}
+          onToggleSidebar={toggleNavigator}
+        />
+        <ProjectSidebar
+          selection={selection}
+          onSelectionChange={selectFromSidebar}
+          onOpenSpecificationDocument={onSelectionChange}
+          onSelectedEntryChange={onSelectedEntryChange}
+          projectActionsRef={projectActionsRef}
+          navigatorPinned={layout.navigatorPinned && !effective.navigator.temporarilyUnpinned}
+          pinDisabled={effective.navigator.temporarilyUnpinned}
+          onNavigatorPinnedChange={layout.setNavigatorPinned}
+          footerTrailing={
+            <>
+              <ThemeMenu appearance={appearance} />
+              {/* macOS opens Settings from the app menu; elsewhere the gear ends the footer (prototype `.nav-foot`). */}
+              {currentPlatform !== "macos" && (
+                <>
+                  <span className="sidebar-footer-spacer" />
+                  <IconButton
+                    variant="toolbar"
+                    label="Settings"
+                    shortcut={commandShortcutLabel("open_settings")}
+                    icon={<Icon name="settings" />}
+                    onClick={openSettings}
+                  />
+                </>
+              )}
+            </>
+          }
+        />
+      </div>
+      {navigatorState === "column" && (
+        <RegionDivider
+          label="Navigator width"
+          side="start"
+          width={effective.navigator.width}
+          limits={navigatorWidth}
+          maximum={draggableMaximum(layout.windowWidth, panelRoom, navigatorWidth)}
+          property="--navigator-width"
+          target={shell}
+          onCommit={layout.commitNavigatorWidth}
+        />
+      )}
+      {!navigatorPinned && navigatorState === "hidden" && (
+        <div
+          className="shell-navigator-edge"
+          aria-hidden="true"
+          onPointerEnter={() => {
+            clearEdgeTimer();
+            edgeTimer.current = window.setTimeout(() => {
+              edgeTimer.current = null;
+              peekNavigator();
+            }, edgeHoverMilliseconds);
+          }}
+          onPointerLeave={clearEdgeTimer}
+        />
+      )}
+      <div ref={mainRegion} className="shell-main">
+        <TitleBar
+          chrome={chrome}
+          showNavigatorToggle={navigatorState !== "column"}
+          onToggleSidebar={toggleNavigator}
+          home={selection === null}
+          selected={shownEntry}
+          needsYou={needsYou}
+          panelOpen={panelState !== "hidden"}
+          onTogglePanel={togglePanel}
+          onSelectSpecification={selectSpecification}
+          onShowProject={showProject}
+          onOpenAgentDiscussion={openWaiting}
+        />
+        {layout.failure !== null && (
+          <div className="shell-notice">
+            <InlineNotice severity="warning" onDismiss={layout.dismissFailure}>
+              {layout.failure}
+            </InlineNotice>
+          </div>
+        )}
+        <div className="shell-body">
+          <div className="shell-content" inert={threadExpanded}>
+            <DocumentBar
+              selected={shownEntry}
+              onSelect={onSelectionChange}
+              commentControl={<PointerModeControl />}
+            />
+            <OpenDocumentNotice />
+            <CodeContextNotice
+              specificationId={shownEntry?.kind === "specification" ? shownEntry.specification.id : null}
+            />
+            <ContentArea
+              host={host}
+              selected={shownEntry}
+              showsHome={selection === null}
+              onOpenDocument={onOpenDocument}
+              projectActionsOf={projectActionsOf}
+              onContinueDocument={selectDocument}
+              onOpenWaiting={openWaiting}
+              onOpenSpecification={selectSpecification}
+              onStarted={started}
+            />
+          </div>
+          {panelState === "column" && !threadExpanded && (
+            <RegionDivider
+              label="Discussions panel width"
+              side="end"
+              width={effective.panel.width}
+              limits={panelWidth}
+              maximum={draggableMaximum(layout.windowWidth, navigatorRoom, panelWidth)}
+              property="--panel-width"
+              target={shell}
+              onCommit={layout.commitPanelWidth}
+            />
+          )}
+          <aside
+            ref={panelRegion}
+            id="shell-panel"
+            className="shell-panel"
+            aria-label="Discussions panel"
+            data-state={panelState}
+            data-hidden-region={panelState === "hidden" || undefined}
+            inert={panelState === "hidden"}
+          >
+            {panelAvailable && (
+              <PanelContent
+                needsYou={needsYou}
+                shownPath={shownPath}
+                shown={panelState !== "hidden"}
+                layout={layout}
+                onOpenDocument={onOpenDocument}
+              />
+            )}
+          </aside>
+        </div>
+      </div>
       <QuitFlowDialogs />
       <CommandPalette
         onOpenSpecification={(id) => {
@@ -320,10 +542,9 @@ function Workbench({
         />
       )}
       {settingsOpen && (
-        <SettingsDialog
+        <SettingsView
           appearance={appearance}
           host={host}
-          selected={shownEntry}
           onClose={() => {
             setSettingsOpen(false);
           }}
@@ -334,44 +555,84 @@ function Workbench({
 }
 
 /**
+ * The panel's content, mounted once the panel was first opened for the shown specification and
+ * kept while it is closed, so the list keeps its scroll and the thread its state; showing another
+ * specification starts over.
+ */
+function PanelContent({
+  needsYou,
+  shownPath,
+  shown,
+  layout,
+  onOpenDocument,
+}: {
+  needsYou: DiscussionList;
+  shownPath: string | null;
+  shown: boolean;
+  layout: WorkspaceLayout;
+  onOpenDocument: (specificationId: string, path: string) => void;
+}) {
+  const { specificationId } = useDiscussionScope();
+  const [openedFor, setOpenedFor] = useState<string | null>(null);
+  const opened = shown ? specificationId : openedFor === specificationId ? openedFor : null;
+  if (opened !== openedFor) setOpenedFor(opened);
+  const { effective, panelPinned, expanded, setPanelPinned, closePanel, setExpanded } = layout;
+  if (opened === null || effective === null) return null;
+  return (
+    <DiscussionsPanel
+      needsYou={needsYou}
+      shownPath={shownPath}
+      shown={shown}
+      placement={{
+        pinned: panelPinned,
+        floating: !effective.panel.pinned,
+        temporarilyFloating: effective.panel.temporarilyUnpinned,
+        expanded,
+        onPinnedChange: setPanelPinned,
+        onClose: closePanel,
+        onExpandedChange: setExpanded,
+      }}
+      onOpenDocument={onOpenDocument}
+    />
+  );
+}
+
+/**
  * The content column under the toolbar: Home while nothing is selected, a project's page while a
- * project is selected without a specification, else one of the selected
- * specification's two views over the whole column, Document (the reader) or Discussions. Both stay
- * mounted once shown and the hidden one is only made invisible and inert, so the reader keeps its
- * reading position and the Discussions view its selection, list scroll and transcripts while the
- * other is shown.
+ * project is selected without a specification, else the reader of the selected specification.
  */
 function ContentArea({
   host,
   selected,
   showsHome,
-  needsYou,
   onOpenDocument,
+  projectActionsOf,
+  onContinueDocument,
   onOpenWaiting,
-  onShowProject,
+  onOpenSpecification,
   onStarted,
 }: {
   host: HostState;
   selected: SelectedEntry | null;
   /** Nothing is selected (not merely still loading), so Home takes the reader's place. */
   showsHome: boolean;
-  /** The shown specification's discussions that need the person. */
-  needsYou: DiscussionList;
   onOpenDocument: (specificationId: string, path: string) => void;
+  projectActionsOf: ProjectActions;
+  /** Home’s Continue opens a specification’s document in Document, as choosing it in the sidebar does. */
+  onContinueDocument: (specificationId: string, path: string) => void;
   onOpenWaiting: (item: DiscussionInboxRow) => void;
-  onShowProject: (projectId: string) => void;
+  onOpenSpecification: (specificationId: string) => void;
   onStarted: (projectId: string, receipt: SubmitReceipt) => void;
 }) {
-  const { specificationId, view } = useDiscussions();
-  const showsDiscussions = specificationId !== null && view === "discussions" && !showsHome;
-  // Nothing is read for the Discussions view of a specification before it is first shown; after that
-  // it stays mounted while the specification is shown. Showing another specification starts over.
-  const [openedFor, setOpenedFor] = useState<string | null>(null);
-  const opened = showsDiscussions ? specificationId : openedFor === specificationId ? openedFor : null;
-  if (opened !== openedFor) setOpenedFor(opened);
-
   if (host.kind === "ready" && showsHome) {
-    return <HomeView onOpen={onOpenWaiting} onStarted={onStarted} />;
+    return (
+      <HomeView
+        onOpen={onOpenWaiting}
+        onStarted={onStarted}
+        onOpenSpecification={onOpenSpecification}
+        onOpenDocument={onContinueDocument}
+      />
+    );
   }
   // A project selected without a specification shows its page: Home scoped to the project.
   if (host.kind === "ready" && selected?.kind === "project") {
@@ -379,26 +640,12 @@ function ContentArea({
       <ProjectPage
         key={selected.project.id}
         project={selected.project}
+        projectActions={projectActionsOf}
         onOpen={onOpenWaiting}
-        onShowProject={onShowProject}
+        onOpenSpecification={onOpenSpecification}
         onStarted={onStarted}
       />
     );
   }
-  return (
-    <div className="content-views">
-      <div className="content-view" data-inactive={showsDiscussions || undefined} inert={showsDiscussions}>
-        <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />
-      </div>
-      {opened !== null && (
-        <div
-          className="content-view"
-          data-inactive={!showsDiscussions || undefined}
-          inert={!showsDiscussions}
-        >
-          <DiscussionsView needsYou={needsYou} shown={showsDiscussions} onOpenDocument={onOpenDocument} />
-        </div>
-      )}
-    </div>
-  );
+  return <ReaderPlaceholder host={host} selected={selected} onOpenDocument={onOpenDocument} />;
 }

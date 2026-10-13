@@ -1,0 +1,140 @@
+import type { AgentRunStatus, RunWorkStep, RunWorkStepKind } from "../../generated/bindings";
+import { pluralize } from "../../components/pluralize";
+import { isActiveStatus } from "./runPresentation";
+
+/** Display metadata for reported work; duration covers observed steps, never an inferred turn. */
+export interface WorkLineModel {
+  summary: string;
+  /** The reported working time: a clock ("0:42") while active, "41 s" once settled; `null` when unreported. */
+  elapsed: string | null;
+  active: boolean;
+  /** Whether there is anything to show: a settled run without reported steps has none. */
+  visible: boolean;
+  steps: readonly {
+    kind: RunWorkStepKind;
+    /** The verb column of the step list ("Thought", "Read", "Searched", "Ran", "Edited"); empty for a notice. */
+    verb: string;
+    label: string;
+    detail: string | null;
+    completion: string | null;
+    /** The step the agent is on now: the last reported step of an active run that has not ended. */
+    live: boolean;
+  }[];
+}
+
+/** The verb the step list shows for each kind of reported work (prototype `.wk-steps .v`). */
+const stepVerbs: Readonly<Record<RunWorkStepKind, string>> = {
+  ReasoningSummary: "Thought",
+  FileRead: "Read",
+  Search: "Searched",
+  Command: "Ran",
+  FileEdit: "Edited",
+  ToolCall: "Used",
+  Truncated: "",
+};
+
+/** What the agent is doing now, in the present tense the Home and Agent work rows use. */
+const stepActivities: Readonly<Record<RunWorkStepKind, string>> = {
+  ReasoningSummary: "thinking",
+  FileRead: "reading",
+  Search: "searching",
+  Command: "running",
+  FileEdit: "editing",
+  ToolCall: "using",
+  Truncated: "",
+};
+
+/**
+ * The caption of a running agent's latest reported step ("reading storage.rs"), or `null` when it
+ * reported none yet or the latest is a retention notice. A reasoning step reads "thinking".
+ */
+export function currentActivity(steps: readonly RunWorkStep[] | null): string | null {
+  const latest = steps?.at(-1);
+  if (latest === undefined || latest.kind === "Truncated") return null;
+  const activity = stepActivities[latest.kind];
+  return latest.kind === "ReasoningSummary" ? activity : `${activity} ${latest.label}`;
+}
+
+/** Settled elapsed time ("41 s", "1 min 12 s"), rounded down so a second is never reported early. */
+export function workDuration(milliseconds: number): string {
+  const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
+  const minutes = Math.floor(seconds / 60);
+  return minutes === 0 ? `${String(seconds)} s` : `${String(minutes)} min ${String(seconds % 60)} s`;
+}
+
+/** Running elapsed time as a clock ("0:05", "12:40"), rounded down. */
+export function workClock(milliseconds: number): string {
+  const seconds = Math.floor(Math.max(0, milliseconds) / 1000);
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
+function instant(value: string | null): number | null {
+  if (value === null) return null;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** Counts only provider-reported activity. Retention notices never count as work. */
+export function workLineModel(
+  status: AgentRunStatus | null,
+  steps: readonly RunWorkStep[] | null,
+  now: number,
+): WorkLineModel {
+  const active = status !== null && isActiveStatus(status);
+  const reported = steps ?? [];
+  const starts = reported.flatMap((step) => {
+    const time = instant(step.started_at);
+    return time === null || step.kind === "Truncated" ? [] : [time];
+  });
+  const ends = reported.flatMap((step) => {
+    const time = instant(step.ended_at);
+    return time === null || step.kind === "Truncated" ? [] : [time];
+  });
+  const start = starts.length === 0 ? null : Math.min(...starts);
+  const end = active ? now : ends.length === 0 ? null : Math.max(...ends);
+  const elapsed = start === null || end === null || end < start ? null : end - start;
+  const duration = elapsed === null ? null : active ? workClock(elapsed) : workDuration(elapsed);
+  const counts: readonly [RunWorkStepKind, string, string][] = [
+    ["FileRead", "file", "files"],
+    ["Search", "search", "searches"],
+    ["Command", "command", "commands"],
+    ["FileEdit", "edit", "edits"],
+    ["ToolCall", "tool call", "tool calls"],
+  ];
+  const activities = counts.flatMap(([kind, one, many]) => {
+    const count = reported.filter((step) => step.kind === kind).length;
+    return count === 0 ? [] : [pluralize(count, one, many)];
+  });
+  const heading = active ? "Working" : status === "Completed" ? "Worked" : status === null ? "Work" : status;
+  // Missing timing is not stated while the run works; a settled run says what was not reported, so a
+  // run without a reported end never reads as a clean success.
+  const timing = active
+    ? duration === null
+      ? heading
+      : `${heading} · ${duration}`
+    : duration !== null
+      ? `${heading} for ${duration}`
+      : ends.length === 0
+        ? `${heading} · completion not reported`
+        : `${heading} · duration not reported`;
+  return {
+    active,
+    elapsed: duration,
+    visible: active || reported.length > 0,
+    // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
+    summary: active ? timing : [timing, ...activities].join(" · "),
+    steps: reported.map((step, index) => ({
+      kind: step.kind,
+      verb: stepVerbs[step.kind],
+      label: step.label,
+      detail: step.detail,
+      live: active && index === reported.length - 1 && step.ended_at === null && step.kind !== "Truncated",
+      completion:
+        step.kind === "Truncated" || step.ended_at !== null
+          ? null
+          : active
+            ? "In progress"
+            : "Completion not reported",
+    })),
+  };
+}

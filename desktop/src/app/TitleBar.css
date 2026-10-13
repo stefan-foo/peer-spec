@@ -1,0 +1,450 @@
+/*
+ * The title bar (desktop/DESIGN.md, Window layout; TitleBar.tsx): 40 px, quiet borderless items with
+ * 16 px glyphs in 28 px hit areas, a hairline below, and on Windows the caption buttons at the end.
+ * The sidebar part sits on the sidebar material; the content part on the toolbar material. The row
+ * never wraps: its parts are single-line and give way in a fixed order (REQ-088.4), by flex shrink
+ * weights: the search field first, to 120 px; then the agent status, which switches to its count
+ * (agentStatus.css); then the specification name, which ends in an ellipsis. From a 1000 px bar the
+ * search field is centred instead (the wide bar below).
+ */
+.titlebar {
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: var(--size-toolbar-height);
+  min-width: 0;
+  user-select: none;
+}
+
+.titlebar-sidebar {
+  padding: 0 var(--space-3);
+  background: var(--color-sidebar);
+}
+
+.shell[data-chrome="overlay"] .titlebar-sidebar {
+  justify-content: flex-end;
+  padding-left: var(--size-traffic-lights);
+}
+
+.titlebar-content {
+  background: var(--color-toolbar);
+  border-bottom: 1px solid var(--color-separator);
+}
+
+.toolbar {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  padding: 0 var(--space-3) 0 var(--space-5);
+  /* The bar never paints into the window controls after it, whatever the tools and tabs need. */
+  overflow: clip;
+}
+
+/* Only when the sidebar is hidden: its toggle, after the macOS window buttons. */
+.toolbar-leading {
+  display: flex;
+  flex: 0 0 auto;
+  margin-left: calc(-1 * var(--space-2));
+}
+
+.shell[data-chrome="overlay"] .toolbar-leading {
+  padding-left: calc(var(--size-traffic-lights) - var(--space-5));
+}
+
+/* Every part keeps its size unless it is given a shrink weight (at any specificity, so also in another file). */
+:where(.toolbar > *, .toolbar-start > *, .toolbar-end > *) {
+  flex-shrink: 0;
+}
+
+/*
+ * The start and end groups (breadcrumb side and tools side) dissolve into the one flowing row, so
+ * the shrink order above holds in a narrow bar; the wide bar below lays them out around the search.
+ */
+.toolbar-start,
+.toolbar-end {
+  display: contents;
+}
+
+.titlebar-content {
+  container: titlebar / inline-size;
+}
+
+/*
+ * Wide bar (prototype: the search sits in the middle of the title bar): three columns, the search
+ * field in the centre column at its 260 px (shrinking to 120 px), the start group before it and the
+ * end group after it taking equal room, so the field is centred on the bar. The breadcrumb gives way
+ * inside its column (a long specification name ends in an ellipsis while the field keeps 260 px).
+ * The end group never gets less than its content needs: when it needs more than half of the room
+ * (a shared specification's controls), its column grows and the field moves off centre, instead of
+ * the tools overlapping it.
+ */
+@container titlebar (width >= 1000px) {
+  .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) minmax(min-content, 1fr);
+    column-gap: 6px;
+  }
+
+  .toolbar-start,
+  .toolbar-end {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .toolbar-end {
+    justify-content: flex-end;
+  }
+
+  .toolbar-flexible-space {
+    display: none;
+  }
+
+  .titlebar-search {
+    flex: 1 1 auto;
+    justify-self: stretch;
+    min-width: 0;
+  }
+}
+
+/* The room that pushes the search field and the tools to the end of the bar. */
+.toolbar-flexible-space {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.toolbar-group {
+  display: flex;
+  flex: 0 0 auto;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+/*
+ * The breadcrumb `project › specification`. It gives way last: shrink weights are proportional to
+ * the part's size, and the search field's weight (below) is 1000 times its own, so the field is at its
+ * minimum before the breadcrumb loses a pixel, and the agent status (100 times) is at its count
+ * before the specification name ends in an ellipsis.
+ */
+.titlebar-crumb {
+  display: flex;
+  flex: 0 1 auto;
+  gap: var(--space-1);
+  align-items: center;
+  min-width: 0;
+  font-size: var(--font-size-body);
+  color: var(--color-text-tertiary);
+}
+
+/* The project keeps its words as long as the specification name can give room. */
+.titlebar-crumb-project {
+  flex: 0 0.01 auto;
+  min-width: 3rem;
+  max-width: 12rem;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Home and a project's page: the one plain label. */
+.titlebar-crumb-label {
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The specification name is the switcher's button. */
+.titlebar-crumb-specification {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 3rem;
+  max-width: 28rem;
+  height: var(--size-toolbar-item-small);
+  padding: 0 var(--space-2-5);
+  font: inherit;
+  font-size: var(--font-size-body);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text);
+  cursor: default;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-medium);
+  transition: background-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.titlebar-crumb-specification:hover {
+  background: var(--color-borderless-hover);
+}
+
+.titlebar-crumb-specification[aria-expanded="true"] {
+  background: var(--color-borderless-pressed);
+}
+
+.titlebar-crumb-specification .ps-icon {
+  color: var(--color-text-tertiary);
+}
+
+.titlebar-crumb-name {
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * The search field: a button that looks like a field and opens the command palette. It is the first
+ * part to shrink (weight 1000), down to 120 px, and is its own size container: the long label gives
+ * way to "Search" when the long one no longer fits, and the shortcut leaves last.
+ */
+.titlebar-search {
+  container: titlebar-search / inline-size;
+  box-sizing: border-box;
+  display: flex;
+  flex: 0 1 260px;
+  gap: var(--space-2-5);
+  align-items: center;
+  min-width: 120px;
+  height: 26px;
+  padding: 0 var(--space-2-5) 0 var(--space-3);
+  font: inherit;
+  font-size: var(--font-size-body);
+  color: var(--color-text-tertiary);
+  text-align: start;
+  white-space: nowrap;
+  cursor: text;
+  background: var(--color-content);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius-field);
+  transition: border-color var(--motion-duration-short) var(--motion-easing-standard);
+}
+
+.titlebar-search:hover {
+  border-color: var(--color-border-strong);
+}
+
+.titlebar-search-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-block: var(--clip-bleed);
+  margin-block: calc(-1 * var(--clip-bleed));
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.titlebar-search-short {
+  display: none;
+}
+
+.titlebar-search-shortcut {
+  flex: none;
+  padding: 0 var(--space-2);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  line-height: 16px;
+  color: var(--color-text-tertiary);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+/* The long label and the shortcut need 216 px, which the 220 px basis gives; below that the label reads "Search". */
+@container titlebar-search (width < 13.5rem) {
+  .titlebar-search-long {
+    display: none;
+  }
+
+  .titlebar-search-short {
+    display: inline;
+  }
+}
+
+@container titlebar-search (width < 7.5rem) {
+  .titlebar-search-shortcut {
+    display: none;
+  }
+}
+
+/*
+ * The Discussions toggle with the count of discussions that need the person. Its slot is always
+ * there: where no specification is shown it is an empty placeholder of the same size, so the tools
+ * before it keep their place when the route changes.
+ */
+.titlebar-panel-toggle {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  width: var(--size-toolbar-item);
+  height: var(--size-toolbar-item);
+}
+
+.titlebar-panel-count {
+  position: absolute;
+  top: 1px;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 13px;
+  height: 13px;
+  padding: 0 3px;
+  font-size: 9.5px;
+  font-weight: var(--font-weight-semibold);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  color: var(--color-accent-text);
+  pointer-events: none;
+  background: var(--attention);
+  border-radius: var(--radius-pill);
+}
+
+/*
+ * The two layout toggles (navigator, Discussions) read as in an editor's title bar: the glyph is
+ * drawn filled while its region is open, in the primary text color, with no tinted button behind it.
+ */
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"],
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"],
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"]:hover:not(
+    :disabled
+  ),
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"]:hover:not(
+    :disabled
+  ) {
+  color: var(--color-text);
+}
+
+.titlebar
+  .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="navigator-toggle"]:not(:hover),
+.titlebar .ps-button[data-variant="toolbar"][aria-pressed="true"][data-focus-key="panel-toggle"]:not(:hover) {
+  background: transparent;
+}
+
+/*
+ * Sharing (features/collaboration): a shared or joined specification adds a group before the agent
+ * status, and the bar is already full at the default 1200 px window (an 890 px bar beside the
+ * navigator), so the group is compact and gives way in a fixed order like the parts above, by the
+ * width of the title bar itself (the `titlebar` container; the content column does not contain the
+ * bar). Host: the Share label goes below 960 px (the button keeps its icon and name), the avatar row
+ * below 820 px.
+ * Guest: the other people's avatars go below 1100 px; below 1000 px the host's name (its tooltip
+ * stays), the state label of a healthy link (the dot stays; Reconnecting, Paused and Ended keep
+ * theirs) and the Reconnect and Leave buttons (one "more" menu holds them) go; the state label
+ * of the other states goes below 760 px.
+ */
+.shared-actions-inline {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+
+.shared-actions-menu {
+  display: none;
+}
+
+@container titlebar (width < 1000px) {
+  .shared-actions-inline {
+    display: none;
+  }
+
+  .shared-actions-menu {
+    display: inline-flex;
+  }
+
+  .shared-by[data-link="Connected"] .shared-by-state {
+    display: none;
+  }
+}
+
+@container titlebar (width < 1100px) {
+  .toolbar-group-sharing:has(.shared-by) .avatar-row {
+    display: none;
+  }
+}
+
+@container titlebar (width < 1000px) {
+  .toolbar-group-sharing .shared-by-text {
+    display: none;
+  }
+}
+
+@container titlebar (width < 960px) {
+  .toolbar-group-sharing .share-button-label {
+    display: none;
+  }
+}
+
+@container titlebar (width < 820px) {
+  .toolbar-group-sharing .avatar-row {
+    display: none;
+  }
+}
+
+@container titlebar (width < 760px) {
+  .toolbar-group-sharing .shared-by-state {
+    display: none;
+  }
+}
+
+/* Windows caption buttons: 46 px by the bar height, Segoe Fluent Icons glyphs at 10 px. */
+.window-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-self: stretch;
+}
+
+.window-control {
+  width: var(--size-caption-button);
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  font-size: 10px;
+  color: var(--color-text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-none);
+  cursor: default;
+  transition: background-color var(--motion-duration-short) linear;
+}
+
+.window-control:hover {
+  background: var(--color-caption-hover);
+}
+
+.window-control:active {
+  background: var(--color-caption-pressed);
+}
+
+.window-control-close:hover {
+  color: var(--color-caption-close-text);
+  background: var(--color-caption-close);
+}
+
+.window-control-close:active {
+  color: var(--color-caption-close-text);
+  background: var(--color-caption-close-pressed);
+}
+
+@media (forced-colors: active) {
+  .window-control-close:hover {
+    color: HighlightText;
+    background: Highlight;
+  }
+}

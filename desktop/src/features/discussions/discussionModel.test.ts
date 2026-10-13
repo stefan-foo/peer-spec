@@ -6,11 +6,10 @@ import {
   attachmentOf,
   attentionBadge,
   authorLabel,
-  discussionMarkers,
   linesLabel,
   previewLine,
   rowLocation,
-  rowSecondLine,
+  rowPlace,
   rowStatus,
   unattachedReasonText,
 } from "./discussionModel";
@@ -64,25 +63,13 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
 });
 
 describe("row details", () => {
-  it("shows the preview after what is not the usual state, naming only the agent", () => {
+  it("names only the agent in the preview of its message", () => {
     const fromAgent = {
       author: { Provider: { provider: "codex", model: "m" } },
       person: { id: "self", label: "", is_self: true },
       text: "Done",
     } as const;
-    expect(rowSecondLine(summary({ scope: "Global", preview: fromAgent }), undefined, null)).toBe(
-      "Codex: Done",
-    );
-    expect(
-      rowSecondLine(
-        summary({ resolved: true, is_unread: true, preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Thanks" } }),
-        attachmentOf(anchorWith(attachedAt(0, 1))),
-        null,
-      ),
-    ).toBe("Resolved · Thanks");
-    expect(rowSecondLine(summary({}), attachmentOf(anchorWith({ SourceUnavailable: "gone" })), null)).toBe(
-      "Source unavailable · No messages",
-    );
+    expect(previewLine(fromAgent)).toBe("Agent: Done");
   });
 
   it("says where an inline discussion is: the file and lines the core located, else the file it began in", () => {
@@ -94,14 +81,13 @@ describe("row details", () => {
     expect(location(anchorWith({ Located: { Unattached: "RemovedContent" } }))).toBe("design.md");
     expect(location(undefined)).toBeNull();
     expect(linesLabel(4, 4)).toBe("Line 4");
-    // The location sits between what is unusual and the newest message.
-    expect(
-      rowSecondLine(
-        summary({ resolved: true, preview: { author: "LocalHuman", person: { id: "self", label: "", is_self: true }, text: "Why?" } }),
-        attachmentOf(located),
-        location(located),
-      ),
-    ).toBe("Resolved · design.md · Lines 21–28 · Why?");
+  });
+
+  it("places a row: the whole specification, or the file of its passage once the anchor is read", () => {
+    expect(rowPlace("Global", undefined)).toBe("Whole spec");
+    expect(rowPlace("Inline", anchorWith(attachedAt(0, 1)))).toBe("design.md");
+    expect(rowPlace("Inline", anchorWith({ Located: { Unattached: "RemovedContent" } }))).toBe("design.md");
+    expect(rowPlace("Inline", undefined)).toBeNull();
   });
 
   it("words each attention state with a short label", () => {
@@ -165,48 +151,6 @@ describe("discussion rows", () => {
   });
 });
 
-describe("discussionMarkers", () => {
-  const spans = [
-    { start_utf8: 0, end_utf8: 9 },
-    { start_utf8: 10, end_utf8: 30 },
-    { start_utf8: 30, end_utf8: 50 },
-  ];
-  const document = { relativePath: "design.md", revision: "r2", spans };
-
-  it("marks the first source span an attached passage touches", () => {
-    const markers = discussionMarkers([["c1", anchorWith(attachedAt(25, 40))]], document);
-    expect(markers).toEqual({ c1: 1 });
-  });
-
-  it("leaves out discussions the core did not verify in this revision of this file", () => {
-    const stale = anchorWith(attachedAt(10, 20, "older"));
-    const unattached = anchorWith({ Located: { Unattached: "RemovedContent" } });
-    const empty = anchorWith(attachedAt(15, 15));
-    const elsewhere = anchorWith({
-      Located: {
-        Attached: {
-          relative_path: "tasks.md",
-          revision: "r2",
-          range: { start: 10, end: 20 },
-          lines: { first: 1, last: 1 },
-          basis: "SameRevision",
-        },
-      },
-    });
-    expect(
-      discussionMarkers(
-        [
-          ["stale", stale],
-          ["unattached", unattached],
-          ["empty", empty],
-          ["elsewhere", elsewhere],
-        ],
-        document,
-      ),
-    ).toEqual({});
-  });
-});
-
 describe("who a message is from", () => {
   const me = { id: "self", label: "", is_self: true };
   const anna = { id: "p-anna", label: "Anna", is_self: false };
@@ -217,12 +161,12 @@ describe("who a message is from", () => {
     expect(authorLabel("LocalHuman", anna)).toBe("Anna");
   });
 
-  it("names the own agent by itself and another person's agent with its owner", () => {
-    expect(codex(me)).toBe("Codex");
-    expect(codex(anna)).toBe("Codex · Anna's agent");
-    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, me)).toBe("Claude Code");
+  it("names the own agent Agent and another person's agent with its owner, never the provider", () => {
+    expect(codex(me)).toBe("Agent");
+    expect(codex(anna)).toBe("Agent · Anna's agent");
+    expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, me)).toBe("Agent");
     expect(authorLabel({ Provider: { provider: "claude", model: "sonnet" } }, anna)).toBe(
-      "Claude Code · Anna's agent",
+      "Agent · Anna's agent",
     );
   });
 
@@ -231,6 +175,6 @@ describe("who a message is from", () => {
     expect(previewLine({ author: "LocalHuman", person: anna, text: "Thanks" })).toBe("Anna: Thanks");
     expect(
       previewLine({ author: { Provider: { provider: "codex", model: "gpt" } }, person: anna, text: "Done" }),
-    ).toBe("Codex · Anna's agent: Done");
+    ).toBe("Agent · Anna's agent: Done");
   });
 });

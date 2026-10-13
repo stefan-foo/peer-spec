@@ -2,8 +2,7 @@ import type { ConflictPolicy } from "../../generated/bindings";
 
 /**
  * The choices of the Agent edits page as values over `EditingOptions`, so the page only presents
- * them. The core owns the options and their validation. The Single worker options (worker context,
- * inactivity, worker model) are not offered in the desktop app (decision 4, DESIGN.md 60).
+ * them. The core owns the options and their validation.
  */
 
 /** The conflict handling choices in Swift's order and wording. */

@@ -24,63 +24,78 @@ Sources of the values below:
 
 ## Window layout
 
-One window: a full-height sidebar and the content column under one unified title-bar toolbar
-(Swift: `WorkbenchView`, `NavigationSplitView`, `.unified(showsTitle: false)`).
+One window with three regions under one title bar (SPEC-015, improvement 85): the **navigator** on the
+left, the **document** in the middle and the **Discussions panel** on the right. The earlier layout
+(a sidebar, and a Document | Discussions switch that replaced the reader) is retired in the Tauri
+app; the sizes of the Swift reference below it are kept as background.
 
 ```
-+-[toggle]-------------+-Peer Spec | repo > spec ---- [panels] [open v] [Read|Source] [zoom] [outline][...] [_][#][X]-+ 40
-| Projects    [Q][..][+]| (banners)                                                                             |
-| > project          ...|                                                                                       |
-|   spec title          |  Reader (document, discussion rail)                       | Outline / inspector       |
-|   .specs/path         |                                                           | 340-600, ideal 420        |
-|   Show more           |                                                                                       |
-| [branch] footer       |                                                                                       |
-+-----------------------+---------------------------------------------------------------------------------------+
++-[nav][menu] project > spec v  [ Search or run a command  Ctrl+K ]  2 need you · 1 running  [panel] [_][#][X]-+ 40
+| Home                    | requirements.md  design.md  tasks.md  Documents v   [C A E] [Read|Source] [-100%+] [...] | 36
+| Projects      [v][Q][..][+]|                                                           | Discussions   [...] [pin]|
+| > project             ...|  Document (overview track at its right edge)             | New discussion...        |
+|   spec title        (.) |                                                           | Needs you / Open          |
+|   spec title             |                                                           | rows or one thread        |
+| [branch] footer          |                                                           |                           |
++--------------------------+-----------------------------------------------------------+---------------------------+
 ```
 
-- **Title bar** (`src/app/WindowToolbar.tsx`), 40 tall. The sidebar column owns its part (the
-  sidebar toggle, on the sidebar material), so the sidebar divider runs the full window height as in
-  the native window. The content part shows the app name in headline weight, a 14 tall hairline,
-  the specification's title as one plain label, the document tabs and switcher (`FileStrip.tsx`, improvement 66),
-  then the tools: panels (discussions, notifications, activity), and, only while a document is
-  shown, the Read | Source segmented control and the View menu (`…`: zoom, Open in editor,
-  Reveal). On Home only the app name and the panels remain. A tool appears only when it works:
-  the earlier rule that unbuilt tools stay as disabled placeholders "so the layout is final" is
-  dropped (improvement 66).
+- **Title bar** (`src/app/TitleBar.tsx`, SPEC-015 REQ-088), 40 tall, one row that never wraps. The
+  content part holds, from the start, the navigator toggle (only while the navigator is hidden), the
+  app menu on Windows and Linux (`AppMenu.tsx`: Settings, Git branches and worktrees, Add project,
+  Quit), the breadcrumb `project › specification` whose specification opens the switcher
+  (`SpecificationSwitcher.tsx`, Ctrl+P), the search field that opens the command palette, sharing, the
+  agent status ("N need you · N running") and the Discussions toggle (Ctrl+Shift+D). Narrow bars
+  shorten the search field to 120 px, then the agent status to its count, then the specification
+  name, by flex shrink weights in CSS. The navigator's pin button is in its header.
+- **Document bar** (`src/app/DocumentBar.tsx`), 36 tall, under the title bar while a specification
+  is open: the document tabs and the Documents pop-up (`FileStrip.tsx`, improvement 66), then the
+  comment control (pointer mode C, A, E), Read | Source, zoom and the View menu (`…`: zoom, Open in
+  editor, Reveal). Narrow columns drop the zoom buttons first, then shorten the tab labels.
+- A tool appears only when it works: the earlier rule that unbuilt tools stay as disabled
+  placeholders "so the layout is final" is dropped (improvement 66).
 - **Window chrome per OS** (`src/app/windowChrome.ts` mirrors `app_windows.rs`): Windows has no
   system title bar; the toolbar drags the window (`data-tauri-drag-region="deep"`, double click
   maximizes) and ends with the caption buttons (`WindowControls.tsx`: 46 px wide, full bar height,
   Segoe Fluent Icons glyphs, red close hover). macOS uses a transparent title bar with the native
   traffic lights, and the toolbar leaves 76 px for them (not verified yet). Linux keeps the desktop
   environment's title bar above the toolbar.
-- **Narrow windows**: the toolbar drops whole parts by container width instead of an overflow menu
-  hiding arbitrary items: the app name below 860 px, the title below 780, presentation below 660
-  (improvement 73). The document switcher ends a long file name in an ellipsis as it narrows
-  (improvement 66); the specification title shrinks first, to 5rem.
-- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`). The sidebar never gives
-  way to discussions: the Discussions view takes the content column's place, not a column beside
-  the reader, and is one column below 760 px of content (improvement 67; the earlier sidebar
-  ejection for the beside-the-reader pane is gone). `src/app/windowLayout.ts` keeps the widths.
-
-- **Sidebar** (projects): min 250, ideal 310, max 440 _(Swift: `navigationSplitViewColumnWidth`)_,
-  resizable with the split view divider, hidden with the toolbar toggle (Ctrl+Alt+S, Cmd+Option+S)
-  while staying mounted. Header: "Projects" as an 11 px semibold secondary section title, then
-  search, the projects menu and add, as 24 px toolbar items with 15 px glyphs. Source-list rows
-  inset 8 px with a radius 6 selection: projects 28 tall, specifications 36 with the title and the
-  relative path in 11 px secondary; 16 px indentation per level; a rotating disclosure chevron.
-  "Show more" in accent after five specifications. Row `…` menus appear on hover, focus and
-  selection. Footer: the repository control (a disabled placeholder until the Git work).
-- **Reader**: min 360 wide, takes the remaining space; the Discussions view replaces it over the
-  whole content column (improvement 67). Reading modes Read and Source are a 150 wide
-  segmented control in the toolbar.
-- **Inspector / outline** (right): min 340, ideal 420, max 600, a list with 10 px indentation per
-  heading level. The discussions column sits between reader and inspector in the Swift app.
-- **Toolbar** (the Swift reference; ours is described above): Navigation group at the start (app title in headline weight, a 14 tall
-  divider, breadcrumb of repository, specification and document in subheadline secondary, the
-  document in medium weight, chevron separators in tertiary). Primary actions at the end:
-  discussions toggle, notification bell, activity button, open in editor, the presentation
-  segmented control, magnification, outline toggle. Icon buttons are 32x22 with the glyph centered;
-  the active toggle is tinted with the accent.
+- **Regions and width priority** (`src/app/windowLayout.ts`, `useWorkspaceLayout.ts`, `RegionDivider.tsx`):
+  each side region is pinned (it takes layout width) or unpinned (it floats over the content on
+  demand), and open or closed. The navigator is 200 to 360 px (248 by default); the panel 300 to 520 px
+  (360). The document keeps at least 560 px: while pinned regions would leave it less, the panel
+  narrows to its minimum, then the navigator to its minimum, then the navigator unpins, then the
+  panel floats; widening reverses the order. This is derived from the window width and the saved
+  choices every time, never saved. Pin, open state and widths are the core's presentation
+  preferences. The core clamps wider saved widths to the current maxima on load, while rejecting
+  widths below the minima. Dividers write a CSS custom property while dragging and commit on release (no React
+  state per pointer move); a double-click restores the default width. Panel and navigator moves
+  animate the content with a transform (FLIP, 200 ms, `panelMotion.ts`) and are instant under
+  reduced motion.
+- **Window minimum** 900 x 600, as in the native app (`PeerSpecApp.swift`).
+- **Navigator** (`ProjectSidebar.tsx`, Ctrl+B): a header whose Projects heading opens the projects
+  menu, with collapse or expand all projects, search, Add project and the pin, then the Home row and
+  the projects. A project row is its name with
+  a hover caret and a `…` menu; a specification row is one line with at most one state mark
+  (amber dot, blue dot or spinner) and shows no document rows. Unpinned, it opens over the content
+  from the shortcut, the toggle or a 300 ms hover at the window's left edge, and closes on Escape,
+  outside click or focus leaving. Footer: the repository control, the Theme menu and (Windows and
+  Linux) the Settings gear at the end.
+- **Document**: takes the remaining space (at least 560 px); the overview track (14 px) at its right
+  edge replaces its scroll bar. Anchored discussions are avatar pins in the text; review changes are
+  inline with a review bar.
+- **Discussions panel** (`features/discussions/DiscussionsPanel.tsx`): a list (New discussion…, status
+  and place filters, Needs you / Open / Resolved) with a drill-in thread, back navigation with Escape,
+  Expand, the pin and, while it floats, Close; its `…` menu holds the agent mode, Resolve all and Edit
+  history. Settings is a full page that replaces the whole window (title bar included), not a region.
+- **Swift reference.** The native app's window, for comparison: a sidebar of min 250, ideal 310, max
+  440 _(Swift: `navigationSplitViewColumnWidth`)_, the reader (min 360) with its per-file discussion
+  rail, an optional outline/inspector of min 340, ideal 420, max 600 on the right, a title-bar toolbar
+  with the app title, a breadcrumb of repository, specification and document, and at the end
+  discussions toggle, notification bell, activity button, open in editor, the presentation segmented
+  control, magnification and outline toggle (icon buttons 32x22, the active toggle tinted with the
+  accent). Sidebar rows: projects 28 tall, specifications 36 with the relative path in 11 px
+  secondary; 16 px indentation per level; a rotating disclosure chevron.
 - **Agent activity panel** (own window, min 640x420): a header (title "Activity" in headline, status
   lines in caption secondary, controls at the end: pop-up menus, a play/pause icon button, a 32x22
   settings button), a blocker strip (caption with warning icon, small buttons), a 1 px divider,
@@ -90,7 +105,7 @@ One window: a full-height sidebar and the content column under one unified title
   metadata, "Submitted instruction" subheadline semibold, buttons). Request rows: caption
   semibold secondary state (with "Queue position N" at the end), body title up to two lines,
   caption secondary footer; vertical padding 7.
-- **Discussions column** (shot): "Discussions" headline, New and Resolve all bordered buttons, a
+- **Discussions column** (Swift, shot): "Discussions" headline, New and Resolve all bordered buttons, a
   Global/Inline segmented control, "Show" caption with a pop-up, then a list whose selected row is
   tinted. A composer at the bottom: rounded 8 field, "Refine" small button, "Comment" pop-up button
   and a round send button.
@@ -99,26 +114,28 @@ One window: a full-height sidebar and the content column under one unified title
 
 ## Metrics
 
-| Token                   | Value                                                             | Source     |
-| ----------------------- | ----------------------------------------------------------------- | ---------- |
-| `--size-toolbar-height` | 40, the unified title bar                                         | shot       |
-| `--size-toolbar-item`   | 28 hit area, 16 glyph; 24 small (sidebar header)                  | shot       |
-| `--size-caption-button` | 46 (Windows caption buttons)                                      | Windows 11 |
-| `--size-traffic-lights` | 76 (room for the macOS window buttons)                            | shot       |
-| `--size-sidebar-*`      | 250 / 310 / 440 (min, ideal, max)                                 | Swift      |
-| `--size-inspector-*`    | 340 / 420 / 600                                                   | Swift      |
-| `--size-request-list-*` | 240 / 290 / 320                                                   | Swift      |
-| `--size-detail-min`     | 300                                                               | Swift      |
-| `--size-control-height` | 22 regular, 19 small, 16 mini (`-small`, `-mini`)                 | shot       |
-| `--size-row-height`     | 28 single line, 36 with a path line (`-two-line`)                 | shot       |
-| `--size-popover-width`  | 280, padding 12, callout text                                     | Swift      |
-| `--space-*`             | 2, 4, 6, 8, 10, 12, 14, 16, 24, 32                                | Swift      |
-| `--radius-small`        | 4 (chevron pill, notice dismiss)                                  | shot       |
-| `--radius-medium`       | 6 (buttons, selection, notices, rows)                             | Swift      |
-| `--radius-field`        | 8 (text fields, segmented track, composer)                        | Swift      |
-| `--radius-large`        | 10 (popovers)                                                     | shot       |
-| `--radius-sheet`        | 12 (rails, overlays)                                              | Swift      |
-| Separators              | 1 px; split dividers `--color-divider`, lists `--color-separator` | shot       |
+| Token                        | Value                                                             | Source     |
+| ---------------------------- | ----------------------------------------------------------------- | ---------- |
+| `--size-toolbar-height`      | 40, the unified title bar                                         | shot       |
+| `--size-toolbar-item`        | 28 hit area, 16 glyph; 24 small (sidebar header)                  | shot       |
+| `--size-caption-button`      | 46 (Windows caption buttons)                                      | Windows 11 |
+| `--size-traffic-lights`      | 76 (room for the macOS window buttons)                            | shot       |
+| `--size-request-list-*`      | 240 minimum / 290 default                                         | Swift      |
+| `--size-control-height`      | 24 regular and small (prototype `.btn`), 16 mini                  | prototype  |
+| `--size-combo-height`        | 28, pop-up buttons in Settings and dialogs (prototype `.combo`)   | prototype  |
+| `--size-row-height`          | 28 single line, 36 with a path line (`-two-line`)                 | shot       |
+| `--size-popover-width`       | 280, padding 12, callout text                                     | Swift      |
+| `--space-*`                  | 2, 4, 6, 8, 10, 12, 14, 16, 24, 32                                | Swift      |
+| `--radius-small`             | 4 (controls: chevron pill, notice dismiss, small buttons)         | proposal   |
+| `--radius-medium`            | 6 (rows: buttons, selection, notices)                             | proposal   |
+| `--radius-field`             | 7 (text fields, search field, segmented track, stepper)           | prototype  |
+| `--radius-large`             | 8 (cards, change blocks, previews)                                | proposal   |
+| `--radius-popover`           | 10 (menus, popovers, the review pill, floating panels)            | prototype  |
+| `--radius-sheet`             | 12 (dialogs, rails, overlays)                                     | proposal   |
+| `--radius-hair`              | 2 (bars, marks, the top of a tab)                                 | SPEC-015   |
+| `--radius-none/-round/-pill` | 0, 50 percent, 999 (shapes, not sizes)                            | SPEC-015   |
+| `--z-*`                      | see Layers                                                        | SPEC-015   |
+| Separators                   | 1 px; split dividers `--color-divider`, lists `--color-separator` | shot       |
 
 Common paddings: sheet 16 to 18, panel header 16, list row 10 horizontal, notice 10, banner 12.
 
@@ -127,85 +144,149 @@ Common paddings: sheet 16 to 18, panel header 16, list row 10 horizontal, notice
 SwiftUI text styles at macOS point sizes; 1 pt = 1 CSS px at the default root size. Sizes are in
 `rem` (`--font-size-*`), so text scaling follows the root size.
 
-| Style (SwiftUI)                      | px       | Weight                               | Token                         | Use                                             |
-| ------------------------------------ | -------- | ------------------------------------ | ----------------------------- | ----------------------------------------------- |
-| title (`.title`)                     | 22       | regular                              | `--font-size-title1`          | Empty states, reader headings                   |
-| title2                               | 17       | regular                              | `--font-size-title2`          |                                                 |
-| title3 (`.title3.weight(.semibold)`) | 15       | semibold                             | `--font-size-title3`          | Detail pane title ("Queued")                    |
-| headline                             | 13       | semibold                             | `--font-size-body` + semibold | App title, panel titles, sheet titles           |
-| body                                 | 13       | regular                              | `--font-size-body`            | Rows, controls, form labels                     |
-| callout                              | 12       | regular                              | `--font-size-callout`         | Notices, popovers, sidebar header               |
-| subheadline                          | 11       | regular, semibold for section titles | `--font-size-subheadline`     | Breadcrumb, "Requests", "Submitted instruction" |
-| caption / caption2                   | 10 -> 11 | regular, semibold for row status     | `--font-size-caption`         | Row footers, status lines, counts               |
-| monospaced body                      | 13       | regular                              | `--font-family-mono`          | Source, selected text                           |
+| Style (SwiftUI)                      | px       | Weight                               | Token                                | Use                                                                          |
+| ------------------------------------ | -------- | ------------------------------------ | ------------------------------------ | ---------------------------------------------------------------------------- |
+| title (`.title`)                     | 22       | regular                              | `--font-size-title1`                 | Empty states, reader headings                                                |
+| title2                               | 17       | regular                              | `--font-size-title2`                 |                                                                              |
+| title3 (`.title3.weight(.semibold)`) | 15       | semibold                             | `--font-size-title3`                 | Detail pane title ("Queued")                                                 |
+| headline                             | 13       | semibold                             | `--font-size-body` + semibold        | App title, panel titles, sheet titles                                        |
+| body                                 | 13       | regular                              | `--font-size-body`                   | Rows, controls, form labels                                                  |
+| callout                              | 12       | regular                              | `--font-size-callout`                | Notices, popovers, sidebar header                                            |
+| subheadline                          | 12       | regular, semibold for section titles | `--font-size-subheadline`            | Breadcrumb, "Requests", "Submitted instruction"                              |
+| caption / caption2 / mini controls   | 12       | regular, semibold for row status     | `--font-size-caption`, `-mini`       | Row footers, status lines, counts, mini controls                             |
+| reading prose                        | 15 / 1.6 | regular                              | Renderer host presentation variables | Document and thread messages; core reading preferences, default measure 70ch |
+| monospaced body                      | 13       | regular                              | `--font-family-mono`                 | Source, selected text                                                        |
 
-Line height 1.3 for UI text, 1.45 for prose (popovers, reader).
+UI text is never below 12 px (REQ-097.2). Line height 1.3 for UI text, 1.45 for popover prose.
 Font stack: `-apple-system` on macOS, `"Segoe UI Variable Text"`, `"Segoe UI"` on Windows,
 `system-ui` (then Cantarell, Noto Sans) on Linux (`src/theme/platform.css`).
 
 ## Colors
 
 Defined once per token with `light-dark()`; the system preference applies unless the root has
-`data-theme="light"` or `"dark"` (set by `useAppearance`). Values were sampled from the screenshots
-where marked.
+`data-theme="light"` or `"dark"` (set by `useAppearance`).
 
-| Token                           | Light                          | Dark                           | Source / macOS role                               |
-| ------------------------------- | ------------------------------ | ------------------------------ | ------------------------------------------------- |
-| `--color-window`                | `#ececec`                      | `#323232`                      | shot: windowBackground (panels, inspector)        |
-| `--color-sidebar`, `-toolbar`   | `#f0f0f0`                      | `#282828`                      | shot: sidebar and toolbar material                |
-| `--color-content`               | `#ffffff`                      | `#1e1e1e`                      | system: textBackground (reader)                   |
-| `--color-list`                  | `#fcfcfc`                      | `#262626`                      | shot: controlBackground (lists)                   |
-| `--color-field`                 | `#ffffff`                      | `rgba(255,255,255,.06)`        | system: text field fill                           |
-| `--color-popover`               | `#f6f6f6`                      | `#3a3a3a`                      | system: popover material                          |
-| `--color-separator`             | `rgba(0,0,0,.10)`              | `rgba(255,255,255,.10)`        | shot (`#d5d5d5` on window, `#464646` dark)        |
-| `--color-divider`               | `#d5d5d5`                      | `#000000`                      | shot: split divider, toolbar border               |
-| `--color-text`                  | `rgba(0,0,0,.85)`              | `rgba(255,255,255,.85)`        | system: labelColor                                |
-| `--color-text-secondary`        | `rgba(0,0,0,.60)`              | `rgba(255,255,255,.65)`        | system secondary (.50/.55) darkened, see below    |
-| `--color-text-tertiary`         | `rgba(0,0,0,.30)`              | `rgba(255,255,255,.30)`        | system: tertiaryLabel (icons, decoration)         |
-| `--color-accent`                | `#007aff`                      | `#0a84ff`                      | system accent (blue), shot: chevron pill          |
-| `--color-selection-inactive`    | `#dcdcdc`                      | `#464646`                      | shot: selected row, list not focused              |
-| `--color-selection-active`      | `#bcc6da`                      | `#3f4a5e`                      | shot: selected row, list focused (tinted)         |
-| `--color-control`               | `#ffffff`                      | `rgba(255,255,255,.25)`        | shot: bordered button fill (`#656565` dark)       |
-| `--color-control-hover/pressed` | `#f5f5f5` / `#e4e4e4`          | `.32` / `.40` white            | derived                                           |
-| `--shadow-control`              | `0 .5px 1.5px rgba(0,0,0,.25)` | `0 .5px 1.5px rgba(0,0,0,.35)` | shot: raised control edge                         |
-| `--color-segment-track`         | `rgba(0,0,0,.07)`              | `rgba(255,255,255,.10)`        | shot                                              |
-| `--color-segment-selected`      | `#ffffff`                      | `rgba(255,255,255,.30)`        | shot (`#6d6d6d` dark)                             |
-| `--color-error`                 | `#9e403d`                      | `#e0918c`                      | Swift: `InlineNotice` (0.62/.25/.24; .88/.57/.55) |
-| `--color-warning`               | `#885e29`                      | `#d9b06e`                      | Swift: `InlineNotice` (.53/.37/.16; .85/.69/.43)  |
-| `--color-information`           | secondary text                 | secondary text                 | Swift: `Color.secondary`                          |
-| `--color-notice-fill`           | `rgba(0,0,0,.035)`             | `rgba(255,255,255,.035)`       | Swift: `primary.opacity(0.035)`                   |
+**Margin tokens (SPEC-015 T1, proposal section 5.1).** The roles below are the source of the values;
+the `--color-*` names in the next table are kept for the existing components and alias them. New
+code should prefer the role names: `--surface-paper`, `-chrome`, `-raised`, `-hover`, `-selected`,
+`--line`, `--text`, `--text-2`, `--text-3`, `--accent` (and `--accent-on` for text on an accent
+fill), `--attention`, `--diff-add-text`, `--anchor`, `--anchor-quiet`. Diff fills and the anchor
+underline are owned by the renderer stylesheet.
+Document paper is the brightest (light) or deepest (dark) area, chrome one step off it, 1 px lines
+between, shadows only on things that float. No component names a color, radius, shadow or z-index
+literal; the one exception is the Windows caption glyph size (an icon font, not text).
+
+Contrast of the text roles (WCAG ratio, `desktop/design` check: composite fills over chrome/paper):
+
+| Role (light / dark)              | on paper         | on chrome   | on raised   | over hover fill | over selected fill         |
+| -------------------------------- | ---------------- | ----------- | ----------- | --------------- | -------------------------- |
+| `--text`                         | 16.7 / 13.9      | 15.4 / 12.8 | 16.7 / 11.3 | 14.0 / 10.7     | 12.2 / 9.7                 |
+| `--text-2`                       | 6.8 / 7.6        | 6.3 / 7.0   | 6.8 / 6.1   | 5.7 / 5.8       | 5.0 / 5.3                  |
+| `--text-3`                       | 5.4 / 6.2        | 5.0 / 5.7   | 5.4 / 5.0   | 4.6 / 4.8       | 4.0 / 4.3 (use `--text-2`) |
+| `--accent`                       | 5.6 / 6.0        | 5.2 / 5.6   | 5.6 / 4.9   | 4.7 / 4.7       | 4.1 / 4.2                  |
+| `--attention`                    | 5.2 / 8.4        | 4.8 / 7.8   | 5.2 / 6.8   | 4.3 / 6.5       | 3.8 / 5.9                  |
+| `--accent-on` on `--accent` fill | 5.6 / 6.4        |             |             |                 |                            |
+| diff text on its fill            | 6.2, 5.8 (light) |             |             |                 |                            |
+
+Values changed from the proposal because they fell below 4.5:1: `--text-3` `#6c717b` to `#656a74`
+(light, hover fills) and `#8e939c` to `#979ca5` (dark, raised); `--accent-on` is white on the light
+accent and near-black (`#08162b`) on the dark one, since white on `#4a9bff` is 2.7:1. Known limits:
+`--text-3`, `--accent` and `--attention` text stay at or above 4.5:1 on paper, chrome and raised,
+but not over the selected-row fill (and `--attention` not over the light hover fill); put meta text
+in a selected row in `--text-2`, and do not set amber text on a hovered row. `--color-warning`
+(notices) keeps its own darker amber because it sits on a tinted notice fill.
+
+| Token                                    | Light                          | Dark                           | Source / macOS role                                    |
+| ---------------------------------------- | ------------------------------ | ------------------------------ | ------------------------------------------------------ |
+| `--color-window`, `-sidebar`, `-toolbar` | `#f5f6f8`                      | `#222327`                      | alias of `--surface-chrome`                            |
+| `--color-content`, `-list`               | `#ffffff`                      | `#1b1c1f`                      | alias of `--surface-paper`                             |
+| `--color-field`                          | `#ffffff`                      | `rgba(255,255,255,.06)`        | system: text field fill                                |
+| `--color-popover`, `-menu`               | `#ffffff`                      | `#2b2d32`                      | alias of `--surface-raised`                            |
+| `--color-separator`, `-divider`          | `#e2e4e9`                      | `#33353b`                      | alias of `--line`                                      |
+| `--color-text`                           | `#1c1e22`                      | `#e7e8eb`                      | alias of `--text`                                      |
+| `--color-text-secondary`                 | `#565b64`                      | `#a9adb5`                      | alias of `--text-2` (6:1 and more)                     |
+| `--color-text-tertiary`                  | `#656a74`                      | `#979ca5`                      | alias of `--text-3` (4.5:1 and more)                   |
+| `--color-accent`, `-link`, `-focus-ring` | `#0b62d6`                      | `#4a9bff`                      | alias of `--accent`; text on it `--accent-on`          |
+| `--color-selection-inactive`             | `rgba(20,30,50,.12)`           | `rgba(255,255,255,.09)`        | alias of `--surface-selected` (list not focused)       |
+| `--color-selection-active`               | `rgba(20,30,50,.12)`           | `rgba(255,255,255,.09)`        | alias of `--surface-selected`: selection stays neutral |
+| `--color-row-hover`                      | `rgba(20,30,50,.05)`           | `rgba(255,255,255,.06)`        | alias of `--surface-hover`                             |
+| `--color-control`                        | `#ffffff`                      | `#2b2d32`                      | alias of `--surface-raised`: bordered button fill      |
+| `--color-control-pressed`                | `#e4e4e4`                      | `.23` white                    | derived                                                |
+| `--shadow-control`                       | `0 .5px 1.5px rgba(0,0,0,.25)` | `0 .5px 1.5px rgba(0,0,0,.35)` | shot: raised control edge                              |
+| `--color-segment-track`                  | `rgba(0,0,0,.07)`              | `rgba(255,255,255,.08)`        | shot                                                   |
+| `--color-segment-selected`               | `#ffffff`                      | `rgba(255,255,255,.18)`        | shot                                                   |
+| `--color-error`                          | `#9e403d`                      | `#e0918c`                      | Swift: `InlineNotice` (0.62/.25/.24; .88/.57/.55)      |
+| `--color-warning`                        | `#885e29`                      | `#d9b06e`                      | Swift: `InlineNotice` (.53/.37/.16; .85/.69/.43)       |
+| `--color-information`                    | secondary text                 | secondary text                 | Swift: `Color.secondary`                               |
+| `--color-notice-fill`                    | `rgba(0,0,0,.035)`             | `rgba(255,255,255,.035)`       | Swift: `primary.opacity(0.035)`                        |
 
 Notice border: severity color at 24 percent (65 percent in increased contrast), 1 px.
+
+## Elevation and layers
+
+Only things that float cast a shadow: `--elevation-popover` (popovers, menus, tooltips; also
+`--shadow-menu`), `--elevation-panel` (unpinned panels), and `--elevation-toast`.
+`--shadow-control`, `--shadow-thumb` and `--shadow-inset` are
+control edges. `--color-scrim` dims behind a dialog.
+
+Layers are tokens too. Local steps order siblings inside one component: `--z-below` (-1),
+`--z-raised` (1), `--z-lifted` (2), `--z-floating` (3). Named layers order what floats over the
+window, low to high: `--z-sidebar-overlay` (10), `--z-panel-overlay` (20), `--z-popover` (30, menus and
+popovers), `--z-dialog` (40), `--z-tooltip` (50), `--z-toast` (60). A native `<dialog>` uses the top
+layer and needs no value.
 Forced colors mode (Windows high contrast) maps focus, selection and borders to system keywords.
 
 ## Control styles
 
-- **Bordered button**: 22 tall (19 small, 16 mini; text 13, 11, 10), radius 6 (5 small, 4 mini), horizontal padding 10 (8 small), body text,
-  control fill and `--shadow-control`, hairline border in light mode. Hover and pressed darken the fill.
-  Disabled uses tertiary text. **Prominent**: accent fill, white text. **Borderless**: no fill;
-  hover shows a translucent fill. **Toolbar**: borderless, 28 px square hit area (24 small) around a
+- **Bordered button** (prototype `.btn`, SPEC-015 design alignment 2): 24 tall, radius 6, weight
+  500, the raised fill with a 1 px `--line` border and no shadow; hover turns the border to tertiary
+  text. Disabled uses tertiary text. **Prominent**: accent fill and border, white text. **Borderless** (prototype `.btn.quiet`,
+  `.ib`): transparent with no border at rest, the soft `--surface-hover` fill on hover and
+  `--surface-selected` while pressed; an icon-only one draws its glyph in secondary text, darker on
+  hover, and a toggle that is on takes the accent on `--color-accent-soft`. The border is for text
+  buttons only (and form controls): icon buttons are borderless by default and cannot be bordered
+  (SPEC-015 design alignment 3). **Toolbar**: borderless, 28 px square hit area (24 small) around a
   16 px glyph in secondary text that darkens on hover; a toggle that is on (`aria-pressed`) takes
-  the accent. **Icon button**: square, needs an accessible label, which is also the tooltip; an
+  the accent glyph on the `--color-accent-soft` fill, also while hovered, except the title bar's
+  navigator and Discussions toggles, whose glyph is drawn filled in the primary text color with no
+  fill behind it (SPEC-015 design alignment 3, `TitleBar.css`). **Icon button**: square, borderless (or toolbar, or prominent for Send), needs an accessible label, which is also the tooltip; an
   optional `shortcut` is added to the tooltip in the platform's spelling (`Ctrl+Shift+O`, `⇧⌘O`).
+  The tooltip (`Tooltip.tsx`, `useTooltip`) replaces the native `title`: it appears after the pointer
+  rests for 500 ms and at once on keyboard focus (`:focus-visible`, so a click shows nothing); it
+  goes on Escape (consumed, so a dialog around it stays), blur, press and pointer leave; touch
+  hover never opens it; the bubble is a portaled `role="tooltip"` at `--z-tooltip`, linked with
+  `aria-describedby` while shown, fading in over 120 ms (kept under reduced motion). Other
+  elements use `<Tooltip label>` with a render prop. The native `title` stays on text rows and
+  tabs that show a path or longer description.
   **Destructive**: the bordered button with `--color-destructive` text and border (system red,
   4.5:1 on the control in both appearances; `ButtonText` in forced colors), semibold, for the
   confirmation of an action that cannot be undone. It is never the default focus: Cancel is.
-- **Pop-up button**: the same field as a button, text start-aligned with 8 padding, an accent pill
-  with up/down chevrons inset 2.5 on the right: 16 wide (14 small, 12 mini) (shot). The menu is the native select menu.
-- **Segmented control**: 22 tall in total (19 small), track radius 7 with 2 padding, segments radius
+- **Pop-up button** (prototype `.combo`): a native `<select>` drawn as a 28 px raised field
+  (`--size-combo-height`), radius 6, 1 px `--line` border, text start-aligned and a quiet chevron at
+  the end. The menu stays the native select menu, so keyboard and screen readers behave as the
+  platform's. Settings and the dialogs (Share, activity options, agent mode, new specification,
+  worktree checkout, full review) share it.
+- **Segmented control**: 24 tall in total, small too (prototype `.mode`), track radius 7 with 2 padding, segments radius
   5 with 10 horizontal padding in 12 px text; the selected segment is raised (white in light,
   translucent white in dark).
 - **Switch** (`Switch`): a 36 x 20 track with a 16 round thumb, accent track when on; a button
   with the switch role (Space and Return toggle it, one tab stop), controlled, so a failed save
   shows the stored state again. Forced colors: `ButtonText` outline and thumb, `Highlight` track
   when on.
-- **Menu button** (`MenuButton`): an icon button that opens a native-style menu: a radius 8 panel
-  with a soft shadow and 5 padding, 22 tall entries in body text, accent highlight radius 4, a
-  checkmark column (radio entries), separators and right-aligned shortcuts. An entry with a
+- **Menu button** (`MenuButton`, prototype `.mmenu`): an icon button that opens a menu: 260 to
+  360 px wide, radius 10 (`--radius-popover`), 6 px vertical padding, about 30 px entries with 6/12
+  padding, a neutral hover fill, the check mark at the end in the accent, separators and
+  right-aligned shortcuts. Entry kinds: a **header** (11.5 px, 600, tertiary; not focusable), an
+  entry with a **second line** (`description`, its accessible description), a **destructive** entry
+  in red, a trailing glyph (a switch drawn as a span for on/off rows, with `menuitemcheckbox`
+  semantics on its action), and an inline **control**
+  (for example reasoning segments) that Up and Down reach as one stop while Left and Right stay
+  inside it. A filter field can carry its own placeholder and the opening shortcut as a key cap. An entry with a
   submenu (the sort orders of the Projects menu, as the inline pickers of the native menu) has a
   trailing chevron and opens beside the entry, flipping at the window edge: after the pointer rests
   on it for 250 ms, on a click, and with Right arrow or Return; Left arrow or Escape closes it back
-  to its entry. Keyboard as in the menu button pattern.
+  to its entry. ArrowDown opens the trigger. A control-only menu focuses its tab stop; an
+  all-disabled menu focuses the panel so Escape stays local. Keyboard follows the menu button pattern.
 - **Clipped single-line text** (ellipsis labels in rows, menus, captions, footers and dialogs):
   `overflow: hidden` clips at the padding box, and a tight line box is shorter than the font's
   ascent plus descent, so descenders (g, p, y) were cut off in Segoe UI. Every such rule adds
@@ -234,11 +315,13 @@ Forced colors mode (Windows high contrast) maps focus, selection and borders to 
 
 ## Motion
 
-Durations `--motion-duration-short` 120 ms for hover and press, `-medium` 180 ms and `-long`
-220 ms for panels sliding in and out, easing ease-in-out (Swift: `.easeInOut(duration: 0.18)` and
-`0.22`). Slides use opacity only when motion is reduced: the media query
-`prefers-reduced-motion: reduce` sets all three durations to 0 ms, matching the Swift app's
-`accessibilityReduceMotion` handling (opacity-only transitions, no animation).
+Proposal section 5.2: `--dur-fast` 120 ms (hover, tooltips, popover exit), `--dur-panel` 200 ms
+(panel pin and unpin, show and hide, drill-in), `--dur-slow` 250 ms (expand thread, Settings page);
+the proposal's `--dur-instant` (press) and `--dur-glide` (layout glide) are not defined because no
+control animates them; easings `--ease-enter` and `--ease-move` `cubic-bezier(0.2, 0, 0, 1)`.
+`--motion-duration-short` and `--motion-easing-standard` alias `--dur-fast` and `--ease-move`. Under
+`prefers-reduced-motion: reduce` every `--dur-*` becomes 0 ms, except opacity cross-fades, which use
+`--dur-fade` (120 ms).
 
 ## Per-OS conventions
 
@@ -259,11 +342,11 @@ control that opens them follows this design.
 
 ## Deliberate deviations from the Swift app
 
-- **Secondary text** is `rgba(0,0,0,.60)` and `rgba(255,255,255,.65)` instead of the system .50 and
-  .55, to reach 4.5:1 contrast for small text on the window colors (WCAG 2.2 AA). Tertiary stays at
-  the system value and is used only for decoration and disabled states.
-- **Caption size** is 11 px instead of SwiftUI's 10 pt, for legibility on non-Retina Windows and
-  Linux displays.
+- **Text colors** follow the Margin roles (see Colors): secondary and tertiary both reach 4.5:1 on
+  paper, chrome and raised in both appearances (WCAG 2.2 AA), instead of the system label values.
+  Disabled text (`--color-text-disabled`) stays low-contrast, as disabled controls are exempt.
+- **Caption size** is 12 px (REQ-097.2) instead of SwiftUI's 10 pt: no UI text is below 12 px.
+  Mini controls (16 px tall) use 12 px text too.
 - **Control height** is 22 px as on macOS; WCAG 2.2 AA asks for 24 px targets. Accepted for parity;
   revisit with the touch and high-DPI work.
 - **Accent fill with white text** (prominent buttons, the chevron pill) is 4:1 on `#007aff`, as in
@@ -276,9 +359,9 @@ control that opens them follows this design.
 - **Reader canvas** uses the content token (`#ffffff` / `#1e1e1e`) in the shared renderer as well
   as the source view and find bar. The app's chosen color scheme selects it; semantic text and
   highlight colors remain system keywords.
-- **Body text** in the reader is 13 px (the native body size) in the platform UI font stack that
-  the theme names (`--font-family-ui`), sent to the frame with the appearance; code uses
-  `--font-family-mono`. The frame follows the appearance the app chose (light, dark or system), not
+- **Body text** in the reader is 15 px at line height 1.6 (the prose default, `renderer/hosts/tauri.html`)
+  in the platform UI font stack that the theme names (`--font-family-ui`), sent to the frame with the
+  appearance; code uses `--font-family-mono`. Reading settings that change the size come later. The frame follows the appearance the app chose (light, dark or system), not
   the system's.
 
 ## Icons
@@ -287,6 +370,12 @@ Screens name icons by meaning (`<Icon name="discussions" />`, `src/components/ic
 never by glyph. The one map there says which glyph stands for which meaning and which SF Symbol it
 replaces, so the set can be swapped in one file. Sizes: 16 in the toolbar, 15 in the sidebar
 header, 14 in rows and the breadcrumb, 12 or less in small controls.
+
+**Bold weight (SPEC-015 design alignment 2).** The prototype draws 1.6 px strokes at 16 px. The
+bold geometry is not vendored and vendoring more glyphs was not approved, so `Icon` draws the
+regular outlines with an 8-unit round-joined `currentColor` stroke on the 256 grid, which
+approaches the bold weight. `panel` (the Discussions toggle) and `back` are mirrored glyphs
+(`data-mirrored`, `transform: scaleX(-1)`) of the sidebar and caret.
 
 **Choice: Phosphor (regular, and fill where SF uses a `.fill` symbol), vendored.** Phosphor
 (`@phosphor-icons/react` 2.1.10) and Lucide (`lucide-react` 1.52.0, stroke 1.5, and 1.25 at 16)
@@ -302,7 +391,7 @@ status). Phosphor is closer to SF Symbols:
   and minus for zoom.
 
 Lucide was better only for the ellipsis dots and the upright pin. Phosphor's npm package has had
-no release since 2025-05, so instead of a dependency the geometry of the 52 glyphs in use is copied
+no release since 2025-05, so instead of a dependency the geometry of the 49 glyphs in use is copied
 unmodified into `src/components/icons/phosphor.ts`, with the MIT licence beside it
 (`PHOSPHOR-LICENSE.txt`), and recorded in `supply-chain/approvals.toml`. Nothing is hand-drawn. To
 add a glyph, copy its `regular` and `fill` paths from the package's `dist/defs/<Name>.es.js`.
@@ -336,14 +425,17 @@ Each is a deliberate departure, with its reason:
    2026-10-06, `design/settings-proposal.md`). The native Settings window becomes a modal panel
    with a left navigation of seven pages in groups (General | Agent, Agent edits, Agent safety,
    Prompts | Storage and diagnostics, About), opened with Ctrl+, (Cmd+, from the macOS app menu)
-   and, on Windows and Linux, from a gear icon at the start of the sidebar's footer row, left of
-   the Git control. The panel is 720 x 560 (the native window is 720 x 480) and never taller than
+   and, on Windows and Linux, from the app menu, the palette and the gear at the end of the
+   navigator footer (after the branch and the Theme menu; SPEC-015 design alignment 3). The panel is 720 x 560 (the native window is 720 x 480) and never taller than
    the window minus 48 (the window minimum is 900 x 600, as in the native app): the page content scrolls inside
    the panel, the header and a draft footer stay. Pages that are not built yet say so in one
    sentence and have no controls. Choice controls save when changed, with a row status (spinner,
    "Saved" for 2 s, or the stored value back with the failure and Retry); text drafts use a footer
    with Revert and Save, a dot on the page in the navigation, and Save / Discard / Cancel when
    closing with unsaved text. The toolbar has no View options menu: Appearance lives in Settings. The navigation is 208 wide (175 in the native window) so that "Storage and diagnostics" stays on one line at the default font size, and the empty reasoning pop-up of a model row reads "Choose…" instead of "Choose reasoning" (the pop-up is 96 wide).
+   _(Superseded by 85: Settings is a full page with five sections, General, Agent (with Edits and
+   Safety), Prompts, Storage and diagnostics, and About; the panel size and page list here are
+   historical.)_
 10. **Narrower dialogs** (projects.md §8, user feedback 2026-10-05). The Swift sheet widths (440 and
     520 pt) read as too wide on Windows at 125–150 % scaling, where a two-field form stretches
     across half the window. Small form dialogs are 360 px, Add project is 400 px; list dialogs
@@ -513,6 +605,7 @@ Each is a deliberate departure, with its reason:
     is not flushed first, and an open reader is not paused while Git rewrites files. Closing a
     project already works the same way. Needs `repository_membership` in the host and a
     window-level checkout state.
+
 56. **The reader, not its frame, scrolls, so the inline card is locked to its block** (2026-10-06,
     user report; conversations-review.md §4, T2.4, T3.2). _Problem:_ the inline discussion card
     wobbled while the document scrolled. The sandboxed content frame scrolled itself on the
@@ -549,6 +642,7 @@ Each is a deliberate departure, with its reason:
     offset until the surface reports having applied the latest (`setReaderViewport`'s
     `scrollSequence`), so a held key does not jump back; the card still follows a horizontal
     scroll of a wide document by report.
+    _Superseded for the inline card by improvement 85 (SPEC-015): the card is retired, and the reader still scrolls, not its frame._
 
 57. **Queued requests are pending items by the composer, and a paused queue says so everywhere**
     (T4.5, SPEC-008 D41). Modelled on Claude Code's queued messages: a discussion's waiting requests
@@ -581,9 +675,9 @@ Each is a deliberate departure, with its reason:
     - _Disabled placeholders say why._ Open in editor, Choose an editor and Show outline stay
       (the layout is final, window layout above) with the tooltip "… (not available yet)" and the
       description "Not available yet", so they do not read as faults.
-    - _Panel shortcuts._ Ctrl+Shift+D (Cmd+Shift+D) shows or hides Discussions, Ctrl+Shift+N
-      Notifications and Ctrl+Shift+A Activity, shown in the buttons' tooltips. They are
-      keyboard-only until `menu.rs` lists them.
+    - _Panel shortcuts._ Ctrl+Shift+D (Cmd+Shift+D) shows or hides Discussions (keyboard only),
+      Ctrl+Shift+A opens Agent work and Ctrl+Shift+N Edit history; the last two are also in
+      `menu.rs`. The chords show in the buttons' tooltips.
     - _Accept all names what it accepts_ when it is more than one change: "Accept all 12 changes in
       3 files", from the displayed evidence. There is no extra confirmation.
     - _Destructive buttons._ Delete (discussion), Delete worktree and the recovery actions that
@@ -694,6 +788,8 @@ Each is a deliberate departure, with its reason:
     _(The split control is superseded by 66: both actions now sit in the View menu.)_
 65. **Home is a start page: "Waiting for you", a Home row and the last specification**
     (2026-10-08, SPEC-014 D6 and REQ-076, REQ-078.1; replaces the Home part of item 62).
+    _(Home's content is superseded by 85 and REQ-096: Needs you, Working, Continue and Shared with
+    you.)_
     - _Home._ While nothing is selected the reader's place shows a calm column: the title "Home",
       **New specification…** at its right (the existing Add specification dialog, disabled while no
       project has a location) and **Waiting for you**. _(Superseded for the composer by 76: Home
@@ -723,11 +819,11 @@ Each is a deliberate departure, with its reason:
       while the window is on Home, and the next specification the person shows replaces it. A
       restored (or linked) specification is shown inside its project, which expands for it; the
       expansion of other rows is not remembered across restarts.
-    - _Icon._ Home uses the start-page glyph until Phosphor's `House` is vendored (the registry
-      entry `home` then changes to it).
+    - _Icon._ Home uses Phosphor's `House` (the `home` meaning).
       _Reason:_ a start page that answers "what needs me" without a second list to learn, and a
       session that continues where it stopped. Native app: an empty reader and no Home row; it starts
       with nothing selected.
+
 66. **Title bar: a file strip and a View menu** (2026-10-08, `design/experience-direction-2026-10-08.md`
     Direction D, increment 1). The breadcrumb is replaced by what the person needs to know and use:
     - _Title and files._ The selected specification's title is one plain label (its folder is the
@@ -776,6 +872,8 @@ Each is a deliberate departure, with its reason:
       when one is absent. No label prettifying and no overflow measuring remain (the pop-up ends a
       long path in an ellipsis). Ctrl+Tab and Ctrl+Shift+Tab step through the pop-up's order. The
       sidebar still lists the files.
+      _Partly superseded by improvement 85 (SPEC-015): the title bar keeps the breadcrumb, search and status; the file strip and View menu moved to the document bar._
+
 67. **Document and Discussions: two whole views of a specification** (2026-10-08,
     `design/discussions-layout-2026-10-08.md` Option 1, increment 1; SPEC-014 D8, D9 and T2.2).
     Replaces the Discussions pane beside the reader (items 26, 62 and the window minimum notes).
@@ -828,6 +926,7 @@ Each is a deliberate departure, with its reason:
       (`ReaderDiscussionRail.swift`; see `mac-session.md` §28). _Later (SPEC-014 D10):_ Document
       gained that rail as the in-document overview beside the text (item 71); this view stays the
       full list of every discussion.
+      _Superseded by improvement 85 (SPEC-015, D1): there is no Document | Discussions switch; discussions are a panel on the right._
 
 68. **Suggestions live in the document, with a specification review bar** (2026-10-08,
     experience direction increment 3). Core-placed markup appears after its source block in Read;
@@ -845,6 +944,13 @@ Each is a deliberate departure, with its reason:
     navigation is not available. Focused validation, from `desktop/`:
     `npx vitest run src/features/review src/features/reader src/features/discussions`.
     Real-window appearance, resizing and focus remain unverified.
+    _Design alignment 2 (2026-10-11):_ the bar is now the prototype's floating pill (`.revbar`):
+    centred over the document's bottom, radius 10 and the menu shadow, "Change N of M" with
+    "k left · file", Previous and Next icon buttons, **Reject R** and **Accept A** for the focused
+    change (the same held decision as the keys), **Accept all**, and **Reject all** as the
+    destructive entry of its ⋯ menu. The held decision's Undo is an inverse toast above it. Inline
+    change blocks are 1 px ring cards (radius 8, prototype `.chgblk`) with "Agent · suggested
+    change", In discussion, Reject and Accept.
 
 69. **Where things are: overview marks and file-strip change dots** (2026-10-08, experience direction
     increment 5 and discussions layout increment 2, SPEC-014 T2.2). The core reads a specification's
@@ -881,6 +987,7 @@ Each is a deliberate departure, with its reason:
     and job details are retained in a dialog, and Settings retains mode and pause controls.
     Native app: the separate bell and Activity remain until adoption (`mac-session.md` §31).
     Seen on screen only empty (toolbar e2e).
+
 71. **A discussion rail beside the text in Document** (2026-10-08, SPEC-014 D10; user: "It didn't
     take much space on macOS, and it clearly shows where discussions are and gives easy access to
     them"). The shown file's block discussions sit in the margin right of the 720 px text column,
@@ -909,6 +1016,8 @@ Each is a deliberate departure, with its reason:
     Focused validation, from `desktop/`:
     `npx vitest run src/features/reader src/features/discussions`; on screen:
     `node scripts/e2e/run.mjs discussions` (rail at 1200 x 800 and 1500 x 1000, click to open).
+    _Superseded by improvement 85 (SPEC-015): the in-document rail is retired; anchored discussions are pins in the text and the overview track marks them._
+
 72. **The discussion rail as cards beside their passages, and the overview left of the scroll bar**
     (2026-10-08, user: the rail was inferior to the native one, and "the discussion mark is right of
     the scroll bar instead of left"; refines items 69 and 71). Compared with Swift's row (title, then
@@ -927,6 +1036,7 @@ Each is a deliberate departure, with its reason:
     scroller, the frame, the rail and the card layer are 14 px narrower, which moves no text (the
     column is centred and its trailing padding is 24 to 64 px). Seen on screen in the discussions
     scenario (`05a-1500-rail*.png`, `01b-1200-rail*.png`, dark and light).
+    _Superseded by improvement 85 (SPEC-015) as item 71; the overview track at the scroll bar's place remains, restyled._
 73. **Title bar: tabs that read as navigation, quiet app name, whole parts that leave**
     (2026-10-08, user: "the current navbar doesn't look ideal"; refines item 66). The title,
     the tabs and the tools ran together as one line of similar grey text. Now: the app name is
@@ -1104,7 +1214,7 @@ src/features/collaboration src/features/discussions src/features/settings`; on s
     (2026-10-10, SPEC-009 D16, WP-G; no Swift counterpart). The title bar has no room for a
     sentence, so a shared or joined specification whose people work from different code shows a
     dismissible warning `InlineNotice` under it (`Different code: ‹Name› is on ‹branch› @‹commit›
-    · you are on …`) with an info icon saying why it matters and that nothing is blocked;
+· you are on …`) with an info icon saying why it matters and that nothing is blocked;
     dismissing hides that wording until the divergence changes. Avatar tooltips add
     `‹branch› @‹commit›` and `uncommitted code changes`. A joined specification's app-owned folder
     has no Git control, so the sidebar footer shows its linked checkout's branch in that place, or
@@ -1113,6 +1223,7 @@ src/features/collaboration src/features/discussions src/features/settings`; on s
     nothing is shared or the host shares no repository. The core decides what matches; the
     interface words it (`codeContextModel.ts`). Focused validation: from `desktop/` `npx vitest
 run src/features/collaboration`.
+
 84. **Optional providers, one icon toggle for Read and Source, round Send** (2026-10-11,
     SPEC-010 increment 2, E14). (a) Settings → Agent lists each provider as a bordered section
     (Zed's and Cursor's per-provider layout): name, state with version, the on switch; while it
@@ -1127,10 +1238,52 @@ run src/features/collaboration`.
     `currentColor`) because the vendored Phosphor set has no matching glyphs; the View menu keeps
     Read and Source with their shortcuts. (c) Home's sidebar row uses Phosphor's `House`
     (vendored now, replacing the start-page stand-in of improvement 65). (d) In the composer,
-    Send and Stop are round 19 px primary buttons (as tall as the small pop-ups), Refine is a
+    Send and Stop are round 19 px primary buttons (as tall as the small pop-ups; superseded by the
+    settings and composer alignment: Send is the prototype's 28 px rounded square and Stop a
+    labelled small button), Refine is a
     small bordered button with a sparkle. Keyboard behavior is unchanged. Focused validation:
     from `desktop/` `npx vitest run src/features/settings src/features/composer src/app`; on
     screen `node scripts/e2e/run.mjs agent-providers`.
+    _Part (b), the one-icon Read and Source toggle, is superseded by improvement 85: the document bar has the Read | Source control again._
+
+85. **The redesign: one navigator, the document, a Discussions panel** (2026-10-11, SPEC-015,
+    `.specs/SPEC-015-desktop-app-redesign/`, prototype `design/v1-redesign/`). Replaces items 56
+    (inline card), 67 (two views), 71 and 72 (rail) and parts of 66 and 84. Windows and Linux; the
+    native macOS app adopts it later.
+    - _Layout._ See Window layout: navigator, document, panel; pin, hover-open, width priority
+      (document at least 560 px), saved pins and widths. Settings is a full page over the window.
+    - _Navigator._ Quiet rows, one state mark, no document rows, project `…` menu, collapse all.
+      Ctrl+B toggles it and Ctrl+Shift+F searches projects (the Ctrl+Alt shortcuts are gone, Q4).
+    - _Bars._ Title bar: navigator toggle, app menu, breadcrumb and switcher (Ctrl+P), search to the
+      palette (Ctrl+K), agent status, sharing, panel toggle (Ctrl+Shift+D). Document bar: tabs, the
+      Documents pop-up, pointer-mode control, Read | Source, zoom, View.
+    - _Discussions panel._ One list (Needs you, Open, Resolved; status and place filters), rows of at
+      most two lines with the agent state in words, a thread that slides in with Back (Escape) and
+      Expand, and a `…` menu with the three agent modes, Resolve all and Edit history. No separate
+      agent tab (D3). Status is coloured text and at most one dot per row; unread is a bolder title.
+    - _Comment anywhere._ Pointer mode with C, A, E (D9), a selection bar, a floating composer with
+      Alt+1/2/3 to switch mode, and avatar pins with a quiet tint and underline on the passage. No
+      gutter plus, no inline card.
+    - _Review._ J and K step through changes, A and R accept or reject the focused one; the decision
+      is held 5 seconds with Undo (Ctrl+Z) because the core has no revert.
+    - _Agent work._ Each reply starts with a collapsible work line (provider-reported steps only,
+      elapsed time while running), questions stack vertically with number keys, `@agent` always
+      means your own agent, and One session mode shows its place in line in rows and the composer.
+    - _Reader._ The overview track replaces the scroll bar; reading font, size, width and spacing
+      are settings (15 px, 1.6 by default); reading positions of the last 200 documents survive
+      restarts and feed Home's Continue.
+    - _Home._ The start composer always addresses the agent (D6), then Needs you, Working, Continue,
+      Shared with you.
+    - _Visual system._ Margin tokens, text roles at 4.5:1 or more, UI text at least 12 px, tooltips
+      after 500 ms, motion tokens (see Colors, Elevation and layers, Motion).
+    - _Not built yet:_ the sharing interface (REQ-093) and auto-accept per person.
+    - _Verification._ Real-window scenarios `navigator`, `toolbar`, `discussions-panel`, `discussions`,
+      `comment-anywhere`, `review`, `reader`, `settings-page`, `settings`, `home`, `one-session` and
+      `project-discussions` (`node scripts/e2e/run.mjs <scenario>` after `pwsh scripts/run-desktop.ps1
+-BuildOnly`); from `desktop/` `npx vitest run src/app src/features/discussions
+src/features/reader src/features/review src/features/home src/features/settings`.
+      Documentation was written from the merged code and the requirements; screenshots of every state
+      were not re-captured for this entry.
 
 ## Implementation map
 
@@ -1142,8 +1295,8 @@ run src/features/collaboration`.
 | `src/components/*.tsx`                        | Button, IconButton, MenuButton, PopUpButton, SegmentedControl, Switch, InfoButton, SelectableList and ListRow, SplitView, Toolbar, InlineNotice, Separator |
 | `src/components/icons/`                       | `Icon` and the meaning-to-glyph map; vendored Phosphor geometry and licence                                                                                |
 | `src/components/localTime.ts`                 | Local calendar days, "Yesterday" and short dates for every relative time, with formatters built once; `useMinuteClock.ts`, the window's one minute clock   |
-| `src/app/`                                    | Shell: `App` (split view), `WindowToolbar`, `Breadcrumb`, `WindowControls`, `windowChrome`                                                                 |
-| `src/features/discussions/`                   | The Discussions view (one list beside one thread), thread, inline card, transcript markup, dialogs, anchors and markers (T3.1, improvement 67)             |
+| `src/app/`                                    | Shell: `App`, `TitleBar`, `DocumentBar`, `SpecificationSwitcher`, `windowLayout`, `useWorkspaceLayout`, `RegionDivider`, `WindowControls`, `windowChrome`  |
+| `src/features/discussions/`                   | The Discussions panel (list and thread), thread, transcript markup, row agent status, dialogs, anchors (improvement 85)                                    |
 
 | `src/features/composer/` | The composer: session (draft autosave, send, refinement), text input with skill mentions and popup, model controls, drafts of a specification (T3.2) |
 | `src/features/home/` | Home: the specification chip, the window's Home composers, the view shown while nothing is selected (2026-10-08) |

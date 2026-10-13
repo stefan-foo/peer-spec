@@ -49,6 +49,58 @@ pub enum Capability {
     Unavailable,
 }
 
+/// How completely a provider reports one usage figure (SPEC-012 D2). A figure a provider does not
+/// report stays unavailable; it is never zero, estimated or taken from a model table (R2.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum UsageSupport {
+    /// The provider reports it whenever the figure exists.
+    Reported,
+    /// The provider reports it only sometimes, or only an approximation of it.
+    Partial,
+    NotReported,
+}
+
+/// Whether the interface may offer one usage action (SPEC-012 D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum UsageActionSupport {
+    Available,
+    /// The interface shows the action disabled with the reason, or leaves it out.
+    Unavailable {
+        reason: UsageActionUnavailable,
+    },
+}
+
+/// Why a usage action is unavailable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum UsageActionUnavailable {
+    /// Peer Spec does not perform it yet (Compact now before SPEC-012 Increment 2, U7).
+    NotYetSupported,
+    /// The provider offers no way to do it that Peer Spec may use (for example, Claude Code
+    /// limits are read only from the user's own runs, SPEC-010 REQ-068.4).
+    NotOfferedByProvider,
+}
+
+/// What one provider reports about context and account usage, and which usage actions the
+/// interface may offer (SPEC-012 D2). The only place that says what each provider reports.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct UsageCapabilities {
+    pub provider: ProviderKind,
+    /// The last request's context footprint.
+    pub context_footprint: UsageSupport,
+    /// The context window the footprint is measured against.
+    pub context_window: UsageSupport,
+    /// Account-wide limit buckets and windows.
+    pub account_limits: UsageSupport,
+    /// Refresh limits: a model-free metadata read that starts the provider program.
+    pub refresh_limits: UsageActionSupport,
+    /// Compact the context immediately, outside a turn.
+    pub compact_now: UsageActionSupport,
+}
+
 impl ProviderKind {
     /// Every registered provider, in selector order.
     pub fn all() -> &'static [Self] {
@@ -107,6 +159,52 @@ impl ProviderKind {
             Self::ClaudeCode => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
+        }
+    }
+
+    /// What the provider reports about usage and which usage actions it allows (SPEC-012 D2).
+    /// Codex reports its last request's footprint, sometimes its window, and its account limits
+    /// through a metadata read; Claude Code reports an approximate footprint, sometimes its
+    /// window, and limits only in the user's own runs (REQ-068.4). Compact now is not offered by
+    /// any provider before Increment 2 (U7).
+    pub fn usage(self) -> UsageCapabilities {
+        use UsageActionSupport::Unavailable;
+        use UsageActionUnavailable::{NotOfferedByProvider, NotYetSupported};
+        let compact_now = Unavailable {
+            reason: NotYetSupported,
+        };
+        match self {
+            Self::Codex => UsageCapabilities {
+                provider: self,
+                context_footprint: UsageSupport::Reported,
+                context_window: UsageSupport::Partial,
+                account_limits: UsageSupport::Reported,
+                refresh_limits: UsageActionSupport::Available,
+                compact_now,
+            },
+            Self::ClaudeCode => UsageCapabilities {
+                provider: self,
+                context_footprint: UsageSupport::Partial,
+                context_window: UsageSupport::Partial,
+                account_limits: UsageSupport::Partial,
+                refresh_limits: Unavailable {
+                    reason: NotOfferedByProvider,
+                },
+                compact_now,
+            },
+            #[cfg(test)]
+            Self::Fake => UsageCapabilities {
+                provider: self,
+                context_footprint: UsageSupport::NotReported,
+                context_window: UsageSupport::NotReported,
+                account_limits: UsageSupport::NotReported,
+                refresh_limits: Unavailable {
+                    reason: NotOfferedByProvider,
+                },
+                compact_now: Unavailable {
+                    reason: NotOfferedByProvider,
+                },
+            },
         }
     }
 
@@ -229,6 +327,42 @@ mod tests {
         assert_eq!(
             serde_json::to_value(ProviderKind::ClaudeCode).unwrap(),
             json!("ClaudeCode")
+        );
+    }
+
+    /// SPEC-012 D2: every provider answers; only Codex offers Refresh limits, no provider offers
+    /// Compact now in Increment 1, and Claude Code reports nothing fully.
+    #[test]
+    fn usage_capabilities_follow_the_provider_table() {
+        for kind in ProviderKind::all() {
+            let usage = kind.usage();
+            assert_eq!(usage.provider, *kind);
+            assert_ne!(usage.compact_now, UsageActionSupport::Available);
+        }
+        let codex = ProviderKind::Codex.usage();
+        assert_eq!(codex.refresh_limits, UsageActionSupport::Available);
+        assert_eq!(codex.account_limits, UsageSupport::Reported);
+        assert_eq!(
+            codex.compact_now,
+            UsageActionSupport::Unavailable {
+                reason: UsageActionUnavailable::NotYetSupported
+            }
+        );
+        let claude = ProviderKind::ClaudeCode.usage();
+        assert_eq!(
+            claude.refresh_limits,
+            UsageActionSupport::Unavailable {
+                reason: UsageActionUnavailable::NotOfferedByProvider
+            }
+        );
+        assert_eq!(claude.context_footprint, UsageSupport::Partial);
+        assert_eq!(
+            serde_json::to_value(claude.compact_now).unwrap(),
+            json!({"Unavailable": {"reason": "NotYetSupported"}})
+        );
+        assert_eq!(
+            ProviderKind::Fake.usage().context_footprint,
+            UsageSupport::NotReported
         );
     }
 

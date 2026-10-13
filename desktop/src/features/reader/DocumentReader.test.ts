@@ -35,14 +35,16 @@ vi.mock("../review/useReaderReview", () => ({
 vi.mock("./ReaderControls", () => ({
   useReaderControls: () => ({ mode: "read", zoom: 1, positions, find: { open: false }, closeFind: vi.fn() }),
 }));
-vi.mock("../discussions/DiscussionsContext", () => ({
-  useDiscussions: () => ({
-    anchors: { anchors: new Map(), reload: vi.fn() },
-    drafts: { anchors: new Map(), drafts: [] },
+vi.mock("./useDocumentDiscussions", () => ({
+  useDocumentDiscussions: () => ({
+    anchors: { anchors: new Map(), summaries: new Map(), reload: vi.fn() },
+    draftAnchors: new Map(),
+    unposted: [],
     reattach: null,
-    inline: null,
-    inlineDraft: null,
     reveal: null,
+    openId: null,
+    canComment: false,
+    actions: {},
   }),
 }));
 const specification: SpecificationRow = {

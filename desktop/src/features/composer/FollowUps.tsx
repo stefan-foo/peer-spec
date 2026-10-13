@@ -17,7 +17,7 @@ function holdLabel(reason: FollowUpHoldReason): string {
     case "TurnFailed":
       return "Held: turn failed";
     case "QuestionPending":
-      return "Held: Codex asked a question";
+      return "Held: the agent asked a question";
     case "Restarted":
       return "Held: app restarted";
     case "DeliveryRefused":

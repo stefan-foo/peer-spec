@@ -14,13 +14,15 @@ export interface SelectableListProps<T> {
   /** The selected item's id, or `undefined` when nothing is selected. */
   selectedId: string | undefined;
   onSelect: (id: string) => void;
+  /** Called with the row's id after a pointer click on it selected it, including a click on the selected row. */
+  onActivate?: (id: string) => void;
   renderItem: (item: T, state: { selected: boolean }) => ReactNode;
   /** Shown instead of the list when `items` is empty. */
   emptyContent?: ReactNode;
   /** Draws a thin separator above an item that starts a new group; navigation ignores it. */
   startsGroup?: (item: T, index: number) => boolean;
-  /** A heading above an item that starts a titled section (for example "Local"); `null` for none. Not selectable. */
-  groupHeading?: (item: T, index: number) => string | null;
+  /** A heading above an item that starts a titled section (for example "Local", or a title with a count); `null` for none. Not selectable. */
+  groupHeading?: (item: T, index: number) => ReactNode;
 }
 
 /**
@@ -35,6 +37,7 @@ export function SelectableList<T>({
   getId,
   selectedId,
   onSelect,
+  onActivate,
   renderItem,
   emptyContent,
   startsGroup,
@@ -95,6 +98,7 @@ export function SelectableList<T>({
               data-selected={selected}
               onClick={() => {
                 onSelect(id);
+                onActivate?.(id);
               }}
             >
               {renderItem(item, { selected })}
