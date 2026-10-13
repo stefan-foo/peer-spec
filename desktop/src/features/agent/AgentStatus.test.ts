@@ -103,6 +103,7 @@ describe("Agent Status popover", () => {
     expect(button.textContent).toContain("3 running");
     expect(mounted.container.querySelector('[role="dialog"]')).toBeNull();
     click(button);
+    expect(query(mounted.container, '[role="dialog"]').getAttribute("popover")).toBe("manual");
     expect(query(mounted.container, '[role="dialog"] h2').textContent).toBe("Agent work");
     expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).toContain("Question");
     expect(query(mounted.container, 'section[aria-label="Needs you"]').textContent).toContain("Review");

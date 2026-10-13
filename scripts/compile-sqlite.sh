@@ -49,33 +49,33 @@ cc=${CC:-clang}
 archive="$prefix/lib/libsqlite3.a"
 object_dir="$repo_root/.build/sqlite-object"
 object="$object_dir/sqlite3.o"
-mkdir -p "$object_dir" "$prefix/include" "$prefix/lib"
+mkdir -p "$object_dir" "$prefix/include" "$prefix/lib/pkgconfig"
 rm -f "$object" "$archive"
 
-flags=(
-  -arch arm64 -O2 -fPIC
-  -DSQLITE_THREADSAFE=1
-  -DSQLITE_DEFAULT_FOREIGN_KEYS=1
-  -DSQLITE_DEFAULT_WAL_SYNCHRONOUS=2
-  -DSQLITE_DEFAULT_DEFENSIVE=1
-  -DSQLITE_TRUSTED_SCHEMA=0
-  -DSQLITE_OMIT_LOAD_EXTENSION=1
-  -DSQLITE_ENABLE_API_ARMOR
-  -DSQLITE_ENABLE_COLUMN_METADATA
-  -DSQLITE_ENABLE_DBSTAT_VTAB
-  -DSQLITE_ENABLE_FTS3
-  -DSQLITE_ENABLE_FTS3_PARENTHESIS
-  -DSQLITE_ENABLE_FTS5
-  -DSQLITE_ENABLE_JSON1
-  -DSQLITE_ENABLE_MEMORY_MANAGEMENT
-  -DSQLITE_ENABLE_RTREE
-  -DSQLITE_ENABLE_STAT4
-  -DSQLITE_SOUNDEX
-  -DSQLITE_USE_URI
-  -DHAVE_USLEEP=1
-  -DHAVE_ISNAN
-  -D_POSIX_THREAD_SAFE_FUNCTIONS
+# One reviewed definition list is shared with the Windows/Linux SQLite tool.
+# Validate before passing definitions to the compiler; never evaluate file contents.
+definitions=$(python3 - "$repo_root/tools/sqlite-build/reviewed-options.txt" <<'PY_OPTIONS'
+from pathlib import Path
+import re
+import sys
+
+path = Path(sys.argv[1])
+definitions = [line.strip() for line in path.read_text().splitlines()
+               if line.strip() and not line.strip().startswith('#')]
+for definition in definitions:
+    if not re.fullmatch(r'[A-Za-z0-9_=]+', definition):
+        raise SystemExit(f"{path}: invalid definition: {definition}")
+for required in ('SQLITE_OMIT_LOAD_EXTENSION=1', 'SQLITE_DEFAULT_DEFENSIVE=1',
+                 'SQLITE_TRUSTED_SCHEMA=0'):
+    if required not in definitions:
+        raise SystemExit(f"{path}: {required} is missing")
+print('\n'.join(definitions))
+PY_OPTIONS
 )
+flags=(-arch arm64 -O2 -fPIC)
+while IFS= read -r definition; do
+  flags+=("-D$definition")
+done <<< "$definitions"
 
 {
   printf '%q ' "$cc" "${flags[@]}" -c "$source_dir/sqlite3.c" -o "$object"
@@ -85,7 +85,7 @@ flags=(
 /usr/bin/ar -rcs "$archive" "$object"
 ranlib "$archive"
 cp "$source_dir/sqlite3.h" "$source_dir/sqlite3ext.h" "$prefix/include/"
-cat > "$prefix/lib/sqlite3.pc" <<PC
+cat > "$prefix/lib/pkgconfig/sqlite3.pc" <<PC
 prefix=$prefix
 exec_prefix=\${prefix}
 libdir=\${prefix}/lib

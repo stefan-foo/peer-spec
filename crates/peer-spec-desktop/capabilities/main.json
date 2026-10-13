@@ -157,6 +157,7 @@
     "allow-inline-chat-defaults",
     "allow-save-inline-chat-defaults",
     "allow-diagram-repair-defaults",
+    "allow-effective-diagram-repair-defaults",
     "allow-save-diagram-repair-defaults",
     "allow-agent-prompt-settings",
     "allow-save-agent-prompt-templates",

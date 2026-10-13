@@ -15,7 +15,7 @@ import type { ProjectRow, SpecificationMarks, SpecificationRow } from "../../gen
 import { type ProjectBounds, changesOrder, dropGap, gapPosition } from "./projectReorder";
 import { SpecificationMarkView } from "./SpecificationMarkView";
 import { markDescription } from "./specificationMarks";
-import { type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
+import { activeSpecificationId, type CatalogSelection, type TreeNode, visibleRows } from "./treeModel";
 
 interface CatalogTreeProps {
   nodes: readonly TreeNode[];
@@ -100,6 +100,9 @@ function selectionKey(selection: CatalogSelection): string {
 }
 
 function isSelected(node: TreeNode, selection: CatalogSelection | null): boolean {
+  if (node.row.kind === "specification") {
+    return node.row.specification.id === activeSpecificationId(selection);
+  }
   const own = selectionOf(node);
   return own !== null && selection !== null && selectionKey(own) === selectionKey(selection);
 }

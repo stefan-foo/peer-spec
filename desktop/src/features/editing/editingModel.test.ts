@@ -60,11 +60,12 @@ describe("paused queue", () => {
     const summary = pauseSummary(pausedByFailure);
     expect(summary).toMatchObject({
       title: "Queue paused: a request failed",
-      detail: "Retry the request, or resume with the next one.",
+      detail: "Retry the request, skip it, or skip and resume the queue.",
       showJobId: "failed",
       resumeSkips: true,
     });
     expect(summary?.retryJob?.job_id).toBe("failed");
+    expect(summary?.skipJob?.job_id).toBe("failed");
   });
 
   it("words the restart pause from the core's typed reason, without Retry", () => {
@@ -72,9 +73,32 @@ describe("paused queue", () => {
     expect(summary).toMatchObject({
       title: "Queue paused after restart",
       retryJob: null,
+      skipJob: null,
       resumeSkips: false,
       showJobId: null,
     });
+  });
+
+  it("offers cancellation of the first core-named blocker even when Retry is unavailable", () => {
+    const first = job("first", { state: "Rejected", can_retry: false });
+    const second = job("second", { state: "Failed", can_retry: true });
+    const summary = pauseSummary(
+      activity([second, first], {
+        paused: true,
+        blocker: { kind: "NeedsAttention", job_ids: ["first", "second"] },
+      }),
+    );
+    expect(summary?.showJobId).toBe("first");
+    expect(summary?.skipJob).toBe(first);
+    expect(summary?.retryJob).toBe(second);
+    const recovery = pauseSummary(
+      activity([job("recover", { state: "RecoveryRequired" })], {
+        paused: true,
+        blocker: { kind: "RecoveryRequired", job_ids: ["recover"] },
+      }),
+    );
+    expect(recovery?.skipJob).toBeNull();
+    expect(recovery?.resumeSkips).toBe(false);
   });
 
   it("shows nothing while the queue runs or edits run at the same time", () => {

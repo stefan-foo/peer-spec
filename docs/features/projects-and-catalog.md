@@ -80,3 +80,5 @@ The navigator is quiet. A project header is its name, a **⋯** menu on hover, f
 ## Rename specifications
 
 Specification names follow folder renames until you choose **Rename…** from the specification row’s menu. A saved name stays fixed across disk renames and restart; a title supplied during creation is also manual. Local data lives in a schema 12 store; a schema 11 baseline store is upgraded in place in one transaction, after which older builds refuse it as newer. A store from before the baseline is refused unmodified and can be archived with **Start fresh**; see [Settings and storage](settings-and-storage.md#data-directory). Use a separate `--data-directory` to retain state for an older build.
+
+The desktop navigator keeps the current specification selected while any of its documents is open, with a persistent accent edge on its row. Focused selection and title-bar switcher checks: in `desktop/`, run `npm test -- src/features/projects/CatalogTree.test.ts src/app/SpecificationSwitcher.test.ts`. The switcher opens below its specification button and follows the button when the window resizes.

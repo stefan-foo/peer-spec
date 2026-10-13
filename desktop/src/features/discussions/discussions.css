@@ -65,6 +65,17 @@
   min-height: 0;
 }
 
+/* The expanded browser gives the list a wider, centered reading column. */
+.discussions-panel[data-expanded] .discussions-panel-list {
+  width: 100%;
+  max-width: min(calc(100% - 2 * var(--space-5)), 100ch);
+  margin-inline: auto;
+}
+
+.discussions-panel[data-expanded] .discussions-panel-header {
+  padding-inline: max(var(--space-4), calc((100% - 100ch) / 2));
+}
+
 .discussions-panel-list[data-hidden-region] {
   visibility: hidden;
 }
@@ -392,13 +403,13 @@
 }
 
 /*
- * The thread's text is at most 720 px wide (discussions-layout-2026-10-08.md), centred in its
+ * The thread follows the reading width in Settings, centred in its
  * column. Every part of the thread takes the same side gutter, so the header, passage, transcript
  * (capped in the renderer frame, hosts/tauri.html) and composer share one edge while their
  * separators still run the column's full width. The percentage resolves against the thread column.
  */
 .discussion-thread {
-  --thread-gutter: max(var(--space-5), calc((100% - 720px) / 2));
+  --thread-gutter: max(var(--space-5), calc((100% - var(--thread-column-width, 70ch)) / 2));
 }
 
 .discussion-thread .discussion-thread-notices,

@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   Button,
@@ -22,11 +22,14 @@ import {
 } from "../../ipc/discussions";
 import { listDocuments } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
+import { openReference } from "../../ipc/references";
 
 import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
 import { transcriptKey } from "../reader/readerState";
+import { readingColumnWidth } from "../reader/readingPresentation";
+import { useReadingPreferences } from "../reader/useReadingPreferences";
 import { CreationProposals } from "../review/CreationProposals";
 import { ProposalSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
@@ -121,6 +124,10 @@ export function DiscussionThread({
   );
 
   const [actionFailure, setActionFailure] = useState<string | null>(null);
+  const reportReadingFailure = useCallback((message: string) => {
+    setActionFailure(message);
+  }, []);
+  const reading = useReadingPreferences(reportReadingFailure);
   const [renaming, setRenaming] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -262,6 +269,35 @@ export function DiscussionThread({
       );
     },
     [specificationId, onOpenDocument],
+  );
+  // File authority belongs to the discussion owner, including project discussions.
+  const openCitation = useCallback(
+    (path: string, line: number) => {
+      const owner = discussions.owner;
+      if (owner === null) {
+        setActionFailure("This discussion has no available owner for the file citation.");
+        return;
+      }
+      setActionFailure(null);
+      openReference(owner, `${path}#L${String(line)}`).then(
+        (target) => {
+          if ("Specification" in target) {
+            const document = target.Specification;
+            if (onOpenDocument === undefined) {
+              setActionFailure(
+                `Documents open in the main window. Follow this citation there: ${path}:${String(line)}`,
+              );
+            } else {
+              onOpenDocument(document.specification_id, document.relative_path);
+            }
+          }
+        },
+        (error: unknown) => {
+          setActionFailure(describeFailure(error));
+        },
+      );
+    },
+    [discussions.owner, onOpenDocument],
   );
   const noReveal = useCallback(() => undefined, []);
 
@@ -409,10 +445,27 @@ export function DiscussionThread({
       : []),
   ];
 
+  const showInDocument =
+    presentation === "pane" && attachment?.kind === "attached"
+      ? () => {
+          panel?.onExpandedChange(false);
+          discussions.showInDocument(selectedId);
+        }
+      : undefined;
+
   return (
-    <div className="discussion-thread" data-presentation={presentation}>
+    <div
+      className="discussion-thread"
+      data-presentation={presentation}
+      style={
+        reading === null
+          ? undefined
+          : ({ "--thread-column-width": readingColumnWidth(reading) } as CSSProperties)
+      }
+    >
       <ThreadBar
         panel={panel}
+        onShowInDocument={showInDocument}
         title={
           renaming !== null ? (
             <form
@@ -501,13 +554,7 @@ export function DiscussionThread({
           anchor={anchor}
           attachment={attachment}
           // Showing a passage in its document needs the main window's reader.
-          onShowInDocument={
-            presentation === "pane"
-              ? () => {
-                  discussions.showInDocument(selectedId);
-                }
-              : undefined
-          }
+          onShowInDocument={showInDocument}
         />
       )}
       {anchor !== undefined && conversation !== null && specificationId !== null && (
@@ -564,12 +611,14 @@ export function DiscussionThread({
         <ContentSurface
           title="Discussion"
           content={content}
-          hidden={content === null}
+          hidden={!shown || content === null}
           zoom={controls.zoom}
           positions={controls.positions}
           reveal={null}
           onRevealed={noReveal}
           onOpenDocument={openLink}
+          onOpenFileCitation={openCitation}
+          onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
           startAt="end"
           onEndInView={setEndVisible}

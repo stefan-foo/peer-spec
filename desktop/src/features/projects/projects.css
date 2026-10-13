@@ -309,6 +309,10 @@
   background: var(--color-selection-inactive);
 }
 
+.tree-row-specification.tree-row-selected {
+  box-shadow: inset 3px 0 var(--color-accent);
+}
+
 .catalog-tree:focus-within .tree-row-selected {
   background: var(--color-selection-active);
 }

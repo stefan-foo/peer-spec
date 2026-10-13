@@ -1,14 +1,4 @@
-import {
-  type FocusEvent,
-  type KeyboardEvent,
-  type ReactElement,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
-import { createPortal } from "react-dom";
+import { type FocusEvent, type ReactElement, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { useAnchoredOverlay, useDismissOnOutsidePress } from "./anchoredOverlay";
 import { Icon } from "./icons/Icon";
@@ -59,26 +49,28 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
   useDismissOnOutsidePress(open, popoverRef, buttonRef, close);
   useAnchoredOverlay(open, popoverRef, buttonRef, "center", popoverGap);
 
-  // Scrolling moves the icon away; a popover kept inside the window would stay behind without it.
+  // Scrolling moves the icon away. Capture Escape too: WebKit mouse activation can leave
+  // focus outside the button, and dismissing help must not dismiss the surrounding settings/dialog.
   useEffect(() => {
     if (!open) return;
     const dismiss = (event: Event): void => {
       if (event.target instanceof Node && popoverRef.current?.contains(event.target) === true) return;
       close();
     };
-    // Capture, because scroll events of inner panes do not bubble.
-    window.addEventListener("scroll", dismiss, true);
-    return () => {
-      window.removeEventListener("scroll", dismiss, true);
-    };
-  }, [open, close]);
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLSpanElement>): void => {
-    if (event.key === "Escape" && open) {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
       event.stopPropagation();
       close();
-    }
-  };
+    };
+    // Capture, because scroll events of inner panes do not bubble.
+    window.addEventListener("scroll", dismiss, true);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("scroll", dismiss, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, close]);
 
   const handleBlur = (event: FocusEvent<HTMLSpanElement>): void => {
     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
@@ -97,7 +89,6 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
         cancelClose();
         closeTimer.current = window.setTimeout(close, closeDelayMilliseconds);
       }}
-      onKeyDown={handleKeyDown}
       onBlur={handleBlur}
     >
       <button
@@ -123,17 +114,13 @@ export function InfoButton({ title, details }: InfoButtonProps): ReactElement {
       <span id={descriptionId} className="ps-info-description">
         {details}
       </span>
-      {open
-        ? // A portal, because an ancestor with a transform (the inline discussion card) becomes the
-          // containing block of `position: fixed` and would shift the window coordinates. React still
-          // delivers the popover's pointer events to this element, so hovering it keeps it open.
-          createPortal(
-            <span ref={popoverRef} id={popoverId} className="ps-info-popover" aria-hidden="true">
-              {details}
-            </span>,
-            document.body,
-          )
-        : null}
+      {open && (
+        // Keep the dialog ancestry so its modal interaction boundary includes the explanation.
+        // The top layer escapes ancestor clipping and transforms without a document-body portal.
+        <span ref={popoverRef} id={popoverId} className="ps-info-popover" popover="manual" aria-hidden="true">
+          {details}
+        </span>
+      )}
     </span>
   );
 }

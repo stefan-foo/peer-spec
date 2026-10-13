@@ -37,6 +37,11 @@ export LIBSQLITE3_SYS_USE_PKG_CONFIG=1
 export SQLITE3_LIB_DIR="$sqlite_prefix/lib"
 export SQLITE3_INCLUDE_DIR="$sqlite_prefix/include"
 export SQLITE3_STATIC=1
+# libsqlite3-sys searches lib/pkgconfig; exclude system/Homebrew fallback paths.
+export PKG_CONFIG_PATH="$sqlite_prefix/lib/pkgconfig"
+export PKG_CONFIG_LIBDIR="$sqlite_prefix/lib/pkgconfig"
+export PKG_CONFIG_PATH_aarch64_apple_darwin="$PKG_CONFIG_PATH"
+export PKG_CONFIG_LIBDIR_aarch64_apple_darwin="$PKG_CONFIG_LIBDIR"
 # Storage refuses an SQLite library other than this reviewed build (REQ-072.2).
 PEERSPEC_SQLITE_SOURCE_ID=$(awk -F= '$1 == "SQLITE_SOURCE_ID" { print substr($0, index($0, "=") + 1); exit }' "$sqlite_prefix/BUILD-MANIFEST.txt")
 test -n "$PEERSPEC_SQLITE_SOURCE_ID" || { printf 'The SQLite build manifest has no SQLITE_SOURCE_ID: %s\n' "$sqlite_prefix/BUILD-MANIFEST.txt" >&2; exit 2; }

@@ -2936,6 +2936,255 @@ fn scheduling_failure_pauses_with_its_reason_and_retry_resumes() {
     );
 }
 
+/// Cancel-only removes one settled blocker, preserves immutable run/input/message evidence, and
+/// makes an unpaused failed queue explicitly paused before any later request can be admitted.
+#[test]
+fn scheduling_cancel_settled_request_preserves_pause_history_and_dependencies() {
+    for mode in [EditingMode::SequentialSessions, EditingMode::SingleWorker] {
+        for (job_state, run_status, reason) in [
+            (
+                EditingJobState::Failed,
+                AgentRunStatus::Failed,
+                QueuePauseReason::RequestFailed,
+            ),
+            (
+                EditingJobState::Rejected,
+                AgentRunStatus::Completed,
+                QueuePauseReason::ResultRejected,
+            ),
+            (
+                EditingJobState::NeedsClarification,
+                AgentRunStatus::Completed,
+                QueuePauseReason::NeedsClarification,
+            ),
+        ] {
+            let fixture = ProposalFixture::new();
+            let app = restart_in_mode(&fixture, mode);
+            let first = enqueue(&app, &fixture.conversation_id, None);
+            let chat = new_conversation(
+                &app,
+                &fixture.specification_id,
+                "Requires the skipped result",
+            );
+            let next = enqueue(&app, &chat, Some(&first.run_id));
+            ended(&app, &first, &encoded(&job_state).unwrap(), run_status);
+            {
+                let writer = app.writer().unwrap();
+                let mut retained = persistence::load(&writer.store.connection, &first.run_id)
+                    .unwrap()
+                    .unwrap();
+                retained.provisional_text = "Retained provider response".into();
+                if run_status == AgentRunStatus::Failed {
+                    retained.error = Some("Original failure diagnostic".into());
+                }
+                persistence::save(&writer.store.connection, &retained).unwrap();
+                pause_queue(&writer.store.connection, &fixture.specification_id, reason).unwrap();
+            }
+            if job_state == EditingJobState::Failed {
+                unpause_without_dispatch(&app, &fixture.specification_id);
+            }
+            let before = app.editing_activity(&fixture.specification_id).unwrap();
+            let version = job_of(&before, &first.run_id).version;
+            let run = serde_json::to_string(&app.agent_run(&first.run_id).unwrap()).unwrap();
+            let messages =
+                serde_json::to_string(&app.list_messages(&fixture.conversation_id, 0).unwrap())
+                    .unwrap();
+            let input: String = fixture
+                .database()
+                .query_row(
+                    "SELECT input FROM editing_jobs WHERE id=?1",
+                    [&first.run_id],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let source = std::fs::read(fixture.root.join("spec/README.md")).unwrap();
+            assert!(app.cancel_queued_edit(&first.run_id, version + 1).is_err());
+            assert_eq!(
+                serde_json::to_string(&before).unwrap(),
+                serde_json::to_string(&app.editing_activity(&fixture.specification_id).unwrap())
+                    .unwrap()
+            );
+
+            let sequence = app.latest_change_sequence();
+            app.cancel_queued_edit(&first.run_id, version).unwrap();
+            let after = app.editing_activity(&fixture.specification_id).unwrap();
+            assert!(after.paused);
+            assert_eq!(after.pause_reason, Some(QueuePauseReason::User));
+            assert_eq!(after.revision, before.revision + 1);
+            assert!(after.blocker.is_none());
+            let skipped = job_of(&after, &first.run_id);
+            assert_eq!(skipped.state, EditingJobState::Skipped);
+            assert_eq!(skipped.version, version + 1);
+            assert_eq!(serde_json::to_string(&skipped.run).unwrap(), run);
+            assert_eq!(
+                serde_json::to_string(&app.list_messages(&fixture.conversation_id, 0).unwrap())
+                    .unwrap(),
+                messages
+            );
+            assert_eq!(
+                fixture
+                    .database()
+                    .query_row(
+                        "SELECT input FROM editing_jobs WHERE id=?1",
+                        [&first.run_id],
+                        |row| row.get::<_, String>(0)
+                    )
+                    .unwrap(),
+                input
+            );
+            assert!(app.latest_change_sequence() > sequence);
+            let queued = job_of(&after, &next.run_id);
+            assert_eq!(queued.state, EditingJobState::Queued);
+            assert_eq!(
+                queued.requires_job_id.as_deref(),
+                Some(first.run_id.as_str())
+            );
+            assert!(matches!(
+                claim(&app, &fixture.specification_id),
+                dispatch::HeadClaim::Idle
+            ));
+            assert_eq!(
+                app.agent_run(&next.run_id).unwrap().status,
+                AgentRunStatus::Queued
+            );
+            assert_eq!(
+                std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+                source
+            );
+            assert!(
+                !fixture
+                    .root
+                    .join("state/agent-runs")
+                    .join(&next.run_id)
+                    .exists()
+            );
+
+            // Only explicit continuation examines the dependency; skipping never fulfills it.
+            unpause_without_dispatch(&app, &fixture.specification_id);
+            assert!(matches!(
+                claim(&app, &fixture.specification_id),
+                dispatch::HeadClaim::Idle
+            ));
+            let dependent = app.editing_activity(&fixture.specification_id).unwrap();
+            assert_eq!(
+                job_of(&dependent, &next.run_id).state,
+                EditingJobState::Failed
+            );
+            assert!(dependent.paused);
+        }
+    }
+}
+
+#[test]
+fn scheduling_cancel_settled_request_preserves_other_blockers_and_pause_reasons() {
+    for (other_state, pause_reason) in [
+        (EditingJobState::Failed, QueuePauseReason::RequestFailed),
+        (
+            EditingJobState::RecoveryRequired,
+            QueuePauseReason::RecoveryRequired,
+        ),
+        (
+            EditingJobState::NeedsResubmission,
+            QueuePauseReason::NeedsResubmission,
+        ),
+        (EditingJobState::Queued, QueuePauseReason::User),
+        (EditingJobState::Queued, QueuePauseReason::Restart),
+        (EditingJobState::Queued, QueuePauseReason::RestoreFailed),
+    ] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let first = enqueue(&app, &fixture.conversation_id, None);
+        let chat = new_conversation(&app, &fixture.specification_id, "Other request");
+        let other = enqueue(&app, &chat, None);
+        ended(&app, &first, "Failed", AgentRunStatus::Failed);
+        if other_state != EditingJobState::Queued {
+            ended(
+                &app,
+                &other,
+                &encoded(&other_state).unwrap(),
+                AgentRunStatus::Failed,
+            );
+        }
+        pause_queue(
+            &app.writer().unwrap().store.connection,
+            &fixture.specification_id,
+            pause_reason,
+        )
+        .unwrap();
+        let before = app.editing_activity(&fixture.specification_id).unwrap();
+        app.cancel_queued_edit(&first.run_id, job_of(&before, &first.run_id).version)
+            .unwrap();
+        let after = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(after.paused);
+        assert_eq!(after.pause_reason, Some(pause_reason));
+        assert_eq!(
+            job_of(&after, &first.run_id).state,
+            EditingJobState::Skipped
+        );
+        let unchanged = job_of(&after, &other.run_id);
+        let original = job_of(&before, &other.run_id);
+        assert_eq!(unchanged.state, original.state);
+        assert_eq!(unchanged.version, original.version);
+        assert_eq!(unchanged.instruction, original.instruction);
+        assert_eq!(unchanged.requires_job_id, original.requires_job_id);
+        assert_eq!(
+            serde_json::to_string(&unchanged.run).unwrap(),
+            serde_json::to_string(&original.run).unwrap()
+        );
+        assert!(matches!(
+            claim(&app, &fixture.specification_id),
+            dispatch::HeadClaim::Idle
+        ));
+    }
+}
+
+#[test]
+fn scheduling_cancel_settled_request_refuses_active_review_recovery_and_parallel_work() {
+    for (job_state, run_status, parallel) in [
+        (EditingJobState::Running, AgentRunStatus::Running, false),
+        (
+            EditingJobState::WaitingForReview,
+            AgentRunStatus::Completed,
+            false,
+        ),
+        (
+            EditingJobState::RecoveryRequired,
+            AgentRunStatus::Interrupted,
+            false,
+        ),
+        (EditingJobState::Failed, AgentRunStatus::Running, false),
+        (EditingJobState::Failed, AgentRunStatus::Queued, false),
+        (EditingJobState::Failed, AgentRunStatus::Interrupted, false),
+        (EditingJobState::Failed, AgentRunStatus::Failed, true),
+    ] {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let first = enqueue(&app, &fixture.conversation_id, None);
+        ended(&app, &first, &encoded(&job_state).unwrap(), run_status);
+        if parallel {
+            app.writer()
+                .unwrap()
+                .store
+                .connection
+                .execute(
+                    "UPDATE editing_jobs SET mode='ParallelSessions' WHERE id=?1",
+                    [&first.run_id],
+                )
+                .unwrap();
+        }
+        let before = app.editing_activity(&fixture.specification_id).unwrap();
+        assert!(
+            app.cancel_queued_edit(&first.run_id, job_of(&before, &first.run_id).version)
+                .is_err()
+        );
+        let after = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(
+            serde_json::to_string(&after).unwrap(),
+            serde_json::to_string(&before).unwrap()
+        );
+    }
+}
+
 /// A request whose required result was removed fails visibly when it reaches the head instead of
 /// holding the queue with no action; Retry drops the prerequisite that can no longer arrive.
 #[test]

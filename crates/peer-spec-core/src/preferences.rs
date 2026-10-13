@@ -204,7 +204,7 @@ pub enum ReaderFont {
     Charter,
 }
 
-/// The reading line width: narrow 60, medium 70 or wide 90 characters, or full, which sets no
+/// The reading line width: narrow 60, medium 70 or wide 100 characters, or full, which sets no
 /// maximum and fills the reading area. A build older than `full` cannot read preferences saved
 /// with it (the file's unknown-variant refusal), the same as for any other added value.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -284,6 +284,10 @@ pub struct PresentationPreferences {
     pub reader_size: u32,
     #[serde(default)]
     pub reader_measure: ReaderMeasure,
+    /// An optional custom column width, 30 to 100 percent of the available reading area.
+    /// Absent keeps the selected preset; an invalid stored percentage is refused.
+    #[serde(default)]
+    pub reader_width_percent: Option<u32>,
     #[serde(default)]
     pub reader_line_spacing: ReaderLineSpacing,
 }
@@ -326,6 +330,7 @@ impl Default for PresentationPreferences {
             reader_font: ReaderFont::default(),
             reader_size: default_reader_size(),
             reader_measure: ReaderMeasure::default(),
+            reader_width_percent: None,
             reader_line_spacing: ReaderLineSpacing::default(),
         }
     }
@@ -382,6 +387,14 @@ impl PresentationPreferences {
         {
             return Err(WorkbenchError::InvalidInput(
                 "Invalid collapsed projects preference.".into(),
+            ));
+        }
+        if self
+            .reader_width_percent
+            .is_some_and(|percent| !(30..=100).contains(&percent))
+        {
+            return Err(WorkbenchError::InvalidInput(
+                "The custom reading width must be 30 to 100 percent.".into(),
             ));
         }
         if !READER_SIZE.contains(&self.reader_size) {
@@ -1033,6 +1046,54 @@ mod tests {
         )
         .unwrap();
         assert!(app.presentation_preferences().is_err());
+        drop(app);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn custom_reading_width_preserves_presets_and_refuses_invalid_saved_percentages() {
+        let root = std::env::temp_dir().join(format!("peer-custom-width-{}", uuid::Uuid::new_v4()));
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        let mut preferences = app.presentation_preferences().unwrap();
+        assert_eq!(preferences.reader_width_percent, None);
+        for percent in [30, 80, 100] {
+            preferences.reader_width_percent = Some(percent);
+            app.save_presentation_preferences(preferences.clone())
+                .unwrap();
+            assert_eq!(app.presentation_preferences().unwrap(), preferences);
+        }
+        drop(app);
+        let app = Workbench::new(root.to_str().unwrap()).unwrap();
+        assert_eq!(app.presentation_preferences().unwrap(), preferences);
+        for percent in [0, 29, 101, u32::MAX] {
+            let mut invalid = preferences.clone();
+            invalid.reader_width_percent = Some(percent);
+            assert!(matches!(
+                app.save_presentation_preferences(invalid.clone()),
+                Err(WorkbenchError::InvalidInput(_))
+            ));
+            assert_eq!(app.presentation_preferences().unwrap(), preferences);
+            let bytes = serde_json::to_vec(&invalid).unwrap();
+            std::fs::write(root.join("presentation.json"), &bytes).unwrap();
+            assert!(matches!(
+                app.presentation_preferences(),
+                Err(WorkbenchError::InvalidInput(_))
+            ));
+            assert_eq!(
+                std::fs::read(root.join("presentation.json")).unwrap(),
+                bytes
+            );
+            app.save_presentation_preferences(preferences.clone())
+                .unwrap();
+        }
+        preferences.reader_width_percent = None;
+        app.save_presentation_preferences(preferences.clone())
+            .unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(root.join("presentation.json")).unwrap())
+                .unwrap();
+        assert!(saved["reader_width_percent"].is_null());
+        assert_eq!(saved["reader_measure"], "medium");
         drop(app);
         std::fs::remove_dir_all(root).unwrap();
     }

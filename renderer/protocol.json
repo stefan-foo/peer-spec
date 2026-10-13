@@ -424,10 +424,16 @@
           "limit": "maximumIdentifierBytes",
           "name": "lineSpacing",
           "type": "string"
+        },
+        {
+          "minimum": 0,
+          "name": "widthPercent",
+          "nullable": true,
+          "type": "integer"
         }
       ],
       "function": "peerSpecSetPresentation",
-      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system."
+      "purpose": "Sets the appearance (`light` or `dark`), the font stacks and the reading presentation of the host's theme: the text size in pixels (`minimumReaderSize` to `maximumReaderSize`), the line width (`narrow`, `medium`, `wide`, or `full` for no maximum) or an optional custom `widthPercent` (30 to 100, null selects the preset), and the line spacing (`compact` or `comfortable`), which apply to documents and discussion messages (REQ-094.3). `fontFamily` is the reading font's stack. Defined by the Tauri host's shim only; the native app's web view follows the system."
     },
     "setReaderViewport": {
       "arguments": [
@@ -500,6 +506,7 @@
   "limits": {
     "maximumAnchorBytes": 16387,
     "maximumAnchorSlugScalars": 4096,
+    "maximumCitationLine": 4294967295,
     "maximumDiagnosticBytes": 4096,
     "maximumDiagnosticCharacters": 1024,
     "maximumDiagramCharacters": 100000,
@@ -642,6 +649,14 @@
       },
       "purpose": "The rendered document's height in CSS pixels, for a host that owns scrolling and sizes the frame to it, sent when the layout changes (never because the host scrolled); scrollTo, when not null, asks the host to scroll to that document offset, smoothly or at once. A higher sequence is newer. Posted by the Tauri host's shim only."
     },
+    "escape": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        }
+      },
+      "purpose": "Unhandled Escape in the Tauri frame asks the host to return an open discussion to its list. The host owns navigation; the macOS shim does not post it."
+    },
     "focusedDiscussionPlacement": {
       "fields": {
         "generation": {
@@ -710,6 +725,22 @@
         }
       },
       "purpose": "The user followed a link to another document of the specification; the host opens it, never the frame."
+    },
+    "openFileCitation": {
+      "fields": {
+        "generation": {
+          "type": "string"
+        },
+        "line": {
+          "limit": "maximumCitationLine",
+          "type": "integer"
+        },
+        "path": {
+          "limit": "maximumReferencePathBytes",
+          "type": "string"
+        }
+      },
+      "purpose": "The user followed a file citation in a message; the host resolves it against the discussion owner before opening or revealing it."
     },
     "pointerModeRequest": {
       "fields": {

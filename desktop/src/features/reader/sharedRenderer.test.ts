@@ -28,6 +28,7 @@ type RendererWindow = Window & {
   peerSpecRender: (markup: string, generation: string, markers: object) => Promise<RenderResult>;
   peerSpecSetDiscussionMarkers: (markers: Record<string, number>, generation: string) => boolean;
   peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
+  peerSpecSetPointerMode: (mode: string | null) => boolean;
   peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
 };
 
@@ -262,5 +263,40 @@ describe("Source blocks after a new render", () => {
     ]);
     expect(controls.every((control) => !control.hidden)).toBe(true);
     expect(documentRoot().querySelectorAll(".discussion-start-description")).toHaveLength(4);
+  });
+});
+
+// Uses the real capture-phase handlers; Mermaid's failure is local and makes no provider call.
+describe("diagram repair actions", () => {
+  it.each(["comment", "ask", "edit"])("keeps repair click and Enter out of %s targeting", async (mode) => {
+    const post = vi.fn();
+    rendererWindow.peerSpecHost = { post };
+    const stub = mermaidStub();
+    stub.render.mockRejectedValue(new Error("Unexpected end of diagram"));
+    await renderWithMermaid(diagram("flowchart TD\nBroken["), stub);
+    const repair = documentRoot().querySelector<HTMLButtonElement>(".diagram-repair-control");
+    expect(repair).not.toBeNull();
+    rendererWindow.peerSpecSetPointerMode(mode);
+    repair
+      ?.querySelector("path")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(post).toHaveBeenCalledWith("repairDiagram", {
+      generation: "generation",
+      sourceSpan: 0,
+      error: "Mermaid could not render this diagram: Unexpected end of diagram",
+    });
+    expect(post.mock.calls.filter(([name]) => name === "commentTarget")).toEqual([]);
+    const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    repair?.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    // Space/Enter's native button activation is a click too.
+    repair?.click();
+    expect(post.mock.calls.filter(([name]) => name === "repairDiagram")).toHaveLength(2);
+    expect(post.mock.calls.filter(([name]) => name === "commentTarget")).toEqual([]);
+    documentRoot()
+      .querySelector(".diagram-notice-title")
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    expect(post.mock.calls.filter(([name]) => name === "commentTarget")).toHaveLength(1);
+    rendererWindow.peerSpecSetPointerMode(null);
   });
 });

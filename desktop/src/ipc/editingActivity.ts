@@ -75,7 +75,10 @@ export function nextWorkerContext(
   return call("next_worker_context", { specification_id: specificationId, revision, compact });
 }
 
-/** `cancel_queued_edit`: removes a waiting request; its comment stays in the discussion. */
+/**
+ * `cancel_queued_edit`: removes waiting input, or skips one settled blocker and keeps its queue
+ * paused. Posted messages and original run history stay.
+ */
 export function cancelQueuedEdit(jobId: string, version: number): Promise<null> {
   return call("cancel_queued_edit", { job_id: jobId, version });
 }

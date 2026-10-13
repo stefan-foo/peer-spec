@@ -118,7 +118,10 @@ export type LayoutPreferences = Required<
 
 /** The reading fields of the presentation preferences (REQ-094.3). */
 export type ReadingPreferences = Required<
-  Pick<PresentationPreferences, "reader_font" | "reader_size" | "reader_measure" | "reader_line_spacing">
+  Pick<
+    PresentationPreferences,
+    "reader_font" | "reader_size" | "reader_measure" | "reader_width_percent" | "reader_line_spacing"
+  >
 >;
 
 /**
@@ -148,6 +151,7 @@ export function readingPreferencesOf(preferences: PresentationPreferences): Read
     reader_font: returned(preferences.reader_font, "reader_font"),
     reader_size: returned(preferences.reader_size, "reader_size"),
     reader_measure: returned(preferences.reader_measure, "reader_measure"),
+    reader_width_percent: preferences.reader_width_percent ?? null,
     reader_line_spacing: returned(preferences.reader_line_spacing, "reader_line_spacing"),
   };
 }

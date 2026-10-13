@@ -42,7 +42,7 @@ export function isActiveStatus(status: AgentRunStatus): boolean {
 
 /**
  * Whether a run has a status line of its own. A run that completed, or is working (the work line
- * says so), has nothing to add until the core recorded its containment, which the line labels and
+ * says so), has nothing to add until the core recorded its containment, which the line
  * opens as Run details; every other state (waiting, failed, stopped, interrupted) is always stated.
  */
 export function showsRunLine(status: AgentRunStatus, containmentRecorded: boolean): boolean {

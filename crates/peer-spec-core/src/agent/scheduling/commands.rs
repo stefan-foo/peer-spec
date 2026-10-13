@@ -742,10 +742,17 @@ impl Workbench {
         persistence::save(tx, &old)?;
         Ok(spec)
     }
-    /// Withdrawing waiting input (Remove) preserves its posted comment and immutable execution
-    /// evidence. The request becomes `Skipped` ("Removed before it started"), so it never holds or
-    /// pauses the queue; a request that required its result fails visibly when it reaches the head.
-    /// Eligible later work is woken; error holds and pauses remain authoritative.
+    /// Withdraws waiting input (Remove), or skips one settled failed/rejected/unanswered ordered
+    /// request without resuming its queue. Both preserve the posted comment and immutable run
+    /// evidence. Waiting input becomes `Skipped` ("Removed before it started") and wakes eligible
+    /// later work. Skipping a settled blocker keeps the queue paused, including an unpaused queue;
+    /// once its last blocker is removed, a failure-related pause becomes an explicit user pause.
+    /// A prerequisite is never fulfilled by skipping its request.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkbenchError::Conflict`] when the version changed, or the request is running, awaiting
+    /// review/recovery, already skipped, or a settled request outside an ordered queue.
     pub fn cancel_queued_edit(&self, id: &str, version: i64) -> Result<(), WorkbenchError> {
         let specification_id = {
             let state = self.writer()?;
@@ -753,13 +760,63 @@ impl Workbench {
                 &state.store.connection,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            let current: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE id=?1 AND version=?2)",
-                params![id, version],
-                |row| row.get(0),
-            )?;
-            if !current {
-                return Err(stale());
+            let (specification_id, job_state, ordered, reason): (String, String, bool, Option<String>) = tx
+                .query_row(
+                    "SELECT j.specification_id,j.state,j.mode!='ParallelSessions' AND e.effective_mode!='ParallelSessions',e.reason FROM editing_jobs j JOIN editing_specs e ON e.specification_id=j.specification_id WHERE j.id=?1 AND j.version=?2",
+                    params![id, version],
+                    |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+                )
+                .optional()?
+                .ok_or_else(stale)?;
+            let job_state: EditingJobState = decoded(job_state)?;
+            if job_state.holds_queue_until_skipped() {
+                let run = persistence::load(&tx, id)?.ok_or_else(stale)?;
+                if !ordered
+                    || !matches!(
+                        run.status,
+                        AgentRunStatus::Completed
+                            | AgentRunStatus::Failed
+                            | AgentRunStatus::Stopped
+                    )
+                {
+                    return Err(stale());
+                }
+                tx.execute(
+                    "UPDATE editing_jobs SET state='Skipped',diagnostic='Skipped without resuming the queue',version=version+1 WHERE id=?1",
+                    [id],
+                )?;
+                let holding: bool = tx.query_row(
+                    &format!(
+                        "SELECT EXISTS(SELECT 1 FROM editing_jobs WHERE specification_id=?1 AND mode!='ParallelSessions' AND ({} OR state IN('RecoveryRequired','NeedsResubmission')))",
+                        super::presentation::HOLDS_QUEUE_UNTIL_SKIPPED
+                    ),
+                    [&specification_id],
+                    |row| row.get(0),
+                )?;
+                let pause_reason = reason.as_deref().map(QueuePauseReason::from_stored);
+                if !holding
+                    && matches!(
+                        pause_reason,
+                        None | Some(
+                            QueuePauseReason::RequestFailed
+                                | QueuePauseReason::ResultRejected
+                                | QueuePauseReason::NeedsClarification
+                        )
+                    )
+                {
+                    pause_queue(&tx, &specification_id, QueuePauseReason::User)?;
+                } else {
+                    tx.execute(
+                        "UPDATE editing_specs SET paused=1 WHERE specification_id=?1",
+                        [&specification_id],
+                    )?;
+                    bump_revision(&tx, &specification_id)?;
+                }
+                tx.commit()?;
+                // Publishing signals existing dispatchers, but the committed pause forbids admission.
+                // Keep the original run unchanged and do not start a dispatcher for this cancellation.
+                publish_editing(&state, &specification_id)?;
+                return Ok(());
             }
             let specification_id = withdraw_waiting_job(&tx, id, "Removed before it started")?;
             tx.commit()?;
