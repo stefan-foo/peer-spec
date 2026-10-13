@@ -19,8 +19,8 @@ use crate::state::LaunchedWorkbench;
 /// application. A specification document is returned unopened, for the interface to show in the
 /// reader. Runs only on a user's click; the resolved target is returned in every case.
 ///
-/// The default application is opened without the cited line: on Windows the host cannot tell
-/// which application that is, so no editor-specific line argument is added.
+/// On macOS the saved external application is used; IntelliJ receives the verified line and
+/// chooses an already-open containing project. Other platforms keep their system association.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn open_reference(
     launched: State<'_, LaunchedWorkbench>,
@@ -28,11 +28,17 @@ pub async fn open_reference(
     reference: String,
 ) -> Result<ReferenceTarget, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    let target = submit(Lane::Interactive, move |cancellation| {
-        workbench.resolve_reference(&owner, &reference, &cancellation)
+    let (target, application) = submit(Lane::Interactive, move |cancellation| {
+        let target = workbench.resolve_reference(&owner, &reference, &cancellation)?;
+        let application = if matches!(&target, ReferenceTarget::OpenInEditor { .. }) {
+            editor_application(&workbench)?
+        } else {
+            String::new()
+        };
+        Ok((target, application))
     })
     .await?;
-    perform_target(target, false).await
+    perform_target(target, false, application).await
 }
 
 /// Opens or reveals the shown inventory document, using only the core's checked destination and
@@ -45,16 +51,27 @@ pub async fn open_document_externally(
     reveal: bool,
 ) -> Result<ReferenceTarget, WorkbenchFailure> {
     let workbench = workbench(&launched)?;
-    let target = submit(Lane::Interactive, move |cancellation| {
-        workbench.resolve_document_reference(&specification_id, &relative_path, &cancellation)
+    let (target, application) = submit(Lane::Interactive, move |cancellation| {
+        let target = workbench.resolve_document_reference(
+            &specification_id,
+            &relative_path,
+            &cancellation,
+        )?;
+        let application = if !reveal && matches!(&target, ReferenceTarget::OpenInEditor { .. }) {
+            editor_application(&workbench)?
+        } else {
+            String::new()
+        };
+        Ok((target, application))
     })
     .await?;
-    perform_target(target, reveal).await
+    perform_target(target, reveal, application).await
 }
 
 async fn perform_target(
     target: ReferenceTarget,
     reveal: bool,
+    application: String,
 ) -> Result<ReferenceTarget, WorkbenchFailure> {
     let action = match &target {
         ReferenceTarget::Specification { .. } => return Ok(target),
@@ -64,10 +81,27 @@ async fn perform_target(
         ReferenceTarget::OpenInEditor { path, .. } => ShellAction::Open(PathBuf::from(path)),
         ReferenceTarget::RevealOnly { path } => ShellAction::Reveal(PathBuf::from(path)),
     };
+    #[cfg(target_os = "macos")]
+    let line = match &target {
+        ReferenceTarget::OpenInEditor { line, .. } => *line,
+        _ => 1,
+    };
     // The shell calls can wait on the file manager or the file association, so they run off the
     // async runtime's threads.
     tauri::async_runtime::spawn_blocking(move || {
-        action.perform().map_err(|error| {
+        #[cfg(target_os = "macos")]
+        let opened = match &action {
+            ShellAction::Open(path) => {
+                crate::external_launch::open_in_editor(path, line, &application)
+            }
+            _ => action.perform(),
+        };
+        #[cfg(not(target_os = "macos"))]
+        let opened = {
+            let _ = application;
+            action.perform()
+        };
+        opened.map_err(|error| {
             let (path, outcome) = match &action {
                 ShellAction::Open(path) => (path, "could not be opened"),
                 ShellAction::Reveal(path) => (path, "could not be shown in the file manager"),
@@ -83,4 +117,19 @@ async fn perform_target(
     })?
     .map_err(failure)?;
     Ok(target)
+}
+
+/// Reads only the platform's supported saved editor; Windows/Linux retain their shell association.
+fn editor_application(workbench: &peer_spec_core::Workbench) -> Result<String, WorkbenchError> {
+    #[cfg(target_os = "macos")]
+    {
+        Ok(workbench
+            .presentation_preferences()?
+            .external_application_path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = workbench;
+        Ok(String::new())
+    }
 }

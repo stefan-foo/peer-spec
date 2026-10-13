@@ -458,6 +458,7 @@ function MenuPanel({
         ref={menuRef}
         id={id}
         className="ps-menu"
+        popover="manual"
         role="menu"
         tabIndex={-1}
         aria-label={label}

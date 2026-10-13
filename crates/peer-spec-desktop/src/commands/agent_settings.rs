@@ -225,6 +225,19 @@ pub async fn diagram_repair_defaults(
     .await
 }
 
+/// Resolves diagram repair's explicit or inherited model immediately before an explicit repair.
+/// Nothing starts; `None` means the person must configure a Discussions or repair model.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn effective_diagram_repair_defaults(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<Option<InlineChatDefaults>, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.effective_diagram_repair_defaults()
+    })
+    .await
+}
+
 /// Saves the model and reasoning effort of one-click diagram repair.
 #[tauri::command(rename_all = "snake_case")]
 pub async fn save_diagram_repair_defaults(

@@ -1,15 +1,14 @@
-import type { ReferenceTarget } from "../generated/bindings";
-import { specificationOwner } from "./composer";
+import type { DiscussionOwner, ReferenceTarget } from "../generated/bindings";
 import { call } from "./host";
 
 /**
  * `open_reference`: resolves a clicked file citation (`path:line` or `path#Lline`) in the
- * discussion's specification. The host reveals a launcher in the file manager and opens a
- * repository text file with the system default application; a `Specification` target is returned
+ * discussion's owner. The host reveals a launcher in the file manager and opens a
+ * repository text file with the saved macOS application or system association; a `Specification` target is returned
  * unopened, for the reader to show.
  */
-export function openReference(specificationId: string, reference: string): Promise<ReferenceTarget> {
-  return call("open_reference", { owner: specificationOwner(specificationId), reference });
+export function openReference(owner: DiscussionOwner, reference: string): Promise<ReferenceTarget> {
+  return call("open_reference", { owner, reference });
 }
 
 /** Explicitly opens or reveals the shown inventory document through the core's T1.26 policy. */

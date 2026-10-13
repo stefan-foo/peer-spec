@@ -2018,6 +2018,11 @@ export type PresentationPreferences = {
 	/**  The reading text size in pixels, 12 to 22 ([`READER_SIZE`]). */
 	reader_size?: number,
 	reader_measure?: ReaderMeasure,
+	/**
+	 *  An optional custom column width, 30 to 100 percent of the available reading area.
+	 *  Absent keeps the selected preset; an invalid stored percentage is refused.
+	 */
+	reader_width_percent?: number | null,
 	reader_line_spacing?: ReaderLineSpacing,
 };
 
@@ -2373,7 +2378,7 @@ export type ReaderFont = "system_sans" | "system_serif" | "monospace" | "charter
 export type ReaderLineSpacing = "compact" | "comfortable";
 
 /**
- *  The reading line width: narrow 60, medium 70 or wide 90 characters, or full, which sets no
+ *  The reading line width: narrow 60, medium 70 or wide 100 characters, or full, which sets no
  *  maximum and fills the reading area. A build older than `full` cannot read preferences saved
  *  with it (the file's unknown-variant refusal), the same as for any other added value.
  */

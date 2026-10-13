@@ -256,6 +256,7 @@ pub fn run() {
             commands::agent_settings::inline_chat_defaults,
             commands::agent_settings::save_inline_chat_defaults,
             commands::agent_settings::diagram_repair_defaults,
+            commands::agent_settings::effective_diagram_repair_defaults,
             commands::agent_settings::save_diagram_repair_defaults,
             commands::prompts::agent_prompt_settings,
             commands::prompts::save_agent_prompt_templates,

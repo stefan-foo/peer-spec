@@ -1,18 +1,46 @@
 // @vitest-environment happy-dom
 import { act, createElement as h } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { EntityCache } from "../../app/entityCache";
 import { OpenDocumentsProvider } from "../../app/OpenDocuments";
 import { mount } from "../../components/mountForTest";
-import type { DocumentSnapshot, SpecificationRow } from "../../generated/bindings";
+import type { DocumentSnapshot, Draft, SpecificationRow } from "../../generated/bindings";
+import type { ContentDiscussions } from "./ContentSurface";
 import { DocumentReader } from "./DocumentReader";
 import { ReadingPositions } from "./readerState";
 
 const mocks = vi.hoisted(() => ({
   read: vi.fn(),
   register: vi.fn().mockResolvedValue(undefined),
+  openReference: vi.fn(),
   surface: vi.fn(),
+  defaults: vi.fn(),
+  resolve: vi.fn(),
+  start: vi.fn(),
+  anchor: vi.fn(),
+  begin: vi.fn(),
+  openDraft: vi.fn(),
+  openDiscussion: vi.fn(),
+  mode: vi.fn(),
+  session: vi.fn(),
+  peek: vi.fn(),
+  canComment: false,
+  reattach: null,
+}));
+vi.mock("../../ipc/agentSettings", () => ({ effectiveDiagramRepairDefaults: mocks.defaults }));
+vi.mock("../../ipc/composer", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../ipc/composer")>()),
+  startInlineDiscussionDraft: mocks.start,
+  readDraftAnchor: mocks.anchor,
+  saveComposerPreferences: vi.fn(),
+}));
+vi.mock("../../ipc/discussions", () => ({
+  resolveRenderedSelection: mocks.resolve,
+  reattachDiscussion: vi.fn(),
+}));
+vi.mock("../composer/ComposerSessions", () => ({
+  useComposerRegistry: () => ({ session: mocks.session, peek: mocks.peek }),
 }));
 const cache = new EntityCache();
 const positions = new ReadingPositions();
@@ -23,6 +51,7 @@ vi.mock("../../ipc/documents", () => ({
   describeImage: vi.fn(),
   listDocuments: vi.fn(),
 }));
+vi.mock("../../ipc/references", () => ({ openReference: mocks.openReference }));
 vi.mock("./ContentSurface", () => ({
   ContentSurface: (props: unknown) => {
     mocks.surface(props);
@@ -33,18 +62,29 @@ vi.mock("../review/useReaderReview", () => ({
   useReaderReview: () => ({ toolbar: null, suggestions: undefined, step: vi.fn(), busy: false }),
 }));
 vi.mock("./ReaderControls", () => ({
-  useReaderControls: () => ({ mode: "read", zoom: 1, positions, find: { open: false }, closeFind: vi.fn() }),
+  useReaderControls: () => ({
+    mode: "read",
+    zoom: 1,
+    positions,
+    find: { open: false },
+    closeFind: vi.fn(),
+    setPointerMode: mocks.mode,
+  }),
 }));
 vi.mock("./useDocumentDiscussions", () => ({
   useDocumentDiscussions: () => ({
     anchors: { anchors: new Map(), summaries: new Map(), reload: vi.fn() },
     draftAnchors: new Map(),
     unposted: [],
-    reattach: null,
+    reattach: mocks.reattach,
     reveal: null,
     openId: null,
-    canComment: false,
-    actions: {},
+    canComment: mocks.canComment,
+    actions: {
+      beginInlineDraft: mocks.begin,
+      openDraft: mocks.openDraft,
+      openDiscussion: mocks.openDiscussion,
+    },
   }),
 }));
 const specification: SpecificationRow = {
@@ -108,4 +148,332 @@ describe("reader change feed", () => {
     ]);
     view.unmount();
   });
+});
+
+describe("reader file citations", () => {
+  it("resolves against the displayed specification, opens checked documents, and shows refusals", async () => {
+    mocks.read.mockResolvedValue(snapshot("r1"));
+    const onOpenDocument = vi.fn();
+    const view = mount(
+      h(
+        OpenDocumentsProvider,
+        null,
+        h(DocumentReader, {
+          specification,
+          document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+          onOpenDocument,
+        }),
+      ),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const citation = () => {
+      const surface = mocks.surface.mock.calls.at(-1)?.[0] as {
+        onOpenFileCitation: (path: string, line: number) => void;
+      };
+      return surface.onOpenFileCitation;
+    };
+    mocks.openReference.mockResolvedValueOnce({ OpenInEditor: { path: "/repo/src/app.rs", line: 42 } });
+    await act(async () => {
+      citation()("src/app.rs", 42);
+      await Promise.resolve();
+    });
+    expect(mocks.openReference).toHaveBeenLastCalledWith(
+      { Specification: { specification_id: "s1" } },
+      "src/app.rs#L42",
+    );
+    expect(onOpenDocument).not.toHaveBeenCalled();
+    mocks.openReference.mockResolvedValueOnce({
+      Specification: {
+        specification_id: "s1",
+        relative_path: "design.md",
+        revision: "r1",
+        start_utf8: 0,
+        end_utf8: 10,
+      },
+    });
+    await act(async () => {
+      citation()("design.md", 1);
+      await Promise.resolve();
+    });
+    expect(onOpenDocument).toHaveBeenLastCalledWith("s1", "design.md");
+    onOpenDocument.mockClear();
+    mocks.openReference.mockRejectedValueOnce(new Error("The citation is outside this repository."));
+    await act(async () => {
+      citation()("/other/private.rs", 1);
+      await Promise.resolve();
+    });
+    expect(view.container.textContent).toContain("The citation is outside this repository.");
+    expect(onOpenDocument).not.toHaveBeenCalled();
+    // The reader forwards an inert locator; it never invents a host path or opens a refused target.
+    expect(mocks.openReference).toHaveBeenLastCalledWith(
+      { Specification: { specification_id: "s1" } },
+      "/other/private.rs#L1",
+    );
+    view.unmount();
+  });
+});
+
+const repairDraft: Draft = {
+  id: "repair-1",
+  specification_id: "s1",
+  project_id: null,
+  conversation_id: null,
+  revision: 0,
+  title: "",
+  body: "",
+  scope: "Inline",
+  composer_preferences: { mode: "comment", model: null },
+};
+const repairModel = { model: { provider: "Codex", model_id: "repair-model" }, reasoning_effort: "high" };
+
+function shownRepair(): NonNullable<ContentDiscussions["onRepairDiagram"]> {
+  const props = mocks.surface.mock.calls.at(-1)?.[0] as { discussions: ContentDiscussions };
+  if (props.discussions.onRepairDiagram === undefined) throw new Error("No repair callback");
+  return props.discussions.onRepairDiagram;
+}
+function repairView() {
+  return mount(
+    h(
+      OpenDocumentsProvider,
+      null,
+      h(DocumentReader, {
+        specification,
+        document: { relative_path: "tasks.md", title: "tasks.md", kind: "Markdown", size: 10 },
+        onOpenDocument: vi.fn(),
+      }),
+    ),
+  );
+}
+async function settle() {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+describe("reader diagram repairs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.canComment = true;
+    mocks.reattach = null;
+    mocks.read.mockResolvedValue(snapshot("r1"));
+    mocks.defaults.mockResolvedValue(repairModel);
+    mocks.resolve.mockResolvedValue({ start_utf16: 10, end_utf16: 40, kind: "Diagram" });
+    mocks.start.mockResolvedValue(repairDraft);
+    mocks.anchor.mockResolvedValue({ original: { kind: "WholeDiagram" } });
+    mocks.peek.mockReturnValue(undefined);
+  });
+  it("creates a whole-diagram source draft, prepares agent repair with the effective model, and submits once", async () => {
+    const state = { draft: repairDraft, failure: null };
+    const session = {
+      prepareDiagramRepair: vi.fn().mockReturnValue(true),
+      submit: vi.fn().mockResolvedValue(undefined),
+      save: vi.fn().mockResolvedValue(undefined),
+      getSnapshot: () => state,
+    };
+    mocks.session.mockReturnValue(session);
+    const view = repairView();
+    await settle();
+    act(() => {
+      shownRepair()(3, "Unexpected end", () => true);
+      shownRepair()(3, "Unexpected end", () => true);
+    });
+    await settle();
+    expect(mocks.resolve).toHaveBeenCalledWith("s1", "tasks.md", "r1", {
+      start_span: 3,
+      start_offset: 0,
+      end_span: 3,
+      end_offset: 0,
+    });
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(mocks.start).toHaveBeenCalledWith("s1", expect.any(String), "tasks.md", "r1", {
+      start_utf16: 10,
+      end_utf16: 40,
+      kind: "Diagram",
+    });
+    expect(session.prepareDiagramRepair).toHaveBeenCalledWith("Unexpected end", repairModel);
+    expect(session.submit).toHaveBeenCalledOnce();
+    mocks.peek.mockReturnValue(state);
+    act(() => {
+      shownRepair()(3, "Unexpected end", () => true);
+    });
+    expect(mocks.start).toHaveBeenCalledOnce();
+    expect(session.submit).toHaveBeenCalledOnce();
+    expect(mocks.openDraft).toHaveBeenLastCalledWith("repair-1");
+    state.draft = { ...repairDraft, conversation_id: "posted-1" };
+    act(() => {
+      shownRepair()(3, "Unexpected end", () => true);
+    });
+    expect(mocks.openDiscussion).toHaveBeenLastCalledWith("posted-1");
+    view.unmount();
+  });
+  it("requires a configured model and whole-diagram source before creating a draft", async () => {
+    const view = repairView();
+    await settle();
+    mocks.defaults.mockResolvedValue(null);
+    act(() => {
+      shownRepair()(0, "Error", () => true);
+    });
+    await settle();
+    expect(view.container.textContent).toContain("Settings → Diagram repair");
+    expect(mocks.start).not.toHaveBeenCalled();
+    mocks.defaults.mockResolvedValue(repairModel);
+    mocks.resolve.mockResolvedValue({ start_utf16: 10, end_utf16: 40, kind: "Text" });
+    act(() => {
+      shownRepair()(0, "Error", () => true);
+    });
+    await settle();
+    expect(view.container.textContent).toContain("not a complete diagram");
+    expect(mocks.start).not.toHaveBeenCalled();
+    view.unmount();
+  });
+  it("drops a stale resolved selection before creating or submitting a draft", async () => {
+    let resolve!: (range: object) => void;
+    mocks.resolve.mockReturnValue(
+      new Promise((done) => {
+        resolve = done;
+      }),
+    );
+    let current = true;
+    const view = repairView();
+    await settle();
+    act(() => {
+      shownRepair()(0, "Error", () => current);
+    });
+    await settle();
+    current = false;
+    resolve({ start_utf16: 10, end_utf16: 40, kind: "Diagram" });
+    await settle();
+    expect(mocks.start).not.toHaveBeenCalled();
+    view.unmount();
+  });
+  it("retains and saves an admitted draft if navigation supersedes it, without starting an agent", async () => {
+    let admit!: (draft: Draft) => void;
+    mocks.start.mockReturnValue(
+      new Promise((done) => {
+        admit = done;
+      }),
+    );
+    const session = {
+      prepareDiagramRepair: vi.fn().mockReturnValue(true),
+      submit: vi.fn(),
+      save: vi.fn().mockResolvedValue(undefined),
+      getSnapshot: () => ({ draft: repairDraft }),
+    };
+    mocks.session.mockReturnValue(session);
+    let current = true;
+    const view = repairView();
+    await settle();
+    act(() => {
+      shownRepair()(0, "Error", () => current);
+    });
+    await settle();
+    current = false;
+    admit(repairDraft);
+    await settle();
+    expect(mocks.begin).toHaveBeenCalledWith(
+      repairDraft,
+      expect.objectContaining({ original: { kind: "WholeDiagram" } }),
+    );
+    expect(session.save).toHaveBeenCalledOnce();
+    expect(session.submit).not.toHaveBeenCalled();
+    view.unmount();
+  });
+  it("leaves a failed submission in its composer and reopens it on repeat clicks", async () => {
+    const state = {
+      draft: repairDraft,
+      failure: "Transport reply lost; the retained submission can be retried.",
+    };
+    const session = {
+      prepareDiagramRepair: vi.fn().mockReturnValue(true),
+      submit: vi.fn().mockResolvedValue(undefined),
+      getSnapshot: () => state,
+    };
+    mocks.session.mockReturnValue(session);
+    const view = repairView();
+    await settle();
+    act(() => {
+      shownRepair()(0, "Error", () => true);
+    });
+    await settle();
+    expect(view.container.textContent).toContain("Transport reply lost");
+    mocks.peek.mockReturnValue(state);
+    act(() => {
+      shownRepair()(0, "Error", () => true);
+    });
+    expect(mocks.openDraft).toHaveBeenLastCalledWith("repair-1");
+    expect(session.submit).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+});
+
+describe("pending diagram repair anchor", () => {
+  it.each(["edited", "submitted"])(
+    "defers composer exposure and preserves a request %s during the anchor read",
+    async (change) => {
+      vi.clearAllMocks();
+      mocks.canComment = true;
+      mocks.reattach = null;
+      mocks.read.mockResolvedValue(snapshot("r1"));
+      mocks.defaults.mockResolvedValue(repairModel);
+      mocks.resolve.mockResolvedValue({ start_utf16: 10, end_utf16: 40, kind: "Diagram" });
+      mocks.start.mockResolvedValue(repairDraft);
+      mocks.peek.mockReturnValue(undefined);
+      let resolveAnchor!: (anchor: object) => void;
+      mocks.anchor.mockReturnValue(
+        new Promise((done) => {
+          resolveAnchor = done;
+        }),
+      );
+      const state = {
+        draft: repairDraft,
+        projection: { text: "Prepared repair", mentions: [] },
+        mode: "agent",
+        model: repairModel,
+        posting: false,
+        submissionPending: false,
+        failure: null,
+      };
+      const session = {
+        prepareDiagramRepair: vi.fn().mockReturnValue(true),
+        submit: vi.fn().mockResolvedValue(undefined),
+        save: vi.fn().mockResolvedValue(undefined),
+        getSnapshot: () => state,
+      };
+      mocks.session.mockReturnValue(session);
+      const view = repairView();
+      await settle();
+      act(() => {
+        shownRepair()(0, "Error", () => true);
+      });
+      await settle();
+      expect(mocks.anchor).toHaveBeenCalledOnce();
+      expect(mocks.begin).not.toHaveBeenCalled();
+      expect(mocks.openDraft).not.toHaveBeenCalled();
+      if (change === "edited") {
+        state.projection = { text: "My newer request", mentions: [] };
+        state.mode = "comment";
+      } else {
+        state.draft = { ...repairDraft, conversation_id: "manual-post" };
+        state.projection = { text: "", mentions: [] };
+      }
+      resolveAnchor({ original: { kind: "WholeDiagram" } });
+      await settle();
+      expect(session.submit).not.toHaveBeenCalled();
+      expect(mocks.begin).toHaveBeenCalledWith(
+        state.draft,
+        expect.objectContaining({ original: { kind: "WholeDiagram" } }),
+      );
+      if (change === "edited") {
+        expect(state.projection.text).toBe("My newer request");
+        expect(state.mode).toBe("comment");
+        expect(view.container.textContent).toContain("draft changed before repair could start");
+        expect(mocks.openDraft).toHaveBeenLastCalledWith("repair-1");
+      } else {
+        expect(mocks.openDiscussion).toHaveBeenLastCalledWith("manual-post");
+      }
+      view.unmount();
+    },
+  );
 });

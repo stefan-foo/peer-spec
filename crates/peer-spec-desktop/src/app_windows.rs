@@ -79,7 +79,7 @@ pub(crate) fn create_main(app: &App) -> tauri::Result<()> {
         .title("Peer Spec")
         .inner_size(1200.0, 800.0)
         .min_inner_size(MAIN_MINIMUM_SIZE.0, MAIN_MINIMUM_SIZE.1)
-        .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
+        .on_navigation(move |url| is_allowed_navigation(url, development_server.as_ref()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         // The CEF runtime injects its file drag-and-drop script into every document a custom
         // protocol serves, subframes included, and adds the script's hash to their CSP. Without
@@ -158,7 +158,7 @@ pub(crate) fn open_discussion<R: Runtime>(
         .inner_size(DISCUSSION_SIZE.0, DISCUSSION_SIZE.1)
         .min_inner_size(DISCUSSION_MINIMUM_SIZE.0, DISCUSSION_MINIMUM_SIZE.1)
         .center()
-        .on_navigation(move |url| is_application_origin(url, development_server.as_ref()))
+        .on_navigation(move |url| is_allowed_navigation(url, development_server.as_ref()))
         .on_new_window(|_, _| NewWindowResponse::Deny)
         // As for the main window: the content frame must receive no script but its own.
         .disable_drag_drop_handler()
@@ -247,9 +247,22 @@ fn with_application_chrome<'a, R: tauri::Runtime, M: tauri::Manager<R>>(
     builder
 }
 
-/// Whether `url` is served by the application: Tauri's packaged-asset origin (`tauri://localhost`,
-/// or `http(s)://tauri.localhost` on Windows) or, in development builds, the development server.
-fn is_application_origin(url: &Url, development_server: Option<&Url>) -> bool {
+/// Allows packaged application pages and the configured development server. WebKit also reports
+/// subframe navigations here, so macOS must admit the exact packaged renderer document. The
+/// frame remains opaque (`sandbox="allow-scripts"`), with its own CSP and no Tauri IPC access.
+/// Tauri admits its isolation frame before calling this guard.
+fn is_allowed_navigation(url: &Url, development_server: Option<&Url>) -> bool {
+    #[cfg(target_os = "macos")]
+    if url.scheme() == crate::content::RENDERER_SCHEME
+        && url.host_str() == Some("localhost")
+        && url.path() == "/index.html"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+    {
+        return true;
+    }
     let packaged = match url.scheme() {
         "tauri" => url.host_str() == Some("localhost"),
         "http" | "https" => url.host_str() == Some("tauri.localhost"),
@@ -353,7 +366,28 @@ mod tests {
             "http://tauri.localhost/index.html",
             "https://tauri.localhost/",
         ] {
-            assert!(is_application_origin(&url(allowed), None), "{allowed}");
+            assert!(is_allowed_navigation(&url(allowed), None), "{allowed}");
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn webkit_can_navigate_to_the_packaged_content_frame_only() {
+        assert!(is_allowed_navigation(
+            &url("peerspec-renderer://localhost/index.html"),
+            None
+        ));
+        for refused in [
+            "peerspec-renderer://example.com/index.html",
+            "peerspec-renderer://localhost.example.com/index.html",
+            "peerspec-renderer://localhost/renderer.js",
+            "peerspec-renderer://localhost/other.html",
+            "peerspec-renderer://localhost:1234/index.html",
+            "peerspec-renderer://user@localhost/index.html",
+            "peerspec-renderer://localhost/index.html?remote=true",
+            "peerspec-asset://localhost/index.html",
+        ] {
+            assert!(!is_allowed_navigation(&url(refused), None), "{refused}");
         }
     }
 
@@ -366,18 +400,18 @@ mod tests {
             "file:///C:/Windows/win.ini",
             "about:blank",
         ] {
-            assert!(!is_application_origin(&url(refused), None), "{refused}");
+            assert!(!is_allowed_navigation(&url(refused), None), "{refused}");
         }
     }
 
     #[test]
     fn the_development_server_is_allowed_only_when_given() {
         let server = url("http://127.0.0.1:5173");
-        assert!(is_application_origin(
+        assert!(is_allowed_navigation(
             &url("http://127.0.0.1:5173/src/main.tsx"),
             Some(&server)
         ));
-        assert!(!is_application_origin(
+        assert!(!is_allowed_navigation(
             &url("http://127.0.0.1:5174/"),
             Some(&server)
         ));

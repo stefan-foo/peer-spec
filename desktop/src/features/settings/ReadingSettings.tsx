@@ -4,7 +4,12 @@ import { usePresentationPreferences } from "../../app/usePresentationPreferences
 import { InlineNotice, PopUpButton, SegmentedControl } from "../../components";
 import type { ReaderFont, ReaderLineSpacing, ReaderMeasure } from "../../generated/bindings";
 import { type ReadingPreferences, readingPreferencesOf, updateReadingPreferences } from "../../ipc/catalog";
-import { readerFontChoices, readerFontStack, themeFonts } from "../reader/readingPresentation";
+import {
+  readingColumnWidth,
+  readerFontChoices,
+  readerFontStack,
+  themeFonts,
+} from "../reader/readingPresentation";
 import { useSavedChoice } from "./savedChoice";
 import { SettingsRow } from "./SettingsRow";
 import { SettingsSection } from "./SettingsSection";
@@ -17,23 +22,14 @@ const measures = [
   { value: "medium", label: "Medium" },
   { value: "wide", label: "Wide" },
   { value: "full", label: "Full width" },
-] as const satisfies ReadonlyArray<{ value: ReaderMeasure; label: string }>;
+  { value: "custom", label: "Custom" },
+] as const satisfies ReadonlyArray<{ value: ReaderMeasure | "custom"; label: string }>;
 
 const lineSpacings = [
   { value: "compact", label: "Compact" },
   { value: "comfortable", label: "Comfortable" },
 ] as const satisfies ReadonlyArray<{ value: ReaderLineSpacing; label: string }>;
 
-/**
- * The preview's maximum width, as the renderer's `narrow`, `medium` and `wide` (60, 70, 90 characters);
- * `full` sets none, as the renderer's column fills the frame.
- */
-const previewMaxWidth: Record<ReaderMeasure, string> = {
-  narrow: "calc(60ch + 40px)",
-  medium: "calc(70ch + 40px)",
-  wide: "calc(90ch + 40px)",
-  full: "none",
-};
 const previewLineHeight: Record<ReaderLineSpacing, number> = { compact: 1.45, comfortable: 1.6 };
 
 const previewText =
@@ -49,9 +45,11 @@ export function ReadingSettings(): ReactElement {
   const [loadFailure, setLoadFailure] = useState<string | null>(null);
   const font = useSavedChoice<ReaderFont>((value) => updateReadingPreferences({ reader_font: value }));
   const size = useSavedChoice<number>((value) => updateReadingPreferences({ reader_size: value }));
-  const measure = useSavedChoice<ReaderMeasure>((value) =>
-    updateReadingPreferences({ reader_measure: value }),
+  const measure = useSavedChoice<{ preset: ReaderMeasure; percent: number | null }>((value) =>
+    updateReadingPreferences({ reader_measure: value.preset, reader_width_percent: value.percent }),
   );
+  const [percentText, setPercentText] = useState("80");
+  const [percentError, setPercentError] = useState<string | null>(null);
   const spacing = useSavedChoice<ReaderLineSpacing>((value) =>
     updateReadingPreferences({ reader_line_spacing: value }),
   );
@@ -65,11 +63,23 @@ export function ReadingSettings(): ReactElement {
     setLoadFailure(null);
     loadFont(reading.reader_font);
     loadSize(reading.reader_size);
-    loadMeasure(reading.reader_measure);
+    loadMeasure({ preset: reading.reader_measure, percent: reading.reader_width_percent });
+    if (reading.reader_width_percent !== null) setPercentText(String(reading.reader_width_percent));
     loadSpacing(reading.reader_line_spacing);
   }, setLoadFailure);
 
   const shownSize = size.value;
+  const savePercent = (): void => {
+    const percent = Number(percentText);
+    if (percentText.trim() === "" || !Number.isInteger(percent) || percent < 30 || percent > 100) {
+      setPercentError("Enter a whole percentage from 30 to 100.");
+      return;
+    }
+    setPercentError(null);
+    if (measure.value !== null && measure.value.percent !== percent) {
+      measure.choose({ preset: measure.value.preset, percent });
+    }
+  };
 
   return (
     <SettingsSection title="Reading" description="How specifications and discussion messages are laid out.">
@@ -120,14 +130,54 @@ export function ReadingSettings(): ReactElement {
             </span>
           </SettingsRow>
           <SettingsRow label="Line width" status={measure.status} onRetry={measure.retry}>
-            <PopUpButton<ReaderMeasure>
+            <PopUpButton<ReaderMeasure | "custom">
               label="Line width"
               options={measures}
-              value={measure.value}
+              value={measure.value.percent === null ? measure.value.preset : "custom"}
               disabled={measure.busy}
-              onChange={measure.choose}
+              onChange={(value) => {
+                setPercentError(null);
+                if (value === "custom") {
+                  setPercentText("80");
+                  measure.choose({ preset: "full", percent: 80 });
+                } else {
+                  measure.choose({ preset: value, percent: null });
+                }
+              }}
             />
           </SettingsRow>
+          {measure.value.percent !== null && (
+            <SettingsRow
+              label="Custom width"
+              description="Percentage of the available reading area, from 30 to 100."
+            >
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  savePercent();
+                }}
+              >
+                <input
+                  type="number"
+                  className="settings-text-input"
+                  aria-label="Custom reading width percentage"
+                  min={30}
+                  max={100}
+                  step={1}
+                  value={percentText}
+                  disabled={measure.busy}
+                  aria-invalid={percentError !== null}
+                  onChange={(event) => {
+                    setPercentText(event.target.value);
+                    setPercentError(null);
+                  }}
+                  onBlur={savePercent}
+                />
+                <span aria-hidden="true"> %</span>
+              </form>
+              {percentError !== null && <InlineNotice>{percentError}</InlineNotice>}
+            </SettingsRow>
+          )}
           <SettingsRow label="Line spacing" status={spacing.status} onRetry={spacing.retry}>
             <SegmentedControl<ReaderLineSpacing>
               label="Line spacing"
@@ -144,7 +194,13 @@ export function ReadingSettings(): ReactElement {
               fontFamily: readerFontStack(font.value, themeFonts()),
               fontSize: `${String(shownSize)}px`,
               lineHeight: previewLineHeight[spacing.value],
-              maxWidth: previewMaxWidth[measure.value],
+              width: readingColumnWidth({
+                reader_font: font.value,
+                reader_size: shownSize,
+                reader_measure: measure.value.preset,
+                reader_width_percent: measure.value.percent,
+                reader_line_spacing: spacing.value,
+              }),
             }}
           >
             <div className="settings-reading-preview-heading">A specification is a conversation</div>

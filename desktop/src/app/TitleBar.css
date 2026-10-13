@@ -5,7 +5,7 @@
  * never wraps: its parts are single-line and give way in a fixed order (REQ-088.4), by flex shrink
  * weights: the search field first, to 120 px; then the agent status, which switches to its count
  * (agentStatus.css); then the specification name, which ends in an ellipsis. From a 1000 px bar the
- * search field is centred instead (the wide bar below).
+ * search-and-sharing group is centred instead (the wide bar below).
  */
 .titlebar {
   box-sizing: border-box;
@@ -56,15 +56,16 @@
 }
 
 /* Every part keeps its size unless it is given a shrink weight (at any specificity, so also in another file). */
-:where(.toolbar > *, .toolbar-start > *, .toolbar-end > *) {
+:where(.toolbar > *, .toolbar-start > *, .toolbar-search-sharing > *, .toolbar-end > *) {
   flex-shrink: 0;
 }
 
 /*
- * The start and end groups (breadcrumb side and tools side) dissolve into the one flowing row, so
- * the shrink order above holds in a narrow bar; the wide bar below lays them out around the search.
+ * The start, search-and-sharing and end groups dissolve into the one flowing row, so the shrink order
+ * above holds in a narrow bar; the wide bar below lays them out around the middle group.
  */
 .toolbar-start,
+.toolbar-search-sharing,
 .toolbar-end {
   display: contents;
 }
@@ -74,22 +75,21 @@
 }
 
 /*
- * Wide bar (prototype: the search sits in the middle of the title bar): three columns, the search
- * field in the centre column at its 260 px (shrinking to 120 px), the start group before it and the
- * end group after it taking equal room, so the field is centred on the bar. The breadcrumb gives way
- * inside its column (a long specification name ends in an ellipsis while the field keeps 260 px).
- * The end group never gets less than its content needs: when it needs more than half of the room
- * (a shared specification's controls), its column grows and the field moves off centre, instead of
- * the tools overlapping it.
+ * Wide bar: three columns, with the search followed immediately by sharing in the centre column.
+ * The start and end columns take equal room, so the whole middle group is centred; without sharing,
+ * the search itself remains centred at 260 px. The breadcrumb gives way inside its column. When the
+ * end tools need more than half of the remaining room, their column grows and moves the middle group
+ * off centre instead of overlapping it.
  */
 @container titlebar (width >= 1000px) {
   .toolbar {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(120px, 260px) minmax(min-content, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(min-content, max-content) minmax(min-content, 1fr);
     column-gap: 6px;
   }
 
   .toolbar-start,
+  .toolbar-search-sharing,
   .toolbar-end {
     display: flex;
     gap: 6px;
@@ -106,9 +106,7 @@
   }
 
   .titlebar-search {
-    flex: 1 1 auto;
-    justify-self: stretch;
-    min-width: 0;
+    inline-size: 260px;
   }
 }
 
@@ -341,8 +339,8 @@
  * status, and the bar is already full at the default 1200 px window (an 890 px bar beside the
  * navigator), so the group is compact and gives way in a fixed order like the parts above, by the
  * width of the title bar itself (the `titlebar` container; the content column does not contain the
- * bar). Host: the Share label goes below 960 px (the button keeps its icon and name), the avatar row
- * below 820 px.
+ * bar). Host: the Share label goes below 960 px (the button keeps its icon), the avatar row below
+ * 820 px.
  * Guest: the other people's avatars go below 1100 px; below 1000 px the host's name (its tooltip
  * stays), the state label of a healthy link (the dot stays; Reconnecting, Paused and Ended keep
  * theirs) and the Reconnect and Leave buttons (one "more" menu holds them) go; the state label

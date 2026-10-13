@@ -39,8 +39,8 @@ shared nor joined, shows no sharing controls.
 as the author of your messages. Until you choose one the field suggests your operating-system
 user name; the Share and Join dialogs use the same name and save it.
 
-**Share.** A specification with Collaboration on has a **Share** button in the title bar, next to
-the agent status. It opens **Share "‹specification›"**:
+**Share.** A specification with Collaboration on has a **Share** button immediately to the right of
+the title-bar search field. It opens **Share "‹specification›"**:
 
 - Before the first share: **Your name**, **General access** (`Only people with access` or
   `Anyone nearby can ask to join`), **Join mode** (Secured by default, or Open; the info icon
@@ -58,7 +58,7 @@ the agent status. It opens **Share "‹specification›"**:
   dialog offers **Resume sharing** and **Stop sharing**; nothing resumes by itself.
 
 While a specification is shared its title bar shows an avatar row (initials, a dot for people
-connected now; the tooltip reads `‹Name› · viewing ‹file›`) before the Share button; it lists the
+connected now; the tooltip reads `‹Name› · viewing ‹file›`) after the Share button; it lists the
 people with access, and you alone only while nobody else has access. In narrower windows the Share
 button keeps its icon, then the avatar row leaves.
 

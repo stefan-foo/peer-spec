@@ -37,12 +37,13 @@
   white-space: nowrap;
 }
 
-/* Fixed and placed by useAnchoredOverlay, so clipping containers (dialogs, panes) cannot cut it. */
+/* A native top-layer popover, placed by useAnchoredOverlay in window coordinates. */
 .ps-info-popover {
   position: fixed;
+  inset: auto;
+  margin: 0;
   top: 0;
   left: 0;
-  z-index: var(--z-popover);
   box-sizing: border-box;
   width: var(--size-popover-width);
   max-width: calc(100vw - 16px);
