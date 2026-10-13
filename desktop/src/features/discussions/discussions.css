@@ -706,6 +706,54 @@ button.discussion-passage:focus-visible {
   -webkit-box-orient: vertical;
 }
 
+/* While the discussion tether flows into it, the quoted passage takes the ribbon's tint. */
+.discussion-passage[data-tethered] {
+  background: color-mix(in srgb, var(--tether) 14%, transparent);
+}
+
+/*
+ * The discussion tether (Settings, Reading): a faint ribbon from the open pin in the document to its
+ * quoted passage in the panel, over both. It never takes the pointer; it fades in and out unless
+ * motion is reduced.
+ */
+.discussion-tether {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-floating);
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--dur-fade) var(--ease-enter);
+}
+
+.discussion-tether[data-shown] {
+  opacity: 1;
+}
+
+.discussion-tether stop {
+  stop-color: var(--tether);
+}
+
+.discussion-tether-rim {
+  fill: none;
+  stroke: var(--tether);
+  stroke-width: 1;
+  stroke-opacity: 0.14;
+}
+
+/* A pin scrolled out of view: a sliver from the reader's edge, fainter still. */
+.discussion-tether[data-edge] .discussion-tether-ribbon {
+  opacity: 0.6;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .discussion-tether {
+    transition: none;
+  }
+}
+
 /* The One session strip between the starter and the filters (SPEC-015 REQ-099.4): a quiet accent bar. */
 .one-session-strip {
   display: flex;

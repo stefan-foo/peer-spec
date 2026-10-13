@@ -4,6 +4,7 @@ import { InlineNotice } from "../../components";
 import { focusNextRegion } from "../../app/regionCycle";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
+import { discussionTether, useTetherActive } from "../discussions/tetherEnds";
 import {
   type CommentTarget,
   type PointerMode,
@@ -22,6 +23,7 @@ import {
   parseDocumentHeight,
   trailingSpace,
 } from "./hostScrolling";
+import { parseOpenPinReport } from "./openPinReport";
 import type { DocumentKey, ReadingPositions } from "./readerState";
 import { parseInlineSlots, type SlotRect } from "./inlineSlotPlacement";
 import { ReaderOverview, type OverviewMark } from "./ReaderOverview";
@@ -200,7 +202,9 @@ function sequenceField(result: unknown, name: string): number {
  * This component sends the frame the theme (appearance and fonts), the magnification and the document
  * to render, keeps and restores the document's reading position, finds text in it, scrolls to a
  * heading and opens a link to another document, which the core validated. It shows what the host
- * rejected or the frame blocked. Rendering starts no other work.
+ * rejected or the frame blocked. Rendering starts no other work. While the discussion tether is
+ * drawn (`DiscussionTether`) and a discussion of the shown document is open, it asks the frame for
+ * the open pin and hands it to the tether; otherwise the frame measures nothing for it.
  */
 export function ContentSurface({
   title,
@@ -241,6 +245,9 @@ export function ContentSurface({
     null,
   );
   const theme = useResolvedTheme();
+  // The open discussion's pin is reported to the discussion tether while it is drawn in this window
+  // and this surface shows the document of the open discussion.
+  const tethers = useTetherActive() && !hidden && (discussions?.focused ?? null) !== null;
   // What the frame's messages need, without recreating the channel when it changes.
   const latest = useRef({
     content,
@@ -252,6 +259,7 @@ export function ContentSurface({
     discussions,
     onEndInView,
     reading,
+    tethers,
   });
   useEffect(() => {
     latest.current = {
@@ -264,8 +272,11 @@ export function ContentSurface({
       discussions,
       onEndInView,
       reading,
+      tethers,
     };
   });
+  // The newest open pin report applied; a reloaded frame counts from 1 again.
+  const pinSequence = useRef(0);
   // The persisted position a newly opened document is still to be scrolled to, once its height is known.
   const restoring = useRef<number | null>(null);
   const [heightOrder] = useState(() => new DocumentHeightOrder());
@@ -436,6 +447,7 @@ export function ContentSurface({
         ready: () => {
           heightOrder.reset();
           renderGate.current = { height: 0, scroll: 0 };
+          pinSequence.current = 0;
           sentViewport.current = "";
           setReady(true);
           syncViewport();
@@ -510,6 +522,32 @@ export function ContentSurface({
           } else if (name === "documentHeight") {
             const reported = parseDocumentHeight(payload);
             if (reported !== null) applyDocumentHeight(reported);
+          } else if (name === "focusedDiscussionPlacement") {
+            const reported = parseOpenPinReport(payload);
+            const frame = frameRef.current;
+            const scroller = scrollerRef.current;
+            if (
+              reported === null ||
+              frame === null ||
+              scroller === null ||
+              reported.generation !== channelRef.current?.generation ||
+              reported.sequence <= pinSequence.current
+            )
+              return;
+            pinSequence.current = reported.sequence;
+            const shown = latest.current;
+            if (reported.pin !== null && shown.tethers && reported.markerID === shown.discussions?.focused) {
+              const { columnRight, ...rect } = reported.pin;
+              discussionTether.setPin({
+                discussionId: reported.markerID,
+                frame,
+                viewport: scroller,
+                rect,
+                columnRight,
+              });
+            } else {
+              discussionTether.clearPin(frame);
+            }
           }
         },
         diagnostic: report,
@@ -774,6 +812,23 @@ export function ContentSurface({
       .call("setFocusedDiscussion", { markerID: focused })
       .catch(failureOf(report, "The focused discussion could not be marked"));
   }, [ready, rendered, focused, markers, report]);
+  // The frame measures the open pin only while the tether wants it; it starts without.
+  const tetherSent = useRef(false);
+  useEffect(() => {
+    const channel = channelRef.current;
+    if (!tethers) discussionTether.clearPin(frameRef.current);
+    if (!ready || channel === null || tethers === tetherSent.current) return;
+    tetherSent.current = tethers;
+    channel
+      .call("setDiscussionTether", { enabled: tethers })
+      .catch(failureOf(report, "The open discussion could not be connected to its passage"));
+  }, [ready, tethers, report]);
+  useEffect(() => {
+    const frame = frameRef.current;
+    return () => {
+      discussionTether.clearPin(frame);
+    };
+  }, []);
   // The open discussion's last block needs room to reach the top.
   const reservesSpace = focused !== null;
   useEffect(() => {

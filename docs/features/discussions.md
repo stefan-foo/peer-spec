@@ -187,6 +187,23 @@ code before Comment, Ask, or Edit uses the same whole-block target without chang
 Focused check from `desktop/`: `npm test -- src/features/reader/sharedRenderer.test.ts src/features/discussions/ThreadBar.test.ts`.
 
 
+## Connect the open discussion to its passage (desktop)
+
+**Settings › General › Reading › Connect open discussion to its passage** (off by default, saved
+as `discussion_tether` in the core's presentation preferences) draws a faint amber ribbon from the
+open block discussion's pin in the document to the quoted passage at the top of its thread, so the
+open one stands out among several pins. Only the open discussion is connected; with several
+discussions on one spot the ribbon leaves their shared pin. It is drawn only while the Discussions
+panel is a column beside the reader in Read, the open thread has a passage in the shown document
+and the pin is drawn. A pin scrolled above or below the reader leaves as a thin sliver from that
+edge, at the reading column's right edge; a pin outside the reader horizontally, or a quoted
+passage out of view, draws nothing. Off, the window mounts nothing for it and the renderer
+measures nothing for it. Focused checks: in `desktop/`, `npx vitest run
+src/features/discussions/tetherRibbon.test.ts src/features/discussions/DiscussionTether.test.ts
+src/features/reader/ContentSurface.test.ts src/features/reader/sharedRenderer.test.ts
+src/features/settings/ReadingSettings.test.ts`; `pwsh scripts/test-core.ps1 -p peer-spec-core
+renderer_protocol` and `preferences`; on screen, `node scripts/e2e/run.mjs discussion-tether`.
+
 ## Desktop proposal history
 
 Suggested changes keep their review record after the message the core associates with them.

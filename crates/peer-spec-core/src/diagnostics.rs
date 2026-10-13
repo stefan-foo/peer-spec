@@ -192,6 +192,7 @@ impl Workbench {
                 "reader_size": p.reader_size,
                 "reader_measure": p.reader_measure,
                 "reader_line_spacing": p.reader_line_spacing,
+                "discussion_tether": p.discussion_tether,
             })),
             "model_visibility": section(self.model_visibility(), |v| json!({
                 "shown_models_length": v.shown_models.as_ref().map(Vec::len),

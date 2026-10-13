@@ -28,7 +28,12 @@ export function UnpostedDiscussion({ draft, panel }: { draft: Draft; panel: Thre
     <div className="discussion-thread" data-presentation="pane">
       <ThreadBar panel={panel} title={<h2 className="discussion-title">New discussion</h2>} />
       {inline && anchor !== undefined && attachment !== undefined && (
-        <PassageHeader anchor={anchor} attachment={attachment} onShowInDocument={showInDocument} />
+        <PassageHeader
+          anchor={anchor}
+          attachment={attachment}
+          onShowInDocument={showInDocument}
+          tetherId={draft.id}
+        />
       )}
       {inline && anchor !== undefined && <SourceEvidence anchor={anchor} onReattach={undefined} />}
       <p className="empty-state discussion-empty discussion-unposted-empty">No messages yet</p>

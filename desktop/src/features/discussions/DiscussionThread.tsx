@@ -35,6 +35,7 @@ import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
+import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { ThreadComposer } from "./ThreadComposer";
@@ -570,6 +571,8 @@ export function DiscussionThread({
           attachment={attachment}
           // Showing a passage in its document needs the main window's reader.
           onShowInDocument={showInDocument}
+          // Only the Discussions panel is beside the reader.
+          tetherId={panel === undefined ? undefined : selectedId}
         />
       )}
       {anchor !== undefined && conversation !== null && specificationId !== null && (
@@ -699,19 +702,24 @@ export function DiscussionThread({
  * label line (the file and lines where the core locates it now, or the file it was started in) and
  * the quoted `selected_source` (three lines, then an ellipsis). While the passage is attached the
  * card is a button that shows its document scrolled to the passage; one the core cannot locate, or
- * shown where there is no reader, is not clickable, and the source evidence below says why.
+ * shown where there is no reader, is not clickable, and the source evidence below says why. In the
+ * Discussions panel the card is the panel end of the discussion tether (`useTetheredQuote`).
  */
 export function PassageHeader({
   anchor,
   attachment,
   onShowInDocument,
+  tetherId,
 }: {
   anchor: DiscussionAnchor;
   attachment: Attachment;
   /** Absent where the reader is not available (the detached window): the card only quotes. */
   onShowInDocument: (() => void) | undefined;
+  /** The discussion (or unposted draft) the card quotes, where the tether may reach it: in the panel. */
+  tetherId?: string | undefined;
 }) {
   const location = rowLocation(anchor, attachment);
+  const { register: registerQuote, tethered } = useTetheredQuote(tetherId);
   const content = (
     <>
       {location !== null && (
@@ -728,15 +736,19 @@ export function PassageHeader({
     <div className="discussion-passage-area">
       {attachment.kind === "attached" && onShowInDocument !== undefined ? (
         <button
+          ref={registerQuote}
           type="button"
           className="discussion-passage"
           title="Show in document"
+          data-tethered={tethered || undefined}
           onClick={onShowInDocument}
         >
           {content}
         </button>
       ) : (
-        <div className="discussion-passage">{content}</div>
+        <div ref={registerQuote} className="discussion-passage" data-tethered={tethered || undefined}>
+          {content}
+        </div>
       )}
     </div>
   );

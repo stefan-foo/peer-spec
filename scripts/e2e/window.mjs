@@ -80,6 +80,7 @@ const KEYS = {
   ArrowRight: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
   PageDown: { key: "PageDown", code: "PageDown", keyCode: 34 },
   ",": { key: ",", code: "Comma", keyCode: 188 },
+  "=": { key: "=", code: "Equal", keyCode: 187 },
 };
 
 function keyDefinition(key) {
