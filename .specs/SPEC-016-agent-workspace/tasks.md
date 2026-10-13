@@ -46,9 +46,10 @@ sit behind a runtime switch, so the branch is the switch. T14 may follow the mer
   popover and the containment matrix say so. With it off, Claude Code has the confined edit tools only and is told it
   cannot delete or rename. The setting applies from the next turn when continuity allows; otherwise to new contexts
   (D19) without a composer notice.
-- **T12 unchanged** (user, 2026-10-14: "Peer Spec must support LAN"): guest edits gain the entry kinds with the
-  negotiated capability and whole refusal for a peer without it, since peers on different versions are realistic once
-  the updater ships.
+- **T12 without backwards compatibility** (user, 2026-10-14: "Peer Spec must support LAN" and "you don't need to
+  worry about backwards compatibility"): guest edits over LAN gain the entry kinds; the wire format simply changes
+  (no negotiated capability, no decoding by older peers, no drain-time refusal). Generally, no new compatibility work
+  for older builds or peers; the already-built schema 28 upgrade stays because it keeps the user's own data readable.
 - **T15 trimmed**: no `gwt.yaml`; evidence is one `evidence/README.md` noting what ran and what did not (macOS items
   with their commands); the feature docs are still updated.
 - **One e2e scenario** covers review of added/deleted files and Revert (T11 and T13 share it).
