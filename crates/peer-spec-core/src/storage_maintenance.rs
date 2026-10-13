@@ -162,7 +162,7 @@ fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
 }
 
 /// Every text column that can name an object, as described on [`ObjectSweep`].
-const REFERENCE_QUERIES: [&str; 9] = [
+const REFERENCE_QUERIES: [&str; 10] = [
     "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
     "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
     "SELECT evidence FROM proposals",
@@ -173,7 +173,9 @@ const REFERENCE_QUERIES: [&str; 9] = [
     // Shared source manifests: guests fetch their objects from the host (SPEC-009).
     "SELECT CAST(record AS TEXT) FROM share_events",
     "SELECT input FROM editing_jobs
-        WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped')",
+        WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped','Superseded')",
+    // The base files an agent workspace was last made equal to (SPEC-016 DD-12).
+    "SELECT base FROM agent_workspaces",
 ];
 /// Admissions and captures of runs whose provider work is active, queued or still reserved.
 const RUN_REFERENCE_QUERY: &str = "

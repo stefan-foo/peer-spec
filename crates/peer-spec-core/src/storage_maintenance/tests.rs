@@ -694,12 +694,6 @@ fn maintenance_keeps_running_collected_and_needs_sync_workspaces() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let data = fixture.root.join("state");
-    app.writer()
-        .unwrap()
-        .store
-        .connection
-        .execute_batch(workspace::SCHEMA)
-        .unwrap();
     let make = |settled: SettledState, running: bool, synced_at: String| {
         let context_id = uuid::Uuid::new_v4().to_string();
         let folder = workspace::working_directory(&data, &context_id).unwrap();

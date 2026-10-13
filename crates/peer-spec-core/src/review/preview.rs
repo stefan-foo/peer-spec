@@ -13,7 +13,7 @@ pub(super) struct PreparedPreview {
     pub digest: String,
     pub changed_paths: Vec<String>,
     pub previous_operation_id: Option<String>,
-    pub remaining: Vec<Replacement>,
+    pub remaining: Vec<Entry>,
     pub accepted_block_count: u64,
     pub automatic_run_id: Option<String>,
 }
@@ -56,13 +56,14 @@ pub(super) fn prepare_checked(
         .as_ref()
         .filter(|op| op.status == SourceOperationStatus::Applied)
         .and_then(|op| op.remaining.as_ref())
-        .unwrap_or(&proposal.replacements);
+        .unwrap_or(&proposal.entries);
     let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
     let mut application = proposal.clone();
     application.inventory.clear();
-    application.replacements.clear();
+    application.entries.clear();
     let mut changed_paths = Vec::new();
     for replacement in remaining {
+        let (before_digest, after_digest) = replacement.modified_digests()?;
         let relative = SpecPath::parse(&replacement.relative_path)?;
         let current = files::read_verified_file_with_cancellation(
             &root,
@@ -71,8 +72,8 @@ pub(super) fn prepare_checked(
             &Cancellation::new(),
         )?;
         let digest = files::digest(&current.bytes);
-        let base = persistence::object(directory, &replacement.before_digest)?;
-        let proposed = persistence::object(directory, &replacement.after_digest)?;
+        let base = persistence::object(directory, before_digest)?;
+        let proposed = persistence::object(directory, after_digest)?;
         let decode = |bytes| {
             String::from_utf8(bytes).map_err(|_| {
                 WorkbenchError::Conflict(format!(
@@ -90,7 +91,7 @@ pub(super) fn prepare_checked(
                 )),
                 reconciliation_eligible: error.eligible,
             })?;
-        if digest != replacement.before_digest {
+        if digest != before_digest {
             changed_paths.push(replacement.relative_path.clone());
         }
         let after_digest = files::digest(after.as_bytes());
@@ -102,11 +103,11 @@ pub(super) fn prepare_checked(
             identity: current.identity,
             size: current_source.len(),
         });
-        application.replacements.push(Replacement {
-            relative_path: replacement.relative_path.clone(),
-            before_digest: digest,
+        application.entries.push(Entry::modified(
+            replacement.relative_path.clone(),
+            digest,
             after_digest,
-        });
+        ));
     }
     if target_inventory(&root, &application)? != application.inventory {
         return Err(WorkbenchError::Conflict(
@@ -118,7 +119,7 @@ pub(super) fn prepare_checked(
         &proposal.summary.group_digest,
         previous.as_ref().map(|op| op.id.as_str()),
         &application,
-    );
+    )?;
     Ok(PreparedPreview {
         proposal: application,
         digest,
@@ -131,13 +132,18 @@ pub(super) fn prepare_checked(
 }
 
 /// `digest-v2` binding a reviewed preview: the group digest, the previous operation, and the
-/// affected files' current entries and recalculated replacements.
-fn acceptance_digest(group_digest: &str, previous: Option<&str>, application: &Proposal) -> String {
+/// affected files' current entries and recalculated replacements. Only `Modified` entries are
+/// previewed until per-kind review exists (SPEC-016 T4).
+fn acceptance_digest(
+    group_digest: &str,
+    previous: Option<&str>,
+    application: &Proposal,
+) -> Result<String, WorkbenchError> {
     let mut encoder = crate::digest::DigestEncoder::new("acceptance-preview");
     encoder.text(group_digest).optional_text(previous);
     super::encode_inventory(&mut encoder, &application.inventory);
-    super::encode_replacements(&mut encoder, &application.replacements);
-    encoder.finish()
+    super::encode_replacements(&mut encoder, &application.entries)?;
+    Ok(encoder.finish())
 }
 
 impl PreparedPreview {
@@ -151,17 +157,12 @@ impl PreparedPreview {
         let mut application = Vec::new();
         let mut remaining = Vec::new();
         let mut selected = false;
-        for replacement in &self.proposal.replacements {
-            let before =
-                String::from_utf8(persistence::object(directory, &replacement.before_digest)?)
-                    .map_err(|_| {
-                        WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
-                    })?;
-            let after =
-                String::from_utf8(persistence::object(directory, &replacement.after_digest)?)
-                    .map_err(|_| {
-                        WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
-                    })?;
+        for replacement in &self.proposal.entries {
+            let (before_digest, after_digest) = replacement.modified_digests()?;
+            let before = String::from_utf8(persistence::object(directory, before_digest)?)
+                .map_err(|_| WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into()))?;
+            let after = String::from_utf8(persistence::object(directory, after_digest)?)
+                .map_err(|_| WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into()))?;
             let blocks = super::blocks::compute(&before, &after)?;
             if let Some((path, id)) = selection {
                 if path != replacement.relative_path {
@@ -180,17 +181,17 @@ impl PreparedPreview {
                 );
                 let digest = files::digest(applied.as_bytes());
                 objects.install(&digest, applied.as_bytes())?;
-                application.push(Replacement {
-                    relative_path: path.into(),
-                    before_digest: replacement.before_digest.clone(),
-                    after_digest: digest.clone(),
-                });
-                if digest != replacement.after_digest {
-                    remaining.push(Replacement {
-                        relative_path: path.into(),
-                        before_digest: digest,
-                        after_digest: replacement.after_digest.clone(),
-                    });
+                application.push(Entry::modified(
+                    path.into(),
+                    before_digest.to_owned(),
+                    digest.clone(),
+                ));
+                if digest != after_digest {
+                    remaining.push(Entry::modified(
+                        path.into(),
+                        digest,
+                        after_digest.to_owned(),
+                    ));
                 }
                 selected = true;
                 self.accepted_block_count += 1;
@@ -209,7 +210,7 @@ impl PreparedPreview {
                 .iter()
                 .any(|r| r.relative_path == entry.relative_path)
         });
-        self.proposal.replacements = application;
+        self.proposal.entries = application;
         self.remaining = remaining;
         Ok(())
     }
@@ -221,7 +222,7 @@ pub(super) fn target_inventory(
     proposal: &Proposal,
 ) -> Result<Vec<SourceEntry>, WorkbenchError> {
     proposal
-        .replacements
+        .entries
         .iter()
         .map(|replacement| {
             let relative = SpecPath::parse(&replacement.relative_path)?;
@@ -277,7 +278,7 @@ pub(super) fn detail(
                 && previous.status == SourceOperationStatus::Applied
                 && let Some(remaining) = previous.remaining
             {
-                pending.replacements = remaining;
+                pending.entries = remaining;
             }
             let mut detail = persistence::detail(directory, pending, records)?;
             detail.acceptance_diagnostic = Some(format!("Cannot apply this suggestion: {error}"));

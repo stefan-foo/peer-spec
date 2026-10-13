@@ -115,6 +115,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::agent::scheduling::upgrade_to_27,
         rebuilds_tables: false,
     },
+    // The agent workspace (SPEC-016 DD-09): `proposals` is rebuilt with the revert origin, the
+    // workspace table is created and every agent context is closed.
+    Upgrade {
+        apply: crate::agent::workspace::upgrade_to_28,
+        rebuilds_tables: true,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

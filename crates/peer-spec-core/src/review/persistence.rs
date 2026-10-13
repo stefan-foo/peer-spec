@@ -87,27 +87,88 @@ pub(crate) fn upgrade_to_23(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 27 → 28 (SPEC-016 DD-09, A3): a proposal's origin may also be `revert`, the inverse
+/// of an accepted proposal (`reverted_proposal_id`), composed by a person (`person_id`, `self`
+/// for the own person) with no run. The table is rebuilt for the new origin check; every row is
+/// copied unchanged (identity, ordinal, origin columns, evidence, status, digest version) with no
+/// reverted proposal, and the references from source operations, conflicts, receipts,
+/// predecessors and workspaces keep naming the same identities. Evidence is not rewritten: rows
+/// recorded before schema 28 keep `replacements` and are read as `Modified` entries.
+pub(crate) fn upgrade_to_28(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "CREATE TABLE proposals_v28 (
+            ordinal INTEGER PRIMARY KEY AUTOINCREMENT,
+            id TEXT NOT NULL UNIQUE,
+            conversation_id TEXT NOT NULL REFERENCES conversations(id),
+            specification_id TEXT NOT NULL REFERENCES specifications(id),
+            origin TEXT NOT NULL CHECK(origin IN ('local_run','peer_publication','revert')),
+            run_id TEXT REFERENCES agent_runs(id),
+            person_id TEXT REFERENCES people(id),
+            agent_provider TEXT,
+            agent_model TEXT,
+            share_session TEXT,
+            share_operation TEXT,
+            predecessor_id TEXT REFERENCES proposals(id),
+            reverted_proposal_id TEXT REFERENCES proposals(id),
+            evidence TEXT NOT NULL, status TEXT NOT NULL,
+            -- Encoding of group_digest and base_revision (crate::digest); the baseline has only 2.
+            digest_version INTEGER NOT NULL CHECK(digest_version=2),
+            CHECK(CASE origin
+                WHEN 'local_run' THEN run_id IS NOT NULL AND person_id IS NULL
+                    AND agent_provider IS NULL AND agent_model IS NULL
+                    AND share_session IS NULL AND share_operation IS NULL
+                    AND reverted_proposal_id IS NULL
+                WHEN 'revert' THEN run_id IS NULL AND person_id IS NOT NULL
+                    AND agent_provider IS NULL AND agent_model IS NULL
+                    AND share_session IS NULL AND share_operation IS NULL
+                    AND reverted_proposal_id IS NOT NULL
+                ELSE run_id IS NULL AND person_id IS NOT NULL AND person_id<>'self'
+                    AND length(agent_provider)>0 AND agent_model IS NOT NULL
+                    AND length(share_session)=36 AND length(share_operation)=36
+                    AND reverted_proposal_id IS NULL
+            END)
+        );
+        INSERT INTO proposals_v28(ordinal,id,conversation_id,specification_id,origin,run_id,
+            person_id,agent_provider,agent_model,share_session,share_operation,predecessor_id,
+            reverted_proposal_id,evidence,status,digest_version)
+        SELECT ordinal,id,conversation_id,specification_id,origin,run_id,person_id,
+            agent_provider,agent_model,share_session,share_operation,predecessor_id,NULL,
+            evidence,status,digest_version
+        FROM proposals;",
+    )?;
+    crate::storage::rebuild_table(connection, "proposals", "proposals_v28")?;
+    connection.execute_batch(
+        "CREATE INDEX proposals_conversation ON proposals(conversation_id,ordinal);
+         CREATE INDEX proposals_share_session ON proposals(share_session,ordinal)
+             WHERE share_session IS NOT NULL;
+         CREATE INDEX proposals_reverted ON proposals(reverted_proposal_id)
+             WHERE reverted_proposal_id IS NOT NULL;",
+    )?;
+    Ok(())
+}
+
 /// Inserts a sealed pending proposal with its origin columns, inside the caller's transaction.
 pub(super) fn insert(connection: &Connection, proposal: &Proposal) -> Result<(), WorkbenchError> {
     let summary = &proposal.summary;
     let publication = summary.origin.publication();
     connection.execute(
         "INSERT INTO proposals(id,conversation_id,specification_id,origin,run_id,person_id,
-            agent_provider,agent_model,share_session,share_operation,predecessor_id,evidence,
-            status,digest_version)
-         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
+            agent_provider,agent_model,share_session,share_operation,predecessor_id,
+            reverted_proposal_id,evidence,status,digest_version)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)",
         params![
             summary.proposal_id,
             summary.conversation_id,
             summary.specification_id,
             stored_origin(&summary.origin),
             summary.origin.run_id(),
-            publication.map(|p| &p.person_id),
+            summary.origin.person_id(),
             publication.map(|p| &p.agent_provider),
             publication.map(|p| &p.agent_model),
             publication.map(|p| &p.session),
             publication.map(|p| &p.operation),
             summary.predecessor_id,
+            summary.origin.reverted_proposal_id(),
             serde_json::to_string(proposal)?,
             serde_json::to_string(&ProposalStatus::Pending)?,
             crate::digest::DIGEST_VERSION
@@ -116,15 +177,18 @@ pub(super) fn insert(connection: &Connection, proposal: &Proposal) -> Result<(),
     Ok(())
 }
 
-/// The `origin` column value of a proposal's tag, shared by change and creation proposals.
+/// The `origin` column value of a proposal's tag, shared by change and creation proposals. A
+/// creation proposal is never a `revert`; its table refuses that value.
 pub(super) fn stored_origin(origin: &ProposalOrigin) -> &'static str {
     match origin {
         ProposalOrigin::LocalRun { .. } => "local_run",
         ProposalOrigin::PeerPublication { .. } => "peer_publication",
+        ProposalOrigin::Revert { .. } => "revert",
     }
 }
 
-/// The origin columns of a stored change or creation proposal row.
+/// The origin columns of a stored change or creation proposal row. `creation_proposals` has no
+/// `reverted_proposal_id` column, so a creation row never states a revert.
 pub(super) struct StoredOrigin {
     origin: String,
     run_id: Option<String>,
@@ -133,12 +197,16 @@ pub(super) struct StoredOrigin {
     agent_model: Option<String>,
     share_session: Option<String>,
     share_operation: Option<String>,
+    reverted_proposal_id: Option<String>,
 }
 
 impl StoredOrigin {
     /// The origin columns in the order [`Self::read`] expects.
     pub(super) const COLUMNS: &'static str =
         "origin,run_id,person_id,agent_provider,agent_model,share_session,share_operation";
+    /// The origin columns of a `proposals` row, in the order [`Self::read_proposal`] expects.
+    const PROPOSAL_COLUMNS: &'static str = "origin,run_id,person_id,agent_provider,agent_model,\
+        share_session,share_operation,reverted_proposal_id";
 
     /// Reads [`Self::COLUMNS`] starting at column `first`.
     pub(super) fn read(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
@@ -150,6 +218,15 @@ impl StoredOrigin {
             agent_model: row.get(first + 4)?,
             share_session: row.get(first + 5)?,
             share_operation: row.get(first + 6)?,
+            reverted_proposal_id: None,
+        })
+    }
+
+    /// Reads [`Self::PROPOSAL_COLUMNS`] starting at column `first`.
+    fn read_proposal(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
+        Ok(Self {
+            reverted_proposal_id: row.get(first + 7)?,
+            ..Self::read(row, first)?
         })
     }
 
@@ -158,20 +235,25 @@ impl StoredOrigin {
         let publication = origin.publication();
         self.origin == stored_origin(origin)
             && self.run_id.as_deref() == origin.run_id()
-            && self.person_id.as_deref() == publication.map(|p| p.person_id.as_str())
+            && self.person_id.as_deref() == origin.person_id()
             && self.agent_provider.as_deref() == publication.map(|p| p.agent_provider.as_str())
             && self.agent_model.as_deref() == publication.map(|p| p.agent_model.as_str())
             && self.share_session.as_deref() == publication.map(|p| p.session.as_str())
             && self.share_operation.as_deref() == publication.map(|p| p.operation.as_str())
+            && self.reverted_proposal_id.as_deref() == origin.reverted_proposal_id()
     }
 }
 
+/// Loads and verifies one retained proposal: its evidence in either shape, its group digest in
+/// the shape's domain, its base revision and its origin columns. Any mismatch, or evidence that
+/// does not decode, is `RecoveryRequired`.
 pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, WorkbenchError> {
     let record = connection
         .query_row(
-            "SELECT ordinal,evidence,status,digest_version,origin,run_id,person_id,agent_provider,
-                agent_model,share_session,share_operation
-             FROM proposals WHERE id=?1",
+            &format!(
+                "SELECT ordinal,evidence,status,digest_version,{} FROM proposals WHERE id=?1",
+                StoredOrigin::PROPOSAL_COLUMNS
+            ),
             [id],
             |row| {
                 Ok((
@@ -179,22 +261,26 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
                     row.get::<_, String>(1)?,
                     row.get::<_, String>(2)?,
                     row.get::<_, i64>(3)?,
-                    StoredOrigin::read(row, 4)?,
+                    StoredOrigin::read_proposal(row, 4)?,
                 ))
             },
         )
         .optional()?
         .ok_or_else(|| WorkbenchError::Unavailable("The proposal is not retained.".into()))?;
-    let mut proposal: Proposal = serde_json::from_str(&record.1)?;
+    let failed = || {
+        WorkbenchError::RecoveryRequired(
+            "Proposal evidence failed its immutable digest check.".into(),
+        )
+    };
+    let mut proposal: Proposal = serde_json::from_str(&record.1).map_err(|_| failed())?;
+    let group = group_digest(&proposal).map_err(|_| failed())?;
     if record.3 != crate::digest::DIGEST_VERSION
         || proposal.summary.proposal_id != id
-        || group_digest(&proposal) != proposal.summary.group_digest
+        || group != proposal.summary.group_digest
         || base_revision(&proposal.inventory) != proposal.summary.base_revision
         || !record.4.states(&proposal.summary.origin)
     {
-        return Err(WorkbenchError::RecoveryRequired(
-            "Proposal evidence failed its immutable digest check.".into(),
-        ));
+        return Err(failed());
     }
     proposal.summary.ordinal = record.0;
     proposal.summary.status = serde_json::from_str(&record.2)?;
@@ -362,9 +448,10 @@ pub(super) fn detail(
         conflict,
     } = records;
     let files = proposal
-        .replacements
+        .entries
         .iter()
-        .map(|replacement| {
+        .map(|entry| {
+            let (before_digest, after_digest) = entry.modified_digests()?;
             let source = |digest: &str| {
                 String::from_utf8(object(directory, digest)?).map_err(|_| {
                     WorkbenchError::RecoveryRequired(
@@ -372,33 +459,33 @@ pub(super) fn detail(
                     )
                 })
             };
-            let after_source = source(&replacement.after_digest)?;
+            let after_source = source(after_digest)?;
             let after_html = matches!(
-                files::kind(&replacement.relative_path),
+                files::kind(&entry.relative_path),
                 crate::DocumentKind::Markdown
             )
             .then(|| crate::reader::render_message(&after_source));
-            let before_source = source(&replacement.before_digest)?;
+            let before_source = source(before_digest)?;
             let blocks = super::blocks::compute(&before_source, &after_source)?;
             Ok(ProposalFile {
-                relative_path: replacement.relative_path.clone(),
+                relative_path: entry.relative_path.clone(),
                 before_source,
                 blocks,
                 after_source,
                 after_html,
-                before_revision: replacement.before_digest.clone(),
-                after_revision: replacement.after_digest.clone(),
+                before_revision: before_digest.to_owned(),
+                after_revision: after_digest.to_owned(),
             })
         })
         .collect::<Result<Vec<_>, WorkbenchError>>()?;
     let mut current_files = Vec::new();
     if let Some(inventory) = conflict {
-        for replacement in &proposal.replacements {
+        for affected in &proposal.entries {
             let current = inventory
                 .iter()
-                .find(|entry| entry.relative_path == replacement.relative_path);
+                .find(|entry| entry.relative_path == affected.relative_path);
             current_files.push(ProposalCurrentFile {
-                relative_path: replacement.relative_path.clone(),
+                relative_path: affected.relative_path.clone(),
                 bytes: current
                     .map(|entry| object(directory, &entry.digest))
                     .transpose()?,
@@ -416,3 +503,7 @@ pub(super) fn detail(
         accepted_block_count,
     })
 }
+
+#[cfg(test)]
+#[path = "persistence_tests.rs"]
+mod tests;

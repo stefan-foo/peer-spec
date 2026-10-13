@@ -525,6 +525,57 @@ fn latest_human_trigger_is_independent_of_transcript_pages_and_agent_replies() {
     );
 }
 
+/// SCN-320: a context the schema 28 upgrade closed counts as absent; the next turn in its
+/// discussion starts a fresh context, which later turns keep.
+#[test]
+fn a_closed_context_is_replaced_by_a_fresh_one_at_the_next_turn() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    configure(&fixture);
+    let trigger = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
+        .id
+        .clone();
+    let first = start_action(
+        &app,
+        &fixture.conversation_id,
+        &trigger,
+        AgentActionIntent::Answer,
+    );
+    let context = |fixture: &ProposalFixture| -> (String, Option<String>) {
+        fixture
+            .database()
+            .query_row(
+                "SELECT context_id,closed_reason FROM agent_contexts WHERE conversation_id=?1",
+                [&fixture.conversation_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(context(&fixture), (first.context_id.clone(), None));
+    fixture
+        .database()
+        .execute(
+            "UPDATE agent_contexts SET closed_reason='PolicyUpgrade' WHERE conversation_id=?1",
+            [&fixture.conversation_id],
+        )
+        .unwrap();
+    let second = start_action(
+        &app,
+        &fixture.conversation_id,
+        &trigger,
+        AgentActionIntent::Answer,
+    );
+    assert_ne!(second.context_id, first.context_id);
+    assert_eq!(context(&fixture), (second.context_id.clone(), None));
+    let third = start_action(
+        &app,
+        &fixture.conversation_id,
+        &trigger,
+        AgentActionIntent::Answer,
+    );
+    assert_eq!(third.context_id, second.context_id);
+}
+
 #[test]
 fn ask_and_request_edit_share_context_but_explicit_reset_and_other_discussions_do_not() {
     let fixture = ProposalFixture::new();

@@ -44,6 +44,23 @@ pub(super) fn upgrade_to_12(connection: &Connection) -> Result<(), WorkbenchErro
     Ok(())
 }
 
+/// Schema 27 → 28, the agent context part (SPEC-016 D14, DD-09): every existing context is
+/// closed with the recorded reason `PolicyUpgrade`, and every specification's worker context and
+/// its provider thread are released. Rows are kept: the next admission in a discussion replaces
+/// a closed context with a fresh one, and `agent_continuity` stays as evidence. Runs still
+/// recorded as active are interrupted afterwards by the usual recovery under their closed
+/// contexts.
+pub(super) fn upgrade_to_28(connection: &Connection) -> Result<(), WorkbenchError> {
+    connection.execute_batch(
+        "ALTER TABLE agent_contexts ADD COLUMN closed_reason TEXT CHECK(closed_reason IS NULL OR
+             closed_reason IN ('PolicyUpgrade','StartedFresh','IdleRotation','Compacted',
+                 'DiscussionDeleted','SpecificationArchived'));
+         UPDATE agent_contexts SET closed_reason='PolicyUpgrade';
+         UPDATE editing_specs SET worker_context_id=NULL, worker_provider_thread_id=NULL;",
+    )?;
+    Ok(())
+}
+
 /// Schema 14 → 15, the reservation part (SPEC-014 DD-01): a run reservation names the
 /// specification or the project its discussion belongs to, exactly one. Rebuilt inside the
 /// store's upgrade transaction ([`crate::storage::rebuild_table`]) with every row and rowid kept;
