@@ -48,7 +48,6 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   refresh_project: { key: "r" },
   search_projects: { key: "f", shift: true },
   toggle_sidebar: { key: "b" },
-  // These panel and navigation commands are keyboard-only until `menu.rs` lists them.
   toggle_discussions_panel: { key: "d", shift: true },
   expand_thread: { key: "enter", shift: true },
   switch_specification: { key: "p" },
@@ -68,7 +67,6 @@ export const appCommandShortcuts: Readonly<Record<AppCommand, Shortcut>> = {
   zoom_out: { key: "-" },
   zoom_actual: { key: "0" },
   open_settings: { key: "," },
-  // Keyboard-only until `menu.rs` lists it under View.
   open_palette: { key: "k" },
   quit: { key: "q" },
 };

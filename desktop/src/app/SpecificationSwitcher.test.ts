@@ -136,6 +136,35 @@ describe("SpecificationSwitcher", () => {
     }
   });
 
+  it("moves through filtered specifications with arrows and opens the chosen row with Return", () => {
+    const onSelectSpecification = vi.fn();
+    const view = mount(
+      h(SpecificationSwitcher, {
+        specification: shown,
+        project,
+        onSelectSpecification,
+        onShowProject: vi.fn(),
+      }),
+    );
+    const button = query(view.container, ".titlebar-crumb-specification");
+    pressKey(button, "ArrowUp");
+    const field = query(document.body, ".ps-menu-filter-field") as HTMLInputElement;
+    field.focus();
+    typeInto(field, "SPEC-01");
+    pressKey(field, "ArrowDown");
+    expect(document.activeElement?.textContent).toBe(shown.title);
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    expect(document.activeElement?.textContent).toBe("SPEC-013-updater");
+    pressKey(document.activeElement as HTMLElement, "ArrowUp");
+    expect(document.activeElement?.textContent).toBe(shown.title);
+    pressKey(document.activeElement as HTMLElement, "ArrowDown");
+    pressKey(document.activeElement as HTMLElement, "Enter");
+    expect(onSelectSpecification).toHaveBeenCalledExactlyOnceWith("s2");
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(button);
+    view.unmount();
+  });
+
   it("describes a row by its last activity and its marks", () => {
     const now = new Date("2026-10-11T12:00:00Z");
     const active = { ...shown, last_activity_at: "2026-10-11T10:00:00Z" };

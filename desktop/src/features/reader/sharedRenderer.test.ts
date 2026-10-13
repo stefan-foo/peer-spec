@@ -27,6 +27,7 @@ type RendererWindow = Window & {
   mermaid?: MermaidStub;
   peerSpecRender: (markup: string, generation: string, markers: object) => Promise<RenderResult>;
   peerSpecSetDiscussionMarkers: (markers: Record<string, number>, generation: string) => boolean;
+  peerSpecSetDiscussionPins: (pins: object[], generation: string) => boolean;
   peerSpecSetFocusedDiscussion: (markerID: string | null) => boolean;
   peerSpecSetPointerMode: (mode: string | null) => boolean;
   peerSpecSetDiscussionCreationEnabled: (enabled: boolean, generation: string) => boolean;
@@ -298,5 +299,102 @@ describe("diagram repair actions", () => {
       ?.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
     expect(post.mock.calls.filter(([name]) => name === "commentTarget")).toHaveLength(1);
     rendererWindow.peerSpecSetPointerMode(null);
+  });
+});
+
+/** An element that the rendered document must contain for these interactions. */
+function renderedElement(selector: string): HTMLElement {
+  const element = documentRoot().querySelector<HTMLElement>(selector);
+  if (element === null) throw new Error(`Missing rendered element: ${selector}`);
+  return element;
+}
+
+function documentSelection(): Selection {
+  const selection = window.getSelection();
+  if (selection === null) throw new Error("The document has no selection.");
+  return selection;
+}
+
+describe("Attached code blocks and shared passages", () => {
+  it("tints a whole code block as a block and opens a chooser for its discussions", async () => {
+    rendererWindow.peerSpecSetPointerMode(null);
+    await render('<pre data-ps-source="0"><code>let first = 1;\nlet second = 2;</code></pre>');
+    const code = renderedElement("pre");
+    const range = { startSpan: 0, startOffset: 0, endSpan: 0, endOffset: code.textContent.length };
+    const post = vi.fn();
+    Reflect.set(rendererWindow.peerSpecHost as object, "post", post);
+    rendererWindow.peerSpecSetDiscussionPins(
+      [
+        { markerID: "first", range, label: "First question", initials: null, state: "open" },
+        { markerID: "second", range, label: "Second question", initials: null, state: "open" },
+      ],
+      "generation",
+    );
+    expect(code.classList.contains("discussion-anchor-element")).toBe(true);
+    expect(code.querySelector(".discussion-pin-space")).toBeNull();
+    const pin = renderedElement(".discussion-pin");
+    pin.click();
+    const menu = renderedElement('[role="menu"]');
+    expect(menu.textContent).toContain("First question");
+    expect(menu.textContent).toContain("Second question");
+    expect(post.mock.calls.filter(([name]) => name === "discussionMarker")).toEqual([]);
+    menu.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true }));
+    expect(document.activeElement?.textContent).toBe("Second question");
+    (document.activeElement as HTMLButtonElement).click();
+    expect(post).toHaveBeenCalledWith("discussionMarker", expect.objectContaining({ markerIDs: ["second"] }));
+    expect(documentRoot().querySelector('[role="menu"]')).toBeNull();
+
+    code.click();
+    expect(documentRoot().querySelector('[role="menu"]')).not.toBeNull();
+    renderedElement('[role="menu"]').dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    expect(documentRoot().querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(pin);
+    pin.click();
+    renderedElement('[role="menu"]').dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }),
+    );
+    expect(documentRoot().querySelector('[role="menu"]')).toBeNull();
+    expect(pin.hasAttribute("aria-expanded")).toBe(false);
+  });
+
+  it("comments on a fully selected code block as an element", async () => {
+    await render('<pre data-ps-source="0"><code>let first = 1;</code></pre>');
+    rendererWindow.peerSpecSetPointerMode(null);
+    const code = renderedElement("pre");
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    documentSelection().removeAllRanges();
+    documentSelection().addRange(range);
+    const post = vi.fn();
+    Reflect.set(rendererWindow.peerSpecHost as object, "post", post);
+    code.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true, cancelable: true }));
+    expect(post).toHaveBeenCalledWith(
+      "commentTarget",
+      expect.objectContaining({
+        kind: "element",
+        selection: { startSpan: 0, startOffset: 0, endSpan: 0, endOffset: code.textContent.length },
+      }),
+    );
+    expect(documentSelection().isCollapsed).toBe(true);
+  });
+
+  it("keeps a partial code passage as a text range", async () => {
+    await render('<pre data-ps-source="0"><code>let first = 1;</code></pre>');
+    rendererWindow.peerSpecSetDiscussionPins(
+      [
+        {
+          markerID: "partial",
+          range: { startSpan: 0, startOffset: 4, endSpan: 0, endOffset: 9 },
+          label: "Variable",
+          initials: null,
+          state: "open",
+        },
+      ],
+      "generation",
+    );
+    expect(renderedElement("pre").classList.contains("discussion-anchor-element")).toBe(false);
+    expect(documentRoot().querySelector(".discussion-pin-space")).not.toBeNull();
   });
 });

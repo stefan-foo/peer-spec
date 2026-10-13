@@ -117,6 +117,7 @@
   box-sizing: border-box;
   height: min(680px, calc(100vh - 2 * var(--space-6)));
   padding: 14px;
+  overflow: hidden;
 }
 
 .proposal-review[open] {
@@ -127,6 +128,29 @@
 
 .proposal-review .modal-dialog-title {
   margin: 0;
+}
+
+/* Close and decisions stay outside the scrollable review body. */
+.proposal-review > .modal-dialog-title,
+.proposal-review > .proposal-review-footer {
+  flex: 0 0 auto;
+}
+
+.proposal-review-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+}
+
+.proposal-review-body > :not(.proposal-review-content, .proposal-unavailable) {
+  flex: 0 0 auto;
+}
+
+.proposal-review-body > .proposal-review-content {
+  min-height: 120px;
 }
 
 .proposal-review-header {
@@ -337,6 +361,15 @@
   z-index: var(--z-lifted);
   overflow: hidden;
   pointer-events: none;
+}
+
+.transcript-suggestion {
+  padding-block: 6px;
+  pointer-events: auto;
+}
+
+.transcript-suggestion .proposal-card {
+  padding: 8px 10px;
 }
 .reader-suggestion-actions {
   display: flex;

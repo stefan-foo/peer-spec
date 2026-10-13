@@ -1,62 +1,96 @@
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Button, InlineNotice } from "../../components";
+import type { Message } from "../../generated/bindings";
+import type { ContentSuggestions } from "../reader/ContentSurface";
 import { FullReviewDialog } from "./FullReviewDialog";
+import { passageId } from "./inlineReviewModel";
 import { SuggestionCard, type SuggestionResolution } from "./SuggestionCard";
+import { transcriptSuggestions } from "./transcriptSuggestions";
 import { useDiscussionReview } from "./useDiscussionReview";
 
 /**
- * The suggestions of one discussion, between its transcript and its composer, in creation order
- * (`ConversationTranscript`'s proposal rows). The transcript is one content surface, so the cards
- * follow it instead of sitting between its messages (DESIGN.md 43). Each is a one-line record
- * with Show in document and Review exact source. "More suggestions" loads the history between
- * the first page and the newest suggestion; exact-source review opens one suggestion as a whole. Shows
- * nothing while the discussion has none.
+ * Places review records after their original messages in the shared transcript. The core owns
+ * placement and decision state; React owns the measured controls over reserved renderer slots.
+ * Missing-message records, load failures and history paging remain reachable in the footer.
  */
-export function ProposalSuggestions({
-  conversationId,
-  presentation,
-  resolution,
-}: {
-  conversationId: string;
-  presentation: "pane" | "inline" | "page";
-  resolution: SuggestionResolution | null;
-}): ReactElement | null {
+export function useTranscriptSuggestions(
+  conversationId: string | null,
+  messages: readonly Message[],
+  presentation: "pane" | "page",
+  resolution: SuggestionResolution | null,
+) {
   const state = useDiscussionReview(conversationId);
   const { review } = state;
   const [reviewing, setReviewing] = useState<string | null>(null);
-  if (review === null || (state.rows.length === 0 && state.loadFailure === null)) return null;
-  return (
-    <div
-      className="proposal-suggestions"
-      data-presentation={presentation}
-      role="region"
-      aria-label="Suggestions"
-    >
-      {state.loadFailure !== null && (
-        <InlineNotice title="Couldn’t load the suggestions">{state.loadFailure}</InlineNotice>
-      )}
-      {state.rows.map((row) => (
-        <SuggestionCard
-          key={row.proposal_id}
-          row={row}
-          view={state}
-          review={review}
-          resolution={resolution}
-          onFullReview={setReviewing}
-        />
-      ))}
-      {state.hasMore && (
-        <Button
-          size="small"
-          onClick={() => {
-            review.nextPage();
-          }}
+  const [heights, setHeights] = useState<ReadonlyMap<string, number>>(new Map());
+  const placement = useMemo(() => transcriptSuggestions(messages, state.rows), [messages, state.rows]);
+  const measure = useCallback((id: string, height: number) => {
+    setHeights((current) => {
+      if (current.get(id) === height) return current;
+      return new Map(current).set(id, height);
+    });
+  }, []);
+  const suggestions: ContentSuggestions = {
+    slots:
+      review === null
+        ? []
+        : placement.placed.map(({ row, spanIndex }) => ({
+            id: passageId(row.proposal_id, "transcript", "record"),
+            spanIndex,
+            markup: "",
+            controlsHeight: heights.get(row.proposal_id) ?? 100,
+            controls: (
+              <MeasuredSuggestion key={row.proposal_id} id={row.proposal_id} onMeasure={measure}>
+                <SuggestionCard
+                  row={row}
+                  view={state}
+                  review={review}
+                  resolution={resolution}
+                  onFullReview={setReviewing}
+                />
+              </MeasuredSuggestion>
+            ),
+          })),
+    reveal: null,
+    onRevealed: () => undefined,
+  };
+  const hasFooter = state.loadFailure !== null || placement.unplaced.length > 0 || state.hasMore;
+  const footer = (
+    <>
+      {hasFooter && review !== null && (
+        <div
+          className="proposal-suggestions"
+          data-presentation={presentation}
+          role="region"
+          aria-label="Suggestions"
         >
-          More suggestions
-        </Button>
+          {state.loadFailure !== null && (
+            <InlineNotice title="Couldn’t load the suggestions">{state.loadFailure}</InlineNotice>
+          )}
+          {placement.unplaced.map((row) => (
+            <SuggestionCard
+              key={row.proposal_id}
+              row={row}
+              view={state}
+              review={review}
+              resolution={resolution}
+              onFullReview={setReviewing}
+            />
+          ))}
+          {state.hasMore && (
+            <Button
+              size="small"
+              onClick={() => {
+                review.nextPage();
+              }}
+            >
+              More suggestions
+            </Button>
+          )}
+        </div>
       )}
-      {reviewing !== null && (
+      {reviewing !== null && review !== null && (
         <FullReviewDialog
           proposalId={reviewing}
           view={state}
@@ -66,6 +100,38 @@ export function ProposalSuggestions({
           }}
         />
       )}
+    </>
+  );
+  return { messageSpans: placement.spans, suggestions, footer };
+}
+
+/** Reserves the complete card height at the current pane width, including wrapped actions and notices. */
+function MeasuredSuggestion({
+  id,
+  onMeasure,
+  children,
+}: {
+  id: string;
+  onMeasure: (id: string, height: number) => void;
+  children: ReactElement;
+}) {
+  const element = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const node = element.current;
+    if (node === null) return;
+    const measure = () => {
+      onMeasure(id, Math.ceil(node.getBoundingClientRect().height));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+    };
+  }, [id, onMeasure]);
+  return (
+    <div ref={element} className="transcript-suggestion">
+      {children}
     </div>
   );
 }

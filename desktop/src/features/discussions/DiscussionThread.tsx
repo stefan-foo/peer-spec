@@ -11,7 +11,7 @@ import {
 } from "../../components";
 import { startOfLocalDay } from "../../components/localTime";
 import { useOpenDocument } from "../../app/OpenDocuments";
-import type { Conversation, DiscussionAnchor } from "../../generated/bindings";
+import type { Conversation, DiscussionAnchor, Message } from "../../generated/bindings";
 import { retryMessage } from "../../ipc/collaboration";
 import {
   exportDiscussion,
@@ -31,7 +31,7 @@ import { transcriptKey } from "../reader/readerState";
 import { readingColumnWidth } from "../reader/readingPresentation";
 import { useReadingPreferences } from "../reader/useReadingPreferences";
 import { CreationProposals } from "../review/CreationProposals";
-import { ProposalSuggestions } from "../review/ProposalSuggestions";
+import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
 import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
@@ -45,6 +45,8 @@ import { useTranscriptWork } from "./useTranscriptWork";
 
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
+
+const noMessages: readonly Message[] = [];
 
 /** How long "Copied" stays after copying the discussion. */
 const copiedStatusMilliseconds = 2000;
@@ -207,6 +209,20 @@ export function DiscussionThread({
   // The messages keep their identity across a reading that found no change, so the transcript is
   // rendered again only when a message did, or when a new day changes what "today" means.
   const messages = transcript?.messages;
+  const proposals = useTranscriptSuggestions(
+    selectedId,
+    messages ?? noMessages,
+    presentation,
+    conversation === null
+      ? null
+      : {
+          resolved: conversation.resolved,
+          busy: resolving,
+          onToggle: () => {
+            toggleResolved(conversation);
+          },
+        },
+  );
   const now = useMinuteClock();
   const day = startOfLocalDay(now.getTime());
   const content = useMemo(
@@ -215,9 +231,9 @@ export function DiscussionThread({
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, new Date(day), work?.work),
+            markup: transcriptMarkup(messages, new Date(day), work?.work, proposals.messageSpans),
           },
-    [selectedId, messages, day, work?.work],
+    [selectedId, messages, day, work?.work, proposals.messageSpans],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -465,7 +481,6 @@ export function DiscussionThread({
     >
       <ThreadBar
         panel={panel}
-        onShowInDocument={showInDocument}
         title={
           renaming !== null ? (
             <form
@@ -621,6 +636,7 @@ export function DiscussionThread({
           onEscape={panel?.onBack}
           onFindTarget={setFindTarget}
           startAt="end"
+          suggestions={proposals.suggestions}
           onEndInView={setEndVisible}
         />
       </div>
@@ -647,21 +663,7 @@ export function DiscussionThread({
         </ul>
       )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
-      <ProposalSuggestions
-        conversationId={selectedId}
-        presentation={presentation}
-        resolution={
-          conversation === null
-            ? null
-            : {
-                resolved: conversation.resolved,
-                busy: resolving,
-                onToggle: () => {
-                  toggleResolved(conversation);
-                },
-              }
-        }
-      />
+      {proposals.footer}
       <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
       {editing && editable !== undefined && (
         <EditMessageDialog

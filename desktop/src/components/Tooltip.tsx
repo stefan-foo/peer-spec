@@ -14,6 +14,8 @@ const tooltipGap = 6;
 export interface TooltipContent {
   label: string;
   shortcut?: string | undefined;
+  /** Optional presentation for passive descriptions that contain several fields. */
+  bubbleClassName?: string | undefined;
 }
 
 /** The tooltip of one element, from {@link useTooltip}. */
@@ -124,8 +126,20 @@ export function useTooltip(
 
   const bubble = shown
     ? createPortal(
-        <span ref={bubbleRef} id={bubbleId} role="tooltip" className="ps-tooltip">
-          {content.label}
+        <span
+          ref={bubbleRef}
+          id={bubbleId}
+          role="tooltip"
+          className={["ps-tooltip", content.bubbleClassName].filter(Boolean).join(" ")}
+        >
+          {content.label.includes("\n")
+            ? content.label.split("\n").map((line, index) => (
+                <span key={index} className="ps-tooltip-line">
+                  {line}
+                  {"\n"}
+                </span>
+              ))
+            : content.label}
           {content.shortcut === undefined ? null : (
             <span className="ps-tooltip-shortcut">{content.shortcut}</span>
           )}
@@ -146,10 +160,11 @@ export interface TooltipProps<Anchor extends HTMLElement = HTMLButtonElement> ex
 export function Tooltip<Anchor extends HTMLElement = HTMLButtonElement>({
   label,
   shortcut,
+  bubbleClassName,
   children,
 }: TooltipProps<Anchor>): ReactElement {
   const anchor = useRef<Anchor | null>(null);
-  const { describedBy, bubble } = useTooltip(anchor, { label, shortcut });
+  const { describedBy, bubble } = useTooltip(anchor, { label, shortcut, bubbleClassName });
   return (
     <>
       {children({ ref: anchor, describedBy })}

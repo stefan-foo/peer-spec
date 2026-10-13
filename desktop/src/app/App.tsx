@@ -32,7 +32,6 @@ import { DocumentBar } from "./DocumentBar";
 import { RegionDivider } from "./RegionDivider";
 import { useRegionCycling } from "./regionCycle";
 import { SidebarTitleBar, TitleBar } from "./TitleBar";
-import { ThemeMenu } from "./ThemeMenu";
 import { windowChromeFor } from "./windowChrome";
 import { commandShortcutLabel, useAppCommand, useAppCommandSources } from "./appCommands";
 import { type WorkspaceLayout, useWorkspaceLayout } from "./useWorkspaceLayout";
@@ -402,22 +401,13 @@ function Workbench({
           pinDisabled={effective.navigator.temporarilyUnpinned}
           onNavigatorPinnedChange={layout.setNavigatorPinned}
           footerTrailing={
-            <>
-              <ThemeMenu appearance={appearance} />
-              {/* macOS opens Settings from the app menu; elsewhere the gear ends the footer (prototype `.nav-foot`). */}
-              {currentPlatform !== "macos" && (
-                <>
-                  <span className="sidebar-footer-spacer" />
-                  <IconButton
-                    variant="toolbar"
-                    label="Settings"
-                    shortcut={commandShortcutLabel("open_settings")}
-                    icon={<Icon name="settings" />}
-                    onClick={openSettings}
-                  />
-                </>
-              )}
-            </>
+            <IconButton
+              variant="toolbar"
+              label="Settings"
+              shortcut={commandShortcutLabel("open_settings")}
+              icon={<Icon name="settings" />}
+              onClick={openSettings}
+            />
           }
         />
       </div>
