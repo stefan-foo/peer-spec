@@ -213,7 +213,7 @@ pub struct ProposalCurrentFile {
 
 /// One captured or affected source file: path, content digest, identity and size.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct SourceEntry {
+pub(crate) struct SourceEntry {
     pub relative_path: String,
     pub digest: String,
     pub identity: String,

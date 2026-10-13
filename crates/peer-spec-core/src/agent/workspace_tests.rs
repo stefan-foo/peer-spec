@@ -1,0 +1,563 @@
+//! Workspace synchronization and derivation on real folders (SPEC-016 T1): resets, discards,
+//! all-or-nothing re-apply, recreation, link refusal and the derivation walk's exclusions.
+use super::*;
+use crate::Workbench;
+
+/// A live specification, a disposable data directory with its object store, and one context.
+struct Fixture {
+    root: PathBuf,
+    app: Workbench,
+    specification: SpecificationRoot,
+    context_id: String,
+    owner: WorkspaceOwner,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let root = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-spec-workspace-{}", uuid::Uuid::new_v4()));
+        let spec = root.join("spec");
+        std::fs::create_dir_all(spec.join("adrs")).unwrap();
+        std::fs::create_dir_all(spec.join(".peer-spec")).unwrap();
+        std::fs::create_dir_all(spec.join(".git")).unwrap();
+        std::fs::write(spec.join("requirements.md"), "# Requirements\n").unwrap();
+        std::fs::write(spec.join("design.md"), "# Design\n").unwrap();
+        std::fs::write(spec.join("adrs/001.md"), "# ADR 1\n").unwrap();
+        std::fs::write(spec.join(".peer-spec/state.json"), "{}").unwrap();
+        std::fs::write(spec.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        let app = Workbench::new(root.join("state").to_str().unwrap()).unwrap();
+        let (path, identity) = files::canonical_directory(&spec).unwrap();
+        Self {
+            root,
+            app,
+            specification: SpecificationRoot {
+                specification_id: uuid::Uuid::new_v4().to_string(),
+                path,
+                identity,
+            },
+            context_id: uuid::Uuid::new_v4().to_string(),
+            owner: WorkspaceOwner::Conversation(uuid::Uuid::new_v4().to_string()),
+        }
+    }
+
+    fn data(&self) -> &Path {
+        self.app.core.directory()
+    }
+
+    fn prepare(
+        &self,
+        record: Option<WorkspaceRecord>,
+        pending: Option<&PendingEntries>,
+    ) -> Preparation {
+        let preparation = prepare(
+            self.data(),
+            PreparationRequest {
+                context_id: &self.context_id,
+                owner: &self.owner,
+                record,
+                specification: &self.specification,
+                pending,
+                refine: None,
+            },
+            self.app.core.objects(),
+            &Cancellation::new(),
+        )
+        .unwrap();
+        finish_preparation(&preparation).unwrap();
+        preparation
+    }
+
+    fn derive(&self, record: &WorkspaceRecord) -> Derivation {
+        derive(
+            self.data(),
+            record,
+            &record.base_revision,
+            &record.root_identity,
+            self.app.core.objects(),
+            &Cancellation::new(),
+        )
+        .unwrap()
+    }
+
+    /// The context's copy: the turns' working directory.
+    fn copy(&self) -> PathBuf {
+        working_directory(self.data(), &self.context_id).unwrap()
+    }
+
+    fn workspace(&self, relative: &str) -> PathBuf {
+        self.copy().join(relative)
+    }
+
+    fn spec(&self, relative: &str) -> PathBuf {
+        self.specification.path.join(relative)
+    }
+
+    fn write(&self, relative: &str, text: &str) {
+        let path = self.workspace(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read(&self, relative: &str) -> String {
+        std::fs::read_to_string(self.workspace(relative)).unwrap()
+    }
+
+    /// The record after a turn published `entries` as the pending proposal `proposal_id`.
+    fn collected(
+        &self,
+        record: &WorkspaceRecord,
+        entries: Vec<Entry>,
+    ) -> (WorkspaceRecord, PendingEntries) {
+        let proposal_id = uuid::Uuid::new_v4().to_string();
+        let mut record = record.clone();
+        record.settled = SettledState::Collected;
+        record.proposal_id = Some(proposal_id.clone());
+        (
+            record,
+            PendingEntries {
+                proposal_id,
+                entries,
+            },
+        )
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn entries(derivation: Derivation) -> Vec<Entry> {
+    match derivation.proposal {
+        DerivedProposal::Entries(entries) => entries,
+        other => panic!("unexpected derivation: {other:?}"),
+    }
+}
+
+fn discarded(notes: &[Note]) -> Vec<String> {
+    notes
+        .iter()
+        .find_map(|note| match note {
+            Note::Discarded { paths } => Some(paths.clone()),
+            _ => None,
+        })
+        .unwrap_or_default()
+}
+
+fn digest(text: &str) -> String {
+    files::digest(text.as_bytes())
+}
+
+#[test]
+fn reset_from_empty_copies_the_complete_inventory() {
+    let fixture = Fixture::new();
+    let preparation = fixture.prepare(None, None);
+    assert!(preparation.notes.is_empty());
+    let record = &preparation.record;
+    assert_eq!(record.settled, SettledState::Synced);
+    assert!(!record.carried);
+    let paths: Vec<_> = record.base.iter().map(|e| e.relative_path.as_str()).collect();
+    assert_eq!(paths, ["adrs/001.md", "design.md", "requirements.md"]);
+    assert_eq!(record.base_revision, crate::review::base_revision(&record.base));
+    assert_eq!(record.root_identity, fixture.specification.identity);
+    for entry in &record.base {
+        assert_eq!(
+            std::fs::read(fixture.workspace(&entry.relative_path)).unwrap(),
+            std::fs::read(fixture.spec(&entry.relative_path)).unwrap()
+        );
+        assert!(
+            crate::storage::object_path(fixture.data(), &entry.digest)
+                .unwrap()
+                .exists(),
+            "base objects are installed"
+        );
+    }
+    assert_eq!(preparation.working_directory, fixture.copy());
+
+    // Unchanged on both sides: the copy is continued as it is.
+    let continued = fixture.prepare(Some(preparation.record.clone()), None);
+    assert!(continued.notes.is_empty());
+    assert!(continued.trash.is_none());
+    assert_eq!(continued.record, preparation.record);
+}
+
+#[test]
+fn reset_reports_changed_added_and_removed_files_as_discarded() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("design.md", "# Stray edit\n");
+    fixture.write("notes/new.md", "# Stray file\n");
+    std::fs::remove_file(fixture.workspace("adrs/001.md")).unwrap();
+    // An external edit of the specification is synchronized, not discarded.
+    std::fs::write(fixture.spec("requirements.md"), "# Requirements v2\n").unwrap();
+
+    let preparation = fixture.prepare(Some(record), None);
+    assert_eq!(
+        preparation.notes,
+        [Note::Discarded {
+            paths: vec![
+                "adrs/001.md".into(),
+                "design.md".into(),
+                "notes/new.md".into()
+            ]
+        }]
+    );
+    assert_eq!(fixture.read("design.md"), "# Design\n");
+    assert_eq!(fixture.read("adrs/001.md"), "# ADR 1\n");
+    assert_eq!(fixture.read("requirements.md"), "# Requirements v2\n");
+    assert!(!fixture.workspace("notes").exists());
+    assert!(!preparation.trash.unwrap().exists(), "trash is removed");
+    assert_eq!(preparation.record.settled, SettledState::Synced);
+}
+
+#[test]
+fn peer_spec_and_git_folders_are_never_copied() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    assert!(!fixture.workspace(".peer-spec").exists());
+    assert!(!fixture.workspace(".git").exists());
+    assert!(record
+        .base
+        .iter()
+        .all(|entry| !entry.relative_path.starts_with('.')));
+}
+
+#[test]
+fn workspace_links_and_hard_links_are_refused_and_reported() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    std::fs::remove_file(fixture.workspace("design.md")).unwrap();
+    std::fs::hard_link(fixture.spec("design.md"), fixture.workspace("design.md")).unwrap();
+    crate::platform::symlink(fixture.spec("requirements.md"), fixture.workspace("link.md"))
+        .unwrap();
+
+    let derivation = fixture.derive(&record);
+    let mut excluded: Vec<_> = derivation
+        .excluded
+        .iter()
+        .map(|e| (e.relative_path.as_str(), e.reason))
+        .collect();
+    excluded.sort_by_key(|(path, _)| *path);
+    assert_eq!(
+        excluded,
+        [
+            ("design.md", ExcludedReason::Link),
+            ("link.md", ExcludedReason::Link)
+        ]
+    );
+    assert!(entries(derivation).is_empty(), "a linked base file is not deleted");
+
+    let preparation = fixture.prepare(Some(record), None);
+    assert_eq!(discarded(&preparation.notes), ["design.md", "link.md"]);
+    assert!(!fixture.workspace("link.md").exists());
+    let copy = files::open_relative(
+        &files::open_root(&fixture.copy(), None).unwrap(),
+        &SpecPath::name("design.md").unwrap(),
+        false,
+    )
+    .unwrap();
+    assert_eq!(platform::link_count(&copy).unwrap(), 1);
+    // The live files were never written through the links.
+    assert_eq!(
+        std::fs::read_to_string(fixture.spec("design.md")).unwrap(),
+        "# Design\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(fixture.spec("requirements.md")).unwrap(),
+        "# Requirements\n"
+    );
+}
+
+#[test]
+fn stopped_turn_edits_are_discarded_and_pending_entries_kept() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("design.md", "# Design, revised\n");
+    fixture.write("adrs/004-x.md", "# ADR 4\n");
+    let (record, pending) = fixture.collected(&record, entries(fixture.derive(&record)));
+
+    // The revision turn is stopped midway with unfinished edits.
+    fixture.write("requirements.md", "# Half done\n");
+    fixture.write("adrs/004-x.md", "# ADR 4, half done\n");
+    let preparation = fixture.prepare(Some(record), Some(&pending));
+    assert_eq!(
+        discarded(&preparation.notes),
+        ["adrs/004-x.md", "requirements.md"]
+    );
+    assert!(preparation.notes.contains(&Note::Reapplied {
+        proposal_id: pending.proposal_id.clone(),
+        paths: vec!["adrs/004-x.md".into(), "design.md".into()],
+    }));
+    assert_eq!(fixture.read("design.md"), "# Design, revised\n");
+    assert_eq!(fixture.read("adrs/004-x.md"), "# ADR 4\n");
+    assert_eq!(fixture.read("requirements.md"), "# Requirements\n");
+    assert_eq!(preparation.record.settled, SettledState::Collected);
+    assert!(preparation.record.carried);
+    assert_eq!(preparation.record.proposal_id, Some(pending.proposal_id));
+}
+
+#[test]
+fn collected_drift_is_detected() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("design.md", "# Design, revised\n");
+    let (record, pending) = fixture.collected(&record, entries(fixture.derive(&record)));
+
+    // Without drift the copy is continued with the pending changes carried.
+    let continued = fixture.prepare(Some(record.clone()), Some(&pending));
+    assert!(continued.notes.is_empty());
+    assert!(continued.record.carried);
+    assert_eq!(continued.record.settled, SettledState::Collected);
+
+    // A lingering script writes after derivation (SCN-324).
+    fixture.write("design.md", "# Written after the turn\n");
+    let preparation = fixture.prepare(Some(record), Some(&pending));
+    assert_eq!(discarded(&preparation.notes), ["design.md"]);
+    assert_eq!(fixture.read("design.md"), "# Design, revised\n");
+    assert!(preparation.record.carried);
+}
+
+#[test]
+fn a_moved_target_blocks_every_reapply() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("design.md", "# Design, revised\n");
+    fixture.write("adrs/004-x.md", "# ADR 4\n");
+    let (record, pending) = fixture.collected(&record, entries(fixture.derive(&record)));
+    std::fs::write(fixture.spec("design.md"), "# Design, edited by the user\n").unwrap();
+
+    let preparation = fixture.prepare(Some(record), Some(&pending));
+    assert_eq!(
+        preparation.notes,
+        [Note::NotReapplied {
+            proposal_id: pending.proposal_id,
+            blocking: vec!["design.md".into()],
+            skipped: vec!["adrs/004-x.md".into()],
+        }]
+    );
+    assert_eq!(fixture.read("design.md"), "# Design, edited by the user\n");
+    assert!(!fixture.workspace("adrs/004-x.md").exists());
+    assert_eq!(preparation.record.settled, SettledState::Synced);
+    assert!(!preparation.record.carried);
+    assert_eq!(preparation.record.proposal_id, None);
+}
+
+#[test]
+fn a_missing_workspace_is_recreated() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    std::fs::remove_dir_all(fixture.copy()).unwrap();
+    let preparation = fixture.prepare(Some(record.clone()), None);
+    assert_eq!(preparation.notes, [Note::Recreated]);
+    assert_eq!(fixture.read("design.md"), "# Design\n");
+
+    // A file in place of the copy is moved aside unopened and the copy recreated.
+    std::fs::remove_dir_all(fixture.copy()).unwrap();
+    std::fs::write(fixture.copy(), "not a folder").unwrap();
+    let preparation = fixture.prepare(Some(record.clone()), None);
+    assert_eq!(preparation.notes, [Note::Recreated]);
+    assert_eq!(fixture.read("adrs/001.md"), "# ADR 1\n");
+
+    // An unverifiable record is synchronized even when its files look right.
+    let mut unverifiable = preparation.record;
+    unverifiable.settled = SettledState::Unverifiable;
+    let preparation = fixture.prepare(Some(unverifiable), None);
+    assert!(preparation.notes.is_empty());
+    assert_eq!(preparation.record.settled, SettledState::Synced);
+}
+
+#[test]
+fn a_crash_before_the_record_write_leaves_the_previous_record() {
+    let fixture = Fixture::new();
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch("PRAGMA foreign_keys=OFF;")
+        .unwrap();
+    connection.execute_batch(SCHEMA).unwrap();
+    let mut first = fixture.prepare(None, None).record;
+    first.notes = vec![Note::Rejected {
+        proposal_id: "p1".into(),
+    }];
+    store(&connection, &first).unwrap();
+    assert_eq!(load(&connection, &fixture.context_id).unwrap(), Some(first.clone()));
+
+    std::fs::write(fixture.spec("design.md"), "# Design v2\n").unwrap();
+    let interrupted = fixture.prepare(load(&connection, &fixture.context_id).unwrap(), None);
+    assert_ne!(interrupted.record.base, first.base);
+    // The process ends before the capture-publication transaction writes the record.
+    drop(interrupted);
+    assert_eq!(load(&connection, &fixture.context_id).unwrap(), Some(first.clone()));
+
+    // The next preparation starts from the previous record; the files the interrupted
+    // synchronization already wrote are not reported as discarded edits.
+    let preparation = fixture.prepare(load(&connection, &fixture.context_id).unwrap(), None);
+    assert_eq!(
+        preparation.notes,
+        [Note::Rejected {
+            proposal_id: "p1".into()
+        }]
+    );
+    assert_eq!(fixture.read("design.md"), "# Design v2\n");
+    store(&connection, &preparation.record).unwrap();
+    assert_eq!(
+        load(&connection, &fixture.context_id).unwrap(),
+        Some(preparation.record)
+    );
+}
+
+#[test]
+fn derivation_reports_each_kind_and_rename() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("design.md", "# Design, revised\n");
+    fixture.write("adrs/004-x.md", "# ADR 4\n");
+    std::fs::remove_file(fixture.workspace("requirements.md")).unwrap();
+    std::fs::rename(
+        fixture.workspace("adrs/001.md"),
+        fixture.workspace("adrs/001-renamed.md"),
+    )
+    .unwrap();
+
+    let derivation = fixture.derive(&record);
+    assert!(derivation.excluded.is_empty());
+    let entry = |path: &str, kind, before: Option<&str>, after: Option<&str>| Entry {
+        relative_path: path.into(),
+        kind,
+        before_digest: before.map(digest),
+        after_digest: after.map(digest),
+    };
+    let derived = entries(derivation);
+    assert_eq!(
+        derived,
+        [
+            entry("adrs/001-renamed.md", EntryKind::Added, None, Some("# ADR 1\n")),
+            entry("adrs/001.md", EntryKind::Deleted, Some("# ADR 1\n"), None),
+            entry("adrs/004-x.md", EntryKind::Added, None, Some("# ADR 4\n")),
+            entry(
+                "design.md",
+                EntryKind::Modified,
+                Some("# Design\n"),
+                Some("# Design, revised\n")
+            ),
+            entry(
+                "requirements.md",
+                EntryKind::Deleted,
+                Some("# Requirements\n"),
+                None
+            ),
+        ]
+    );
+    for after in derived.iter().filter_map(|e| e.after_digest.as_ref()) {
+        assert!(crate::storage::object_path(fixture.data(), after).unwrap().exists());
+    }
+    // A2 JSON: absent digests are omitted.
+    assert_eq!(
+        serde_json::to_value(&derived[2]).unwrap(),
+        serde_json::json!({"relative_path": "adrs/004-x.md", "kind": "Added", "after_digest": digest("# ADR 4\n")})
+    );
+
+    let error = derive(
+        fixture.data(),
+        &record,
+        "another revision",
+        &record.root_identity,
+        fixture.app.core.objects(),
+        &Cancellation::new(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, WorkbenchError::RecoveryRequired(_)), "{error:?}");
+}
+
+#[test]
+fn derivation_excludes_non_text_oversized_and_skipped_folders() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("requirements.md", "# Requirements, revised\n");
+    std::fs::write(fixture.workspace("diagram.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    fixture.write("fix.py", "print('helper')\n");
+    fixture.write("nul.md", "# Text\0with a null byte\n");
+    fixture.write("big.md", &"x".repeat(files::TEXT_LIMIT as usize + 1));
+    fixture.write(".git/HEAD", "ref: refs/heads/main\n");
+
+    let derivation = fixture.derive(&record);
+    let mut excluded: Vec<_> = derivation
+        .excluded
+        .iter()
+        .map(|e| (e.relative_path.as_str(), e.reason))
+        .collect();
+    excluded.sort_by_key(|(path, _)| *path);
+    assert_eq!(
+        excluded,
+        [
+            (".git", ExcludedReason::SkippedFolder),
+            ("big.md", ExcludedReason::TooLarge),
+            ("diagram.png", ExcludedReason::NotText),
+            ("fix.py", ExcludedReason::NotText),
+            ("nul.md", ExcludedReason::NotText),
+        ]
+    );
+    let derived = entries(derivation);
+    assert_eq!(derived.len(), 1);
+    assert_eq!(derived[0].relative_path, "requirements.md");
+    assert_eq!(derived[0].kind, EntryKind::Modified);
+}
+
+#[test]
+fn derivation_over_bounds_is_too_large() {
+    let fixture = Fixture::new();
+    let record = fixture.prepare(None, None).record;
+    let text = "y".repeat(1_500_000);
+    for name in ["a.md", "b.md", "c.md"] {
+        fixture.write(name, &text);
+    }
+    assert_eq!(
+        fixture.derive(&record).proposal,
+        DerivedProposal::TooLarge {
+            entry_count: 3,
+            after_text_bytes: 4_500_000,
+        }
+    );
+}
+
+#[test]
+fn forgetting_a_closed_context_removes_its_workspace_record_and_files() {
+    let fixture = Fixture::new();
+    let connection = Connection::open_in_memory().unwrap();
+    connection
+        .execute_batch("PRAGMA foreign_keys=OFF;")
+        .unwrap();
+    connection.execute_batch(SCHEMA).unwrap();
+    store(&connection, &fixture.prepare(None, None).record).unwrap();
+    forget(&connection, &fixture.context_id).unwrap();
+    remove_files(fixture.data(), &fixture.context_id).unwrap();
+    assert!(load(&connection, &fixture.context_id).unwrap().is_none());
+    assert!(!fixture.copy().parent().unwrap().exists());
+    // Removing again finds nothing to remove.
+    remove_files(fixture.data(), &fixture.context_id).unwrap();
+    assert!(fixture.spec("design.md").exists());
+}
+
+/// The notes keep the A7 JSON shape that the turn context carries to the agent.
+#[test]
+fn workspace_notes_keep_their_json_shape() {
+    let json = serde_json::json!([
+        {"kind": "Accepted", "proposal_id": "p1", "paths": ["design.md"]},
+        {"kind": "PartlyAccepted", "proposal_id": "p2", "kept": ["design.md"], "remaining": ["adrs/004-x.md"]},
+        {"kind": "Rejected", "proposal_id": "p3"},
+        {"kind": "AlreadySatisfied", "proposal_id": "p4"},
+        {"kind": "Conflicted", "proposal_id": "p5", "paths": ["tasks.md"]},
+        {"kind": "Reverted", "proposal_id": "p6", "inverse_id": "p7"},
+        {"kind": "RecoveryResolved", "proposal_id": "p8", "action": "Revert"},
+        {"kind": "HostDecided", "proposal_id": "p9", "accepted": false},
+        {"kind": "Excluded", "files": [{"relative_path": "diagram.png", "reason": "NotText"}]},
+        {"kind": "Discarded", "paths": ["requirements.md"]},
+        {"kind": "Reapplied", "proposal_id": "p10", "paths": ["design.md"]},
+        {"kind": "NotReapplied", "proposal_id": "p10", "blocking": ["design.md"], "skipped": ["adrs/004-x.md"]},
+        {"kind": "Recreated"},
+        {"kind": "MayContainRejected", "proposal_id": "p3"}
+    ]);
+    let notes: Vec<Note> = serde_json::from_value(json.clone()).unwrap();
+    assert_eq!(notes.len(), 14);
+    assert_eq!(serde_json::to_value(&notes).unwrap(), json);
+}

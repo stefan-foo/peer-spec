@@ -38,6 +38,7 @@ mod text_edits;
 mod types;
 mod usage;
 mod work_steps;
+pub(crate) mod workspace;
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
