@@ -1,0 +1,1085 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Offline copy of the SPEC-018 design proposal; published at [private design reference removed] (private). The specification wins where they differ (e.g. the model picker is unchanged). -->
+</head>
+<body>
+<title>Peer Spec people and joining</title>
+<style>
+/* Layout: a reading column of proposals, each followed by a live mock rendered with the app's own tokens. */
+:root{
+  --bg:#eef0f3; --paper:#ffffff; --chrome:#f5f6f8; --raised:#ffffff;
+  --text:#1c1e22; --muted:#5d636d; --faint:#8a9099; --line:#dcdfe4; --hover:rgba(20,30,50,.05);
+  --accent:#0b62d6; --accent-on:#ffffff; --accent-soft:#e3eefc;
+  --attention:#d93636; --attention-soft:#fcebeb; --ok:#1f8a4c;
+  --p1:#0b62d6; --p2:#b4469a; --p3:#1f8a6a; --p4:#0e8a9e; --agent:#6b5bd6;
+  --font-ui:"Segoe UI Variable Text","Segoe UI",-apple-system,BlinkMacSystemFont,system-ui,sans-serif;
+  --font-mono:"Cascadia Mono",ui-monospace,"SF Mono",Consolas,monospace;
+  --shadow:0 8px 28px rgba(20,30,50,.16),0 1px 3px rgba(20,30,50,.1);
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#141518; --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32;
+  --text:#e7e8eb; --muted:#a3a8b1; --faint:#7b818b; --line:#34363c; --hover:rgba(255,255,255,.06);
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1d3150;
+  --attention:#ff6b6b; --attention-soft:#3a1e20; --ok:#4cc47e;
+  --p1:#4a9bff; --p2:#e27ccb; --p3:#4cc7a2; --p4:#4fc8db; --agent:#a597ff;
+  --shadow:0 8px 28px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4); color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#141518; --paper:#1b1c1f; --chrome:#222327; --raised:#2b2d32;
+  --text:#e7e8eb; --muted:#a3a8b1; --faint:#7b818b; --line:#34363c; --hover:rgba(255,255,255,.06);
+  --accent:#4a9bff; --accent-on:#08162b; --accent-soft:#1d3150;
+  --attention:#ff6b6b; --attention-soft:#3a1e20; --ok:#4cc47e;
+  --p1:#4a9bff; --p2:#e27ccb; --p3:#4cc7a2; --p4:#4fc8db; --agent:#a597ff;
+  --shadow:0 8px 28px rgba(0,0,0,.5),0 1px 3px rgba(0,0,0,.4); color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--text);font-family:var(--font-ui);font-size:14px;line-height:1.55;padding-inline:16px;padding-block:32px 64px}
+main{max-width:980px;margin:0 auto;display:grid;gap:48px}
+.prose{max-width:68ch}
+h1{font-size:28px;line-height:1.2;margin:0 0 8px;text-wrap:balance;letter-spacing:-.01em}
+h2{font-size:20px;margin:0 0 6px;text-wrap:balance}
+h3{font-size:15px;margin:20px 0 6px}
+p{margin:0 0 10px}
+.lede{color:var(--muted);font-size:15px}
+.eyebrow{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600;margin-bottom:6px}
+ul.tight{margin:6px 0 10px;padding-left:20px} ul.tight li{margin:3px 0}
+code{font-family:var(--font-mono);font-size:12.5px;background:var(--chrome);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.rec{display:inline-block;font-size:11px;font-weight:600;color:var(--ok);border:1px solid currentColor;border-radius:999px;padding:0 8px;margin-left:6px;vertical-align:2px}
+.gap{border-left:3px solid var(--attention);background:var(--attention-soft);padding:10px 14px;border-radius:0 6px 6px 0;margin:10px 0}
+
+/* stage: a framed area holding mocks */
+.stage{background:var(--chrome);border:1px solid var(--line);border-radius:10px;padding:20px;overflow-x:auto}
+.stage-row{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
+.cap{font-size:12px;color:var(--muted);margin-top:8px;max-width:60ch}
+
+/* mock app chrome */
+.win{background:var(--paper);border:1px solid var(--line);border-radius:8px;overflow:hidden;min-width:0;font-size:13px;box-shadow:0 1px 2px rgba(0,0,0,.05)}
+.titlebar{display:flex;align-items:center;gap:8px;height:38px;padding:0 10px;background:var(--chrome);border-bottom:1px solid var(--line);font-size:12px;white-space:nowrap}
+.dots{display:flex;gap:6px;margin-right:6px}.dots i{width:10px;height:10px;border-radius:50%;background:var(--line);display:block}
+.crumb{color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.search{flex:1;max-width:240px;height:24px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--faint);display:flex;align-items:center;padding:0 8px;margin-left:auto}
+.btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 9px;border-radius:6px;border:1px solid var(--line);background:var(--raised);color:var(--text);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap;position:relative}
+.btn:hover{background:var(--hover)}
+.btn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
+.btn.attn{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+.split{display:inline-flex}
+.split .btn:first-child{border-radius:6px 0 0 6px}
+.split .btn:last-child{border-radius:0 6px 6px 0;margin-left:-1px;padding:0 6px}
+.btn.quiet{border-color:transparent;background:transparent}
+.badge{min-width:16px;height:16px;border-radius:8px;background:var(--attention);color:#fff;font-size:10px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;padding:0 4px;font-variant-numeric:tabular-nums}
+.pulse{position:absolute;top:-3px;right:-3px;width:8px;height:8px;border-radius:50%;background:var(--attention);box-shadow:0 0 0 2px var(--chrome)}
+@media (prefers-reduced-motion:no-preference){.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;background:var(--attention);animation:ping 1.8s ease-out infinite}}
+@keyframes ping{0%{transform:scale(1);opacity:.7}100%{transform:scale(2.6);opacity:0}}
+.av{width:22px;height:22px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:#fff;flex:none;position:relative}
+.av.lg{width:28px;height:28px;font-size:11px}
+.av.c1{background:var(--p1)}.av.c2{background:var(--p2)}.av.c3{background:var(--p3)}.av.c4{background:var(--p4)}.av.ag{background:var(--agent)}
+.av .on{position:absolute;right:-1px;bottom:-1px;width:8px;height:8px;border-radius:50%;background:var(--ok);box-shadow:0 0 0 2px var(--chrome)}
+.avrow{display:flex}.avrow .av{margin-left:-5px;box-shadow:0 0 0 2px var(--chrome)}.avrow .av:first-child{margin-left:0}
+.ico{width:12px;height:12px;flex:none}
+
+/* popover */
+.pop{background:var(--raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);width:340px;max-width:100%;font-size:13px}
+.pop-h{display:flex;align-items:center;justify-content:space-between;padding:10px 12px 6px;font-weight:600}
+.pop-sec{padding:6px 12px 10px;border-top:1px solid var(--line)}
+.pop-sec:first-of-type{border-top:0}
+.lbl{font-size:11px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em;margin:6px 0}
+.req{display:grid;grid-template-columns:auto 1fr;gap:4px 10px;align-items:center;padding:8px;border-radius:8px;background:var(--chrome);border:1px solid var(--line);margin-bottom:6px}
+.req .who{font-weight:600}.req .sub{color:var(--muted);font-size:12px}
+.req .acts{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap;margin-top:4px}
+.code{font-family:var(--font-mono);font-size:15px;letter-spacing:.12em;font-weight:600;font-variant-numeric:tabular-nums}
+.person{display:flex;align-items:center;gap:8px;padding:5px 0}
+.person .meta{color:var(--muted);font-size:12px;margin-left:auto}
+.foot{display:flex;justify-content:space-between;padding:8px 12px;border-top:1px solid var(--line)}
+
+/* toast */
+.toast{display:flex;gap:10px;align-items:center;background:var(--raised);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);padding:10px 12px;width:360px;max-width:100%;font-size:13px}
+.toast .t{flex:1;min-width:0}.toast .t b{display:block}.toast .t span{color:var(--muted);font-size:12px}
+
+/* sidebar / home */
+.side{width:220px;background:var(--chrome);border-right:1px solid var(--line);padding:8px;font-size:12.5px;flex:none}
+.row{display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:6px}
+.row.sel{background:var(--accent-soft)}
+.row .end{margin-left:auto}
+.dot-a{width:7px;height:7px;border-radius:50%;background:var(--attention)}
+.content{flex:1;padding:16px 20px;min-width:0}
+.card-list{border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.card-list .li{display:flex;align-items:center;gap:10px;padding:9px 12px;border-top:1px solid var(--line)}
+.card-list .li:first-child{border-top:0}
+.li .t{flex:1;min-width:0}.li .t b{display:block;font-weight:600}.li .t span{color:var(--muted);font-size:12px}
+.radar{width:14px;height:14px;border-radius:50%;border:2px solid var(--accent);position:relative;flex:none}
+@media (prefers-reduced-motion:no-preference){.radar::after{content:"";position:absolute;inset:-2px;border-radius:50%;border:2px solid var(--accent);animation:ping 2s ease-out infinite}}
+.chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;background:var(--accent-soft);color:var(--text);font-size:12px}
+.spin{width:10px;height:10px;border-radius:50%;border:2px solid var(--accent);border-right-color:transparent}
+@media (prefers-reduced-motion:no-preference){.spin{animation:rot 1s linear infinite}}
+@keyframes rot{to{transform:rotate(360deg)}}
+.field{display:flex;gap:6px;margin-top:6px}.field input{flex:1;min-width:0;height:26px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--text);padding:0 8px;font:inherit;font-size:12px}
+.steps{display:flex;gap:6px;font-size:11.5px;color:var(--muted);margin:2px 0 12px;flex-wrap:wrap}
+.steps span{padding:2px 8px;border-radius:999px;border:1px solid var(--line)}
+.steps span.on{border-color:var(--accent);color:var(--accent);font-weight:600}
+
+/* chat */
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:14px}
+.tab{height:28px;padding:0 12px;border-radius:7px;border:1px solid var(--line);background:var(--raised);color:var(--text);font:inherit;font-size:12.5px;cursor:pointer}
+.tab[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-on)}
+.tab:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.chatwin{max-width:560px}
+.ctl{display:flex;flex-wrap:wrap;gap:16px;align-items:center;margin-bottom:14px}
+.ctl .tabs{margin-bottom:0}
+.ctl .sep{width:1px;height:20px;background:var(--line)}
+/* app window mock, modelled on the real Tauri window: title bar, project sidebar, document, floating discussion panel */
+.appwin{background:var(--paper);border:1px solid var(--line);border-radius:8px;overflow:hidden;font-size:13px;max-width:980px}
+.app-tb{display:flex;align-items:center;gap:10px;height:40px;padding:0 10px;border-bottom:1px solid var(--line);background:var(--chrome);white-space:nowrap;font-size:12.5px}
+.tbi{color:var(--muted);font-size:13px;min-width:16px;text-align:center}
+.app-crumb{color:var(--muted);overflow:hidden;text-overflow:ellipsis;margin-left:110px}
+.app-crumb b{color:var(--text);font-weight:600}
+.app-search{margin-left:auto;display:flex;align-items:center;gap:8px;height:26px;padding:0 6px 0 10px;border:1px solid var(--line);border-radius:6px;background:var(--paper);color:var(--faint);width:260px;flex:none}
+.app-search kbd{margin-left:auto;font-family:inherit;font-size:11px;border:1px solid var(--line);border-radius:4px;padding:0 4px;color:var(--muted)}
+.app-body{display:grid;grid-template-columns:200px minmax(0,1fr);height:540px}
+.app-side{background:var(--chrome);border-right:1px solid var(--line);padding:10px 8px;font-size:12.5px}
+.app-row{padding:5px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.app-row.sel{background:var(--surface-sel,var(--hover));box-shadow:inset 3px 0 0 var(--accent)}
+.app-row.muted{color:var(--muted)}
+.app-group{font-size:11px;color:var(--muted);font-weight:600;padding:10px 8px 4px}
+.app-main{position:relative;min-width:0;overflow:hidden}
+.app-tabs{display:flex;gap:22px;padding:0 20px;height:36px;align-items:center;border-bottom:1px solid var(--line);color:var(--muted);font-size:12.5px}
+.app-tabs .on{color:var(--text);font-weight:600;box-shadow:0 2px 0 var(--text);padding-bottom:8px;margin-top:10px}
+.app-doc{padding:26px 380px 20px 48px;max-width:100%}
+.app-doc h4{font-size:22px;margin:0 0 14px}
+.app-doc h5{font-size:15px;margin:18px 0 6px}
+.app-doc p{margin:0 0 8px;font-size:13.5px}
+.app-doc mark{background:var(--accent-soft);color:var(--text);padding:0 1px}
+.dpanel{position:absolute;top:6px;right:6px;bottom:6px;width:360px;background:var(--paper);border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow);display:flex;flex-direction:column;overflow:hidden}
+.dp-head{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--line);font-size:12.5px}
+.dp-title{font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dpanel #thread{flex:1;overflow-y:auto}
+.dp-comp{border-top:1px solid var(--line);background:var(--chrome);padding:10px;display:grid;gap:8px}
+.dp-input{border:1px solid var(--line);border-radius:8px;background:var(--paper);color:var(--faint);padding:8px 10px;min-height:44px;font-size:12.5px}
+.dp-bar{display:flex;align-items:center;gap:6px}
+.model-pick{margin-left:auto;color:var(--muted);gap:6px}
+.tagchip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 6px 0 3px;border-radius:999px;border:1px solid var(--line);background:var(--paper);font-size:12px;white-space:nowrap}
+.tagchip .av{width:18px;height:18px}
+.tagchip.dim{opacity:.55;border-style:dashed}
+.mlab{font-size:11px;font-weight:600;color:var(--muted);margin-bottom:2px}
+.opt .thread .msg{max-width:100%}
+.atok{display:inline-flex;align-items:center;gap:3px;padding:0 6px 0 2px;border-radius:999px;background:var(--accent-soft);color:var(--text);font-size:11.5px;line-height:18px;vertical-align:1px;white-space:nowrap}
+.atok.person{background:var(--chrome);border:1px solid var(--line)}
+.atok .av{width:14px;height:14px;font-size:8px}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px;align-items:start}
+.opt{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--paper);display:grid;gap:8px;font-size:13px;min-width:0}
+.opt.on{border-color:var(--ok);box-shadow:0 0 0 1px var(--ok)}
+.opt .cap{margin:0}
+.line{font-size:13px;line-height:1.6;color:var(--text)}
+.line .ref{vertical-align:baseline;line-height:1.4}
+.vw{display:inline-block;width:40px;font-size:11px;color:var(--faint)}
+.mn{color:var(--accent);font-weight:600;cursor:pointer;white-space:nowrap}
+.mn:hover{text-decoration:underline}
+.mn.self{background:var(--accent-soft);border-radius:3px;padding:0 2px}
+.pg{font-family:var(--font-mono);font-size:.82em;font-weight:700;margin-right:3px;letter-spacing:-.04em}
+.tagchip .x{color:var(--faint);font-size:10px;cursor:pointer;padding:0 2px}
+.mk{display:inline-block;font-size:10.5px;line-height:1.4;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 4px;margin-right:4px;vertical-align:1px}
+.vC .agent .acts{display:flex;gap:6px}
+.seg span{cursor:default}
+.iconopts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;margin-top:14px}
+.io{display:grid;grid-template-columns:auto 1fr;gap:2px 10px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--paper);font-size:12.5px}
+.io b{font-weight:600}
+.io span:not(.av):not(.av-owner):not(.badge-bot){grid-column:2;color:var(--muted);font-size:12px}
+.io > .av,.io > .av-owner{grid-row:span 2}
+.av-owner{position:relative;display:inline-flex}
+.badge-bot{position:absolute;right:-3px;bottom:-3px;width:10px;height:10px;border-radius:3px;background:var(--text);box-shadow:0 0 0 2px var(--paper)}
+.seg span.off{color:var(--faint);opacity:.6}
+.bub{position:relative}
+.mkg{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:4px;color:#fff;margin-right:4px;vertical-align:-3px;box-shadow:0 0 0 2px var(--paper)}
+.mkg svg{width:10px;height:10px}
+.pgv{font-family:var(--font-mono);font-weight:700;font-size:9.5px;letter-spacing:-.06em;line-height:1}
+.mkg .pgv{font-size:8px}
+.av.lg .pgv{font-size:11px}
+.mkg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.bub .mkg{position:absolute;top:-6px;right:-6px;margin:0}
+.mine .bub .mkg{right:auto;left:-6px}
+.lock{width:14px;height:14px;flex:none;color:var(--muted);display:inline-flex}
+.lock svg{width:12px;height:12px}
+.diff{border:1px solid var(--line);border-radius:8px;overflow:hidden;margin-top:6px;font-size:12px;background:var(--paper)}
+.diff .dh{display:flex;justify-content:space-between;gap:8px;padding:6px 10px;background:var(--chrome);border-bottom:1px solid var(--line);font-family:var(--font-mono);font-size:11.5px}
+.diff .dl{padding:4px 10px;font-family:var(--font-mono);font-size:11.5px;white-space:pre-wrap}
+.diff .del{background:color-mix(in srgb,var(--attention) 12%,transparent)}
+.diff .del::before{content:"− ";color:var(--attention)}
+.diff .add{background:color-mix(in srgb,var(--ok) 14%,transparent)}
+.diff .add::before{content:"+ ";color:var(--ok)}
+.diff .da{display:flex;gap:6px;padding:7px 10px;border-top:1px solid var(--line)}
+.ref{display:inline-block;font-size:11.5px;padding:0 6px;border-radius:5px;background:var(--accent-soft);color:var(--accent);font-weight:600}
+.sugg{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.chipbtn{font:inherit;font-size:12px;height:26px;padding:0 10px;border-radius:999px;border:1px solid var(--line);background:var(--paper);color:var(--text);cursor:pointer}
+.chipbtn:hover{background:var(--hover)}
+.chipbtn:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+/* popped-out window: the discussion alone, centred column */
+.appwin.window-mode .app-side,.appwin.window-mode .app-tabs,.appwin.window-mode .app-doc,.appwin.window-mode .app-search,.appwin.window-mode .app-crumb,.appwin.window-mode .split{display:none}
+.appwin.window-mode .app-body{grid-template-columns:1fr}
+.appwin.window-mode .dpanel{position:static;width:auto;height:100%;border:0;border-radius:0;box-shadow:none}
+.appwin.window-mode #thread,.appwin.window-mode .dp-comp,.appwin.window-mode .typing{width:100%;max-width:680px;margin-inline:auto}
+.appwin.window-mode .dp-comp{background:transparent;border-top:0}
+.panel-mode .vB .msg{max-width:90%}
+.panel-mode .vC .msg.human{max-width:86%}
+@media (max-width:760px){
+  .app-body{grid-template-columns:1fr}
+  .app-side,.app-doc,.app-tabs,.app-search,.app-crumb{display:none}
+  .dpanel{position:static;width:auto;height:100%;border:0;border-radius:0;box-shadow:none}
+}
+.thead{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line);font-size:12px}
+.thead .q{flex:1;min-width:0;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thread{padding:12px;display:flex;flex-direction:column;gap:10px;font-size:13px}
+.typing{color:var(--muted);font-size:12px;padding:0 12px 10px}
+.composer{border-top:1px solid var(--line);padding:8px 12px;color:var(--faint);font-size:12px}
+.msg p{margin:0}
+.who{font-weight:600}
+.meta-s{color:var(--faint);font-size:11px;font-variant-numeric:tabular-nums}
+pre.snip{font-family:var(--font-mono);font-size:11.5px;background:var(--chrome);border:1px solid var(--line);border-radius:6px;padding:6px 8px;margin:6px 0 0;overflow-x:auto;white-space:pre}
+
+/* variant A: flat (today) */
+.vA .msg{border-top:1px solid var(--line);padding-top:8px}
+.vA .msg:first-child{border-top:0}
+.vA .h{display:flex;gap:8px;align-items:baseline}
+.vA .b{margin-top:2px}
+
+/* variant B: bubbles */
+.vB .msg{display:flex;gap:8px;align-items:flex-end;max-width:82%}
+.vB .msg.mine{align-self:flex-end;flex-direction:row-reverse}
+.vB .bub{background:var(--chrome);border-radius:14px 14px 14px 4px;padding:9px 13px;min-width:0}
+.vB .mine .bub{background:var(--accent);color:var(--accent-on);border-radius:14px 14px 4px 14px}
+.vB .mine .meta-s{color:inherit;opacity:.75}
+.vB .msg.cont .av{visibility:hidden}
+.vB .nm{font-size:11.5px;font-weight:600;margin-bottom:1px}
+.vB .agent .bub{border:1px solid var(--line);background:var(--paper)}
+
+/* variant C: hybrid */
+.vC .msg.human{display:flex;gap:8px;align-items:flex-end;max-width:78%}
+.vC .msg.human.mine{align-self:flex-end;flex-direction:row-reverse}
+.vC .human .bub{background:var(--chrome);border-radius:14px 14px 14px 4px;padding:9px 13px;min-width:0}
+.vC .human.mine .bub{background:var(--accent-soft);border-radius:14px 14px 4px 14px}
+.vC .nm{font-size:11.5px;font-weight:600;margin-bottom:1px}
+/* agent answers follow the ChatGPT/Claude group-chat and Slack-app conventions: unboxed full-width text, square app avatar */
+.vC .msg.agent{padding:2px 0;margin-block:8px;position:relative}
+.thread.vB,.thread.vC{gap:20px}
+.ts{position:absolute;right:2px;top:calc(100% + 4px);font-size:10.5px;color:var(--faint);opacity:0;transition:opacity .12s;white-space:nowrap;pointer-events:none}
+.msg:hover .ts,.msg:focus-within .ts,.msg:focus .ts{opacity:1}
+.msg:focus{outline:none}
+.msg:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:8px}
+@media (prefers-reduced-motion:reduce){.ts{transition:none}}
+.vC .agent .h{display:flex;gap:6px;align-items:center;margin-bottom:4px;flex-wrap:wrap}
+.av.bot{border-radius:6px}
+.av.bot svg{width:12px;height:12px}
+.worked{color:var(--muted);font-size:12px;margin:0 0 6px}
+.reason{margin:0 0 6px;font-size:12px;color:var(--muted)}
+.reason summary{cursor:pointer;list-style:none}
+.reason summary::-webkit-details-marker{display:none}
+.reason summary::before{content:"› ";display:inline-block;transition:transform .15s}
+.reason[open] summary::before{transform:rotate(90deg)}
+.reason p{margin:4px 0 0;padding-left:10px;border-left:2px solid var(--line);font-size:12px;color:var(--muted)}
+@media (prefers-reduced-motion:reduce){.reason summary::before{transition:none}}
+.cooking{color:var(--faint);font-size:11.5px;font-variant-numeric:tabular-nums}
+.ring{width:10px;height:10px;border-radius:50%;border:1.5px solid var(--muted);flex:none}
+.owner{font-size:11px;padding:0 6px;border-radius:999px;border:1px solid currentColor}
+.vC .msg.cont .av{visibility:hidden}
+
+/* variant D: lanes, identity color */
+.vD .msg{display:grid;grid-template-columns:3px 1fr;gap:10px}
+.vD .stripe{border-radius:2px;background:var(--c)}
+.vD .h{display:flex;gap:8px;align-items:baseline}
+.vD .who{color:var(--c)}
+.vD .mine-bg{background:var(--accent-soft);border-radius:8px;padding:6px 8px;margin:-6px -8px}
+
+.verdict{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-top:12px}
+.verdict div{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--paper);font-size:13px}
+.verdict b{display:block;margin-bottom:4px}
+table{border-collapse:collapse;font-size:13px;width:100%}
+.tw{overflow-x:auto}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+ol.q{padding-left:20px}ol.q li{margin:6px 0}
+
+/* part 4: agent turn-taking */
+.prop{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:20px;align-items:start;margin-top:22px;padding-top:22px;border-top:1px solid var(--line)}
+@media (max-width:760px){.prop{grid-template-columns:1fr}}
+.prop h3{margin-top:0}
+.pl{font-size:12px;color:var(--muted)}
+.pros{display:grid;gap:4px;font-size:13px;margin-top:8px}
+.pros div::before{content:"+ ";color:var(--ok);font-weight:700}
+.pros div.con::before{content:"− ";color:var(--attention)}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;font-size:11.5px}
+.seg span{padding:2px 8px;border-left:1px solid var(--line)}
+.seg span:first-child{border-left:0}
+.seg span.on{background:var(--accent);color:var(--accent-on)}
+.comp{border-top:1px solid var(--line);padding:8px 12px;display:grid;gap:6px;font-size:12px}
+.comp .in{border:1px solid var(--line);border-radius:7px;padding:6px 8px;color:var(--text);background:var(--paper);min-height:28px}
+.comp .bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.comp .bar .end{margin-left:auto}
+.to{display:inline-flex;align-items:center;gap:4px;padding:1px 7px 1px 2px;border-radius:999px;background:var(--chrome);border:1px solid var(--line);font-size:11.5px}
+.to .av{width:16px;height:16px;font-size:8px}
+.since{display:flex;align-items:center;gap:8px;margin:2px 12px 0;padding:7px 10px;border:1px dashed var(--line);border-radius:8px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+.since .end{margin-left:auto}
+.aside{border-left:1px solid var(--line);background:var(--chrome);padding:10px;display:grid;gap:8px;font-size:12px;align-content:start}
+.aside .lbl{margin:0}
+.draft{border:1px dashed var(--agent);border-radius:8px;padding:8px 10px;background:var(--paper)}
+.draft .acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.suggest{border:1px solid var(--line);border-left:3px solid var(--p2);border-radius:8px;padding:8px 10px;background:var(--paper);font-size:12.5px}
+.suggest .acts{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+.split2{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr)}
+@media (max-width:520px){.split2{grid-template-columns:1fr}}
+.mini .thread{padding:10px 12px;gap:8px}
+.mini .msg p{font-size:12.5px}
+</style>
+
+<main>
+<header class="prose">
+  <div class="eyebrow">Design proposal · desktop app · 14 Oct 2026</div>
+  <h1>People and joining in Peer Spec</h1>
+  <p class="lede">Four changes: make join requests impossible to miss, give joining its own clear entry points next to Share, make it obvious who wrote each chat message, and use one message box that works the same alone and shared, where tagging your agent decides when it takes part. The mocks below use the app's own colors and sizes so you can judge them in light and dark.</p>
+  <div class="gap"><b>The gap today.</b> A pending join request is only visible inside the open Share dialog. The Share button, title bar, sidebar and Home show nothing. A person can stand at your desk waiting while the app looks idle. Joining is reachable through File, a shortcut, the command palette and Home, but nothing near the Share button says it exists.</div>
+</header>
+
+<!-- ============ A ============ -->
+<section>
+  <div class="prose">
+    <div class="eyebrow">Part 1</div>
+    <h2>Someone is asking to join</h2>
+    <p>One request should be visible in three places at once, at increasing distance from where you are working. Each place clears itself once the request is admitted, declined or expires.</p>
+    <ul class="tight">
+      <li><b>On the Share button</b> (always). The button takes the accent tint and shows a red count badge, like an unread badge. The count alone carries the signal; nothing animates. Tooltip: “Mina is asking to join”.</li>
+      <li><b>As a one-time toast</b> when the request arrives, with a <i>Review</i> button that opens the popover. It never steals focus and it does not repeat for the same request.</li>
+      <li><b>On the sidebar and Home</b> when the request is for a spec that is not open: a red dot on that spec's row, and a row under Home's “Needs you”.</li>
+    </ul>
+    <p>Clicking the button opens a small <b>popover</b> instead of the full dialog. You can admit from there, including the Secured code check, without losing your place. The full Share dialog stays one click away for settings.</p>
+  </div>
+
+  <div class="stage" style="margin-top:14px">
+    <div class="win">
+      <div class="titlebar">
+        <span class="dots"><i></i><i></i><i></i></span>
+        <span class="crumb">payments-service › Retry policy for card payments</span>
+        <span class="search">Search</span>
+        <span class="split"><button class="btn attn" type="button" title="Mina is asking to join">
+          <svg class="ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="6" cy="5" r="2.6"/><path d="M1.5 13.5c0-2.6 2-4.3 4.5-4.3s4.5 1.7 4.5 4.3z"/><path d="M12 5v6M9 8h6" stroke="currentColor" stroke-width="1.6"/></svg>
+          Share <span class="badge">1</span>
+        </button><button class="btn attn" type="button" aria-label="More sharing options">▾</button></span>
+        <span class="avrow"><span class="av c2">JK<span class="on"></span></span><span class="av c3">TP</span></span>
+      </div>
+      <div style="display:flex;justify-content:flex-end;padding:8px 10px 16px;gap:20px;flex-wrap:wrap">
+        <div class="toast" role="status">
+          <span class="av lg c4">MV</span>
+          <div class="t"><b>Mina Vuković wants to join</b><span>Retry policy for card payments · just now</span></div>
+          <button class="btn" type="button">Review</button>
+        </div>
+        <div class="pop" role="dialog" aria-label="People">
+          <div class="pop-h">People <button class="btn quiet" type="button" aria-label="Share settings">Settings…</button></div>
+          <div class="pop-sec">
+            <div class="lbl">Asking to join · 1</div>
+            <div class="req">
+              <span class="av lg c4">MV</span>
+              <div><div class="who">Mina Vuković</div><div class="sub">New device · nearby · 40 s ago</div></div>
+              <div class="acts" style="align-items:center">
+                <span class="sub">Check Mina sees</span> <span class="code">482 117</span>
+              </div>
+              <div class="acts">
+                <button class="btn primary" type="button">Admit as Commenter ▾</button>
+                <button class="btn" type="button">Decline</button>
+              </div>
+            </div>
+          </div>
+          <div class="pop-sec">
+            <div class="lbl">In this spec · 3</div>
+            <div class="person"><span class="av c1">AE</span> You <span class="meta">Owner</span></div>
+            <div class="person"><span class="av c2">JK<span class="on"></span></span> Jana Kovač <span class="meta">Editor · design.md</span></div>
+            <div class="person"><span class="av c3">TP</span> Tomas Petrov <span class="meta">Commenter · away</span></div>
+          </div>
+          <div class="foot"><button class="btn" type="button">Copy invite link</button><span class="chip">Visible nearby</span></div>
+        </div>
+      </div>
+    </div>
+    <p class="cap">Secured mode: the comparison code is shown directly in the request, so “Show code” is no longer a separate step. Admit stays the primary action only after the code is on screen, which keeps REQ-084.3 intact.</p>
+
+    <div class="stage-row" style="margin-top:18px">
+      <div class="win" style="display:flex;flex:1 1 520px;min-width:0">
+        <div class="side">
+          <div class="lbl" style="padding:0 8px">payments-service</div>
+          <div class="row">Retry policy for card payments</div>
+          <div class="row sel">Refund webhooks <span class="end dot-a" title="1 person asking to join Retry policy"></span></div>
+          <div class="row">Ledger export</div>
+          <div class="lbl" style="padding:0 8px;margin-top:12px">Shared with you</div>
+          <div class="row"><span class="av c2" style="width:16px;height:16px;font-size:8px">JK</span> Fraud scoring v2</div>
+        </div>
+        <div class="content">
+          <div class="lbl">Needs you</div>
+          <div class="card-list">
+            <div class="li"><span class="av lg c4">MV</span><div class="t"><b>Mina Vuković is asking to join</b><span>Retry policy for card payments</span></div><button class="btn" type="button">Review</button></div>
+            <div class="li"><span class="av lg bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span><div class="t"><b>Agent needs an answer</b><span>Ledger export · discussion “CSV vs Parquet”</span></div><button class="btn" type="button">Open</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="cap">Note the dot is on the spec that has the request (Retry policy), shown here while a different spec is open. Home's “Needs you” currently counts only agent questions; this adds join requests to it.</p>
+  </div>
+
+  <h3>Behaviour details</h3>
+  <ul class="tight prose">
+    <li><b>When the window is not focused</b>, a system notification would be the right signal. Tauri needs <code>tauri-plugin-notification</code> for that, which is a new dependency and needs your approval. Without it, the taskbar/dock attention request (<code>requestUserAttention</code>, already in Tauri core) is a dependency-free fallback.</li>
+    <li><b>Expiry is visible</b>: “40 s ago” turns into “Expired” and the row fades out, instead of disappearing silently.</li>
+    <li><b>Known people rejoining</b> (REQ-084.5) skip the request entirely, so they produce no badge. If a known name arrives from a new key, the row says “Not the device you know as Jana” in place of the device line.</li>
+    <li><b>Core work</b>: the existing <code>ShareChanged</code> notice already covers pending requests, so the title bar only needs to read <code>share_status.pending</code>. For the sidebar and Home across specs, the core needs a per-spec pending count (one query over all active shares) rather than the UI polling each spec.</li>
+  </ul>
+</section>
+
+<!-- ============ B ============ -->
+<section>
+  <div class="prose">
+    <div class="eyebrow">Part 2</div>
+    <h2>Joining and finding nearby shares</h2>
+    <p>Hosting and joining are two halves of one feature, so they should sit together. Proposal: turn the single Share button into a <b>split button</b>. The main part keeps doing what Share does today. The arrow opens a menu with the joining side.</p>
+  </div>
+
+  <div class="stage" style="margin-top:14px">
+    <div class="stage-row">
+      <div class="win" style="flex:1 1 400px;min-width:0">
+        <div class="titlebar">
+          <span class="crumb">payments-service › Ledger export</span>
+          <span class="search">Search</span>
+          <span class="split"><button class="btn" type="button"><svg class="ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="6" cy="5" r="2.6"/><path d="M1.5 13.5c0-2.6 2-4.3 4.5-4.3s4.5 1.7 4.5 4.3z"/><path d="M12 5v6M9 8h6" stroke="currentColor" stroke-width="1.6"/></svg> Share</button><button class="btn" type="button" aria-label="More sharing options">▾</button></span>
+        </div>
+        <div style="display:flex;justify-content:flex-end;padding:6px 10px 14px">
+          <div class="pop" role="menu" style="width:300px">
+            <div class="pop-sec">
+              <div class="lbl" style="display:flex;align-items:center;gap:6px">Nearby · 2</div>
+              <div class="person"><span class="av c2">JK</span><div style="min-width:0"><div>Fraud scoring v2</div><div class="meta-s">Jana Kovač · Secured</div></div><button class="btn" type="button" style="margin-left:auto">Join</button></div>
+              <div class="person"><span class="av c3">TP</span><div style="min-width:0"><div>Onboarding emails</div><div class="meta-s">Tomas Petrov · Open</div></div><button class="btn" type="button" style="margin-left:auto">Join</button></div>
+            </div>
+            <div class="pop-sec">
+              <div class="row" style="padding:5px 4px">Join with link…<span class="end meta-s">Ctrl+Shift+J</span></div>
+              <div class="row" style="padding:5px 4px">Share this specification…</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="win" style="flex:1 1 360px;min-width:0;padding:16px 18px">
+        <div style="font-weight:600;font-size:14px;margin-bottom:6px">Join a shared specification</div>
+        <div class="lbl" style="display:flex;align-items:center;gap:6px">Looking on this network</div>
+        <div class="card-list">
+          <div class="li"><span class="av lg c2">JK</span><div class="t"><b>Fraud scoring v2</b><span>Jana Kovač · Jana's ThinkPad · Secured</span></div><button class="btn primary" type="button">Join</button></div>
+          <div class="li"><span class="av lg c3">TP</span><div class="t"><b>Onboarding emails</b><span>Tomas Petrov · Open · known person</span></div><button class="btn" type="button">Join</button></div>
+        </div>
+        <div class="lbl" style="margin-top:14px">Or paste an invite link</div>
+        <div class="field"><input id="invite" aria-label="Invite link" value="peerspec://join/7Hq…" readonly><button class="btn" type="button">Join</button></div>
+      </div>
+    </div>
+    <p class="cap">Left: the split-button menu shows live nearby shares, so the common case is two clicks. Right: the Join dialog lists nearby shares first and keeps the invite link as the fallback below.</p>
+
+    <div class="stage-row" style="margin-top:18px">
+      <div class="win" style="flex:1 1 100%">
+        <div class="titlebar">
+          <span class="crumb">Fraud scoring v2</span>
+          <span class="search">Search</span>
+          <span class="chip"><span class="spin"></span>Waiting for Jana to admit you · 482 117</span>
+          <button class="btn quiet" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+    <p class="cap">After you press Join, you can close the dialog. A status chip stays in the title bar with the comparison code until the owner admits or declines, then becomes the usual “Shared by Jana” control.</p>
+  </div>
+
+  <h3>Alternatives considered</h3>
+  <div class="tw"><table>
+    <thead><tr><th>Option</th><th>What changes</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td><b>Split button</b> <span class="rec">Recommended</span></td><td>Share stays one click; arrow holds Nearby, Join with link, Share settings.</td><td>Keeps title bar width, puts both halves in one place, matches native split controls.</td></tr>
+      <tr><td>Separate “Join” button</td><td>A second title bar button next to Share.</td><td>Most discoverable, but costs title bar space and is noise for people who never join.</td></tr>
+      <tr><td>People icon menu</td><td>Replace Share with an avatar-style “People” button holding everything.</td><td>Tidy, but hides the main Share action one click deeper.</td></tr>
+      <tr><td>Home “Nearby” section only</td><td>Live list on Home.</td><td>Good as a second entry point (keep it), too far away to be the only one.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Also worth doing</h3>
+  <ul class="tight prose">
+    <li><b>Open invite links directly.</b> Registering a <code>peerspec://</code> link handler lets a link from chat or email open the app straight into the Join flow with the link filled in. Needs <code>tauri-plugin-deep-link</code> (new dependency, your call) and a change to the invite link format, which is a contract change.</li>
+    <li><b>Show that you are visible.</b> When “Anyone nearby can ask to join” is on, the popover shows a “Visible nearby” chip (see Part 1). Owners currently cannot tell whether their spec is being advertised.</li>
+    <li><b>No QR code</b> for now: both devices are desktops on one network, so Nearby covers that case better.</li>
+  </ul>
+</section>
+
+<!-- ============ C ============ -->
+<section>
+  <div class="prose">
+    <div class="eyebrow">Part 3</div>
+    <h2>Who said what in discussions</h2>
+    <p>Today every message sits in one left-aligned column, separated by thin lines, and only the name text says who wrote it. In a shared spec with two people and two agents, that makes the thread hard to scan. Below are four layouts on the same conversation. Switch between them.</p>
+  </div>
+
+  <div class="stage" style="margin-top:14px">
+    <div class="ctl">
+      <div class="tabs" role="tablist" aria-label="Chat layout">
+        <button class="tab" role="tab" id="t-A" aria-selected="false" data-v="A" type="button">Today</button>
+        <button class="tab" role="tab" id="t-B" aria-selected="false" data-v="B" type="button">A · Messenger</button>
+        <button class="tab" role="tab" id="t-C" aria-selected="true" data-v="C" type="button">B · Hybrid</button>
+        <button class="tab" role="tab" id="t-D" aria-selected="false" data-v="D" type="button">C · Identity lanes</button>
+      </div>
+      <span class="sep" aria-hidden="true"></span>
+      <div class="tabs" role="tablist" aria-label="Discussion width">
+        <button class="tab wtab" role="tab" id="w-side" aria-selected="true" data-w="side" type="button">Side panel</button>
+        <button class="tab wtab" role="tab" id="w-main" aria-selected="false" data-w="main" type="button">Popped-out window</button>
+      </div>
+    </div>
+    <div class="appwin panel-mode" id="chatframe">
+      <div class="app-tb">
+        <span class="tbi" aria-hidden="true">▤</span><span class="tbi" aria-hidden="true">···</span>
+        <span class="app-crumb">payments-service › <b>Retry policy for card payments</b> ⌄</span>
+        <span class="app-search">⌕ Search or run a command <kbd>Ctrl+K</kbd></span>
+        <span class="split"><button class="btn" type="button"><svg class="ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="6" cy="5" r="2.6"/><path d="M1.5 13.5c0-2.6 2-4.3 4.5-4.3s4.5 1.7 4.5 4.3z"/><path d="M12 5v6M9 8h6" stroke="currentColor" stroke-width="1.6"/></svg> Share</button><button class="btn" type="button" aria-label="More sharing options">▾</button></span>
+        <span class="avrow"><span class="av c2">JK<span class="on"></span></span></span>
+      </div>
+      <div class="app-body">
+        <div class="app-side">
+          <div class="app-row muted">Projects ⌄</div>
+          <div class="app-row">⌂ Home</div>
+          <div class="app-group">payments-service</div>
+          <div class="app-row sel">Retry policy for card payments</div>
+          <div class="app-row">Refund webhooks</div>
+        </div>
+        <div class="app-main">
+          <div class="app-tabs"><span>Requirements</span><span class="on">Design</span><span>Tasks</span><span>More ⌄</span></div>
+          <div class="app-doc">
+            <h4>Retry policy design</h4>
+            <h5>Hard declines</h5>
+            <p><mark>Retries must stop after the issuer returns a hard decline</mark>, and the payment moves to <i>failed</i> with the issuer's reason code.</p>
+            <p>A soft decline may be retried with backoff, at most three times within 24 hours.</p>
+            <h5>Customer notice</h5>
+            <p>The customer is notified once, after the last retry, not after each attempt.</p>
+          </div>
+          <div class="dpanel">
+            <div class="dp-head">
+              <span class="tbi" aria-hidden="true">‹</span>
+              <span class="dp-title">Hard declines</span>
+              <span class="avrow"><span class="av c1">AE</span><span class="av c2">JK<span class="on"></span></span></span>
+              <button class="btn" type="button">Resolve</button>
+              <span class="tbi" aria-hidden="true">⤢</span><span class="tbi" aria-hidden="true">✕</span>
+            </div>
+            <div id="thread"></div>
+            <div class="dp-comp">
+              <div class="dp-input" style="color:var(--text)">Does 51 need its own requirement line?</div>
+              <div class="dp-bar"><span class="tagchip"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span>Agent<span class="x" aria-label="Remove tag">✕</span></span><span class="seg"><span class="on">Ask</span><span>Edit</span></span><button class="btn quiet model-pick" type="button"><span class="ring" aria-hidden="true"></span>gpt-6.1 · High ⌄</button><button class="btn primary" type="button">Ask agent</button></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="cap" id="vcap"></p>
+  </div>
+
+  <div class="iconopts" aria-label="Agent icon options">
+    <div class="lbl" style="grid-column:1/-1">Agent icon options (shown for Jana's agent)</div>
+    <div class="io"><span class="av bot" style="background:var(--p2)"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 1l1.8 4.7L14.5 8l-4.7 1.8L8 15l-1.8-5.2L1.5 8l4.7-2.3z"/></svg></span><b>Before · sparkle</b><span>Reads as generic “AI”.</span></div>
+    <div class="io"><span class="av-owner"><span class="av c2">JK</span><span class="badge-bot" aria-hidden="true"></span></span><b>1 · Owner's avatar + badge</b><span>Jana's initials with a small square corner badge. Says “Jana's” first.</span></div>
+    <div class="io"><span class="av bot" style="background:var(--p2);font-family:var(--font-mono);font-size:10px">›_</span><b>2 · Prompt glyph</b> <span class="rec">Chosen</span><span>A terminal prompt; fits coding agents.</span></div>
+    <div class="io"><span class="av bot" style="background:var(--p2)">A</span><b>3 · Letter “A”</b><span>Same style as people's initials; square marks it as an agent.</span></div>
+    <div class="io"><span class="av bot" style="background:transparent;border:1.5px solid var(--p2)"></span><b>4 · Hollow square</b><span>Pure shape in the owner's colour; quietest.</span></div>
+  </div>
+
+  <div style="margin-top:18px">
+    <h3 style="margin:0 0 4px">Showing that a message goes to an agent · pick one per row</h3>
+    <p class="cap" style="margin:0 0 10px">Like GitHub Copilot, the word “agent” already says it is a bot, so none of these need the ›_ glyph in the text. The square avatar on agent answers stays.</p>
+
+    <div class="lbl">On the sent message</div>
+    <div class="opts">
+      <div class="opt">
+        <b>M1 · Corner glyph (current)</b>
+        <div class="thread vC" style="padding:0"><div class="msg human mine"><div class="bub"><span class="mkg" title="Asked agent" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span><p>Does 57 count as hard?</p></div></div></div>
+        <span class="cap">Quiet; the meaning is only in the tooltip.</span>
+      </div>
+      <div class="opt on">
+        <b>M2 · Small label inside the bubble</b> <span class="rec">Chosen</span>
+        <div class="thread vC" style="padding:0"><div class="msg human mine"><div class="bub"><div class="mlab">Asked agent</div><p>Does 57 count as hard?</p></div></div></div>
+        <div class="thread vC" style="padding:0"><div class="msg human"><span class="av c2">JK</span><div class="bub"><div class="nm" style="color:var(--p2)">Jana Kovač</div><div class="mlab">Edit by Jana's agent</div><p>keep 51 soft</p></div></div></div>
+        <span class="cap">Readable without hover, no icon. Jana reads “Asked Alex's agent”.</span>
+      </div>
+      <div class="opt">
+        <b>M3 · Accent edge in the owner's colour</b>
+        <div class="thread vC" style="padding:0"><div class="msg human mine"><div class="bub" style="box-shadow:inset -3px 0 0 var(--p1)"><p>Does 57 count as hard?</p></div></div></div>
+        <span class="cap">Visible while scrolling, but the colour alone does not say Ask or Edit.</span>
+      </div>
+      <div class="opt">
+        <b>M4 · Tag in the text every time</b>
+        <div class="thread vC" style="padding:0"><div class="msg human mine"><div class="bub"><p><span class="mn">@agent</span> does 57 count as hard?</p></div></div></div>
+        <span class="cap">Copilot-like, but every follow-up repeats the tag, even when the chip did the tagging.</span>
+      </div>
+    </div>
+
+    <div class="lbl" style="margin-top:14px">Until the answer arrives</div>
+    <div class="opts">
+      <div class="opt">
+        <b>W1 · Nothing</b>
+        <div class="thread vC" style="padding:0"><div class="msg human mine"><div class="bub"><div class="mlab">Asked agent</div><p>Does 57 count as hard?</p></div></div></div>
+        <span class="cap">The answer simply appears.</span>
+      </div>
+      <div class="opt on">
+        <b>W2 · Status line where the answer will appear</b> <span class="rec">Chosen</span>
+        <div class="thread vC" style="padding:0"><div class="msg human mine"><div class="bub"><div class="mlab">Asked agent</div><p>Does 57 count as hard?</p></div></div><div class="cooking" role="status">The agent is working… 4 s</div></div>
+        <span class="cap">Same place and style as “Jana's agent is cooking…”; your own agent keeps today's wording.</span>
+      </div>
+    </div>
+
+    <div class="lbl" style="margin-top:14px">In the message box</div>
+    <div class="opts">
+      <div class="opt">
+        <b>S1 · Send</b>
+        <div class="bar" style="display:flex;gap:8px;align-items:center"><span class="seg"><span class="on">Ask</span><span>Edit</span></span><button class="btn primary" type="button" style="margin-left:auto">Send</button></div>
+        <span class="cap">The chip and Ask / Edit already say it.</span>
+      </div>
+      <div class="opt on">
+        <b>S2 · The button says what happens</b> <span class="rec">Chosen</span>
+        <div class="bar" style="display:flex;gap:8px;align-items:center"><span class="seg"><span class="on">Ask</span><span>Edit</span></span><button class="btn primary" type="button" style="margin-left:auto">Ask agent</button></div>
+        <span class="cap">Follows the chip on every send, follow-ups included: “Ask agent” or “Edit with agent” while it is on (also when dimmed after Jana wrote), “Send” when untagged, “Start with agent” for a new discussion.</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="verdict">
+    <div><b>A · Messenger</b>Your messages right in accent bubbles, everyone else left with an avatar. Instantly familiar. Weak for agents: long Markdown, tables and code get squeezed into 80 % bubbles, and an accent-filled bubble makes your code blocks hard to read.</div>
+    <div><b>B · Hybrid</b> <span class="rec">Recommended</span><br>People chat in bubbles (yours right, others left). Agent answers are unboxed full-width text, as in ChatGPT and Claude, labelled “Jana's agent” with a square app avatar (Slack's and Discord's convention for bots) in the owner's color. You get the “mine on the right” cue without hurting long answers.</div>
+    <div><b>C · Identity lanes</b>Everything stays left-aligned, as in a document. Each person gets a stable color for the name and a side stripe; your messages get a light tint. Closest to today and best for very long threads, but the “that's me” signal is weaker.</div>
+  </div>
+
+  <h3>Applies to every option</h3>
+  <ul class="tight prose">
+    <li><b>One color per person</b>, derived from their key so it is the same on every device. It is used for their avatar, presence dot, name, document pins and their agent's tag. Five people maximum (SPEC-009) fits in a fixed palette that passes contrast in both themes.</li>
+    <li><b>Agents are called “agent”, whatever runs them.</b> The label is “Agent” for yours and “Jana's agent” for others; the model each message came from (for example Opus 5.5 or gpt-6.1) is in the small grey meta text, because each person picks their own provider and model.</li>
+    <li><b>Group runs</b>: consecutive messages from the same author within a few minutes drop the repeated avatar and name.</li>
+    <li><b>Participants in the thread header</b>: avatars of everyone who has written in this discussion, with presence dots. “Jana is writing…” needs a new presence signal from the core, so it is optional.</li>
+    <li><b>Solo specs stay quiet</b>: when a spec is not shared, no avatars or participant row appear. Only the alignment changes (your messages right, the agent left), so nothing implies other people exist.</li>
+    <li><b>Where the change lives</b>: <code>transcriptMarkup.ts</code> emits role classes (<code>mine</code>, <code>person</code>, <code>agent</code>) and an owner color attribute; layout goes in <code>renderer/reader.css</code>. The unused <code>.discussion-avatar</code> style already reserves the slot. Message data needs no change: author, person and <code>is_self</code> are already there. The macOS app shares the renderer and gets the same layout.</li>
+  </ul>
+</section>
+
+<!-- ============ P4 ============ -->
+<section>
+  <div class="prose">
+    <div class="eyebrow">Part 4</div>
+    <h2>Talking to people and to your agent</h2>
+    <p><b>Why it goes wrong today.</b> The message box remembers Comment, Ask or Edit per discussion. In a thread you started with Ask, it is still on Ask when Jana writes, so your reply to Jana also goes to your agent, which then answers a message meant for a person. Nothing in the message says who it was for.</p>
+    <p><b>The fix: one message box that works the same alone and shared.</b> Two separate questions, two separate controls:</p>
+    <ul class="tight">
+      <li><b>Who is it for?</b> The <code>@agent</code> tag. Tagged, your agent takes part. Not tagged, it is a plain message (alone: a note; shared: a message to the people). The Comment mode is gone; “not tagged” is a comment.</li>
+      <li><b>What should the agent do?</b> <b>Ask</b> or <b>Edit</b>, shown only while your agent is tagged, Ask by default.</li>
+    </ul>
+    <p>The only difference between the modes is the starting point: alone, your agent is already tagged, because there is nobody else to talk to; shared, nothing is tagged until you add it.</p>
+    <p class="pl">Unchanged rules: nobody can start another person's agent (D13), receiving a message never runs a provider, and every agent answer says whose agent it is.</p>
+  </div>
+
+  <div class="stage" style="margin-top:14px">
+    <div class="stage-row">
+      <div style="flex:1 1 300px;min-width:0">
+        <div class="lbl">Alone · agent tagged by default</div>
+        <div class="win mini">
+          <div class="comp">
+            <div class="in">What counts as a hard decline for our acquirer?</div>
+            <div class="bar"><span class="tagchip"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span>Agent<span class="x" aria-label="Remove tag">✕</span></span><span class="seg"><span class="on">Ask</span><span>Edit</span></span><button class="btn quiet model-pick" type="button"><span class="ring" aria-hidden="true"></span>gpt-6.1 · High ⌄</button><button class="btn primary" type="button">Ask agent</button></div>
+          </div>
+        </div>
+        <p class="cap">Behaves like today's Ask. Remove the tag (✕) to leave a plain note.</p>
+      </div>
+      <div style="flex:1 1 300px;min-width:0">
+        <div class="lbl">Shared · nothing tagged by default</div>
+        <div class="win mini">
+          <div class="comp">
+            <div class="in">Agree, let's keep 57 hard.</div>
+            <div class="bar"><button class="btn quiet" type="button" title="Tag your agent (Alt+1)">@ Agent</button><button class="btn primary end" type="button">Send</button></div>
+          </div>
+        </div>
+        <p class="cap">Goes to Jana only. Ask / Edit and the model picker appear once you tag your agent.</p>
+      </div>
+      <div style="flex:1 1 300px;min-width:0">
+        <div class="lbl">Shared · typed <code>/edit</code></div>
+        <div class="win mini">
+          <div class="comp">
+            <div class="in">tighten REQ-012 to a 24 h retry cap</div>
+            <div class="bar"><span class="tagchip"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span>Agent<span class="x" aria-label="Remove tag">✕</span></span><span class="seg"><span>Ask</span><span class="on">Edit</span></span><button class="btn quiet model-pick" type="button"><span class="ring" aria-hidden="true"></span>gpt-6.1 · High ⌄</button><button class="btn primary" type="button">Edit with agent</button></div>
+          </div>
+        </div>
+        <p class="cap"><code>/edit</code> tags your agent and selects Edit; the command itself disappears from the text.</p>
+      </div>
+    </div>
+    <div class="stage-row" style="margin-top:14px">
+      <div style="flex:1 1 300px;min-width:0">
+        <div class="lbl">Shared · your follow-up questions</div>
+        <div class="win mini">
+          <div class="comp">
+            <div class="in">And does that include soft declines after 3 tries?</div>
+            <div class="bar"><span class="tagchip"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span>Agent<span class="x" aria-label="Remove tag">✕</span></span><span class="seg"><span class="on">Ask</span><span>Edit</span></span><button class="btn quiet model-pick" type="button"><span class="ring" aria-hidden="true"></span>gpt-6.1 · High ⌄</button><button class="btn primary" type="button">Ask agent</button></div>
+          </div>
+        </div>
+        <p class="cap">After you send to your agent, the chip stays on. Keep asking; no re-tagging.</p>
+      </div>
+      <div style="flex:1 1 300px;min-width:0">
+        <div class="lbl">Shared · Jana wrote since</div>
+        <div class="win mini">
+          <div class="comp">
+            <div class="in">Agree, let's keep 57 hard.</div>
+            <div class="bar"><span class="tagchip dim" title="Still asking your agent. Jana wrote since your last question."><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span>Agent<span class="x" aria-label="Remove tag">✕</span></span><span class="seg"><span class="on">Ask</span><span>Edit</span></span><button class="btn quiet model-pick" type="button"><span class="ring" aria-hidden="true"></span>gpt-6.1 · High ⌄</button><button class="btn primary" type="button">Ask agent</button></div>
+          </div>
+        </div>
+        <p class="cap">The chip stays on but dims, so you notice before you send. Its tooltip says “Still asking your agent”. ✕ or Alt+1 when you mean to answer Jana; sending clears the dim.</p>
+      </div>
+    </div>
+    <div style="margin-top:22px">
+      <h3 style="margin:0 0 4px">Tags in the text · pick one option per question</h3>
+      <p class="cap" style="margin:0 0 10px">Your own agent reads <b>@agent</b>; others read <b>@Alex's agent</b>. A person always reads as their name, also to themselves. Clicking a tag opens that person's card. The chip in the bar stays in every option.</p>
+
+      <div class="lbl">1 · How a tag looks in the text</div>
+      <div class="opts">
+        <div class="opt on">
+          <b>1A · Link text</b> <span class="rec">Chosen</span>
+          <div class="line"><span class="vw">You</span>Can <span class="mn">@agent</span> check <span class="ref">#REQ-012</span> and <span class="mn">@Jana</span> confirm 57?</div>
+          <div class="line"><span class="vw">Jana</span>Can <span class="mn">@Alex's agent</span> check <span class="ref">#REQ-012</span> and <span class="mn self">@Jana</span> confirm 57?</div>
+          <span class="cap">Like GitHub tags @copilot: the word “agent” says it is a bot, so no extra icon. Quietest and fully aligned with the text.</span>
+        </div>
+        <div class="opt">
+          <b>1B · Link text, prompt glyph on agents</b>
+          <div class="line"><span class="vw">You</span>Can <span class="mn"><span class="pg" style="color:var(--p1)">›_</span>@agent</span> check <span class="ref">#REQ-012</span> and <span class="mn">@Jana</span> confirm 57?</div>
+          <div class="line"><span class="vw">Jana</span>Can <span class="mn"><span class="pg" style="color:var(--p1)">›_</span>@Alex's agent</span> check <span class="ref">#REQ-012</span> and <span class="mn self">@Jana</span> confirm 57?</div>
+          <span class="cap">Reads like normal text, sits on the same line as the words and <span class="ref">#</span> references, and the glyph in the owner's colour marks the one tag that runs an agent. The same glyph is the agent's avatar in the chat.</span>
+        </div>
+        <div class="opt">
+          <b>1C · Pills (previous draft)</b>
+          <div class="line"><span class="vw">You</span>Can <span class="atok"><span class="av bot" style="background:var(--p1);font-family:var(--font-mono);font-size:8px">›_</span>agent</span> check <span class="ref">#REQ-012</span> and <span class="atok person"><span class="av" style="background:var(--p2)">J</span>Jana</span> confirm 57?</div>
+          <div class="line"><span class="vw">Jana</span>Can <span class="atok"><span class="av bot" style="background:var(--p1);font-family:var(--font-mono);font-size:8px">›_</span>Alex's agent</span> check <span class="ref">#REQ-012</span> and <span class="atok person"><span class="av" style="background:var(--p2)">J</span>Jana</span> confirm 57?</div>
+          <span class="cap">Most visible, but heavy in a sentence and taller than the text line.</span>
+        </div>
+      </div>
+
+      <div class="lbl" style="margin-top:14px">Clicking a tag (any option)</div>
+      <div class="opts">
+        <div class="pop" style="width:auto">
+          <div class="pop-sec" style="display:flex;gap:10px;align-items:center"><span class="av lg c2">JK<span class="on"></span></span><div><b>Jana Kovač</b><div class="cap" style="margin:0">Commenter · online · viewing payments.md</div></div></div>
+          <div class="pop-sec"><button class="btn" type="button">Show in People</button></div>
+        </div>
+        <div class="pop" style="width:auto">
+          <div class="pop-sec" style="display:flex;gap:10px;align-items:center"><span class="av lg bot" style="background:var(--p1);font-family:var(--font-mono);font-size:11px">›_</span><div><b>Alex's agent</b><div class="cap" style="margin:0">gpt-6.1 · High · cooking 1 min</div></div></div>
+          <div class="pop-sec"><button class="btn" type="button">Show in People</button></div>
+        </div>
+      </div>
+      <p class="cap">The same card the People popover already shows; nothing new to learn. Your own agent's card shows your model, as the picker does.</p>
+
+      <div class="lbl" style="margin-top:14px">2 · What <code>/edit</code> does to the text</div>
+      <div class="opts">
+        <div class="opt">
+          <b>2A · Bar only</b>
+          <div class="line"><span class="vw">You</span>tighten <span class="ref">#REQ-012</span> to a 24 h retry cap</div>
+          <span class="cap">Edit shows only in the bar and on the sent message's glyph. Others see a plain-looking sentence.</span>
+        </div>
+        <div class="opt on">
+          <b>2B · <code>/edit</code> adds the agent tag at the start</b> <span class="rec">Chosen</span>
+          <div class="line"><span class="vw">You</span><span class="mn">@agent</span> tighten <span class="ref">#REQ-012</span> to a 24 h retry cap</div>
+          <div class="line"><span class="vw">Jana</span><span class="mn">@Alex's agent</span> tighten <span class="ref">#REQ-012</span> to a 24 h retry cap</div>
+          <span class="cap">An edit changes the spec, so the sentence says who is doing it. Skipped if your agent is already tagged in the text. The same lead tag is added the first time your agent joins a shared discussion; after that, <code>/ask</code> and the chip add nothing, so follow-ups and working alone stay clean.</span>
+        </div>
+        <div class="opt">
+          <b>2C · Every tag adds it at the start</b>
+          <div class="line"><span class="vw">You</span><span class="mn">@agent</span> what counts as a hard decline?</div>
+          <span class="cap">Fully consistent: tagged always shows in the text. But alone, where your agent is tagged by default, every message starts with <span class="mn">@agent</span>.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="prop">
+    <div>
+      <h3>The rules, all of them</h3>
+      <div class="tw"><table>
+        <thead><tr><th>You do</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td>Send without a tag</td><td>A message to people (a note when alone). No agent turn.</td></tr>
+          <tr><td>Type <code>@</code> anywhere and pick your agent</td><td>An agent token where you typed it; the chip turns on with Ask.</td></tr>
+          <tr><td>Click “@ Agent” or press Alt+1</td><td>The chip turns on with Ask; no token in the text.</td></tr>
+          <tr><td>Type <code>/ask</code> or <code>/edit</code>, or press Alt+2 / Alt+3</td><td>The chip turns on with Ask or Edit; no token.</td></tr>
+          <tr><td>Delete the agent token, or click ✕ on the chip</td><td>Both go; back to a plain message.</td></tr>
+          <tr><td>Send to your agent for the first time in a shared discussion</td><td>The message starts with <span class="mn">@agent</span> (others read “@Alex's agent”), so the sentence says the agent was brought in.</td></tr>
+          <tr><td>Send to your agent</td><td>The chip stays on for your follow-ups.</td></tr>
+          <tr><td>Someone else writes in the thread (shared)</td><td>The chip stays on but dims, tooltip “Still asking your agent”. Sending, ✕ or Alt+1 clears the dim.</td></tr>
+        </tbody>
+      </table></div>
+      <p style="margin-top:10px">A message sent to an agent carries a small agent glyph on its corner, in the color of whose agent it went to, so the history reads the same for everyone. Hover or focus it for the words: “Asked your agent”, “Asked Jana's agent”, “Edit by your agent”. A plain message has none. Nothing changes in how messages are stored or shared: an untagged message is saved exactly as today's Comment.</p>
+    </div>
+    <div class="win mini">
+      <div class="thread vC">
+        <div class="msg human"><span class="av c2">JK</span><div class="bub"><div class="nm" style="color:var(--p2)">Jana Kovač</div><p>Are we sure about 57? Our acquirer retries it.</p></div></div>
+        <div class="msg human mine"><div class="bub"><p>Good point, checking.</p></div></div>
+        <div class="msg human mine"><div class="bub"><div class="mlab">Asked agent</div><p>What does the acquirer guide say about 57?</p><span class="ts">10:08</span></div></div>
+        <div class="msg agent"><div class="h"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span><span class="who">Agent</span><span class="meta-s">gpt-6.1 · High</span></div><span class="ts">10:08</span><p>Section 4.2 lists 57 as “do not retry”. The retry Jana saw happens only in the legacy gateway.</p><div class="acts" style="margin-top:6px"><button class="btn" type="button">Make this change</button></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="prose" style="margin-top:22px;padding-top:22px;border-top:1px solid var(--line)">
+    <h3>Make this change</h3>
+    <p>When your agent's answer suggests a change, the <b>Make this change</b> button under it (shown in the thread above) starts an Edit turn from that answer. Discuss, ask, then accept, without retyping. Your agent stays tagged for your follow-ups; if someone else wrote in between, the dimmed chip reminds you before you send.</p>
+  </div>
+
+  <div class="prop">
+    <div>
+      <h3>See when someone's agent is cooking</h3>
+      <p>When Jana's agent runs, everyone in the discussion sees one quiet line where the answer will appear. When the turn ends, the answer replaces it. Only the fact that it is running travels, never its text, commands or files. Your own agent keeps “The agent is working”.</p>
+    </div>
+    <div class="win mini">
+      <div class="thread vC">
+        <div class="msg human"><span class="av c2">JK</span><div class="bub"><div class="nm" style="color:var(--p2)">Jana Kovač</div><div class="mlab">Asked Jana's agent</div><p>Let me ask my agent to compare with the acquirer guide.</p><span class="ts">10:12</span></div></div>
+        <div class="cooking" role="status">Jana's agent is cooking… 12 s</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="prop">
+    <div>
+      <h3>Private discussions</h3>
+      <p>In a shared spec, a new discussion asks one thing: <b>Everyone</b> or <b>Only me</b>. A private discussion never leaves your computer: others do not see it in the list, in counts, or as “cooking”. It shows a lock in the list and in its header, and your agent is tagged by default, exactly like working alone.</p>
+      <ul class="tight">
+        <li><b>Host:</b> Ask and Edit. An edit is a proposal you review; once accepted, others see the changed text as your change, never the private conversation behind it.</li>
+        <li><b>Guest:</b> Ask only. Edit is greyed out with the tooltip “Edits need a shared discussion”, because a guest's change has to go through the host's review anyway.</li>
+        <li><b>Alone:</b> no choice is shown; everything is private until you share the spec. When you start sharing, existing discussions stay private unless you include them.</li>
+        <li><b>Later:</b> “Share with everyone” on a private discussion, with a preview of exactly what becomes visible. The spec has this as a deferred step.</li>
+      </ul>
+      <p class="pl">The spec already requires this (SPEC-009 REQ-044: private conversations stay local until their owner publishes them); the app has no control for it yet.</p>
+    </div>
+    <div style="display:grid;gap:12px;min-width:0">
+      <div class="win mini">
+        <div class="comp">
+          <div class="bar"><span class="meta-s">Visible to</span><span class="seg"><span>Everyone</span><span class="on">Only me</span></span></div>
+          <div class="in">Is our retry cap stricter than the acquirer's?</div>
+          <div class="bar"><span class="tagchip"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span>Agent<span class="x" aria-label="Remove tag">✕</span></span><span class="seg"><span class="on">Ask</span><span class="off" title="Edits need a shared discussion">Edit</span></span><button class="btn quiet model-pick" type="button"><span class="ring" aria-hidden="true"></span>gpt-6.1 · High ⌄</button><button class="btn primary" type="button">Start with agent</button></div>
+        </div>
+      </div>
+      <div class="win mini">
+        <div class="card-list" style="border:0;border-radius:0">
+          <div class="li"><span class="lock" aria-label="Private"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5 7V5a3 3 0 0 1 6 0v2h.5A1.5 1.5 0 0 1 13 8.5v5a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 13.5v-5A1.5 1.5 0 0 1 4.5 7zm1.5 0h3V5a1.5 1.5 0 0 0-3 0z"/></svg></span><div class="t"><b>Retry cap vs acquirer</b><span>Only you · your agent answered</span></div></div>
+          <div class="li"><span class="lock" aria-hidden="true"></span><div class="t"><b>Hard declines</b><span>Jana, you · 6 messages</span></div></div>
+        </div>
+      </div>
+      <p class="cap">As a guest: Edit is greyed out in private discussions. The list marks private ones with a lock.</p>
+    </div>
+  </div>
+
+  <div style="margin-top:22px">
+    <h3>Considered and set aside</h3>
+    <div class="tw"><table>
+      <thead><tr><th>Idea</th><th>Why not</th></tr></thead>
+      <tbody>
+        <tr><td>Keep Comment / Ask / Edit and switch back to Comment when someone replies</td><td>Fixes the accident, but the message still does not say who it is for, and the box changes mode on its own. Untagging when someone replies has the same problem: you would re-tag after every reply. A dimmed chip warns without changing anything.</td></tr>
+        <tr><td><code>@ask</code> / <code>@edit</code></td><td><code>@</code> means a person or agent everywhere else; Jana would read “@edit” as a name. <code>/</code> is the usual sign for an action.</td></tr>
+        <tr><td>The agent guesses Ask or Edit from the wording</td><td>Clever until it edits something you only asked about.</td></tr>
+        <tr><td>Private side panel with your agent</td><td>Splits one conversation into two places. A separate private discussion (above) gives the same privacy without the split.</td></tr>
+        <tr><td>Jana suggests asking your agent</td><td>Useful later; needs a new kind of shared message. Revisit once the above feels right.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<!-- ============ P5 ============ -->
+<section>
+  <div class="prose">
+    <div class="eyebrow">Part 5 · optional</div>
+    <h2>Where agent apps are heading</h2>
+    <p>Parts 1 to 4 fix clarity: who is here, who wrote what, who the agent answers. They are a sound base and do not need to change. Agent tools have since moved in three directions that fit Peer Spec well: show the agent's <i>result</i> as an object, not just text; say <i>what</i> a message is about, not only who it is for; and suggest the next step. Each option below sits on top of Part 4 and works the same alone and shared.</p>
+  </div>
+
+  <!-- 5A -->
+  <div class="prop">
+    <div>
+      <div class="eyebrow">Option 5A · in the plan</div>
+      <h3>Changes appear as reviewable cards in the thread</h3>
+      <p>When an Edit turn finishes, the answer is a compact change card, not a paragraph that says “I updated REQ-012”. It shows the changed lines, with <b>Accept</b>, <b>Reject</b> and <b>Open in review</b>. Cursor, GitHub Copilot and Claude Code all moved this way: you judge the change where you asked for it.</p>
+      <div class="pros">
+        <div>Keeps the existing rule: spec files change only through reviewed acceptance. The card is a front for the existing proposal review.</div>
+        <div>In a shared spec, everyone sees the same card; only the owner of the proposal (or the host, per the role rules) can accept.</div>
+        <div>“Make this change” from Part 4 ends in the same card, so both routes look alike.</div>
+        <div class="con">Long changes still need the full review screen; the card shows the first few lines.</div>
+      </div>
+    </div>
+    <div class="win mini">
+      <div class="thread vC">
+        <div class="msg human mine"><div class="bub"><div class="mlab">Edit by agent</div><p>tighten REQ-012 to a 24 h retry cap</p><span class="ts">10:15</span></div></div>
+        <div class="msg agent"><div class="h"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span><span class="who">Agent</span><span class="meta-s">gpt-6.1 · High</span></div><span class="ts">10:16</span>
+          <div class="diff">
+            <div class="dh"><span>requirements.md · REQ-012</span><span class="meta-s">+1 −1</span></div>
+            <div class="dl del">A soft decline may be retried with backoff, at most three times.</div>
+            <div class="dl add">A soft decline may be retried with backoff, at most three times within 24 hours.</div>
+            <div class="da"><button class="btn primary" type="button">Accept</button><button class="btn" type="button">Reject</button><button class="btn quiet" type="button" style="margin-left:auto">Open in review</button></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5B -->
+  <div class="prop">
+    <div>
+      <div class="eyebrow">Option 5B · in the plan</div>
+      <h3>Point at what you mean with <code>#</code></h3>
+      <p>Type <code>#</code> to attach a requirement, heading or file as a chip: <span class="ref">#REQ-012</span>. Selecting text in the document and choosing “Discuss” attaches the passage the same way. The agent gets that exact context, and people see what you are talking about. This completes the set: <code>@</code> who, <code>/</code> what to do, <code>#</code> about what, the same split GitHub Copilot and Cursor use.</p>
+      <div class="pros">
+        <div>Fewer vague questions to the agent; fewer “which part do you mean?” replies between people.</div>
+        <div>Peer Spec already anchors discussions to passages, so the references have a natural home.</div>
+        <div class="con">A reference must survive edits: it needs a stable target (requirement ID or anchor), which the core already tracks for anchors.</div>
+      </div>
+    </div>
+    <div class="win mini">
+      <div class="comp">
+        <div class="in"><span class="ref">#REQ-012</span> <span class="ref">#REQ-013</span> do these contradict each other on retries?</div>
+        <div class="bar"><span class="tagchip"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span>Agent<span class="x" aria-label="Remove tag">✕</span></span><span class="seg"><span class="on">Ask</span><span>Edit</span></span><button class="btn quiet model-pick" type="button"><span class="ring" aria-hidden="true"></span>gpt-6.1 · High ⌄</button><button class="btn primary" type="button">Ask agent</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5C -->
+  <div class="prop">
+    <div>
+      <div class="eyebrow">Option 5C · later</div>
+      <h3>Suggested next steps under an answer</h3>
+      <p>An agent answer can end with two or three short follow-ups as chips, written by the agent from its own answer. One click fills the message box with the agent tagged, so you can edit before sending. ChatGPT, Claude and Copilot all offer this; it turns “what now?” into a click.</p>
+      <div class="pros">
+        <div>Shortest path from an answer to the next useful action, often an Edit.</div>
+        <div>Only on your own agent's answers; others see the answer without your chips.</div>
+        <div class="con">Needs the agent to return suggestions in a structured way; can feel noisy if every answer has them. Show at most three, only on the latest answer.</div>
+      </div>
+    </div>
+    <div class="win mini">
+      <div class="thread vC">
+        <div class="msg agent"><div class="h"><span class="av bot" style="background:var(--p1)"><span class="pgv" aria-hidden="true">›_</span></span><span class="who">Agent</span><span class="meta-s">gpt-6.1 · High</span></div><span class="ts">10:20</span><p>They agree on hard declines, but REQ-013 notifies after “the last retry” without saying when retries end for soft declines.</p>
+          <div class="sugg"><button class="chipbtn" type="button">Add the 24 h limit to REQ-013</button><button class="chipbtn" type="button">List every retry path</button></div></div>
+      </div>
+    </div>
+  </div>
+
+  <div style="margin-top:22px" class="prose">
+    <p><b>Decided:</b> 5A and 5B are in the plan; 5C stays a later idea.</p>
+    <p><b>Why.</b> 5A is the one I would add first: it makes Edit trustworthy and it is mostly presentation over review that already exists. 5B is the most “modern” and the best long-term win, but it is real core work (stable references). 5C is cheap to try and easy to remove. I would not add live streaming of other people's agents or a shared “team agent”: both work against the rule that each person runs only their own agent, and against the resource limits we set for presence.</p>
+  </div>
+</section>
+
+<!-- ============ D ============ -->
+<section class="prose">
+  <div class="eyebrow">Next</div>
+  <h2>Suggested order and open questions</h2>
+  <ol class="q">
+    <li><b>Join request indicator</b> (badge, popover, toast, sidebar dot, Home row). Fixes the real gap and needs only a small core addition for the cross-spec count.</li>
+    <li><b>Split button and Join dialog</b>, including the waiting chip.</li>
+    <li><b>One message box</b>: the agent tag, Ask / Edit, <code>/ask</code> and <code>/edit</code>, markers and “Make this change”. Message box only; storage and sharing format unchanged.</li>
+    <li><b>Chat layout B</b> with the per-person color.</li>
+    <li><b>Private discussions</b>: “Only me” when starting a discussion, lock in the list; guests Ask only. Core rules exist (REQ-044.1–2); the control is new.</li>
+    <li><b>Change cards (5A)</b>: Edit answers and “Make this change” end in a card over the existing proposal review.</li>
+    <li><b>Presence fixes, then cooking</b>.</li>
+    <li><b><code>#</code> references (5B)</b>: requirement, heading and passage chips with stable targets; needs core work, so after the message box has settled.</li>
+  </ol>
+  <p class="pl">Later idea: suggested next steps under an answer (5C).</p>
+  <h3>Your decisions</h3>
+  <ol class="q">
+    <li>Which chat layout: A, B or C?</li>
+    <li>May I add <code>tauri-plugin-notification</code> for system notifications, or should it use only the taskbar/dock attention signal?</li>
+    <li>Do you want <code>peerspec://</code> links that open the app? It changes the invite link format and adds <code>tauri-plugin-deep-link</code>.</li>
+    <li>Should the toast also appear for requests on specs that are not open, or only the sidebar dot and Home row?</li>
+    <li>While the agent is not tagged, should Ask / Edit disappear, or stay visible but greyed out with a tooltip?</li>  </ol>
+</section>
+</main>
+
+<script>
+(function(){
+  var data=[
+    {k:'me',n:'You',i:'AE',c:'c1',col:'var(--p1)',t:'10:02',b:'Retries should stop on a hard decline. Which issuer codes count as hard?'},
+    {k:'other',n:'Jana Kovač',i:'JK',c:'c2',col:'var(--p2)',t:'10:03',b:'Agree. 05, 14, 41, 43, 54 at least.'},
+    {k:'other',n:'Jana Kovač',i:'JK',c:'c2',col:'var(--p2)',t:'10:03',b:'#REQ-012 what do we map today?',mark:'asked',lead:true,cont:true},
+    {k:'agent',owner:'Jana',col:'var(--p2)',model:'Opus 5.5',effort:'Medium',worked:'Worked for 6 s',t:'10:04',b:'The retry classifier maps these codes as hard declines today:',code:'HARD = {"05", "14", "41", "43", "54", "57"}\n# 51 (insufficient funds) is soft'},
+    {k:'me',n:'You',i:'AE',c:'c1',col:'var(--p1)',t:'10:06',b:'#REQ-012 add 57 and keep 51 soft',mark:'edit'},
+    {k:'agent',owner:'You',col:'var(--p1)',model:'gpt-6.1',effort:'High',worked:'Worked for 9 s · 2 commands',reasoning:'Found the hard-decline list in REQ-012 and the classifier in retry/codes.rs. 57 is already treated as hard in code, so the requirement was the only place out of date. Kept 51 soft as asked and checked that REQ-013 needs no change.',t:'10:06',b:'Updated the hard-decline list.',diff:{file:'requirements.md · REQ-012',del:'Hard declines: 05, 14, 41, 43, 54.',add:'Hard declines: 05, 14, 41, 43, 54, 57. 51 stays soft.'}}
+  ];
+  var caps={
+    A:'Today: one column, names only. Your messages and Jana\'s look alike, references are plain text, and an edit is only described; you review it elsewhere.',
+    B:'A · Messenger: yours on the right in accent bubbles. The agent\'s code block and change card get pinched into bubbles.',
+    C:'B · Hybrid, with the decided pieces: people in bubbles (yours on the right), agent answers as plain full-width text named “Agent” (yours) or “Jana\'s agent”, “asked” / “edit” markers, #REQ-012 references, and your edit as a change card you can accept in place.',
+    D:'C · Identity lanes: everything left-aligned, a color stripe per person and a tint on your own messages.'
+  };
+  function esc(s){return s.replace(/[&<>]/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;'}[m]})}
+  function av(m){return '<span class="av '+m.c+'">'+m.i+'</span>'}
+  function bot(col){return '<span class="av bot" style="background:'+col+'"><span class="pgv" aria-hidden="true">›_</span></span>'}
+  function code(m){return m.code?'<pre class="snip">'+esc(m.code)+'</pre>':''}
+  function refs(s){return esc(s).replace(/#REQ-\d+/g,function(r){return '<span class="ref">'+r+'</span>'})}
+  function diff(d){
+    if(!d) return '';
+    return '<div class="diff"><div class="dh"><span>'+esc(d.file)+'</span><span class="meta-s">+1 −1</span></div><div class="dl del">'+esc(d.del)+'</div><div class="dl add">'+esc(d.add)+'</div><div class="da"><button class="btn primary" type="button">Accept</button><button class="btn" type="button">Reject</button><button class="btn quiet" type="button" style="margin-left:auto">Open in review</button></div></div>';
+  }
+  // Agent glyph on a message sent to an agent; the words live in the tooltip.
+  function mk(m){
+    if(!m.mark) return '';
+    var mine=m.k==='me', whose=mine?'agent':'Jana\'s agent';
+    var label=m.mark==='edit'?'Edit by '+whose:'Asked '+whose;
+    return '<div class="mlab">'+label+'</div>';
+  }
+  function agentName(m,v){
+    if(v==='A') return m.owner==='You'?'Agent':'Agent · '+m.owner+'\'s agent';
+    return m.owner==='You'?'Agent':m.owner+'\'s agent';
+  }
+  function render(v){
+    var h='';
+    data.forEach(function(m){
+      var isAgent=m.k==='agent', today=v==='A';
+      var lead=(m.lead&&!today)?'<span class="mn">@'+esc(m.n.split(' ')[0])+'\'s agent</span> ':'';
+      var body='<p>'+lead+(today?esc(m.b):refs(m.b))+'</p>'+code(m)+(today?'':diff(m.diff));
+      var name=isAgent?agentName(m,v):m.n;
+      var meta=isAgent?m.model+' · '+m.effort:'', ts='<span class="ts">'+m.t+'</span>';
+      // Your own agent's answer opens to its reasoning summary; another person's shows only the duration (not shared today).
+      var worked=!isAgent?'':(m.reasoning&&!today?'<details class="reason"><summary>'+m.worked+'</summary><p>'+esc(m.reasoning)+'</p></details>':'<div class="worked">'+m.worked+'</div>');
+      if(today){
+        h+='<div class="msg"><div class="h"><span class="who">'+esc(name)+'</span><span class="meta-s">'+(meta?meta+' · ':'')+m.t+'</span></div><div class="b">'+worked+body+'</div></div>';
+      }else if(v==='B'){
+        var cls='msg'+(m.k==='me'?' mine':'')+(isAgent?' agent':'')+(m.cont?' cont':'');
+        var face=m.k==='me'?'':(isAgent?bot(m.col):av(m));
+        h+='<div class="'+cls+'" tabindex="0">'+face+'<div class="bub">'+mk(m)+(m.k==='me'||m.cont?'':'<div class="nm">'+esc(name)+'</div>')+worked+body+ts+'</div></div>';
+      }else if(v==='C'){
+        if(isAgent){
+          h+='<div class="msg agent" tabindex="0"><div class="h">'+bot(m.col)+'<span class="who">'+esc(name)+'</span><span class="meta-s">'+meta+'</span></div>'+worked+body+ts+'</div>';
+        }else{
+          var c2='msg human'+(m.k==='me'?' mine':'')+(m.cont?' cont':'');
+          h+='<div class="'+c2+'" tabindex="0">'+(m.k==='me'?'':av(m))+'<div class="bub">'+(m.k==='me'||m.cont?'':'<div class="nm" style="color:'+m.col+'">'+esc(m.n)+'</div>')+mk(m)+body+ts+'</div></div>';
+        }
+      }else{
+        var inner='<div class="h">'+(m.cont?'':'<span class="who">'+esc(name)+'</span>')+'<span class="meta-s">'+mk(m)+(meta?meta+' · ':'')+m.t+'</span></div>'+worked+body;
+        h+='<div class="msg" style="--c:'+m.col+'"><span class="stripe"></span><div'+(m.k==='me'?' class="mine-bg"':'')+'>'+inner+'</div></div>';
+      }
+    });
+    // Another person's agent is running: a status row where its answer will appear (presence only, no streamed output).
+    h+='<div class="cooking" role="status">Jana\'s agent is cooking… 12 s</div>';
+    var t=document.getElementById('thread');
+    t.className='thread v'+v; t.innerHTML=h;
+    cur=v; caption();
+    document.querySelectorAll('.tab[data-v]').forEach(function(b){b.setAttribute('aria-selected',String(b.dataset.v===v))});
+    try{localStorage.setItem('ps-chat-variant',v)}catch(e){}
+  }
+  var sideCaps={
+    A:'In the side panel everything reads as one column of equal blocks; you find your own messages only by the word “You”.',
+    B:'In the side panel the bubbles are about 290 px wide. Short human messages still work; the agent\'s code block has to scroll sideways inside its bubble.',
+    C:'In the side panel people\'s bubbles stay compact, and the agent answer uses the full panel width, which is where long answers need it.',
+    D:'In the side panel this uses every pixel of width, but the light tint is the only cue for your own messages.'
+  };
+  var cur='C', width='side';
+  function caption(){document.getElementById('vcap').textContent=caps[cur]+(width==='side'?' '+sideCaps[cur]:'')}
+  function setWidth(w){
+    width=w;
+    document.getElementById('chatframe').className='appwin '+(w==='side'?'panel-mode':'window-mode');
+    document.querySelectorAll('.wtab').forEach(function(b){b.setAttribute('aria-selected',String(b.dataset.w===w))});
+    caption();
+    try{localStorage.setItem('ps-chat-width',w)}catch(e){}
+  }
+  document.querySelectorAll('.tab[data-v]').forEach(function(b){b.addEventListener('click',function(){render(b.dataset.v)})});
+  document.querySelectorAll('.wtab').forEach(function(b){b.addEventListener('click',function(){setWidth(b.dataset.w)})});
+  var start='C', sw='side';
+  try{start=localStorage.getItem('ps-chat-variant')||'C'; sw=localStorage.getItem('ps-chat-width')||'side'}catch(e){}
+  render(start); setWidth(sw);
+})();
+</script>
+
+</body>
+</html>
