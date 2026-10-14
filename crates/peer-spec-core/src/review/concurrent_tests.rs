@@ -1,5 +1,8 @@
 //! Behavioral coverage for target-scoped acceptance, safe relocation and discussion continuation.
-use super::{test_support::ProposalFixture as Fixture, *};
+use super::{
+    test_support::{ProposalFixture as Fixture, ProposedEdit},
+    *,
+};
 
 fn accept_preview(
     app: &Workbench,

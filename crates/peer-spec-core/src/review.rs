@@ -10,6 +10,7 @@ mod source_changes;
 mod staging;
 mod types;
 use crate::agent::workspace::WorkspaceNote;
+use crate::collaboration::share::{RemoteEdit, RemoteEditKind};
 use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
@@ -30,7 +31,7 @@ use types::*;
 pub(crate) use types::{Entry, RefinementEvidence, SourceEntry};
 pub use types::{
     EntryKind, OutstandingProposals, PeerPublication, ProposalBlock, ProposalCurrentFile,
-    ProposalDetail, ProposalFile, ProposalOrigin, ProposalStatus, ProposalSummary, ProposedEdit,
+    ProposalDetail, ProposalFile, ProposalOrigin, ProposalStatus, ProposalSummary,
     SourceOperationStatus, SourceRecoveryAction, SourceRecoveryKind,
 };
 pub(crate) const SCHEMA: &str = persistence::SCHEMA;
@@ -487,12 +488,9 @@ fn require_publishable(run: &AgentRun) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-/// The bounds of every published proposal, whatever its origin: a rationale and 1–2,000 edits
-/// within the 4 MiB result limit.
-fn require_publication_bounds(
-    rationale: &str,
-    edits: &[ProposedEdit],
-) -> Result<(), WorkbenchError> {
+/// The bounds of a peer's agent edit: a rationale and 1–2,000 files within the 4 MiB result
+/// limit.
+fn require_publication_bounds(rationale: &str, edits: &[RemoteEdit]) -> Result<(), WorkbenchError> {
     if rationale.trim().is_empty()
         || rationale.len() > RATIONALE_LIMIT
         || edits.is_empty()
@@ -538,28 +536,42 @@ fn replacement(
     before: &[u8],
     after_source: &str,
 ) -> Result<Entry, WorkbenchError> {
-    if before.len() as u64 > files::TEXT_LIMIT
-        || after_source.len() as u64 > files::TEXT_LIMIT
-        || std::str::from_utf8(before).is_err()
-        || before.contains(&0)
-        || after_source.contains('\0')
-    {
-        return Err(WorkbenchError::InvalidEncoding(
-            "Proposal text must be UTF-8 without null bytes and within 2 MiB per file.".into(),
-        ));
-    }
-    let after_digest = files::digest(after_source.as_bytes());
+    require_text(before)?;
+    let after_digest = install_text(objects, after_source)?;
     if after_digest == before_digest {
         return Err(WorkbenchError::InvalidInput(
             "A proposal replacement must change the captured bytes.".into(),
         ));
     }
-    objects.install(&after_digest, after_source.as_bytes())?;
     Ok(Entry::modified(
         relative_path,
         before_digest.to_owned(),
         after_digest,
     ))
+}
+
+/// Refuses bytes that are not proposal text: UTF-8 without null bytes, within the text limit.
+fn require_text(bytes: &[u8]) -> Result<(), WorkbenchError> {
+    if bytes.len() as u64 > files::TEXT_LIMIT
+        || std::str::from_utf8(bytes).is_err()
+        || bytes.contains(&0)
+    {
+        return Err(WorkbenchError::InvalidEncoding(
+            "Proposal text must be UTF-8 without null bytes and within 2 MiB per file.".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Checks `source` as proposal text and installs it as an object; returns its digest.
+fn install_text(
+    objects: &crate::storage::ObjectStore,
+    source: &str,
+) -> Result<String, WorkbenchError> {
+    require_text(source.as_bytes())?;
+    let digest = files::digest(source.as_bytes());
+    objects.install(&digest, source.as_bytes())?;
+    Ok(digest)
 }
 
 /// A peer's agent edit checked against the host's current files and with its objects installed,
@@ -581,22 +593,23 @@ pub(crate) enum PeerPreparation {
 }
 
 /// Prepares a peer's agent edit of the host's own specification without the writer: the same
-/// bounds, path and text rules as a local run's proposal, and every `expected_revision` (the
-/// file's base digest on the submitter's side) must equal the current file's digest. The current
-/// bytes become the proposal's base inventory; the full new text of each file its replacement.
+/// bounds, path and text rules as a local run's proposal, checked per entry kind (SPEC-016
+/// REQ-106.3). A `Modified` or `Deleted` file's base digest (the file on the submitter's side)
+/// must equal the current file's digest, and an `Added` file must not exist (except as the other
+/// letter case of a file the same edit deletes); any failed check makes the whole edit `Stale`.
+/// The current bytes of the `Modified` and `Deleted` files become the proposal's base inventory.
+///
+/// Errors: an edit whose fields do not match its kind (`InvalidInput`), bounds (`Limit`), text
+/// rules (`InvalidEncoding`).
 pub(crate) fn prepare_peer_publication(
     core: &CoreState,
     specification_id: &str,
     rationale: &str,
-    edits: Vec<ProposedEdit>,
+    edits: &[RemoteEdit],
 ) -> Result<PeerPreparation, WorkbenchError> {
-    require_publication_bounds(rationale, &edits)?;
+    require_publication_bounds(rationale, edits)?;
     let row = crate::specification(&core.catalog(), specification_id)?;
-    let root_identity = core.reads()?.query_row(
-        "SELECT identity FROM specifications WHERE id=?1",
-        [specification_id],
-        |row| row.get::<_, String>(0),
-    )?;
+    let root_identity = crate::storage::spec_identity(&*core.reads()?, specification_id)?;
     let root = files::open_root(std::path::Path::new(&row.path), Some(&root_identity))?;
     let objects = core.objects();
     let mut edited = HashSet::new();
@@ -604,6 +617,40 @@ pub(crate) fn prepare_peer_publication(
     let mut entries = Vec::with_capacity(edits.len());
     for edit in edits {
         let path = require_replaceable(&edit.relative_path, &mut edited)?;
+        let relative_path = edit.relative_path.clone();
+        let base = match (edit.kind, &edit.base_digest, &edit.after_source) {
+            (RemoteEditKind::Added, None, Some(after_source)) => {
+                let exists = match files::open_relative(&root, &path, false) {
+                    Err(WorkbenchError::NotFound(_)) => false,
+                    Err(error) => return Err(error),
+                    Ok(_) => true,
+                };
+                let renamed = edits.iter().any(|deleted| {
+                    deleted.kind == RemoteEditKind::Deleted
+                        && SpecPath::parse(&deleted.relative_path).is_ok_and(|deleted| {
+                            deleted.same_entry(&path, crate::platform::NameCase::Insensitive)
+                        })
+                });
+                if exists && !renamed {
+                    return Ok(PeerPreparation::Stale);
+                }
+                entries.push(Entry {
+                    relative_path,
+                    kind: EntryKind::Added,
+                    before_digest: None,
+                    after_digest: Some(install_text(objects, after_source)?),
+                });
+                continue;
+            }
+            (RemoteEditKind::Modified, Some(base), Some(_))
+            | (RemoteEditKind::Deleted, Some(base), None) => base,
+            _ => {
+                return Err(WorkbenchError::InvalidInput(format!(
+                    "The edit of {} does not carry the fields of its kind.",
+                    edit.relative_path
+                )));
+            }
+        };
         let cancellation = Cancellation::new();
         if files::inventory_entry(&root, &path, &cancellation)?.is_none() {
             return Ok(PeerPreparation::Stale);
@@ -615,19 +662,30 @@ pub(crate) fn prepare_peer_publication(
             &cancellation,
         )?;
         let digest = files::digest(&current.bytes);
-        if digest != edit.expected_revision {
+        if &digest != base {
             return Ok(PeerPreparation::Stale);
         }
         objects.install(&digest, &current.bytes)?;
-        entries.push(replacement(
-            objects,
-            edit.relative_path.clone(),
-            &digest,
-            &current.bytes,
-            &edit.after_source,
-        )?);
+        entries.push(match &edit.after_source {
+            Some(after_source) => replacement(
+                objects,
+                relative_path.clone(),
+                &digest,
+                &current.bytes,
+                after_source,
+            )?,
+            None => {
+                require_text(&current.bytes)?;
+                Entry {
+                    relative_path: relative_path.clone(),
+                    kind: EntryKind::Deleted,
+                    before_digest: Some(digest.clone()),
+                    after_digest: None,
+                }
+            }
+        });
         inventory.push(SourceEntry {
-            relative_path: edit.relative_path,
+            relative_path,
             digest,
             identity: current.identity,
             size: current.bytes.len(),
@@ -1268,16 +1326,29 @@ fn write_source(
                 .entries
                 .iter()
                 .map(|entry| {
-                    let (before_digest, after_digest) = entry.modified_digests()?;
-                    let after = String::from_utf8(persistence::object(directory, after_digest)?)
-                        .map_err(|_| {
-                            WorkbenchError::RecoveryRequired("Invalid proposal UTF-8.".into())
-                        })?;
-                    Ok(crate::collaboration::share::RemoteEdit {
+                    let after_source = entry
+                        .after_digest
+                        .as_deref()
+                        .map(|digest| {
+                            String::from_utf8(persistence::object(directory, digest)?).map_err(
+                                |_| {
+                                    WorkbenchError::RecoveryRequired(
+                                        "Invalid proposal UTF-8.".into(),
+                                    )
+                                },
+                            )
+                        })
+                        .transpose()?;
+                    Ok(RemoteEdit {
                         relative_path: entry.relative_path.clone(),
-                        // The captured bytes the agent read; the host refuses a stale base.
-                        base_digest: before_digest.to_owned(),
-                        after_source: after,
+                        kind: match entry.kind {
+                            EntryKind::Modified => RemoteEditKind::Modified,
+                            EntryKind::Added => RemoteEditKind::Added,
+                            EntryKind::Deleted => RemoteEditKind::Deleted,
+                        },
+                        // The bytes the agent read; the host refuses a stale base.
+                        base_digest: entry.before_digest.clone(),
+                        after_source,
                     })
                 })
                 .collect::<Result<Vec<_>, WorkbenchError>>()?;

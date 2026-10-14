@@ -83,6 +83,15 @@ could not store it right now (for example its storage was unavailable), the mess
 **Sending…** and is sent again on its own after a short wait. Only the host deletes the
 discussions of a shared specification: a joined specification offers no Delete.
 
+**Agent edits.** An Editor's agent suggestion in a joined specification goes to the host when it
+is accepted, with every file it changed, added or deleted (a rename is a deletion and an
+addition). The host checks each file against its own: a changed or deleted file must still be the
+version the agent read, and an added file must not exist yet. If any file fails, the whole
+suggestion is refused as out of date and the agent runs again on the latest version; nothing is
+applied in part. With **Apply agent edits automatically** off it waits in the host's review. Only
+the host reverts an applied suggestion; a joined specification offers no Revert. Both sides need
+this version of Peer Spec.
+
 **Same code for everyone's agents.** The specification files are the host's, so they are the same
 for everyone; the code each person's agents read comes from their own checkout. The host shares
 its repository's identity (its root commit, never a remote URL or path). Everyone's branch, commit
@@ -108,7 +117,8 @@ show it.
 Validation: from `desktop/`, `npx vitest run src/features/collaboration src/features/settings
 src/features/discussions`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop --lib` (commands and
 bindings); code context: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration repository
-storage`; on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs
+storage`; agent edits with entry kinds: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
+collaboration::hosting collaboration::replica`; on screen, after `pwsh scripts/run-desktop.ps1 -BuildOnly`, `node scripts/e2e/run.mjs
 share share-join` (the second needs two apps on one computer and the host's listener allowed by
 the firewall).
 

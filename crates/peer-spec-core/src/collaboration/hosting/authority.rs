@@ -51,7 +51,6 @@ use crate::execution::recover_lock as lock;
 use crate::people::PersonId;
 use crate::review::{
     AutomaticApplication, PeerPreparation, PeerPublication, ProposalStatus, ProposalSummary,
-    ProposedEdit,
 };
 use crate::{ChangeKind, CoreState, WorkbenchError, files};
 use rusqlite::{OptionalExtension, params};
@@ -933,20 +932,11 @@ fn prepare_edit(
     specification_id: &str,
     input: &PublishProposalInput,
 ) -> Result<PeerPreparation, Refusal> {
-    let edits = input
-        .edits
-        .iter()
-        .map(|edit| ProposedEdit {
-            relative_path: edit.relative_path.clone(),
-            expected_revision: edit.base_digest.clone(),
-            after_source: edit.after_source.clone(),
-        })
-        .collect();
     Ok(crate::review::prepare_peer_publication(
         core,
         specification_id,
         &input.rationale,
-        edits,
+        &input.edits,
     )?)
 }
 

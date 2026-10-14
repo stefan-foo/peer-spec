@@ -2,7 +2,7 @@
 //! Completed run captures are fixtures; these tests do not claim live provider acceptance.
 use super::*;
 
-use super::test_support::ProposalFixture as Fixture;
+use super::test_support::{ProposalFixture as Fixture, ProposedEdit};
 
 #[test]
 fn accepted_atomic_replacement_preserves_unedited_discussion_after_restart() {

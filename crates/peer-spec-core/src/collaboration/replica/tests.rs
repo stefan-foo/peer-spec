@@ -704,10 +704,8 @@ fn a_viewer_post_is_rejected_locally_and_never_sent() {
     assert!(refusal.is_some());
 }
 
-#[test]
-fn a_replica_agent_edit_is_sent_to_the_host_and_writes_no_file() {
-    let fixture = ProposalFixture::new();
-    let app = fixture.app();
+/// Binds the fixture's specification as an active Editor's replica of a new session.
+fn bind_editor_replica(fixture: &ProposalFixture, app: &Workbench) -> WireUuid {
     let session = uuid();
     {
         let state = app.writer().unwrap();
@@ -744,16 +742,13 @@ fn a_replica_agent_edit_is_sent_to_the_host_and_writes_no_file() {
             )
             .unwrap();
     }
-    let readme = std::fs::read(fixture.root.join("spec/README.md")).unwrap();
-    let proposal = fixture.propose(&app);
-    fixture.accept(&app, &proposal).unwrap();
+    session
+}
 
-    assert_eq!(
-        std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
-        readme
-    );
-    let database = fixture.database();
-    let (kind, input): (String, String) = database
+/// The input of the replica's one queued command for `session`.
+fn queued_input(fixture: &ProposalFixture, session: WireUuid) -> serde_json::Value {
+    let (kind, input): (String, String) = fixture
+        .database()
         .query_row(
             "SELECT kind,input FROM replica_outbox WHERE session=?1",
             [session.to_string()],
@@ -764,15 +759,62 @@ fn a_replica_agent_edit_is_sent_to_the_host_and_writes_no_file() {
         CommandKind::from_name(&kind),
         Some(CommandKind::PublishProposal)
     );
-    let input: serde_json::Value = serde_json::from_str(&input).unwrap();
+    serde_json::from_str(&input).unwrap()
+}
+
+#[test]
+fn a_replica_agent_edit_is_sent_to_the_host_and_writes_no_file() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let session = bind_editor_replica(&fixture, &app);
+    let readme = std::fs::read(fixture.root.join("spec/README.md")).unwrap();
+    let proposal = fixture.propose(&app);
+    fixture.accept(&app, &proposal).unwrap();
+
+    assert_eq!(
+        std::fs::read(fixture.root.join("spec/README.md")).unwrap(),
+        readme
+    );
+    let input = queued_input(&fixture, session);
     assert_eq!(input["proposal"], proposal.summary.proposal_id.as_str());
     assert_eq!(input["edits"].as_array().unwrap().len(), 2);
-    let operations: i64 = database
+    let operations: i64 = fixture
+        .database()
         .query_row("SELECT count(*) FROM source_operations", [], |row| {
             row.get(0)
         })
         .unwrap();
     assert_eq!(operations, 0);
+}
+
+/// SPEC-016 DD-10: a replica's added and deleted files are sent with their kinds (an added file
+/// without a base, a deleted file without text); a modified file travels without a kind.
+#[test]
+fn a_replica_agent_edit_sends_added_and_deleted_files_with_their_kinds() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let session = bind_editor_replica(&fixture, &app);
+    let proposal = fixture.propose_workspace(&app, |workspace| {
+        std::fs::write(workspace.join("notes.md"), "# Notes\n").unwrap();
+        std::fs::write(workspace.join("README.md"), "# Revised\n").unwrap();
+        std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+    });
+    fixture.accept(&app, &proposal).unwrap();
+
+    assert!(fixture.root.join("spec/rules.yaml").exists());
+    assert!(!fixture.root.join("spec/notes.md").exists());
+    let input = queued_input(&fixture, session);
+    assert_eq!(
+        input["edits"],
+        serde_json::json!([
+            {"relative_path": "README.md",
+             "base_digest": files::digest("# Original\r\nCafé 🚀\r\n".as_bytes()),
+             "after_source": "# Revised\n"},
+            {"relative_path": "notes.md", "kind": "Added", "after_source": "# Notes\n"},
+            {"relative_path": "rules.yaml", "kind": "Deleted",
+             "base_digest": files::digest(b"enabled: false\n")},
+        ])
+    );
 }
 
 #[test]
