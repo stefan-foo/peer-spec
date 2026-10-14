@@ -60,7 +60,6 @@ const run: AgentRun = {
 const snapshot = {
   state: null,
   pendingAction: null,
-  steering: null,
   stopFailure: null,
   stopping: false,
 } as ComposerSnapshot;

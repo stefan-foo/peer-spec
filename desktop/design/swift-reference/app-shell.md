@@ -231,7 +231,6 @@ The same failure banner is also shown at the top of the Settings window (`Provid
 | git_interrupted | warning | "Git was interrupted before it finished. Try again." + detail |
 | mode_change_pending | information | "Editing input waits for the selected mode to take effect. Try again in a moment." + detail |
 | agent_capacity | information | "Every Codex session is in use. Try again when one finishes." + detail |
-| steering_target_ended | warning | "The Codex turn ended before this message could steer it. Nothing was sent and your draft is kept." + detail |
 | closed | error | "Peer Spec has closed its data folder. Restart Peer Spec to continue." + detail |
 | native (non-core) | error | Localized description |
 

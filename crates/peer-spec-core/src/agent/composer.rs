@@ -184,10 +184,11 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
             })
         }
     };
-    // A message for the discussion's turn in progress waits for it or steers it, which needs no
-    // new choice; a queued or Single worker submission is a new admission instead.
-    let steers = facts.turn_run_id.is_some() && !queues && !(agent && submits_work);
-    let send_unavailable = if mode == DiscussionComposerMode::Comment || steers {
+    // An Ask or Agent message for the discussion's turn in progress is its follow-up in every
+    // editing mode (SPEC-016 D22, DD-13a): it waits for the turn or steers it, so it needs no new
+    // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
+    let follows_turn = facts.turn_run_id.is_some();
+    let send_unavailable = if mode == DiscussionComposerMode::Comment || follows_turn {
         None
     } else if agent
         && mode_change_pending

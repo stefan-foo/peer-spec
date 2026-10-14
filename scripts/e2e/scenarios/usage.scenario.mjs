@@ -32,7 +32,7 @@ async function ask(window, specificationId, body) {
   await invoke(window, "save_composer_preferences", { draft_id: draft.id, preferences: { ...draft.composer_preferences, mode: "ask" } });
   const id = randomUUID();
   return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision,
-    submission_id: id, content_digest: id, mode: "Ask", target_run: null,
+    submission_id: id, content_digest: id, mode: "Ask",
     choice: { model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
     refinement_id: null } });
 }

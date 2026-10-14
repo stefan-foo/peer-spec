@@ -298,7 +298,7 @@ pub(crate) fn publish_edits(
             ));
         }
         objects.install(&digest, &current.bytes)?;
-        entries.push(replacement(
+        entries.push(peer_replacement(
             objects,
             edit.relative_path.clone(),
             &digest,

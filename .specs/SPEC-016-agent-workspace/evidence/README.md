@@ -35,6 +35,22 @@ and discarded list) are in `.build/e2e/review-added-deleted/` (ignored by Git, w
   `settings` (T11, T13), and `steer-now`, `review-added-deleted`, `one-session`, `creation-review` (T14), all passed.
   Captures: `e2e/steer-now/` here and `.build/e2e/review-added-deleted/`.
 
+## Final review fixes (2026-10-14)
+
+Host: Windows 11 Pro 10.0.26200, fake Codex and fake Claude Code.
+
+- `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent:: review:: collaboration:: conversations:: storage files::`:
+  823 passed, 0 failed, 22 ignored. The three failures `tasks.md` recorded earlier pass again (fixed in 8416af6 and
+  d8b47d3): `three_files_are_verified_pending_and_never_automatic_with_review_attention`,
+  `the_replica_upgrade_adds_its_tables_and_keeps_existing_rows` and
+  `a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session`.
+- `--test agent_runs` (5 passed, 6 ignored), `--test conversations` (21), `--test error_codes` (2),
+  `--test project_trust` (2); `-p peer-spec-ffi --lib --no-run` builds; `-p peer-spec-desktop bindings` (bindings
+  regenerated) and `commands` (11 passed).
+- Desktop: `npm run typecheck`, `npm run lint` and `npx vitest run` (743 passed).
+- `pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs steer-now review-added-deleted one-session
+  review`: all passed. `python scripts/check-platform-boundary.py` holds.
+
 ## What did not run
 
 - **macOS**: every item in the last section.
@@ -43,11 +59,6 @@ and discarded list) are in `.build/e2e/review-added-deleted/` (ignored by Git, w
 - **A real two-device LAN session** for guest edits with kinds (T12); the hosting and replica tests cover the wire.
 - **The cancel-at-answer path with Claude Code** through the app (core tests against the fake only) and the
   composer's own Steer now button for a One session worker turn (T14).
-- **Failures recorded in `tasks.md` and not re-checked in this pass**: two tests that also failed without T2 and T3
-  (`three_files_are_verified_pending_and_never_automatic_with_review_attention`,
-  `the_replica_upgrade_adds_its_tables_and_keeps_existing_rows`) and one that expects `ProviderEnforced` as the
-  weakest label while Windows Bash is now `NotSandboxed`
-  (`a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session`, T9).
 - **Not built**: no composer notice after the upgrade ("Start new agent context") and no `revert-applied`
   scenario; both were dropped by the scope trim.
 

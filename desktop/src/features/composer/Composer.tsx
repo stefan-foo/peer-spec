@@ -27,15 +27,14 @@ import { runAppCommand } from "../../app/appCommands";
 import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
-  hasComposerActiveRun,
   hasDiscussionTurn,
   isModeChangePending,
   modeLabel,
   needsAgentSettings,
   offeredModes,
   placeholderFor,
-  queuesForNextTurn,
   sendAdvice,
+  steersTurn,
 } from "./composerAdvice";
 import { draftOwner } from "./composerSession";
 import { ComposerOptions } from "./ComposerOptions";
@@ -131,17 +130,6 @@ export function Composer({
     };
   }, [session, cache, specificationId, conversationId, activeRunId, models.revision]);
 
-  // The delivery of a steering comment follows the run's steering notices, and is read again when
-  // the composer is shown while the delivery is still open.
-  const steeringRunId = snapshot.steering?.runId ?? null;
-  useEffect(() => {
-    if (steeringRunId === null) return;
-    if (session.getSnapshot().steering?.following === true) session.requestSteering();
-    return cache.subscribe(entityKeys.steering(steeringRunId), () => {
-      session.requestSteering();
-    });
-  }, [session, cache, steeringRunId]);
-
   // Leaving the composer saves what the pause had not.
   useEffect(
     () => () => {
@@ -150,13 +138,14 @@ export function Composer({
     [session],
   );
 
-  // The discussion’s own newest run, for the run area and for what a steering message needs.
+  // The discussion’s own newest run, for the run area.
   const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
   const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
   const hasText = snapshot.projection.text.trim() !== "";
   const admitting = snapshot.pendingAction?.admitting === true;
   const busy = snapshot.posting || admitting;
-  const running = hasComposerActiveRun(snapshot);
+  // The discussion’s own turn is in progress, so the composer offers its Stop (the worker has its own).
+  const running = snapshot.activeRunId !== null;
   // Sending disables the Send button that had focus, so when the message is recorded (or refused)
   // the input takes focus again, ready for the next message. The same when Stop ends the turn and
   // takes its own button away.
@@ -193,7 +182,8 @@ export function Composer({
 
   const followUps = useFollowUps(conversationId);
   const steerable = canSteerNow(advice, snapshot, followUps.steerUnavailable);
-  const queues = queuesForNextTurn(snapshot);
+  // Send keeps the text for the next turn, with Steer now beside it.
+  const queues = steersTurn(snapshot) && hasText;
 
   const send = () => {
     if (!advice.canSend) return;

@@ -45,7 +45,6 @@ async function ask(window, specificationId, body, choice) {
       submission_id: id,
       content_digest: id,
       mode: "Ask",
-      target_run: null,
       choice: { ...choice, integrations: null },
       refinement_id: null,
     },
@@ -73,6 +72,7 @@ async function queue(window, conversationId, text, mode) {
       content_digest: id,
       mode,
       choice: null,
+      steer: false,
     },
   });
   if (!("Queued" in receipt))

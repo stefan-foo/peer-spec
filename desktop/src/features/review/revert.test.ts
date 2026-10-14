@@ -29,6 +29,7 @@ describe("Revert wording", () => {
       ["MissingEvidence", "Can’t revert: the saved copy of the earlier text is missing"],
       ["NotApplied", "Nothing to revert: no file was changed"],
       ["NotAvailableHere", "Only the host can revert"],
+      ["Unsettled", "Can’t revert yet: this change is still being applied or needs recovery"],
     ];
     for (const [state, reason] of states) expect(revertibilityReason(state)).toBe(reason);
   });
@@ -45,15 +46,17 @@ describe("Revert wording", () => {
 
 function reviewWith(revertibility: Revertibility, revert = vi.fn<ReviewApi["revert"]>()) {
   const presentation = reviewPresentation();
+  const asked = vi.fn<ReviewApi["revertibility"]>(() => Promise.resolve(revertibility));
   const api: ReviewApi = {
     list: () => Promise.resolve([reviewRow(presentation)] satisfies ProposalRow[]),
     latest: () => Promise.resolve(null),
     presentation: () => Promise.resolve(presentation),
     decide: () => Promise.resolve(presentation.detail),
-    revertibility: () => Promise.resolve(revertibility),
+    revertibility: asked,
     revert,
   };
-  return { review: new ReviewStore(new EntityCache(), api).of("c1"), revert };
+  const cache = new EntityCache();
+  return { review: new ReviewStore(cache, api).of("c1"), revert, asked, cache };
 }
 
 async function settle(): Promise<void> {
@@ -92,6 +95,33 @@ describe("the Revert button", () => {
     await settle();
     expect(revert).toHaveBeenCalledExactlyOnceWith("p1");
     view.unmount();
+  });
+
+  it("shares one answer per suggestion and asks again when a file of its specification changes", async () => {
+    const { review, asked, cache } = reviewWith("Revertible");
+    const release = review.attach();
+    await settle();
+    const view = mount(
+      h("div", null, [
+        h(RevertButton, { key: "card", summary: accepted(), review, busy: false }),
+        h(RevertButton, { key: "history", summary: accepted(), review, busy: false }),
+      ]),
+    );
+    await settle();
+    expect(asked).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      cache.apply([
+        {
+          sequence: 1,
+          kind: { DocumentChanged: { specification_id: "spec", relative_path: "design.md", revision: "2" } },
+        },
+      ]);
+      await Promise.resolve();
+    });
+    expect(asked).toHaveBeenCalledTimes(2);
+    view.unmount();
+    release();
   });
 });
 

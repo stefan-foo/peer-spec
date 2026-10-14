@@ -21,7 +21,7 @@ export interface WorkLineModel {
     live: boolean;
   }[];
   /**
-   * The agent's interim message of a running turn, shown as the newest row of the stream; `null` once
+   * The agent's interim message of a running turn, shown below the steps; `null` once
    * the turn settles (the transcript then owns the answer) or while none is streamed.
    */
   interim: string | null;
@@ -83,7 +83,7 @@ function instant(value: string | null): number | null {
  * Counts only provider-reported activity. Retention notices never count as work.
  *
  * `interimText` is the run's streamed provisional answer. It carries no observation time, so while
- * the run is active it is the newest row, after every reported step; a settled run has none.
+ * the run is active it is shown after every reported step; a settled run has none.
  */
 export function workLineModel(
   status: AgentRunStatus | null,

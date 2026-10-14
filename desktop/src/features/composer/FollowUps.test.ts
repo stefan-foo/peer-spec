@@ -26,7 +26,7 @@ describe("FollowUpList", () => {
     Held: { reason: "DeliveryRefused", detail: "Four agent conversations are already active." },
   });
 
-  it("offers Steer now for a waiting follow-up and Send now with the reason for a held one", () => {
+  it("offers Steer now for every follow-up while the turn runs, and shows why one is held", () => {
     const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
     const view = mount(
       h(FollowUpList, {
@@ -47,8 +47,9 @@ describe("FollowUpList", () => {
 
     click(query(view.container, "button[aria-label^='Steer now with follow-up “Then']"));
     expect(handlers.onSendNow).toHaveBeenCalledWith(waiting);
-    click(query(view.container, "button[aria-label^='Send follow-up “And']"));
+    click(query(view.container, "button[aria-label^='Steer now with follow-up “And']"));
     expect(handlers.onSendNow).toHaveBeenCalledWith(held);
+    expect(view.container.querySelector("button[aria-label^='Send follow-up']")).toBeNull();
     click(query(view.container, "button[aria-label^='Edit follow-up “And']"));
     expect(handlers.onEdit).toHaveBeenCalledWith(held);
     click(query(view.container, "button[aria-label^='Remove follow-up “Then']"));
@@ -82,21 +83,24 @@ describe("FollowUpList", () => {
       "This Claude Code session can't take messages during a turn. The message will be sent after the turn.";
     const view = mount(
       h(FollowUpList, {
-        followUps: [waiting],
+        followUps: [waiting, held],
         running: true,
         steerUnavailable: reason,
         busy: false,
         ...handlers,
       }),
     );
-    const steer = query(
-      view.container,
-      "button[aria-label^='Steer now with follow-up']",
-    ) as HTMLButtonElement;
-    expect(steer.disabled).toBe(true);
-    expect(steer.getAttribute("title")).toBe(reason);
+    const steers = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>("button[aria-label^='Steer now with follow-up']"),
+    );
+    // A held row cannot be sent past a turn that takes no messages either.
+    expect(steers).toHaveLength(2);
+    for (const steer of steers) {
+      expect(steer.disabled).toBe(true);
+      expect(steer.getAttribute("title")).toBe(reason);
+    }
     expect(
-      (query(view.container, "button[aria-label^='Edit follow-up']") as HTMLButtonElement).disabled,
+      (query(view.container, "button[aria-label^='Edit follow-up “Then']") as HTMLButtonElement).disabled,
     ).toBe(false);
     view.unmount();
   });

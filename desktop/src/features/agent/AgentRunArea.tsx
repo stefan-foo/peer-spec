@@ -12,9 +12,7 @@ import {
   isActiveStatus,
   modelAndEffort,
   statusLabel,
-  steeringExcerptCharacters,
   showsRunLine,
-  steeringLabel,
   suggestedNothing,
 } from "./runPresentation";
 import { useRunContainment, useRunOutcome } from "./useRunData";
@@ -30,10 +28,10 @@ const provisionalMaximumHeight = 150;
  * The part of a discussion's composer that shows what Codex is doing for it (`agent.md` §5,
  * `conversations-review.md` §6, §8), in every presentation: the run's status line with its
  * details of containment, the streamed provisional answer, the run's error, the question
- * forms of a turn that waits for answers, the agent action Continue conversation retained, and the
- * delivery of a steering comment. Everything shown is the core's: the run's state and text, the
- * enforcement record and its weakest label, the questions and their delivery, and the steering
- * evidence arrive from the change feed (`RunChanged`, `SteeringChanged`) and are never polled.
+ * forms of a turn that waits for answers and the agent action Continue conversation retained.
+ * Everything shown is the core's: the run's state and text, the enforcement record and its weakest
+ * label, and the questions and their delivery arrive from the change feed (`RunChanged`) and are
+ * never polled. A steered message is a follow-up, shown in the follow-up list.
  */
 export function AgentRunArea({
   session,
@@ -59,11 +57,10 @@ export function AgentRunArea({
   const weakest = containment?.weakest_label ?? null;
   const { outcome } = useRunOutcome(runId, status);
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(shown);
-  const { pendingAction: pending, steering, stopFailure } = snapshot;
+  const { pendingAction: pending, stopFailure } = snapshot;
   const details = shown === null ? "" : runDetailsText(shown, containment, containmentFailure);
 
-  const nothing =
-    shown === null && readFailure === null && pending === null && steering === null && stopFailure === null;
+  const nothing = shown === null && readFailure === null && pending === null && stopFailure === null;
   if (nothing) return null;
 
   return (
@@ -168,7 +165,6 @@ export function AgentRunArea({
           </div>
         </div>
       )}
-      {steering !== null && <SteeringLines session={session} steering={steering} />}
     </div>
   );
 }
@@ -200,57 +196,6 @@ export function ProvisionalText({ text }: { text: string }): ReactElement {
       }}
     >
       {text}
-    </div>
-  );
-}
-
-/** The steering comment and where its delivery stands (`conversations-review.md` §6). */
-function SteeringLines({
-  session,
-  steering,
-}: {
-  session: ComposerSession;
-  steering: NonNullable<ComposerSnapshot["steering"]>;
-}): ReactElement {
-  const { comment, status, failure, following } = steering;
-  const detail = status?.detail ?? null;
-  const excerpt =
-    comment === null ? null : Array.from(comment.body).slice(0, steeringExcerptCharacters).join("");
-  return (
-    <div className="agent-steering">
-      {comment !== null && (
-        <p className="agent-steering-comment">{`Steering comment #${String(comment.ordinal)}: ${excerpt ?? ""}`}</p>
-      )}
-      <div role="status" className="agent-steering-status">
-        {status !== null && <p>{`Steering: ${steeringLabel(status.status)}`}</p>}
-        {detail !== null && <p>{detail}</p>}
-        {status === null && failure === null && <p>Steering: checking delivery…</p>}
-      </div>
-      {failure !== null && <InlineNotice>{failure}</InlineNotice>}
-      <div className="agent-pending-actions">
-        {following ? (
-          <Button
-            size="small"
-            title="Check the same request; never resend uncertain input"
-            onClick={() => {
-              session.requestSteering();
-            }}
-          >
-            Check steering delivery
-          </Button>
-        ) : (
-          <Button
-            size="small"
-            variant="borderless"
-            title="Remove these lines; the comment stays in the discussion"
-            onClick={() => {
-              session.dismissSteering();
-            }}
-          >
-            Dismiss
-          </Button>
-        )}
-      </div>
     </div>
   );
 }

@@ -32,7 +32,7 @@ struct StorageSettingsDriver {
         let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                                                    title: "Retained discussion", body: "Keep this discussion")
         let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision,
-            submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil))
         if CommandLine.arguments.contains("--collaboration-only") {
             try await checkCollaboration(model: model, workbench: workbench, root: root,
                                          conversationID: receipt.conversationId)

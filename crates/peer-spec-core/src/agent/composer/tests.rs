@@ -149,31 +149,31 @@ fn the_mode_change_reason_wins_over_a_provider_reason() {
     );
 }
 
+/// SPEC-016 D22, DD-13a: while the discussion's turn runs, an Ask or Agent message is its
+/// follow-up in every editing mode, so no new admission is judged now.
 #[test]
-fn a_turn_in_progress_is_steered_without_a_provider_check() {
-    let mut facts = facts(Ask, ParallelSessions);
-    facts.turn_run_id = Some("run".into());
-    facts.provider = Provider::NotConfigured;
-    assert_eq!(compose(&facts).send_unavailable, None);
-    // Agent mode in a Parallel specification steers its running session as well.
-    facts.preferences.mode = Agent;
-    assert_eq!(compose(&facts).send_unavailable, None);
-    // A queued edit is a new admission, so the provider is checked.
-    facts.effective_mode = SequentialSessions;
-    facts.selected_mode = SequentialSessions;
-    assert_eq!(
-        compose(&facts).send_unavailable,
-        Some(SendUnavailableReason::ProviderNotConfigured)
-    );
-    // Submitting work to a Single worker is a new admission too, even while Parallel is effective.
-    facts.effective_mode = ParallelSessions;
-    facts.selected_mode = SingleWorker;
-    assert_eq!(
-        compose(&facts).send_unavailable,
-        Some(SendUnavailableReason::ModeChangePending {
-            selected_mode: SingleWorker
-        })
-    );
+fn a_message_for_a_turn_in_progress_is_a_follow_up_in_every_mode() {
+    for (mode, effective, selected) in [
+        (Ask, ParallelSessions, ParallelSessions),
+        (Agent, ParallelSessions, ParallelSessions),
+        (Agent, SequentialSessions, SequentialSessions),
+        (Agent, SingleWorker, SingleWorker),
+        (Ask, SingleWorker, SingleWorker),
+        // Even a pending change to Single worker: the message waits for the turn.
+        (Agent, ParallelSessions, SingleWorker),
+    ] {
+        let mut facts = facts(mode, effective);
+        facts.selected_mode = selected;
+        facts.turn_run_id = Some("run".into());
+        facts.provider = Provider::NotConfigured;
+        assert_eq!(
+            compose(&facts).send_unavailable,
+            None,
+            "{mode:?} {effective:?} {selected:?}"
+        );
+        facts.turn_run_id = None;
+        assert!(compose(&facts).send_unavailable.is_some());
+    }
 }
 
 /// A saved executable that cannot be resolved (the installed Codex app packages cannot be listed)

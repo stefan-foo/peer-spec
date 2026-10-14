@@ -1,4 +1,4 @@
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, useEffect, useState, useSyncExternalStore } from "react";
 
 import { Button, Icon } from "../../components";
 import type { ProposalSummary, Revertibility } from "../../generated/bindings";
@@ -13,8 +13,10 @@ type Reading =
 /**
  * Revert for an applied suggestion (SPEC-016 REQ-107.3): enabled while the core says every file is
  * still as the suggestion left it, otherwise disabled with the core's reason as its tooltip. The
- * core is asked when the suggestion's recorded state changes; Revert itself revalidates. It sits
- * with the other decision controls and in the thread and edit-history views.
+ * core is asked when the suggestion's recorded state changes or a file of its specification
+ * changes (the review's `fileGeneration`); every Revert of one suggestion shares that answer, and
+ * Revert itself revalidates. It sits with the other decision controls and in the thread and
+ * edit-history views.
  */
 export function RevertButton({
   summary,
@@ -28,11 +30,12 @@ export function RevertButton({
   size?: "small" | "regular";
 }): ReactElement {
   const id = summary.proposal_id;
-  const key = `${id}/${summary.status}/${summary.operation_status ?? ""}/${summary.reverted_by ?? ""}`;
+  const fileGeneration = useSyncExternalStore(review.subscribe, () => review.getSnapshot().fileGeneration);
+  const key = `${summary.status}/${summary.operation_status ?? ""}/${summary.reverted_by ?? ""}/${String(fileGeneration)}`;
   const [reading, setReading] = useState<Reading | null>(null);
   useEffect(() => {
     let current = true;
-    review.revertibility(id).then(
+    review.revertibility(id, key).then(
       (revertibility) => {
         if (current) setReading({ key, kind: "answer", revertibility });
       },
