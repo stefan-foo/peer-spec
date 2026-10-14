@@ -211,6 +211,8 @@
     "allow-accept-reviewed-proposal",
     "allow-accept-proposal-block",
     "allow-reject-proposal",
+    "allow-proposal-revertibility",
+    "allow-revert-proposal",
     "allow-recovery-blockers",
     "allow-resolve-source-operation",
     "allow-discard-creation"

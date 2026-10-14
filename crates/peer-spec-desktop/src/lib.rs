@@ -314,6 +314,8 @@ pub fn run() {
             commands::review::accept_reviewed_proposal,
             commands::review::accept_proposal_block,
             commands::review::reject_proposal,
+            commands::review::proposal_revertibility,
+            commands::review::revert_proposal,
             commands::recovery::recovery_blockers,
             commands::recovery::resolve_source_operation,
             commands::recovery::discard_creation,

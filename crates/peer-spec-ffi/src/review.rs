@@ -254,6 +254,27 @@ impl From<core::ProposalDetail> for ProposalDetail {
         }
     }
 }
+/// Whether an applied proposal can be reverted now (SPEC-016 A5); host-only.
+#[derive(uniffi::Enum)]
+pub enum Revertibility {
+    Revertible,
+    Changed { files: Vec<String> },
+    MissingEvidence,
+    NotApplied,
+    NotAvailableHere,
+}
+impl From<core::Revertibility> for Revertibility {
+    fn from(value: core::Revertibility) -> Self {
+        match value {
+            core::Revertibility::Revertible => Self::Revertible,
+            core::Revertibility::Changed { files } => Self::Changed { files },
+            core::Revertibility::MissingEvidence => Self::MissingEvidence,
+            core::Revertibility::NotApplied => Self::NotApplied,
+            core::Revertibility::NotAvailableHere => Self::NotAvailableHere,
+        }
+    }
+}
+
 #[uniffi::export]
 impl Workbench {
     pub async fn list_proposals(
@@ -350,6 +371,32 @@ impl Workbench {
         })
         .await?
         .into())
+    }
+
+    /// Whether an applied proposal can be reverted now, or why not. Reads only.
+    pub async fn proposal_revertibility(
+        &self,
+        proposal_id: String,
+    ) -> Result<Revertibility, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| {
+            inner.proposal_revertibility(&proposal_id)
+        })
+        .await?
+        .into())
+    }
+
+    /// Publishes the inverse of an applied proposal and accepts it; returns the inverse.
+    pub async fn revert_proposal(
+        &self,
+        proposal_id: String,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(
+            run(Lane::Mutation, move |_| inner.revert_proposal(&proposal_id))
+                .await?
+                .into(),
+        )
     }
 
     pub async fn reject_proposal(

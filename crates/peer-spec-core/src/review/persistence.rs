@@ -329,6 +329,21 @@ pub(super) fn operation(
         .transpose()
 }
 
+/// Every operation record of a proposal, in admission order.
+pub(super) fn operations(
+    connection: &Connection,
+    proposal_id: &str,
+) -> Result<Vec<SourceOperation>, WorkbenchError> {
+    let journals = connection
+        .prepare("SELECT journal FROM source_operations WHERE proposal_id=?1 ORDER BY rowid")?
+        .query_map([proposal_id], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    journals
+        .iter()
+        .map(|journal| serde_json::from_str(journal).map_err(Into::into))
+        .collect()
+}
+
 /// One operation record by its identity.
 pub(super) fn operation_by_id(
     connection: &Connection,
