@@ -20,7 +20,10 @@
 //!    `cancelled`, `discarded` or `refused` returns it to the list. When the final answer starts,
 //!    each message not started yet is cancelled (`cancel_async_message`), and at `result` the turn
 //!    waits a short grace for the outcomes. A cancel not confirmed, or a start after `result`,
-//!    leaves the request `Sending`, which the terminal save makes `Uncertain`: never re-sent.
+//!    leaves the request `Sending`, which the terminal save makes `Uncertain`: never re-sent. Such
+//!    a message may still be in the session's history, so the context is fenced as after any
+//!    uncertain delivery (`continuity::pending`): it is not resumed; a new context starts fresh.
+//!    A failure to record an outcome is logged and leaves the request to the terminal save.
 //!
 //! The terminal output goes through the neutral [`FinalOutput`] path. Clarifying questions arrive
 //! as prose in the answer (E8 end-and-resume is a later increment); answer commands on the run's
@@ -321,6 +324,8 @@ struct Steering {
     closed: bool,
     /// The `result` arrived: a message starting now runs after the turn and is not delivered.
     ended: bool,
+    /// A message started after `result`: the session holds input the turn did not take.
+    started_after_result: bool,
 }
 
 impl Live<'_> {
@@ -443,12 +448,12 @@ impl Live<'_> {
                 }
                 Line::Answering => self.close_steering(),
                 Line::Message { uuid, progress } => {
-                    self.message_progress(state, run, &uuid, progress)?;
+                    self.message_progress(state, run, &uuid, progress);
                 }
                 Line::ControlResponse {
                     request_id,
                     cancelled,
-                } => self.cancel_response(state, run, &request_id, cancelled)?,
+                } => self.cancel_response(state, run, &request_id, cancelled),
                 Line::Other => {}
             }
         }
@@ -591,7 +596,7 @@ impl Live<'_> {
                     let detail = format!(
                         "Claude Code may not have received this message ({error}). It will not be resent."
                     );
-                    self.settle(state, run, &id, AgentSteeringStatus::Uncertain, &detail)?;
+                    self.settle(state, run, &id, AgentSteeringStatus::Uncertain, &detail);
                 }
             }
         }
@@ -622,19 +627,22 @@ impl Live<'_> {
         run: &AgentRun,
         uuid: &str,
         progress: MessageProgress,
-    ) -> Result<(), WorkbenchError> {
+    ) {
         let Some(index) = self.steering.sent.iter().position(|id| id == uuid) else {
-            return Ok(());
+            return;
         };
         let id = self.steering.sent.remove(index);
         match progress {
-            MessageProgress::Started if self.steering.ended => self.settle(
-                state,
-                run,
-                &id,
-                AgentSteeringStatus::Uncertain,
-                steering::ENDED_UNCONFIRMED,
-            ),
+            MessageProgress::Started if self.steering.ended => {
+                self.steering.started_after_result = true;
+                self.settle(
+                    state,
+                    run,
+                    &id,
+                    AgentSteeringStatus::Uncertain,
+                    steering::ENDED_UNCONFIRMED,
+                );
+            }
             MessageProgress::Started => {
                 self.settle(state, run, &id, AgentSteeringStatus::Delivered, "")
             }
@@ -656,25 +664,26 @@ impl Live<'_> {
         run: &AgentRun,
         request_id: &str,
         cancelled: Option<bool>,
-    ) -> Result<(), WorkbenchError> {
+    ) {
         let Some(index) = self
             .steering
             .cancels
             .iter()
             .position(|(sent, _)| sent == request_id)
         else {
-            return Ok(());
+            return;
         };
         let (_, id) = self.steering.cancels.remove(index);
         if cancelled == Some(true) {
-            self.message_progress(state, run, &id, MessageProgress::Dropped)?;
+            self.message_progress(state, run, &id, MessageProgress::Dropped);
         }
-        Ok(())
     }
 
     /// At `result`: the messages the turn took are delivered; the others are cancelled, and the
     /// turn waits up to [`CANCEL_GRACE`] for those outcomes. Lines other than lifecycle events and
-    /// control responses after `result` belong to no turn of Peer Spec's and are not read.
+    /// control responses after `result` belong to no turn of Peer Spec's and are not read. A
+    /// message that started after `result`, or whose cancel was not confirmed, may be in the
+    /// session's history: the context is fenced, so it is never resumed with that input.
     fn settle_steering(
         &mut self,
         state: &Arc<CoreState>,
@@ -682,7 +691,7 @@ impl Live<'_> {
         taken: &[String],
     ) -> Result<(), WorkbenchError> {
         for uuid in taken {
-            self.message_progress(state, run, uuid, MessageProgress::Started)?;
+            self.message_progress(state, run, uuid, MessageProgress::Started);
         }
         self.steering.ended = true;
         self.close_steering();
@@ -709,19 +718,27 @@ impl Live<'_> {
             };
             match self.stream.line(&line, &expected)? {
                 Line::Message { uuid, progress } => {
-                    self.message_progress(state, run, &uuid, progress)?;
+                    self.message_progress(state, run, &uuid, progress);
                 }
                 Line::ControlResponse {
                     request_id,
                     cancelled,
-                } => self.cancel_response(state, run, &request_id, cancelled)?,
+                } => self.cancel_response(state, run, &request_id, cancelled),
                 _ => {}
             }
+        }
+        if self.steering.started_after_result || !self.steering.sent.is_empty() {
+            let guard = state
+                .writer()
+                .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+            continuity::pending(&guard.store.connection, run)?;
         }
         Ok(())
     }
 
-    /// Records a steering outcome (an empty `detail` records none) and publishes it.
+    /// Records a steering outcome (an empty `detail` records none) and publishes it. A failure is
+    /// logged with its code only and leaves the request `Sending`, which the terminal save
+    /// decides; it never ends the turn.
     fn settle(
         &self,
         state: &Arc<CoreState>,
@@ -729,17 +746,29 @@ impl Live<'_> {
         id: &str,
         status: AgentSteeringStatus,
         detail: &str,
-    ) -> Result<(), WorkbenchError> {
-        let guard = state
+    ) {
+        let settled = state
             .writer()
-            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        steering::settle(
-            &guard,
-            &run.run_id,
-            id,
-            status,
-            (!detail.is_empty()).then_some(detail),
-        )
+            .map_err(|_| unavailable("Workbench storage is unavailable."))
+            .and_then(|guard| {
+                steering::settle(
+                    &guard,
+                    &run.run_id,
+                    id,
+                    status,
+                    (!detail.is_empty()).then_some(detail),
+                )
+            });
+        if let Err(error) = settled {
+            crate::diagnostics_log::warning(
+                "agent.steering",
+                format_args!(
+                    "steering request {id} of run {} was not recorded ({})",
+                    run.run_id,
+                    error.code()
+                ),
+            );
+        }
     }
 
     /// Sends Claude Code's interrupt control request once; the turn then waits up to

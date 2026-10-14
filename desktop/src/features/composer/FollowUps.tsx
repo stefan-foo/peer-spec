@@ -33,8 +33,8 @@ function holdLabel(reason: FollowUpHoldReason): string {
  * A discussion's follow-ups as pending items above its composer (SPEC-008 D42): what waits for the
  * running turn to end, what Steer now is sending into it (SPEC-016 DD-13a), and what the core held
  * (a stopped or failed turn, a question, a restart, a refused delivery). **Edit** takes one back
- * into the composer; **Steer now** sends a waiting one into the running turn at its next step and
- * **Send now** sends a held one (or any, when no turn runs); **Remove** drops it. A row being sent
+ * into the composer; **Steer now** sends one into the running turn at its next step and
+ * **Send now** sends one when no turn runs; **Remove** drops it. A row being sent
  * cannot be changed until the agent takes it (it then leaves the list as a posted message) or it
  * returns. Renders nothing without follow-ups.
  */
@@ -48,7 +48,7 @@ export function FollowUpList({
   onRemove,
 }: {
   followUps: readonly FollowUp[];
-  /** The discussion's own turn is running, so Send now steers it. */
+  /** The discussion's own turn is running, so every row's action steers it. */
   running: boolean;
   /** Why the running turn takes no messages: Steer now is disabled with this as its tooltip. */
   steerUnavailable: string | null;
@@ -61,7 +61,8 @@ export function FollowUpList({
     const excerpt = instructionExcerpt(followUp.body, 30);
     const sending = followUp.state === "Sending";
     const held = typeof followUp.state === "object" ? followUp.state.Held : null;
-    const steers = running && held === null;
+    // While the turn runs every row, waiting or held, can only steer it (DD-13a).
+    const steers = running;
     const sendingTitle = "Being sent into the running turn";
     const actions: PendingItemAction[] = [
       {

@@ -935,14 +935,22 @@ fn real_codex_questions_and_explicit_steering() {
                 .unwrap();
         }
         if answered_async_choice && !steered && run.status == AgentRunStatus::Running {
-            f.submit(Some(&conversation), &format!("Explicit steering: finish your acceptance answer now after incorporating both question answers. Include this exact marker: {steering_marker}."));
-            let message = f
+            // Steer now from the composer: a follow-up handed to the running turn.
+            let draft = f.app().start_reply_draft(&conversation, &id()).unwrap();
+            let draft = f
                 .app()
-                .latest_human_message(&conversation)
-                .unwrap()
+                .save_draft(&draft.id, draft.revision, &draft.title, &format!("Explicit steering: finish your acceptance answer now after incorporating both question answers. Include this exact marker: {steering_marker}."))
                 .unwrap();
             f.app()
-                .steer_agent(&run_id, &steering_id, &message.id, message.version)
+                .queue_follow_up(peer_spec_core::agent::FollowUpRequest {
+                    draft_id: draft.id,
+                    draft_revision: draft.revision,
+                    submission_id: steering_id.clone(),
+                    content_digest: "steer".into(),
+                    mode: peer_spec_core::agent::FollowUpMode::Ask,
+                    choice: None,
+                    steer: true,
+                })
                 .unwrap();
             steered = true;
         }

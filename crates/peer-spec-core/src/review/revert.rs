@@ -5,7 +5,12 @@
 //! application, journal, recovery and decision marks are those of any acceptance.
 //!
 //! Host-only (Q4): a guest replica's files change only by its host's revisions, so a replica
-//! reports [`Revertibility::NotAvailableHere`].
+//! reports [`Revertibility::NotAvailableHere`]. A proposal has at most one inverse waiting for a
+//! decision: Revert again returns it instead of publishing another.
+//!
+//! A case-only rename (`A.md` → `a.md`) inverts to the opposite rename pair: on a
+//! case-insensitive folder the deleted old name opens the renamed file, which is accepted as that
+//! file, and acceptance handles the pair as it handles any case-only rename (REQ-104.3).
 //!
 //! Records come from the read pool and files are read with nothing held; only the publication of
 //! the inverse is a writer section. Depends on `persistence` (proposal and operation records),
@@ -27,9 +32,12 @@ pub enum Revertibility {
     Changed { files: Vec<String> },
     /// A retained copy of the text, or the record of a written file, is missing.
     MissingEvidence,
-    /// No file is left to change back: nothing was applied (or it was already satisfied), the
-    /// operations changed nothing in sum, or an operation is in flight or awaits recovery.
+    /// No file is left to change back: nothing was applied (or it was already satisfied), or the
+    /// operations changed nothing in sum.
     NotApplied,
+    /// An operation of the proposal is still being applied or awaits recovery; Revert is possible
+    /// once it settles.
+    Unsettled,
     /// This device holds a guest replica of the specification; only its host reverts.
     NotAvailableHere,
 }
@@ -47,6 +55,9 @@ impl Revertibility {
                 Some("Can't revert: the saved copy of the earlier text is missing".into())
             }
             Self::NotApplied => Some("Nothing to revert: no file was changed".into()),
+            Self::Unsettled => Some(
+                "Can't revert yet: this change is still being applied or needs recovery".into(),
+            ),
             Self::NotAvailableHere => Some("Only the host can revert".into()),
         }
     }
@@ -67,12 +78,18 @@ impl Workbench {
 
     /// Reverts an applied proposal (REQ-103): publishes its inverse as a pending proposal of the
     /// same discussion (origin `Revert`, naming the reverted proposal and the own person), then
-    /// accepts it through the normal acceptance path. Returns the inverse's detail.
+    /// accepts it through the normal acceptance path. Returns the inverse's detail. An inverse
+    /// still pending or conflicted from an earlier Revert is returned as it is (with its preview),
+    /// and nothing is published again.
     ///
     /// Errors: `Conflict` with the reason of [`Revertibility`] when it cannot be reverted (no file
     /// changes), or when the proposal's operations changed meanwhile. A failure after the inverse
     /// was published leaves it pending and visible with its recovery state, like any acceptance.
     pub fn revert_proposal(&self, proposal_id: &str) -> Result<ProposalDetail, WorkbenchError> {
+        let waiting = waiting_inverse(&*self.core.reads()?, proposal_id)?;
+        if let Some(inverse) = waiting {
+            return self.preview_proposal(&inverse);
+        }
         let (records, plan) = plan(&self.core, proposal_id)?;
         let inverse =
             plan.map_err(|refusal| WorkbenchError::Conflict(refusal.reason().unwrap_or_default()))?;
@@ -184,7 +201,7 @@ fn compose(
             SourceOperationStatus::Preparing | SourceOperationStatus::RecoveryRequired
         )
     }) {
-        return Ok(Err(Revertibility::NotApplied));
+        return Ok(Err(Revertibility::Unsettled));
     }
     let mut composed: Vec<Composed> = Vec::new();
     for (operation, steps) in records
@@ -232,8 +249,9 @@ fn compose(
 
 /// Checks each composed file against its target (files only) and builds the inverse: the
 /// written bytes become its before, the displaced bytes its after; `Added` and `Deleted` swap.
-/// Changed targets are reported before missing objects; a composition that changed nothing in
-/// sum is `NotApplied`.
+/// A deleted target that opens the file its case-only rename partner wrote (a case-insensitive
+/// folder) counts as absent. Changed targets are reported before missing objects, which only the
+/// files the inverse changes need; a composition that changed nothing in sum is `NotApplied`.
 fn check(
     composed: &[Composed],
     root: &std::fs::File,
@@ -271,6 +289,11 @@ fn check(
             },
             None => match files::open_relative(root, &path, false) {
                 Err(WorkbenchError::NotFound(_)) => None,
+                Ok(opened)
+                    if case_partner(composed, file, &path) == Some(files::identity(&opened)?) =>
+                {
+                    None
+                }
                 Ok(_) => {
                     changed.push(file.relative_path.clone());
                     continue;
@@ -279,9 +302,6 @@ fn check(
             },
         };
         let written = file.after.as_ref().map(|written| written.digest.clone());
-        for digest in file.before.iter().chain(&written) {
-            missing |= !crate::storage::object_path(objects, digest)?.is_file();
-        }
         let kind = match (&file.before, &written) {
             (Some(before), Some(after)) if before != after => EntryKind::Modified,
             (None, Some(_)) => EntryKind::Deleted,
@@ -289,6 +309,9 @@ fn check(
             // Changed back in sum, or added and deleted again: nothing to revert here.
             _ => continue,
         };
+        for digest in file.before.iter().chain(&written) {
+            missing |= !crate::storage::object_path(objects, digest)?.is_file();
+        }
         if let Some(current) = current {
             inventory.push(SourceEntry {
                 relative_path: file.relative_path.clone(),
@@ -318,9 +341,42 @@ fn check(
     Ok(Ok(Inverse { inventory, entries }))
 }
 
+/// The identity a deleted `file` may still open on a case-insensitive folder: the file its
+/// case-only rename partner (another composed path naming the same entry when letter case is
+/// ignored) wrote.
+fn case_partner(composed: &[Composed], file: &Composed, path: &SpecPath) -> Option<String> {
+    composed.iter().find_map(|other| {
+        let written = other.after.as_ref()?;
+        (other.relative_path != file.relative_path
+            && SpecPath::parse(&other.relative_path)
+                .is_ok_and(|other| other.same_entry(path, crate::platform::NameCase::Insensitive)))
+        .then(|| written.identity.clone())
+    })
+}
+
+/// The inverse of `proposal_id` still waiting for a decision (pending or conflicted), if any.
+fn waiting_inverse(
+    connection: &rusqlite::Connection,
+    proposal_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    Ok(connection
+        .query_row(
+            "SELECT id FROM proposals WHERE reverted_proposal_id=?1 AND status IN (?2,?3)
+             ORDER BY ordinal DESC LIMIT 1",
+            params![
+                proposal_id,
+                serde_json::to_string(&ProposalStatus::Pending)?,
+                serde_json::to_string(&ProposalStatus::Conflicted)?
+            ],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
 /// Publishes the inverse as a pending `Revert` proposal in one immediate transaction, after
-/// checking that the discussion is live, no source operation holds the specification and the
-/// reverted proposal's operations are those the inverse was composed from. Returns its summary.
+/// checking that the discussion is live, no source operation holds the specification, no other
+/// inverse of the proposal waits for a decision and the reverted proposal's operations are those
+/// the inverse was composed from. Returns its summary.
 fn publish_inverse(
     connection: &rusqlite::Connection,
     records: &RevertRecords,
@@ -331,6 +387,11 @@ fn publish_inverse(
         rusqlite::Transaction::new_unchecked(connection, rusqlite::TransactionBehavior::Immediate)?;
     crate::conversations::deletion::require_live(&transaction, &reverted.conversation_id)?;
     require_no_reservation(&transaction, &reverted.specification_id)?;
+    if waiting_inverse(&transaction, &reverted.proposal_id)?.is_some() {
+        return Err(WorkbenchError::Conflict(
+            "A revert of this suggestion is already waiting for a decision.".into(),
+        ));
+    }
     let current = persistence::operations(&transaction, &reverted.proposal_id)?;
     let current: Vec<(&str, SourceOperationStatus)> = current
         .iter()
@@ -353,8 +414,8 @@ fn publish_inverse(
                 specification_id: reverted.specification_id.clone(),
                 origin: ProposalOrigin::Revert {
                     reverted_proposal_id: reverted.proposal_id.clone(),
-                    // The person of this device (`people.id`); only a host reverts.
-                    actor_person_id: "self".into(),
+                    // The person of this device; only a host reverts.
+                    actor_person_id: crate::people::SELF_PERSON_ID.into(),
                 },
                 rationale: rationale(&reverted.rationale),
                 group_digest: String::new(),

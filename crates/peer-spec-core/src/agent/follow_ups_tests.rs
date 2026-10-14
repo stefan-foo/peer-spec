@@ -25,6 +25,7 @@ fn request(draft: &Draft, submission_id: &str, mode: FollowUpMode) -> FollowUpRe
         content_digest: crate::files::digest(draft.body.as_bytes()),
         mode,
         choice: None,
+        steer: false,
     }
 }
 
@@ -562,6 +563,66 @@ fn a_rejected_steering_request_returns_its_row_to_the_list() {
     assert_eq!(returned.state, FollowUpState::Waiting);
     assert!(returned.version > queued_version);
     steer(&app, &fixture, &id);
+}
+
+/// A composer steer is a follow-up row of its own, handed to the running turn in the same
+/// transaction under the submission identity: it shows as sending and is never appended to a
+/// waiting row. A confirmed cancel returns it to the list, waiting, so the turn's end delivers it
+/// as the next turn; nothing was posted meanwhile.
+#[test]
+fn a_composer_steer_is_a_row_that_waits_again_when_the_turn_does_not_take_it() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = steerable(&app, &fixture);
+    let waiting = queue(&app, &fixture, "Waits for the turn", FollowUpMode::Ask);
+    let before = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    let draft = reply_draft(&app, &fixture.conversation_id, "Steer this in");
+    let submission_id = uuid::Uuid::new_v4().to_string();
+    let mut steer = request(&draft, &submission_id, FollowUpMode::Ask);
+    steer.steer = true;
+    let id = queued_id(&app.queue_follow_up(steer.clone()).unwrap());
+    assert_ne!(id, waiting, "a steer is never appended");
+    assert_eq!(
+        app.queue_follow_up(steer).unwrap(),
+        app.queue_follow_up(FollowUpRequest {
+            steer: true,
+            ..request(&draft, &submission_id, FollowUpMode::Ask)
+        })
+        .unwrap(),
+        "a retry replays the receipt"
+    );
+    assert_eq!(
+        listed(&app, &fixture, &id).unwrap().state,
+        FollowUpState::Sending
+    );
+    assert_eq!(
+        app.agent_steering(&submission_id)
+            .unwrap()
+            .unwrap()
+            .message_id,
+        id
+    );
+    deliver(
+        &app,
+        &fixture,
+        crate::agent::AgentSteeringStatus::Rejected,
+        Some(steering::RETURNED),
+    );
+    assert_eq!(
+        listed(&app, &fixture, &id).unwrap().state,
+        FollowUpState::Waiting
+    );
+    assert_eq!(
+        app.latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap()
+            .id,
+        before.id,
+        "nothing is posted until the agent takes it"
+    );
 }
 
 /// SCN-329: a row Steer now handed over that was never sent when the turn completed starts the

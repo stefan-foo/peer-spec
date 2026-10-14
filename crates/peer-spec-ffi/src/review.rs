@@ -261,6 +261,7 @@ pub enum Revertibility {
     Changed { files: Vec<String> },
     MissingEvidence,
     NotApplied,
+    Unsettled,
     NotAvailableHere,
 }
 impl From<core::Revertibility> for Revertibility {
@@ -270,6 +271,7 @@ impl From<core::Revertibility> for Revertibility {
             core::Revertibility::Changed { files } => Self::Changed { files },
             core::Revertibility::MissingEvidence => Self::MissingEvidence,
             core::Revertibility::NotApplied => Self::NotApplied,
+            core::Revertibility::Unsettled => Self::Unsettled,
             core::Revertibility::NotAvailableHere => Self::NotAvailableHere,
         }
     }

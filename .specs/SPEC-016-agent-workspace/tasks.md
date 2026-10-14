@@ -281,7 +281,7 @@ Steps:
 Done when:
 - `source_changes` tests: `added_files_are_installed_with_new_parent_folders`, `deleted_files_are_moved_aside_and_settled`,
   `deleted_before_added_allows_a_case_only_rename` (NTFS), `verification_judges_each_kind`; macOS twins written under
-  the exchange arm and listed in `evidence/macos-not-run.md`.
+  the exchange arm and listed in `evidence/README.md`.
 - `preview` tests: `an_added_target_that_exists_is_a_conflict` (SCN-317, before admission),
   `a_changed_deleted_target_is_a_conflict_under_every_policy`, `half_a_rename_cannot_be_selected`,
   `acceptance_digest_covers_kind_and_absence`.
@@ -313,7 +313,7 @@ Done when:
   `revert_after_a_crash_between_move_aside_and_settle_restores_a_deleted_file` (SCN-316),
   `a_target_created_after_admission_blocks_an_added_install` (SCN-317 after admission),
   `complete_finishes_added_and_deleted_files` pass on Windows.
-- `evidence/recovery-crash-matrix.md` lists every crash point, its expected and observed classification on Windows,
+- `evidence/README.md` lists every crash point, its expected and observed classification on Windows,
   and the macOS rows as written, not run (SCN-321).
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core recovery`.
@@ -370,10 +370,10 @@ Done when:
   `probe` tests cover the v3 plan.
 - `cargo test -p peer-spec-core --lib -- --ignored real_windows_probe_passes_on_fixtures` (policy 3) passes on this
   host and SCN-308 is run once with the real Codex.
-- `evidence/provider-confinement.md` Codex section filled (see `evidence/README.md`).
+- `evidence/README.md` Codex confinement section filled.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core codex::policy`; `pwsh scripts/test-core.ps1 -p peer-spec-core probe`;
-`evidence/provider-confinement.md`.
+`evidence/README.md`.
 
 Depends on T1 (paths), T2 (contexts closed).
 
@@ -424,11 +424,11 @@ Steps:
 Done when:
 - `claude` tests: `contract_2_argv_for_edit_tools`, `contract_2_argv_for_commands`, `verify_init_refuses_bash_without_the_setting`,
   `the_commands_form_is_fixed_for_an_open_context`, `deletion_is_unavailable_without_commands` (SCN-309) pass.
-- `evidence/provider-confinement.md` Claude Code section filled; SCN-322 written as a macOS check and listed in
-  `evidence/macos-not-run.md`. If neither form confines on Windows, the fallback is recorded there and in the
+- `evidence/README.md` Claude Code confinement section filled; SCN-322 written as a macOS check and listed in
+  `evidence/README.md`. If neither form confines on Windows, the fallback is recorded there and in the
   feature doc.
 
-Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core claude`; `evidence/provider-confinement.md`.
+Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core claude`; `evidence/README.md`.
 
 Depends on T1, T2. Fallback if neither form confines on Windows: Claude Code keeps read-only tools on Windows and
 this file and the feature doc record it.
@@ -924,7 +924,7 @@ Steps:
 5. `gwt.yaml` through `/sdd-gwt`.
 
 Done when:
-- Every file in `evidence/README.md` exists with its required content; `evidence/macos-not-run.md` lists each
+- `evidence/README.md` has its required content and lists each
   macOS item with its exact command.
 - `gwt.yaml` validates; the feature docs name a focused command per section.
 

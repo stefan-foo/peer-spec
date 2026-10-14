@@ -44,6 +44,8 @@ export function revertibilityReason(revertibility: Revertibility): string | null
     return "Can’t revert: the saved copy of the earlier text is missing";
   if (revertibility === "NotApplied") return "Nothing to revert: no file was changed";
   if (revertibility === "NotAvailableHere") return "Only the host can revert";
+  if (revertibility === "Unsettled")
+    return "Can’t revert yet: this change is still being applied or needs recovery";
   return `Can’t revert: ${revertibility.Changed.files.join(", ")} changed after this was applied`;
 }
 

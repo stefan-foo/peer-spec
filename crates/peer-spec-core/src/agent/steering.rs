@@ -3,13 +3,13 @@
 //! provider adapter only delivers one message and reports evidence ([`settle`]), and recovery
 //! never replays uncertain input.
 //!
-//! A request carries either a posted comment ([`SteeringSource::Posted`]: `steer_agent` and a
-//! composer steer, which post before admission) or a queued follow-up row
-//! ([`SteeringSource::FollowUp`]). A follow-up row stays unposted and shows as sending while its
-//! request is `Queued` or `Sending`; delivery evidence posts it with the row's id at that point of
-//! the transcript and removes the row. A row whose request ends `Rejected` (a confirmed cancel, or
-//! never sent) is waiting again; one whose request ends `Uncertain` is held (`DeliveryRefused`)
-//! and never re-sent.
+//! Every request carries a follow-up row of the run's discussion: Steer now on a row
+//! (`send_follow_up_now`) and a composer steer (`queue_follow_up` with `steer`) both admit one. The
+//! row stays unposted and shows as sending while its request is `Queued` or `Sending`; delivery
+//! evidence posts it with the row's id at that point of the transcript and removes the row. A row
+//! whose request ends `Rejected` (a confirmed cancel, or never sent) is waiting again, so the end
+//! of the turn delivers it as the next turn; one whose request ends `Uncertain` is held
+//! (`DeliveryRefused`) and never re-sent.
 //!
 //! Admission commits a `Queued` row (the durable record for receipts and recovery) and then sends
 //! a `Command::Steering` wake-up on the run's channel, so the worker claims it promptly instead of
@@ -63,29 +63,6 @@ pub(super) struct Delivery {
     pub source_body: String,
     pub thread_id: String,
     pub turn_id: String,
-}
-
-/// The message one steering request delivers.
-#[derive(Clone, Copy, Debug)]
-pub(super) enum SteeringSource<'a> {
-    /// A comment already posted, at its version.
-    Posted { message_id: &'a str, version: i64 },
-    /// A follow-up row of the run's discussion; delivery evidence posts it with the row's id.
-    FollowUp { follow_up_id: &'a str },
-}
-
-impl SteeringSource<'_> {
-    /// The message identity the request records: a follow-up becomes version 1 of a message with
-    /// the row's id.
-    fn message(&self) -> (&str, i64) {
-        match *self {
-            Self::Posted {
-                message_id,
-                version,
-            } => (message_id, version),
-            Self::FollowUp { follow_up_id } => (follow_up_id, 1),
-        }
-    }
 }
 
 fn load(db: &Connection, id: &str) -> Result<Option<AgentSteering>, WorkbenchError> {
@@ -210,39 +187,6 @@ pub(super) enum SteeringAdmission {
 }
 
 impl Workbench {
-    /// Captures one posted human comment for explicit steering. An equal UUID retry returns its
-    /// existing delivery state; stale versions, completed turns and deleted discussions are refused.
-    pub fn steer_agent(
-        &self,
-        run_id: &str,
-        request_id: &str,
-        message_id: &str,
-        expected_message_version: i64,
-    ) -> Result<AgentSteering, WorkbenchError> {
-        for id in [run_id, request_id, message_id] {
-            crate::conversations::valid_id(id)?;
-        }
-        let prepared = PreparedSteering::prepare(&self.core, run_id)?;
-        let state = self.writer()?;
-        let db = rusqlite::Transaction::new_unchecked(
-            &state.store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?;
-        let source = SteeringSource::Posted {
-            message_id,
-            version: expected_message_version,
-        };
-        let result = match admit(&db, &prepared, run_id, request_id, source)? {
-            SteeringAdmission::Admitted(receipt) => receipt,
-            SteeringAdmission::Ended => return Err(not_accepting()),
-        };
-        db.commit()?;
-        persistence::publish_run(&state, run_id)?;
-        drop(state);
-        self.wake_steering(run_id);
-        Ok(result)
-    }
-
     /// Reads a retained receipt without sending, retrying or starting provider activity.
     pub fn agent_steering(
         &self,
@@ -262,21 +206,19 @@ fn not_accepting() -> WorkbenchError {
 /// Admits one steering request for `run_id` inside the caller's open transaction: an equal retry
 /// returns its receipt, a terminal run returns [`SteeringAdmission::Ended`], and an active run that
 /// cannot take the message (a session without message delivery, stopping, waiting for answers, not
-/// yet acknowledged) is refused with the reason. A follow-up row being sent is refused; admitting
-/// one advances its version, so the list shows it as sending.
+/// yet acknowledged) is refused with the reason. The request carries the follow-up row
+/// `follow_up_id` of the run's discussion, which delivery posts as version 1 of a message with the
+/// row's id. A row being sent is refused; admitting one advances its version, so the list shows it
+/// as sending.
 pub(super) fn admit(
     db: &Connection,
     prepared: &PreparedSteering,
     run_id: &str,
     request_id: &str,
-    source: SteeringSource<'_>,
+    follow_up_id: &str,
 ) -> Result<SteeringAdmission, WorkbenchError> {
-    let (message_id, message_version) = source.message();
     if let Some(receipt) = load(db, request_id)? {
-        if receipt.run_id != run_id
-            || receipt.message_id != message_id
-            || receipt.message_version != message_version
-        {
+        if receipt.run_id != run_id || receipt.message_id != follow_up_id {
             return Err(WorkbenchError::Conflict(
                 "This steering identity belongs to another message or turn.".into(),
             ));
@@ -307,24 +249,17 @@ pub(super) fn admit(
                 "Wait for the agent to start its turn before sending a message into it.".into(),
             )
         })?;
-    let body: String = match source {
-        SteeringSource::Posted { .. } => db.query_row("SELECT v.body FROM messages m JOIN message_versions v ON v.message_id=m.id AND v.version=m.version WHERE m.id=?1 AND m.conversation_id=?2 AND m.version=?3 AND v.actor='local-human'",params![message_id,run.conversation_id,message_version],|r|r.get(0)).optional()?
-            .ok_or_else(|| WorkbenchError::Conflict("The selected human comment changed or belongs to another discussion.".into()))?,
-        SteeringSource::FollowUp { follow_up_id } => {
-            let (body, sending): (String, bool) = db
-                .query_row(
-                    &format!("SELECT f.body,{SENDING_FOLLOW_UP} FROM discussion_follow_ups f WHERE f.id=?1 AND f.conversation_id=?2"),
-                    params![follow_up_id, run.conversation_id],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()?
-                .ok_or_else(|| WorkbenchError::NotFound("This follow-up was already sent or removed.".into()))?;
-            if sending {
-                return Err(sending_refusal());
-            }
-            body
-        }
-    };
+    let (body, sending): (String, bool) = db
+        .query_row(
+            &format!("SELECT f.body,{SENDING_FOLLOW_UP} FROM discussion_follow_ups f WHERE f.id=?1 AND f.conversation_id=?2"),
+            params![follow_up_id, run.conversation_id],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::NotFound("This follow-up was already sent or removed.".into()))?;
+    if sending {
+        return Err(sending_refusal());
+    }
     if body.len() > 256 * 1024 {
         return Err(WorkbenchError::Limit(
             "A steering message is limited to 256 KiB.".into(),
@@ -367,13 +302,11 @@ pub(super) fn admit(
     } else {
         super::prompts::render(&templates.steer, &body, "", "")?
     };
-    db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,?4,?5,?6,?7,'Queued')",params![request_id,run_id,message_id,message_version,body,thread,turn])?;
-    if let SteeringSource::FollowUp { follow_up_id } = source {
-        db.execute(
-            "UPDATE discussion_follow_ups SET version=version+1 WHERE id=?1",
-            [follow_up_id],
-        )?;
-    }
+    db.execute("INSERT INTO agent_steering(request_id,run_id,message_id,message_version,body,thread_id,turn_id,status) VALUES(?1,?2,?3,1,?4,?5,?6,'Queued')",params![request_id,run_id,follow_up_id,body,thread,turn])?;
+    db.execute(
+        "UPDATE discussion_follow_ups SET version=version+1 WHERE id=?1",
+        [follow_up_id],
+    )?;
     let result = load(db, request_id)?
         .ok_or_else(|| WorkbenchError::Storage("Steering receipt was not retained.".into()))?;
     Ok(SteeringAdmission::Admitted(result))
@@ -409,14 +342,15 @@ pub(super) fn claim(db: &Connection, run_id: &str) -> Result<Option<Delivery>, W
     )?;
     let receipt = load(&tx, &id)?
         .ok_or_else(|| WorkbenchError::Storage("Steering receipt is missing.".into()))?;
-    // A follow-up has no posted version yet: its row holds the text.
-    let source_body = tx.query_row(
-        "SELECT COALESCE((SELECT body FROM message_versions WHERE message_id=?1 AND version=?2),
-                         (SELECT body FROM discussion_follow_ups WHERE id=?1))",
-        params![receipt.message_id, receipt.message_version],
-        |row| row.get::<_, Option<String>>(0),
-    )?
-    .ok_or_else(|| WorkbenchError::Storage("The steered message is missing.".into()))?;
+    // The follow-up is not posted yet: its row holds the text.
+    let source_body = tx
+        .query_row(
+            "SELECT body FROM discussion_follow_ups WHERE id=?1",
+            [&receipt.message_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?
+        .ok_or_else(|| WorkbenchError::Storage("The steered message is missing.".into()))?;
     tx.commit()?;
     Ok(Some(Delivery {
         receipt,
@@ -428,8 +362,8 @@ pub(super) fn claim(db: &Connection, run_id: &str) -> Result<Option<Delivery>, W
 }
 
 /// Records a `Sending` request's outcome in one transaction, with what it means for its message:
-/// `Delivered` posts a follow-up row with its id and removes the row (a posted comment stays as it
-/// is) and adds the message to the context's sent messages; `Rejected` makes a follow-up row
+/// `Delivered` posts the follow-up row with its id, removes the row and adds the message to the
+/// context's sent messages; `Rejected` makes a follow-up row
 /// waiting again; `Uncertain` holds it as a refused delivery with `detail`, never re-sent. The
 /// caller publishes ([`settle`] does both).
 pub(super) fn complete(
@@ -567,62 +501,102 @@ pub(super) fn finish(db: &Connection, run_id: &str) -> Result<(), WorkbenchError
 }
 
 #[cfg(test)]
+impl Workbench {
+    /// Test Steer now of `body`: a new follow-up row of the run's discussion handed to the run as
+    /// steering request `request_id`, as `queue_follow_up` with `steer` does. An equal retry
+    /// returns the stored receipt; an ended run is refused.
+    pub(crate) fn steer_text(
+        &self,
+        run_id: &str,
+        request_id: &str,
+        body: &str,
+    ) -> Result<AgentSteering, WorkbenchError> {
+        let prepared = PreparedSteering::prepare(&self.core, run_id)?;
+        let state = self.writer()?;
+        let db = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if let Some(receipt) = load(&db, request_id)? {
+            return Ok(receipt);
+        }
+        let follow_up_id = uuid::Uuid::new_v4().to_string();
+        db.execute(
+            "INSERT INTO discussion_follow_ups(id,conversation_id,body,mode)
+             SELECT ?1,conversation_id,?2,'Ask' FROM agent_runs WHERE id=?3",
+            params![follow_up_id, body, run_id],
+        )?;
+        let receipt = match admit(&db, &prepared, run_id, request_id, &follow_up_id)? {
+            SteeringAdmission::Admitted(receipt) => receipt,
+            SteeringAdmission::Ended => return Err(not_accepting()),
+        };
+        db.commit()?;
+        persistence::publish_run(&state, run_id)?;
+        drop(state);
+        self.wake_steering(run_id);
+        Ok(receipt)
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::agent::ProviderKind;
     use crate::review::test_support::ProposalFixture;
 
-    fn posted(message: &crate::conversations::Message) -> SteeringSource<'_> {
-        SteeringSource::Posted {
-            message_id: &message.id,
-            version: message.version,
-        }
+    fn running(app: &Workbench, run_id: &str) -> AgentRun {
+        let mut run = app.agent_run(run_id).unwrap();
+        run.status = AgentRunStatus::Running;
+        let state = app.writer().unwrap();
+        persistence::save(&state.store.connection, &run).unwrap();
+        register(&state.store.connection, &run, "thread", "turn").unwrap();
+        run
     }
 
+    fn hold_reason(app: &Workbench, id: &str) -> Option<String> {
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .query_row(
+                "SELECT hold_reason FROM discussion_follow_ups WHERE id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .unwrap()
+    }
+
+    /// A turn that ends retires its open requests without replay: the one sent without
+    /// confirmation is `Uncertain` and its row held; the one never sent is `Rejected` and its row
+    /// waits for the next turn. A retry returns the stored receipt; nothing is claimed again.
     #[test]
     fn rejected_and_uncertain_steering_are_retained_without_replay() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        let mut run = app.agent_run(&fixture.run_id).unwrap();
-        run.status = AgentRunStatus::Running;
-        {
-            let guard = app.writer().unwrap();
-            persistence::save(&guard.store.connection, &run).unwrap();
-            register(&guard.store.connection, &run, "thread", "turn").unwrap();
-        }
-        let message = app
-            .latest_human_message(&run.conversation_id)
-            .unwrap()
-            .unwrap();
-        assert!(
-            app.steer_agent(
-                &run.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                &message.id,
-                message.version + 1
-            )
-            .is_err()
-        );
+        let mut run = running(&app, &fixture.run_id);
         let queued = uuid::Uuid::new_v4().to_string();
         let sending = uuid::Uuid::new_v4().to_string();
-        app.steer_agent(&run.run_id, &sending, &message.id, message.version)
-            .unwrap();
+        let sent = app.steer_text(&run.run_id, &sending, "First").unwrap();
         let claimed = claim(&app.writer().unwrap().store.connection, &run.run_id)
             .unwrap()
             .unwrap();
         assert_eq!(claimed.receipt.request_id, sending);
-        app.steer_agent(&run.run_id, &queued, &message.id, message.version)
-            .unwrap();
+        let unsent = app.steer_text(&run.run_id, &queued, "Second").unwrap();
         run.status = AgentRunStatus::Interrupted;
         persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-        let sent = app.agent_steering(&sending).unwrap().unwrap();
-        assert_eq!(sent.status, AgentSteeringStatus::Uncertain);
-        assert_eq!(sent.detail.as_deref(), Some(ENDED_UNCONFIRMED));
-        let unsent = app.agent_steering(&queued).unwrap().unwrap();
-        assert_eq!(unsent.status, AgentSteeringStatus::Rejected);
-        assert_eq!(unsent.detail.as_deref(), Some(ENDED_UNSENT));
+        let retired = app.agent_steering(&sending).unwrap().unwrap();
+        assert_eq!(retired.status, AgentSteeringStatus::Uncertain);
+        assert_eq!(retired.detail.as_deref(), Some(ENDED_UNCONFIRMED));
         assert_eq!(
-            app.steer_agent(&run.run_id, &sending, &message.id, message.version)
+            hold_reason(&app, &sent.message_id).as_deref(),
+            Some("DeliveryRefused")
+        );
+        let returned = app.agent_steering(&queued).unwrap().unwrap();
+        assert_eq!(returned.status, AgentSteeringStatus::Rejected);
+        assert_eq!(returned.detail.as_deref(), Some(ENDED_UNSENT));
+        assert_eq!(hold_reason(&app, &unsent.message_id), None, "waiting again");
+        assert_eq!(
+            app.steer_text(&run.run_id, &sending, "First")
                 .unwrap()
                 .status,
             AgentSteeringStatus::Uncertain
@@ -638,37 +612,26 @@ mod tests {
     fn steering_retry_keeps_admitted_template_after_settings_change() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
-        let mut run = app.agent_run(&fixture.run_id).unwrap();
-        run.status = AgentRunStatus::Running;
-        {
-            let state = app.writer().unwrap();
-            persistence::save(&state.store.connection, &run).unwrap();
-            register(&state.store.connection, &run, "thread", "turn").unwrap();
-        }
-        let selected = app
-            .latest_human_message(&run.conversation_id)
-            .unwrap()
-            .unwrap();
+        let run = running(&app, &fixture.run_id);
         app.save_agent_prompt_templates(super::super::prompts::AgentPromptTemplates {
             steer: "Frozen {{comment}} suffix".into(),
             ..Default::default()
         })
         .unwrap();
         let request = uuid::Uuid::new_v4().to_string();
-        app.steer_agent(&run.run_id, &request, &selected.id, selected.version)
-            .unwrap();
+        let admitted = app.steer_text(&run.run_id, &request, "Check").unwrap();
         app.save_agent_prompt_templates(super::super::prompts::AgentPromptTemplates {
             steer: "Later {{comment}}".into(),
             ..Default::default()
         })
         .unwrap();
-        app.steer_agent(&run.run_id, &request, &selected.id, selected.version)
-            .unwrap();
+        app.steer_text(&run.run_id, &request, "Check").unwrap();
         let delivery = claim(&app.writer().unwrap().store.connection, &run.run_id)
             .unwrap()
             .unwrap();
-        assert_eq!(delivery.body, format!("Frozen {} suffix", selected.body));
-        assert_eq!(delivery.receipt.message_version, selected.version);
+        assert_eq!(delivery.body, "Frozen Check suffix");
+        assert_eq!(delivery.source_body, "Check");
+        assert_eq!(delivery.receipt.message_id, admitted.message_id);
         assert!(
             claim(&app.writer().unwrap().store.connection, &run.run_id)
                 .unwrap()
@@ -699,54 +662,41 @@ mod tests {
             // A later snapshot save keeps the recorded reason.
             persistence::save(&state.store.connection, &run).unwrap();
         }
-        let message = app
-            .latest_human_message(&run.conversation_id)
-            .unwrap()
+        let error = app
+            .steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), "Also")
+            .err()
             .unwrap();
-        let prepared = PreparedSteering::prepare(&app.core, &run.run_id).unwrap();
-        let state = app.writer().unwrap();
-        let error = admit(
-            &state.store.connection,
-            &prepared,
-            &run.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            posted(&message),
-        )
-        .err()
-        .unwrap();
         assert_eq!(
             error.to_string(),
             WorkbenchError::Conflict(ProviderKind::ClaudeCode.steering_unavailable_reason())
                 .to_string()
         );
-        state
-            .store
-            .connection
-            .execute(
-                &format!(
-                    "UPDATE agent_runs SET snapshot=json_remove(snapshot,'{UNAVAILABLE_KEY}')"
-                ),
-                [],
+        {
+            let state = app.writer().unwrap();
+            state
+                .store
+                .connection
+                .execute(
+                    &format!(
+                        "UPDATE agent_runs SET snapshot=json_remove(snapshot,'{UNAVAILABLE_KEY}')"
+                    ),
+                    [],
+                )
+                .unwrap();
+            record_session(
+                &state.store.connection,
+                &run,
+                &["msg_lifecycle_v1".into()],
+                "session",
+                &run.run_id,
             )
             .unwrap();
-        record_session(
-            &state.store.connection,
-            &run,
-            &["msg_lifecycle_v1".into()],
-            "session",
-            &run.run_id,
-        )
-        .unwrap();
-        assert!(matches!(
-            admit(
-                &state.store.connection,
-                &prepared,
-                &run.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                posted(&message),
-            )
-            .unwrap(),
-            SteeringAdmission::Admitted(_)
-        ));
+        }
+        assert_eq!(
+            app.steer_text(&run.run_id, &uuid::Uuid::new_v4().to_string(), "Also")
+                .unwrap()
+                .status,
+            AgentSteeringStatus::Queued
+        );
     }
 }

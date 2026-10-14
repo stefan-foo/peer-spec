@@ -34,7 +34,6 @@ struct WorkbenchErrorPresentation: Equatable {
         case gitFailed = "git_failed"
         case modeChangePending = "mode_change_pending"
         case agentCapacity = "agent_capacity"
-        case steeringTargetEnded = "steering_target_ended"
         case closed
         case projectNotTrusted = "project_not_trusted"
         case providerSetupRequired = "provider_setup_required"
@@ -111,10 +110,6 @@ struct WorkbenchErrorPresentation: Equatable {
                         detail: message)
         case .agentCapacity:
             return make(.information, summary: "Every Codex session is in use. Try again when one finishes.", detail: message)
-        case .steeringTargetEnded:
-            return make(.warning,
-                        summary: "The Codex turn ended before this message could steer it. Nothing was sent and your draft is kept.",
-                        detail: message)
         case .closed:
             return make(.error,
                         summary: "Peer Spec has closed its data folder. Restart Peer Spec to continue.",
@@ -138,7 +133,7 @@ struct WorkbenchErrorPresentation: Equatable {
             return true
         case .invalidInput, .unavailable, .conflict, .limit, .notFound, .storeRefused, .notAdmitted,
              .gitNetwork, .gitAuthentication, .gitConflict, .gitInterrupted, .gitFailed,
-             .modeChangePending, .agentCapacity, .steeringTargetEnded, .closed, .cancelled, .projectNotTrusted,
+             .modeChangePending, .agentCapacity, .closed, .cancelled, .projectNotTrusted,
              .providerSetupRequired:
             return false
         }
@@ -152,7 +147,7 @@ struct WorkbenchErrorPresentation: Equatable {
              let .InvalidEncoding(code, message), let .RecoveryRequired(code, message), let .NotFound(code, message),
              let .NotAdmitted(code, message), let .Cancelled(code, message), let .OutcomeUnknown(code, message),
              let .ModeChangePending(code, message), let .AgentCapacity(code, message),
-             let .SteeringTargetEnded(code, message), let .Closed(code, message),
+             let .Closed(code, message),
              let .ProjectNotTrusted(code, message), let .ProviderSetupRequired(code, message):
             return (code, message)
         case let .StoreRefused(_, code, message), let .GitFailed(_, code, message):

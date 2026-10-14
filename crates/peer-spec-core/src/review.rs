@@ -491,9 +491,9 @@ fn require_publishable(run: &AgentRun) -> Result<(), WorkbenchError> {
     Ok(())
 }
 
-/// The bounds of a peer's agent edit: a rationale and 1–2,000 files within the 4 MiB result
-/// limit.
-fn require_publication_bounds(rationale: &str, edits: &[RemoteEdit]) -> Result<(), WorkbenchError> {
+/// The bounds of a peer's agent edit ([`prepare_peer_publication`]): a rationale and 1–2,000
+/// files within the 4 MiB result limit.
+fn require_peer_edit_bounds(rationale: &str, edits: &[RemoteEdit]) -> Result<(), WorkbenchError> {
     if rationale.trim().is_empty()
         || rationale.len() > RATIONALE_LIMIT
         || edits.is_empty()
@@ -507,13 +507,15 @@ fn require_publication_bounds(rationale: &str, edits: &[RemoteEdit]) -> Result<(
     Ok(())
 }
 
-/// One edit's path: a specification path of a replaceable text kind, edited once per proposal.
-fn require_replaceable(
+/// The path of one file of a peer's agent edit ([`prepare_peer_publication`]): a specification
+/// path of a replaceable text kind, edited once per proposal. Spellings of one path (`./a.md`,
+/// `a.md`) are one file: `edited` holds the canonical paths, which the proposal records.
+fn peer_edit_path(
     relative_path: &str,
-    edited: &mut HashSet<String>,
+    edited: &mut HashSet<SpecPath>,
 ) -> Result<SpecPath, WorkbenchError> {
     let path = SpecPath::parse(relative_path)?;
-    if !edited.insert(relative_path.to_owned()) {
+    if !edited.insert(path.clone()) {
         return Err(WorkbenchError::InvalidInput(
             "Overlapping replacements must be one coherent edit per file.".into(),
         ));
@@ -529,10 +531,10 @@ fn require_replaceable(
     Ok(path)
 }
 
-/// Checks the replacement of `before` (whose digest is `before_digest`) by `after_source` and
-/// installs the after object: both UTF-8 without null bytes, within the text limit, and changed.
-/// Returns the `Modified` entry.
-fn replacement(
+/// Checks a peer's replacement of `before` (whose digest is `before_digest`) by `after_source`
+/// and installs the after object: both UTF-8 without null bytes, within the text limit, and
+/// changed. Returns the `Modified` entry ([`prepare_peer_publication`]).
+fn peer_replacement(
     objects: &crate::storage::ObjectStore,
     relative_path: String,
     before_digest: &str,
@@ -610,7 +612,7 @@ pub(crate) fn prepare_peer_publication(
     rationale: &str,
     edits: &[RemoteEdit],
 ) -> Result<PeerPreparation, WorkbenchError> {
-    require_publication_bounds(rationale, edits)?;
+    require_peer_edit_bounds(rationale, edits)?;
     let row = crate::specification(&core.catalog(), specification_id)?;
     let root_identity = crate::storage::spec_identity(&*core.reads()?, specification_id)?;
     let root = files::open_root(std::path::Path::new(&row.path), Some(&root_identity))?;
@@ -619,8 +621,8 @@ pub(crate) fn prepare_peer_publication(
     let mut inventory = Vec::with_capacity(edits.len());
     let mut entries = Vec::with_capacity(edits.len());
     for edit in edits {
-        let path = require_replaceable(&edit.relative_path, &mut edited)?;
-        let relative_path = edit.relative_path.clone();
+        let path = peer_edit_path(&edit.relative_path, &mut edited)?;
+        let relative_path = path.as_str().to_owned();
         let base = match (edit.kind, &edit.base_digest, &edit.after_source) {
             (RemoteEditKind::Added, None, Some(after_source)) => {
                 let exists = match files::open_relative(&root, &path, false) {
@@ -670,7 +672,7 @@ pub(crate) fn prepare_peer_publication(
         }
         objects.install(&digest, &current.bytes)?;
         entries.push(match &edit.after_source {
-            Some(after_source) => replacement(
+            Some(after_source) => peer_replacement(
                 objects,
                 relative_path.clone(),
                 &digest,

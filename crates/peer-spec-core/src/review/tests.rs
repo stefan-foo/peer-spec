@@ -533,3 +533,36 @@ fn a_local_run_proposal_records_entries_under_the_entries_digest_domain() {
         serde_json::from_value(serde_json::to_value(&peer.summary).unwrap()).unwrap();
     assert_eq!(decoded.origin, peer.summary.origin);
 }
+
+/// A peer's agent edit addresses each file once by its canonical path: two spellings of one file
+/// (`./README.md`, `README.md`) are refused as overlapping, and a redundant spelling is recorded
+/// as the canonical path.
+#[test]
+fn a_peer_edit_addresses_each_file_once_by_its_canonical_path() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let base = files::digest(&std::fs::read(fixture.root.join("spec/README.md")).unwrap());
+    let edit = |relative_path: &str, text: &str| RemoteEdit {
+        relative_path: relative_path.into(),
+        kind: RemoteEditKind::Modified,
+        base_digest: Some(base.clone()),
+        after_source: Some(text.into()),
+    };
+    let twice = prepare_peer_publication(
+        &app.core,
+        &fixture.specification_id,
+        "Edit the README",
+        &[edit("./README.md", "# A\n"), edit("README.md", "# B\n")],
+    );
+    assert!(matches!(twice, Err(WorkbenchError::InvalidInput(_))));
+    let Ok(PeerPreparation::Ready(prepared)) = prepare_peer_publication(
+        &app.core,
+        &fixture.specification_id,
+        "Edit the README",
+        &[edit("./README.md", "# A\n")],
+    ) else {
+        panic!("the edit was not prepared");
+    };
+    assert_eq!(prepared.entries[0].relative_path, "README.md");
+    assert_eq!(prepared.inventory[0].relative_path, "README.md");
+}

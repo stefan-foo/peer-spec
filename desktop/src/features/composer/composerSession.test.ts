@@ -7,7 +7,6 @@ import type {
   Draft,
   FollowUpRequest,
   Message,
-  MessagePage,
   SubmitReceipt,
   SubmitRequest,
 } from "../../generated/bindings";
@@ -93,8 +92,6 @@ function fakeApi() {
       return behavior.findFails ? Promise.reject(new Error("read failed")) : Promise.resolve(behavior.found);
     },
     stopAgent: never,
-    agentSteering: never,
-    messagePageContaining: never,
     locateSkillMentions: () => Promise.resolve([]),
     validateSkillMentions: never,
     refinePrompt: never,
@@ -244,8 +241,6 @@ describe("Sending while the discussion's turn runs", () => {
         action: { Steered: { run_id: "r1" } },
       });
     };
-    host.api.agentSteering = () => Promise.resolve(null);
-    host.api.messagePageContaining = () => Promise.resolve({ messages: [] } as unknown as MessagePage);
     host.api.composerState = () => Promise.resolve({ ...state, turn_run_id: "r1" });
     const session = await readySession(host);
     expect(session.getSnapshot().activeRunId).toBe("r1");
@@ -259,19 +254,19 @@ describe("Sending while the discussion's turn runs", () => {
 
     expect(submitted).toEqual([]);
     expect(queued).toHaveLength(1);
-    expect(queued[0]).toMatchObject({ mode: "Ask", draft_revision: 2, choice: null });
+    expect(queued[0]).toMatchObject({ mode: "Ask", draft_revision: 2, choice: null, steer: false });
     expect(session.getSnapshot().projection.text).toBe("");
     expect(session.getSnapshot().submissionPending).toBe(false);
   });
 
-  it("steers the running turn when asked, and a steer that arrives late starts the next turn", async () => {
+  it("steers the running turn when asked with a follow-up handed to it at once", async () => {
     const { session, queued, submitted } = await runningSession();
     session.setProjection({ text: "Stop editing the rules", mentions: [] });
     await session.submit("steer");
 
-    expect(queued).toEqual([]);
-    expect(submitted).toHaveLength(1);
-    expect(submitted[0]).toMatchObject({ mode: { Steer: { allow_new_turn: true } }, target_run: "r1" });
+    expect(submitted).toEqual([]);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ mode: "Ask", steer: true });
   });
 });
 

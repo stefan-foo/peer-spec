@@ -811,6 +811,7 @@ fn steer_follow_up(claude: &Claude, run: &AgentRun, text: &str) -> (String, Stri
             content_digest: crate::files::digest(text.as_bytes()),
             mode: FollowUpMode::Ask,
             choice: None,
+            steer: false,
         })
         .unwrap();
     let FollowUpReceipt::Queued { follow_up_id, .. } = receipt else {
@@ -952,7 +953,8 @@ fn scn_334_a_message_queued_at_the_answer_is_cancelled_and_returned() {
 }
 
 /// An unconfirmed cancel, with the message starting only after `result`, leaves its delivery
-/// uncertain: the row is held and never sent again.
+/// uncertain: the row is held and never sent again, and the session that may hold it is fenced,
+/// so the context is never resumed with that message in it.
 #[test]
 fn an_unconfirmed_cancel_holds_the_row_without_resending_it() {
     let claude = Claude::new(lifecycle_script(
@@ -986,6 +988,19 @@ fn an_unconfirmed_cancel_holds_the_row_without_resending_it() {
         run.run_id,
         "a held row starts no turn"
     );
+    let fence: Option<String> = claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT pending_run_id FROM agent_continuity WHERE context_id=?1",
+            [&run.context_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fence.as_deref(), Some(run.run_id.as_str()));
     assert_eq!(
         lines(&claude.requests)
             .iter()

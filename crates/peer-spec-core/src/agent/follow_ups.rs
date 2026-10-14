@@ -8,7 +8,9 @@
 //!   into the list and the draft is cleared as a submission clears it. Text with the same mode and
 //!   choice as the last waiting follow-up is appended to it after a blank line, so what is shown
 //!   is exactly what will be posted. When the discussion has neither a turn nor waiting
-//!   follow-ups, the call is a plain `submit_and_act` and its receipt says so.
+//!   follow-ups, the call is a plain `submit_and_act` and its receipt says so. A composer steer
+//!   (`steer`) is queued as its own row and handed to the running turn in the same transaction,
+//!   as Steer now on that row would; with no turn running it is submitted now.
 //! - **Delivery**: when a run of the discussion ends and its worker has finished, the worker
 //!   settles the list ([`Workbench::settle_follow_ups`]), decided by the run's committed status,
 //!   never by timing. A completed run posts the first waiting follow-up and acts on it as
@@ -30,7 +32,7 @@
 use super::{
     AgentActionIntent, AgentChoice, AgentRunStatus, TurnPreparation, WorkerPhase, capture,
     persistence,
-    steering::{self, PreparedSteering, SteeringAdmission, SteeringSource},
+    steering::{self, PreparedSteering, SteeringAdmission},
     submission::{
         Effect, SubmitAction, SubmitMode, SubmitReceipt, SubmitRequest, TurnStartReason,
         started_or_queued, stored_receipt,
@@ -207,6 +209,10 @@ pub struct FollowUpRequest {
     #[serde(deserialize_with = "required_option")]
     #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
     pub choice: Option<AgentChoice>,
+    /// Steer now: hand the text to the discussion's running turn at once (SPEC-016 DD-13a)
+    /// instead of keeping it until the turn ends. It is still a row of its own, never appended,
+    /// so a confirmed cancel returns it to the list and the turn's end delivers it.
+    pub steer: bool,
 }
 
 impl FollowUpRequest {
@@ -218,7 +224,6 @@ impl FollowUpRequest {
             submission_id: self.submission_id.clone(),
             content_digest: self.content_digest.clone(),
             mode: self.mode.submit_mode(),
-            target_run: None,
             choice: self.choice.clone(),
             refinement_id: None,
         }
@@ -256,25 +261,39 @@ pub struct FollowUpDelivery {
 
 impl Workbench {
     /// Keeps a saved reply-draft revision as a follow-up of its discussion's running turn, or
-    /// submits it now when nothing is running or waiting; see the module documentation. Refuses
-    /// as `submit_and_act` does: a reused identity with other content, a stale revision
-    /// (`Conflict`), an empty or oversized text; more than [`MAX_FOLLOW_UPS`] follow-ups is a
-    /// `Limit`.
+    /// submits it now when nothing is running or waiting; see the module documentation. With
+    /// `steer`, the new row is also admitted as a steering request of the running turn under the
+    /// submission identity. Refuses as `submit_and_act` does: a reused identity with other
+    /// content, a stale revision (`Conflict`), an empty or oversized text; more than
+    /// [`MAX_FOLLOW_UPS`] follow-ups is a `Limit`. A steer the running turn cannot take (a session
+    /// without message delivery, a turn not started yet, …) is refused with its reason and keeps
+    /// the draft.
     pub fn queue_follow_up(
         &self,
         request: FollowUpRequest,
     ) -> Result<FollowUpReceipt, WorkbenchError> {
         let submission = request.submission();
         submission.validate()?;
-        {
+        let target = {
             let reads = self.core.reads()?;
             if let Some(receipt) = replayed(&reads, &request, &submission)? {
                 return Ok(receipt);
             }
-        }
+            match crate::conversations::required_draft(&reads, &request.draft_id)?.conversation_id {
+                Some(conversation_id) if request.steer => {
+                    super::discussion_turn_id(&reads, &conversation_id)?
+                }
+                _ => None,
+            }
+        };
+        let steering = target
+            .map(|target| {
+                PreparedSteering::prepare(&self.core, &target).map(|prepared| (target, prepared))
+            })
+            .transpose()?;
         let queued = {
             let _in_flight = self.agents.begin_submission(&request.submission_id);
-            self.commit_follow_up(&request, &submission)?
+            self.commit_follow_up(&request, &submission, steering.as_ref())?
         };
         match queued {
             Some(receipt) => Ok(receipt),
@@ -284,11 +303,13 @@ impl Workbench {
         }
     }
 
-    /// The queue transaction; `None` when the draft must be submitted now instead.
+    /// The queue transaction; `None` when the draft must be submitted now instead. `steering` is
+    /// the turn a steer was prepared for.
     fn commit_follow_up(
         &self,
         request: &FollowUpRequest,
         submission: &SubmitRequest,
+        steering: Option<&(String, PreparedSteering)>,
     ) -> Result<Option<FollowUpReceipt>, WorkbenchError> {
         let state = self.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
@@ -324,10 +345,19 @@ impl Workbench {
         };
         crate::conversations::deletion::require_live(&transaction, &conversation_id)?;
         let follow_ups = load_all(&transaction, &conversation_id)?;
+        let turn = super::discussion_turn_id(&transaction, &conversation_id)?;
+        if request.steer && turn.as_ref() != steering.map(|(target, _)| target) {
+            return Err(WorkbenchError::Conflict(
+                "The discussion's turn changed while this message was prepared. Send it again."
+                    .into(),
+            ));
+        }
         let waiting = follow_ups
             .iter()
             .any(|follow_up| follow_up.state == FollowUpState::Waiting);
-        if !waiting && !self.has_turn(&transaction, &conversation_id, None)? {
+        if (request.steer && turn.is_none())
+            || (!waiting && !self.has_turn(&transaction, &conversation_id, None)?)
+        {
             return Ok(None);
         }
         let (_, title, body) = crate::conversations::reply_text(
@@ -337,7 +367,8 @@ impl Workbench {
         )?;
         let (follow_up_id, appended) = match follow_ups.last() {
             Some(last)
-                if last.state == FollowUpState::Waiting
+                if !request.steer
+                    && last.state == FollowUpState::Waiting
                     && last.mode == request.mode
                     && last.choice == request.choice =>
             {
@@ -369,6 +400,21 @@ impl Workbench {
                 (id, false)
             }
         };
+        // A turn that ended meanwhile leaves the row waiting: its end delivers it.
+        let steered = match steering {
+            Some((target, prepared)) => matches!(
+                steering::admit(
+                    &transaction,
+                    prepared,
+                    target,
+                    &request.submission_id,
+                    &follow_up_id,
+                )?,
+                SteeringAdmission::Admitted(_)
+            )
+            .then(|| target.clone()),
+            None => None,
+        };
         crate::conversations::clear_taken_draft(
             &transaction,
             &request.draft_id,
@@ -394,6 +440,9 @@ impl Workbench {
         )?;
         transaction.commit()?;
         publish_follow_ups(&state, &conversation_id)?;
+        if let Some(target) = steered {
+            self.apply_effect(state, Effect::Steered(target))?;
+        }
         Ok(Some(receipt))
     }
 
@@ -678,10 +727,7 @@ impl Workbench {
         };
         let mut reason = None;
         if let Some((target, prepared)) = steer {
-            let source = SteeringSource::FollowUp {
-                follow_up_id: &follow_up.id,
-            };
-            match steering::admit(transaction, prepared, target, submission_id, source)? {
+            match steering::admit(transaction, prepared, target, submission_id, &follow_up.id)? {
                 SteeringAdmission::Admitted(_) => {
                     let action = SubmitAction::Steered {
                         run_id: target.to_owned(),

@@ -447,7 +447,7 @@ struct NativeAdaptationDriver {
         let saved = try await core.saveDraft(draftId: draft.id, expectedRevision: draft.revision, title: title, body: title)
         return try await core.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision,
             submissionId: UUID().uuidString, contentDigest: "native-adaptation-fixture", mode: .post,
-            targetRun: nil, choice: nil, refinementId: nil)).conversationId
+            choice: nil, refinementId: nil)).conversationId
     }
 
     private static func announce(_ core: Workbench, conversationID: String, title: String) async throws {

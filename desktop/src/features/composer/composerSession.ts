@@ -3,7 +3,6 @@ import type {
   AgentActionIntent,
   AgentChoice,
   AgentRun,
-  AgentSteering,
   ComposerPreferences,
   ComposerState,
   ConversationSnapshot,
@@ -17,7 +16,6 @@ import type {
   InlineChatDefaults,
   LocatedSkillMention,
   Message,
-  MessagePage,
   SubmitMode,
   SubmitReceipt,
   SubmitRequest,
@@ -36,8 +34,8 @@ import {
 
 /**
  * What a send does while the discussion's own turn is running: the default keeps the message as a
- * follow-up for the next turn (Enter); `steer` steers the running turn now (Ctrl+Enter). Without a
- * running turn both send as the mode says.
+ * follow-up for the next turn (Enter); `steer` keeps it as a follow-up and hands it to the running
+ * turn at once (Ctrl+Enter, Steer now). Without a running turn both send as the mode says.
  */
 export type SendKind = "default" | "steer";
 
@@ -71,8 +69,6 @@ export interface ComposerApi extends SubmissionApi {
   /** The run with this identity, or `null`; an error is not absence. */
   findAgentRun: (runId: string) => Promise<AgentRun | null>;
   stopAgent: (runId: string) => Promise<unknown>;
-  agentSteering: (requestId: string) => Promise<AgentSteering | null>;
-  messagePageContaining: (conversationId: string, messageId: string) => Promise<MessagePage>;
   locateSkillMentions: (body: string) => Promise<LocatedSkillMention[]>;
   validateSkillMentions: (operationId: string, owner: DiscussionOwner, body: string) => Promise<unknown>;
   refinePrompt: (operationId: string, owner: DiscussionOwner, draft: string) => Promise<string>;
@@ -133,20 +129,6 @@ export interface PendingAgentAction {
   notice: { text: string; severity: "error" | "information" } | null;
 }
 
-/** The delivery of the comment a send steered into the turn in progress (`conversations-review.md` §6). */
-export interface SteeringView {
-  /** The submission's identity, which keys the core's delivery evidence. */
-  requestId: string;
-  runId: string;
-  /** The steering comment; `null` until it was read. */
-  comment: Message | null;
-  /** The core's delivery evidence; `null` until it was read. */
-  status: AgentSteering | null;
-  failure: string | null;
-  /** Delivery is not settled: a change notice or Check steering delivery reads the evidence again. */
-  following: boolean;
-}
-
 /** A composer's state for its view. A new object whenever anything in it changed. */
 export interface ComposerSnapshot {
   /** The mentions of the saved text were located; before that the text is not shown. */
@@ -171,7 +153,6 @@ export interface ComposerSnapshot {
   latestHuman: Message | null;
   /** The explicit action on a posted comment that the core has not acknowledged, if any. */
   pendingAction: PendingAgentAction | null;
-  steering: SteeringView | null;
   /** Why the last Stop could not be requested. */
   stopFailure: string | null;
   /** A stop request is in flight; the run's own state then settles it. */
@@ -191,9 +172,10 @@ export interface ComposerSnapshot {
 /** The behavior of one submission, captured at the click so a later change cannot alter what may have reached the core. */
 interface FrozenSubmission {
   mode: SubmitMode;
-  targetRun: string | null;
   /** The message waits for the running turn to end as a follow-up of this mode (`queue_follow_up`). */
   followUp: FollowUpMode | null;
+  /** Steer now: the follow-up is handed to the running turn at once. */
+  steer: boolean;
   choice: AgentChoice | null;
   /** What the core keys a retry on; absent until the first call to the core. */
   identity: { id: string; revision: number; digest: string } | null;
@@ -257,7 +239,6 @@ export class ComposerSession {
   private state: ComposerState | null = null;
   /** The newest comment of a person as last read, with the discussion revision it was read at. */
   private humanRead: { conversationId: string; version: number; message: Message | null } | null = null;
-  private steeringRead: { promise: Promise<void>; again: boolean } | null = null;
   private enteredCoreAdmission = false;
   private refinementOperation: string | null = null;
   /** Counts edits, so a refinement of older text is never applied over newer text. */
@@ -296,7 +277,6 @@ export class ComposerSession {
       messageVersion: null,
       latestHuman: null,
       pendingAction: null,
-      steering: null,
       stopFailure: null,
       stopping: false,
       posting: false,
@@ -569,8 +549,8 @@ export class ComposerSession {
    * Posts the draft and acts on it as the mode says. The behavior is frozen at the call, the text
    * is saved first, pinned skill selections are checked, and the submission goes to the core once
    * under its own identity; a draft that moved on is submitted once more with its current text.
-   * While the discussion's own turn runs, the default send keeps the draft as a follow-up for the
-   * next turn and `steer` steers the running turn ({@link SendKind}). A retained submission is
+   * While the discussion's own turn runs, the draft becomes a follow-up of the next turn, which
+   * `steer` hands to the running turn at once ({@link SendKind}). A retained submission is
    * replayed as it was frozen, whichever kind is asked. Resolves when the attempt has settled; the
    * outcome is in the snapshot.
    */
@@ -598,16 +578,14 @@ export class ComposerSession {
   }
 
   private freeze(kind: SendKind): FrozenSubmission {
-    const { mode, model, state } = this.current;
-    // While the discussion's own turn is in progress the message waits for it as a follow-up, or
-    // steers it when asked to; a steer that arrives after the turn ended starts the next turn.
+    const { mode, model } = this.current;
+    // While the discussion's own turn is in progress the message is its follow-up, handed to it at
+    // once when asked to steer; the core submits it now if the turn has just ended.
     const duringTurn = steersTurn(this.current);
-    const steers = duringTurn && kind === "steer";
-    const submitMode: SubmitMode = steers ? { Steer: { allow_new_turn: true } } : submitModeOf(mode);
     return {
-      mode: submitMode,
-      targetRun: steers ? (state?.turn_run_id ?? null) : null,
-      followUp: duringTurn && !steers ? followUpModeOf(mode) : null,
+      mode: submitModeOf(mode),
+      followUp: duringTurn ? followUpModeOf(mode) : null,
+      steer: duringTurn && kind === "steer",
       choice:
         mode === "comment" || model === null
           ? null
@@ -641,7 +619,7 @@ export class ComposerSession {
       const identity = frozen.identity ?? {
         id: this.deps.newId(),
         revision: draft.revision,
-        digest: await submissionDigest(draft.body, frozen.mode, frozen.targetRun),
+        digest: await submissionDigest(draft.body, frozen.mode),
       };
       frozen.identity = identity;
       const request: SubmitRequest = {
@@ -650,14 +628,13 @@ export class ComposerSession {
         submission_id: identity.id,
         content_digest: identity.digest,
         mode: frozen.mode,
-        target_run: frozen.targetRun,
         choice: frozen.choice,
         refinement_id: null,
       };
       const outcome =
         frozen.followUp === null
           ? await submitOnce(this.deps.api, request)
-          : await this.queueOnce(request, frozen.followUp);
+          : await this.queueOnce(request, frozen.followUp, frozen.steer);
       if (outcome.kind === "queued") {
         await this.adoptQueued();
         return;
@@ -693,18 +670,14 @@ export class ComposerSession {
         }
       }
       this.frozen = null;
-      this.patch({
-        failure:
-          outcome.code === "steering_target_ended"
-            ? outcome.message
-            : `Message not sent: ${outcome.message} Your draft is kept.`,
-      });
+      this.patch({ failure: `Message not sent: ${outcome.message} Your draft is kept.` });
       return;
     }
   }
 
   /**
-   * Keeps the saved draft as a follow-up once (`queue_follow_up`). The core replays the same
+   * Keeps the saved draft as a follow-up once (`queue_follow_up`), handed to the running turn at
+   * once when it `steer`s; a steer the turn cannot take is refused and keeps the draft. The core replays the same
    * identity, so after a failure that may have taken effect the identity is kept and the next send
    * replays it instead of keeping the text twice. A core that found nothing running submitted the
    * text instead, and its receipt is adopted as a submission's.
@@ -712,6 +685,7 @@ export class ComposerSession {
   private async queueOnce(
     request: SubmitRequest,
     mode: FollowUpMode,
+    steer: boolean,
   ): Promise<SubmissionOutcome | { kind: "queued" }> {
     try {
       const receipt = await this.deps.api.queueFollowUp({
@@ -721,6 +695,7 @@ export class ComposerSession {
         content_digest: request.content_digest,
         mode,
         choice: request.choice,
+        steer,
       });
       return "Submitted" in receipt
         ? { kind: "committed", receipt: receipt.Submitted.receipt }
@@ -802,14 +777,11 @@ export class ComposerSession {
     this.frozen = null;
     this.patch({ failure: null });
     this.requestState();
-    if (receipt.action !== "None" && receipt.action.Steered !== undefined) {
-      this.followSteering(receipt, receipt.action.Steered.run_id);
-    }
     this.deps.posted?.(this.draftId, receipt);
     this.posted?.(receipt);
   }
 
-  // --- the turn in progress: stop and steering -----------------------------------------------------
+  // --- the turn in progress: stop ------------------------------------------------------------------
 
   /** Requests a stop of the discussion's turn in progress and returns at once; the outcome is a run change. */
   async stopRun(): Promise<void> {
@@ -829,90 +801,6 @@ export class ComposerSession {
   /** Dismisses the failure of the last Stop. */
   dismissStopFailure(): void {
     this.patch({ stopFailure: null });
-  }
-
-  /**
-   * Follows the delivery of the comment a send steered into a live turn. The request identity is
-   * the submission's, and `SteeringChanged` notices for the run drive each reading
-   * ({@link requestSteering}); nothing polls.
-   */
-  private followSteering(receipt: SubmitReceipt, runId: string): void {
-    this.patch({
-      steering: {
-        requestId: receipt.submission_id,
-        runId,
-        comment: null,
-        status: null,
-        failure: null,
-        following: true,
-      },
-    });
-    this.deps.api.messagePageContaining(receipt.conversation_id, receipt.message_id).then(
-      (page) => {
-        const comment = page.messages.find((message) => message.id === receipt.message_id) ?? null;
-        this.patchSteering(receipt.submission_id, { comment });
-      },
-      (error: unknown) => {
-        this.patch({
-          failure: `Comment was sent, but it could not be shown beside its steering status: ${describeFailure(error)}`,
-        });
-      },
-    );
-    this.requestSteering();
-  }
-
-  /**
-   * Reads the retained delivery evidence of the steering comment once however many requests arrive:
-   * a change notice for the run, or Check steering delivery. A failed read is shown and leaves later
-   * notices, and the check, able to read again; it never resends the comment.
-   */
-  requestSteering(): void {
-    if (this.steeringRead !== null) {
-      this.steeringRead.again = true;
-      return;
-    }
-    const read = { promise: Promise.resolve(), again: false };
-    this.steeringRead = read;
-    read.promise = this.readSteering().finally(() => {
-      this.steeringRead = null;
-      if (read.again) this.requestSteering();
-    });
-  }
-
-  private async readSteering(): Promise<void> {
-    const steering = this.current.steering;
-    if (steering === null) return;
-    try {
-      const status = await this.deps.api.agentSteering(steering.requestId);
-      if (status === null) {
-        this.patchSteering(steering.requestId, {
-          failure: "No steering receipt is available. The comment has not been resent.",
-        });
-        return;
-      }
-      this.patchSteering(steering.requestId, {
-        status,
-        failure: null,
-        // Delivered and rejected are settled; queued, sending and uncertain are read again.
-        following: status.status !== "Delivered" && status.status !== "Rejected",
-      });
-    } catch (error: unknown) {
-      this.patchSteering(steering.requestId, {
-        failure: `Steering status is unavailable: ${describeFailure(error)}`,
-      });
-    }
-  }
-
-  private patchSteering(requestId: string, change: Partial<SteeringView>): void {
-    const steering = this.current.steering;
-    if (steering?.requestId !== requestId) return;
-    this.patch({ steering: { ...steering, ...change } });
-  }
-
-  /** Removes the settled steering lines from the composer. */
-  dismissSteering(): void {
-    if (this.current.steering?.following === true) return;
-    this.patch({ steering: null });
   }
 
   // --- Continue conversation: an explicit action on a posted comment ----------------------------------
