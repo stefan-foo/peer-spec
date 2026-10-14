@@ -238,6 +238,7 @@ export function StorageSettings({ dataDirectory }: { dataDirectory: string | nul
           onCancel={() => {
             setConfirming(false);
           }}
+          dismissOnOutsidePress
         >
           <div className="dialog-form">
             <p className="dialog-note">

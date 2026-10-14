@@ -21,7 +21,12 @@ export function WorktreeDeletionDialog({
   onCancel,
 }: WorktreeDeletionDialogProps): ReactElement {
   return (
-    <ModalDialog title="Delete worktree?" onCancel={onCancel} className="worktree-deletion-dialog">
+    <ModalDialog
+      title="Delete worktree?"
+      onCancel={onCancel}
+      dismissOnOutsidePress
+      className="worktree-deletion-dialog"
+    >
       <div className="dialog-form">
         <div className="repository-deletion-text">
           <p className="repository-deletion-lead">Permanently remove this worktree folder?</p>

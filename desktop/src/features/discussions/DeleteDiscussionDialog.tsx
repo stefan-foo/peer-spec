@@ -65,6 +65,7 @@ export function DeleteDiscussionDialog({
       title={preview === null ? "Delete discussion?" : `Delete “${displayTitle(preview.title)}”?`}
       onCancel={onClose}
       busy={deleting}
+      dismissOnOutsidePress
       className="delete-discussion-dialog"
     >
       <div className="dialog-form">

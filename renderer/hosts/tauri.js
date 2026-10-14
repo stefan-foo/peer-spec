@@ -355,6 +355,12 @@
   // arrow, page or Home/End key extends a selection, and a selection is kept, as in a browser: only Shift+Space
   // (a page up) scrolls with Shift.
   const lineStep = 40;
+  const frameEditingKeys = new Set(["a", "c", "v", "x", "y", "z"]);
+  const isShellShortcut = event => {
+    if (event.key === "Tab" || event.key === "Enter") return true;
+    if (event.key.length !== 1) return false;
+    return event.shiftKey || event.altKey || !frameEditingKeys.has(event.key.toLowerCase());
+  };
   window.addEventListener("keydown", event => {
     // Keys inside the opaque frame do not bubble to the shell. F6 is shell navigation even when
     // a document control or a selection has focus; the core checks this frame and its generation.
@@ -368,6 +374,20 @@
     if (event.key === "Escape" && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && !event.isComposing && !event.defaultPrevented) {
       const generation = pendingRenders > 0 ? renderingGeneration : renderedGeneration;
       if (generation !== "" && send("message", { name: "escape", payload: { generation } })) {
+        event.preventDefault();
+      }
+      return;
+    }
+    // Ctrl and Cmd shortcuts belong to the shell (next file, find, zoom), which owns the keymap. The frame keeps
+    // copy, cut, paste, select all, undo and redo, and the keys it scrolls or selects with.
+    if ((event.ctrlKey || event.metaKey) && !event.isComposing && !event.defaultPrevented
+        && isShellShortcut(event) && !event.getModifierState("AltGraph")) {
+      const generation = pendingRenders > 0 ? renderingGeneration : renderedGeneration;
+      const payload = {
+        generation, key: event.key, code: event.code,
+        shift: event.shiftKey, alt: event.altKey, control: event.ctrlKey, meta: event.metaKey
+      };
+      if (generation !== "" && send("message", { name: "shortcut", payload })) {
         event.preventDefault();
       }
       return;

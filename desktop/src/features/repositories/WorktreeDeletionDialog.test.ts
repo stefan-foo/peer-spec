@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement as h } from "react";
+import { act, createElement as h } from "react";
 import { describe, expect, it, vi } from "vitest";
 
 import { click, mount, query } from "../../components/mountForTest";
@@ -39,6 +39,25 @@ describe("WorktreeDeletionDialog", () => {
     expect(onConfirm).not.toHaveBeenCalled();
     click(query(view.container, ".dialog-actions button:last-child"));
     expect(onConfirm).toHaveBeenCalledOnce();
+    view.unmount();
+  });
+
+  it("cancels on a press outside the sheet, but not on a selection dragged out of it", () => {
+    const onCancel = vi.fn();
+    const view = mount(h(WorktreeDeletionDialog, { target, onConfirm: vi.fn(), onCancel }));
+    const dialog = query(view.container, "dialog");
+    const press = (element: Element, type: string, x: number) => {
+      act(() => {
+        element.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: x }));
+      });
+    };
+    // A selection started in the text and released over the backdrop.
+    press(query(view.container, ".repository-deletion-lead"), "pointerdown", 0);
+    press(dialog, "click", 900);
+    expect(onCancel).not.toHaveBeenCalled();
+    press(dialog, "pointerdown", 900);
+    press(dialog, "click", 900);
+    expect(onCancel).toHaveBeenCalledOnce();
     view.unmount();
   });
 });

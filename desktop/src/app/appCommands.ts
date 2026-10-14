@@ -212,6 +212,18 @@ export function runAppCommand(command: AppCommand): void {
   run(command, "interface");
 }
 
+/**
+ * Runs the shortcut of a key press the document frame forwarded: keys pressed inside its opaque
+ * frame do not reach this window's listener, yet Ctrl+Tab or Ctrl+F must work while the document has
+ * the focus.
+ */
+export function runForwardedShortcut(press: KeyboardEventInit): void {
+  const command = commandForKeyboardEvent(new KeyboardEvent("keydown", press));
+  if (command !== undefined) {
+    run(command, "keyboard");
+  }
+}
+
 /** Whether a mounted, enabled control handles `command` now; the palette lists only such commands. */
 export function isAppCommandAvailable(command: AppCommand): boolean {
   return handlers.has(command);

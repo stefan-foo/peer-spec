@@ -82,7 +82,7 @@ function PaletteDialog({
     returnFocus();
     onClose();
   }, [returnFocus, onClose]);
-  const handlers = useModalDialog(dialogRef, { onCancel: close });
+  const handlers = useModalDialog(dialogRef, { onCancel: close, dismissOnOutsidePress: true });
 
   const entries = useMemo(
     () => [
@@ -157,12 +157,6 @@ function PaletteDialog({
       className="modal-sheet command-palette"
       aria-label="Command palette"
       {...handlers}
-      onClick={(event) => {
-        // A click on the backdrop is addressed to the dialog itself.
-        if (event.target === event.currentTarget) {
-          close();
-        }
-      }}
     >
       <div className="command-palette-field">
         <span className="command-palette-field-icon" aria-hidden="true">

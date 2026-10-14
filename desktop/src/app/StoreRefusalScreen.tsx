@@ -107,6 +107,7 @@ export function StoreRefusalScreen({ failure, onOpened }: StoreRefusalScreenProp
         <ModalDialog
           title="Start fresh?"
           busy={busy}
+          dismissOnOutsidePress
           onCancel={() => {
             setConfirmingStartFresh(false);
           }}

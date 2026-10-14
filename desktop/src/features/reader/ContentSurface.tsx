@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 
 import { InlineNotice } from "../../components";
+import { runForwardedShortcut } from "../../app/appCommands";
 import { focusNextRegion } from "../../app/regionCycle";
 import { checkFrameMessage, rendererDocumentUrl } from "../../ipc/content";
 import { useResolvedTheme } from "../../theme/useResolvedTheme";
@@ -153,6 +154,17 @@ export interface ContentReading {
 /** Further than any view scrolls; the surface clamps a saved position to the content. */
 const endOfContent = 1_000_000;
 
+/**
+ * How far from the end of its scroll content a view still counts as at the end: a fractional
+ * display scale leaves the furthest scroll offset a fraction of a pixel short.
+ */
+const endTolerance = 2;
+
+/** Whether `scroller` shows the end of its scroll content. */
+function atScrollEnd(scroller: HTMLElement): boolean {
+  return scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - endTolerance;
+}
+
 /** The persisted position of the end of a document. */
 const endOfPersistedRange = 10_000;
 
@@ -184,6 +196,18 @@ function payloadField(payload: unknown, name: string): unknown {
   return typeof payload === "object" && payload !== null
     ? (payload as Record<string, unknown>)[name]
     : undefined;
+}
+
+/** The key press of a `shortcut` message, whose fields the core checked (`renderer_protocol.rs`). */
+function shortcutPress(payload: unknown): KeyboardEventInit {
+  return {
+    key: payloadField(payload, "key") as string,
+    code: payloadField(payload, "code") as string,
+    shiftKey: payloadField(payload, "shift") === true,
+    altKey: payloadField(payload, "alt") === true,
+    ctrlKey: payloadField(payload, "control") === true,
+    metaKey: payloadField(payload, "meta") === true,
+  };
 }
 
 /** A report sequence the frame added to a call's result; 0 (none) when the result has none. */
@@ -299,6 +323,17 @@ export function ContentSurface({
   );
   const readingPreferences = useReadingPreferences(reportReadingFailure);
 
+  // A view that starts at its end (a transcript) stays there while the reader is at it: a new
+  // message, or a composer that grows and shrinks the view, does not push the end out of sight.
+  // Set by the reader's scrolling in the shown document; a newly shown document starts unset.
+  const followingEnd = useRef(false);
+  const followsEnd = startAt === "end";
+  const keepEndInView = useCallback(() => {
+    const scroller = scrollerRef.current;
+    if (!followsEnd || !followingEnd.current || scroller === null || atScrollEnd(scroller)) return;
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "instant" });
+  }, [followsEnd]);
+
   // The room after the document while a discussion is open, so its last block can reach the top.
   const trailing = useRef(0);
   const updateTrailingSpace = useCallback(() => {
@@ -353,6 +388,11 @@ export function ContentSurface({
         frame.style.height = `${String(height)}px`;
         updateTrailingSpace();
       }
+      // A transcript read at its end follows what was added to it.
+      if (height !== null && restoring.current === null && followingEnd.current) {
+        keepEndInView();
+        return;
+      }
       // A document being opened at its persisted position goes there unless a real place was asked for.
       if (height !== null && restoring.current !== null && !(scrollTo !== null && scrollTo > 0)) {
         const room = Math.max(0, frame.offsetHeight - scroller.clientHeight);
@@ -362,7 +402,7 @@ export function ContentSurface({
         scroller.scrollTo({ top: scrollTo, behavior: scrollBehavior(reported.smooth) });
       }
     },
-    [heightOrder, updateTrailingSpace],
+    [heightOrder, updateTrailingSpace, keepEndInView],
   );
 
   // Scrolling moves nothing by script. It keeps the reading position of the shown document, shrinks
@@ -375,6 +415,8 @@ export function ContentSurface({
     const scroller = scrollerRef.current;
     const shown = renderedRef.current;
     const gate = renderGate.current;
+    // Also while a render settles: opening a transcript at its end is such a scroll.
+    if (scroller !== null) followingEnd.current = followsEnd && atScrollEnd(scroller);
     if (
       scroller !== null &&
       shown !== null &&
@@ -404,19 +446,25 @@ export function ContentSurface({
   );
 
   // Whether the trailing space, which ends the scroll content, is in view. Each new content is
-  // observed afresh, so its first report is sent even when the value did not change.
+  // observed afresh, so its first report is sent even when the value did not change. The end has
+  // no height and rests on the scroller's bottom edge, so the scroller's box is widened by the
+  // same tolerance as the end of scrolling.
   const observesEnd = onEndInView !== undefined;
   useEffect(() => {
     const end = trailingRef.current;
-    if (!observesEnd || end === null) return;
+    const scroller = scrollerRef.current;
+    if (!observesEnd || end === null || scroller === null) return;
     let current = true;
     let reported: boolean | null = null;
-    const observer = new IntersectionObserver((entries) => {
-      const visible = entries.at(-1)?.isIntersecting;
-      if (!current || visible === undefined || visible === reported) return;
-      reported = visible;
-      latest.current.onEndInView?.(visible);
-    });
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries.at(-1)?.isIntersecting;
+        if (!current || visible === undefined || visible === reported) return;
+        reported = visible;
+        latest.current.onEndInView?.(visible);
+      },
+      { root: scroller, rootMargin: `0px 0px ${String(endTolerance)}px 0px` },
+    );
     observer.observe(end);
     return () => {
       current = false;
@@ -430,13 +478,14 @@ export function ContentSurface({
     if (scroller === null) return;
     const observer = new ResizeObserver(() => {
       updateTrailingSpace();
+      keepEndInView();
       syncViewport();
     });
     observer.observe(scroller);
     return () => {
       observer.disconnect();
     };
-  }, [updateTrailingSpace, syncViewport]);
+  }, [updateTrailingSpace, keepEndInView, syncViewport]);
 
   useEffect(() => {
     const channel = new ContentFrameChannel(
@@ -466,6 +515,10 @@ export function ContentSurface({
               payloadField(payload, "generation") === channelRef.current?.generation
             ) {
               latest.current.onEscape?.();
+            }
+          } else if (name === "shortcut") {
+            if (payloadField(payload, "generation") === channelRef.current?.generation) {
+              runForwardedShortcut(shortcutPress(payload));
             }
           } else if (name === "openDocumentLink") {
             const path = payloadField(payload, "path");
@@ -607,6 +660,7 @@ export function ContentSurface({
       shown?.specificationId === content.document.specificationId && shown.path === content.document.path;
     // A document this window never scrolled starts where it was left in an earlier reading.
     if (!sameDocument) {
+      followingEnd.current = false;
       const persisted =
         positions.get(content.document, "read") === null
           ? (latest.current.reading?.positionOf(content.document) ?? null)

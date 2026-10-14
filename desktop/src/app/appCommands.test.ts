@@ -9,6 +9,7 @@ import {
   appCommandShortcuts,
   isAppCommandAvailable,
   runAppCommand,
+  runForwardedShortcut,
   useAppCommand,
   useAppCommandSources,
 } from "./appCommands";
@@ -229,6 +230,20 @@ describe("Next and previous file commands", () => {
     pressKey(view.container, "Tab", { metaKey: true });
     pressKey(view.container, "Tab");
     expect(next).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("also run when the document frame, which has the focus, forwards the key press", () => {
+    const next = vi.fn();
+    function Commands() {
+      useAppCommand("next_file", next);
+      return h("button");
+    }
+    const view = mount(h(Commands));
+    runForwardedShortcut({ key: "Tab", code: "Tab", ctrlKey: true });
+    expect(next).toHaveBeenCalledOnce();
+    runForwardedShortcut({ key: "Tab", code: "Tab", metaKey: true });
+    expect(next).toHaveBeenCalledOnce();
     view.unmount();
   });
 });

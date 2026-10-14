@@ -172,6 +172,7 @@ function RecoveryConfirmation({
       title={confirmationTitle(action)}
       onCancel={onClose}
       busy={working}
+      dismissOnOutsidePress
       className="recovery-confirmation"
     >
       <div className="dialog-form">

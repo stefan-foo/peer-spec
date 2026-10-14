@@ -814,6 +814,34 @@
       },
       "purpose": "Scroll position, viewport and document height, with the discussion marker extents as fractions."
     },
+    "shortcut": {
+      "fields": {
+        "alt": {
+          "type": "boolean"
+        },
+        "code": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "control": {
+          "type": "boolean"
+        },
+        "generation": {
+          "type": "string"
+        },
+        "key": {
+          "limit": "maximumIdentifierBytes",
+          "type": "string"
+        },
+        "meta": {
+          "type": "boolean"
+        },
+        "shift": {
+          "type": "boolean"
+        }
+      },
+      "purpose": "A key press with Ctrl or Cmd in the Tauri frame, which the frame does not handle itself (copy and select all stay in the frame), so the shell can run its keyboard shortcut (next file, find, zoom). Keys inside the opaque frame do not reach the shell; the shell owns the keymap. The macOS shim does not post it."
+    },
     "sourceSelection": {
       "fields": {
         "generation": {
