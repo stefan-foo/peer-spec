@@ -2,8 +2,10 @@
 
 ## Status, scope and inputs
 
-- Status: **Proposed worklist, fifth draft 2026-10-12. Not authorized. Reviewed "ready with conditions"; the
-  conditions are folded into each task below.** Inputs: [requirements](requirements.md),
+- Status: **T1–T15 implemented on branch `feature/SPEC-016-agent-workspace`, 2026-10-14**, with the amendments in
+  "Scope trim" below; what ran and what did not (macOS items with their commands) is in
+  [evidence/README.md](evidence/README.md). Task bodies below are the original worklist (fifth draft 2026-10-12,
+  reviewed "ready with conditions"); each task's Status note records what was done. Inputs: [requirements](requirements.md),
   [design](design.md), [analysis](analysis.md), [ADR-001](adrs/001-agent-workspace-replaces-structured-edits.md).
 - Sizes: S (under half a day), M (about a day), L (two to three days), XL (split before starting; the splits are
   given).

@@ -1,6 +1,6 @@
 # SPEC-016 — Agent workspace
 
-Status: **Approved by the user on 2026-10-12 (fifth draft). Amended by the user on 2026-10-13: D20 and REQ-110 are
+Status: **Implemented on 2026-10-14 (T1–T15) with the user's amendments recorded under "Scope trim" in [tasks.md](tasks.md); evidence in [evidence/README.md](evidence/README.md).** Original status: **Approved by the user on 2026-10-12 (fifth draft). Amended by the user on 2026-10-13: D20 and REQ-110 are
 simplified to one kind of queued message and the existing "Steer now" action working for every provider (the "this
 turn" / "after this turn" row kinds, their keys and menu are removed). Implementation not yet authorized; each task
 needs its own authorization.** Q2–Q4 take their proposed defaults unless the user says otherwise. Four
