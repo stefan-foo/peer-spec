@@ -4,7 +4,7 @@
 //!
 //! # Invocation
 //!
-//! - `fake-claude --version`: prints `version` (default `2.1.293 (Claude Code)`). With
+//! - `fake-claude --version`: prints `version` (default `2.1.296 (Claude Code)`). With
 //!   `hold_output_seconds`, it first starts a copy of itself (`--hold-output <seconds>`) that
 //!   inherits stdout and sleeps that long after this process exits.
 //! - `fake-claude auth status`: prints `auth` as JSON (default signed in with an account field
@@ -19,7 +19,7 @@
 //!   with the telemetry, authentication and configuration-location variables it saw.
 //! - `requests`: a file that gets every stdin line verbatim.
 //! - `init`: members that replace those of the default `system/init` report (which echoes the
-//!   session and model of the command line).
+//!   session, model, permission mode and `--tools` of the command line).
 //! - `output`: the structured output (default an answer with `proposal: null`).
 //! - `malformed`: print a line that is not JSON after `init`.
 //! - `wait_for_interrupt`: after streaming, wait for an interrupt control request, acknowledge it
@@ -32,6 +32,18 @@
 //!   this `message.usage`.
 //! - `rate_limit_info`: the `rate_limit_info` member of the `rate_limit_event` line (absent by
 //!   default).
+//! - `edits`: changes made in the working directory before the result, as an agent's tools would:
+//!   `{"write": [{"path", "text"}], "delete": [path], "rename": [[from, to]]}`, paths relative to
+//!   the working directory, applied in that order.
+//! - `read_messages`: after streaming, wait for this many user messages streamed into the turn
+//!   (SPEC-016 DD-13a) and report each `queued` (`command_lifecycle`). With `lifecycle` `"full"`
+//!   (the default) each also `started` and the result lists their `uuid`s; with `"queued"` they
+//!   stay queued, and after the final-answer line the fake waits for a `cancel_async_message`
+//!   for each, answered as `cancel_queued` says: `"confirm"` reports `cancelled` and
+//!   `{"cancelled": true}`; `"refuse"` answers `{"cancelled": false}` and reports each `started`
+//!   after the result. The default `init` reports no `msg_lifecycle_v1`; a script that streams
+//!   messages names it in `init.capabilities`. An interrupt while waiting ends the turn as
+//!   `wait_for_interrupt` does.
 //!
 //! A turn reads one user message, prints `system/init`, streams the output as partial JSON of
 //! the structured-output tool, prints the result, then waits for stdin to close.
@@ -63,7 +75,7 @@ fn main() {
             "{}",
             script["version"]
                 .as_str()
-                .unwrap_or("2.1.293 (Claude Code)")
+                .unwrap_or("2.1.296 (Claude Code)")
         );
         return;
     }
@@ -156,12 +168,16 @@ fn turn(arguments: &[String], script: &Value) {
         return;
     };
     append(&script["requests"], &message);
+    let mut tools: Vec<&str> = flag(arguments, "--tools")
+        .map(|tools| tools.split(',').collect())
+        .unwrap_or_default();
+    tools.push("StructuredOutput");
     emit(&merged(
         json!({"type": "system", "subtype": "init", "session_id": session, "model": model,
             "permissionMode": flag(arguments, "--permission-mode"),
-            "tools": ["Glob", "Grep", "Read", "StructuredOutput"], "mcp_servers": [],
+            "tools": tools, "mcp_servers": [],
             "plugins": [{"name": "cc-plugin-agents-md", "path": "builtin", "source": "cc-plugin-agents-md@builtin"}],
-            "claude_code_version": "2.1.293", "capabilities": ["interrupt_receipt_v1"]}),
+            "claude_code_version": "2.1.296", "capabilities": ["interrupt_receipt_v1"]}),
         &script["init"],
     ));
     if script["malformed"] == true {
@@ -204,11 +220,35 @@ fn turn(arguments: &[String], script: &Value) {
                 "content": [{"type": "text", "text": "Sub-agent text"}]}}),
         );
     }
+    edit(&script["edits"]);
     let mut rate_limit = json!({"type": "rate_limit_event", "session_id": session});
     if !script["rate_limit_info"].is_null() {
         rate_limit["rate_limit_info"] = script["rate_limit_info"].clone();
     }
     emit(&rate_limit);
+    let full = script["lifecycle"].as_str().unwrap_or("full") == "full";
+    let mut taken = Vec::new();
+    let mut queued = Vec::new();
+    while taken.len() + queued.len() < script["read_messages"].as_u64().unwrap_or(0) as usize {
+        let Some(Ok(line)) = lines.next() else { return };
+        append(&script["requests"], &line);
+        let message: Value = serde_json::from_str(&line).unwrap();
+        if message["request"]["subtype"] == "interrupt" {
+            interrupted(&session, &message);
+            return;
+        }
+        if message["type"] != "user" {
+            continue;
+        }
+        let uuid = message["uuid"].clone();
+        lifecycle(&session, &uuid, "queued");
+        if full {
+            lifecycle(&session, &uuid, "started");
+            taken.push(uuid);
+        } else {
+            queued.push(uuid);
+        }
+    }
     if script["wait_for_interrupt"] == true {
         for line in lines.by_ref() {
             let Ok(line) = line else { return };
@@ -218,14 +258,7 @@ fn turn(arguments: &[String], script: &Value) {
             };
             if request["type"] == "control_request" && request["request"]["subtype"] == "interrupt"
             {
-                emit(
-                    &json!({"type": "control_response", "response": {"subtype": "success",
-                    "request_id": request["request_id"], "response": {"still_queued": []}}}),
-                );
-                emit(
-                    &json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
-                    "session_id": session, "terminal_reason": "aborted_streaming"}),
-                );
+                interrupted(&session, &request);
                 break;
             }
         }
@@ -234,14 +267,75 @@ fn turn(arguments: &[String], script: &Value) {
             &json!({"type": "assistant", "parent_tool_use_id": null, "session_id": session,
             "message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": output}]}}),
         );
+        let confirm = script["cancel_queued"] == "confirm";
+        let mut cancels = 0;
+        while cancels < queued.len() {
+            let Some(Ok(line)) = lines.next() else { return };
+            append(&script["requests"], &line);
+            let request: Value = serde_json::from_str(&line).unwrap();
+            if request["request"]["subtype"] != "cancel_async_message" {
+                continue;
+            }
+            cancels += 1;
+            if confirm {
+                lifecycle(&session, &request["request"]["message_uuid"], "cancelled");
+            }
+            emit(
+                &json!({"type": "control_response", "response": {"subtype": "success",
+                "request_id": request["request_id"], "response": {"cancelled": confirm}}}),
+            );
+        }
         emit(&merged(
             json!({"type": "result", "subtype": "success", "is_error": false, "session_id": session,
-                "structured_output": output, "result": text, "terminal_reason": "completed"}),
+                "structured_output": output, "result": text, "terminal_reason": "completed",
+                "user_message_uuids": taken}),
             &script["result"],
         ));
+        if !confirm {
+            for uuid in &queued {
+                lifecycle(&session, uuid, "started");
+            }
+        }
     }
     for line in lines {
         let Ok(line) = line else { return };
         append(&script["requests"], &line);
+    }
+}
+
+/// Acknowledges an interrupt `request` and ends with the error result of an interrupted turn.
+fn interrupted(session: &str, request: &Value) {
+    emit(
+        &json!({"type": "control_response", "response": {"subtype": "success",
+        "request_id": request["request_id"], "response": {"still_queued": []}}}),
+    );
+    emit(
+        &json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
+        "session_id": session, "terminal_reason": "aborted_streaming"}),
+    );
+}
+
+/// Reports a streamed user message's `state` as Claude Code's `command_lifecycle` does.
+fn lifecycle(session: &str, uuid: &Value, state: &str) {
+    emit(
+        &json!({"type": "command_lifecycle", "command_uuid": uuid, "state": state,
+        "uuid": format!("{}-{state}", uuid.as_str().unwrap_or_default()), "session_id": session}),
+    );
+}
+
+/// Applies the script's `edits` in the working directory.
+fn edit(edits: &Value) {
+    for file in edits["write"].as_array().into_iter().flatten() {
+        let path = PathBuf::from(file["path"].as_str().unwrap());
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, file["text"].as_str().unwrap()).unwrap();
+    }
+    for path in edits["delete"].as_array().into_iter().flatten() {
+        std::fs::remove_file(path.as_str().unwrap()).unwrap();
+    }
+    for pair in edits["rename"].as_array().into_iter().flatten() {
+        std::fs::rename(pair[0].as_str().unwrap(), pair[1].as_str().unwrap()).unwrap();
     }
 }

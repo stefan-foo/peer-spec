@@ -46,6 +46,7 @@ const glyphs = {
   rename: "PencilSimple", // pencil
   delete: "Trash", // trash
   reopen: "ArrowUUpLeft", // arrow.uturn.backward
+  revert: "ArrowUUpLeft", // arrow.uturn.backward, undo an applied suggestion
   attached: "Link", // link
   unattached: "LinkBreak", // link.badge.plus
   question: "Question", // questionmark.bubble, an agent question waiting for an answer

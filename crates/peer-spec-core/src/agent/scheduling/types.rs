@@ -88,6 +88,9 @@ pub enum EditingJobState {
     NeedsResubmission,
     Skipped,
     NeedsClarification,
+    /// Settled: a revision of this job's request published a newer proposal, which replaces the
+    /// one this job was waiting on (SPEC-016 DD-04).
+    Superseded,
 }
 /// The SQL form of [`EditingJobState::unsettled`], for `state IN` conditions; the two lists change
 /// together (`tests::the_unsettled_sql_list_matches_the_predicate`). Restart and shutdown pauses,

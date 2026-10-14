@@ -9,9 +9,13 @@
 //! - Main-conversation `assistant` usage and the `result` line's `modelUsage` are kept for the
 //!   turn's context usage report, before any other handling of the line (SPEC-012 D6);
 //!   `rate_limit_event` reports a limit bucket ([`Line::RateLimit`]).
+//! - The main conversation's `assistant` message calling the structured-output tool starts the
+//!   final answer ([`Line::Answering`]).
+//! - `command_lifecycle` reports a streamed user message starting or being dropped
+//!   ([`Line::Message`], `msg_lifecycle_v1`; SPEC-016 DD-13a).
 //! - `result` ends the turn ([`Finished`]).
-//! - `control_response` acknowledges an interrupt; everything else is ignored.
-use super::invocation::{PERMISSION_MODE, TOOLS};
+//! - `control_response` acknowledges an interrupt or a cancel; everything else is ignored.
+use super::invocation::PERMISSION_MODE;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
 use crate::agent::limits::LimitBucket;
@@ -36,12 +40,30 @@ pub(super) enum Line {
     WorkSteps(Vec<StepUpdate>),
     /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
     RateLimit(LimitBucket),
+    /// The model calls the structured-output tool: the final answer is being written.
+    Answering,
+    /// A user message streamed into the turn, identified by the `uuid` it was sent with.
+    Message {
+        uuid: String,
+        progress: MessageProgress,
+    },
     Finished(Finished),
-    /// A control response to the request with this identity.
+    /// A control response to the request with this identity; `cancelled` is a cancel's outcome.
     ControlResponse {
         request_id: String,
+        cancelled: Option<bool>,
     },
     Other,
+}
+
+/// What `command_lifecycle` reported for a streamed user message; `queued` and `completed` are
+/// not decisions and decode as [`Line::Other`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MessageProgress {
+    /// The model takes it in the running turn: the delivery evidence.
+    Started,
+    /// It was cancelled, discarded or refused before it started.
+    Dropped,
 }
 
 /// The verified session-start report.
@@ -49,6 +71,8 @@ pub(super) enum Line {
 pub(super) struct Init {
     pub model: String,
     pub version: String,
+    /// The session's protocol capabilities exactly as reported (for example
+    /// `interrupt_receipt_v1`, `msg_lifecycle_v1`), for the turn features that depend on them.
     pub capabilities: Vec<String>,
 }
 
@@ -63,6 +87,8 @@ pub(super) struct Finished {
     pub output: Option<String>,
     /// Why the turn ended (`completed`, `aborted_streaming`, ...), when reported.
     pub terminal_reason: Option<String>,
+    /// The streamed user messages the turn took, by their `uuid`.
+    pub user_message_uuids: Vec<String>,
 }
 
 /// What `system/init` must report for this turn.
@@ -70,6 +96,8 @@ pub(super) struct Expected<'a> {
     pub session_id: &'a str,
     pub model: &'a str,
     pub minimum_version: &'a str,
+    /// The exact tools the turn's grant names (`invocation::Grant::tools`).
+    pub tools: &'a [&'a str],
 }
 
 /// Accumulates the main conversation's streamed content into a preview.
@@ -117,6 +145,30 @@ impl Stream {
                     Line::Other
                 })
             }
+            Some("assistant")
+                if value["parent_tool_use_id"].is_null()
+                    && value["message"]["content"]
+                        .as_array()
+                        .is_some_and(|blocks| {
+                            blocks.iter().any(|block| {
+                                block["type"] == "tool_use" && block["name"] == STRUCTURED_OUTPUT
+                            })
+                        }) =>
+            {
+                Ok(Line::Answering)
+            }
+            Some("command_lifecycle") => Ok(match value["state"].as_str() {
+                Some("started") => MessageProgress::Started,
+                Some("cancelled" | "discarded" | "refused") => MessageProgress::Dropped,
+                _ => return Ok(Line::Other),
+            })
+            .map(|progress| Line::Message {
+                uuid: value["command_uuid"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                progress,
+            }),
             Some("result") => finished(value).map(Line::Finished),
             Some("rate_limit_event") => {
                 Ok(usage::rate_limit(value).map_or(Line::Other, Line::RateLimit))
@@ -126,6 +178,7 @@ impl Stream {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned(),
+                cancelled: value["response"]["response"]["cancelled"].as_bool(),
             }),
             _ => Ok(Line::Other),
         }
@@ -366,9 +419,10 @@ fn tool_step(block: &Value, started: bool) -> Option<StepUpdate> {
     })
 }
 
-/// Verifies the session-start report against the invocation contract and the admitted model
-/// (REQ-065.5, REQ-066.3, REQ-069.2). A report outside the contract refuses the turn and names
-/// what was found.
+/// Verifies the session-start report against the invocation contract, the turn's grant and the
+/// admitted model (REQ-065.5, REQ-066.3, REQ-069.2, SPEC-016 DD-08): the permission mode and
+/// exactly the grant's tools, so Bash without the commands setting or a missing edit tool refuses
+/// the turn. A report outside the contract refuses the turn and names what was found.
 pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init, WorkbenchError> {
     let refuse = |what: String| {
         Err(unavailable(&format!(
@@ -395,10 +449,19 @@ pub(super) fn verify_init(value: &Value, expected: &Expected<'_>) -> Result<Init
     let extra: Vec<&str> = tools
         .iter()
         .copied()
-        .filter(|tool| !TOOLS.contains(tool) && *tool != STRUCTURED_OUTPUT)
+        .filter(|tool| !expected.tools.contains(tool) && *tool != STRUCTURED_OUTPUT)
         .collect();
     if !extra.is_empty() {
         return refuse(format!("extra tools {}", extra.join(", ")));
+    }
+    let missing: Vec<&str> = expected
+        .tools
+        .iter()
+        .copied()
+        .filter(|tool| !tools.contains(tool))
+        .collect();
+    if !missing.is_empty() {
+        return refuse(format!("missing tools {}", missing.join(", ")));
     }
     let servers = value["mcp_servers"].as_array().map_or(0, Vec::len);
     if servers != 0 || !value["mcp_servers"].is_array() {
@@ -466,6 +529,16 @@ fn finished(value: &Value) -> Result<Finished, WorkbenchError> {
         session_id,
         output,
         terminal_reason: value["terminal_reason"].as_str().map(str::to_owned),
+        user_message_uuids: value["user_message_uuids"]
+            .as_array()
+            .map(|uuids| {
+                uuids
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 
@@ -479,6 +552,7 @@ mod tests {
             session_id: "s1",
             model: "claude-haiku-5-5",
             minimum_version: "2.1.293",
+            tools: &["Read", "Grep", "Glob"],
         }
     }
 
@@ -502,7 +576,12 @@ mod tests {
                 json!("bypassPermissions"),
                 "permission mode",
             ),
-            ("/tools", json!(["Read", "Bash"]), "extra tools Bash"),
+            (
+                "/tools",
+                json!(["Read", "Grep", "Glob", "Bash"]),
+                "extra tools Bash",
+            ),
+            ("/tools", json!(["Read", "Grep"]), "missing tools Glob"),
             (
                 "/mcp_servers",
                 json!([{"name":"managed","status":"connected"}]),
@@ -521,6 +600,39 @@ mod tests {
             let error = verify_init(&report, &expected()).unwrap_err().to_string();
             assert!(error.contains(named), "{pointer}: {error}");
         }
+    }
+
+    /// SPEC-016 DD-08, SCN-309: a session reporting Bash for a turn without the commands setting
+    /// is refused; the commands grant expects it, and the edit-tools grant expects Edit and Write.
+    #[test]
+    fn verify_init_refuses_bash_without_the_setting() {
+        let workspace = std::path::Path::new("/w");
+        let tools = |grant: super::super::invocation::Grant<'_>| Expected {
+            tools: grant.tools(),
+            ..expected()
+        };
+        let edit_tools = tools(super::super::invocation::Grant::EditTools { workspace });
+        let commands = tools(super::super::invocation::Grant::Commands {
+            workspace,
+            sandbox: None,
+        });
+        let mut report = init();
+        report["tools"] = json!([
+            "Bash",
+            "Edit",
+            "Glob",
+            "Grep",
+            "Read",
+            "StructuredOutput",
+            "Write"
+        ]);
+        let error = verify_init(&report, &edit_tools).unwrap_err().to_string();
+        assert!(error.contains("extra tools Bash"), "{error}");
+        verify_init(&report, &commands).unwrap();
+        report["tools"] = json!(["Edit", "Glob", "Grep", "Read", "StructuredOutput", "Write"]);
+        verify_init(&report, &edit_tools).unwrap();
+        let error = verify_init(&report, &commands).unwrap_err().to_string();
+        assert!(error.contains("missing tools Bash"), "{error}");
     }
 
     /// The preview follows the structured output's partial answer, ignores sub-agent events and

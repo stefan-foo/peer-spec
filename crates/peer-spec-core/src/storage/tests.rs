@@ -715,6 +715,9 @@ fn schema_14_store_upgrades_owner_columns_preserving_rows_ordinals_and_triggers(
             "proposals_share_session",
             "sqlite_autoindex_replica_checkouts_1",
             "creation_proposals_share_session",
+            "proposals_reverted",
+            "sqlite_autoindex_agent_workspaces_1",
+            "agent_workspaces_specification",
         ]
         .map(str::to_owned),
     );
@@ -1705,7 +1708,9 @@ fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_def
     };
     let store = scratch.open().unwrap();
     assert_eq!(owned_rows(&store.connection), before);
-    assert_eq!(schema_entries(&store.connection), schema);
+    // Later upgrades add their own indexes; every existing one is kept unchanged.
+    let after = schema_entries(&store.connection);
+    assert!(schema.iter().all(|entry| after.contains(entry)));
     let saved: String = store
         .connection
         .query_row(
@@ -1740,7 +1745,7 @@ fn specification_auto_accept_schema_26_upgrade_preserves_options_and_follows_def
             .connection
             .pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
             .unwrap(),
-        27
+        SCHEMA_VERSION
     );
     drop(store);
     assert_eq!(inspect_for(&scratch.0, 26).unwrap(), StoreGeneration::Newer);
@@ -1858,4 +1863,371 @@ fn specification_auto_accept_upgrade_refuses_invalid_json_approval_unmodified() 
             .unwrap();
         assert_eq!(kept, saved);
     }
+}
+
+/// The run of the schema 27 fixture that crashed while `Running` (run identities are UUIDs).
+const CRASHED_RUN: &str = "00000000-0000-4000-8000-000000000003";
+
+/// A populated store at schema 27: the schema 26 data (local-run proposals `p1`, accepted with
+/// its operation and receipt, and `p2`, pending with conflict evidence; the queued job `r1` and
+/// its reservation; the waiting follow-up `f1`) plus a peer publication `p3`, a block-accepted
+/// `p2` (an applied operation with remaining work), the job `r4` waiting for review, a held
+/// follow-up, open agent contexts of `d1` and `d2`, the specification's worker context and the
+/// crashed run [`CRASHED_RUN`], still recorded `Running` with its reservation.
+fn populated_schema_27(scratch: &Scratch) {
+    populated_schema_26(scratch);
+    let running = serde_json::to_string(&crate::agent::AgentRun {
+        run_id: CRASHED_RUN.into(),
+        conversation_id: "d2".into(),
+        specification_id: Some("s1".into()),
+        project_id: None,
+        captured_message_version: 1,
+        context_id: "c2".into(),
+        excluded_files: Vec::new(),
+        discarded_files: Vec::new(),
+        workspace_notes: Vec::new(),
+        status: crate::agent::AgentRunStatus::Running,
+        requested_model: crate::agent::ModelRef::codex("gpt-a"),
+        requested_reasoning_effort: "high".into(),
+        effective_model: None,
+        effective_reasoning_effort: None,
+        provisional_text: String::new(),
+        error: None,
+        question_request: None,
+        capture: crate::agent::AgentCaptureState::Ready {
+            digest: "d".repeat(64),
+        },
+    })
+    .unwrap();
+    let (a, b) = ("a".repeat(64), "b".repeat(64));
+    let nil = uuid::Uuid::nil().to_string();
+    let db = database(&scratch.0);
+    db.execute_batch("PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE;")
+        .unwrap();
+    (UPGRADES[(26 - BASELINE_VERSION) as usize].apply)(&db).unwrap();
+    db.execute(
+        "INSERT INTO people(id,pin,label,is_self) VALUES('ana',?1,'Ana',0)",
+        [&a],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,'d2',?2)",
+        rusqlite::params![CRASHED_RUN, running],
+    )
+    .unwrap();
+    db.execute_batch(&format!(
+        "INSERT INTO proposals(id,conversation_id,specification_id,origin,person_id,
+             agent_provider,agent_model,share_session,share_operation,evidence,status,
+             digest_version)
+             VALUES('p3','d1','s1','peer_publication','ana','codex','gpt-5','{nil}','{nil}',
+                 '{{\"evidence\":\"peer\"}}','\"Pending\"',2);
+         INSERT INTO source_operations(id,proposal_id,specification_id,journal)
+             VALUES('o2','p2','s1','{{\"status\":\"Applied\",\"remaining\":[{{\"relative_path\":\"README.md\",\"before_digest\":\"{a}\",\"after_digest\":\"{b}\"}}]}}');
+         INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES('r4','d1','{{\"run_id\":\"r4\"}}');
+         INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,
+             state,input,digest)
+             VALUES('r4','s1','d1','ParallelSessions',2,4,'WaitingForReview','{{}}','digest');
+         INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id)
+             VALUES('{CRASHED_RUN}','d2','s1','owner');
+         INSERT INTO agent_contexts(conversation_id,context_id,provider_thread_id)
+             VALUES('d1','c1','thread-1');
+         INSERT INTO agent_contexts(conversation_id,context_id) VALUES('d2','c2');
+         UPDATE editing_specs SET worker_context_id='w1',worker_provider_thread_id='thread-w'
+             WHERE specification_id='s1';
+         INSERT INTO discussion_follow_ups(id,conversation_id,body,mode,hold_reason)
+             VALUES('f2','d1','Held','Agent','TurnStopped');
+         PRAGMA user_version=27; COMMIT; PRAGMA foreign_keys=ON;"
+    ))
+    .unwrap();
+}
+
+/// The proposals' origin columns, in creation order.
+fn proposal_origins(db: &Connection) -> Vec<String> {
+    db.prepare(
+        "SELECT json_array(id,origin,run_id,person_id,agent_provider,agent_model,share_session,
+             share_operation) FROM proposals ORDER BY ordinal",
+    )
+    .unwrap()
+    .query_map([], |row| row.get::<_, String>(0))
+    .unwrap()
+    .collect::<Result<Vec<_>, _>>()
+    .unwrap()
+}
+
+/// Schema 28 (SPEC-016 DD-09) rebuilds `proposals` for the revert origin: every local, peer and
+/// block-accepted proposal keeps its row, ordinal, origin columns, evidence and status; their
+/// operations, steps, conflicts and receipts are unchanged; no proposal reverts another; the
+/// workspace table starts empty; and a schema 27 build refuses the store as newer.
+#[test]
+fn schema_27_upgrade_preserves_proposals_operations_and_receipts() {
+    let scratch = Scratch::new("entries-upgrade");
+    populated_schema_27(&scratch);
+    let (owned, proposals, origins) = {
+        let db = database(&scratch.0);
+        (owned_rows(&db), proposal_rows(&db), proposal_origins(&db))
+    };
+    assert_eq!(origins.len(), 3);
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        28
+    );
+    assert_eq!(owned_rows(db), owned);
+    assert_eq!(proposal_rows(db), proposals);
+    assert_eq!(proposal_origins(db), origins);
+    let reverting: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM proposals WHERE reverted_proposal_id IS NOT NULL",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reverting, 0);
+    let workspaces: i64 = db
+        .query_row("SELECT COUNT(*) FROM agent_workspaces", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(workspaces, 0);
+    for index in [
+        "proposals_conversation",
+        "proposals_share_session",
+        "proposals_reverted",
+        "agent_workspaces_specification",
+    ] {
+        let present: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name=?1)",
+                [index],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(present, "{index}");
+    }
+    let violations: i64 = db
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(violations, 0);
+    drop(store);
+    assert_eq!(inspect_for(&scratch.0, 27).unwrap(), StoreGeneration::Newer);
+}
+
+/// SCN-320, D14: every agent context is closed with the recorded reason `PolicyUpgrade` and kept
+/// with its provider thread and continuity as evidence; the worker context is released.
+#[test]
+fn schema_27_upgrade_closes_every_agent_context() {
+    let scratch = Scratch::new("entries-contexts");
+    populated_schema_27(&scratch);
+    let store = scratch.open().unwrap();
+    let db = &store.connection;
+    let contexts: Vec<(String, String, Option<String>, Option<String>)> = db
+        .prepare(
+            "SELECT conversation_id,context_id,provider_thread_id,closed_reason
+             FROM agent_contexts ORDER BY conversation_id",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let closed = Some("PolicyUpgrade".to_owned());
+    assert_eq!(
+        contexts,
+        [
+            (
+                "d1".into(),
+                "c1".into(),
+                Some("thread-1".into()),
+                closed.clone()
+            ),
+            ("d2".into(), "c2".into(), None, closed)
+        ]
+    );
+    let worker: (Option<String>, Option<String>) = db
+        .query_row(
+            "SELECT worker_context_id,worker_provider_thread_id FROM editing_specs
+             WHERE specification_id='s1'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(worker, (None, None));
+    let continuity: String = db
+        .query_row(
+            "SELECT provider_thread_id FROM agent_continuity WHERE context_id='c1'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(continuity, "thread-1");
+    assert!(
+        db.execute(
+            "UPDATE agent_contexts SET closed_reason='Unknown' WHERE conversation_id='d1'",
+            [],
+        )
+        .is_err()
+    );
+}
+
+/// Queued jobs stay queued and jobs waiting for review keep waiting, with their proposals.
+#[test]
+fn schema_27_upgrade_keeps_queued_and_waiting_jobs() {
+    let scratch = Scratch::new("entries-jobs");
+    populated_schema_27(&scratch);
+    let store = scratch.open().unwrap();
+    let jobs: Vec<(String, String, i64)> = store
+        .connection
+        .prepare("SELECT id,state,ordinal FROM editing_jobs ORDER BY ordinal")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        jobs,
+        [
+            ("r1".into(), "Queued".into(), 3),
+            ("r4".into(), "WaitingForReview".into(), 4)
+        ]
+    );
+}
+
+/// D20 as amended 2026-10-13: follow-ups gain no column; a waiting follow-up still waits to be
+/// sent after the turn and a held one keeps its reason.
+#[test]
+fn schema_27_upgrade_keeps_waiting_follow_ups_as_after_turn() {
+    let scratch = Scratch::new("entries-follow-ups");
+    populated_schema_27(&scratch);
+    let columns = |db: &Connection| -> Vec<String> {
+        db.prepare("SELECT name FROM pragma_table_info('discussion_follow_ups') ORDER BY cid")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+    let before = columns(&database(&scratch.0));
+    let store = scratch.open().unwrap();
+    assert_eq!(columns(&store.connection), before);
+    let follow_ups: Vec<(String, Option<String>)> = store
+        .connection
+        .prepare("SELECT id,hold_reason FROM discussion_follow_ups ORDER BY ordinal")
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        follow_ups,
+        [
+            ("f1".into(), None),
+            ("f2".into(), Some("TurnStopped".into()))
+        ]
+    );
+}
+
+/// A failure after the proposals rebuild rolls the whole step back: the table, its indexes, the
+/// contexts and the version are as before, and no workspace table exists.
+#[test]
+fn a_failed_schema_27_upgrade_leaves_the_store_unmodified() {
+    let scratch = Scratch::new("entries-rollback");
+    populated_schema_27(&scratch);
+    let db = database(&scratch.0);
+    // The step fails at the workspace table, after `proposals` was rebuilt.
+    db.execute_batch("CREATE INDEX agent_workspaces_specification ON messages(id);")
+        .unwrap();
+    let schema = schema_entries(&db);
+    let rows = (owned_rows(&db), proposal_rows(&db), proposal_origins(&db));
+    let contexts: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('agent_contexts')",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(db);
+    assert!(scratch.open().is_err());
+    let db = database(&scratch.0);
+    assert_eq!(schema_entries(&db), schema);
+    assert_eq!(
+        (owned_rows(&db), proposal_rows(&db), proposal_origins(&db)),
+        rows
+    );
+    let table = |name: &str| -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM sqlite_schema WHERE type='table' AND name=?1",
+            [name],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(table("agent_workspaces"), 0);
+    assert_eq!(table("proposals_v28"), 0);
+    let reverted: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('proposals') WHERE name='reverted_proposal_id'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(reverted, 0);
+    assert_eq!(
+        db.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('agent_contexts')",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        contexts
+    );
+    assert_eq!(
+        db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))
+            .unwrap(),
+        27
+    );
+}
+
+/// The upgrade runs at store open, before run recovery: the crashed `Running` row is then
+/// interrupted by the usual recovery under its closed context, and its reservation is released.
+#[test]
+fn recovery_after_the_upgrade_interrupts_a_crashed_running_row() {
+    let scratch = Scratch::new("entries-recovery");
+    populated_schema_27(&scratch);
+    let store = scratch.open().unwrap();
+    let recovery = crate::agent::recover(&store).unwrap();
+    assert!(recovery.failures.is_empty());
+    assert_eq!(recovery.interrupted, [CRASHED_RUN]);
+    let run: crate::agent::AgentRun = serde_json::from_str(
+        &store
+            .connection
+            .query_row(
+                "SELECT snapshot FROM agent_runs WHERE id=?1",
+                [CRASHED_RUN],
+                |r| r.get::<_, String>(0),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(run.status, crate::agent::AgentRunStatus::Interrupted);
+    assert_eq!(run.context_id, "c2");
+    let reserved: bool = store
+        .connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1)",
+            [CRASHED_RUN],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!reserved);
+    let closed: Option<String> = store
+        .connection
+        .query_row(
+            "SELECT closed_reason FROM agent_contexts WHERE conversation_id='d2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(closed.as_deref(), Some("PolicyUpgrade"));
 }

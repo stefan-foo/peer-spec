@@ -516,3 +516,19 @@
     box-shadow: 0 -2px 0 0 Highlight;
   }
 }
+
+.activity-changes-actions {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+}
+
+.activity-file-kind {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}

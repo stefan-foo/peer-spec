@@ -316,7 +316,6 @@ fn active_run_refuses_creation_before_reservation_and_preparing_guards_every_dec
                 submission_id: uuid::Uuid::new_v4().to_string(),
                 content_digest: "guards".into(),
                 mode,
-                target_run: None,
                 choice: None,
                 refinement_id: (mode == SubmitMode::Agent).then(|| p.summary.proposal_id.clone())
             }),

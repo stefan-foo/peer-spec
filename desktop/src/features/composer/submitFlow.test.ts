@@ -10,7 +10,6 @@ const request: SubmitRequest = {
   submission_id: "s1",
   content_digest: "c",
   mode: "Post",
-  target_run: null,
   choice: null,
   refinement_id: null,
 };
@@ -99,6 +98,5 @@ describe("mayHaveTakenEffect", () => {
     expect(mayHaveTakenEffect("a_newer_code")).toBe(true);
     expect(mayHaveTakenEffect(undefined)).toBe(true);
     expect(mayHaveTakenEffect("mode_change_pending")).toBe(false);
-    expect(mayHaveTakenEffect("steering_target_ended")).toBe(false);
   });
 });

@@ -40,8 +40,6 @@ function offlineSession(): ComposerSession {
         beginAgentAction: never,
         findAgentRun: never,
         stopAgent: never,
-        agentSteering: never,
-        messagePageContaining: never,
         locateSkillMentions: never,
         validateSkillMentions: never,
         refinePrompt: never,

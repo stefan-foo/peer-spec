@@ -1626,7 +1626,6 @@ fn turn_request(
         submission_id: id(),
         content_digest: "fixture-digest".into(),
         mode,
-        target_run: None,
         choice: None,
         refinement_id: None,
     }

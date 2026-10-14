@@ -30,6 +30,26 @@ async function checkNavigation(window) {
   if ((await window.evaluate(navigationRing)) !== "solid") throw new StepFailure("The keyboard focus ring is missing on the navigation.");
 }
 
+/** SPEC-016: "Allow Claude Code to run commands" is on by default, unsandboxed on Windows, and saves at once. */
+async function checkCommandsSwitch(window) {
+  const switchSelector = '[role="switch"][aria-label="Allow Claude Code to run commands"]';
+  const checked = () => window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)})?.getAttribute("aria-checked")`);
+  await window.waitUntil("the commands switch to be on by default", async () => (await checked()) === "true");
+  await window.evaluate(`document.querySelector(${JSON.stringify(switchSelector)}).scrollIntoView({ block: "center" })`);
+  const row = await window.evaluate(`(() => {
+    const row = document.querySelector(${JSON.stringify(switchSelector)}).closest(".settings-row");
+    return { tag: row.querySelector(".settings-tag")?.textContent ?? null, label: row.querySelector(".settings-row-label")?.childNodes[0]?.textContent ?? "" };
+  })()`);
+  if (row.label !== "Allow Claude Code to run commands" || row.tag !== "Not sandboxed") {
+    throw new StepFailure(`The commands row reads ${JSON.stringify(row)}; expected the label and the Not sandboxed tag (Windows).`);
+  }
+  await window.screenshot("02b-agent-commands");
+  await window.click(switchSelector);
+  await window.waitUntil("the commands switch to be off", async () => (await checked()) === "false");
+  await window.click(switchSelector);
+  await window.waitUntil("the commands switch to be on again", async () => (await checked()) === "true");
+}
+
 export async function run(app) {
   const { window } = app;
   await window.waitForText("No projects", { timeout: 20_000 });
@@ -50,6 +70,7 @@ export async function run(app) {
         })`),
       );
     }
+    if (page === "Agent") await checkCommandsSwitch(window);
     const slug = page.toLowerCase().replaceAll(" ", "-");
     await window.screenshot(`${String(index + 1).padStart(2, "0")}-${slug}`);
   }
