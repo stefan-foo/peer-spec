@@ -695,6 +695,36 @@ Validation: `npm run typecheck && npm run lint && npx vitest run` in `desktop/`;
 
 Depends on T3 (bindings), T8 (end to end).
 
+Status (T11), 2026-10-14: implemented (T11 and T13 together; one commit each). Bindings regenerated
+(`PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings`; `test-core.ps1`
+now prepares the CEF environment through `windows-build-environment.ps1` when the arguments name
+`peer-spec-desktop`). `features/review/reviewEntries.ts` groups the core's files into review entries (modified,
+added, deleted, and a rename pair as one entry named by its new path with `renamed_from`; labels "New file",
+"Deleted file", "Renamed from {old}"; counts count a whole file or rename once). `inlineReviewModel` has
+whole-file steps (`ReviewWholeFile`) that the reader bar and the review keys step over after the placed
+passages, in path order, and decide as `acceptBlock` with the entry's block id (a rename under its new name);
+`unplacedSuggestions` no longer lists them. The bar shows the focused block's kind, path and **Review exact
+source** (Full review). `SuggestionFile`, `FullReviewDialog` (file list names a rename with both names; Before and
+After only where the side exists) and `JobChanges` render each kind; a deleted or renamed file's open document
+shows "Accepting the pending suggestion removes this document." / "renames this document to …", and the
+document leaves the reader when the core no longer lists it. Accepting added or renamed files announces them in
+`ReviewStore.createdFiles` and `NewFileOffer` (rendered by `ReaderPlaceholder`, with or without an open document)
+offers **Open {file}**. `MayContainRejected` is shown in the notices and on the card. The run result lists excluded
+and discarded files with the A12 reasons under "Not included in the suggestion" and warns about `Recreated` and
+`NotReapplied` notes (`features/agent/WorkspaceResult.tsx`, `workspaceFiles.ts`); `Superseded` reads "Replaced by
+a newer request" (information); `WorkspaceOnlyWrites` and the Storage row "Agent workspaces" are named. Not done:
+the "Start new agent context" notice after the upgrade (A0.6): the scope trim dropped the composer notices.
+Core fix found by the e2e: `inline_placement` read a document for an added file (not there yet) and reported
+`DocumentUnavailable`; added, deleted and renamed files are now `Unplaced(WholeFileChange)` without a read
+(`review::presentation` test `added_and_deleted_files_are_whole_file_changes_not_missing_documents`). The e2e
+fake provider (`fake-provider.mjs`) takes `workspaceSteps` and simulates the policy-3 probe (two succeeding
+writes and two reads); the `review` scenario now changes files in the workspace instead of returning edits.
+Ran on Windows: desktop `npm run typecheck`, `npm run lint`, `npx vitest run` (145 files, 736 tests);
+`pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::presentation review::revert review::persistence`;
+FFI `--no-run`; `check-platform-boundary.py`; real window `node scripts/e2e/run.mjs review-added-deleted review
+one-session discussions settings-page settings` (all passed; captures at 1200 x 800 in
+`.build/e2e/review-added-deleted/`, light and dark). Not run: macOS; the other e2e scenarios.
+
 ### T12 — Guest edits with kinds (M)
 
 Owner: `collaboration/share.rs` (`RemoteEdit`), `collaboration/protocol/hello.rs` (capability),
@@ -762,6 +792,24 @@ Done when:
 Validation: as T11; `node scripts/e2e/run.mjs revert-applied`.
 
 Depends on T10, T11. Part of the merge set (gating rule).
+
+Status (T13), 2026-10-14: implemented. `Revert` is `RevertButton` (reads `proposal_revertibility` when the
+suggestion's recorded state changes; disabled with the A12 reason as the tooltip per state, enabled only for
+`Revertible`; `DiscussionReview.revert` runs `revert_proposal`, reads the suggestion again and shows a refusal as
+its failure). It sits in `DecisionButtons` (Full review's footer) for an accepted, not reverted suggestion, in
+the thread's record (`SuggestionCard`) and in the Activity changes (`JobChanges`). Core addition for the mark:
+`ProposalSummary.reverted_by` (the latest accepted `Revert` that was not itself reverted, set by
+`persistence::load` from the `proposals_reverted` index, `serde(default)`, never evidence; test in
+`an_inverse_can_be_reverted`); the card and Full review read "Reverted" (`proposalStateLabel`), a revert's own
+record reads "Reverted {n} changes in {m} files". No time or person is shown (no revert time exists; single
+user). Settings › Agent › Safety has **Allow Claude Code to run commands** (`ClaudeCommandsRow`: on by default on
+every platform, saves at once, "Not sandboxed" tag and popover text where the core reports `sandboxed: false`;
+wrappers `claudeCodeCommands`/`saveClaudeCodeCommands`); no composer notice. One e2e scenario covers T11 and T13
+(`review-added-deleted`: Accept all of the four blocks, then Revert on the thread restores every file byte for
+byte and the suggestion reads Reverted; `settings` checks the switch); a separate `revert-applied` scenario was
+dropped by the scope trim. Docs: `agent-and-proposals.md`, `settings-and-storage.md`. Same validation as T11.
+Known gap: the revertibility read is not repeated when a file changes after the suggestion was applied; the
+core refuses the click with its reason.
 
 ### T14 — Steer now for every provider: Claude Code in-turn delivery and Codex steering fix (L)
 
