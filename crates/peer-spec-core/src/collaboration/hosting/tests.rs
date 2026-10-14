@@ -1029,3 +1029,61 @@ fn a_shared_specification_carries_the_hosts_code_context() {
         .unwrap();
     assert_eq!(context(), None);
 }
+
+/// SCN-355: an idle share's runtime reads nothing from SQLite, and a presence change is
+/// announced from memory alone.
+#[test]
+fn an_idle_share_and_its_presence_changes_read_nothing_from_the_store() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let core = &fixture.app().core;
+    // The runtime's first ticks check once for decisions made before the share started.
+    std::thread::sleep(Duration::from_millis(500));
+    let before = core.store_accesses();
+    // Ten runtime ticks.
+    std::thread::sleep(Duration::from_millis(1000));
+    assert_eq!(core.store_accesses(), before);
+
+    let cursor = core.changes().latest_sequence();
+    fixture.active().host.set_presence(Some("README.md".into()));
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(5),
+        || {
+            core.changes().notices_after(cursor).iter().any(|notice| {
+                notice.kind
+                    == ChangeKind::ShareChanged {
+                        specification_id: fixture.specification_id.clone(),
+                    }
+            })
+        }
+    ));
+    assert_eq!(core.store_accesses(), before);
+}
+
+/// A host rejection changes no file and its notices may be deduplicated; the review decision
+/// path signals the share, whose runtime then discloses the rejection on its own.
+#[test]
+fn the_runtime_discloses_a_rejection_after_the_decision_signal() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let app = fixture.app();
+    app.set_share_options(&fixture.specification_id, None, Some(false))
+        .unwrap();
+    let editor = fixture.member(MemberRole::Editor);
+    let edit = fixture.agent_edit(&conversation, &[("README.md", b"# Shared\n", "# Ana\n")]);
+    assert_eq!(outcome(&fixture.run(&editor, &edit)), "awaiting_review");
+    let proposal = proposal_of(&edit);
+    let summary = app.read_proposal(&proposal).unwrap().summary;
+    app.reject_proposal(&proposal, &summary.group_digest, &summary.base_revision)
+        .unwrap();
+    assert!(crate::test_support::wait_until(
+        Duration::from_secs(5),
+        || {
+            fixture.records().iter().any(|record| {
+                record.kind == EventKind::Known(KnownEventKind::ProposalRejected)
+                    && record.body["proposal"] == proposal.as_str()
+            })
+        }
+    ));
+}

@@ -815,3 +815,103 @@ fn a_member_joining_again_keeps_its_membership_and_gets_a_new_group() {
     assert_eq!(host.session.members().len(), 1);
     assert_closed(&mut first.group.control, Duration::from_secs(2));
 }
+
+/// SCN-354: an update that follows the accepted one within the presence interval is kept as the
+/// member's pending latest update and accepted when the interval allows.
+#[test]
+fn a_presence_update_within_the_interval_is_kept_and_the_latest_wins() {
+    let host = host(JoinMode::Open);
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Viewer);
+    let member = joined.admission.member;
+    let entry = |file: &str| PresenceEntry {
+        member: Some(member),
+        file: Some(file.into()),
+        repository: None,
+    };
+    wait_until(|| {
+        host.session
+            .presence()
+            .iter()
+            .any(|entry| entry.member == Some(member))
+            .then_some(())
+    });
+    for file in ["a.md", "b.md"] {
+        joined
+            .group
+            .presence
+            .send(
+                &PresenceUpdate {
+                    file: Some(file.into()),
+                    repository: None,
+                },
+                Instant::now() + WAIT,
+            )
+            .unwrap();
+    }
+    wait_until(|| {
+        host.session
+            .presence()
+            .contains(&entry("b.md"))
+            .then_some(())
+    });
+    thread::sleep(PRESENCE_INTERVAL * 2);
+    assert!(host.session.presence().contains(&entry("b.md")));
+}
+
+/// Protocol §6: a member whose presence path stays silent for the presence expiry (6 s by
+/// default; shortened here) leaves the presence, and its next frame brings it back.
+#[test]
+fn a_silent_presence_path_expires_and_its_next_frame_restores_the_entry() {
+    assert_eq!(
+        HostTimings::default().presence_expiry,
+        Duration::from_secs(6)
+    );
+    let expiry = Duration::from_millis(600);
+    let host = host_with(
+        JoinMode::Open,
+        HostTimings {
+            presence_expiry: expiry,
+            ..HostTimings::default()
+        },
+    );
+    let guest = Guest::new();
+    let mut joined = guest.admitted(&host.session, "Bob", MemberRole::Viewer);
+    let member = joined.admission.member;
+    let bob = PresenceEntry {
+        member: Some(member),
+        file: Some("design.md".into()),
+        repository: None,
+    };
+    joined
+        .group
+        .presence
+        .send(
+            &PresenceUpdate {
+                file: bob.file.clone(),
+                repository: None,
+            },
+            Instant::now() + WAIT,
+        )
+        .unwrap();
+    let sent = Instant::now();
+    wait_until(|| host.session.presence().contains(&bob).then_some(()));
+    let version = host.session.presence_version();
+    wait_until(|| {
+        (!host
+            .session
+            .presence()
+            .iter()
+            .any(|entry| entry.member == Some(member)))
+        .then_some(())
+    });
+    assert!(sent.elapsed() >= expiry, "{:?}", sent.elapsed());
+    assert!(host.session.presence_version() > version);
+
+    joined
+        .group
+        .presence
+        .send(&Heartbeat {}, Instant::now() + WAIT)
+        .unwrap();
+    wait_until(|| host.session.presence().contains(&bob).then_some(()));
+}

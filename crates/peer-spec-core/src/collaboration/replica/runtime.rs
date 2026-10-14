@@ -67,8 +67,19 @@ impl LiveStatus {
         recover_lock(&self.link).clone()
     }
 
-    pub(super) fn set_presence(&self, entries: Vec<PresenceEntry>) {
-        *recover_lock(&self.presence) = entries;
+    /// Records the host's presence state; whether it differs from the previous one in an entry
+    /// other than `own` (this person's own, which the host echoes back).
+    pub(super) fn set_presence(&self, entries: Vec<PresenceEntry>, own: WireUuid) -> bool {
+        let mut current = recover_lock(&self.presence);
+        let others = |list: &[PresenceEntry]| {
+            list.iter()
+                .filter(|entry| entry.member != Some(own))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let changed = others(&current) != others(&entries);
+        *current = entries;
+        changed
     }
 
     pub(super) fn presence(&self) -> Vec<PresenceEntry> {

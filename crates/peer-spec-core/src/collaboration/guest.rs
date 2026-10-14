@@ -65,7 +65,7 @@ use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::io;
 use std::net::{Shutdown, SocketAddr, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -732,8 +732,8 @@ const TRANSIENT_RESEND_BACKOFF: [Duration; 4] = [
 /// minute), the eighth such answer settles the command like a definitive failure.
 const MAX_TRANSIENT_ANSWERS: u32 = 8;
 
-/// Shortest interval between two presence updates the link sends; the host drops updates
-/// closer than 200 ms, so every sent update counts and the latest value always follows.
+/// Shortest interval between two presence updates the link sends; the host accepts one update
+/// per member every 200 ms and keeps a sooner one pending, so the latest value always follows.
 const PRESENCE_SEND_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Deadline for one send of the link.
@@ -843,8 +843,8 @@ impl ReplicaLink {
             presence: Mutex::new(LocalPresence {
                 file: None,
                 repository: None,
-                version: 0,
             }),
+            presence_version: AtomicU64::new(0),
             sockets: Mutex::new(Vec::new()),
         });
         let component = Arc::new(LinkShutdown {
@@ -892,7 +892,7 @@ impl ReplicaLink {
         let file = presence_file(file);
         if presence.file != file {
             presence.file = file;
-            presence.version += 1;
+            self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -907,7 +907,7 @@ impl ReplicaLink {
         let repository = presence_repository(repository);
         if presence.repository != repository {
             presence.repository = repository;
-            presence.version += 1;
+            self.shared.presence_version.fetch_add(1, Ordering::SeqCst);
         }
     }
 
@@ -944,6 +944,9 @@ struct LinkShared {
     outbox_wake: AtomicBool,
     objects_wake: AtomicBool,
     presence: Mutex<LocalPresence>,
+    /// Increases with every change of `presence`, always while it is locked; the presence path
+    /// compares it before it locks or copies `presence`.
+    presence_version: AtomicU64,
     /// The current group's sockets: shutdown handles only, never used for I/O.
     sockets: Mutex<Vec<TcpStream>>,
 }
@@ -959,11 +962,10 @@ impl LinkShared {
     }
 }
 
-/// This person's presence as last set; `version` grows with every change.
+/// This person's presence as last set.
 struct LocalPresence {
     file: Option<String>,
     repository: Option<RepositoryState>,
-    version: u64,
 }
 
 /// The link's socket ownership: the registration that gates every operation and the tracked
@@ -1464,22 +1466,22 @@ impl LinkWorker {
         let mut last_sent = Instant::now();
         loop {
             self.check(group_end)?;
-            let (version, update) = {
-                let presence = self
-                    .shared()
-                    .presence
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner);
-                (
-                    presence.version,
-                    PresenceUpdate {
-                        file: presence.file.clone(),
-                        repository: presence.repository.clone(),
-                    },
-                )
-            };
+            let shared = self.shared();
             let due = last_update.is_none_or(|sent| sent.elapsed() >= PRESENCE_SEND_INTERVAL);
-            if sent_version != Some(version) && due {
+            if due && sent_version != Some(shared.presence_version.load(Ordering::SeqCst)) {
+                let (version, update) = {
+                    let presence = shared
+                        .presence
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    (
+                        shared.presence_version.load(Ordering::SeqCst),
+                        PresenceUpdate {
+                            file: presence.file.clone(),
+                            repository: presence.repository.clone(),
+                        },
+                    )
+                };
                 Self::send(connection, &update)?;
                 sent_version = Some(version);
                 last_update = Some(Instant::now());
