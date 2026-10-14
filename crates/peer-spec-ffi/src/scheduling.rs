@@ -69,6 +69,7 @@ pub enum EditingJobState {
     NeedsResubmission,
     Skipped,
     NeedsClarification,
+    Superseded,
 }
 impl From<EditingJobState> for core::EditingJobState {
     fn from(value: EditingJobState) -> Self {
@@ -86,6 +87,7 @@ impl From<EditingJobState> for core::EditingJobState {
             EditingJobState::NeedsResubmission => Self::NeedsResubmission,
             EditingJobState::Skipped => Self::Skipped,
             EditingJobState::NeedsClarification => Self::NeedsClarification,
+            EditingJobState::Superseded => Self::Superseded,
         }
     }
 }
@@ -105,6 +107,7 @@ impl From<core::EditingJobState> for EditingJobState {
             core::EditingJobState::NeedsResubmission => Self::NeedsResubmission,
             core::EditingJobState::Skipped => Self::Skipped,
             core::EditingJobState::NeedsClarification => Self::NeedsClarification,
+            core::EditingJobState::Superseded => Self::Superseded,
         }
     }
 }

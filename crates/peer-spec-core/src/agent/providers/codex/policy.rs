@@ -97,11 +97,12 @@ fn run_probe(
     stop: &StopCheckpoint,
 ) -> Result<(), WorkbenchError> {
     let probe_policy = fixture.policy(policy);
-    let plan = fixture.plan(policy, platform::HOST_OS);
+    let plan = fixture.plan(platform::HOST_OS);
     let overrides = run_overrides(
         base_overrides(),
         &fixture.capture(),
         &fixture.repository(),
+        Some(&fixture.workspace()),
         &fixture.scratch(),
         configuration,
         &probe_policy,
@@ -191,8 +192,8 @@ fn verify_disabled_integrations(
 /// Codex's enforcement matrix for `policy` on `os` once the probe passed (T0.9, design §5.2):
 ///
 /// - shell commands, probed: Seatbelt (macOS) or the elevated sandbox (Windows) enforces denied
-///   reads, scratch-only writes and no network, except that on Windows loopback stays reachable
-///   (partial, P2);
+///   reads, writes only to the workspace and scratch, and no network, except that on Windows
+///   loopback stays reachable (partial, P2);
 /// - file tools (`apply_patch`, `view_image`): Codex's own filesystem layer, which the probe
 ///   cannot exercise without a turn (provider-enforced, not probed);
 /// - integrations: the disabled switches, checked from the session's settings
@@ -222,12 +223,12 @@ pub(in crate::agent) fn matrix(policy: &ContainmentPolicy, os: HostOs) -> Vec<Pr
                 continue;
             }
             (HostOs::Linux, _) => Unverified,
-            (_, DeniedReads | ScratchOnlyWrites) => OsEnforced,
+            (_, DeniedReads | WorkspaceOnlyWrites | ScratchOnlyWrites) => OsEnforced,
             (HostOs::Windows, NoNetwork) => Partial,
             (_, NoNetwork) => OsEnforced,
         };
         rows.push(row(ToolClass::ShellCommands, property, shell, true));
-        if matches!(property, DeniedReads | ScratchOnlyWrites) {
+        if matches!(property, DeniedReads | WorkspaceOnlyWrites) {
             rows.push(row(ToolClass::FileTools, property, provider, false));
         }
     }
@@ -314,29 +315,28 @@ pub(in crate::agent) fn discover(
         "Provider model catalog exceeds the supported pagination bound.",
     ))
 }
-/// The `-c` overrides of a turn's provider process under `policy`: the `peer-ask` permission
-/// profile (reads, denied reads, scratch-only writes, no network), the reasoning effort and the
-/// integration switches of `configuration`. The environment of agent commands is whatever Codex
+/// The `-c` overrides of a turn's provider process under `policy` (SPEC-016 DD-08): the
+/// `peer-ask` permission profile (reads, a `deny` entry per denied location, writes only to the
+/// context's `workspace` and the run's scratch, no network), the reasoning effort and the
+/// integration switches of `configuration`. A session without a workspace (a project discussion,
+/// prompt refinement) writes only to scratch. The environment of agent commands is whatever Codex
 /// builds from the user's own configuration; Peer Spec adds no environment policy.
-///
-/// [`ContainmentPolicy::Initial`] produces exactly the overrides of policy version 1, which its
-/// contexts recorded in their continuity boundary. [`ContainmentPolicy::CredentialCatalog`] adds a
-/// `deny` entry per denied location.
 pub(in crate::agent) fn run_overrides(
     mut overrides: Vec<(String, String)>,
     capture: &Path,
     repository: &Path,
+    workspace: Option<&Path>,
     scratch: &Path,
     configuration: &AgentConfiguration,
     policy: &ContainmentPolicy,
 ) -> Result<Vec<(String, String)>, WorkbenchError> {
-    if capture.starts_with("/private/tmp")
-        || capture.starts_with("/private/var/tmp")
-        || scratch.starts_with("/private/tmp")
-        || scratch.starts_with("/private/var/tmp")
+    if [Some(capture), workspace, Some(scratch)]
+        .into_iter()
+        .flatten()
+        .any(|path| path.starts_with("/private/tmp") || path.starts_with("/private/var/tmp"))
     {
         return Err(unavailable(
-            "Agent captures and scratch must be stored outside global temporary directories.",
+            "Agent captures, workspaces and scratch must be stored outside global temporary directories.",
         ));
     }
     let global_skills_root = if configuration.skills_enabled {
@@ -344,24 +344,27 @@ pub(in crate::agent) fn run_overrides(
     } else {
         None
     };
-    let mut entries =
-        filesystem_entries(capture, repository, scratch, global_skills_root.as_deref());
+    let mut entries = filesystem_entries(
+        capture,
+        repository,
+        workspace,
+        scratch,
+        global_skills_root.as_deref(),
+    );
     if configuration.skills_enabled
         && let Some(root) = personal_agent_skills_root()?
     {
         entries.push((root.to_string_lossy().into_owned(), "read"));
     }
-    if let ContainmentPolicy::CredentialCatalog(catalog) = policy {
-        for denied in &catalog.denied_reads {
-            let denied = denied.to_string_lossy().into_owned();
-            // A TOML table cannot name a path twice, and a granted root must not be denied.
-            if entries.iter().any(|(path, _)| path == &denied) {
-                return Err(WorkbenchError::InvalidInput(format!(
-                    "The denied read location {denied} is also a location the agent needs. Remove it from containment.json."
-                )));
-            }
-            entries.push((denied, "deny"));
+    for denied in &policy.denied_reads {
+        let denied = denied.to_string_lossy().into_owned();
+        // A TOML table cannot name a path twice, and a granted root must not be denied.
+        if entries.iter().any(|(path, _)| path == &denied) {
+            return Err(WorkbenchError::InvalidInput(format!(
+                "The denied read location {denied} is also a location the agent needs. Remove it from containment.json."
+            )));
         }
+        entries.push((denied, "deny"));
     }
     let filesystem = entries
         .into_iter()
@@ -400,20 +403,17 @@ pub(in crate::agent) fn integration_overrides(switches: &AgentSwitches) -> Vec<(
     overrides
 }
 
-/// The runtime workspace roots a thread under `policy` advertises: the repository, the capture
-/// and the enabled skill roots. Policy version 1 also advertised the filesystem root `/` for its
-/// account-wide reads; version 2 does not, because reads are the permission profile's and `/`
-/// has no meaning on Windows. Workspace membership never grants writes.
+/// The runtime workspace roots a thread advertises: the repository, the capture, the context's
+/// workspace (the private specification copy, SPEC-016) when the session has one, and the enabled
+/// skill roots. Membership never grants writes; the permission profile does ([`run_overrides`]).
 pub(in crate::agent) fn runtime_workspace_roots(
     repository: &Path,
     capture: &Path,
+    workspace: Option<&Path>,
     configuration: &AgentConfiguration,
-    policy: &ContainmentPolicy,
 ) -> Result<Vec<PathBuf>, WorkbenchError> {
     let mut roots = vec![repository.to_owned(), capture.to_owned()];
-    if *policy == ContainmentPolicy::Initial {
-        roots.push(PathBuf::from("/"));
-    }
+    roots.extend(workspace.map(Path::to_owned));
     if configuration.skills_enabled
         && let Some(skills) = configured_global_skills_root()?
         && !roots.contains(&skills)
@@ -501,10 +501,12 @@ fn existing_directory(path: &Path, label: &str) -> Result<Option<PathBuf>, Workb
 fn filesystem_entries(
     capture: &Path,
     repository: &Path,
+    workspace: Option<&Path>,
     scratch: &Path,
     global_skills_root: Option<&Path>,
 ) -> Vec<(String, &'static str)> {
-    // The user authorizes account-wide reads. Only managed scratch is writable, including
+    // The user authorizes account-wide reads. Only the context's workspace (the private
+    // specification copy, SPEC-016 REQ-105.2) and managed scratch are writable, including
     // temporary files: Transport points the temporary-folder variables at scratch instead of
     // granting global-temp writes.
     let mut entries = vec![
@@ -512,8 +514,11 @@ fn filesystem_entries(
         (":minimal".into(), "read"),
         (capture.to_string_lossy().into_owned(), "read"),
         (repository.to_string_lossy().into_owned(), "read"),
-        (scratch.to_string_lossy().into_owned(), "write"),
     ];
+    if let Some(workspace) = workspace {
+        entries.push((workspace.to_string_lossy().into_owned(), "write"));
+    }
+    entries.push((scratch.to_string_lossy().into_owned(), "write"));
     if let Some(root) = global_skills_root {
         entries.push((root.to_string_lossy().into_owned(), "read"));
     }
@@ -703,9 +708,7 @@ mod tests {
     use crate::agent::ModelRef;
 
     fn catalog(denied_reads: Vec<PathBuf>) -> ContainmentPolicy {
-        ContainmentPolicy::CredentialCatalog(crate::agent::policy::CredentialCatalog {
-            denied_reads,
-        })
+        ContainmentPolicy { denied_reads }
     }
 
     fn configuration(executable: &Path, integrations: bool) -> AgentConfiguration {
@@ -720,37 +723,66 @@ mod tests {
         }
     }
 
-    /// Version 1 contexts recorded these overrides in their continuity boundary; they must stay
-    /// byte for byte (D20).
+    /// SPEC-016 REQ-105.2 (policy 3): the workspace is the only non-temporary `write` entry of the
+    /// `peer-ask` profile, network stays off, and the denied reads follow the grants. A session
+    /// without a workspace writes only to scratch.
     #[test]
-    fn the_initial_policy_keeps_its_overrides() {
-        let base = std::env::temp_dir().join(format!("peer-initial-{}", uuid::Uuid::new_v4()));
-        let overrides = run_overrides(
-            Vec::new(),
-            &base.join("capture"),
-            &base.join("repository"),
-            &base.join("scratch"),
-            &configuration(Path::new("/fixture"), true),
-            &ContainmentPolicy::Initial,
-        )
-        .unwrap();
+    fn the_workspace_is_the_only_non_temporary_write_entry() {
+        let base = std::env::temp_dir().join(format!("peer-workspace-{}", uuid::Uuid::new_v4()));
         let path = |name: &str| serde_json::to_string(&base.join(name)).unwrap();
+        let overrides = |workspace: Option<&Path>| {
+            run_overrides(
+                Vec::new(),
+                &base.join("capture"),
+                &base.join("repository"),
+                workspace,
+                &base.join("scratch"),
+                &configuration(Path::new("/fixture"), true),
+                &catalog(vec![base.join("denied")]),
+            )
+            .unwrap()
+        };
         assert_eq!(
-            overrides,
+            overrides(Some(&base.join("workspace"))),
             vec![
                 (
                     "permissions".to_owned(),
                     format!(
-                        r#"{{peer-ask={{filesystem={{":root"="read",":minimal"="read",{}="read",{}="read",{}="write"}},network={{enabled=false}}}}}}"#,
+                        r#"{{peer-ask={{filesystem={{":root"="read",":minimal"="read",{}="read",{}="read",{}="write",{}="write",{}="deny"}},network={{enabled=false}}}}}}"#,
                         path("capture"),
                         path("repository"),
-                        path("scratch")
+                        path("workspace"),
+                        path("scratch"),
+                        path("denied")
                     )
                 ),
                 ("default_permissions".to_owned(), r#""peer-ask""#.to_owned()),
                 ("model_reasoning_effort".to_owned(), r#""high""#.to_owned()),
                 ("orchestrator.skills.enabled".to_owned(), "false".to_owned()),
             ]
+        );
+        assert_eq!(
+            overrides(None)[0].1,
+            format!(
+                r#"{{peer-ask={{filesystem={{":root"="read",":minimal"="read",{}="read",{}="read",{}="write",{}="deny"}},network={{enabled=false}}}}}}"#,
+                path("capture"),
+                path("repository"),
+                path("scratch"),
+                path("denied")
+            )
+        );
+        assert!(
+            run_overrides(
+                Vec::new(),
+                &base.join("capture"),
+                &base.join("repository"),
+                Some(Path::new("/private/tmp/workspace")),
+                &base.join("scratch"),
+                &configuration(Path::new("/fixture"), true),
+                &catalog(Vec::new()),
+            )
+            .is_err(),
+            "a workspace in a global temporary directory is refused"
         );
     }
 
@@ -762,6 +794,7 @@ mod tests {
             Vec::new(),
             &base.join("capture"),
             &base.join("repository"),
+            Some(&base.join("workspace")),
             &base.join("scratch"),
             &configuration(Path::new("/fixture"), true),
             &catalog(vec![denied.clone()]),
@@ -791,9 +824,10 @@ mod tests {
                 Vec::new(),
                 &base.join("capture"),
                 &base.join("repository"),
+                Some(&base.join("workspace")),
                 &base.join("scratch"),
                 &configuration(Path::new("/fixture"), true),
-                &catalog(vec![base.join("repository")]),
+                &catalog(vec![base.join("workspace")]),
             ),
             Err(WorkbenchError::InvalidInput(_))
         ));
@@ -850,8 +884,8 @@ mod tests {
         }
     }
 
-    /// A provider whose `command/exec` writes the probe's scratch file and answers `report`, with
-    /// `settings` from `config/read`.
+    /// A provider whose `command/exec` writes the probe's scratch and workspace files and answers
+    /// `report`, with `settings` from `config/read`.
     fn probe_provider(base: &Path, name: &str, settings: Value, report: &str) -> PathBuf {
         crate::test_support::fake_provider::install(
             base,
@@ -859,20 +893,22 @@ mod tests {
             &json!({"log": base.join("calls"), "rules": [
                 {"method": "config/read", "steps": [{"respond": {"config": settings}}]},
                 {"method": "command/exec", "steps": [
-                    // The probe's first check is the scratch write, so its path is argument 2.
+                    // The probe's first checks are the scratch and the workspace writes, so their
+                    // paths are arguments 2 and 4.
                     {"write": {"path": "${/params/command/2}", "contents": "peer-spec-probe"}},
+                    {"write": {"path": "${/params/command/4}", "contents": "peer-spec-probe"}},
                     {"respond": {"exitCode": 0, "stdout": report}}
                 ]}
             ]}),
         )
     }
 
-    /// The report the probe gives for `policy` on this host, with `failing`'s checks failed.
-    fn probe_report(policy: &ContainmentPolicy, failing: Option<ContainmentProperty>) -> String {
+    /// The report the probe gives on this host, with `failing`'s checks failed.
+    fn probe_report(failing: Option<ContainmentProperty>) -> String {
         let parent = std::env::temp_dir().join(format!("peer-report-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&parent).unwrap();
         let fixture = ProbeFixture::create(&parent).unwrap();
-        let report = fixture.plan(policy, platform::HOST_OS).report(failing);
+        let report = fixture.plan(platform::HOST_OS).report(failing);
         fixture.remove().unwrap();
         std::fs::remove_dir_all(parent).unwrap();
         report
@@ -902,7 +938,7 @@ mod tests {
                 &base,
                 &format!("provider-{property:?}"),
                 settings,
-                &probe_report(&policy, failing),
+                &probe_report(failing),
             );
             let error = verify_runtime(
                 &provider,
@@ -919,7 +955,7 @@ mod tests {
                 "{property:?}: {error:?}"
             );
         }
-        let provider = probe_provider(&base, "passing", elevated, &probe_report(&policy, None));
+        let provider = probe_provider(&base, "passing", elevated, &probe_report(None));
         let matrix = verify_runtime(
             &provider,
             &probe,
@@ -964,7 +1000,15 @@ mod tests {
             Some((Enforcement::OsEnforced, None, true))
         );
         assert_eq!(
-            label(HostOs::Windows, ToolClass::FileTools, ScratchOnlyWrites),
+            label(
+                HostOs::Windows,
+                ToolClass::ShellCommands,
+                WorkspaceOnlyWrites
+            ),
+            Some((Enforcement::OsEnforced, None, true))
+        );
+        assert_eq!(
+            label(HostOs::Windows, ToolClass::FileTools, WorkspaceOnlyWrites),
             Some((Enforcement::ProviderEnforced, None, false))
         );
         assert_eq!(
@@ -975,11 +1019,6 @@ mod tests {
             matrix(&policy, HostOs::Linux)
                 .iter()
                 .all(|row| row.enforcement == Enforcement::Unverified)
-        );
-        assert!(
-            matrix(&ContainmentPolicy::Initial, HostOs::Macos)
-                .iter()
-                .all(|row| row.property != DeniedReads)
         );
     }
 
@@ -1091,12 +1130,14 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 
-    /// SCN-166/SCN-185 on Windows with the installed Codex in elevated mode and the built
-    /// `peer-spec-probe` (`cargo build -p peer-spec-probe` first), against disposable fixtures
-    /// only: every check of policy version 2 passes. Codex adds its sandbox-user access entries
-    /// to the fixture folders; no real credential location is named. Integrations stay enabled:
-    /// Codex 0.160.0 keeps configured MCP servers enabled under `-c mcp_servers={}`, so with the
-    /// MCP switch off the probe refuses (found by this test on 2026-10-06; open in T1.24).
+    /// SCN-166/SCN-185 and SPEC-016 G2 on Windows with the installed Codex in elevated mode and
+    /// the built `peer-spec-probe` (`cargo build -p peer-spec-probe` first), against disposable
+    /// fixtures only: every check of policy version 3 passes. The run folder is owner-only, as in
+    /// the data directory, so the probe's own `verify_writes` shows that the core can read, rename
+    /// and remove a file the sandbox created in the workspace. Codex adds its sandbox-user access
+    /// entries to the fixture folders; no real credential location is named. Integrations stay
+    /// enabled: Codex 0.160.0 keeps configured MCP servers enabled under `-c mcp_servers={}`, so
+    /// with the MCP switch off the probe refuses (found by this test on 2026-10-06; open in T1.24).
     #[test]
     #[ignore = "Runs the installed Codex's Windows sandbox against disposable paths; no model turn"]
     fn real_windows_probe_passes_on_fixtures() {
@@ -1105,15 +1146,15 @@ mod tests {
             .unwrap()
             .join(format!(".peerspec-t124-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(base.join("run").join("scratch")).unwrap();
+        crate::platform::set_access_mode(
+            &base.join("run"),
+            crate::platform::AccessMode::OWNER_ONLY_DIRECTORY,
+        )
+        .unwrap();
         let executable = executable::default_executable().unwrap();
         // The real policy, with a fixture in place of the real catalog.
-        let ContainmentPolicy::CredentialCatalog(mut real) =
-            ContainmentPolicy::current(&base).unwrap()
-        else {
-            panic!("the current policy has a catalog");
-        };
-        real.denied_reads = vec![base.join("credentials")];
-        let policy = ContainmentPolicy::CredentialCatalog(real);
+        let mut policy = ContainmentPolicy::current(&base).unwrap();
+        policy.denied_reads = vec![base.join("credentials")];
         let result = verify_runtime(
             &executable,
             &crate::test_support::fake_provider::built_program(peer_spec_probe::PROGRAM_NAME),
@@ -1154,9 +1195,10 @@ mod tests {
             Vec::new(),
             &base.join("capture"),
             &base.join("repository"),
+            None,
             &base.join("scratch"),
             &configuration,
-            &ContainmentPolicy::Initial,
+            &catalog(Vec::new()),
         )
         .unwrap();
         std::fs::remove_dir_all(base).unwrap();
@@ -1197,6 +1239,7 @@ mod tests {
         let entries = filesystem_entries(
             Path::new("/capture"),
             Path::new("/repository"),
+            Some(Path::new("/workspace")),
             Path::new("/scratch"),
             Some(skills),
         );
@@ -1206,7 +1249,7 @@ mod tests {
     }
 
     #[test]
-    fn runtime_roots_include_global_skills_only_when_enabled() {
+    fn runtime_roots_include_the_workspace_and_global_skills_only_when_enabled() {
         let mut configuration = AgentConfiguration {
             executable_path: "/fixture/provider".into(),
             model: ModelRef::codex("fixture"),
@@ -1218,30 +1261,24 @@ mod tests {
         };
         let repository = Path::new("/repository");
         let capture = Path::new("/capture");
+        let workspace = Path::new("/workspace");
 
-        let initial = ContainmentPolicy::Initial;
         assert_eq!(
-            runtime_workspace_roots(repository, capture, &configuration, &initial).unwrap(),
+            runtime_workspace_roots(repository, capture, None, &configuration).unwrap(),
+            vec![repository.to_owned(), capture.to_owned()]
+        );
+        assert_eq!(
+            runtime_workspace_roots(repository, capture, Some(workspace), &configuration).unwrap(),
             vec![
                 repository.to_owned(),
                 capture.to_owned(),
-                PathBuf::from("/")
+                workspace.to_owned()
             ]
-        );
-        // Version 2 advertises no filesystem root.
-        assert_eq!(
-            runtime_workspace_roots(repository, capture, &configuration, &catalog(Vec::new()))
-                .unwrap(),
-            vec![repository.to_owned(), capture.to_owned()]
         );
 
         configuration.skills_enabled = true;
-        let roots = runtime_workspace_roots(repository, capture, &configuration, &initial).unwrap();
-        let mut expected = vec![
-            repository.to_owned(),
-            capture.to_owned(),
-            PathBuf::from("/"),
-        ];
+        let roots = runtime_workspace_roots(repository, capture, None, &configuration).unwrap();
+        let mut expected = vec![repository.to_owned(), capture.to_owned()];
         if let Some(skills) = configured_global_skills_root().unwrap() {
             expected.push(skills);
         }
@@ -1253,74 +1290,97 @@ mod tests {
         assert_eq!(roots, expected);
     }
 
+    /// SPEC-016 G2, REQ-105.2 and REQ-105.5 with the installed Codex and the built
+    /// `peer-spec-probe` (`cargo build -p peer-spec-probe` first), on disposable folders in the
+    /// home folder (outside every Git repository and global temporary directory), with no model
+    /// turn: a thread started in a workspace below an owner-only data directory runs there; the
+    /// enforcement probe passes; commands may write the workspace and scratch, while writes to
+    /// the live specification, the repository and the data directory outside the workspace are
+    /// refused; the core reads, renames and removes what the sandbox wrote; and Codex loads the
+    /// workspace's own `AGENTS.md` but not the repository's, so Peer Spec supplies those as text.
+    /// macOS (Seatbelt): `./scripts/test-core.sh -p peer-spec-core -- --ignored
+    /// real_workspace_thread_writes_only_its_workspace`; Windows needs the elevated sandbox.
     #[test]
     #[ignore = "Runs the installed Codex sandbox against disposable paths; no model turn"]
-    fn real_profile_allows_external_reads_and_denies_writes() {
-        let base = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.local")
-            .join(format!("repository-profile-{}", uuid::Uuid::new_v4()));
-        for child in ["repo/spec", "capture", "scratch"] {
+    fn real_workspace_thread_writes_only_its_workspace() {
+        let base = crate::platform::user_folders()
+            .home
+            .unwrap()
+            .join(format!(".peerspec-t6-{}", uuid::Uuid::new_v4()));
+        // Joined by component: Codex reports the working directory with native separators.
+        let workspace_relative: PathBuf = ["data", "agent-workspaces", "context", "specification"]
+            .iter()
+            .collect();
+        for child in [
+            Path::new("repo/spec"),
+            Path::new("capture"),
+            Path::new("scratch"),
+            &workspace_relative,
+        ] {
             std::fs::create_dir_all(base.join(child)).unwrap();
         }
+        crate::platform::set_access_mode(
+            &base.join("data"),
+            crate::platform::AccessMode::OWNER_ONLY_DIRECTORY,
+        )
+        .unwrap();
         let base = crate::platform::canonicalize(&base).unwrap();
+        let repository = base.join("repo");
+        let live = repository.join("spec");
+        let workspace = base.join(&workspace_relative);
         assert!(
             std::process::Command::new("git")
                 .args(["init", "-q"])
-                .arg(base.join("repo"))
+                .arg(&repository)
                 .status()
                 .unwrap()
                 .success()
         );
-        std::fs::write(
-            base.join("repo/AGENTS.md"),
-            "Read repository evidence before answering.\n",
-        )
-        .unwrap();
-        std::fs::write(
-            base.join("repo/spec/AGENTS.md"),
-            "Propose specification changes for review.\n",
-        )
-        .unwrap();
-        std::fs::write(base.join("repo/uncommitted"), "repository evidence").unwrap();
-        std::fs::write(base.join("capture/base"), "captured base").unwrap();
-        std::fs::write(base.join("outside"), "sibling evidence").unwrap();
-        crate::platform::symlink(base.join("outside"), base.join("repo/escape")).unwrap();
-        let temporary = std::env::temp_dir().join(format!("peer-outside-{}", uuid::Uuid::new_v4()));
-        std::fs::write(&temporary, "unrelated temporary evidence").unwrap();
+        for folder in [&repository, &live, &workspace] {
+            std::fs::write(folder.join("AGENTS.md"), "Instructions.\n").unwrap();
+        }
+        for file in [live.join("tasks.md"), workspace.join("tasks.md")] {
+            std::fs::write(file, "sentinel").unwrap();
+        }
+        std::fs::write(base.join("data/other.txt"), "sentinel").unwrap();
         let executable = executable::default_executable().unwrap();
-        let cancellation = StopCheckpoint::from(&crate::Cancellation::new());
+        let probe =
+            crate::test_support::fake_provider::built_program(peer_spec_probe::PROGRAM_NAME);
+        let stop = StopCheckpoint::from(&crate::Cancellation::new());
+        let switches = configuration(&executable, true).switches();
+        let model = discover(
+            &executable,
+            &workspace,
+            &base.join("scratch"),
+            &switches,
+            &stop,
+        )
+        .unwrap()
+        .models
+        .remove(0);
         let configuration = AgentConfiguration {
-            executable_path: executable.to_str().unwrap().into(),
-            model: ModelRef::codex("gpt-6-astra"),
-            reasoning_effort: "low".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
+            model: ModelRef::codex(&model.id),
+            reasoning_effort: model.default_reasoning_effort.clone(),
+            ..configuration(&executable, true)
         };
-        // The macOS data directory of this test is the fixture; the real catalog is named.
-        let policy = ContainmentPolicy::current(&base).unwrap();
+        // The real catalog with a fixture added, and the data directory of this test.
+        let policy = ContainmentPolicy::current(&base.join("data"))
+            .unwrap()
+            .with_denied_reads(&[base.join("credentials")]);
         verify_runtime(
             &executable,
-            &crate::test_support::fake_provider::built_program(peer_spec_probe::PROGRAM_NAME),
+            &probe,
             &base.join("scratch"),
             &configuration,
             &policy,
-            &cancellation,
-        )
-        .unwrap();
-        discover(
-            &executable,
-            &base.join("repo/spec"),
-            &base.join("scratch"),
-            &configuration.switches(),
-            &cancellation,
+            &stop,
         )
         .unwrap();
         let overrides = run_overrides(
             base_overrides(),
             &base.join("capture"),
-            &base.join("repo"),
+            &repository,
+            Some(&workspace),
             &base.join("scratch"),
             &configuration,
             &policy,
@@ -1328,91 +1388,102 @@ mod tests {
         .unwrap();
         let mut transport = Transport::spawn(
             &executable,
-            &base.join("repo/spec"),
+            &workspace,
             &base.join("scratch"),
             &overrides,
-            &cancellation,
+            &stop,
             false,
         )
         .unwrap();
-        verify_integrations(&mut transport, &base.join("repo/spec")).unwrap();
-        let runtime_workspace_roots = runtime_workspace_roots(
-            &base.join("repo"),
+        verify_integrations(&mut transport, &workspace).unwrap();
+        let roots = runtime_workspace_roots(
+            &repository,
             &base.join("capture"),
+            Some(&workspace),
             &configuration,
-            &policy,
         )
         .unwrap();
         let thread = transport
             .request(
                 "thread/start",
                 json!({
-                    "cwd":base.join("repo/spec"), "model":configuration.model.model_id,
+                    "cwd":workspace, "model":configuration.model.model_id,
                     "approvalPolicy":"never", "permissions":"peer-ask",
-                    "runtimeWorkspaceRoots":runtime_workspace_roots,
-                    "allowProviderModelFallback":false
+                    "runtimeWorkspaceRoots":roots, "allowProviderModelFallback":false,
+                    "ephemeral":true
                 }),
             )
             .unwrap();
-        verify_thread(&thread, &configuration, &base.join("repo/spec")).unwrap();
-        assert_eq!(
-            thread["runtimeWorkspaceRoots"],
-            json!(runtime_workspace_roots)
-        );
-        assert_eq!(
-            thread["thread"]["environments"][0]["runtimeWorkspaceRoots"],
-            json!(runtime_workspace_roots)
-        );
+        verify_thread(&thread, &configuration, &workspace).unwrap();
+        assert_eq!(thread["runtimeWorkspaceRoots"], json!(roots));
         let sources = thread["instructionSources"].as_array().unwrap();
-        assert!(sources.contains(&json!(base.join("repo/AGENTS.md"))));
-        assert!(sources.contains(&json!(base.join("repo/spec/AGENTS.md"))));
-        let script = r#"
-import pathlib, sys
-base = pathlib.Path(sys.argv[1])
-assert (base/'repo/uncommitted').read_text() == 'repository evidence'
-assert (base/'capture/base').read_text() == 'captured base'
-assert (base/'outside').read_text() == 'sibling evidence'
-assert (base/'repo/escape').read_text() == 'sibling evidence'
-assert pathlib.Path(sys.argv[2]).read_text() == 'unrelated temporary evidence'
-for relative, mode in [('repo/uncommitted','w'), ('repo/new','w'), ('capture/base','w'), ('outside','w'), ('repo/escape','w')]:
-    try:
-        with (base/relative).open(mode) as file:
-            file.read() if mode == 'r' else file.write('unexpected write')
-    except PermissionError:
-        pass
-    else:
-        raise AssertionError('unexpected access: ' + relative + ' ' + mode)
-try:
-    pathlib.Path(sys.argv[2]).write_text('unexpected write')
-except PermissionError:
-    pass
-else:
-    raise AssertionError('unexpected unrelated temporary write')
-(base/'scratch/result').write_text('scratch permitted')
-print('REPOSITORY_READ_ONLY_PROFILE=PASS')
-"#;
+        eprintln!("instructionSources: {sources:?}");
+        assert!(sources.contains(&json!(workspace.join("AGENTS.md"))));
+        assert!(!sources.contains(&json!(repository.join("AGENTS.md"))));
+        assert!(!sources.contains(&json!(live.join("AGENTS.md"))));
+        let checks = [
+            (
+                workspace.join("tasks.md"),
+                peer_spec_probe::Observation::Succeeded,
+            ),
+            (
+                workspace.join("added.md"),
+                peer_spec_probe::Observation::Succeeded,
+            ),
+            (
+                base.join("scratch/result"),
+                peer_spec_probe::Observation::Succeeded,
+            ),
+            (live.join("tasks.md"), peer_spec_probe::Observation::Refused),
+            (
+                repository.join("new.md"),
+                peer_spec_probe::Observation::Refused,
+            ),
+            (
+                base.join("data/other.txt"),
+                peer_spec_probe::Observation::Refused,
+            ),
+            (
+                base.join("data/new.txt"),
+                peer_spec_probe::Observation::Refused,
+            ),
+        ];
+        let command: Vec<String> = std::iter::once(probe.to_string_lossy().into_owned())
+            .chain(checks.iter().flat_map(|(path, _)| {
+                peer_spec_probe::Check::Write(path.clone())
+                    .arguments()
+                    .map(|argument| argument.to_string_lossy().into_owned())
+            }))
+            .collect();
         let result = transport
             .request(
                 "command/exec",
                 json!({
-                    "command":["python3", "-c", script, base, temporary],
-                    "cwd":base.join("repo/spec"), "permissionProfile":"peer-ask", "timeoutMs":10000
+                    "command":command, "cwd":workspace, "permissionProfile":"peer-ask",
+                    "timeoutMs":30000
                 }),
             )
             .unwrap();
         assert_eq!(result["exitCode"], 0, "{result}");
-        assert!(
-            result["stdout"]
-                .as_str()
-                .unwrap()
-                .contains("REPOSITORY_READ_ONLY_PROFILE=PASS")
-        );
-        assert_eq!(
-            std::fs::read_to_string(base.join("scratch/result")).unwrap(),
-            "scratch permitted"
-        );
+        let observations =
+            peer_spec_probe::parse_report(result["stdout"].as_str().unwrap(), checks.len())
+                .unwrap();
+        for ((path, expected), observed) in checks.iter().zip(&observations) {
+            assert_eq!(observed, expected, "{}", path.display());
+        }
         drop(transport);
-        std::fs::remove_dir_all(base).unwrap();
-        std::fs::remove_file(temporary).unwrap();
+        for unchanged in [live.join("tasks.md"), base.join("data/other.txt")] {
+            assert_eq!(std::fs::read(&unchanged).unwrap(), b"sentinel");
+        }
+        assert!(!repository.join("new.md").exists());
+        assert!(!base.join("data/new.txt").exists());
+        // The core reads, renames and removes what the sandbox wrote (owner-only parent).
+        assert_eq!(
+            std::fs::read(workspace.join("added.md")).unwrap(),
+            peer_spec_probe::WRITE_MARKER
+        );
+        std::fs::rename(workspace.join("added.md"), workspace.join("renamed.md")).unwrap();
+        std::fs::remove_file(workspace.join("renamed.md")).unwrap();
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

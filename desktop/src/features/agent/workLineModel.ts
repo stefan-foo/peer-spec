@@ -20,6 +20,11 @@ export interface WorkLineModel {
     /** The step the agent is on now: the last reported step of an active run that has not ended. */
     live: boolean;
   }[];
+  /**
+   * The agent's interim message of a running turn, shown below the steps; `null` once
+   * the turn settles (the transcript then owns the answer) or while none is streamed.
+   */
+  interim: string | null;
 }
 
 /** The verb the step list shows for each kind of reported work (prototype `.wk-steps .v`). */
@@ -74,11 +79,17 @@ function instant(value: string | null): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-/** Counts only provider-reported activity. Retention notices never count as work. */
+/**
+ * Counts only provider-reported activity. Retention notices never count as work.
+ *
+ * `interimText` is the run's streamed provisional answer. It carries no observation time, so while
+ * the run is active it is shown after every reported step; a settled run has none.
+ */
 export function workLineModel(
   status: AgentRunStatus | null,
   steps: readonly RunWorkStep[] | null,
   now: number,
+  interimText = "",
 ): WorkLineModel {
   const active = status !== null && isActiveStatus(status);
   const reported = steps ?? [];
@@ -123,6 +134,7 @@ export function workLineModel(
     visible: active || reported.length > 0,
     // While the agent works the line reads "Working · 0:05"; the counts follow once it settles.
     summary: active ? timing : [timing, ...activities].join(" · "),
+    interim: active && interimText.trim() !== "" ? interimText : null,
     steps: reported.map((step, index) => ({
       kind: step.kind,
       verb: stepVerbs[step.kind],

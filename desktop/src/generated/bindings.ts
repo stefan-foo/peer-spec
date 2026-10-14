@@ -183,6 +183,21 @@ export type AgentRun = {
 	error: string | null,
 	question_request: AgentQuestionRequest | null,
 	capture: AgentCaptureState,
+	/**
+	 *  Workspace files the turn's derived proposal left out, with the reason (SPEC-016
+	 *  REQ-101.2); set when the completed result is committed.
+	 */
+	excluded_files?: ExcludedFile[],
+	/**
+	 *  Workspace paths the synchronization before this turn discarded (REQ-102.2): unfinished
+	 *  edits of a stopped turn, an Ask turn's writes, stray writes. Set by turn preparation.
+	 */
+	discarded_files?: string[],
+	/**
+	 *  What happened to the context's workspace since its previous turn (REQ-102.7), and the
+	 *  `MayContainRejected` note of this turn's own proposal (REQ-102.6).
+	 */
+	workspace_notes?: WorkspaceNote[],
 };
 
 /**  Durable execution state. Terminal states cannot accept clarification answers. */
@@ -212,19 +227,6 @@ export type AgentSkill = {
 	/**  Persisted draft text pins the complete package digest without starting a model turn. */
 	mention: string,
 };
-
-/**  Exact posted comment and delivery status for an explicit, idempotent steering request. */
-export type AgentSteering = {
-	request_id: string,
-	run_id: string,
-	message_id: string,
-	message_version: number,
-	status: AgentSteeringStatus,
-	detail: string | null,
-};
-
-/**  Durable steering acknowledgement; queued or sending never implies model delivery. */
-export type AgentSteeringStatus = "Queued" | "Sending" | "Delivered" | "Rejected" | "Uncertain";
 
 /**
  *  The provider switches of `settings.toml` that do not depend on a model: the integrations
@@ -507,6 +509,22 @@ export type ChosenFolder = {
 };
 
 /**
+ *  The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
+ *  2026-10-14): offered on every OS, on unless the user turns it off, applied from the next
+ *  Claude Code turn.
+ */
+export type ClaudeCodeCommands = {
+	/**  Whether Claude Code turns in a workspace get Bash besides Edit and Write. */
+	enabled: boolean,
+	/**
+	 *  Whether this OS has Claude Code's command sandbox, which confines the commands' writes to
+	 *  the workspace and temporary folders. `false` (Windows): commands run unconfined and can
+	 *  change anything the user can, including the repository, outside review.
+	 */
+	sandboxed: boolean,
+};
+
+/**
  *  The Claude Code section of `settings.toml` (`[provider.claude]`, SPEC-010 E12). Codex keeps
  *  its own fields in `[provider]`; a file without this section reads as [`Default`]: Claude Code
  *  off, its executable found by detection.
@@ -634,6 +652,12 @@ export type ComposerState = {
 	 *  offer from the core rather than assume it.
 	 */
 	agent_mode_available: boolean,
+	/**
+	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
+	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
+	 *  the job it queued; `None` when none runs.
+	 */
+	turn_run_id: string | null,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -654,8 +678,13 @@ export type ContainmentPolicyNotice = {
 export type ContainmentProperty = 
 /**  Reads of the credential catalog fail. */
 "DeniedReads" | 
-/**  Writes outside the run's scratch fail. */
+/**
+ *  Writes outside the run's scratch fail. Recorded by runs under policy versions 1 and 2; kept
+ *  so their records stay readable.
+ */
 "ScratchOnlyWrites" | 
+/**  Writes outside the context's workspace and the run's scratch fail (SPEC-016 REQ-105.7). */
+"WorkspaceOnlyWrites" | 
 /**  Commands cannot open network connections. */
 "NoNetwork" | 
 /**  Integrations the user disabled are absent from the provider session. */
@@ -1259,7 +1288,12 @@ export type EditingJob = {
 };
 
 /**  Scheduling and source settlement remain distinct; review and recovery never imply provider activity. */
-export type EditingJobState = "Queued" | "Running" | "WaitingForReview" | "Applied" | "AlreadySatisfied" | "NoChanges" | "Failed" | "Cancelled" | "Rejected" | "RecoveryRequired" | "NeedsResubmission" | "Skipped" | "NeedsClarification";
+export type EditingJobState = "Queued" | "Running" | "WaitingForReview" | "Applied" | "AlreadySatisfied" | "NoChanges" | "Failed" | "Cancelled" | "Rejected" | "RecoveryRequired" | "NeedsResubmission" | "Skipped" | "NeedsClarification" | 
+/**
+ *  Settled: a revision of this job's request published a newer proposal, which replaces the
+ *  one this job was waiting on (SPEC-016 DD-04).
+ */
+"Superseded";
 
 /**  Per-specification execution policy; changes activate after existing editing work settles. */
 export type EditingMode = "ParallelSessions" | "SequentialSessions" | 
@@ -1290,8 +1324,40 @@ export type Enforcement =
 "Partial" | 
 /**  Not verified on this OS yet. */
 "Unverified" | 
-/**  An enabled integration that runs outside the command sandbox. */
+/**
+ *  Runs outside any sandbox: an enabled integration, or Claude Code's commands on an OS
+ *  without its command sandbox (Windows).
+ */
 "NotSandboxed";
+
+/**  The kind of one affected file (SPEC-016 REQ-101.1). Interfaces name it `ProposalEntryKind`. */
+export type EntryKind = "Modified" | "Added" | "Deleted";
+
+/**  One workspace entry left out of a derived proposal, with its reason. */
+export type ExcludedFile = {
+	relative_path: string,
+	reason: ExcludedReason,
+};
+
+/**  Why a workspace file was left out of a derived proposal (REQ-101.2, REQ-101.3). */
+export type ExcludedReason = 
+/**  A link, or a file with more than one hard link. */
+"Link" | 
+/**  Not a Markdown or configuration text file, or not UTF-8 text without null bytes (D8). */
+"NotText" | 
+/**  Larger than the 2 MiB text limit. */
+"TooLarge" | 
+/**  A name the source rules always skip (`.git`, `.peer-spec`, OS metadata, build folders). */
+"SkippedFolder" | 
+/**  A name that cannot be a specification path. */
+"InvalidPath" | 
+/**  An entry that could not be read as an ordinary file or folder. */
+"Unreadable" | 
+/**
+ *  A file replaced by a folder of the same name, or a folder by a file: a proposal cannot
+ *  install that change, so both sides are left out.
+ */
+"FileFolderSwap";
 
 /**  One message waiting for the discussion's turn to end. */
 export type FollowUp = {
@@ -1342,6 +1408,11 @@ export type FollowUpList = {
 	conversation_id: string,
 	version: number,
 	follow_ups: FollowUp[],
+	/**
+	 *  Why the discussion's running turn takes no messages (Steer now is disabled); `None` when
+	 *  it does, or nothing runs.
+	 */
+	steer_unavailable: string | null,
 };
 
 /**  What a follow-up asks the agent when it is posted. */
@@ -1378,10 +1449,21 @@ export type FollowUpRequest = {
 	content_digest: string,
 	mode: FollowUpMode,
 	choice: AgentChoice | null,
+	/**
+	 *  Steer now: hand the text to the discussion's running turn at once (SPEC-016 DD-13a)
+	 *  instead of keeping it until the turn ends. It is still a row of its own, never appended,
+	 *  so a confirmed cancel returns it to the list and the turn's end delivers it.
+	 */
+	steer: boolean,
 };
 
 /**  Whether a follow-up is sent automatically when the discussion's turn ends. */
-export type FollowUpState = "Waiting" | { Held: {
+export type FollowUpState = "Waiting" | 
+/**
+ *  Steer now handed it to the running turn; it cannot be changed until it is delivered
+ *  (posted and removed from the list), returned (waiting) or held.
+ */
+"Sending" | { Held: {
 	reason: FollowUpHoldReason,
 	/**  The refusal, for [`FollowUpHoldReason::DeliveryRefused`]. */
 	detail: string | null,
@@ -1499,6 +1581,8 @@ export type InlineUnplacedReason =
 "SourceMismatch" | 
 /**  The file has no source changes to place. */
 "NoChanges" | 
+/**  The file is added or deleted as a whole; there is no passage of the document to place. */
+"WholeFileChange" | 
 /**  More changed passages than [`MAXIMUM_INLINE_PASSAGES`]; review the whole proposal. */
 ({ TooManyPassages: {
 	count: number,
@@ -2152,14 +2236,23 @@ export type ProposalDiffRow = {
 /**  Semantic state of one line emitted by a proposal comparison. */
 export type ProposalDiffRowKind = "Context" | "Removed" | "Added";
 
-/**  Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only. */
+/**
+ *  Exact UTF-8 source preserves line endings; bounded core diffs have presentation authority only.
+ * 
+ *  The side a kind lacks is absent, never empty text: an `Added` file has no before source or
+ *  revision, a `Deleted` file no after source, revision or HTML. An `Added` or `Deleted` file has
+ *  one whole-file block; both halves of a rename carry the same block (SPEC-016 REQ-104.7).
+ */
 export type ProposalFile = {
 	relative_path: string,
-	before_source: string,
-	after_source: string,
+	kind: EntryKind,
+	before_source: string | null,
+	after_source: string | null,
 	after_html: string | null,
-	before_revision: string,
-	after_revision: string,
+	before_revision: string | null,
+	after_revision: string | null,
+	/**  Set on the `Added` half of a rename: the `Deleted` path whose bytes it carries unchanged. */
+	renamed_from: string | null,
 	blocks: ProposalBlock[],
 };
 
@@ -2173,16 +2266,24 @@ export type ProposalFilePresentation = {
  *  Where an immutable proposal came from (SPEC-009 design, "Persistence and compatibility").
  * 
  *  Serialized without a tag: a local run is the original `{"run_id": …}` shape of every proposal
- *  retained before schema 23, and a peer publication is `{"publication": {…}}`.
+ *  retained before schema 23, a peer publication is `{"publication": {…}}` and a revert is
+ *  `{"reverted_proposal_id": …, "actor_person_id": …}`. Untagged decoding goes by field names,
+ *  so no variant's fields overlap another's.
  */
 export type ProposalOrigin = 
 /**  An agent run on this device (`proposals.run_id`, a real `agent_runs` row). */
-({ run_id: string }) & { publication?: never } | 
+({ run_id: string }) & { actor_person_id?: never; publication?: never; reverted_proposal_id?: never } | 
 /**
  *  An Editor's agent edit that the host of a shared specification received (D12). No local
  *  run exists; the submitter is authenticated, the agent is the submitter's claim.
  */
-({ publication: PeerPublication }) & { run_id?: never };
+({ publication: PeerPublication }) & { actor_person_id?: never; reverted_proposal_id?: never; run_id?: never } | 
+/**
+ *  The inverse of an accepted proposal, composed from its operation evidence when a person
+ *  chose Revert (SPEC-016 DD-05). No run exists; `actor_person_id` is the person who reverted
+ *  (`people.id`, `self` for the own person).
+ */
+({ reverted_proposal_id: string; actor_person_id: string }) & { publication?: never; run_id?: never };
 
 /**
  *  One proposal as the interface shows it: the retained or current evidence plus every derived
@@ -2198,6 +2299,11 @@ export type ProposalPresentation = {
 	transcript: ProposalTranscriptPlacement,
 	/**  One entry per `detail.files`, in the same order. */
 	files: ProposalFilePresentation[],
+	/**
+	 *  The rejected proposal whose edits this one may still contain: its turn started from that
+	 *  proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
+	 */
+	may_contain_rejected: string | null,
 };
 
 /**
@@ -2235,6 +2341,12 @@ export type ProposalSummary = {
 	diagnostic: string | null,
 	/**  Transcript placement; the committed run answer takes precedence over this publication anchor. */
 	after_message_id?: string | null,
+	/**
+	 *  The accepted `Revert` proposal that currently undoes this one, set when the summary is
+	 *  loaded (never part of the retained evidence). `None` when it was never reverted or the
+	 *  revert was itself reverted.
+	 */
+	reverted_by?: string | null,
 } & ProposalOrigin;
 
 /**  Where a suggestion sits in its discussion's transcript and what its inline controls offer. */
@@ -2617,6 +2729,32 @@ export type ResolutionTarget = {
 	message_version: number,
 	resolution_version: number,
 };
+
+/**
+ *  Whether an applied proposal can be reverted now (SPEC-016 A5); interfaces show the reason a
+ *  disabled Revert gives ([`Self::reason`]).
+ */
+export type Revertibility = 
+/**  Every file is still as the proposal's operations left it, and its earlier text is retained. */
+"Revertible" | 
+/**  These files changed after the proposal was applied; nothing is reverted in part. */
+{ Changed: {
+	files: string[],
+} } | 
+/**  A retained copy of the text, or the record of a written file, is missing. */
+"MissingEvidence" | 
+/**
+ *  No file is left to change back: nothing was applied (or it was already satisfied), or the
+ *  operations changed nothing in sum.
+ */
+"NotApplied" | 
+/**
+ *  An operation of the proposal is still being applied or awaits recovery; Revert is possible
+ *  once it settles.
+ */
+"Unsettled" | 
+/**  This device holds a guest replica of the specification; only its host reverts. */
+"NotAvailableHere";
 
 /**
  *  What contained one run, recorded when its provider session opened (D19, REQ-053.8): the
@@ -3030,10 +3168,13 @@ export type StaleReason =
 "ProviderSettingsChanged";
 
 /**
- *  Finite storage groups; run working files, provider temporary files and unreferenced saved
- *  objects are disposable.
+ *  Finite storage groups; run working files, provider temporary files, unreferenced saved
+ *  objects and agent workspaces beyond their budget are disposable. Variants are in display
+ *  order, which is also the order of [`StorageUsage::rows`].
  */
-export type StorageCategory = "AgentRuns" | "TemporaryFiles" | "SavedHistory" | "Database" | "Worktrees" | "Other";
+export type StorageCategory = "AgentRuns" | 
+/**  Private specification copies that agent contexts edit (SPEC-016 DD-12). */
+"AgentWorkspaces" | "TemporaryFiles" | "SavedHistory" | "Database" | "Worktrees" | "Other";
 
 /**  Confirmed removed file lengths and an independently refreshed inventory after cleanup. */
 export type StorageCleanupResult = {
@@ -3096,9 +3237,10 @@ export type StoreRefusal =
 } }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never };
 
 /**
- *  What a committed submission did besides posting. Run, job and steering identities equal the
- *  submission identity, except `Steered::run_id`, which is the steered run (the steering request
- *  is identified by the submission identity).
+ *  What a committed submission (or a follow-up sent now) did besides posting. Run, job and
+ *  steering identities equal the submission identity, except `Steered::run_id`, which is the
+ *  steered run (the steering request is identified by the submission identity). Only a follow-up
+ *  steers, or starts the next turn for one that ended.
  */
 export type SubmitAction = "None" | ({ TurnStarted: {
 	run_id: string,
@@ -3129,14 +3271,7 @@ export type SubmitMode =
 /**  Ask the agent (answer only); never queued. */
 "Ask" | 
 /**  Request edits under the specification's effective editing mode. */
-"Agent" | 
-/**
- *  Steer `target_run` with the posted message. When the target has ended, start a new turn
- *  with the target's action only if `allow_new_turn`.
- */
-{ Steer: {
-	allow_new_turn: boolean,
-} };
+"Agent";
 
 /**  The durable outcome of one submission, returned again for an identical retry. */
 export type SubmitReceipt = {
@@ -3160,8 +3295,6 @@ export type SubmitRequest = {
 	submission_id: string,
 	content_digest: string,
 	mode: SubmitMode,
-	/**  The run to steer; required for `Steer`, refused otherwise. */
-	target_run: string | null,
 	/**  The provider choice of a started or queued turn; refused for `Post`. */
 	choice: AgentChoice | null,
 	/**  The proposal an `Agent` submission refines; refused for other modes. */
@@ -3196,16 +3329,19 @@ export type TokenCounts = {
  *  one row per tool class and property.
  */
 export type ToolClass = 
-/**  Commands the provider runs in its command sandbox (Codex shell and unified exec). */
+/**
+ *  Commands the provider runs: Codex shell and unified exec in its command sandbox, and
+ *  Claude Code's Bash when the user lets it run commands, sandboxed where the OS allows.
+ */
 "ShellCommands" | 
 /**  File reads and writes the provider performs itself (Codex `apply_patch`, `view_image`). */
 "FileTools" | 
 /**  MCP servers, plugins, apps and hosted tools, governed by the provider's configuration. */
 "Integrations";
 
-/**  Why a submission started a turn other than the one it asked for. */
+/**  Why a follow-up sent now started a turn other than the one it asked for. */
 export type TurnStartReason = 
-/**  The steering target had ended and the request allowed a new turn. */
+/**  The turn it was to steer had ended, so it started the next one. */
 "SteeringTargetEnded";
 
 /**  Explicit absence of a safe current attachment. */
@@ -3302,3 +3438,23 @@ export type WorkbenchFailure = {
 	/**  Present exactly when `code` is `store_refused`. */
 	store_refusal: StoreRefusal | null,
 };
+
+/**
+ *  What happened to a context's workspace since its previous turn (REQ-102.7, DD-07); the next
+ *  turn's instructions state each one. JSON: `{"kind": "<Variant>", ...fields}` (A7).
+ */
+export type WorkspaceNote = { kind: "Accepted"; proposal_id: string; paths: string[] } | { kind: "PartlyAccepted"; proposal_id: string; kept: string[]; remaining: string[] } | { kind: "Rejected"; proposal_id: string } | { kind: "AlreadySatisfied"; proposal_id: string } | { kind: "Conflicted"; proposal_id: string; paths: string[] } | { kind: "Reverted"; proposal_id: string; inverse_id: string } | { kind: "RecoveryResolved"; proposal_id: string; action: SourceRecoveryAction } | { kind: "HostDecided"; proposal_id: string; accepted: boolean } | { kind: "Excluded"; files: ExcludedFile[] } | 
+/**
+ *  Workspace changes a synchronization undid: unfinished edits of a stopped turn, an Ask
+ *  turn's writes, stray writes, links (REQ-101.5, REQ-102.2).
+ */
+{ kind: "Discarded"; paths: string[] } | { kind: "Reapplied"; proposal_id: string; paths: string[] } | 
+/**  No entry was re-applied because `blocking` could not be; `skipped` were not tried. */
+{ kind: "NotReapplied"; proposal_id: string; blocking: string[]; skipped: string[] } | 
+/**  The copy was missing or unverifiable and was made again; edits it held are lost. */
+{ kind: "Recreated" } | 
+/**
+ *  The turn's proposal may still contain the edits of `proposal_id`, which was rejected while
+ *  the turn ran (REQ-102.6).
+ */
+{ kind: "MayContainRejected"; proposal_id: string };

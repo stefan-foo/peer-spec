@@ -34,10 +34,10 @@ pub mod skills;
 pub(crate) mod steering;
 mod stop;
 mod submission;
-mod text_edits;
 mod types;
 mod usage;
 mod work_steps;
+pub(crate) mod workspace;
 use crate::conversations::DiscussionOwner;
 use crate::execution::recover_lock;
 use crate::{Cancellation, SettingsArea, Workbench, WorkbenchError, WriterSection};
@@ -78,7 +78,8 @@ pub use providers::{
 pub(crate) use questions::AWAITING_ANSWER;
 pub use run_summaries::AgentRunSummary;
 pub(crate) use run_summaries::{
-    ACTIVE_RUN, ENDED_WITHOUT_RESULT, WORKER_RUN, latest_personal_run_status, personal_run_ids,
+    ACTIVE_RUN, DISCUSSION_TURN, ENDED_WITHOUT_RESULT, WORKER_RUN, discussion_turn_id,
+    is_discussion_turn, latest_personal_run_status, personal_run_ids,
 };
 use rusqlite::{Connection, OptionalExtension, params};
 pub use shutdown::{
@@ -97,6 +98,7 @@ pub use usage::{
     ContextObservation, ContextScope, ContextState, ContextUsage, TokenCounts, UsageGap,
 };
 pub use work_steps::{ConversationRunWorkSteps, RunWorkStep, RunWorkStepKind};
+pub use workspace::{ExcludedFile, ExcludedReason, WorkspaceNote};
 
 /// A provider, process or storage resource the agent needs is unavailable.
 pub(crate) fn unavailable(message: &str) -> WorkbenchError {
@@ -392,6 +394,9 @@ struct PendingStart {
     frozen: capture::FrozenInput,
     lease: ownership::RunLease,
     editing_worker: bool,
+    /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
+    /// none (SPEC-016 REQ-100.8).
+    workspace_owner: Option<workspace::WorkspaceOwner>,
 }
 impl PendingStart {
     fn run(&self) -> &AgentRun {
@@ -665,6 +670,25 @@ impl Workbench {
         drop(state);
         self.limits_settings_changed(ProviderKind::ClaudeCode);
         Ok(())
+    }
+
+    /// The "Allow Claude Code to run commands" setting (SPEC-016 DD-08): saved value (on unless
+    /// turned off) and whether this OS confines the commands. Reads the settings file only.
+    pub fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
+        let saved = persistence::saved_settings_at(self.core.directory(), || self.core.reads())?;
+        Ok(ClaudeCodeCommands {
+            enabled: saved.claude_commands,
+            sandboxed: crate::platform::command_sandbox().is_some(),
+        })
+    }
+
+    /// Saves whether Claude Code turns may run commands, keeping every other setting. The next
+    /// Claude Code turn uses it; a running turn keeps its tools. Publishes
+    /// [`crate::ChangeKind::SettingsChanged`].
+    pub fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
+        let state = self.writer()?;
+        persistence::save_claude_commands(&state.store, enabled)?;
+        state.publish_settings_changed(SettingsArea::Agent)
     }
 
     /// Marks the provider's held account limits stale after its settings were saved, since they
@@ -1026,9 +1050,11 @@ impl Workbench {
             if let Some(context) = scheduling::worker_context(state, run_id, &configuration)? {
                 context
             } else {
+                // A closed context (SPEC-016 D14) counts as absent: the turn starts a fresh one.
                 transaction
                     .query_row(
-                        "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
+                        "SELECT context_id FROM agent_contexts
+                         WHERE conversation_id=?1 AND closed_reason IS NULL",
                         [conversation_id],
                         |row| row.get::<_, String>(0),
                     )
@@ -1036,11 +1062,38 @@ impl Workbench {
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string())
             };
         if !editing_worker {
+            // A closed context's workspace record goes with it; storage maintenance removes the
+            // folder.
+            if let Some(closed) = transaction
+                .query_row(
+                    "SELECT context_id FROM agent_contexts
+                     WHERE conversation_id=?1 AND closed_reason IS NOT NULL",
+                    [conversation_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+            {
+                workspace::forget(transaction, &closed)?;
+            }
+            // Keeps an open context and replaces a closed one; the closed context's continuity
+            // record stays as evidence.
             transaction.execute(
-                "INSERT OR IGNORE INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
+                "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)
+                 ON CONFLICT(conversation_id) DO UPDATE SET context_id=excluded.context_id,
+                     provider_thread_id=NULL,closed_reason=NULL
+                 WHERE agent_contexts.closed_reason IS NOT NULL",
                 params![conversation_id, context_id],
             )?;
         }
+        // Every turn of a specification's context, Ask included, works in its workspace, which
+        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1).
+        let workspace_owner = admitted_specification.map(|specification_id| {
+            if editing_worker {
+                workspace::WorkspaceOwner::Worker(specification_id.to_owned())
+            } else {
+                workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
+            }
+        });
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
@@ -1048,6 +1101,9 @@ impl Workbench {
             project_id: admitted_project.map(str::to_owned),
             captured_message_version: expected_message_version,
             context_id,
+            excluded_files: Vec::new(),
+            discarded_files: Vec::new(),
+            workspace_notes: Vec::new(),
             status: AgentRunStatus::Preparing,
             requested_model: configuration.model.clone(),
             requested_reasoning_effort: configuration.reasoning_effort.clone(),
@@ -1062,6 +1118,10 @@ impl Workbench {
             "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
             params![run_id, conversation_id, serde_json::to_string(&run)?],
         )?;
+        // After the run row exists: the record names the run that holds it.
+        if workspace_owner.is_some() {
+            workspace::reserve(transaction, &run.context_id, run_id)?;
+        }
         let input = serde_json::to_string(&frozen)?;
         let digest = crate::files::digest(input.as_bytes());
         if !queued_dispatch {
@@ -1076,6 +1136,7 @@ impl Workbench {
             frozen,
             lease,
             editing_worker,
+            workspace_owner,
         })))
     }
 
@@ -1092,6 +1153,7 @@ impl Workbench {
             frozen,
             lease,
             editing_worker,
+            workspace_owner,
         } = pending;
         let storage_directory = self.core.directory().to_path_buf();
         let cancellation = Cancellation::new();
@@ -1112,16 +1174,17 @@ impl Workbench {
             phase: phase.clone(),
         };
         #[cfg(test)]
-        let capture_hook = capture::AFTER_SOURCE_COPY.with(|hook| hook.borrow_mut().take());
+        let capture_hook = capture::AFTER_SOURCES_FROZEN.with(|hook| hook.borrow_mut().take());
         let worker = std::thread::Builder::new()
             .name("peer-codex-turn".into())
             .spawn(move || {
                 #[cfg(test)]
-                capture::AFTER_SOURCE_COPY.with(|hook| *hook.borrow_mut() = capture_hook);
+                capture::AFTER_SOURCES_FROZEN.with(|hook| *hook.borrow_mut() = capture_hook);
                 let outcome = prepare_run(
                     worker_state,
                     worker_run,
                     frozen,
+                    workspace_owner,
                     storage_directory,
                     lease,
                     worker_cancel,
@@ -1419,11 +1482,17 @@ impl Workbench {
                 "Stop the active turn before starting a new agent context.".into(),
             ));
         }
+        // The context's workspace goes with it (REQ-102.11).
+        let closed = workspace::forget_conversation_context(&transaction, conversation_id)?;
         transaction.execute(
             "DELETE FROM agent_contexts WHERE conversation_id=?1",
             [conversation_id],
         )?;
         transaction.commit()?;
+        drop(state);
+        if let Some(context_id) = closed {
+            workspace::remove_closed_files(self.core.directory(), &context_id);
+        }
         Ok(())
     }
     pub(crate) fn require_no_agent_for_specifications(
@@ -1504,10 +1573,17 @@ impl FollowUpSettlement {
 }
 
 /// Owns the OS lease from durable admission through preparation and the provider's terminal result.
+///
+/// A run whose context has a workspace (`workspace_owner`) first synchronizes it without the
+/// writer (SPEC-016 DD-02); the capture-publication transaction records the prepared workspace
+/// with the capture, and the copy's trash is removed after that commit. The provider then works
+/// in the workspace.
+#[allow(clippy::too_many_arguments)]
 fn prepare_run(
     state: std::sync::Arc<crate::CoreState>,
     mut run: AgentRun,
     frozen: capture::FrozenInput,
+    workspace_owner: Option<workspace::WorkspaceOwner>,
     directory: std::path::PathBuf,
     lease: ownership::RunLease,
     cancellation: Cancellation,
@@ -1520,7 +1596,31 @@ fn prepare_run(
     let checkpoint = || stop.check();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
-        let capture = capture::build(&directory, &run.run_id, frozen, &cancellation, &checkpoint)?;
+        let preparation = match &workspace_owner {
+            Some(owner) => Some(workspace::prepare_turn(
+                &state,
+                &run,
+                owner,
+                &frozen.specification_root(run.require_specification()?),
+                frozen.refinement_entries().as_ref(),
+                &cancellation,
+            )?),
+            None => None,
+        };
+        let capture = capture::build(
+            &directory,
+            &run.run_id,
+            frozen,
+            preparation
+                .as_ref()
+                .map(|preparation| capture::WorkspaceContext {
+                    path: preparation.working_directory.clone(),
+                    notes: preparation.notes.clone(),
+                    base: preparation.record.base.clone(),
+                }),
+            &cancellation,
+            &checkpoint,
+        )?;
         stop.check_now()?;
         let state = state
             .writer()
@@ -1546,9 +1646,32 @@ fn prepare_run(
         ready.capture = AgentCaptureState::Ready {
             digest: capture.digest.clone(),
         };
+        if let Some(preparation) = &preparation {
+            workspace::record_preparation(&transaction, &run.run_id, preparation)?;
+            // What happened since the context's previous turn is shown with this turn's result.
+            ready.discarded_files = preparation
+                .notes
+                .iter()
+                .flat_map(|note| match note {
+                    workspace::WorkspaceNote::Discarded { paths } => paths.clone(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            ready.workspace_notes = preparation.notes.clone();
+        }
         persistence::save(&transaction, &ready)?;
         transaction.commit()?;
         persistence::publish_run(&state, &ready.run_id)?;
+        drop(state);
+        if let Some(preparation) = &preparation
+            && let Err(error) = workspace::finish_preparation(preparation)
+        {
+            // The next preparation of the context removes the leftover trash first.
+            crate::diagnostics_log::warning(
+                "agent workspace",
+                format_args!("A synchronization folder is kept for now: {error}"),
+            );
+        }
         Ok((ready, capture))
     })();
     match prepared {

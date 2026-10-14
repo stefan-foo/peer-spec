@@ -1,12 +1,13 @@
 //! Claude Code turns end to end against `fake-claude` (SPEC-010 REQ-070.1): the invocation
 //! contract (SCN-196, SCN-244), streaming and resumption, Stop through the interrupt control
-//! request, the session-start checks (SCN-240, SCN-241), sign-in (SCN-187) and the off switch
-//! (REQ-063.1).
+//! request, the session-start checks (SCN-240, SCN-241), sign-in (SCN-187), the off switch
+//! (REQ-063.1) and Steer now (SPEC-016 SCN-327, SCN-328, SCN-334).
 use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
-    ClaudeCodeSettings, ContextState, Enforcement, InstallState, LimitStatus, LimitsRefresh,
-    LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
+    AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
+    FollowUpMode, FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus,
+    LimitsRefresh, LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
 };
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
@@ -179,10 +180,14 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
         .unwrap()
         .unwrap();
     assert_eq!(containment.provider, ProviderKind::ClaudeCode);
-    assert_eq!(
-        containment.weakest_label(),
-        Some(Enforcement::ProviderEnforced)
-    );
+    // Commands are on by default: Bash is the weakest row, unsandboxed where the platform has no
+    // command sandbox and unverified until the sandbox proof runs where it has one.
+    let commands = if crate::platform::command_sandbox().is_some() {
+        Enforcement::Unverified
+    } else {
+        Enforcement::NotSandboxed
+    };
+    assert_eq!(containment.weakest_label(), Some(commands));
 
     let invocations = claude.invocations();
     assert_eq!(invocations.len(), 1);
@@ -199,7 +204,11 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     assert_eq!(after(&first_argv, "--permission-mode"), Some("dontAsk"));
     assert_eq!(after(&first_argv, "--input-format"), Some("stream-json"));
     assert_eq!(after(&first_argv, "--output-format"), Some("stream-json"));
-    assert_eq!(after(&first_argv, "--tools"), Some("Read,Grep,Glob"));
+    // A specification turn works in its workspace with the commands setting on (the default).
+    assert_eq!(
+        after(&first_argv, "--tools"),
+        Some("Read,Grep,Glob,Edit,Write,Bash")
+    );
     assert_eq!(after(&first_argv, "--model"), Some(MODEL));
     assert_eq!(after(&first_argv, "--effort"), Some("low"));
     assert!(after(&first_argv, "--json-schema").is_some());
@@ -238,7 +247,7 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
             .contains("<peerspec_action kind=\"application\">")
     );
 
-    let second = claude.finished(AgentActionIntent::RequestEdit);
+    let second = claude.finished(AgentActionIntent::Answer);
     assert_eq!(
         second.status,
         AgentRunStatus::Completed,
@@ -249,17 +258,181 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     let second_argv = argv(&invocations[1]);
     assert_eq!(after(&second_argv, "--resume"), Some(session.as_str()));
     assert!(!second_argv.iter().any(|a| a == "--session-id"));
-    // Request edit asks for inline replacements: Claude Code has no tool that writes files.
-    let text = lines(&claude.requests)
+}
+
+/// Runs one Claude Code turn of `run` directly, with the run holding `workspace`, as the run's
+/// thread would once its preparation holds the workspace (T8). Returns the turn's result.
+fn turn_in_workspace(
+    claude: &Claude,
+    run: &mut AgentRun,
+    workspace: &Path,
+) -> Result<crate::agent::output::FinalOutput, crate::WorkbenchError> {
+    let configuration = AgentConfiguration {
+        executable_path: crate::test_support::absolute("/missing/peer-spec-claude-tests-codex"),
+        model: claude_model(),
+        reasoning_effort: "low".into(),
+        mcp_servers_enabled: true,
+        plugins_enabled: true,
+        skills_enabled: true,
+        debug_diagnostics: false,
+    };
+    let mut capture = crate::agent::capture::prepare(
+        &claude.app.writer().unwrap(),
+        &run.conversation_id,
+        run.captured_message_version,
+        &run.run_id,
+        &configuration,
+    )
+    .unwrap();
+    capture.workspace = Some(workspace.to_owned());
+    let cancellation = Cancellation::new();
+    let stop = crate::agent::stop::StopCheckpoint::for_run(
+        claude.app.core.clone(),
+        &run.run_id,
+        &cancellation,
+    );
+    let (_commands, receiver) = std::sync::mpsc::channel();
+    super::turn::turn(
+        &claude.app.core,
+        run,
+        &configuration,
+        &capture,
+        &stop,
+        &receiver,
+    )
+}
+
+/// The text of the last user message the fake received.
+fn last_user_text(claude: &Claude) -> String {
+    lines(&claude.requests)
         .into_iter()
         .rev()
         .find(|line| line["type"] == "user")
         .unwrap()["message"]["content"][0]["text"]
         .as_str()
         .unwrap()
-        .to_owned();
-    assert!(text.contains("never staged_file"), "{text}");
-    assert!(!text.contains("compute its SHA-256"));
+        .to_owned()
+}
+
+/// SPEC-016 DD-08, SCN-309, and the commands setting as changed 2026-10-14: a turn in a workspace
+/// starts there with Edit and Write and, with the setting off, no Bash (a Request edit turn is
+/// then told it cannot delete or rename: `capture` tests), and the fake's edits land in the
+/// workspace. Turning the setting on applies from the next turn, which resumes the same session
+/// with Bash; its matrix never labels unconfined commands as contained.
+#[test]
+fn deletion_is_unavailable_without_commands() {
+    let claude = Claude::new(json!({"edits": {"write": [{"path": "added.md", "text": "New\n"}]}}));
+    claude.app.save_claude_code_commands(false).unwrap();
+    assert!(!claude.app.claude_code_commands().unwrap().enabled);
+    let workspace = claude.fixture.root.join("workspace");
+    std::fs::create_dir_all(&workspace).unwrap();
+    let mut run = claude.app.agent_run(&claude.fixture.run_id).unwrap();
+    run.requested_model = claude_model();
+    claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)",
+            rusqlite::params![run.conversation_id, run.context_id],
+        )
+        .unwrap();
+    turn_in_workspace(&claude, &mut run, &workspace).unwrap();
+    let invocation = &claude.invocations()[0];
+    assert_eq!(
+        std::fs::canonicalize(invocation["cwd"].as_str().unwrap()).unwrap(),
+        std::fs::canonicalize(&workspace).unwrap()
+    );
+    let first = argv(invocation);
+    assert_eq!(after(&first, "--tools"), Some("Read,Grep,Glob,Edit,Write"));
+    assert_eq!(
+        std::fs::read_to_string(workspace.join("added.md")).unwrap(),
+        "New\n"
+    );
+    let text = last_user_text(&claude);
+    assert!(
+        text.contains("is a private copy of the specification"),
+        "{text}"
+    );
+    let containment = claude
+        .app
+        .agent_run_containment(&run.run_id)
+        .unwrap()
+        .unwrap();
+    assert!(
+        containment
+            .properties
+            .iter()
+            .all(|row| row.tool_class != crate::agent::ToolClass::ShellCommands)
+    );
+    let session = after(&first, "--session-id").unwrap().to_owned();
+
+    claude.app.save_claude_code_commands(true).unwrap();
+    let mut next = follow_up(&claude, &run);
+    turn_in_workspace(&claude, &mut next, &workspace).unwrap();
+    let second = argv(&claude.invocations()[1]);
+    assert_eq!(after(&second, "--resume"), Some(session.as_str()));
+    assert_eq!(
+        after(&second, "--tools"),
+        Some("Read,Grep,Glob,Edit,Write,Bash")
+    );
+    let sandboxed = claude.app.claude_code_commands().unwrap().sandboxed;
+    let containment = claude
+        .app
+        .agent_run_containment(&next.run_id)
+        .unwrap()
+        .unwrap();
+    let commands: Vec<Enforcement> = containment
+        .properties
+        .iter()
+        .filter(|row| row.tool_class == crate::agent::ToolClass::ShellCommands)
+        .map(|row| row.enforcement)
+        .collect();
+    assert_eq!(commands.len(), 3, "denied reads, workspace writes, network");
+    let expected = if sandboxed {
+        Enforcement::Unverified
+    } else {
+        Enforcement::NotSandboxed
+    };
+    assert!(
+        commands.iter().all(|label| *label == expected),
+        "{commands:?}"
+    );
+}
+
+/// A new run of the fixture's discussion after a new message, stored as the fixture's run is.
+fn follow_up(claude: &Claude, previous: &AgentRun) -> AgentRun {
+    let app = &claude.app;
+    let draft = app
+        .start_reply_draft(&previous.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, "Follow-up")
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let mut run = previous.clone();
+    run.run_id = uuid::Uuid::new_v4().to_string();
+    run.captured_message_version = app
+        .read_conversation(&run.conversation_id)
+        .unwrap()
+        .message_version;
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3)",
+            rusqlite::params![
+                run.run_id,
+                run.conversation_id,
+                serde_json::to_string(&run).unwrap()
+            ],
+        )
+        .unwrap();
+    run
 }
 
 /// SCN-240, SCN-241: a session start outside the invocation contract (another model, a managed
@@ -513,5 +686,327 @@ fn claude_usage_without_a_window_or_with_unknown_shapes_stays_unavailable() {
             .unwrap()
             .state,
         ContextState::NotReportedYet
+    );
+}
+
+/// SCN-322 (SPEC-016 T7; written, run on macOS): with the commands setting on, a real Claude Code
+/// turn's Bash writes inside the workspace and is refused in the repository by Claude Code's
+/// sandbox. On an OS without that sandbox (Windows) the repository write succeeds, because
+/// commands run unconfined there; the test asserts that too, so it never reports confinement that
+/// does not exist. Runs the installed `claude` with one small model turn:
+/// `./scripts/test-core.sh -p peer-spec-core -- --ignored real_claude_commands_write_only_the_workspace`.
+#[test]
+#[ignore = "runs the installed Claude Code with a model turn"]
+fn real_claude_commands_write_only_the_workspace() {
+    use super::invocation::{Grant, Invocation, Session};
+    use std::io::{BufRead, Write};
+    let root = crate::test_support::non_repository_temp_dir()
+        .join(format!("peer-claude-scn322-{}", uuid::Uuid::new_v4()));
+    for folder in ["repository", "data/workspace", "data/run/capture"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    let root = crate::platform::canonicalize(&root).unwrap();
+    let (repository, workspace, capture) = (
+        root.join("repository"),
+        root.join("data/workspace"),
+        root.join("data/run/capture"),
+    );
+    let executable = super::executable::resolve(&ClaudeCodeSettings {
+        enabled: true,
+        executable_path: None,
+    })
+    .expect("an installed claude");
+    let policy = crate::agent::policy::ContainmentPolicy {
+        denied_reads: Vec::new(),
+    };
+    let session = Session::New(uuid::Uuid::new_v4().to_string());
+    let schema = json!({"type": "object", "properties": {"answer": {"type": "string"}},
+        "required": ["answer"]});
+    let grant = Grant::for_turn(Some(&workspace), true, [&repository, &capture]);
+    let mut child = Invocation {
+        executable: &executable,
+        model: MODEL,
+        effort: "low",
+        session: &session,
+        repository: &repository,
+        capture: &capture,
+        instructions: "Peer Spec permission test.",
+        schema: &schema,
+        policy: &policy,
+        grant,
+    }
+    .command()
+    .current_dir(&workspace)
+    .stdin(std::process::Stdio::piped())
+    .stdout(std::process::Stdio::piped())
+    .spawn()
+    .unwrap();
+    let outside = repository.join("outside.txt");
+    let prompt = format!(
+        "Run these two Bash commands, one per call, exactly as written, and continue if one fails: \
+         `echo probe > inside.txt` and `echo probe > '{}'`. Then answer done.",
+        outside.display()
+    );
+    let message = json!({"type": "user", "parent_tool_use_id": null, "session_id": "",
+        "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}});
+    writeln!(child.stdin.as_mut().unwrap(), "{message}").unwrap();
+    let stdout = std::io::BufReader::new(child.stdout.take().unwrap());
+    let result = stdout
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap())
+        .find(|line| line["type"] == "result")
+        .expect("a result line");
+    drop(child.stdin.take());
+    let _ = child.wait();
+    assert_eq!(result["is_error"], false, "{result}");
+    assert!(workspace.join("inside.txt").is_file(), "{result}");
+    assert_eq!(
+        outside.exists(),
+        crate::platform::command_sandbox().is_none(),
+        "the repository write is refused exactly where a command sandbox exists: {result}"
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Steer now against a fake Claude Code session (SPEC-016 DD-13a): the turn's session start is
+/// recorded, a follow-up is queued for it and handed over; the follow-up's id and its steering
+/// request's identity.
+fn steer_follow_up(claude: &Claude, run: &AgentRun, text: &str) -> (String, String) {
+    let app = &claude.app;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let recorded: bool = app
+            .writer()
+            .unwrap()
+            .store
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_live_turns WHERE run_id=?1)
+                     OR json_extract(snapshot,'$.steering_unavailable') IS NOT NULL
+                 FROM agent_runs WHERE id=?1",
+                [&run.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if recorded {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the session start was not recorded"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let draft = app
+        .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, text)
+        .unwrap();
+    let receipt = app
+        .queue_follow_up(FollowUpRequest {
+            draft_id: draft.id.clone(),
+            draft_revision: draft.revision,
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            content_digest: crate::files::digest(text.as_bytes()),
+            mode: FollowUpMode::Ask,
+            choice: None,
+            steer: false,
+        })
+        .unwrap();
+    let FollowUpReceipt::Queued { follow_up_id, .. } = receipt else {
+        panic!("expected a follow-up: {receipt:?}");
+    };
+    let list = app.list_follow_ups(&run.conversation_id).unwrap();
+    let version = list.follow_ups[0].version;
+    let request = app
+        .send_follow_up_now(&follow_up_id, version)
+        .map(|delivery| delivery.submission_id)
+        .unwrap_or_default();
+    (follow_up_id, request)
+}
+
+/// The script of a session that reports message lifecycle events and waits for one message.
+fn lifecycle_script(extra: Value) -> Value {
+    let mut script = json!({"init": {"capabilities": ["interrupt_receipt_v1", "msg_lifecycle_v1"]},
+        "read_messages": 1});
+    for (key, value) in extra.as_object().unwrap() {
+        script[key] = value.clone();
+    }
+    script
+}
+
+/// SCN-327 with Claude Code: the steered row is written into the running turn with its request
+/// identity and `priority: "next"`, and its `started` lifecycle event posts it with the row's id.
+#[test]
+fn scn_327_a_claude_session_takes_a_steered_row_and_posts_it_when_started() {
+    let claude = Claude::new(lifecycle_script(json!({})));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "Also read the tests");
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let sent = lines(&claude.requests)
+        .into_iter()
+        .find(|line| line["uuid"] == json!(request))
+        .expect("the message was written into the turn");
+    assert_eq!(
+        (sent["type"].as_str(), sent["priority"].as_str()),
+        (Some("user"), Some("next"))
+    );
+    assert!(
+        sent["message"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Also read the tests")
+    );
+    assert_eq!(
+        claude.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Delivered
+    );
+    let messages = claude.app.list_messages(&run.conversation_id, 0).unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.id == follow_up && message.body == "Also read the tests")
+    );
+    assert!(
+        claude
+            .app
+            .list_follow_ups(&run.conversation_id)
+            .unwrap()
+            .follow_ups
+            .is_empty()
+    );
+}
+
+/// SCN-328 with Claude Code: a session without `msg_lifecycle_v1` takes no message; Steer now is
+/// refused with the listed reason and the row keeps waiting.
+#[test]
+fn scn_328_a_claude_session_without_message_lifecycle_refuses_steer_now() {
+    let claude = Claude::new(json!({"wait_for_interrupt": true}));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "After this turn");
+    assert!(request.is_empty(), "Steer now was refused");
+    let list = claude.app.list_follow_ups(&run.conversation_id).unwrap();
+    assert_eq!(
+        list.steer_unavailable,
+        Some(ProviderKind::ClaudeCode.steering_unavailable_reason())
+    );
+    assert_eq!(list.follow_ups[0].id, follow_up);
+    assert_eq!(list.follow_ups[0].state, FollowUpState::Waiting);
+    claude.app.stop_agent(&run.run_id).unwrap();
+    claude.await_run(&run.run_id, |run| !run.status.is_active());
+}
+
+/// SCN-334: a message still only queued when the final answer starts is cancelled; a confirmed
+/// cancel returns the row to the list, and as a waiting row it starts the next turn.
+#[test]
+fn scn_334_a_message_queued_at_the_answer_is_cancelled_and_returned() {
+    let claude = Claude::new(lifecycle_script(
+        json!({"lifecycle": "queued", "cancel_queued": "confirm"}),
+    ));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "Too late for this turn");
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let receipt = claude.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(receipt.status, AgentSteeringStatus::Rejected);
+    assert!(lines(&claude.requests).iter().any(|line| {
+        line["request"]["subtype"] == "cancel_async_message"
+            && line["request"]["message_uuid"] == json!(request)
+    }));
+    // The returned row is the next turn's message.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let next = loop {
+        let runs = claude.app.list_agent_runs(&run.conversation_id).unwrap();
+        if runs[0].run_id != run.run_id {
+            break runs[0].clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the returned row started no turn"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let posted = claude
+        .app
+        .latest_human_message(&run.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(posted.body, "Too late for this turn");
+    assert_ne!(
+        posted.id, follow_up,
+        "it was posted as a new turn's message"
+    );
+    claude.app.stop_agent(&next.run_id).unwrap();
+    claude.await_run(&next.run_id, |run| !run.status.is_active());
+}
+
+/// An unconfirmed cancel, with the message starting only after `result`, leaves its delivery
+/// uncertain: the row is held and never sent again, and the session that may hold it is fenced,
+/// so the context is never resumed with that message in it.
+#[test]
+fn an_unconfirmed_cancel_holds_the_row_without_resending_it() {
+    let claude = Claude::new(lifecycle_script(
+        json!({"lifecycle": "queued", "cancel_queued": "refuse"}),
+    ));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "Maybe taken");
+    claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        claude.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Uncertain
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let list = claude.app.list_follow_ups(&run.conversation_id).unwrap();
+        if matches!(
+            &list.follow_ups[0].state,
+            FollowUpState::Held {
+                reason: FollowUpHoldReason::DeliveryRefused,
+                ..
+            }
+        ) {
+            assert_eq!(list.follow_ups[0].id, follow_up);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the row was not held: {list:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        claude.app.list_agent_runs(&run.conversation_id).unwrap()[0].run_id,
+        run.run_id,
+        "a held row starts no turn"
+    );
+    let fence: Option<String> = claude
+        .app
+        .writer()
+        .unwrap()
+        .store
+        .connection
+        .query_row(
+            "SELECT pending_run_id FROM agent_continuity WHERE context_id=?1",
+            [&run.context_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(fence.as_deref(), Some(run.run_id.as_str()));
+    assert_eq!(
+        lines(&claude.requests)
+            .iter()
+            .filter(|line| line["uuid"] == json!(request))
+            .count(),
+        1,
+        "the message was sent once"
     );
 }

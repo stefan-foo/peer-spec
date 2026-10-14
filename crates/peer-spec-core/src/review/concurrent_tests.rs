@@ -1,5 +1,8 @@
 //! Behavioral coverage for target-scoped acceptance, safe relocation and discussion continuation.
-use super::{test_support::ProposalFixture as Fixture, *};
+use super::{
+    test_support::{ProposalFixture as Fixture, ProposedEdit},
+    *,
+};
 
 fn accept_preview(
     app: &Workbench,
@@ -25,15 +28,15 @@ fn different_documents_accept_independently_without_warnings_even_after_preview(
             .into_iter()
             .zip([fixture.run_id.clone(), parallel])
         {
-            let proposal = app
-                .publish_run_proposal(
-                    &run_id,
-                    &uuid::Uuid::new_v4().to_string(),
-                    None,
-                    "Independent document",
-                    vec![edit],
-                )
-                .unwrap();
+            let proposal = crate::review::test_support::publish_edits(
+                &app,
+                &run_id,
+                &uuid::Uuid::new_v4().to_string(),
+                None,
+                "Independent document",
+                vec![edit],
+            )
+            .unwrap();
             proposals.push(app.preview_proposal(&proposal.summary.proposal_id).unwrap());
         }
         if reverse {
@@ -62,15 +65,15 @@ fn unrelated_edits_additions_and_removals_leave_the_reviewed_preview_valid() {
     for change in ["edit", "add", "remove"] {
         let fixture = Fixture::new();
         let app = fixture.app();
-        let proposal = app
-            .publish_run_proposal(
-                &fixture.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                None,
-                "Only the README",
-                vec![fixture.edits().remove(0)],
-            )
-            .unwrap();
+        let proposal = crate::review::test_support::publish_edits(
+            &app,
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+            "Only the README",
+            vec![fixture.edits().remove(0)],
+        )
+        .unwrap();
         let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
         match change {
             "edit" => {
@@ -96,34 +99,37 @@ fn same_file_suggestions_relocate_after_acceptance_and_retain_original_evidence(
     let fixture = Fixture::new();
     let app = fixture.app();
     let edit = fixture.edits().remove(0);
-    let first = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Header",
-            vec![edit.clone()],
-        )
-        .unwrap();
-    let second = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Body",
-            vec![ProposedEdit {
-                after_source: "# Original\r\nNew body 🚀\r\n".into(),
-                ..edit
-            }],
-        )
-        .unwrap();
+    let first = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Header",
+        vec![edit.clone()],
+    )
+    .unwrap();
+    let second = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Body",
+        vec![ProposedEdit {
+            after_source: "# Original\r\nNew body 🚀\r\n".into(),
+            ..edit
+        }],
+    )
+    .unwrap();
     fixture.accept(&app, &first).unwrap();
     let preview = app.preview_proposal(&second.summary.proposal_id).unwrap();
     assert_eq!(preview.changed_paths, ["README.md"]);
-    assert_eq!(preview.files[0].before_source, "# Revised\r\nCafé 🚀\r\n");
     assert_eq!(
-        preview.files[0].after_source,
-        "# Revised\r\nNew body 🚀\r\n"
+        preview.files[0].before_source.as_deref(),
+        Some("# Revised\r\nCafé 🚀\r\n")
+    );
+    assert_eq!(
+        preview.files[0].after_source.as_deref(),
+        Some("# Revised\r\nNew body 🚀\r\n")
     );
     accept_preview(&app, &preview).unwrap();
     drop(app);
@@ -132,11 +138,12 @@ fn same_file_suggestions_relocate_after_acceptance_and_retain_original_evidence(
         app.read_proposal(&second.summary.proposal_id)
             .unwrap()
             .files[0]
-            .before_source,
-        "# Original\r\nCafé 🚀\r\n"
+            .before_source
+            .as_deref(),
+        Some("# Original\r\nCafé 🚀\r\n")
     );
     assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+        Some(std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap()),
         preview.files[0].after_source
     );
     assert!(
@@ -158,8 +165,8 @@ fn changed_target_requires_review_and_rechecks_preview_before_any_group_write() 
     let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
     assert_eq!(preview.changed_paths, ["README.md"]);
     assert_eq!(
-        preview.files[0].after_source,
-        "prefix\n# Revised\r\nCafé 🚀\r\n"
+        preview.files[0].after_source.as_deref(),
+        Some("prefix\n# Revised\r\nCafé 🚀\r\n")
     );
     std::fs::write(&path, "another prefix\n# Original\r\nCafé 🚀\r\n").unwrap();
     assert!(matches!(
@@ -266,60 +273,6 @@ fn relocated_application_recovers_exact_current_bytes_after_finalization_failure
 }
 
 #[test]
-fn continuation_during_acceptance_preparation_revokes_source_authority() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let proposal = fixture.propose(&app);
-    let prepared = {
-        let state = app.writer().unwrap();
-        let retained =
-            persistence::load(&state.store.connection, &proposal.summary.proposal_id).unwrap();
-        preview::prepare(
-            persistence::operation(&state.store.connection, &proposal.summary.proposal_id).unwrap(),
-            state.store.objects(),
-            &retained,
-            fixture.root.join("spec").to_str().unwrap(),
-        )
-        .unwrap()
-    };
-    // Continue the discussion while the acceptance is prepared.
-    let draft = app.read_draft(&fixture.draft_id).unwrap();
-    let draft = app
-        .save_draft(
-            &draft.id,
-            draft.revision,
-            &draft.title,
-            "Try another approach",
-        )
-        .unwrap();
-    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
-        .unwrap();
-
-    assert!(matches!(
-        source_changes::apply(
-            &app.core,
-            &prepared,
-            fixture.root.join("spec").to_str().unwrap()
-        ),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    let state = app.writer().unwrap();
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-        "# Original\r\nCafé 🚀\r\n"
-    );
-    assert_eq!(
-        state
-            .store
-            .connection
-            .query_row("SELECT COUNT(*) FROM source_operations", [], |row| row
-                .get::<_, i64>(0))
-            .unwrap(),
-        0
-    );
-}
-
-#[test]
 fn committed_agent_answer_owns_suggestion_placement_and_draft_edits_keep_it_pending() {
     let fixture = Fixture::new();
     let app = fixture.app();
@@ -346,94 +299,6 @@ fn committed_agent_answer_owns_suggestion_placement_and_draft_edits_keep_it_pend
         Some(fixture.run_id.as_str())
     );
     assert_eq!(retained.summary.status, ProposalStatus::Pending);
-}
-
-#[test]
-fn posting_rejects_pending_suggestions_atomically_and_preserves_their_transcript_anchor() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let proposal = fixture.propose(&app);
-    let parallel = parallel_run(&fixture, &app);
-    let other = app
-        .publish_run_proposal(
-            &parallel,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Another discussion",
-            fixture.edits(),
-        )
-        .unwrap();
-    let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
-    let original_message = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
-        .id
-        .clone();
-    assert_eq!(
-        proposal.summary.after_message_id.as_deref(),
-        Some(original_message.as_str())
-    );
-    let draft = app.read_draft(&fixture.draft_id).unwrap();
-    let draft = app
-        .save_draft(
-            &draft.id,
-            draft.revision,
-            &draft.title,
-            "Continue with a different approach",
-        )
-        .unwrap();
-    let database = fixture.database();
-    database.execute_batch("CREATE TRIGGER fail_post BEFORE INSERT ON submissions BEGIN SELECT RAISE(ABORT,'failed post'); END;").unwrap();
-    assert!(
-        app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
-            .is_err()
-    );
-    assert_eq!(
-        app.read_proposal(&proposal.summary.proposal_id)
-            .unwrap()
-            .summary
-            .status,
-        ProposalStatus::Pending
-    );
-    database.execute_batch("DROP TRIGGER fail_post").unwrap();
-    let submission = uuid::Uuid::new_v4().to_string();
-    app.submit_message(&draft.id, draft.revision, &submission)
-        .unwrap();
-    assert_eq!(
-        app.read_proposal(&other.summary.proposal_id)
-            .unwrap()
-            .summary
-            .status,
-        ProposalStatus::Pending
-    );
-    let rejected = app.read_proposal(&proposal.summary.proposal_id).unwrap();
-    assert_eq!(rejected.summary.status, ProposalStatus::Rejected);
-    assert_eq!(
-        rejected.summary.after_message_id,
-        proposal.summary.after_message_id
-    );
-    assert!(accept_preview(&app, &preview).is_err());
-    let later = fixture.propose(&app);
-    app.submit_message(&draft.id, draft.revision, &submission)
-        .unwrap();
-    assert_eq!(
-        app.read_proposal(&later.summary.proposal_id)
-            .unwrap()
-            .summary
-            .status,
-        ProposalStatus::Pending
-    );
-    drop(app);
-    let app = fixture.app();
-    assert_eq!(
-        app.read_proposal(&proposal.summary.proposal_id)
-            .unwrap()
-            .summary
-            .status,
-        ProposalStatus::Rejected
-    );
-    assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-        "# Original\r\nCafé 🚀\r\n"
-    );
 }
 
 /// Captures another discussion against the same exact files, as two parallel agent sessions would.
@@ -472,20 +337,6 @@ fn parallel_run(fixture: &Fixture, app: &Workbench) -> String {
     run.capture = crate::agent::AgentCaptureState::Ready {
         digest: digest.clone(),
     };
-    let source = fixture
-        .root
-        .join("state/agent-runs")
-        .join(&fixture.run_id)
-        .join("capture/specification");
-    let target = fixture
-        .root
-        .join("state/agent-runs")
-        .join(&run_id)
-        .join("capture/specification");
-    std::fs::create_dir_all(&target).unwrap();
-    for path in ["README.md", "rules.yaml"] {
-        std::fs::copy(source.join(path), target.join(path)).unwrap();
-    }
     state
         .store
         .connection

@@ -797,6 +797,162 @@ fn a_crash_while_applying_an_agent_edit_is_recovered_by_the_source_journal() {
     assert_eq!(revisions_naming(&fixture.records(), &proposal).len(), 1);
 }
 
+// ---- Entry kinds in agent edits (SPEC-016 DD-10) ----
+
+impl Fixture {
+    /// An Editor's agent edit in `conversation` with each file's wire fields as given.
+    fn agent_edit_entries(
+        &self,
+        conversation: &str,
+        edits: Vec<serde_json::Value>,
+    ) -> CommandEnvelope {
+        self.command(
+            CommandKind::PublishProposal,
+            json!({"proposal": new_id(), "conversation": conversation.to_lowercase(),
+                   "rationale": "Restructure the plan",
+                   "agent": {"provider": "codex", "model": "gpt-5"}, "edits": edits}),
+        )
+    }
+}
+
+/// SCN-318: a guest's added file reaches the host's review as an `Added` entry and is created
+/// when the host accepts it; a `Modified` file of the same edit travels without a kind.
+#[test]
+fn a_guest_added_file_reaches_the_host_for_review() {
+    let fixture = Fixture::new();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let app = fixture.app();
+    app.set_share_options(&fixture.specification_id, None, Some(false))
+        .unwrap();
+    let editor = fixture.member(MemberRole::Editor);
+    let edit = fixture.agent_edit_entries(
+        &conversation,
+        vec![
+            json!({"relative_path": "adrs/001-plan.md", "kind": "Added",
+                   "after_source": "# Plan\n"}),
+            json!({"relative_path": "README.md",
+                   "base_digest": crate::files::digest(b"# Shared\n"),
+                   "after_source": "# Shared plan\n"}),
+        ],
+    );
+    let receipt = fixture.run(&editor, &edit);
+    assert_eq!(outcome(&receipt), "awaiting_review", "{receipt:?}");
+    assert!(!fixture.root.join("spec/adrs").exists());
+
+    let proposal = proposal_of(&edit);
+    let detail = app.preview_proposal(&proposal).unwrap();
+    let kinds: Vec<_> = detail
+        .files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), file.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("README.md", crate::review::EntryKind::Modified),
+            ("adrs/001-plan.md", crate::review::EntryKind::Added),
+        ]
+    );
+    app.accept_reviewed_proposal(
+        &proposal,
+        &detail.summary.group_digest,
+        &detail.summary.base_revision,
+        detail.acceptance_digest.as_deref().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(fixture.read("adrs/001-plan.md"), b"# Plan\n");
+    assert_eq!(fixture.read("README.md"), b"# Shared plan\n");
+}
+
+/// A guest's deleted file is removed by automatic application.
+#[test]
+fn a_guest_deleted_file_is_removed_on_the_host() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.root.join("spec/notes.md"), "Notes\n").unwrap();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let editor = fixture.member(MemberRole::Editor);
+    let edit = fixture.agent_edit_entries(
+        &conversation,
+        vec![json!({"relative_path": "notes.md", "kind": "Deleted",
+                    "base_digest": crate::files::digest(b"Notes\n")})],
+    );
+    let receipt = fixture.run(&editor, &edit);
+    assert_eq!(outcome(&receipt), "applied", "{receipt:?}");
+    assert!(!fixture.root.join("spec/notes.md").exists());
+    assert_eq!(fixture.read("README.md"), b"# Shared\n");
+}
+
+/// REQ-106.3: an `Added` path that exists, or a `Deleted` file whose base differs, refuses the
+/// whole edit as stale: nothing is recorded and no file changes, including the edit's other
+/// files. An edit whose fields do not match its kind is refused as malformed.
+#[test]
+fn a_stale_added_or_deleted_entry_refuses_the_whole_edit() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.root.join("spec/notes.md"), "Notes\n").unwrap();
+    let conversation = fixture.post_discussion("Plan");
+    fixture.share(true);
+    let editor = fixture.member(MemberRole::Editor);
+    let readme = json!({"relative_path": "README.md",
+                        "base_digest": crate::files::digest(b"# Shared\n"),
+                        "after_source": "# Mine\n"});
+    let existing = fixture.agent_edit_entries(
+        &conversation,
+        vec![
+            readme.clone(),
+            json!({"relative_path": "notes.md", "kind": "Added", "after_source": "New\n"}),
+        ],
+    );
+    let changed = fixture.agent_edit_entries(
+        &conversation,
+        vec![
+            readme.clone(),
+            json!({"relative_path": "notes.md", "kind": "Deleted",
+                   "base_digest": crate::files::digest(b"Older notes\n")}),
+        ],
+    );
+    for stale in [&existing, &changed] {
+        assert_eq!(
+            failure(&fixture.run(&editor, stale)),
+            Some(ErrorCategory::StaleReview)
+        );
+    }
+    let malformed = fixture.agent_edit_entries(
+        &conversation,
+        vec![json!({"relative_path": "notes.md", "kind": "Deleted",
+                    "base_digest": crate::files::digest(b"Notes\n"), "after_source": "x\n"})],
+    );
+    assert_eq!(
+        failure(&fixture.run(&editor, &malformed)),
+        Some(ErrorCategory::InvalidFrame)
+    );
+    assert_eq!(fixture.read("README.md"), b"# Shared\n");
+    assert_eq!(fixture.read("notes.md"), b"Notes\n");
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM proposals"), 0);
+}
+
+/// A `Modified` file is encoded without a kind, and an edit queued before entry kinds existed
+/// reads as `Modified`.
+#[test]
+fn a_modified_edit_encodes_without_a_kind() {
+    let edit = crate::collaboration::share::RemoteEdit {
+        relative_path: "README.md".into(),
+        kind: crate::collaboration::share::RemoteEditKind::Modified,
+        base_digest: Some("ab".into()),
+        after_source: Some("# New\n".into()),
+    };
+    let encoded = serde_json::to_value(&edit).unwrap();
+    assert_eq!(
+        encoded,
+        json!({"relative_path": "README.md", "base_digest": "ab", "after_source": "# New\n"})
+    );
+    assert_eq!(
+        serde_json::from_value::<crate::collaboration::share::RemoteEdit>(encoded).unwrap(),
+        edit
+    );
+}
+
 /// D16: Genesis names the host's repository by its root commit, and the host's branch, HEAD
 /// and outside changes reach presence and the code context; specification edits never count.
 #[test]

@@ -112,7 +112,7 @@ fn acknowledged_comment_resumes_without_repeating_its_request() {
             (AgentActionIntent::Answer, trigger),
         )
         .unwrap();
-        serde_json::to_value(frozen).unwrap()["manifest"]["rendered_prompt"]
+        serde_json::to_value(frozen).unwrap()["manifest"]["prompt_input"]["request"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -341,7 +341,11 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             AgentActionIntent::Answer,
         ),
     );
-    let suggestion = CompletedOutput::parse(&json!({"answer":"Fixture changes ready", "proposal":{"rationale":"Fixture suggestion", "predecessor_id":null, "edits":fixture.edits()}}).to_string()).unwrap();
+    let suggestion = CompletedOutput::parse(
+        &json!({"answer":"Fixture changes ready", "proposal":{"rationale":"Fixture suggestion"}})
+            .to_string(),
+    )
+    .unwrap();
     assert!(matches!(
         commit(&app.core, &answer_run, &suggestion),
         Err(WorkbenchError::Conflict(_))
@@ -365,7 +369,8 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
         CompletedOutput::parse(r#"{"answer":"Fixture answer only", "proposal":null}"#).unwrap();
     commit(&app.core, &answer_run, &answer).unwrap();
     assert!(
-        app.publish_run_proposal(
+        crate::review::test_support::publish_edits(
+            &app,
             &answer_run.run_id,
             &uuid::Uuid::new_v4().to_string(),
             None,
@@ -394,10 +399,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
         &fixture.conversation_id,
         "Later work excluded from that request",
     );
-    let mut stale = CompletedOutput::parse(&serde_json::to_string(&suggestion).unwrap()).unwrap();
-    stale.proposal.as_mut().unwrap().edits[0].expected_revision = "stale".into();
-    assert!(commit(&app.core, &edit_run, &stale).is_err());
-    assert!(app.agent_run_proposal(&edit_run.run_id).unwrap().is_none());
+    fixture.edit_workspace(&app, &edit_run);
     commit(&app.core, &edit_run, &suggestion).unwrap();
     commit(&app.core, &edit_run, &suggestion).unwrap();
     let result = app.agent_run_proposal(&edit_run.run_id).unwrap().unwrap();
@@ -418,6 +420,8 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             AgentActionIntent::RequestEdit,
         ),
     );
+    // The turn holds its workspace and leaves it unchanged.
+    crate::agent::workspace::prepare_held_for_test(&app.core, &no_edit_run);
     commit(&app.core, &no_edit_run, &answer).unwrap();
     assert_eq!(
         app.agent_run(&no_edit_run.run_id).unwrap().status,
@@ -436,7 +440,7 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
         result.proposal_id
     );
     assert_eq!(
-        std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+        Some(std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap()),
         earlier.files[0].before_source
     );
     drop(app);
@@ -523,6 +527,57 @@ fn latest_human_trigger_is_independent_of_transcript_pages_and_agent_replies() {
         app.latest_human_message(&uuid::Uuid::new_v4().to_string())
             .is_err()
     );
+}
+
+/// SCN-320: a context the schema 28 upgrade closed counts as absent; the next turn in its
+/// discussion starts a fresh context, which later turns keep.
+#[test]
+fn a_closed_context_is_replaced_by_a_fresh_one_at_the_next_turn() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    configure(&fixture);
+    let trigger = app.list_messages(&fixture.conversation_id, 0).unwrap()[0]
+        .id
+        .clone();
+    let first = start_action(
+        &app,
+        &fixture.conversation_id,
+        &trigger,
+        AgentActionIntent::Answer,
+    );
+    let context = |fixture: &ProposalFixture| -> (String, Option<String>) {
+        fixture
+            .database()
+            .query_row(
+                "SELECT context_id,closed_reason FROM agent_contexts WHERE conversation_id=?1",
+                [&fixture.conversation_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap()
+    };
+    assert_eq!(context(&fixture), (first.context_id.clone(), None));
+    fixture
+        .database()
+        .execute(
+            "UPDATE agent_contexts SET closed_reason='PolicyUpgrade' WHERE conversation_id=?1",
+            [&fixture.conversation_id],
+        )
+        .unwrap();
+    let second = start_action(
+        &app,
+        &fixture.conversation_id,
+        &trigger,
+        AgentActionIntent::Answer,
+    );
+    assert_ne!(second.context_id, first.context_id);
+    assert_eq!(context(&fixture), (second.context_id.clone(), None));
+    let third = start_action(
+        &app,
+        &fixture.conversation_id,
+        &trigger,
+        AgentActionIntent::Answer,
+    );
+    assert_eq!(third.context_id, second.context_id);
 }
 
 #[test]

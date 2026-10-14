@@ -8,7 +8,6 @@ import {
   questionTitle,
   showsRunLine,
   statusLabel,
-  steeringLabel,
   suggestedNothing,
 } from "./runPresentation";
 
@@ -50,14 +49,7 @@ describe("run status", () => {
   });
 });
 
-describe("steering and answers", () => {
-  it("does not call queued or sent steering delivered, and tells uncertainty to check first", () => {
-    expect(steeringLabel("Queued")).toBe("Queued");
-    expect(steeringLabel("Sending")).toBe("Sending");
-    expect(steeringLabel("Delivered")).toBe("Delivered to the agent");
-    expect(steeringLabel("Uncertain")).toContain("check before another action");
-  });
-
+describe("answers", () => {
   it("says where a question's answers went", () => {
     expect(deliveryLabel(null)).toBeNull();
     expect(deliveryLabel("Posted")).toContain("Answers posted");

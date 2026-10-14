@@ -4,10 +4,8 @@ import type {
   AgentAnswer,
   AgentQuestionDraft,
   AgentRun,
-  AgentSteering,
   ConversationRunWorkSteps,
   Message,
-  MessagePage,
   ProposalSummary,
   RunContainmentView,
   RunWorkStep,
@@ -80,11 +78,6 @@ export function latestHumanMessage(conversationId: string): Promise<Message | nu
   return call("latest_human_message", { conversation_id: conversationId });
 }
 
-/** `message_page_containing`: the transcript page that holds one message. */
-export function messagePageContaining(conversationId: string, messageId: string): Promise<MessagePage> {
-  return call("message_page_containing", { conversation_id: conversationId, message_id: messageId });
-}
-
 /** `list_agent_question_drafts`: the retained question requests of a run with their saved answers. */
 export function listAgentQuestionDrafts(runId: string): Promise<AgentQuestionDraft[]> {
   return call("list_agent_question_drafts", { run_id: runId });
@@ -121,9 +114,4 @@ export function answerAgentQuestions(
     request_id: requestId,
     expected_draft_revision: expectedDraftRevision,
   });
-}
-
-/** `agent_steering`: the delivery evidence of a steering request, or `null` when none is retained. */
-export function agentSteering(requestId: string): Promise<AgentSteering | null> {
-  return call("agent_steering", { request_id: requestId });
 }

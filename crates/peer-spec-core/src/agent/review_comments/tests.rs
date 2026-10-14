@@ -166,12 +166,19 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &run_id,
         frozen,
+        Some(capture::WorkspaceContext {
+            path: fixture.root.join("workspace"),
+            notes: Vec::new(),
+            base: Vec::new(),
+        }),
         &Cancellation::new(),
         &|| Ok(()),
     )
     .unwrap();
     capture.write_turn_context(&json!([]), false).unwrap();
-    let context = capture.additional_context().unwrap();
+    let context = capture
+        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
+        .unwrap();
     assert!(
         context["peerspec_review_comments"]["value"]
             .as_str()
@@ -209,6 +216,11 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &id(),
         fresh,
+        Some(capture::WorkspaceContext {
+            path: fixture.root.join("workspace"),
+            notes: Vec::new(),
+            base: Vec::new(),
+        }),
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -216,7 +228,9 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
     resumed
         .write_turn_context(&json!([[trigger.id, 1]]), true)
         .unwrap();
-    let instructions = resumed.additional_context().unwrap()["peerspec_review_comments"]["value"]
+    let instructions = resumed
+        .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
+        .unwrap()["peerspec_review_comments"]["value"]
         .as_str()
         .unwrap()
         .to_owned();
@@ -230,6 +244,11 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &id(),
         serde_json::from_value(legacy).unwrap(),
+        Some(capture::WorkspaceContext {
+            path: fixture.root.join("workspace"),
+            notes: Vec::new(),
+            base: Vec::new(),
+        }),
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -237,7 +256,7 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
     legacy.write_turn_context(&json!([]), true).unwrap();
     assert!(
         legacy
-            .additional_context()
+            .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
             .unwrap()
             .get("peerspec_review_comments")
             .is_none()
@@ -297,6 +316,7 @@ fn lookup_limits_never_export_a_partial_set_or_block_an_unrelated_capture() {
         &fixture.root.join("state"),
         &id(),
         input,
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )

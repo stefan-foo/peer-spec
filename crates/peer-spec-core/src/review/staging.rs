@@ -236,7 +236,7 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
         })?;
         let replacement = operation
             .application
-            .replacements
+            .entries
             .iter()
             .find(|replacement| replacement.relative_path == exchange.relative_path)
             .ok_or_else(|| {
@@ -284,9 +284,10 @@ fn reclaim(operation: &SourceOperation, steps: &Steps, root: &File) -> Result<()
 /// Which journaled name of an exchange a staging entry is.
 #[derive(Clone, Copy)]
 enum StagingEntry {
-    /// The stage name its `StageIntent` row recorded.
+    /// The stage name its `StageIntent` row recorded (`Modified` and `Added` files).
     Stage,
-    /// The original slot its `OriginalMoveIntent` row recorded (move-aside path).
+    /// The original slot its `OriginalMoveIntent` row recorded (a `Modified` file on the
+    /// move-aside path, or a `Deleted` file).
     Original,
 }
 
@@ -301,7 +302,8 @@ fn journaled_entry<'a>(
         let stage = steps
             .last(StepKind::StageIntent, path)
             .and_then(|step| step.observed.stage_name.as_deref());
-        if exchange.stage_name == name && stage == Some(name) {
+        // A `Deleted` file has no stage, only its original slot.
+        if exchange.stage_name.as_deref() == Some(name) && stage == Some(name) {
             return Some((exchange, StagingEntry::Stage));
         }
         let original = steps
@@ -347,7 +349,7 @@ fn owned_stage(
     directory: &File,
     name: &str,
     exchange: &Exchange,
-    replacement: &Replacement,
+    replacement: &Entry,
     operation: &SourceOperation,
     steps: &Steps,
 ) -> Result<bool, WorkbenchError> {
@@ -365,7 +367,7 @@ fn owned_stage(
         &Cancellation::new(),
     )?;
     let digest = files::digest(&current.bytes);
-    if current.identity == staged && digest == replacement.after_digest {
+    if current.identity == staged && replacement.after_digest.as_deref() == Some(digest.as_str()) {
         return Ok(true);
     }
     // The displaced original: the reviewed before bytes under the reviewed identity, or under the

@@ -1,7 +1,16 @@
-//! Resolves and verifies live repository access. Codex, not this module, discovers instruction files.
+//! Resolves and verifies live repository access, and reads the repository's instruction files for
+//! turns that run in a workspace outside it (SPEC-016 REQ-105.5).
+use crate::cancellation::Cancellation;
+use crate::spec_path::SpecPath;
 use crate::{WorkbenchError, files};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+
+/// The instruction files an agent reads in each folder of a repository (REQ-105.5).
+const INSTRUCTION_FILES: [&str; 2] = ["AGENTS.md", "CLAUDE.md"];
+/// Most bytes of repository instructions one turn includes (Codex's own default for project
+/// instructions is 32 KiB).
+const INSTRUCTION_LIMIT: u64 = 64 * 1024;
 
 /// Admission retains the repository identity and specification cwd, not a snapshot of repository code.
 #[derive(Clone, Serialize, Deserialize)]
@@ -138,6 +147,82 @@ impl RepositoryContext {
         }
     }
 
+    /// The repository's instruction files as instruction text for a turn whose working directory
+    /// is the context's workspace, outside the repository (SPEC-016 REQ-105.5, D12): Codex then
+    /// loads only the workspace's own `AGENTS.md` (checked with the installed Codex, T6), so the
+    /// `AGENTS.md` and `CLAUDE.md` of each folder from the repository root down to the
+    /// specification's parent folder are supplied here, root first. The specification folder's
+    /// own files are in the workspace copy; when the working directory is the repository root
+    /// (a specification that is the whole repository, or a linked checkout), the root's files are
+    /// included. Files are read as they are now, opened below the repository root by its recorded
+    /// identity one name at a time without following links, at most [`INSTRUCTION_LIMIT`] bytes in
+    /// total; a link, a file that is not ordinary or one beyond the limit is named as left out. A
+    /// file inside a `denied_reads` location of the containment policy is never read or named.
+    /// Empty when there is none.
+    pub(crate) fn instruction_text(
+        &self,
+        denied_reads: &[PathBuf],
+    ) -> Result<String, WorkbenchError> {
+        let relative = self
+            .working_directory
+            .strip_prefix(&self.root)
+            .map_err(|_| {
+                WorkbenchError::Conflict(
+                    "The agent working directory is outside its repository.".into(),
+                )
+            })?;
+        let root = files::open_root(&self.root, Some(&self.identity))?;
+        let mut folders: Vec<Vec<String>> = vec![Vec::new()];
+        let mut components: Vec<_> = relative.components().collect();
+        components.pop();
+        for component in components {
+            let mut next = folders[folders.len() - 1].clone();
+            next.push(component.as_os_str().to_string_lossy().into_owned());
+            folders.push(next);
+        }
+        let cancellation = Cancellation::new();
+        let mut sections = Vec::new();
+        let mut total = 0_u64;
+        for folder in folders {
+            for name in INSTRUCTION_FILES {
+                let shown = folder
+                    .iter()
+                    .map(String::as_str)
+                    .chain([name])
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let path = self.root.join(&shown);
+                if denied_reads.iter().any(|denied| path.starts_with(denied)) {
+                    continue;
+                }
+                // A folder name that cannot be addressed one name at a time holds no file here.
+                let Ok(relative) = SpecPath::parse(&shown) else {
+                    continue;
+                };
+                match files::read_verified_with_cancellation(
+                    &root,
+                    &relative,
+                    INSTRUCTION_LIMIT - total,
+                    &cancellation,
+                ) {
+                    Ok(bytes) => {
+                        total += bytes.len() as u64;
+                        sections.push(format!(
+                            "Repository instructions from {shown} (read-only):\n{}",
+                            String::from_utf8_lossy(&bytes)
+                        ));
+                    }
+                    Err(WorkbenchError::NotFound(_)) => {}
+                    Err(_) => sections.push(format!(
+                        "Repository instructions from {shown} were left out: they are not an ordinary file below the repository or exceed the {} KiB limit for repository instructions.",
+                        INSTRUCTION_LIMIT / 1024
+                    )),
+                }
+            }
+        }
+        Ok(sections.join("\n\n"))
+    }
+
     /// Refuse replaced directories before capture and again immediately before starting a provider thread.
     pub fn verify(&self) -> Result<(), WorkbenchError> {
         files::open_root(&self.root, Some(&self.identity))?;
@@ -219,6 +304,75 @@ mod tests {
         std::fs::create_dir(&spec).unwrap();
         assert!(context.verify().is_err());
         drop(app);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// SPEC-016 REQ-105.5: the instruction files from the repository root down to the
+    /// specification's parent folder are supplied root first; the specification folder's own file
+    /// (in the workspace copy) is not, and a file beyond the limit is named as left out.
+    #[test]
+    fn instruction_files_above_the_specification_are_supplied_root_first() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-instructions-{}", uuid::Uuid::new_v4()));
+        let spec = base.join("repo/specs/change");
+        std::fs::create_dir_all(&spec).unwrap();
+        std::fs::write(base.join("repo/.git"), "gitdir: /unused-test-metadata\n").unwrap();
+        std::fs::write(base.join("repo/AGENTS.md"), "Root rules.").unwrap();
+        std::fs::write(base.join("repo/specs/CLAUDE.md"), "Specification rules.").unwrap();
+        std::fs::write(spec.join("AGENTS.md"), "Copied with the specification.").unwrap();
+        let context = RepositoryContext::resolve(
+            ProjectLocator {
+                project: None,
+                linked_checkout: None,
+            },
+            &spec,
+        )
+        .unwrap();
+        assert_eq!(
+            context.instruction_text(&[]).unwrap(),
+            "Repository instructions from AGENTS.md (read-only):\nRoot rules.\n\n\
+             Repository instructions from specs/CLAUDE.md (read-only):\nSpecification rules."
+        );
+        std::fs::write(
+            base.join("repo/specs/CLAUDE.md"),
+            "x".repeat(INSTRUCTION_LIMIT as usize),
+        )
+        .unwrap();
+        let text = context.instruction_text(&[]).unwrap();
+        assert!(text.contains("Root rules."));
+        assert!(
+            text.contains("from specs/CLAUDE.md were left out"),
+            "{text}"
+        );
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    /// Review finding (T6): an instruction file that is a link is not followed out of the
+    /// repository, and one inside a denied location is neither read nor named.
+    #[test]
+    fn instruction_files_are_not_followed_through_links_or_read_when_denied() {
+        let base = crate::test_support::non_repository_temp_dir()
+            .join(format!("peer-instructions-{}", uuid::Uuid::new_v4()));
+        let spec = base.join("repo/specs/change");
+        std::fs::create_dir_all(&spec).unwrap();
+        std::fs::write(base.join("repo/.git"), "gitdir: /unused-test-metadata\n").unwrap();
+        std::fs::write(base.join("secret.md"), "Outside the repository.").unwrap();
+        crate::platform::symlink(base.join("secret.md"), base.join("repo/AGENTS.md")).unwrap();
+        std::fs::write(base.join("repo/specs/CLAUDE.md"), "Denied rules.").unwrap();
+        let context = RepositoryContext::resolve(
+            ProjectLocator {
+                project: None,
+                linked_checkout: None,
+            },
+            &spec,
+        )
+        .unwrap();
+        let text = context
+            .instruction_text(&[context.root.join("specs")])
+            .unwrap();
+        assert!(!text.contains("Outside the repository."), "{text}");
+        assert!(text.contains("from AGENTS.md were left out"), "{text}");
+        assert!(!text.contains("CLAUDE.md"), "{text}");
         std::fs::remove_dir_all(base).unwrap();
     }
 

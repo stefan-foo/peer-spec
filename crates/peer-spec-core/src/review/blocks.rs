@@ -1,9 +1,76 @@
 //! Exact review blocks shared by native presentation and checked partial application.
-use super::ProposalBlock;
+//!
+//! A `Modified` file has one block per contiguous line edit ([`compute`]). An `Added` or
+//! `Deleted` file is one whole-file block, and a rename (a `Deleted` and an `Added` entry with the
+//! same bytes, [`rename_pairs`]) is one block whose id both halves carry, so it is accepted whole
+//! (SPEC-016 REQ-104.7).
+use super::{Entry, EntryKind, ProposalBlock};
 use crate::{
     WorkbenchError, files,
     source_diff::{self, ProposalDiffLineEnding, ProposalDiffRowKind},
 };
+
+/// Pairs each `Deleted` entry with an `Added` entry whose after bytes are its before bytes: a
+/// rename. Pairs are one to one, in entry order (each `Added` entry takes the first unpaired
+/// `Deleted` match); returns the `Deleted` and the `Added` entry's indices.
+pub(super) fn rename_pairs(entries: &[Entry]) -> Vec<(usize, usize)> {
+    let mut deleted: Vec<usize> = (0..entries.len())
+        .filter(|&index| entries[index].kind == EntryKind::Deleted)
+        .collect();
+    let mut pairs = Vec::new();
+    for (added, entry) in entries.iter().enumerate() {
+        if entry.kind != EntryKind::Added {
+            continue;
+        }
+        if let Some(position) = deleted
+            .iter()
+            .position(|&candidate| entries[candidate].before_digest == entry.after_digest)
+        {
+            pairs.push((deleted.remove(position), added));
+        }
+    }
+    pairs
+}
+
+/// The entries that form the whole-file block of the `Added` or `Deleted` entry at `index`: the
+/// rename pair it belongs to (`Deleted` first), else the entry alone.
+pub(super) fn whole_file_group(pairs: &[(usize, usize)], index: usize) -> Vec<usize> {
+    pairs
+        .iter()
+        .find(|(deleted, added)| *deleted == index || *added == index)
+        .map_or_else(|| vec![index], |(deleted, added)| vec![*deleted, *added])
+}
+
+/// `digest-v2` id of the whole-file block of `entries` (one entry, or a rename pair): domain
+/// `proposal-entry-block`, a list of (path, kind name, optional before, optional after).
+pub(super) fn whole_file_block_id(entries: &[&Entry]) -> String {
+    let mut encoder = crate::digest::DigestEncoder::new("proposal-entry-block");
+    encoder.list(entries, |encoder, entry| {
+        encoder
+            .text(&entry.relative_path)
+            .text(entry.kind.name())
+            .optional_text(entry.before_digest.as_deref())
+            .optional_text(entry.after_digest.as_deref());
+    });
+    encoder.finish()
+}
+
+/// The one block of an `Added` file (empty before range, the whole after text) or a `Deleted`
+/// file (the whole before range, no after text). Diff rows are not computed: the file's sources
+/// show the whole change.
+pub(super) fn whole_file_block(
+    id: String,
+    before: Option<&str>,
+    after: Option<&str>,
+) -> ProposalBlock {
+    ProposalBlock {
+        id,
+        before_start: 0,
+        before_end: before.map_or(0, |before| before.len() as u64),
+        after_source: after.unwrap_or_default().to_owned(),
+        rows: Vec::new(),
+    }
+}
 
 pub(super) fn compute(before: &str, after: &str) -> Result<Vec<ProposalBlock>, WorkbenchError> {
     let diff = source_diff::proposal_diff(before, after);
@@ -105,15 +172,15 @@ mod tests {
         let app = fixture.app();
         let mut edits = fixture.edits();
         edits[0].after_source = "# Revised\r\nCafé 🚀\r\nAdded ending\n".into();
-        let proposal = app
-            .publish_run_proposal(
-                &fixture.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                None,
-                "Two blocks",
-                edits,
-            )
-            .unwrap();
+        let proposal = crate::review::test_support::publish_edits(
+            &app,
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+            "Two blocks",
+            edits,
+        )
+        .unwrap();
         let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
         assert_eq!(preview.files[0].blocks.len(), 2);
         let partial = accept_block(&app, &preview, 0, 1).unwrap();
@@ -155,7 +222,10 @@ mod tests {
             "enabled: true\n"
         );
         let original = app.read_proposal(&proposal.summary.proposal_id).unwrap();
-        assert_eq!(original.files[0].before_source, "# Original\r\nCafé 🚀\r\n");
+        assert_eq!(
+            original.files[0].before_source.as_deref(),
+            Some("# Original\r\nCafé 🚀\r\n")
+        );
         assert_eq!(
             fixture
                 .database()

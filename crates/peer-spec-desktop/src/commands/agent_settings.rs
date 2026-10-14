@@ -6,8 +6,8 @@
 
 use peer_spec_core::agent::ModelRef;
 use peer_spec_core::agent::{
-    AgentConfiguration, AgentSwitches, ClaudeCodeSettings, CodexSettings, ContainmentStatus,
-    ProviderState,
+    AgentConfiguration, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings, CodexSettings,
+    ContainmentStatus, ProviderState,
 };
 use peer_spec_core::preferences::{
     InlineChatDefaults, ModelDefault, ModelPickerState, ModelVisibility,
@@ -146,6 +146,30 @@ pub async fn save_claude_code_settings(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.save_claude_code_settings(settings)
+    })
+    .await
+}
+
+/// The "Allow Claude Code to run commands" setting and whether this OS confines the commands
+/// (SPEC-016). Reads the settings file only; nothing starts.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn claude_code_commands(
+    launched: State<'_, LaunchedWorkbench>,
+) -> Result<ClaudeCodeCommands, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| workbench.claude_code_commands()).await
+}
+
+/// Saves the Claude Code commands setting, keeping every other setting; the next Claude Code
+/// turn uses it.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn save_claude_code_commands(
+    launched: State<'_, LaunchedWorkbench>,
+    enabled: bool,
+) -> Result<(), WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.save_claude_code_commands(enabled)
     })
     .await
 }

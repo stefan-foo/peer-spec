@@ -5,31 +5,22 @@ use super::*;
 use crate::test_support::fake_provider;
 use std::path::Path;
 
-/// The passing probe reports of policy versions 1 and 2 on this host, and the number of
-/// `command/exec` arguments of version 1's probe (version 2 has more).
-fn passing_reports() -> (String, String, usize) {
+/// The passing probe report on this host.
+fn passing_report() -> String {
     let parent = std::env::temp_dir().join(format!("peer-cache-plan-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&parent).unwrap();
     let fixture = crate::agent::probe::ProbeFixture::create(&parent).unwrap();
-    let plan = |policy: &ContainmentPolicy| fixture.plan(policy, crate::platform::HOST_OS);
-    let initial = plan(&ContainmentPolicy::Initial);
-    let current = plan(&ContainmentPolicy::current(&parent).unwrap());
-    let reports = (
-        initial.report(None),
-        current.report(None),
-        1 + initial.arguments().len(),
-    );
+    let report = fixture.plan(crate::platform::HOST_OS).report(None);
     fixture.remove().unwrap();
     std::fs::remove_dir_all(parent).unwrap();
-    reports
+    report
 }
 
 /// Records each start and request in `log`; answers `model/list` with one model, generates a
 /// minimal `TurnStartParams` schema, reports Codex's elevated Windows sandbox and passes the
-/// enforcement probe of either policy version by writing its scratch file.
+/// enforcement probe by writing its scratch and workspace files.
 fn provider_script(log: &Path) -> serde_json::Value {
-    let (initial, current, initial_command) = passing_reports();
-    let scratch_write = serde_json::json!({"write": {"path": "${/params/command/2}", "contents": "peer-spec-probe"}});
+    let write = |argument: usize| serde_json::json!({"write": {"path": format!("${{/params/command/{argument}}}"), "contents": "peer-spec-probe"}});
     serde_json::json!({
         "log": log,
         "schema": {
@@ -53,10 +44,7 @@ fn provider_script(log: &Path) -> serde_json::Value {
                 {"respond": {"config": {"windows": {"sandbox": "elevated"}}}}
             ]},
             {"method": "command/exec",
-                "when": [{"pointer": format!("/params/command/{initial_command}"), "absent": true}],
-                "steps": [scratch_write, {"respond": {"exitCode": 0, "stdout": initial}}]},
-            {"method": "command/exec",
-                "steps": [scratch_write, {"respond": {"exitCode": 0, "stdout": current}}]}
+                "steps": [write(2), write(4), {"respond": {"exitCode": 0, "stdout": passing_report()}}]}
         ]
     })
 }
@@ -186,9 +174,10 @@ fn discovery_runs_once_for_consecutive_turns_with_the_turn_integration_switches(
     assert_eq!(fixture.calls("request model/list").len(), 3);
 }
 
-/// DR-07: the probe runs once while its key is unchanged, and again for a new policy version.
+/// DR-07: the probe runs once while its key is unchanged, and again when the policy's rules
+/// change.
 #[test]
-fn compatibility_checks_run_once_and_a_policy_version_change_reruns_the_probe() {
+fn compatibility_checks_run_once_and_changed_policy_rules_rerun_the_probe() {
     let fixture = Fixture::new();
     let cache = ProviderCache::default();
     let stop = StopCheckpoint::from(&crate::Cancellation::new());
@@ -208,7 +197,7 @@ fn compatibility_checks_run_once_and_a_policy_version_change_reruns_the_probe() 
             cache
                 .runtime(
                     &configuration,
-                    &ContainmentPolicy::Initial,
+                    &ContainmentPolicy::current(&fixture.root).unwrap(),
                     &probe,
                     &fixture.scratch(),
                     &stop,
@@ -223,15 +212,17 @@ fn compatibility_checks_run_once_and_a_policy_version_change_reruns_the_probe() 
     assert_eq!(fixture.calls("request command/exec").len(), 1);
     assert_eq!(matrices[0], matrices[1], "the cached matrix is returned");
 
-    let current = ContainmentPolicy::current(&fixture.root).unwrap();
+    let changed = ContainmentPolicy::current(&fixture.root)
+        .unwrap()
+        .with_denied_reads(&[fixture.root.join("secrets")]);
     for _turn in 0..2 {
         cache
-            .runtime(&configuration, &current, &probe, &fixture.scratch(), &stop)
+            .runtime(&configuration, &changed, &probe, &fixture.scratch(), &stop)
             .unwrap();
     }
     assert_eq!(
         fixture.calls("request command/exec").len(),
         2,
-        "a new policy version reruns the probe once"
+        "changed policy rules rerun the probe once"
     );
 }

@@ -34,8 +34,7 @@ fn submit_json() -> Value {
         "draft_revision": 3,
         "submission_id": "s",
         "content_digest": "c",
-        "mode": {"Steer": {"allow_new_turn": true}},
-        "target_run": "r",
+        "mode": "Agent",
         "choice": {
             "model": {"provider": "Codex", "model_id": "m"},
             "reasoning_effort": "high",
@@ -314,10 +313,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
             draft_revision: 3,
             submission_id: "s".into(),
             content_digest: "c".into(),
-            mode: SubmitMode::Steer {
-                allow_new_turn: true
-            },
-            target_run: Some("r".into()),
+            mode: SubmitMode::Agent,
             choice: Some(AgentChoice {
                 model: crate::agent::ModelRef::codex("m"),
                 reasoning_effort: "high".into(),
@@ -337,7 +333,7 @@ fn submit_requests_round_trip_and_keep_absent_and_null_distinct() {
     assert!(serde_json::from_value::<SubmitRequest>(bare).is_err());
 
     // `null` is none; an absent field is an error, never a silent none.
-    for field in ["target_run", "choice", "refinement_id"] {
+    for field in ["choice", "refinement_id"] {
         let mut value = submit_json();
         value[field] = Value::Null;
         assert!(serde_json::from_value::<SubmitRequest>(value.clone()).is_ok());

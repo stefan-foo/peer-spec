@@ -52,6 +52,8 @@ impl From<core::FollowUpHoldReason> for FollowUpHoldReason {
 #[derive(uniffi::Enum)]
 pub enum FollowUpState {
     Waiting,
+    /// Steer now handed it to the running turn; it cannot be changed meanwhile.
+    Sending,
     Held {
         reason: FollowUpHoldReason,
         detail: Option<String>,
@@ -61,6 +63,7 @@ impl From<core::FollowUpState> for FollowUpState {
     fn from(value: core::FollowUpState) -> Self {
         match value {
             core::FollowUpState::Waiting => Self::Waiting,
+            core::FollowUpState::Sending => Self::Sending,
             core::FollowUpState::Held { reason, detail } => Self::Held {
                 reason: reason.into(),
                 detail,
@@ -114,6 +117,8 @@ pub struct FollowUpList {
     pub conversation_id: String,
     pub version: i64,
     pub follow_ups: Vec<FollowUp>,
+    /// Why the running turn takes no messages (Steer now is disabled).
+    pub steer_unavailable: Option<String>,
 }
 impl From<core::FollowUpList> for FollowUpList {
     fn from(value: core::FollowUpList) -> Self {
@@ -121,6 +126,7 @@ impl From<core::FollowUpList> for FollowUpList {
             conversation_id: value.conversation_id,
             version: value.version,
             follow_ups: value.follow_ups.into_iter().map(Into::into).collect(),
+            steer_unavailable: value.steer_unavailable,
         }
     }
 }
@@ -134,6 +140,8 @@ pub struct FollowUpRequest {
     pub content_digest: String,
     pub mode: FollowUpMode,
     pub choice: Option<AgentChoice>,
+    /// Steer now: hand the text to the running turn at once instead of after it.
+    pub steer: bool,
 }
 impl From<FollowUpRequest> for core::FollowUpRequest {
     fn from(value: FollowUpRequest) -> Self {
@@ -144,6 +152,7 @@ impl From<FollowUpRequest> for core::FollowUpRequest {
             content_digest: value.content_digest,
             mode: value.mode.into(),
             choice: value.choice.map(Into::into),
+            steer: value.steer,
         }
     }
 }

@@ -38,7 +38,6 @@ fn request(
         submission_id: submission_id.to_owned(),
         content_digest: crate::files::digest(draft.body.as_bytes()),
         mode,
-        target_run: None,
         choice: None,
         refinement_id: None,
     }
@@ -161,67 +160,6 @@ fn ask_starts_a_turn_whose_identity_is_the_submission() {
     let action = app.agent_action(&id).unwrap();
     assert_eq!(action.trigger_message_id, receipt.message_id);
     assert_eq!(action.intent, AgentActionIntent::Answer);
-    await_terminal(&app, &id);
-    assert!(
-        app.wait_for_agents_to_stop(Duration::from_secs(10))
-            .unwrap()
-    );
-}
-
-#[test]
-fn an_ended_steering_target_starts_a_new_turn_only_when_allowed() {
-    let fixture = ProposalFixture::new();
-    configure(&fixture);
-    let app = fixture.app();
-    // The fixture's run is Completed: its turn has ended.
-    let draft = reply_draft(&app, &fixture.conversation_id, "Also check the README");
-    let before = app
-        .list_messages(&fixture.conversation_id, 0)
-        .unwrap()
-        .len();
-    let mut refused = request(
-        &draft,
-        &uuid::Uuid::new_v4().to_string(),
-        SubmitMode::Steer {
-            allow_new_turn: false,
-        },
-    );
-    refused.target_run = Some(fixture.run_id.clone());
-    let error = app.submit_and_act(refused).unwrap_err();
-    assert!(
-        matches!(error, WorkbenchError::SteeringTargetEnded(_)),
-        "{error}"
-    );
-    assert_eq!(
-        app.list_messages(&fixture.conversation_id, 0)
-            .unwrap()
-            .len(),
-        before
-    );
-    let kept = app.read_draft(&draft.id).unwrap();
-    assert_eq!(
-        (kept.revision, kept.body.as_str()),
-        (draft.revision, "Also check the README"),
-        "the draft is kept"
-    );
-
-    let id = uuid::Uuid::new_v4().to_string();
-    let mut allowed = request(
-        &draft,
-        &id,
-        SubmitMode::Steer {
-            allow_new_turn: true,
-        },
-    );
-    allowed.target_run = Some(fixture.run_id.clone());
-    let receipt = app.submit_and_act(allowed).unwrap();
-    assert_eq!(
-        receipt.action,
-        SubmitAction::StartedNewTurn {
-            run_id: id.clone(),
-            reason: TurnStartReason::SteeringTargetEnded,
-        }
-    );
     await_terminal(&app, &id);
     assert!(
         app.wait_for_agents_to_stop(Duration::from_secs(10))
