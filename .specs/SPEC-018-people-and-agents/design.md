@@ -157,28 +157,47 @@ No event bus, no new framework, and no new dependency (Q6–Q8 defaults).
   transcript shows "The agent is working… ‹s›" where the answer will appear, from the existing run state; for other
   people's agents the cooking line (§6) fills the same place.
 
-## 5. Requests to another person's agent and steering (REQ-115)
+## 5. Talking to another person's agent and steering (REQ-115, D18)
 
-**Wire**
-- New shared message kind `AgentRequest { target_member, text, action: ask | edit, state }` behind capability
-  `agent-requests`.
-- State changes (`answered`, `dismissed`, `steered`) are host-authored events.
-- A request never carries provider state.
+**Introduction.** A discussion's introduced agents are derived, not stored: an agent is introduced when the
+discussion has a message by its owner addressed to that owner's agent (the `addressed` marker, §4.4). The core owns
+the rule (the `discussions` read model exposes the introduced agents per discussion); the composer only lists what the
+core returns. The host refuses, with a typed error, a tagged message for an agent that is not introduced.
 
-**Owner side**
-- Accepting runs `submit_and_act` locally with the request text and the author attribution. This is the same path as
-  the owner's own Ask or Edit, so D13 holds: only the owner's action starts their agent.
+**Tag target.** `AgentTag` gains a target: your own agent or another person's agent (by person id). One agent tag per
+message. The token is `[@Jana's agent](peer-agent:<person id>)` (§4.1). A message tagged for someone else's agent is
+submitted as a Post with `addressed: { action, agent_owner }`; it never runs anything on the author's machine.
 
-**Steering (D17)**
+**Wire.** Behind capability `agent-requests`, the shared message record carries `addressed.agent_owner`. The owner's
+outcome (`approved`, `declined`, `steered`, `answered`) is an event authored by the agent's owner and relayed by the
+host. A request never carries provider state.
+
+**Owner side.** On receipt of a message addressed to the owner's agent (replica sink or host log apply):
+- The core looks up the policy: the per-person override (stored with the known person, keyed by key pin, in the
+  existing people/trust store; nullable, with a transactional upgrade if a column is needed), otherwise the global
+  agent setting `agent_talk_policy: ask_each_time | without_asking` (default `ask_each_time`).
+- `without_asking`: the core starts the run through `submit_and_act` on the interactive lane with the author's text
+  and attribution and the owner's model selection for that discussion. If the agent is already cooking there, the
+  message is added to the follow-ups (it never steers by itself).
+- `ask_each_time`: the message is a pending approval held in memory and counted in the attention badge. Approve calls
+  the same path; Decline emits `declined`.
+- The core, not the interface, makes this decision, so it also holds when no window shows the discussion.
+
+**Steering (D17).** Unchanged:
 - While the owner's agent cooks in a discussion, every new message there from another person gets "Steer my agent"
   on the owner's side.
 - Choosing it calls the existing steering path (`agent/steering.rs`, SPEC-016 REQ-110 Steer now) with the message
   body prefixed by its author ("From Alex: …").
 - If Steer now is unavailable for the turn, it is added to the owner's follow-ups instead.
 - The owner's choice emits a `steered` event so the author sees "Jana steered her agent with your message".
-- A message tagged for the cooking agent becomes a steer request: the card shows Steer instead of Ask.
 
-**Attention.** Pending requests count in the owner's attention badge alongside join requests (§1).
+**Settings UI.** Settings › Agents: "Let others talk to my agent" (Ask me each time / Without asking). The person card
+(People popover, §1) has "Talk to my agent without asking", showing the inherited value until overridden.
+
+**Attention.** Pending approvals count in the owner's attention badge alongside join requests (§1).
+
+**Privacy.** The owner's agent runs with the owner's checkout and its answer is shared in the discussion. This is
+the owner's opt-in: introduction plus Approve or "Without asking".
 
 ## 6. Cooking and typing (REQ-117, REQ-119)
 
@@ -241,7 +260,7 @@ All of these are negotiated in Hello, which is the first real capability check (
 | Capability | Adds | Without it |
 |---|---|---|
 | `presence-activity` | `PresenceUpdate` / `PresenceEntry` gain `activity: Option<{ discussion, elapsed_ms, waiting_for_owner }>` and `typing: Option<{ discussion }>` with `#[serde(default, skip_serializing_if)]`. The shared message record gains `addressed: Option<ask \| edit>`. | The host strips these fields when encoding for that peer. |
-| `agent-requests` | The `AgentRequest` kind and its events. | The peer is not offered as a request target. |
+| `agent-requests` | `addressed.agent_owner` on shared messages and the owner's outcome events (§5). | The peer is not offered as a tag target; the host strips `agent_owner`. |
 
 `presence_tests.rs` asserts that a maximum-size state with activity and typing fits 8 KiB.
 
