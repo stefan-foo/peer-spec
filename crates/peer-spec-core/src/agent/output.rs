@@ -298,49 +298,29 @@ pub(super) fn schema() -> Value {
     }})
 }
 
-/// The containment policy version from which results carry no edits and their receipts use the
-/// `agent-result-v2` domain (SPEC-016 A2). Contexts recorded under an earlier version keep the
-/// `agent-result` domain, so their retained receipts verify unchanged.
-const RESULT_V2_POLICY_VERSION: i64 = 3;
-
 impl CompletedOutput {
-    /// `digest-v2` of the decoded result, stored as the run's result receipt, in the domain of
-    /// the run's containment `policy_version`: `agent-result-v2` encodes the answer, the optional
-    /// rationale and the optional reconciliation decision; `agent-result` keeps its original
-    /// layout (answer; rationale, no predecessor and no edits; decision), so an answer-only
-    /// receipt retained before SPEC-016 is reproduced byte for byte.
-    fn receipt_digest(&self, policy_version: i64) -> String {
+    /// `digest-v2` of the decoded result in the `agent-result-v2` domain (SPEC-016 A2), stored as
+    /// the run's result receipt: the answer, the optional rationale and the optional
+    /// reconciliation decision. Contexts of earlier policy versions no longer run, so no result is
+    /// committed in the earlier `agent-result` domain.
+    fn receipt_digest(&self) -> String {
         let rationale = self
             .proposal
             .as_ref()
             .map(|proposal| proposal.rationale.as_str());
-        let mut encoder = if policy_version >= RESULT_V2_POLICY_VERSION {
-            let mut encoder = crate::digest::DigestEncoder::new("agent-result-v2");
-            encoder.text(&self.answer).optional_text(rationale);
-            encoder
-        } else {
-            let mut encoder = crate::digest::DigestEncoder::new("agent-result");
-            encoder.text(&self.answer);
-            match rationale {
-                None => {
-                    encoder.optional_text(None);
-                }
-                Some(rationale) => {
-                    encoder
-                        .text(rationale)
-                        .optional_text(None)
-                        .list::<()>(&[], |_, _| {});
-                }
-            }
-            encoder
-        };
-        encoder.optional_text(self.reconciliation_decision.as_ref().map(
-            |decision| match decision {
-                ReconciliationDecision::Compatible => "Compatible",
-                ReconciliationDecision::NeedsClarification => "NeedsClarification",
-                ReconciliationDecision::InsufficientEvidence => "InsufficientEvidence",
-            },
-        ));
+        let mut encoder = crate::digest::DigestEncoder::new("agent-result-v2");
+        encoder
+            .text(&self.answer)
+            .optional_text(rationale)
+            .optional_text(
+                self.reconciliation_decision
+                    .as_ref()
+                    .map(|decision| match decision {
+                        ReconciliationDecision::Compatible => "Compatible",
+                        ReconciliationDecision::NeedsClarification => "NeedsClarification",
+                        ReconciliationDecision::InsufficientEvidence => "InsufficientEvidence",
+                    }),
+            );
         encoder.finish()
     }
 
@@ -446,17 +426,53 @@ fn derive_turn(core: &CoreState, run: &AgentRun) -> Result<Option<TurnDerivation
     }))
 }
 
-/// Commits a completed result. The turn's change is derived from its workspace beforehand without
-/// the writer; a derivation error surfaces only where publication needs it, so exact replays still
-/// succeed. Answer, run, derived proposal and the workspace's settled state then share one short
-/// transaction, in which the core decides what to publish and its predecessor (DD-03). Captured
-/// automatic approval then uses the checked source journal without the writer; exact replays never
-/// reapply source.
+/// How a result commit ends before anything new is committed: `Ok(true)` for an exact replay of
+/// the run's retained result; a conflict for a different retained result or a stopped run;
+/// `Ok(false)` when the result is still to be committed.
+fn settled(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+    digest: &str,
+) -> Result<bool, WorkbenchError> {
+    let prior: Option<String> = connection
+        .query_row(
+            "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(prior) = prior {
+        if prior != digest {
+            return Err(WorkbenchError::Conflict(
+                "This run already retains a different completed result.".into(),
+            ));
+        }
+        return Ok(true);
+    }
+    if persistence::cancellation_requested(connection, run_id)? {
+        return Err(WorkbenchError::Conflict(
+            "The run was stopped before its terminal result committed.".into(),
+        ));
+    }
+    Ok(false)
+}
+
+/// Commits a completed result. An exact replay or a stopped run ends before the workspace is
+/// walked; otherwise the turn's change is derived from its workspace without the writer, and a
+/// derivation error surfaces only where publication needs it. Answer, run, derived proposal and
+/// the workspace's settled state then share one short transaction, which checks the replay and
+/// stop again and in which the core decides what to publish and its predecessor (DD-03).
+/// Captured automatic approval then uses the checked source journal without the writer; exact
+/// replays never reapply source.
 pub(super) fn commit(
     core: &CoreState,
     run: &AgentRun,
     output: &CompletedOutput,
 ) -> Result<(), WorkbenchError> {
+    let digest = output.receipt_digest();
+    if settled(&*core.reads()?, &run.run_id, &digest)? {
+        return Ok(());
+    }
     let derived = derive_turn(core, run);
     let (mut completed, identity, proposal_id) = {
         let state = core.writer()?;
@@ -464,29 +480,8 @@ pub(super) fn commit(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let digest = output.receipt_digest(super::continuity::policy_version(
-            &transaction,
-            &run.context_id,
-        )?);
-        let prior: Option<String> = transaction
-            .query_row(
-                "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
-                [&run.run_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(prior) = prior {
-            if prior != digest {
-                return Err(WorkbenchError::Conflict(
-                    "This run already retains a different completed result.".into(),
-                ));
-            }
+        if settled(&transaction, &run.run_id, &digest)? {
             return Ok(());
-        }
-        if persistence::cancellation_requested(&transaction, &run.run_id)? {
-            return Err(WorkbenchError::Conflict(
-                "The run was stopped before its terminal result committed.".into(),
-            ));
         }
         let saved = persistence::load(&transaction, &run.run_id)?
             .ok_or_else(|| unavailable("The result has no admitted provider run."))?;
@@ -567,8 +562,13 @@ pub(super) fn commit(
                     ));
                 }
                 completed.excluded_files = derivation.excluded;
-                super::workspace::plan(&transaction, run, derivation.proposal)?
-                    .map(|plan| (proposal_id, plan))
+                super::workspace::plan(
+                    &transaction,
+                    run,
+                    derivation.proposal,
+                    identity.selected_refinement_proposal_id.as_deref(),
+                )?
+                .map(|plan| (proposal_id, plan))
             }
             None => None,
         };
@@ -1187,7 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn capture_rejects_mixed_inventory_then_retries_with_new_output_identity_and_prior_versions() {
+    fn capture_takes_a_new_output_identity_and_names_prior_versions() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let prior = fixture.propose(&app);
@@ -1201,24 +1201,7 @@ mod tests {
             skills_enabled: true,
             debug_diagnostics: false,
         };
-        let path = fixture.root.join("spec/README.md");
-        super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move || {
-                std::fs::write(path, "# Changed during capture\n").unwrap()
-            }))
-        });
         let state = app.writer().unwrap();
-        assert!(matches!(
-            super::super::capture::prepare(
-                &state,
-                &fixture.conversation_id,
-                1,
-                &run_id,
-                &configuration
-            ),
-            Err(WorkbenchError::Conflict(_))
-        ));
-        assert!(!fixture.root.join("state/agent-runs").join(&run_id).exists());
         let capture = super::super::capture::prepare(
             &state,
             &fixture.conversation_id,
@@ -1237,10 +1220,6 @@ mod tests {
             prior.summary.proposal_id
         );
         assert_eq!(manifest["prior_proposals_omitted"], 0);
-        assert_eq!(
-            std::fs::read_to_string(capture.directory.join("specification/README.md")).unwrap(),
-            "# Changed during capture\n"
-        );
     }
 
     #[test]
@@ -1473,31 +1452,6 @@ mod tests {
             schema["properties"]["proposal"]["anyOf"][1]["additionalProperties"],
             json!(false)
         );
-    }
-
-    /// A2: contexts recorded under an earlier policy keep the `agent-result` domain, whose
-    /// answer-only receipts are unchanged; from policy 3 receipts use `agent-result-v2`.
-    #[test]
-    fn receipt_domain_follows_the_policy_version() {
-        let answer = CompletedOutput::parse(r#"{"answer":"Ready","proposal":null}"#).unwrap();
-        let mut retained = crate::digest::DigestEncoder::new("agent-result");
-        retained
-            .text("Ready")
-            .optional_text(None)
-            .optional_text(None);
-        assert_eq!(answer.receipt_digest(2), retained.finish());
-        let mut current = crate::digest::DigestEncoder::new("agent-result-v2");
-        current
-            .text("Ready")
-            .optional_text(None)
-            .optional_text(None);
-        assert_eq!(
-            answer.receipt_digest(RESULT_V2_POLICY_VERSION),
-            current.finish()
-        );
-        let proposed = proposed();
-        assert_ne!(proposed.receipt_digest(2), proposed.receipt_digest(3));
-        assert_ne!(proposed.receipt_digest(3), answer.receipt_digest(3));
     }
 }
 

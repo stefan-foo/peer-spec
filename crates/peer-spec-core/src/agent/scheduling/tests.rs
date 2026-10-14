@@ -797,14 +797,9 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
             .unwrap()
     );
     let second = action_tests::await_terminal(&app, &second.run_id);
-    let captured = fixture
-        .root
-        .join("state/agent-runs")
-        .join(&second.run_id)
-        .join("capture/specification/README.md");
     assert_eq!(
-        std::fs::read_to_string(captured).unwrap(),
-        "# First saved result\r\nCafé 🚀\r\n"
+        captured_digest(&fixture, &second.run_id, "README.md"),
+        crate::files::digest("# First saved result\r\nCafé 🚀\r\n".as_bytes())
     );
 }
 #[test]
@@ -1180,15 +1175,8 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     let mut child = app.agent_run(&replacement).unwrap();
     assert_ne!(child.context_id, run.context_id);
     assert_eq!(
-        std::fs::read_to_string(
-            fixture
-                .root
-                .join("state/agent-runs")
-                .join(&replacement)
-                .join("capture/specification/README.md")
-        )
-        .unwrap(),
-        "# Competing title\r\nCafé 🚀\r\n"
+        captured_digest(&fixture, &replacement, "README.md"),
+        crate::files::digest("# Competing title\r\nCafé 🚀\r\n".as_bytes())
     );
     let manifest: String = db
         .query_row(
@@ -1386,7 +1374,7 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
         .unwrap();
     let (paused, pause) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
-    capture::AFTER_SOURCE_COPY.with(|hook| {
+    capture::AFTER_SOURCES_FROZEN.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             paused.send(()).unwrap();
             released
@@ -1672,15 +1660,8 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
         AgentCaptureState::Ready { .. }
     ));
     assert_eq!(
-        std::fs::read_to_string(
-            fixture
-                .root
-                .join("state/agent-runs")
-                .join(&dependent.run_id)
-                .join("capture/specification/README.md")
-        )
-        .unwrap(),
-        "# Bypassed result\r\nCafé 🚀\r\n"
+        captured_digest(&fixture, &dependent.run_id, "README.md"),
+        crate::files::digest("# Bypassed result\r\nCafé 🚀\r\n".as_bytes())
     );
 }
 
@@ -1693,7 +1674,7 @@ fn scheduling_run_now_paused_cancellation_and_recovery_settle_without_replay() {
         app.scheduling.stop_and_join().unwrap();
         let (paused, pause) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel();
-        capture::AFTER_SOURCE_COPY.with(|hook| {
+        capture::AFTER_SOURCES_FROZEN.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {
                 paused.send(()).unwrap();
                 released
@@ -2017,6 +1998,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             Some(capture::WorkspaceContext {
                 path: fixture.root.join("workspace"),
                 notes: Vec::new(),
+                base: Vec::new(),
             }),
             &Cancellation::new(),
             &|| Ok(()),
@@ -2032,7 +2014,7 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
         );
         assert!(
             capture
-                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
                 .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
@@ -3345,7 +3327,7 @@ fn scheduling_session_controls_owned_stop_cancels_capture_before_provider_and_ho
     unpause_without_dispatch(&app, &fixture.specification_id);
     let (arrived, capture_paused) = std::sync::mpsc::channel();
     let (release, capture_release) = std::sync::mpsc::channel();
-    capture::AFTER_SOURCE_COPY.with(|hook| {
+    capture::AFTER_SOURCES_FROZEN.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             arrived.send(()).unwrap();
             capture_release
@@ -3809,4 +3791,27 @@ mod revision_dispatch {
             dispatch::HeadClaim::Wait
         ));
     }
+}
+
+/// The digest the run's frozen context records for `path`: its workspace base (SPEC-016 DD-02),
+/// which the capture keeps as `sources` without copying the specification.
+fn captured_digest(fixture: &ProposalFixture, run_id: &str, path: &str) -> String {
+    let manifest: String = fixture
+        .database()
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["relative_path"] == path)
+        .unwrap()["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }

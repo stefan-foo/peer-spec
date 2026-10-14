@@ -117,15 +117,15 @@ fn rejection_and_revised_versions_never_rewrite_earlier_evidence_or_source() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let original = fixture.propose(&app);
-    let revised = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            Some(original.summary.proposal_id.clone()),
-            "Revised explanation",
-            fixture.edits(),
-        )
-        .unwrap();
+    let revised = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        Some(original.summary.proposal_id.clone()),
+        "Revised explanation",
+        fixture.edits(),
+    )
+    .unwrap();
     app.reject_proposal(
         &original.summary.proposal_id,
         &original.summary.group_digest,
@@ -157,7 +157,8 @@ fn rejection_and_revised_versions_never_rewrite_earlier_evidence_or_source() {
         "enabled: false\n"
     );
     assert!(matches!(
-        app.publish_run_proposal(
+        crate::review::test_support::publish_edits(
+            &app,
             &fixture.run_id,
             &original.summary.proposal_id,
             None,
@@ -204,55 +205,6 @@ fn unrelated_new_files_and_same_bytes_atomic_saves_allow_acceptance() {
             "enabled: true\n"
         );
     }
-}
-
-#[test]
-fn unsupported_paths_overlap_and_wrong_capture_are_rejected_before_publication() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    for name in ["../outside.md", "/tmp/outside.md", "created.md"] {
-        let mut edits = fixture.edits();
-        edits[0].relative_path = name.into();
-        assert!(
-            app.publish_run_proposal(
-                &fixture.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                None,
-                "Invalid path",
-                edits
-            )
-            .is_err()
-        );
-    }
-    let mut edits = fixture.edits();
-    edits.push(edits[0].clone());
-    assert!(
-        app.publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Overlap",
-            edits
-        )
-        .is_err()
-    );
-    let mut edits = fixture.edits();
-    edits[0].expected_revision = "wrong".into();
-    assert!(matches!(
-        app.publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Wrong base",
-            edits
-        ),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    assert!(
-        app.list_proposals(&fixture.conversation_id, 0)
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[test]
@@ -352,7 +304,19 @@ fn external_edit_between_file_exchanges_keeps_partial_result_reserved_across_res
         std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
         "# Revised\r\nCafé 🚀\r\n"
     );
-    let fresh = fixture.propose(&app);
+    let fresh = super::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Revise the retained text",
+        vec![ProposedEdit {
+            relative_path: "rules.yaml".into(),
+            expected_revision: crate::files::digest(b"external: retained\n"),
+            after_source: "enabled: true\n".into(),
+        }],
+    )
+    .unwrap();
     assert!(matches!(
         fixture.accept(&app, &fresh),
         Err(WorkbenchError::RecoveryRequired(_))

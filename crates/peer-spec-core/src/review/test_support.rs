@@ -61,11 +61,9 @@ impl ProposalFixture {
             .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
             .unwrap();
         let run_id = uuid::Uuid::new_v4().to_string();
-        let capture = root
-            .join("state/agent-runs")
-            .join(&run_id)
-            .join("capture/specification");
-        std::fs::create_dir_all(&capture).unwrap();
+        // A captured run's folder, as a real capture leaves it (without a specification copy).
+        std::fs::create_dir_all(root.join("state/agent-runs").join(&run_id).join("capture"))
+            .unwrap();
         let descriptor = files::open_root(&root.join("spec"), None).unwrap();
         let mut sources = Vec::new();
         for name in ["README.md", "rules.yaml"] {
@@ -76,7 +74,6 @@ impl ProposalFixture {
                 &Cancellation::new(),
             )
             .unwrap();
-            std::fs::write(capture.join(name), &file.bytes).unwrap();
             sources.push(SourceEntry {
                 relative_path: name.into(),
                 digest: files::digest(&file.bytes),
@@ -221,7 +218,8 @@ impl ProposalFixture {
     }
 
     pub(crate) fn propose(&self, app: &Workbench) -> ProposalDetail {
-        app.publish_run_proposal(
+        publish_edits(
+            app,
             &self.run_id,
             &uuid::Uuid::new_v4().to_string(),
             None,
@@ -255,6 +253,83 @@ impl Drop for ProposalFixture {
             panic!("{}: {error}", self.root.display());
         }
     }
+}
+
+/// Publishes `edits` as a proposal of the completed Request edit run `run_id` through the derived
+/// publication path ([`publish_derived`], SPEC-016 DD-03), as if the run's turn had made them in
+/// its workspace: each edit is a `Modified` entry against the current file, which must still be at
+/// its `expected_revision` (`Conflict` otherwise). For tests that need several proposals of one
+/// run or exact texts; [`ProposalFixture::propose_workspace`] derives from a real workspace.
+pub(crate) fn publish_edits(
+    app: &Workbench,
+    run_id: &str,
+    proposal_id: &str,
+    predecessor_id: Option<String>,
+    rationale: &str,
+    edits: Vec<ProposedEdit>,
+) -> Result<ProposalDetail, WorkbenchError> {
+    let run = app.agent_run(run_id)?;
+    let specification_id = run.require_specification()?.to_owned();
+    let row = crate::specification(&app.core.catalog(), &specification_id)?;
+    let root_identity = crate::storage::spec_identity(&*app.core.reads()?, &specification_id)?;
+    let root = files::open_root(std::path::Path::new(&row.path), Some(&root_identity))?;
+    let objects = app.core.objects();
+    let mut inventory = Vec::new();
+    let mut entries = Vec::new();
+    for edit in edits {
+        let current = files::read_verified_file_with_cancellation(
+            &root,
+            &SpecPath::parse(&edit.relative_path)?,
+            files::TEXT_LIMIT,
+            &Cancellation::new(),
+        )?;
+        let digest = files::digest(&current.bytes);
+        if digest != edit.expected_revision {
+            return Err(WorkbenchError::Conflict(
+                "The edit does not name the current file revision.".into(),
+            ));
+        }
+        objects.install(&digest, &current.bytes)?;
+        entries.push(replacement(
+            objects,
+            edit.relative_path.clone(),
+            &digest,
+            &current.bytes,
+            &edit.after_source,
+        )?);
+        inventory.push(SourceEntry {
+            relative_path: edit.relative_path,
+            digest,
+            identity: current.identity,
+            size: current.bytes.len(),
+        });
+    }
+    inventory.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
+    let id = {
+        let state = app.writer()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let id = publish_derived(
+            &transaction,
+            DerivedPublication {
+                run_id: run_id.into(),
+                proposal_id: proposal_id.into(),
+                predecessor_id,
+                rationale: rationale.into(),
+                root_identity,
+                inventory,
+                entries,
+            },
+        )?;
+        transaction.commit()?;
+        crate::conversations::publish_groups(
+            &state,
+            &crate::conversations::DiscussionOwner::specification(specification_id),
+            Some(&run.conversation_id),
+        )?;
+        id
+    };
+    app.read_proposal(&id)
 }
 
 /// The journal step that starts replacing one file on this platform: the exchange intent, or the
