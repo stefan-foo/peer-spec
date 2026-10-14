@@ -9,8 +9,12 @@
 //! - Main-conversation `assistant` usage and the `result` line's `modelUsage` are kept for the
 //!   turn's context usage report, before any other handling of the line (SPEC-012 D6);
 //!   `rate_limit_event` reports a limit bucket ([`Line::RateLimit`]).
+//! - The main conversation's `assistant` message calling the structured-output tool starts the
+//!   final answer ([`Line::Answering`]).
+//! - `command_lifecycle` reports a streamed user message starting or being dropped
+//!   ([`Line::Message`], `msg_lifecycle_v1`; SPEC-016 DD-13a).
 //! - `result` ends the turn ([`Finished`]).
-//! - `control_response` acknowledges an interrupt; everything else is ignored.
+//! - `control_response` acknowledges an interrupt or a cancel; everything else is ignored.
 use super::invocation::PERMISSION_MODE;
 use super::usage::{self, RequestUsage};
 use crate::WorkbenchError;
@@ -36,12 +40,30 @@ pub(super) enum Line {
     WorkSteps(Vec<StepUpdate>),
     /// A `rate_limit_event` the account's limits record (SPEC-012 D6).
     RateLimit(LimitBucket),
+    /// The model calls the structured-output tool: the final answer is being written.
+    Answering,
+    /// A user message streamed into the turn, identified by the `uuid` it was sent with.
+    Message {
+        uuid: String,
+        progress: MessageProgress,
+    },
     Finished(Finished),
-    /// A control response to the request with this identity.
+    /// A control response to the request with this identity; `cancelled` is a cancel's outcome.
     ControlResponse {
         request_id: String,
+        cancelled: Option<bool>,
     },
     Other,
+}
+
+/// What `command_lifecycle` reported for a streamed user message; `queued` and `completed` are
+/// not decisions and decode as [`Line::Other`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum MessageProgress {
+    /// The model takes it in the running turn: the delivery evidence.
+    Started,
+    /// It was cancelled, discarded or refused before it started.
+    Dropped,
 }
 
 /// The verified session-start report.
@@ -65,6 +87,8 @@ pub(super) struct Finished {
     pub output: Option<String>,
     /// Why the turn ended (`completed`, `aborted_streaming`, ...), when reported.
     pub terminal_reason: Option<String>,
+    /// The streamed user messages the turn took, by their `uuid`.
+    pub user_message_uuids: Vec<String>,
 }
 
 /// What `system/init` must report for this turn.
@@ -121,6 +145,30 @@ impl Stream {
                     Line::Other
                 })
             }
+            Some("assistant")
+                if value["parent_tool_use_id"].is_null()
+                    && value["message"]["content"]
+                        .as_array()
+                        .is_some_and(|blocks| {
+                            blocks.iter().any(|block| {
+                                block["type"] == "tool_use" && block["name"] == STRUCTURED_OUTPUT
+                            })
+                        }) =>
+            {
+                Ok(Line::Answering)
+            }
+            Some("command_lifecycle") => Ok(match value["state"].as_str() {
+                Some("started") => MessageProgress::Started,
+                Some("cancelled" | "discarded" | "refused") => MessageProgress::Dropped,
+                _ => return Ok(Line::Other),
+            })
+            .map(|progress| Line::Message {
+                uuid: value["command_uuid"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                progress,
+            }),
             Some("result") => finished(value).map(Line::Finished),
             Some("rate_limit_event") => {
                 Ok(usage::rate_limit(value).map_or(Line::Other, Line::RateLimit))
@@ -130,6 +178,7 @@ impl Stream {
                     .as_str()
                     .unwrap_or_default()
                     .to_owned(),
+                cancelled: value["response"]["response"]["cancelled"].as_bool(),
             }),
             _ => Ok(Line::Other),
         }
@@ -480,6 +529,16 @@ fn finished(value: &Value) -> Result<Finished, WorkbenchError> {
         session_id,
         output,
         terminal_reason: value["terminal_reason"].as_str().map(str::to_owned),
+        user_message_uuids: value["user_message_uuids"]
+            .as_array()
+            .map(|uuids| {
+                uuids
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default(),
     })
 }
 

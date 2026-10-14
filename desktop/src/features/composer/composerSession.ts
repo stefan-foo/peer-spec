@@ -598,7 +598,7 @@ export class ComposerSession {
   }
 
   private freeze(kind: SendKind): FrozenSubmission {
-    const { mode, model, activeRunId } = this.current;
+    const { mode, model, state } = this.current;
     // While the discussion's own turn is in progress the message waits for it as a follow-up, or
     // steers it when asked to; a steer that arrives after the turn ended starts the next turn.
     const duringTurn = steersTurn(this.current);
@@ -606,7 +606,7 @@ export class ComposerSession {
     const submitMode: SubmitMode = steers ? { Steer: { allow_new_turn: true } } : submitModeOf(mode);
     return {
       mode: submitMode,
-      targetRun: steers ? activeRunId : null,
+      targetRun: steers ? (state?.turn_run_id ?? null) : null,
       followUp: duringTurn && !steers ? followUpModeOf(mode) : null,
       choice:
         mode === "comment" || model === null

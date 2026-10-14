@@ -54,7 +54,7 @@ fn facts(mode: DiscussionComposerMode, effective: EditingMode) -> ComposerFacts 
         effective_mode: effective,
         worker_override: None,
         waiting_job_id: None,
-        has_active_personal_run: false,
+        turn_run_id: None,
         provider: discovered(),
     }
 }
@@ -152,7 +152,7 @@ fn the_mode_change_reason_wins_over_a_provider_reason() {
 #[test]
 fn a_turn_in_progress_is_steered_without_a_provider_check() {
     let mut facts = facts(Ask, ParallelSessions);
-    facts.has_active_personal_run = true;
+    facts.turn_run_id = Some("run".into());
     facts.provider = Provider::NotConfigured;
     assert_eq!(compose(&facts).send_unavailable, None);
     // Agent mode in a Parallel specification steers its running session as well.

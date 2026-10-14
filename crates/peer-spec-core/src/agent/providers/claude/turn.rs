@@ -12,13 +12,22 @@
 //!    now holds and the run's containment record.
 //! 5. A stop sends Claude Code's interrupt control request, waits a short grace for its `result`,
 //!    then the process tree ends; the run settles as Stopped.
+//! 6. Steer now (SPEC-016 DD-13a): a session that reports message lifecycle events
+//!    (`msg_lifecycle_v1`) registers its live turn; each claimed steering request is written to
+//!    the open stdin as a user message with the request id as its `uuid` and `priority: "next"`,
+//!    so the model takes it at its next tool boundary without an interrupt. Its `started`
+//!    lifecycle event (or its `uuid` in `result.user_message_uuids`) is the delivery evidence;
+//!    `cancelled`, `discarded` or `refused` returns it to the list. When the final answer starts,
+//!    each message not started yet is cancelled (`cancel_async_message`), and at `result` the turn
+//!    waits a short grace for the outcomes. A cancel not confirmed, or a start after `result`,
+//!    leaves the request `Sending`, which the terminal save makes `Uncertain`: never re-sent.
 //!
 //! The terminal output goes through the neutral [`FinalOutput`] path. Clarifying questions arrive
-//! as prose in the answer (E8 end-and-resume is a later increment); the run's command channel is
-//! drained and ignored, because no question or steering reaches a Claude Code turn.
+//! as prose in the answer (E8 end-and-resume is a later increment); answer commands on the run's
+//! channel are ignored, because no question form reaches a Claude Code turn.
 use super::executable;
 use super::invocation::{CONTRACT_VERSION, Grant, Invocation, Session};
-use super::stream::{Expected, Line, Stream};
+use super::stream::{Expected, Line, MessageProgress, Stream};
 use crate::agent::policy::{
     ContainmentPolicy, ContainmentProperty, Enforcement, Integration, IntegrationRecord,
     IntegrationState, PropertyRecord, RunContainment, ToolClass,
@@ -26,8 +35,9 @@ use crate::agent::policy::{
 use crate::agent::providers::process::ProviderProcess;
 use crate::agent::runner::{Command, persist};
 use crate::agent::{
-    AgentConfiguration, AgentRun, AgentRunStatus, ModelRef, ProviderKind, capture::Capture,
-    continuity, output::FinalOutput, persistence, stop::StopCheckpoint, unavailable,
+    AgentConfiguration, AgentRun, AgentRunStatus, AgentSteeringStatus, Capability, ModelRef,
+    ProviderKind, capture::Capture, continuity, output::FinalOutput, persistence, steering,
+    stop::StopCheckpoint, unavailable,
 };
 use crate::{Cancellation, CoreState, WorkbenchError};
 use serde_json::{Value, json};
@@ -40,6 +50,10 @@ const INIT_TIMEOUT: Duration = Duration::from_secs(120);
 const INTERRUPT_GRACE: Duration = Duration::from_secs(5);
 /// Live run snapshots are persisted at most this often while only the preview changes.
 const SNAPSHOT_INTERVAL: Duration = Duration::from_secs(1);
+/// How often the turn looks for steering requests whose wake-up was lost (C-06).
+const STEERING_RECHECK: Duration = Duration::from_secs(1);
+/// How long a finished turn waits for the outcome of cancelling messages that did not start.
+const CANCEL_GRACE: Duration = Duration::from_secs(5);
 
 /// Runs one admitted Claude Code turn of `run` to its completed output.
 pub(in crate::agent) fn turn(
@@ -156,6 +170,7 @@ pub(in crate::agent) fn turn(
         last_persisted: Instant::now(),
         dirty: false,
         interrupt: None,
+        steering: Steering::default(),
     };
     let result = live.drive(state, run, configuration, capture, stop, commands);
     if result.is_err() && run.provisional_text != live.stream.preview() {
@@ -285,6 +300,27 @@ struct Live<'a> {
     dirty: bool,
     /// When the interrupt was sent, with the stop that caused it.
     interrupt: Option<(Instant, WorkbenchError)>,
+    steering: Steering,
+}
+
+/// The messages steered into the running turn that are not decided yet (SPEC-016 DD-13a). The
+/// durable `agent_steering` rows stay the source of truth; this tracks only what this process was
+/// sent.
+#[derive(Default)]
+struct Steering {
+    /// The session reported message lifecycle events and its live turn is registered.
+    enabled: bool,
+    /// A wake-up arrived; claim queued requests now instead of at the re-check.
+    wanted: bool,
+    last_check: Option<Instant>,
+    /// Sent and neither started nor dropped yet, by request id (the message's `uuid`).
+    sent: Vec<String>,
+    /// Cancel control requests awaiting their response, by control request id → request id.
+    cancels: Vec<(String, String)>,
+    /// The final answer started: nothing more is sent, and what did not start is cancelled.
+    closed: bool,
+    /// The `result` arrived: a message starting now runs after the turn and is not delivered.
+    ended: bool,
 }
 
 impl Live<'_> {
@@ -301,8 +337,12 @@ impl Live<'_> {
         let mut initialized = false;
         loop {
             self.work_steps.flush_due(state, &run.run_id)?;
-            // No question or steering reaches a Claude Code turn; wake-ups are dropped.
-            while commands.try_recv().is_ok() {}
+            // Answer commands are dropped: no question form reaches a Claude Code turn.
+            while let Ok(command) = commands.try_recv() {
+                if matches!(command, Command::Steering) {
+                    self.steering.wanted = true;
+                }
+            }
             if let Some((sent, _)) = &self.interrupt {
                 if sent.elapsed() >= INTERRUPT_GRACE {
                     return Err(self.stopped());
@@ -317,6 +357,7 @@ impl Live<'_> {
                 )));
             }
             self.flush(state, run)?;
+            self.deliver(state, run)?;
             let line = match self
                 .process
                 .receiver
@@ -350,7 +391,7 @@ impl Live<'_> {
                         return Err(unavailable("Claude Code started its session twice."));
                     }
                     initialized = true;
-                    self.started(state, run, capture)?;
+                    self.started(state, run, capture, &init.capabilities)?;
                     run.effective_model = Some(ModelRef {
                         provider: ProviderKind::ClaudeCode,
                         model_id: init.model,
@@ -387,6 +428,7 @@ impl Live<'_> {
                     }
                     // Also an error result reports what the session holds now.
                     self.record_usage(state, run, configuration)?;
+                    self.settle_steering(state, run, &finished.user_message_uuids)?;
                     let Some(output) = finished.output.filter(|_| !finished.is_error) else {
                         return Err(unavailable(&format!(
                             "Claude Code ended the turn with {}{}. Retained output is provisional.",
@@ -399,18 +441,28 @@ impl Live<'_> {
                     };
                     return FinalOutput::parse(&output, self.creation);
                 }
-                Line::ControlResponse { .. } | Line::Other => {}
+                Line::Answering => self.close_steering(),
+                Line::Message { uuid, progress } => {
+                    self.message_progress(state, run, &uuid, progress)?;
+                }
+                Line::ControlResponse {
+                    request_id,
+                    cancelled,
+                } => self.cancel_response(state, run, &request_id, cancelled)?,
+                Line::Other => {}
             }
         }
     }
 
     /// Records a verified session start: binds a new session, records which posted messages the
-    /// session now holds (clearing the fence) and the run's containment record.
+    /// session now holds (clearing the fence), the run's containment record, and whether the
+    /// session takes steered messages (its live turn, else the reason Steer now is disabled).
     fn started(
         &mut self,
         state: &Arc<CoreState>,
         run: &AgentRun,
         capture: &Capture,
+        capabilities: &[String],
     ) -> Result<(), WorkbenchError> {
         let guard = state
             .writer()
@@ -432,7 +484,19 @@ impl Live<'_> {
                 integrations(),
             ),
         )?;
+        let listed = steering::record_session(
+            &transaction,
+            run,
+            capabilities,
+            self.session.id(),
+            &run.run_id,
+        )?;
         transaction.commit()?;
+        if listed {
+            crate::agent::publish_follow_ups(&guard, &run.conversation_id)?;
+        }
+        self.steering.enabled =
+            ProviderKind::ClaudeCode.steer_turn(capabilities) == Capability::Available;
         // A resumed session continues from here on, like a bound new one.
         self.session = Session::Resume(self.session.id().to_owned());
         Ok(())
@@ -471,6 +535,211 @@ impl Live<'_> {
         self.dirty = false;
         self.last_persisted = Instant::now();
         Ok(())
+    }
+
+    /// Claims the queued steering requests (after a wake-up, or at the re-check) and writes each
+    /// to stdin as a user message for the next tool boundary. A message that could not be written
+    /// is `Uncertain`: part of it may have reached Claude Code.
+    fn deliver(&mut self, state: &Arc<CoreState>, run: &AgentRun) -> Result<(), WorkbenchError> {
+        if !self.steering.enabled || self.steering.closed || self.interrupt.is_some() {
+            return Ok(());
+        }
+        if !self.steering.wanted
+            && self
+                .steering
+                .last_check
+                .is_none_or(|checked| checked.elapsed() >= STEERING_RECHECK)
+        {
+            self.steering.last_check = Some(Instant::now());
+            let reads = state.reads()?;
+            self.steering.wanted = steering::has_queued(&reads, &run.run_id)?;
+        }
+        if !std::mem::take(&mut self.steering.wanted) {
+            return Ok(());
+        }
+        loop {
+            let delivery = {
+                let guard = state
+                    .writer()
+                    .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+                let delivery = steering::claim(&guard.store.connection, &run.run_id)?;
+                if delivery.is_some() {
+                    persistence::publish_run(&guard, &run.run_id)?;
+                }
+                delivery
+            };
+            let Some(delivery) = delivery else {
+                return Ok(());
+            };
+            if delivery.thread_id != self.session.id() || delivery.turn_id != run.run_id {
+                return Err(unavailable(
+                    "Steering belongs to a different provider turn.",
+                ));
+            }
+            let id = delivery.receipt.request_id;
+            let message = json!({
+                "type": "user",
+                "uuid": id,
+                "priority": "next",
+                "message": {"role": "user", "content": [{"type": "text", "text": delivery.body}]},
+                "parent_tool_use_id": null,
+                "session_id": "",
+            });
+            match self.process.send(&message, &Cancellation::new()) {
+                Ok(()) => self.steering.sent.push(id),
+                Err(error) => {
+                    let detail = format!(
+                        "Claude Code may not have received this message ({error}). It will not be resent."
+                    );
+                    self.settle(state, run, &id, AgentSteeringStatus::Uncertain, &detail)?;
+                }
+            }
+        }
+    }
+
+    /// The final answer started: no more messages are sent, and each sent message that did not
+    /// start is cancelled. A cancel that cannot be sent is decided at the terminal save.
+    fn close_steering(&mut self) {
+        self.steering.closed = true;
+        for id in &self.steering.sent {
+            if self.steering.cancels.iter().any(|(_, sent)| sent == id) {
+                continue;
+            }
+            let request_id = format!("cancel-{id}");
+            let request = json!({"type": "control_request", "request_id": request_id,
+                "request": {"subtype": "cancel_async_message", "message_uuid": id}});
+            if self.process.send(&request, &Cancellation::new()).is_ok() {
+                self.steering.cancels.push((request_id, id.clone()));
+            }
+        }
+    }
+
+    /// A lifecycle event of a sent message: `started` delivers it (after `result` it runs after
+    /// the turn, so it is `Uncertain`); dropped returns it to the list.
+    fn message_progress(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        uuid: &str,
+        progress: MessageProgress,
+    ) -> Result<(), WorkbenchError> {
+        let Some(index) = self.steering.sent.iter().position(|id| id == uuid) else {
+            return Ok(());
+        };
+        let id = self.steering.sent.remove(index);
+        match progress {
+            MessageProgress::Started if self.steering.ended => self.settle(
+                state,
+                run,
+                &id,
+                AgentSteeringStatus::Uncertain,
+                steering::ENDED_UNCONFIRMED,
+            ),
+            MessageProgress::Started => {
+                self.settle(state, run, &id, AgentSteeringStatus::Delivered, "")
+            }
+            MessageProgress::Dropped => self.settle(
+                state,
+                run,
+                &id,
+                AgentSteeringStatus::Rejected,
+                steering::RETURNED,
+            ),
+        }
+    }
+
+    /// The response to a cancel: a confirmed cancel returns the message to the list; otherwise it
+    /// stays sent until its lifecycle or the terminal save decides it.
+    fn cancel_response(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        request_id: &str,
+        cancelled: Option<bool>,
+    ) -> Result<(), WorkbenchError> {
+        let Some(index) = self
+            .steering
+            .cancels
+            .iter()
+            .position(|(sent, _)| sent == request_id)
+        else {
+            return Ok(());
+        };
+        let (_, id) = self.steering.cancels.remove(index);
+        if cancelled == Some(true) {
+            self.message_progress(state, run, &id, MessageProgress::Dropped)?;
+        }
+        Ok(())
+    }
+
+    /// At `result`: the messages the turn took are delivered; the others are cancelled, and the
+    /// turn waits up to [`CANCEL_GRACE`] for those outcomes. Lines other than lifecycle events and
+    /// control responses after `result` belong to no turn of Peer Spec's and are not read.
+    fn settle_steering(
+        &mut self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        taken: &[String],
+    ) -> Result<(), WorkbenchError> {
+        for uuid in taken {
+            self.message_progress(state, run, uuid, MessageProgress::Started)?;
+        }
+        self.steering.ended = true;
+        self.close_steering();
+        let deadline = Instant::now() + CANCEL_GRACE;
+        while !self.steering.cancels.is_empty() {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            let line = match self.process.receiver.recv_timeout(left) {
+                Ok(Ok(line)) => line,
+                Ok(Err(_)) | Err(_) => break,
+            };
+            if !matches!(
+                line["type"].as_str(),
+                Some("command_lifecycle" | "control_response")
+            ) {
+                continue;
+            }
+            let expected = Expected {
+                session_id: self.session.id(),
+                model: "",
+                minimum_version: executable::MINIMUM_VERSION,
+                tools: &[],
+            };
+            match self.stream.line(&line, &expected)? {
+                Line::Message { uuid, progress } => {
+                    self.message_progress(state, run, &uuid, progress)?;
+                }
+                Line::ControlResponse {
+                    request_id,
+                    cancelled,
+                } => self.cancel_response(state, run, &request_id, cancelled)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Records a steering outcome (an empty `detail` records none) and publishes it.
+    fn settle(
+        &self,
+        state: &Arc<CoreState>,
+        run: &AgentRun,
+        id: &str,
+        status: AgentSteeringStatus,
+        detail: &str,
+    ) -> Result<(), WorkbenchError> {
+        let guard = state
+            .writer()
+            .map_err(|_| unavailable("Workbench storage is unavailable."))?;
+        steering::settle(
+            &guard,
+            &run.run_id,
+            id,
+            status,
+            (!detail.is_empty()).then_some(detail),
+        )
     }
 
     /// Sends Claude Code's interrupt control request once; the turn then waits up to

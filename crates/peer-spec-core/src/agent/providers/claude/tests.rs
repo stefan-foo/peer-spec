@@ -1,12 +1,13 @@
 //! Claude Code turns end to end against `fake-claude` (SPEC-010 REQ-070.1): the invocation
 //! contract (SCN-196, SCN-244), streaming and resumption, Stop through the interrupt control
-//! request, the session-start checks (SCN-240, SCN-241), sign-in (SCN-187) and the off switch
-//! (REQ-063.1).
+//! request, the session-start checks (SCN-240, SCN-241), sign-in (SCN-187), the off switch
+//! (REQ-063.1) and Steer now (SPEC-016 SCN-327, SCN-328, SCN-334).
 use super::models::TESTED_VERSION;
 use crate::agent::{
     AgentActionIntent, AgentChoice, AgentConfiguration, AgentRun, AgentRunStatus,
-    ClaudeCodeSettings, ContextState, Enforcement, InstallState, LimitStatus, LimitsRefresh,
-    LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
+    AgentSteeringStatus, ClaudeCodeSettings, ContextState, Enforcement, FollowUpHoldReason,
+    FollowUpMode, FollowUpReceipt, FollowUpRequest, FollowUpState, InstallState, LimitStatus,
+    LimitsRefresh, LimitsSource, LimitsState, ModelRef, ProviderKind, UsageGap,
 };
 use crate::review::test_support::ProposalFixture;
 use crate::test_support::fake_provider;
@@ -765,4 +766,232 @@ fn real_claude_commands_write_only_the_workspace() {
         "the repository write is refused exactly where a command sandbox exists: {result}"
     );
     let _ = std::fs::remove_dir_all(&root);
+}
+
+/// Steer now against a fake Claude Code session (SPEC-016 DD-13a): the turn's session start is
+/// recorded, a follow-up is queued for it and handed over; the follow-up's id and its steering
+/// request's identity.
+fn steer_follow_up(claude: &Claude, run: &AgentRun, text: &str) -> (String, String) {
+    let app = &claude.app;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let recorded: bool = app
+            .writer()
+            .unwrap()
+            .store
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM agent_live_turns WHERE run_id=?1)
+                     OR json_extract(snapshot,'$.steering_unavailable') IS NOT NULL
+                 FROM agent_runs WHERE id=?1",
+                [&run.run_id],
+                |row| row.get(0),
+            )
+            .unwrap();
+        if recorded {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the session start was not recorded"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let draft = app
+        .start_reply_draft(&run.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, text)
+        .unwrap();
+    let receipt = app
+        .queue_follow_up(FollowUpRequest {
+            draft_id: draft.id.clone(),
+            draft_revision: draft.revision,
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            content_digest: crate::files::digest(text.as_bytes()),
+            mode: FollowUpMode::Ask,
+            choice: None,
+        })
+        .unwrap();
+    let FollowUpReceipt::Queued { follow_up_id, .. } = receipt else {
+        panic!("expected a follow-up: {receipt:?}");
+    };
+    let list = app.list_follow_ups(&run.conversation_id).unwrap();
+    let version = list.follow_ups[0].version;
+    let request = app
+        .send_follow_up_now(&follow_up_id, version)
+        .map(|delivery| delivery.submission_id)
+        .unwrap_or_default();
+    (follow_up_id, request)
+}
+
+/// The script of a session that reports message lifecycle events and waits for one message.
+fn lifecycle_script(extra: Value) -> Value {
+    let mut script = json!({"init": {"capabilities": ["interrupt_receipt_v1", "msg_lifecycle_v1"]},
+        "read_messages": 1});
+    for (key, value) in extra.as_object().unwrap() {
+        script[key] = value.clone();
+    }
+    script
+}
+
+/// SCN-327 with Claude Code: the steered row is written into the running turn with its request
+/// identity and `priority: "next"`, and its `started` lifecycle event posts it with the row's id.
+#[test]
+fn scn_327_a_claude_session_takes_a_steered_row_and_posts_it_when_started() {
+    let claude = Claude::new(lifecycle_script(json!({})));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "Also read the tests");
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let sent = lines(&claude.requests)
+        .into_iter()
+        .find(|line| line["uuid"] == json!(request))
+        .expect("the message was written into the turn");
+    assert_eq!(
+        (sent["type"].as_str(), sent["priority"].as_str()),
+        (Some("user"), Some("next"))
+    );
+    assert!(
+        sent["message"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Also read the tests")
+    );
+    assert_eq!(
+        claude.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Delivered
+    );
+    let messages = claude.app.list_messages(&run.conversation_id, 0).unwrap();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message.id == follow_up && message.body == "Also read the tests")
+    );
+    assert!(
+        claude
+            .app
+            .list_follow_ups(&run.conversation_id)
+            .unwrap()
+            .follow_ups
+            .is_empty()
+    );
+}
+
+/// SCN-328 with Claude Code: a session without `msg_lifecycle_v1` takes no message; Steer now is
+/// refused with the listed reason and the row keeps waiting.
+#[test]
+fn scn_328_a_claude_session_without_message_lifecycle_refuses_steer_now() {
+    let claude = Claude::new(json!({"wait_for_interrupt": true}));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "After this turn");
+    assert!(request.is_empty(), "Steer now was refused");
+    let list = claude.app.list_follow_ups(&run.conversation_id).unwrap();
+    assert_eq!(
+        list.steer_unavailable,
+        Some(ProviderKind::ClaudeCode.steering_unavailable_reason())
+    );
+    assert_eq!(list.follow_ups[0].id, follow_up);
+    assert_eq!(list.follow_ups[0].state, FollowUpState::Waiting);
+    claude.app.stop_agent(&run.run_id).unwrap();
+    claude.await_run(&run.run_id, |run| !run.status.is_active());
+}
+
+/// SCN-334: a message still only queued when the final answer starts is cancelled; a confirmed
+/// cancel returns the row to the list, and as a waiting row it starts the next turn.
+#[test]
+fn scn_334_a_message_queued_at_the_answer_is_cancelled_and_returned() {
+    let claude = Claude::new(lifecycle_script(
+        json!({"lifecycle": "queued", "cancel_queued": "confirm"}),
+    ));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "Too late for this turn");
+    let finished = claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        finished.status,
+        AgentRunStatus::Completed,
+        "{:?}",
+        finished.error
+    );
+    let receipt = claude.app.agent_steering(&request).unwrap().unwrap();
+    assert_eq!(receipt.status, AgentSteeringStatus::Rejected);
+    assert!(lines(&claude.requests).iter().any(|line| {
+        line["request"]["subtype"] == "cancel_async_message"
+            && line["request"]["message_uuid"] == json!(request)
+    }));
+    // The returned row is the next turn's message.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let next = loop {
+        let runs = claude.app.list_agent_runs(&run.conversation_id).unwrap();
+        if runs[0].run_id != run.run_id {
+            break runs[0].clone();
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the returned row started no turn"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let posted = claude
+        .app
+        .latest_human_message(&run.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(posted.body, "Too late for this turn");
+    assert_ne!(
+        posted.id, follow_up,
+        "it was posted as a new turn's message"
+    );
+    claude.app.stop_agent(&next.run_id).unwrap();
+    claude.await_run(&next.run_id, |run| !run.status.is_active());
+}
+
+/// An unconfirmed cancel, with the message starting only after `result`, leaves its delivery
+/// uncertain: the row is held and never sent again.
+#[test]
+fn an_unconfirmed_cancel_holds_the_row_without_resending_it() {
+    let claude = Claude::new(lifecycle_script(
+        json!({"lifecycle": "queued", "cancel_queued": "refuse"}),
+    ));
+    let run = claude.ask(AgentActionIntent::Answer);
+    let (follow_up, request) = steer_follow_up(&claude, &run, "Maybe taken");
+    claude.await_run(&run.run_id, |run| !run.status.is_active());
+    assert_eq!(
+        claude.app.agent_steering(&request).unwrap().unwrap().status,
+        AgentSteeringStatus::Uncertain
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let list = claude.app.list_follow_ups(&run.conversation_id).unwrap();
+        if matches!(
+            &list.follow_ups[0].state,
+            FollowUpState::Held {
+                reason: FollowUpHoldReason::DeliveryRefused,
+                ..
+            }
+        ) {
+            assert_eq!(list.follow_ups[0].id, follow_up);
+            break;
+        }
+        assert!(Instant::now() < deadline, "the row was not held: {list:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        claude.app.list_agent_runs(&run.conversation_id).unwrap()[0].run_id,
+        run.run_id,
+        "a held row starts no turn"
+    );
+    assert_eq!(
+        lines(&claude.requests)
+            .iter()
+            .filter(|line| line["uuid"] == json!(request))
+            .count(),
+        1,
+        "the message was sent once"
+    );
 }

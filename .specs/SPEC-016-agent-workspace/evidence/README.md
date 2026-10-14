@@ -11,6 +11,7 @@ field or a lint result.
 | `queued-messages-probe.md` | T14 (repeats analysis §7 under contract 2) | Claude Code version and the full argv. Raw `system/init` capabilities. Raw JSON of one user message with `uuid` and `priority: "next"`, its `command_lifecycle` events (`queued`, `started`, `completed`) and the `result` with `user_message_uuids`. A batch written just before `result`: the cancel-queued control request and its `control_response`, verbatim. A session without `msg_lifecycle_v1` (or a note that none was available). These settle the "unverified" items of design A8. |
 | `e2e/review-added-deleted/` | T11 | The scenario's screenshots from `.build/e2e/review-added-deleted/` at 1200×800, light and dark: inline review, suggestion card, full review dialog and job changes view with an added file, a deleted file and a rename as one block; the excluded and discarded list on the work line (SCN-310); the Storage page row. A short `notes.md`: command, build, pass or fail, states not checked. |
 | `e2e/revert-applied/` | T13 | Screenshots of Revert enabled on an applied proposal, Revert disabled with each reason shown, history after a revert ("Reverted by …"), the commands switch in Settings › Agent › Safety (or its absence on Windows), and the D19 composer notice; light and dark at 1200×800; `notes.md` as above. |
+| `e2e/steer-now/` | T14 | Steer now on the real window at 1200×800, light and dark: two follow-ups with Steer now enabled during a fake Codex turn, one row Sending (nothing posted), the steered message posted with the row's id after release, and a fake Claude Code session without `msg_lifecycle_v1` with Steer now disabled and its reason; plus the full review of a rename showing its unchanged text. `notes.md` as above. |
 | `macos-not-run.md` | T4, T5, T6, T7, T10, T15 | Every macOS item written but not run: the atomic-exchange steps and their crash rows (T4, T5), the Seatbelt grant proof (T6), Claude Code's Bash sandbox and SCN-322 (T7), the Swift binding regeneration and minimal Swift adaptation (T10, REQ-109.4). Per item: the test or check name and the exact command, for example `./scripts/test-core.sh -p peer-spec-core source_changes`, `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`, `./scripts/test-native-proposals.sh`. |
 
 The tasks' own `Done when` lists name the focused tests; this folder holds only what a test run does not show by
@@ -84,3 +85,16 @@ writes, one tool call each; results are the files on disk and `permission_denial
   repository and capture): `./scripts/test-core.sh -p peer-spec-core -- --ignored
   real_claude_commands_write_only_the_workspace`. Unverified until then: that `denyWrite` overrides the `--add-dir`
   grant and that the sandbox blocks network by default; the matrix labels those Bash rows `Unverified`.
+
+## T14 — Steer now for every provider (2026-10-14)
+
+- `queued-messages-probe.md`: Claude Code 2.1.296 under contract 2's flags reports `msg_lifecycle_v1`; a
+  `priority: "next"` message goes `queued` → `started` at the next tool boundary and is listed in
+  `result.user_message_uuids`; `cancel_async_message` sent while the final answer is written returns
+  `cancelled: true`, sent at `result` it came back `cancelled: false` and the message ran a second turn (so the core
+  cancels at the answer line and treats anything unconfirmed as `Uncertain`). Codex 0.160.0 acknowledges
+  `turn/steer` at once; the reported problems were the discussion's-turn gating (One session worker runs, the
+  desktop's routing) and refusal wording, fixed by D22 in the core.
+- `e2e/steer-now/`: `node scripts/e2e/run.mjs steer-now` passed (fake Codex and fake Claude Code); see its
+  `notes.md`.
+- Concurrent Codex sandbox tests: passed 3 of 3 without a lock; the T6 failure did not reproduce.

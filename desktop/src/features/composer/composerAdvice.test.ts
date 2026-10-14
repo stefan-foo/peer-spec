@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentRunStatus, ComposerState, Draft, Message } from "../../generated/bindings";
+import type { ComposerState, Draft, Message } from "../../generated/bindings";
 import type { ComposerSnapshot } from "./composerSession";
 import {
   canSteerNow,
@@ -33,6 +33,17 @@ const readyState: ComposerState = {
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
   agent_mode_available: true,
+  turn_run_id: null,
+};
+
+/** The core's answer while the discussion's own turn `r1` runs. */
+const duringTurn: ComposerState = { ...readyState, turn_run_id: "r1" };
+/** One session: the worker runs the discussion's job `w1`; an Agent message would be new work. */
+const duringWorkerTurn: ComposerState = {
+  ...readyState,
+  editing_action: "SubmitWork",
+  next_submission_queued: true,
+  turn_run_id: "w1",
 };
 
 function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
@@ -80,9 +91,9 @@ const comment: Message = {
 const advise = (overrides: Partial<ComposerSnapshot>, discoveringModels = false) =>
   sendAdvice({ snapshot: snapshot(overrides), discoveringModels });
 
-/** Whether the composer offers Steer now for `overrides` with the run in `status`. */
-const steerable = (overrides: Partial<ComposerSnapshot>, status: AgentRunStatus | null = "Running") =>
-  canSteerNow(advise(overrides), snapshot(overrides), status);
+/** Whether the composer offers Steer now for `overrides`, with the core's reason when the turn takes no messages. */
+const steerable = (overrides: Partial<ComposerSnapshot>, steerUnavailable: string | null = null) =>
+  canSteerNow(advise(overrides), snapshot(overrides), steerUnavailable);
 
 describe("sendAdvice", () => {
   it("lets a comment through whatever the core says about agents", () => {
@@ -116,14 +127,17 @@ describe("sendAdvice", () => {
     expect(discovering).toMatchObject({ canSend: false, notice: "Loading available agent models…" });
   });
 
-  it("queues for the turn in progress, and waits for the answer first", () => {
-    expect(advise({ activeRunId: "r1" })).toMatchObject({ canSend: true });
-    expect(advise({ activeRunId: "r1" }).help).toContain("next turn");
+  it("queues for the turn in progress in every editing mode, and waits for the answer first", () => {
+    expect(advise({ activeRunId: "r1", state: duringTurn })).toMatchObject({ canSend: true });
+    expect(advise({ activeRunId: "r1", state: duringTurn }).help).toContain("next turn");
     expect(advise({ activeRunId: "r1", state: null }).canSend).toBe(false);
     const queued = { ...readyState, next_submission_queued: true };
-    expect(advise({ activeRunId: "r1", mode: "agent", state: queued }).help).toBe(
-      "Queue this chat for editing",
-    );
+    expect(advise({ mode: "agent", state: queued }).help).toBe("Queue this chat for editing");
+    // An ordered edit or One session: a message during the discussion's turn still waits for it (D22).
+    expect(
+      advise({ activeRunId: "r1", mode: "agent", state: { ...queued, turn_run_id: "r1" } }).help,
+    ).toContain("next turn");
+    expect(advise({ mode: "agent", state: duringWorkerTurn }).help).toContain("next turn");
   });
 
   it("replays a submission whose outcome is not known, even for a draft the core would refuse", () => {
@@ -132,13 +146,16 @@ describe("sendAdvice", () => {
   });
 
   it("queues whatever the turn is doing but steers only a working one, and settles a held action or steering comment first", () => {
-    expect(steerable({ activeRunId: "r1" })).toBe(true);
-    for (const status of ["Preparing", "WaitingForAnswers", null] as const) {
-      expect(advise({ activeRunId: "r1" }).canSend).toBe(true);
-      expect(steerable({ activeRunId: "r1" }, status)).toBe(false);
-    }
-    expect(steerable({ activeRunId: "r1", mode: "comment" })).toBe(false);
+    expect(steerable({ activeRunId: "r1", state: duringTurn })).toBe(true);
+    // A session that takes no messages: the message waits for the next turn instead.
+    expect(advise({ activeRunId: "r1", state: duringTurn }).canSend).toBe(true);
+    expect(steerable({ activeRunId: "r1", state: duringTurn }, "This session can't take messages.")).toBe(
+      false,
+    );
+    expect(steerable({ activeRunId: "r1", state: duringTurn, mode: "comment" })).toBe(false);
     expect(steerable({ activeRunId: null })).toBe(false);
+    // One session: the worker's run of the discussion's job is its turn (D22).
+    expect(steerable({ mode: "agent", state: duringWorkerTurn })).toBe(true);
     const steering = { requestId: "s", runId: "r1", comment: null, status: null, failure: null };
     expect(advise({ activeRunId: "r1", steering: { ...steering, following: true } }).canSend).toBe(false);
     expect(advise({ activeRunId: "r1", steering: { ...steering, following: false } }).canSend).toBe(true);
@@ -192,23 +209,19 @@ describe("Continue conversation", () => {
 });
 
 describe("Stop", () => {
-  it("is the composer's own turn in progress, not one the next message queues behind or the worker runs", () => {
-    expect(hasComposerActiveRun(snapshot({ activeRunId: "r1" }))).toBe(true);
-    expect(hasComposerActiveRun(snapshot({}))).toBe(false);
-    expect(
-      hasComposerActiveRun(
-        snapshot({ activeRunId: "r1", state: { ...readyState, next_submission_queued: true } }),
-      ),
-    ).toBe(false);
+  it("is the discussion's own run in progress; the worker's run has its own Stop", () => {
+    expect(hasComposerActiveRun(snapshot({ activeRunId: "r1", state: duringTurn }))).toBe(true);
     expect(
       hasComposerActiveRun(
         snapshot({
           activeRunId: "r1",
           mode: "agent",
-          state: { ...readyState, editing_action: "SubmitWork" },
+          state: { ...duringTurn, next_submission_queued: true },
         }),
       ),
-    ).toBe(false);
+    ).toBe(true);
+    expect(hasComposerActiveRun(snapshot({}))).toBe(false);
+    expect(hasComposerActiveRun(snapshot({ mode: "agent", state: duringWorkerTurn }))).toBe(false);
   });
 });
 
