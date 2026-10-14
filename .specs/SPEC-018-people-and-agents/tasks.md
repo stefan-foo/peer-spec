@@ -178,18 +178,21 @@ typing report, the cooking and typing lines.
   - Q4 waiting text.
 - Covers REQ-117, REQ-119 and REQ-114.7 (peers).
 
-### T9 — Agent requests and steering (L)
+### T9 — Talking to another person's agent and steering (L)
 
-Owner: the protocol kind `AgentRequest` (`agent-requests` capability), host events, the owner's actions in
-discussions, `agent/steering.rs` integration.
+Owner: the core `discussions` read model (introduced agents), the policy (agent settings and the per-person
+override), the receipt path in `replica` / hosting (run or hold for approval), capability `agent-requests`, the
+owner's Approve / Decline and Steer actions, the composer tag target, Settings › Agents and the person card,
+`agent/steering.rs` integration.
 
-- Implement design §5.
+- Implement design §5 (rewritten 2026-10-15 for D18).
 - Tests:
-  - SCN-348 and SCN-349.
+  - SCN-348, SCN-349, SCN-371, SCN-372, SCN-373, SCN-374.
   - SCN-365 (steer only on the owner's action, author attribution, "steered" event).
   - SCN-366 (fallback to follow-ups).
   - The attention badge count.
-  - Nothing runs on receipt (SPEC-009 SCN-149 stays green).
+  - With the default policy nothing runs on receipt (SPEC-009 SCN-149 stays green); the host refuses a tag for an
+    agent that is not introduced.
 - Covers REQ-115.
 
 ### T10 — Change cards (M)
