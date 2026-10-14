@@ -55,7 +55,7 @@ Out of scope: suggested next steps under an answer (5C, later idea); streaming a
 | D7 | The tag is a chip in the bar below the text; it always shows whether your agent takes part and with Ask or Edit. Choosing your agent from `@` inserts an inline token where you typed it (mid-sentence too) and turns the chip on; the token and the chip stay in sync. `/ask` / `/edit` and the chip itself tag without a token, except that `/edit`, and the first message that brings your agent into a shared discussion, start with the agent tag. Tags look like GitHub's `@copilot`: link-coloured `@` text with no icon; "@agent" for your own, "@Alex's agent" for others', "@Jana" for a person (also to Jana); clicking one opens that person's card. `@` means who, `/` means what, `#` means about what. No handling for older app versions (2026-10-15). |
 | D8 | A message sent to an agent carries a small label at the top of its bubble: "Asked agent" / "Edit by agent" for your own, "Asked Alex's agent" / "Edit by Jana's agent" for others'. Until the answer arrives, a status line stands where it will appear. While the tag is on, the send button says what happens: "Ask agent", "Edit with agent", "Start with agent"; untagged it says "Send" / "Start". The square agent avatar with the ›_ glyph in the owner's colour stays on agent answers. (2026-10-15, replaces the corner glyph.) |
 | D9 | The model picker is unchanged: same control, same place, same look, always visible. |
-| D10 | Another person's agent can only be requested, never run: the request becomes a card the owner accepts. |
+| D10 | Superseded by D18 (2026-10-15). |
 | D11 | Private discussions ("Only me"): the host may Ask and Edit; a guest may only Ask. |
 | D12 | Another person's running agent shows one quiet grey line: "‹Name›'s agent is cooking… 12 s". Your own agent keeps "The agent is working". |
 | D13 | Another person's agent answer shows only its duration ("Worked for 6 s"); your own shows commands and opens to its reasoning summary. |
@@ -63,6 +63,7 @@ Out of scope: suggested next steps under an answer (5C, later idea); streaming a
 | D15 | Change cards (5A) and `#` references (5B) are in the plan; suggested next steps (5C) is a later idea. "Ask your agent to continue" is dropped. |
 | D16 | Typing `@`, `/` or `#` opens an autocomplete list (who, action, reference), filtered as you type, keyboard-first. |
 | D17 | A message sent while another person's agent is cooking can steer that agent, but only when its owner chooses to: the owner gets "Steer my agent" on the message (D13 stands). |
+| D18 | (2026-10-15, replaces D10.) What matters is who owns the agent, not who owns the specification. Others can tag your agent only in a discussion where you have introduced it (your first tagged message there). After that, anyone in the discussion can tag it with Ask or Edit to continue the conversation with it on their own, and the tag stays on for their follow-ups like your own (REQ-114.4). Whether it answers without you depends on "Let others talk to my agent": **Ask me each time** (default) or **Without asking**, a global setting in Settings › Agents that you can override for one person in that person's card; the override applies in every specification. Untagged messages never reach your agent. |
 $line
 
 ### Open questions for the user (proposed defaults apply until answered)
@@ -155,7 +156,7 @@ $line
 2. While your agent is tagged, Ask and Edit SHALL be selectable, Ask by default; while it is not tagged, they SHALL
    follow Q1.
 3. Typing `@` SHALL open an autocomplete list of who can be addressed: "Agent" (yours) first, then (in a shared
-   discussion) the people in it and each other person's agent as a request (REQ-115). Typing `/` at the start of the
+   discussion) the people in it and each other person's agent introduced there (REQ-115). Typing `/` at the start of the
    message SHALL open an autocomplete list of actions (`/ask`, `/edit`) with a one-line description each. Typing
    further letters filters either list; Up/Down move, Enter or Tab choose, Escape closes and leaves the typed text.
    Choosing "Agent" (or typing `@agent`) anywhere in the text, including mid-sentence, SHALL replace the typed
@@ -184,7 +185,7 @@ $line
    the tag (✕) or toggling it (Alt+1) SHALL clear the dimmed state. The tag SHALL never switch off by itself.
 5. The model picker SHALL be unchanged (D9).
 6. A plain message SHALL be submitted as today's Post, a tagged Ask as Ask, a tagged Edit as today's Agent (edit)
-   request. Receiving a message SHALL never run a provider (SPEC-009 unchanged).
+   request. Receiving a message SHALL never run a provider (SPEC-009 unchanged), except as REQ-115.8 allows.
 7. A message sent to an agent SHALL carry the label of D8 at the top of its bubble for every reader ("Asked agent",
    "Edit by agent" for your own; "Asked ‹Name›'s agent", "Edit by ‹Name›'s agent" otherwise); a plain message carries
    none. Until the answer arrives, a status line SHALL stand where it will appear ("The agent is working… ‹s›" for
@@ -193,24 +194,41 @@ $line
    "Start with agent" when starting a discussion); untagged it SHALL read "Send" (or "Start").
 8. An agent answer that suggests a change SHALL offer "Make this change", which starts an Edit turn from that answer.
 
-### REQ-115: Requesting another person's agent
+### REQ-115: Talking to another person's agent
 
-1. In a shared discussion the tag picker SHALL list, below "Agent" (yours), each other person's agent as a request.
-2. Sending with another person's agent tagged SHALL post the message and a request card visible to everyone: "‹You›
-   asks ‹Name›'s agent: ‹text›". Only that person SHALL see the actions Ask my agent, Edit first and Dismiss.
-3. Ask my agent SHALL run that person's own agent on their machine with the request text; the card SHALL record the
-   outcome (answered, dismissed). Nothing SHALL run until the owner acts (D10).
-4. A request SHALL light the owner's attention badge like a join request. The option SHALL be greyed out with a
-   tooltip while the person is offline.
-5. While a person's agent is cooking in a shared discussion, a message another person posts there SHALL offer that
+1. Another person's agent SHALL be offered in the `@` list, and accepted as a tag, only in a discussion where its
+   owner has introduced it: the owner has sent at least one message tagged for their own agent there (REQ-114.3c).
+   Before that it SHALL NOT be listed and SHALL NOT be taggable. Who owns the specification SHALL NOT matter; only
+   the agent's owner does (D18).
+2. Once introduced, any person in the discussion MAY tag that agent with Ask or Edit. The tag SHALL follow the
+   REQ-114 rules for its author: one agent tag per message, sticky for follow-ups, dimmed when someone else writes.
+   An untagged message SHALL never reach the agent. The message SHALL carry the D8 label ("Asked Jana's agent",
+   "Edit by Jana's agent") for every reader.
+3. The owner's setting "Let others talk to my agent" SHALL decide what happens on the owner's machine when a tagged
+   message from another person arrives:
+   - **Ask me each time** (default): the message SHALL show Approve and Decline to the owner only, and SHALL light
+     the owner's attention badge like a join request. Nothing SHALL run until the owner approves. Others SHALL see
+     "Waiting for ‹Owner›" where the answer will appear, and "Declined" if the owner declines.
+   - **Without asking**: the owner's core SHALL start the agent on receipt, through the same path as the owner's own
+     Ask or Edit, with the author's message and attribution and the owner's current model choice for that discussion.
+4. The setting SHALL be a global choice in Settings › Agents. The owner MAY override it for one person in that
+   person's card ("Talk to my agent without asking" on or off). The override SHALL be stored with the person's
+   identity and apply in every specification. There SHALL be no per-specification setting.
+5. An Edit requested by another person SHALL produce a proposal on the owner's machine that arrives as a change card
+   (REQ-120) and needs the normal review; tagging never changes canonical files directly.
+6. While the owner is offline, their agent SHALL be greyed out in the `@` list with a tooltip.
+7. While a person's agent is cooking in a shared discussion, a message another person posts there SHALL offer that
    owner "Steer my agent" (beside the message, and in the owner's composer status). Choosing it SHALL send the
    message, attributed to its author, into the running turn with the existing Steer now action (SPEC-016 REQ-110);
    when Steer now is unavailable for that turn, it SHALL be added to the owner's follow-ups instead and say so. Nothing
    SHALL steer without the owner's action. The author SHALL see "Jana steered her agent with your message" once it
-   happens. A message tagged for that person's agent while it cooks SHALL become a steer request with the same
-   action instead of a new request card.
-6. The request card is a new shared message kind and SHALL be negotiated as a capability (SPEC-009 protocol §8); a
-   peer without it SHALL not be offered as a request target.
+   happens. A message tagged for that agent while it cooks SHALL be added to the owner's follow-ups: with "Without
+   asking" it SHALL run after the current turn; with "Ask me each time" it SHALL wait for Approve (or Steer my agent).
+8. This is the only case where receiving a message runs a provider (overriding REQ-114.6 and SPEC-009 "receiving
+   never runs a provider" for this case only): it requires the owner's prior introduction and the owner's explicit
+   "Without asking" choice. With the default, receipt runs nothing.
+9. Tagging another person's agent and the owner's outcome SHALL be negotiated as the `agent-requests` capability
+   (SPEC-009 protocol §8); a peer without it SHALL NOT be offered as a tag target.
 
 ### REQ-116: Private discussions
 
@@ -319,10 +337,14 @@ $line
 | SCN-369 | 114 | A shared discussion where Alex's agent has not yet taken part | Alex turns the chip on with Alt+1, sends, then asks a follow-up | The first message starts with "@agent" (Jana reads "@Alex's agent"); the follow-up gets no automatic tag; `/edit` later adds the tag again at the start |
 | SCN-370 | 114 | Any message box with the tag on | Alex sends an Ask | The send button read "Ask agent" (Edit: "Edit with agent"; untagged: "Send"); until the answer arrives a status line "The agent is working… ‹s›" stands where it will appear |
 | SCN-347 | 114 | Any message box | Alex changes the model | The model picker looks and behaves as before |
-| SCN-348 | 115 | Jana online, both peers with the capability | Alex tags "Jana's agent" and sends | A request card appears for everyone; only Jana sees Ask my agent / Edit first / Dismiss; her badge lights; nothing runs until she acts |
+| SCN-348 | 115 | Jana introduced her agent in a discussion; her setting is Ask me each time | Alex tags "Jana's agent" and asks | Alex's message reads "Asked Jana's agent" and "Waiting for Jana"; only Jana sees Approve / Decline and her badge lights; nothing runs until she approves; after Approve her agent answers in the discussion |
+| SCN-371 | 115 | Jana has not tagged her agent in this discussion | Alex types `@` | "Jana's agent" is not listed; typing "@Jana's agent" makes no tag |
+| SCN-372 | 115 | Jana's setting is Ask me each time, but her card for Alex has "Talk to my agent without asking" on | Alex tags Jana's agent and asks, then asks a follow-up without re-tagging | Both run on Jana's machine with no approval; another person's tag in the same discussion still waits for Approve |
+| SCN-373 | 115 | Alex owns the specification; Jana is a guest who introduced her agent | Mina tags Jana's agent with Edit | Jana's approval rule applies (not Alex's); the proposal arrives as a change card for normal review |
+| SCN-374 | 115 | Jana's agent is cooking; her setting is Without asking | Alex sends a message tagged for her agent | It is added to Jana's follow-ups and runs after the current turn; nothing steers |
 | SCN-365 | 115, 117 | Jana's agent is cooking in a shared discussion | Alex posts "also check 51" | Jana sees "Steer my agent" on Alex's message; nothing reaches her agent until she chooses it; then it steers the running turn and Alex sees "Jana steered her agent with your message" |
 | SCN-366 | 115 | Steer now is unavailable for Jana's running turn | Jana chooses "Steer my agent" | The message is added to her follow-ups and the action says so |
-| SCN-349 | 115 | Jana offline | Alex opens the tag picker | "Jana's agent" is greyed out with a tooltip |
+| SCN-349 | 115 | Jana introduced her agent, then went offline | Alex opens the tag picker | "Jana's agent" is greyed out with a tooltip |
 | SCN-350 | 116 | A shared spec | Alex starts an "Only me" discussion and asks his agent | Jana sees no row, count, cooking or activity for it |
 | SCN-351 | 116 | Jana is a guest in a private discussion | She opens Ask / Edit | Edit is greyed out with "Edits need a shared discussion" |
 | SCN-352 | 117 | Jana asks her agent in a shared discussion | Alex has it open | One grey line "Jana's agent is cooking… n s" counts up locally and is replaced by her answer |
