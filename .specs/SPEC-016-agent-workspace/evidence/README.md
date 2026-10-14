@@ -1,21 +1,55 @@
 # Evidence — SPEC-016 Agent workspace
 
-Each file records what ran, on which host and version, what did not run and why, and the exact command still to
-run. "Written, not run" items name their macOS command (REQ-109.3). Nothing here is claimed from a mockup, a schema
-field or a lint result.
+Consolidated note (T15, 2026-10-14). It records what ran, on which host, what did not run and why, and the exact
+command still to run. Per the scope trim in `tasks.md` there is no `gwt.yaml` and no separate crash-matrix,
+confinement or macOS file: the crash tables are in `crates/peer-spec-core/src/review/recovery_tests.rs`, the
+confinement results are below, and the macOS list is at the end. Nothing here is claimed from a mockup, a schema field
+or a lint result.
 
-| File | Produced by | Must contain |
-|---|---|---|
-| `provider-confinement.md` | T6 (Codex), T7 (Claude Code); gate G2 | Per provider: installed version, host OS release, sandbox state (Codex elevated on Windows), policy version 3 / contract 2. The exact overrides or argv and `--settings` JSON used (design A6). A table of attempted writes (workspace, scratch, temp, live specification, repository, capture, data directory outside the workspace, credential location) with expected and observed result. Windows: files written by the elevated sandbox are readable, renameable and removable by the core under the owner-only DACL. Claude Code: which form (A or B) confined Edit and Write, Windows path spellings tried (case, 8.3 short name, junction), and the chosen form; or the recorded fallback (read-only tools on Windows). Whether each provider already loads repository `AGENTS.md`/`CLAUDE.md` from its read grant (DD-07). SCN-308 run once with the real Codex. The macOS Seatbelt check and SCN-322 as written, not run. |
-| `recovery-crash-matrix.md` | T5 | For a mixed proposal (`Deleted`, `Modified`, `Added` with a new folder), every crash point `(StepKind, phase, occurrence)` from the crash tables with the expected and observed classification (Failed, Applied, Recovery required with its actions) and the result of Complete, Revert and Abandon where offered. Windows rows run (SCN-316, SCN-317 after admission); macOS exchange rows written, not run (SCN-321). The test names and the command used. |
-| `queued-messages-probe.md` | T14 (repeats analysis §7 under contract 2) | Claude Code version and the full argv. Raw `system/init` capabilities. Raw JSON of one user message with `uuid` and `priority: "next"`, its `command_lifecycle` events (`queued`, `started`, `completed`) and the `result` with `user_message_uuids`. A batch written just before `result`: the cancel-queued control request and its `control_response`, verbatim. A session without `msg_lifecycle_v1` (or a note that none was available). These settle the "unverified" items of design A8. |
-| `e2e/review-added-deleted/` | T11 | The scenario's screenshots from `.build/e2e/review-added-deleted/` at 1200×800, light and dark: inline review, suggestion card, full review dialog and job changes view with an added file, a deleted file and a rename as one block; the excluded and discarded list on the work line (SCN-310); the Storage page row. A short `notes.md`: command, build, pass or fail, states not checked. |
-| `e2e/revert-applied/` | T13 | Screenshots of Revert enabled on an applied proposal, Revert disabled with each reason shown, history after a revert ("Reverted by …"), the commands switch in Settings › Agent › Safety (or its absence on Windows), and the D19 composer notice; light and dark at 1200×800; `notes.md` as above. |
-| `e2e/steer-now/` | T14 | Steer now on the real window at 1200×800, light and dark: two follow-ups with Steer now enabled during a fake Codex turn, one row Sending (nothing posted), the steered message posted with the row's id after release, and a fake Claude Code session without `msg_lifecycle_v1` with Steer now disabled and its reason; plus the full review of a rename showing its unchanged text. `notes.md` as above. |
-| `macos-not-run.md` | T4, T5, T6, T7, T10, T15 | Every macOS item written but not run: the atomic-exchange steps and their crash rows (T4, T5), the Seatbelt grant proof (T6), Claude Code's Bash sandbox and SCN-322 (T7), the Swift binding regeneration and minimal Swift adaptation (T10, REQ-109.4). Per item: the test or check name and the exact command, for example `./scripts/test-core.sh -p peer-spec-core source_changes`, `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`, `./scripts/test-native-proposals.sh`. |
+## Files in this folder
 
-The tasks' own `Done when` lists name the focused tests; this folder holds only what a test run does not show by
-itself.
+| File | Content |
+|---|---|
+| `README.md` | This note: T6 and T7 provider probes, T14 summary, what ran, what did not, macOS commands. |
+| `queued-messages-probe.md` | T14: Claude Code `priority: "next"` messages and `cancel_async_message`, and the Codex steering cause and fix. |
+| `e2e/steer-now/` | T14: captures at 1200×800, light and dark, and `notes.md` (command, build, states not checked). |
+
+The captures of `review-added-deleted` (T11 and T13: added, deleted and renamed files in the inline review, the card,
+the full review and the job changes view; Revert on an accepted suggestion and the "Reverted" mark; the excluded
+and discarded list) are in `.build/e2e/review-added-deleted/` (ignored by Git, written by the scenario at
+1500×1000, light and dark) together with its `app.log`. They were not copied here.
+
+## What ran on Windows (Windows 11 Pro 10.0.26200)
+
+- **Core tests per task**, with the commands and counts in the Status notes of `tasks.md` (T1–T14), all through
+  `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- <filters>`; plus `--test agent_runs --test baseline_store`.
+  The FFI crate compiles (`--no-run`) and `python scripts/check-platform-boundary.py` passes.
+- **Real provider probes** (below): T6 (codex-cli 0.160.0, elevated sandbox, two ignored tests) and T7 (Claude Code
+  2.1.296, 14 attempted writes in forms A and B, the commands test), and T14
+  (`queued-messages-probe.md`; the concurrent Codex sandbox tests passed 3 of 3).
+- **Desktop**: `npm run typecheck`, `npm run lint`, `npx vitest run` (744 passed at T14), the checked-in bindings
+  (`PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings`), and
+  `cargo test -p peer-spec-desktop commands` (11 passed at T10).
+- **End-to-end on the real window** (`pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs …`,
+  fake Codex and fake Claude Code): `review-added-deleted`, `review`, `one-session`, `discussions`, `settings-page`,
+  `settings` (T11, T13), and `steer-now`, `review-added-deleted`, `one-session`, `creation-review` (T14), all passed.
+  Captures: `e2e/steer-now/` here and `.build/e2e/review-added-deleted/`.
+
+## What did not run
+
+- **macOS**: every item in the last section.
+- **A real provider turn through the app** after T8 or T14, and SCN-308's full flow with the real Codex: the probes
+  in T6 and T7 prove the confinement, the app flow is proven against the fake providers.
+- **A real two-device LAN session** for guest edits with kinds (T12); the hosting and replica tests cover the wire.
+- **The cancel-at-answer path with Claude Code** through the app (core tests against the fake only) and the
+  composer's own Steer now button for a One session worker turn (T14).
+- **Failures recorded in `tasks.md` and not re-checked in this pass**: two tests that also failed without T2 and T3
+  (`three_files_are_verified_pending_and_never_automatic_with_review_attention`,
+  `the_replica_upgrade_adds_its_tables_and_keeps_existing_rows`) and one that expects `ProviderEnforced` as the
+  weakest label while Windows Bash is now `NotSandboxed`
+  (`a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session`, T9).
+- **Not built**: no composer notice after the upgrade ("Start new agent context") and no `revert-applied`
+  scenario; both were dropped by the scope trim.
 
 ## T6 / G2 — Codex confinement (2026-10-14)
 
@@ -98,3 +132,21 @@ writes, one tool call each; results are the files on disk and `permission_denial
 - `e2e/steer-now/`: `node scripts/e2e/run.mjs steer-now` passed (fake Codex and fake Claude Code); see its
   `notes.md`.
 - Concurrent Codex sandbox tests: passed 3 of 3 without a lock; the T6 failure did not reproduce.
+
+## macOS — written, not run (REQ-109.3)
+
+Needs an Apple Silicon host (`AGENTS.md`). Written and compiled where the toolchain allowed; run these there:
+
+| Item | Command |
+|---|---|
+| Atomic-exchange steps, kind tests and the mixed crash rows on APFS (T4, T5, SCN-321) | `./scripts/test-core.sh -p peer-spec-core review::recovery_tests review::source_changes review::preview` |
+| Workspace module incl. the Unix permission test (T1, T3) | `./scripts/test-core.sh -p peer-spec-core workspace` |
+| Schema 28 upgrade (T2) | `./scripts/test-core.sh -p peer-spec-core storage::` |
+| Revert, guest edits (T10, T12) | `./scripts/test-core.sh -p peer-spec-core review::revert collaboration::hosting collaboration::replica` |
+| Steer now and follow-ups (T14) | `./scripts/test-core.sh -p peer-spec-core follow_ups steering claude composer` |
+| Codex Seatbelt grant, real Codex (T6) | `./scripts/test-core.sh -p peer-spec-core -- --ignored real_workspace_thread_writes_only_its_workspace` |
+| Claude Code's Bash sandbox, real Claude Code (T7, SCN-322); unverified until run: that `denyWrite` overrides the `--add-dir` grant and that the sandbox blocks the network | `./scripts/test-core.sh -p peer-spec-core -- --ignored real_claude_commands_write_only_the_workspace` |
+| UniFFI regeneration and the Swift app with the changed contract (T10, T13, T14; the FFI mapping of `Sending`, `steer_unavailable` and `turn_run_id` is best effort) | `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh` |
+| Native proposal checks after that build | `./scripts/test-native-proposals.sh` |
+
+The Swift review screens for added, deleted and renamed files and Revert are a later increment (REQ-109.4).
