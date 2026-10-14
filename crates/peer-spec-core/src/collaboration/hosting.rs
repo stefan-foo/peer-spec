@@ -57,6 +57,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::net::IpAddr;
 use std::num::NonZeroU16;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -238,6 +239,15 @@ pub(crate) struct Shares {
 }
 
 impl Shares {
+    /// Tells the share of `specification_id`, if one is hosted, that the host decided one of its
+    /// proposals, so its runtime checks once for an undisclosed decision on a peer's agent edit.
+    /// Called by the review decision path after its commit; reads nothing.
+    pub(crate) fn proposal_decided(&self, specification_id: &str) {
+        if let Some(share) = lock(&self.active).get(specification_id) {
+            share.proposal_decided();
+        }
+    }
+
     fn live(&self, specification_id: &str) -> Option<Arc<ActiveShare>> {
         let mut active = lock(&self.active);
         match active.get(specification_id) {
@@ -311,6 +321,9 @@ struct ActiveShare {
     codes: Mutex<HashMap<RequestId, String>>,
     /// Refreshes the host's own code context in presence (D16) while the share is active.
     code: Mutex<Option<CodeWatch>>,
+    /// A proposal of the specification may have been decided since the runtime last checked;
+    /// starts set so the runtime checks once for decisions made before this share started.
+    decided: AtomicBool,
 }
 
 impl ActiveShare {
@@ -338,6 +351,15 @@ impl ActiveShare {
                 ensure_member(log, member, pin, label, role)
             })
             .map(|_| ())
+    }
+
+    fn proposal_decided(&self) {
+        self.decided.store(true, Ordering::SeqCst);
+    }
+
+    /// Takes the signal of [`Shares::proposal_decided`]: whether a decision may wait.
+    fn take_decided(&self) -> bool {
+        self.decided.swap(false, Ordering::SeqCst)
     }
 
     /// Whether the host decided an Editor's agent edit that the session has not announced yet.
@@ -579,6 +601,7 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
+            decided: AtomicBool::new(true),
         });
         let previous = stored.map(|stored| stored.session);
         let baseline = authority.transact(&self.core, false, |log, _| {
@@ -726,6 +749,7 @@ impl Workbench {
             invite: Mutex::new(None),
             codes: Mutex::new(HashMap::new()),
             code: Mutex::new(None),
+            decided: AtomicBool::new(true),
         });
         let resumed = authority.transact(&self.core, false, |log, _| {
             log.connection().execute(

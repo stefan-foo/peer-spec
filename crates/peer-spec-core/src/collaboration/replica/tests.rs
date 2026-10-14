@@ -11,8 +11,8 @@ use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest, WireUuid};
 use crate::collaboration::share::{
     DiscussionCreatedBody, DiscussionRef, GenesisBody, LinkTarget, ManifestFile,
-    MemberAdmittedBody, MessagePostedBody, ReplicaFailure, ReplicaSink, Scope, SourceRevisionBody,
-    Space,
+    MemberAdmittedBody, MessagePostedBody, PresenceEntry, ReplicaFailure, ReplicaSink, Scope,
+    SourceRevisionBody, Space,
 };
 use crate::collaboration::test_fixture::{record_digest, sha256};
 use crate::conversations::MessageSync;
@@ -21,7 +21,7 @@ use crate::{ProjectTrust, Workbench, WorkbenchError, files};
 use rusqlite::params;
 use serde::Serialize;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 const HOST_PIN: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OTHER_PIN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -58,6 +58,7 @@ impl Replica {
             status: LiveStatus::new(),
             join: None,
             materializing: Mutex::new(()),
+            specification: OnceLock::new(),
         };
         Self {
             app,
@@ -1087,4 +1088,50 @@ fn projects_of_the_hosts_repository_are_suggested() {
         files::path_string(&crate::platform::canonicalize(&same).unwrap()).unwrap()
     );
     let _ = std::fs::remove_dir_all(&checkouts);
+}
+
+/// REQ-118.5: the host's echo of this person's own presence reads nothing from the store and
+/// publishes no share change; someone else's presence change is announced without a read.
+#[test]
+fn the_echo_of_own_presence_reads_and_announces_nothing() {
+    let mut replica = Replica::new("editor");
+    let specification_id = replica.joined();
+    let own = replica.target().member;
+    let entry = |member: Option<WireUuid>, file: &str| PresenceEntry {
+        member,
+        file: Some(file.into()),
+        repository: None,
+    };
+    let core = &replica.app.core;
+    let share_changes = |after: u64| {
+        core.changes()
+            .notices_after(after)
+            .into_iter()
+            .filter(|notice| {
+                notice.kind
+                    == crate::ChangeKind::ShareChanged {
+                        specification_id: specification_id.clone(),
+                    }
+            })
+            .count()
+    };
+    let before = core.store_accesses();
+
+    let cursor = core.changes().latest_sequence();
+    replica
+        .sink
+        .presence(vec![entry(None, "a.md"), entry(Some(own), "x.md")]);
+    assert_eq!(share_changes(cursor), 1);
+
+    let cursor = core.changes().latest_sequence();
+    replica
+        .sink
+        .presence(vec![entry(None, "a.md"), entry(Some(own), "y.md")]);
+    assert_eq!(share_changes(cursor), 0);
+
+    replica
+        .sink
+        .presence(vec![entry(None, "b.md"), entry(Some(own), "y.md")]);
+    assert_eq!(share_changes(cursor), 1);
+    assert_eq!(core.store_accesses(), before);
 }

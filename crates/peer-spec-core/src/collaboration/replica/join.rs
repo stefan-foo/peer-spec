@@ -24,7 +24,7 @@ use crate::execution::recover_lock;
 use crate::{Workbench, WorkbenchError};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -347,6 +347,7 @@ pub(super) fn start_live(
         status: Arc::clone(&status),
         join,
         materializing: Mutex::new(()),
+        specification: OnceLock::new(),
     });
     let known = Mutex::new(known_hosts(workbench)?);
     let link = ReplicaLink::start(workbench, identity, target, &known, sink).map_err(|error| {
