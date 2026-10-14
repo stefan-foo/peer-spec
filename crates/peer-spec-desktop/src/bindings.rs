@@ -44,7 +44,7 @@ use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
 use peer_spec_core::review::{
-    OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary,
+    OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary, Revertibility,
     SourceRecoveryAction,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
@@ -200,6 +200,7 @@ fn types() -> Types {
         .register::<ProposalPresentation>()
         .register::<RecoveryBlocker>()
         .register::<SourceRecoveryAction>()
+        .register::<Revertibility>()
 }
 
 /// The generated `bindings.ts`.

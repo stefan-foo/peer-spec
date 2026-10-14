@@ -703,17 +703,29 @@ pub(crate) fn record_preparation(
 /// the carried pending proposal stays carried; a specification that the decision changed is
 /// found by the next turn start, which resets onto it and re-applies the pending entries. No file
 /// is touched; a proposal without a local producing context (a peer's publication) marks nothing.
+/// A decision on a revert inverse marks the context of the proposal it reverts.
 pub(crate) fn note_decision(
     connection: &Connection,
     proposal_id: &str,
     note: &WorkspaceNote,
 ) -> Result<(), WorkbenchError> {
+    // A revert inverse has no run: its producer is the proposal it reverts, followed through
+    // inverses of inverses to the proposal a run published (SPEC-016 DD-04).
     connection.execute(
-        "UPDATE agent_workspaces SET
-             settled_state=CASE WHEN proposal_id=?1 THEN 'NeedsSync' ELSE settled_state END,
+        "WITH RECURSIVE chain(id,run_id,reverted) AS (
+             SELECT id,run_id,reverted_proposal_id FROM proposals WHERE id=?1
+             UNION ALL
+             SELECT p.id,p.run_id,p.reverted_proposal_id FROM proposals p
+                 JOIN chain c ON p.id=c.reverted
+         ), producer AS (
+             SELECT c.id,json_extract(r.snapshot,'$.context_id') AS context_id
+             FROM chain c JOIN agent_runs r ON r.id=c.run_id
+         )
+         UPDATE agent_workspaces SET
+             settled_state=CASE WHEN proposal_id=(SELECT id FROM producer)
+                 THEN 'NeedsSync' ELSE settled_state END,
              notes=json_insert(notes,'$[#]',json(?2)),last_used_at=?3
-         WHERE context_id=(SELECT json_extract(r.snapshot,'$.context_id')
-             FROM proposals p JOIN agent_runs r ON r.id=p.run_id WHERE p.id=?1)",
+         WHERE context_id=(SELECT context_id FROM producer)",
         params![proposal_id, serde_json::to_string(note)?, now()],
     )?;
     Ok(())

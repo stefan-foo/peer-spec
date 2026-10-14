@@ -6,6 +6,7 @@ mod persistence;
 pub mod presentation;
 mod preview;
 mod relocation;
+mod revert;
 mod source_changes;
 mod staging;
 mod types;
@@ -24,6 +25,7 @@ pub use presentation::{
     MAXIMUM_INLINE_PASSAGES, ProposalDecisions, ProposalFilePresentation, ProposalPresentation,
     ProposalTranscriptPlacement,
 };
+pub use revert::Revertibility;
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
 use std::collections::HashSet;
