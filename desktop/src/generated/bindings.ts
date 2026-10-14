@@ -228,19 +228,6 @@ export type AgentSkill = {
 	mention: string,
 };
 
-/**  Exact posted comment and delivery status for an explicit, idempotent steering request. */
-export type AgentSteering = {
-	request_id: string,
-	run_id: string,
-	message_id: string,
-	message_version: number,
-	status: AgentSteeringStatus,
-	detail: string | null,
-};
-
-/**  Durable steering acknowledgement; queued or sending never implies model delivery. */
-export type AgentSteeringStatus = "Queued" | "Sending" | "Delivered" | "Rejected" | "Uncertain";
-
 /**
  *  The provider switches of `settings.toml` that do not depend on a model: the integrations
  *  provider sessions may use and the diagnostics output. They are saved on their own
