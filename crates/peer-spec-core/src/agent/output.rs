@@ -403,10 +403,9 @@ struct TurnDerivation {
 
 /// Derives a completed turn's change from its workspace without the writer (DD-03 steps 1–4):
 /// verifies the captured context, then compares the workspace the turn holds with its base and
-/// installs the after objects. Ask and handoff turns derive nothing (D16).
-///
-/// A Request edit turn whose context holds no workspace for it derives nothing either: until
-/// turn preparation synchronizes and reserves the workspace (SPEC-016 T8), no turn has one.
+/// installs the after objects. Ask and handoff turns derive nothing (D16). A Request edit turn
+/// whose workspace is not held by it (`RecoveryRequired`) has no edits that can be attributed to
+/// it: admission reserves the workspace and only the run's terminal save releases it.
 fn derive_turn(core: &CoreState, run: &AgentRun) -> Result<Option<TurnDerivation>, WorkbenchError> {
     let (manifest, digest, record) = {
         let reads = core.reads()?;
@@ -427,11 +426,13 @@ fn derive_turn(core: &CoreState, run: &AgentRun) -> Result<Option<TurnDerivation
     if context.action.intent != super::AgentActionIntent::RequestEdit {
         return Ok(None);
     }
-    let Some(record) =
-        record.filter(|record| record.running_run_id.as_deref() == Some(run.run_id.as_str()))
-    else {
-        return Ok(None);
-    };
+    let record = record
+        .filter(|record| record.running_run_id.as_deref() == Some(run.run_id.as_str()))
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "This Request edit turn holds no agent workspace, so its edits cannot be collected. Ask the agent again.".into(),
+            )
+        })?;
     let derivation = super::workspace::derive(
         core.directory(),
         &record,
@@ -606,6 +607,8 @@ pub(super) fn commit(
                         entries: entries.clone(),
                     },
                 )?);
+                // A revision job's proposal replaces the one its revised job waits on.
+                super::scheduling::settle_superseded(&transaction, &run.run_id)?;
             }
             super::workspace::record_derivation(&transaction, &plan, proposal_id.as_deref())?;
         }

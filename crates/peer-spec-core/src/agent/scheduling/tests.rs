@@ -2014,7 +2014,10 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             input,
-            Some(&fixture.root.join("workspace")),
+            Some(capture::WorkspaceContext {
+                path: fixture.root.join("workspace"),
+                notes: Vec::new(),
+            }),
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -3206,6 +3209,9 @@ fn scheduling_cancel_settled_request_refuses_active_review_recovery_and_parallel
         let fixture = ProposalFixture::new();
         let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
         let first = enqueue(&app, &fixture.conversation_id, None);
+        // Enqueueing woke a dispatcher whose pass recovers runs without an owner; join it so it
+        // cannot mark the run below Interrupted between the two activity reads.
+        app.scheduling.stop_and_join().unwrap();
         ended(&app, &first, &encoded(&job_state).unwrap(), run_status);
         if parallel {
             app.writer()
@@ -3637,5 +3643,170 @@ fn await_session_condition(mut ready: impl FnMut() -> bool) {
             "session cancellation did not settle"
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// Posts a person's follow-up in `conversation`.
+fn post_reply(app: &Workbench, conversation: &str, text: &str) {
+    let draft = app
+        .start_reply_draft(conversation, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, text)
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+}
+
+/// Runs the queue head's claimed job to a completed Request edit result that writes `files` into
+/// its workspace, as the provider would (the configured provider is missing, so the admitted run
+/// ends first and is set running again).
+fn complete_job(app: &Workbench, job: &AgentRun, files: &[(&str, &str)]) {
+    let mut run = action_tests::await_terminal(app, &job.run_id);
+    run.status = AgentRunStatus::Running;
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    edit_workspace(app, &run, files);
+    let output = output::CompletedOutput::parse(
+        &serde_json::json!({"answer":"Revised","proposal":{"rationale":"Revise the overview"}})
+            .to_string(),
+    )
+    .unwrap();
+    output::commit(&app.core, &run, &output).unwrap();
+}
+
+/// Sequential sessions: discussion A's job waits for review with a pending proposal, discussion
+/// B's job is queued behind it, and A's follow-up is enqueued as A's revision job. Returns
+/// (A's waiting job, B's job, A's revision job).
+fn revision_queue(fixture: &ProposalFixture, app: &Workbench) -> (AgentRun, AgentRun, AgentRun) {
+    let spec = &fixture.specification_id;
+    let waiting = enqueue(app, &fixture.conversation_id, None);
+    let other = new_conversation(app, spec, "Edit after A");
+    let queued = enqueue(app, &other, None);
+    unpause_without_dispatch(app, spec);
+    app.dispatch_editing_head(spec).unwrap();
+    complete_job(app, &waiting, &[("README.md", "# First\r\n")]);
+    app.dispatch_editing_head(spec).unwrap();
+    let activity = app.editing_activity(spec).unwrap();
+    assert_eq!(
+        job_of(&activity, &waiting.run_id).state,
+        EditingJobState::WaitingForReview
+    );
+    // The follow-up is enqueued while the queue is paused, so no background dispatcher claims it.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE editing_specs SET paused=1 WHERE specification_id=?1",
+            [spec],
+        )
+        .unwrap();
+    post_reply(app, &fixture.conversation_id, "Shorter title, please");
+    let revision = enqueue(app, &fixture.conversation_id, None);
+    unpause_without_dispatch(app, spec);
+    let (supersedes, ordinal, waiting_ordinal): (Option<String>, i64, i64) = fixture
+        .database()
+        .query_row(
+            "SELECT supersedes_job_id,ordinal,(SELECT ordinal FROM editing_jobs WHERE id=?2)
+             FROM editing_jobs WHERE id=?1",
+            params![revision.run_id, waiting.run_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(supersedes.as_deref(), Some(waiting.run_id.as_str()));
+    assert_eq!(ordinal, waiting_ordinal);
+    (waiting, queued, revision)
+}
+
+fn job_state(fixture: &ProposalFixture, id: &str) -> String {
+    fixture
+        .database()
+        .query_row("SELECT state FROM editing_jobs WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+/// Revision jobs at the queue head (SPEC-016 REQ-102.8).
+mod revision_dispatch {
+    use super::*;
+
+    /// SCN-325 (REQ-102.8): a follow-up in a discussion whose job waits for review runs ahead of the
+    /// queue as that job's revision; its proposal replaces the pending one, the waiting job becomes
+    /// Superseded and the next discussion keeps waiting behind the revision.
+    #[test]
+    fn a_revision_job_runs_ahead_of_its_waiting_job() {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let (waiting, queued, revision) = revision_queue(&fixture, &app);
+        let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
+
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        assert_ne!(
+            app.agent_run(&revision.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        assert_eq!(
+            app.agent_run(&queued.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        complete_job(&app, &revision, &[("README.md", "# Second\r\n")]);
+
+        let revised = app.agent_run_proposal(&revision.run_id).unwrap().unwrap();
+        assert_eq!(
+            revised.predecessor_id.as_deref(),
+            Some(pending.proposal_id.as_str())
+        );
+        assert_eq!(job_state(&fixture, &waiting.run_id), "Superseded");
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(
+            job_of(&activity, &revision.run_id).state,
+            EditingJobState::WaitingForReview
+        );
+        assert_eq!(
+            job_of(&activity, &queued.run_id).state,
+            EditingJobState::Queued
+        );
+        assert!(matches!(
+            claim(&app, &fixture.specification_id),
+            dispatch::HeadClaim::Wait
+        ));
+    }
+
+    /// SCN-332 (REQ-102.8): a revision that publishes nothing leaves the waiting job and its pending
+    /// proposal as they were, and the next discussion still waits behind it.
+    #[test]
+    fn a_revision_that_publishes_nothing_keeps_the_queue_waiting() {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let (waiting, queued, revision) = revision_queue(&fixture, &app);
+        let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
+
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        complete_job(&app, &revision, &[]);
+
+        assert!(app.agent_run_proposal(&revision.run_id).unwrap().is_none());
+        assert_eq!(
+            app.read_proposal(&pending.proposal_id)
+                .unwrap()
+                .summary
+                .status,
+            crate::review::ProposalStatus::Pending
+        );
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        assert_eq!(job_state(&fixture, &waiting.run_id), "WaitingForReview");
+        assert_eq!(
+            app.agent_run(&queued.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        assert!(matches!(
+            claim(&app, &fixture.specification_id),
+            dispatch::HeadClaim::Wait
+        ));
     }
 }

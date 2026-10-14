@@ -509,6 +509,34 @@ Depends on T3, T4, T5, T6, T7 (or T7's recorded fallback).
 Status note (T8), from the T1/T2 review 2026-10-13: dispatch admits a dependent job only when its prerequisite is
 `Applied` or `AlreadySatisfied`; a `Superseded` prerequisite must be redirected the way a `Skipped` one is.
 
+Status (T8), 2026-10-14: implemented. Admission (`admit_captured`, the one site for direct turns and queued dispatch)
+reserves the record after the run row exists (`workspace::reserve`; no record = first turn, nothing to reserve);
+`prepare_run` runs `workspace::prepare_turn` (record and pending entries in one read, `prepare` outside the writer),
+then `capture::build`, `record_preparation` in the capture-publication transaction (also the run's
+`workspace_notes`/`discarded_files`) and `finish_preparation` after commit. Every specification turn (Ask included)
+works in the workspace; project discussions have none; reconciliation passes `Reconciliation(run_id)` without a
+reservation (fresh context). The manifest's `workspace` holds `path` and `notes` only (the means stays in the action
+text). `derive_turn` refuses a Request edit turn that holds no workspace (`RecoveryRequired`). `note_decision`
+(always `NeedsSync`) from accept (`Accepted`/`PartlyAccepted`), recovery Complete/Revert/Abandon and
+`abandon_unreadable` (`RecoveryResolved`), conflicts (`Conflicted`, `record_conflict` now in its own transaction),
+reject, already-satisfied and host decisions. Posting no longer rejects (D11); the obsolete concurrent-review tests
+were deleted and the feature doc updated. Revision jobs: `enqueue_queued` gives a follow-up of a discussion whose job
+waits for review `supersedes_job_id` and that job's ordinal; both dispatch sites let it pass (loop and head SQL), and a
+revision that settled without publishing hands the head back (post-loop check); the output commit marks the waiting
+job `Superseded` and redirects `requires_job_id` to the revision (`scheduling::settle_superseded`). No worker receipt is
+written for the superseded job. Reset and discussion deletion remove the folder after commit
+(`remove_closed_files`); admission replacement, worker rotation and mode transitions rely on maintenance. Tests:
+`agent::workspace::lifecycle` (SCN-311, 312, 313, 323, 330, 331, `recovery_outcomes_mark_the_context`,
+`closing_a_context_removes_its_workspace`), `conversations::post::posting_keeps_the_pending_proposal`,
+`agent::scheduling::tests::revision_dispatch` (SCN-325, SCN-332). Also fixed the flaky
+`scheduling_cancel_settled_request_refuses_active_review_recovery_and_parallel_work` (a background dispatcher woken
+by enqueue raced the test's activity reads; the test now joins it). Ran on Windows: `pwsh scripts/test-core.ps1 -p
+peer-spec-core --lib -- agent::workspace conversations:: agent::scheduling agent::output agent::capture
+agent::providers::fake agent::action_tests agent::reconciliation agent::review_comments review:: storage_maintenance`
+(first run: 12 failures, fixed: reservation before the run row, the SCN-332 head hand-back, a test helper's owner, a
+test committing without a held workspace; the agent modules then rerun, all pass), FFI `--no-run`,
+`check-platform-boundary.py`. Not run: macOS; real providers; the desktop crate (CEF files held by the running app).
+
 ### T9 — Refinement and reconciliation on the workspace (M)
 
 Owner: `agent/refinement.rs` (REQ-102.9, using T1's re-apply), `agent/reconciliation.rs` and `output.rs` scope check
