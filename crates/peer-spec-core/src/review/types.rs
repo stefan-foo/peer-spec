@@ -90,6 +90,11 @@ pub struct ProposalSummary {
     /// Transcript placement; the committed run answer takes precedence over this publication anchor.
     #[serde(default)]
     pub after_message_id: Option<String>,
+    /// The accepted `Revert` proposal that currently undoes this one, set when the summary is
+    /// loaded (never part of the retained evidence). `None` when it was never reverted or the
+    /// revert was itself reverted.
+    #[serde(default)]
+    pub reverted_by: Option<String>,
 }
 
 /// Where an immutable proposal came from (SPEC-009 design, "Persistence and compatibility").

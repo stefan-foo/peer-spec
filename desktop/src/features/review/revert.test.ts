@@ -1,0 +1,183 @@
+// @vitest-environment happy-dom
+import { act, createElement as h } from "react";
+import { describe, expect, it, vi } from "vitest";
+
+import { EntityCache } from "../../app/entityCache";
+import { click, mount, query } from "../../components/mountForTest";
+import type { ProposalRow, Revertibility } from "../../generated/bindings";
+import { CommandError } from "../../ipc/host";
+import { reviewPresentation, reviewRow, wholeFile, wholeFilePresentation } from "./reviewFixtures";
+import { canOfferRevert, proposalStateLabel, revertibilityReason } from "./reviewModel";
+import { RevertButton } from "./RevertButton";
+import { DiscussionReview, ReviewStore, type ReviewApi } from "./reviewStore";
+
+const accepted = (reverted_by: string | null = null) => ({
+  proposal_id: "p1",
+  status: "Accepted" as const,
+  operation_status: "Applied" as const,
+  reverted_by,
+});
+
+describe("Revert wording", () => {
+  it("says why the core refuses, per revertibility state", () => {
+    const states: [Revertibility, string | null][] = [
+      ["Revertible", null],
+      [
+        { Changed: { files: ["design.md", "tasks.md"] } },
+        "Can’t revert: design.md, tasks.md changed after this was applied",
+      ],
+      ["MissingEvidence", "Can’t revert: the saved copy of the earlier text is missing"],
+      ["NotApplied", "Nothing to revert: no file was changed"],
+      ["NotAvailableHere", "Only the host can revert"],
+    ];
+    for (const [state, reason] of states) expect(revertibilityReason(state)).toBe(reason);
+  });
+
+  it("marks a reverted suggestion and offers Revert only for an accepted one that is not reverted", () => {
+    expect(proposalStateLabel({ status: "Accepted", reverted_by: null })).toBe("Accepted");
+    expect(proposalStateLabel({ status: "Accepted", reverted_by: "p2" })).toBe("Reverted");
+    expect(proposalStateLabel({ status: "Pending" })).toBe("Pending");
+    expect(canOfferRevert(accepted())).toBe(true);
+    expect(canOfferRevert(accepted("p2"))).toBe(false);
+    expect(canOfferRevert({ status: "Rejected", reverted_by: null })).toBe(false);
+  });
+});
+
+function reviewWith(revertibility: Revertibility, revert = vi.fn<ReviewApi["revert"]>()) {
+  const presentation = reviewPresentation();
+  const api: ReviewApi = {
+    list: () => Promise.resolve([reviewRow(presentation)] satisfies ProposalRow[]),
+    latest: () => Promise.resolve(null),
+    presentation: () => Promise.resolve(presentation),
+    decide: () => Promise.resolve(presentation.detail),
+    revertibility: () => Promise.resolve(revertibility),
+    revert,
+  };
+  return { review: new ReviewStore(new EntityCache(), api).of("c1"), revert };
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+describe("the Revert button", () => {
+  it.each<[Revertibility, string]>([
+    [{ Changed: { files: ["design.md"] } }, "Can’t revert: design.md changed after this was applied"],
+    ["MissingEvidence", "Can’t revert: the saved copy of the earlier text is missing"],
+    ["NotApplied", "Nothing to revert: no file was changed"],
+    ["NotAvailableHere", "Only the host can revert"],
+  ])("is disabled with the core's reason for %j", async (state, reason) => {
+    const { review, revert } = reviewWith(state);
+    const view = mount(h(RevertButton, { summary: accepted(), review, busy: false }));
+    await settle();
+    const button = query(view.container, "button");
+    expect(button).toHaveProperty("disabled", true);
+    expect(button.title).toBe(reason);
+    click(button);
+    expect(revert).not.toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it("reverts when the core says every file is as the suggestion left it", async () => {
+    const revert = vi.fn<ReviewApi["revert"]>(() => Promise.resolve(reviewPresentation().detail));
+    const { review } = reviewWith("Revertible", revert);
+    const view = mount(h(RevertButton, { summary: accepted(), review, busy: false }));
+    await settle();
+    const button = query(view.container, "button");
+    expect(button).toHaveProperty("disabled", false);
+    expect(button.textContent.trim()).toBe("Revert");
+    click(button);
+    await settle();
+    expect(revert).toHaveBeenCalledExactlyOnceWith("p1");
+    view.unmount();
+  });
+});
+
+describe("a discussion's Revert", () => {
+  it("shows the core's refusal as the suggestion's failure and reads nothing as reverted", async () => {
+    const refusal = new CommandError({
+      kind: "workbench",
+      failure: {
+        code: "conflict",
+        message: "Can’t revert: design.md changed after this was applied",
+        store_refusal: null,
+      },
+    });
+    const { review } = reviewWith(
+      { Changed: { files: ["design.md"] } },
+      vi.fn(() => Promise.reject(refusal)),
+    );
+    expect(await review.revert("p1")).toBe(false);
+    expect(review.getSnapshot().failure).toEqual({
+      proposalId: "p1",
+      message: expect.stringContaining("design.md changed after this was applied") as string,
+    });
+    expect(review.getSnapshot().deciding).toBeNull();
+  });
+
+  it("reads the suggestion again after a revert, so it reads Reverted", async () => {
+    const presentation = reviewPresentation();
+    const accepted = {
+      ...presentation,
+      detail: {
+        ...presentation.detail,
+        summary: { ...presentation.detail.summary, status: "Accepted" as const },
+      },
+    };
+    const reverted = {
+      ...accepted,
+      detail: { ...accepted.detail, summary: { ...accepted.detail.summary, reverted_by: "p2" } },
+    };
+    let current = accepted;
+    const api: ReviewApi = {
+      list: () => Promise.resolve([reviewRow(current)]),
+      latest: () => Promise.resolve(null),
+      presentation: () => Promise.resolve(current),
+      decide: () => Promise.resolve(current.detail),
+      revertibility: () => Promise.resolve("Revertible"),
+      revert: () => {
+        current = reverted;
+        return Promise.resolve(reverted.detail);
+      },
+    };
+    const review = new DiscussionReview("c1", new EntityCache(), api);
+    review.want("p1");
+    await settle();
+    expect(review.getSnapshot().presentations.get("p1")?.detail.summary.reverted_by).toBeUndefined();
+
+    expect(await review.revert("p1")).toBe(true);
+
+    expect(
+      proposalStateLabel(
+        review.getSnapshot().presentations.get("p1")?.detail.summary ?? accepted.detail.summary,
+      ),
+    ).toBe("Reverted");
+  });
+});
+
+describe("accepting a new file", () => {
+  it("announces the documents it created, only once the core confirmed the decision", async () => {
+    const presentation = wholeFilePresentation([
+      wholeFile("Added", "adrs/001.md", { blockId: "added" }),
+      wholeFile("Deleted", "old.md", { blockId: "deleted" }),
+    ]);
+    const decide = vi.fn<ReviewApi["decide"]>(() => Promise.resolve(presentation.detail));
+    const store = new ReviewStore(new EntityCache(), {
+      list: () => Promise.resolve([]),
+      latest: () => Promise.resolve(null),
+      presentation: () => Promise.resolve(presentation),
+      decide,
+      revertibility: () => Promise.resolve("NotApplied"),
+      revert: () => Promise.reject(new Error("unused")),
+    });
+    const review = store.of("c1");
+
+    await review.decide(presentation, { kind: "acceptBlock", relativePath: "old.md", blockId: "deleted" });
+    expect(store.createdFiles.get()).toEqual([]);
+
+    await review.decide(presentation, { kind: "acceptAll" });
+    expect(store.createdFiles.get()).toEqual([{ specificationId: "spec", path: "adrs/001.md" }]);
+  });
+});

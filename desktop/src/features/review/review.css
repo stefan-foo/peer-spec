@@ -267,6 +267,7 @@
 }
 .reader-review-row,
 .reader-review-unplaced,
+.reader-review-file,
 .proposal-record {
   display: flex;
   align-items: center;
@@ -349,8 +350,26 @@
   outline: var(--size-focus-ring) solid var(--surface-paper);
   outline-offset: 2px;
 }
-.reader-review-unplaced {
+.reader-review-unplaced,
+.reader-review-file {
   color: var(--color-text-secondary);
+}
+/* The focused whole-file block (new, deleted or renamed file): its kind, its path and the exact source. */
+.reader-review-file {
+  flex-wrap: nowrap;
+  font-size: var(--font-size-caption);
+}
+.reader-review-file-kind {
+  flex: 0 0 auto;
+  font-weight: var(--font-weight-medium);
+  color: var(--text);
+}
+.reader-review-file-path {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .reader-review-position,
 .reader-review-total {
@@ -499,4 +518,46 @@
 
 .creation-decided {
   flex: 0 0 auto;
+}
+
+/* The offer to open documents an accepted suggestion created. */
+.review-offer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+/* An added or deleted file shown whole: tinted like added and removed diff rows. */
+.proposal-whole-file {
+  flex: 0 1 auto;
+  max-height: 320px;
+  padding: var(--space-2) var(--space-3);
+  font-size: 12px;
+  line-height: 18px;
+  border-radius: var(--radius-small);
+}
+
+.proposal-whole-file[data-change="Added"] {
+  background: color-mix(in srgb, var(--color-accent) 16%, var(--color-field));
+}
+
+.proposal-whole-file[data-change="Deleted"] {
+  background: color-mix(in srgb, var(--color-error) 16%, var(--color-field));
+}
+
+.proposal-file-kind {
+  flex: 0 0 auto;
+  padding: 0 var(--space-2);
+  font-weight: var(--font-weight-medium);
+  color: var(--color-text-secondary);
+  background: var(--color-field);
+  border: 1px solid var(--color-separator);
+  border-radius: var(--radius-small);
+}
+
+@media (forced-colors: active) {
+  .proposal-whole-file[data-change] {
+    border-inline-start: 3px solid CanvasText;
+  }
 }
