@@ -38,7 +38,8 @@ export function WorkerRunArea({ runId }: { runId: string }) {
           )}
           <WorkLine run={run} />
           <WorkspaceResult run={run} />
-          {run.provisional_text !== "" && run.status !== "Completed" && (
+          {/* While the turn runs the work line carries the interim text as its newest row. */}
+          {!isActiveStatus(run.status) && run.provisional_text !== "" && run.status !== "Completed" && (
             <p className="agent-provisional-text">{run.provisional_text}</p>
           )}
           <RunFailure run={run} />
