@@ -35,21 +35,76 @@ body {
   padding: 4px 2px 8px;
 }
 
-.discussion-message { padding: 7px 0; }
-.discussion-message + .discussion-message {
-  border-top: 1px solid color-mix(in srgb, CanvasText 12%, transparent);
+/* A discussion's transcript (SPEC-018 layout B). People's messages are bubbles, yours on the right; agent
+   answers are unboxed full-width text led by a square avatar; messages are separated by spacing, never lines.
+   Shared specifications add a person colour (`person-0` to `person-7`, from the host's `--person-*` palette),
+   avatars and run grouping (`is-continued`); the markup omits them when the specification is not shared. */
+.discussion-transcript:not(.native-message-body) { display: flex; flex-direction: column; gap: 18px; }
+.discussion-message {
+  position: relative;
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+  max-width: 100%;
+  padding: 0;
 }
-.discussion-message header { display: flex; gap: 8px; align-items: center; font-size: 0.9em; }
+.discussion-message:not(.is-continued, :first-child) { margin-top: 8px; }
+.discussion-message:focus { outline: none; }
+.discussion-message:focus-visible { outline: 2px solid LinkText; outline-offset: 3px; border-radius: 8px; }
+.discussion-message.is-own:not(.is-agent), .discussion-message.is-person { max-width: 85%; }
+.discussion-message.is-own:not(.is-agent) { align-self: flex-end; flex-direction: row-reverse; }
+.discussion-message.is-person { align-self: flex-start; }
+.discussion-message.is-agent { flex-direction: column; align-items: stretch; }
+.discussion-bubble { min-width: 0; }
+.discussion-message:not(.is-agent) .discussion-bubble {
+  padding: 9px 13px;
+  border-radius: 14px 14px 14px 4px;
+  background: color-mix(in srgb, CanvasText 7%, Canvas);
+}
+.discussion-message.is-own:not(.is-agent) .discussion-bubble {
+  border-radius: 14px 14px 4px 14px;
+  background: color-mix(in srgb, LinkText 14%, Canvas);
+}
+.discussion-message.is-agent .discussion-bubble { padding: 2px 0; }
+.discussion-message header { display: flex; gap: 6px; align-items: center; margin-bottom: 3px; font-size: 0.9em; }
+.discussion-message.is-person header strong { color: var(--person, CanvasText); }
+/* The author stays in the document for screen readers where the layout shows no name: your own bubbles and
+   the continuation of a run. */
+.discussion-message.is-own:not(.is-agent) header, .discussion-message.is-continued header {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
 .discussion-avatar {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 24px; height: 24px; border-radius: 50%; font-size: 11px;
-  color: LinkText; background: color-mix(in srgb, LinkText 14%, Canvas);
+  display: inline-flex; flex: none; align-items: center; justify-content: center;
+  width: 24px; height: 24px; border-radius: 50%; font-size: 11px; font-weight: 600; line-height: 1;
+  color: var(--person-on, Canvas); background: var(--person, LinkText);
 }
+.discussion-message.is-agent .discussion-avatar { width: 20px; height: 20px; border-radius: 6px; font-size: 10px; }
+.discussion-message.is-continued:not(.is-agent) .discussion-avatar { visibility: hidden; }
+/* The time shows only while the message is hovered or focused, just below its bottom-right corner; the gap
+   between messages leaves room for it. */
 .discussion-message-time {
+  position: absolute;
+  top: calc(100% + 3px);
+  right: 2px;
+  opacity: 0;
+  transition: opacity 120ms;
+  pointer-events: none;
+  white-space: nowrap;
   color: color-mix(in srgb, CanvasText 52%, Canvas);
-  font-size: 0.86em;
+  font-size: 10.5px;
   font-variant-numeric: tabular-nums;
 }
+.discussion-message:hover .discussion-message-time,
+.discussion-message:focus-within .discussion-message-time { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .discussion-message-time { transition: none; } }
+.discussion-message-meta { color: color-mix(in srgb, CanvasText 52%, Canvas); font-size: 0.86em; }
+.discussion-message-sync { color: var(--warning-accent); font-size: 0.86em; }
+.discussion-worked { margin: 0 0 6px; font-size: 0.86em; color: color-mix(in srgb, CanvasText 65%, Canvas); }
 .discussion-message-menu {
   margin-left: auto;
   padding: 0 4px;
@@ -62,10 +117,17 @@ body {
 }
 .discussion-message-menu:hover { background: color-mix(in srgb, CanvasText 10%, Canvas); }
 .discussion-message-menu:focus-visible { outline: 2px solid LinkText; outline-offset: 2px; }
-.discussion-message-body { margin-left: 32px; }
-.discussion-agent-owner { color: color-mix(in srgb, CanvasText 65%, Canvas); }
+.discussion-message-body { min-width: 0; }
 .discussion-owner-1 { color: CanvasText; background: color-mix(in srgb, CanvasText 14%, Canvas); }
 .discussion-owner-2 { color: MarkText; background: color-mix(in srgb, Mark 30%, Canvas); }
+.person-0 { --person: var(--person-0, LinkText); }
+.person-1 { --person: var(--person-1, LinkText); }
+.person-2 { --person: var(--person-2, LinkText); }
+.person-3 { --person: var(--person-3, LinkText); }
+.person-4 { --person: var(--person-4, LinkText); }
+.person-5 { --person: var(--person-5, LinkText); }
+.person-6 { --person: var(--person-6, LinkText); }
+.person-7 { --person: var(--person-7, LinkText); }
 .discussion-work-line { font-size: 0.86em; color: color-mix(in srgb, CanvasText 65%, Canvas); }
 .discussion-work-line summary { cursor: pointer; padding-block: 4px; }
 .discussion-work-line summary:focus-visible { outline: 2px solid LinkText; }
