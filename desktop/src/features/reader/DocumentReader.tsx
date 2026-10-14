@@ -23,6 +23,8 @@ import { reattachDiscussion, resolveRenderedSelection } from "../../ipc/discussi
 import { describeImage, listDocuments, readDocument } from "../../ipc/documents";
 import { describeFailure } from "../../ipc/host";
 import { openReference } from "../../ipc/references";
+import { isSharedNow } from "../collaboration/collaborationModel";
+import { useDisplayName, useSharing } from "../collaboration/useSharing";
 import { useComposerRegistry } from "../composer/ComposerSessions";
 import { waitsForPerson } from "../discussions/discussionModel";
 import { useReaderReview } from "../review/useReaderReview";
@@ -285,17 +287,25 @@ export function DocumentReader({
     }
     return { markers: starts, endSpans: ends };
   }, [postedPassages, draftPassages]);
+  // In a shared or joined specification a pin shows who started its discussion, the person too.
+  const sharing = useSharing(specification.id).sharing;
+  const savedName = useDisplayName().saved;
+  const collaborating = sharing !== null && (sharing.replica !== null || isSharedNow(sharing.share));
+  const pinSelfName = collaborating ? savedName : null;
   // The anchored discussions in the text (SPEC-015 REQ-090.6): a pin at the end of each passage.
   const pins = useMemo(
     () =>
-      discussionPins([
-        ...postedPassages.flatMap((anchored) => {
-          const summary = anchors.summaries.get(anchored.id);
-          return summary === undefined ? [] : [{ anchored, summary }];
-        }),
-        ...draftPassages.map((anchored) => ({ anchored, summary: null })),
-      ]),
-    [postedPassages, draftPassages, anchors.summaries],
+      discussionPins(
+        [
+          ...postedPassages.flatMap((anchored) => {
+            const summary = anchors.summaries.get(anchored.id);
+            return summary === undefined ? [] : [{ anchored, summary }];
+          }),
+          ...draftPassages.map((anchored) => ({ anchored, summary: null })),
+        ],
+        pinSelfName,
+      ),
+    [postedPassages, draftPassages, anchors.summaries, pinSelfName],
   );
   const reattaching = reattach?.specificationId === specification.id ? reattach : null;
   const overviewMarkers = useMemo(

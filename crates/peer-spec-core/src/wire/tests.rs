@@ -433,6 +433,11 @@ fn discussion_inputs_round_trip() {
                     },
                     text: "Done".into(),
                 }),
+                starter: Some(crate::people::PersonRef {
+                    id: "p1".into(),
+                    label: "Ana".into(),
+                    is_self: false,
+                }),
                 attention: Some(DiscussionAttention::RunFailed),
                 group: Some(DiscussionGroup::NeedsInput),
             }],
@@ -445,6 +450,7 @@ fn discussion_inputs_round_trip() {
             "is_unread": true, "has_unread_agent_reply": true, "last_activity_at": "2026-10-06T08:15:00.000Z",
             "preview": {"author": {"Provider": {"provider": "codex", "model": "m"}},
                 "person": {"id": "self", "label": "", "is_self": true}, "text": "Done"},
+            "starter": {"id": "p1", "label": "Ana", "is_self": false},
             "attention": "RunFailed", "group": "NeedsInput"}], "next_cursor": null, "has_more": false}),
     );
 }
@@ -546,6 +552,7 @@ fn inbox_types_have_pinned_wire_shapes() {
                 has_unread_agent_reply: false,
                 last_activity_at: Some("2026-10-08T08:15:00.000Z".into()),
                 preview: None,
+                starter: None,
                 attention: None,
                 group: Some(DiscussionGroup::Recent),
             },
@@ -558,7 +565,7 @@ fn inbox_types_have_pinned_wire_shapes() {
             "title": "t", "ordinal": 1, "message_version": 1, "resolution_version": 0,
             "read_message_version": 1, "resolved": false, "latest_message_ordinal": 3,
             "is_unread": false, "has_unread_agent_reply": false,
-            "last_activity_at": "2026-10-08T08:15:00.000Z", "preview": null, "attention": null,
+            "last_activity_at": "2026-10-08T08:15:00.000Z", "preview": null, "starter": null, "attention": null,
             "group": "Recent"},
             "project_id": "p", "project_title": "Peer", "specification_id": null,
             "specification_title": null}),

@@ -33,6 +33,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
   has_unread_agent_reply: false,
   last_activity_at: null,
   preview: null,
+  starter: null,
   // A question waiting for the person gives the row a status line.
   attention: "Question",
   group: "NeedsInput",

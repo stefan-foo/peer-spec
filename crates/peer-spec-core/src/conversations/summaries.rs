@@ -282,6 +282,9 @@ pub struct DiscussionSummary {
     pub last_activity_at: Option<String>,
     /// The newest message's current version as one line; absent without a message.
     pub preview: Option<DiscussionPreview>,
+    /// Who started the discussion: the person of its first message's first version (or whose
+    /// agent wrote it); absent without a message.
+    pub starter: Option<crate::people::PersonRef>,
     /// What the discussion needs from the person now, if anything.
     pub attention: Option<DiscussionAttention>,
     /// The same exclusive group used by the cross-specification inbox; absent when resolved.
@@ -524,13 +527,18 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 CASE WHEN c.message_version>c.read_message_version AND head.actor!='{local_human}'
                      THEN 1 ELSE 0 END AS has_unread_agent_reply,
                 hp.id AS preview_person_id,hp.label AS preview_person_label,
-                hp.is_self AS preview_person_is_self
+                hp.is_self AS preview_person_is_self,
+                sp.id AS starter_person_id,sp.label AS starter_person_label,
+                sp.is_self AS starter_person_is_self
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
          LEFT JOIN message_versions head ON head.message_id=m.id AND head.version=m.version
          LEFT JOIN message_versions origin ON origin.message_id=m.id AND origin.version=1
          LEFT JOIN people hp ON hp.id=head.person_id
+         LEFT JOIN messages fm ON fm.ordinal=(SELECT MIN(ordinal) FROM messages WHERE conversation_id=c.id)
+         LEFT JOIN message_versions fv ON fv.message_id=fm.id AND fv.version=1
+         LEFT JOIN people sp ON sp.id=fv.person_id
          WHERE NOT EXISTS(SELECT 1 FROM discussion_deletions WHERE conversation_id=c.id)",
         attention = *ATTENTION, group = *GROUP, local_human = super::actor::LOCAL_HUMAN,
     )
@@ -553,10 +561,19 @@ pub(super) fn summary_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<Discussio
         }),
         _ => None,
     };
+    let starter = match row.get::<_, Option<String>>("starter_person_id")? {
+        Some(id) => Some(crate::people::PersonRef {
+            id,
+            label: row.get("starter_person_label")?,
+            is_self: row.get("starter_person_is_self")?,
+        }),
+        None => None,
+    };
     Ok(summary(
         conversation_row(row)?,
         row.get(11)?,
         preview,
+        starter,
         row.get(14)?,
         row.get(15)?,
         row.get("has_unread_agent_reply")?,
@@ -648,6 +665,7 @@ fn summary(
     conversation: Conversation,
     last_activity_at: Option<String>,
     preview: Option<DiscussionPreview>,
+    starter: Option<crate::people::PersonRef>,
     attention: Option<DiscussionAttention>,
     group: Option<DiscussionGroup>,
     has_unread_agent_reply: bool,
@@ -655,6 +673,7 @@ fn summary(
     DiscussionSummary {
         last_activity_at,
         preview,
+        starter,
         attention,
         group,
         has_unread_agent_reply,

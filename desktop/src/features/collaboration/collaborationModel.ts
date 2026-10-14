@@ -80,6 +80,23 @@ export interface AvatarEntry {
   code?: string | null;
 }
 
+/** The person's full name as an avatar names it: "‹Name› (you)" for this device's person. */
+export function avatarName(entry: AvatarEntry): string {
+  return entry.isSelf && entry.name !== "You" ? `${entry.name} (you)` : entry.name;
+}
+
+/**
+ * What an avatar says besides the name: "Not connected", or the file the person views and their
+ * checkout when the core reported them.
+ */
+export function avatarDetails(entry: AvatarEntry): string[] {
+  if (!entry.connected) return ["Not connected"];
+  const details: string[] = [];
+  if (entry.openFile !== null) details.push(`Viewing ${entry.openFile}`);
+  if (entry.code !== undefined && entry.code !== null) details.push(entry.code);
+  return details;
+}
+
 /**
  * "‹Name› · viewing ‹file› · ‹branch› @‹head›"; a person who is not connected says so instead of
  * a file and a checkout.

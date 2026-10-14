@@ -237,6 +237,37 @@ fn rows_carry_a_bounded_preview_of_the_newest_message_and_its_commit_time() {
 }
 
 #[test]
+fn rows_name_the_person_who_started_the_discussion() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let conversation_id = post(&app, &fixture.specification_id, "Why paging?");
+    let starter = row(&app, &fixture.specification_id, &conversation_id).starter;
+    assert!(starter.is_some_and(|person| person.is_self));
+
+    // A discussion a peer started names the peer.
+    execute(
+        &app,
+        "INSERT INTO people(id,pin,label,is_self) VALUES('ana',?1,'Ana Petrović',0)",
+        [&"a".repeat(64)],
+    );
+    execute(
+        &app,
+        "UPDATE message_versions SET person_id='ana'
+         WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
+        [&conversation_id],
+    );
+    let starter = row(&app, &fixture.specification_id, &conversation_id).starter;
+    assert_eq!(
+        starter,
+        Some(crate::people::PersonRef {
+            id: "ana".into(),
+            label: "Ana Petrović".into(),
+            is_self: false,
+        })
+    );
+}
+
+#[test]
 fn preview_text_collapses_whitespace_and_cuts_on_character_boundaries() {
     assert_eq!(preview_text("  a \n\t b  ", 10), "a b");
     assert_eq!(preview_text("abcdef", 6), "abcdef");

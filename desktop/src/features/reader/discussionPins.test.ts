@@ -20,6 +20,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   has_unread_agent_reply: false,
   last_activity_at: null,
   preview: null,
+  starter: null,
   attention: null,
   group: "Recent",
   ...overrides,
@@ -34,12 +35,15 @@ const passage = (id: string): AnchoredSpan => ({
 
 describe("discussionPins", () => {
   it("pins each passage with its discussion's state and title, a draft as a draft", () => {
-    const pins = discussionPins([
-      { anchored: passage("needs"), summary: summary({ group: "NeedsInput" }) },
-      { anchored: passage("review"), summary: summary({ group: "ReadyForReview" }) },
-      { anchored: passage("open"), summary: summary({}) },
-      { anchored: passage("draft"), summary: null },
-    ]);
+    const pins = discussionPins(
+      [
+        { anchored: passage("needs"), summary: summary({ group: "NeedsInput" }) },
+        { anchored: passage("review"), summary: summary({ group: "ReadyForReview" }) },
+        { anchored: passage("open"), summary: summary({}) },
+        { anchored: passage("draft"), summary: null },
+      ],
+      null,
+    );
     expect(pins.map(({ markerID, state, label }) => ({ markerID, state, label }))).toEqual([
       { markerID: "needs", state: "needsYou", label: "Paging" },
       { markerID: "review", state: "review", label: "Paging" },
@@ -52,7 +56,22 @@ describe("discussionPins", () => {
 
   it("leaves out resolved discussions", () => {
     expect(
-      discussionPins([{ anchored: passage("done"), summary: summary({ resolved: true, group: null }) }]),
+      discussionPins(
+        [{ anchored: passage("done"), summary: summary({ resolved: true, group: null }) }],
+        null,
+      ),
     ).toEqual([]);
+  });
+
+  it("shows who started a discussion: a peer always, the person only while collaborating", () => {
+    const ana = summary({ starter: { id: "ana", label: "Ana Petrović", is_self: false } });
+    const own = summary({ starter: { id: "self", label: "", is_self: true } });
+    const pinned = [
+      { anchored: passage("peer"), summary: ana },
+      { anchored: passage("own"), summary: own },
+      { anchored: passage("draft"), summary: null },
+    ];
+    expect(discussionPins(pinned, null).map((pin) => pin.initials)).toEqual(["AP", null, null]);
+    expect(discussionPins(pinned, "Alex S").map((pin) => pin.initials)).toEqual(["AP", "AE", null]);
   });
 });

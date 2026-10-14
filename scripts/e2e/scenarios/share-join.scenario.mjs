@@ -14,6 +14,10 @@ import {
   openFixtureDocument,
   PANEL_LIST,
   PANEL_THREAD,
+  POINTED_COMPOSER,
+  pointAtWord,
+  READER_FRAME,
+  setMessageMode,
   showDiscussionsPanel,
   showPanelList,
 } from "./fixture-project.mjs";
@@ -46,6 +50,24 @@ function transcriptAuthors(window) {
     `${THREAD} iframe.content-surface-frame`,
     `[...document.querySelectorAll(".discussion-message header strong")].map((element) => element.textContent)`,
   );
+}
+
+/** What the reader's discussion pins show: their text (initials) and whether they draw the glyph. */
+function readerPins(window) {
+  return window.evaluateInFrame(
+    READER_FRAME,
+    `[...document.querySelectorAll("button.discussion-pin")].map((pin) => ({ text: pin.textContent, glyph: pin.querySelector("svg") !== null }))`,
+  );
+}
+
+/** Waits for the reader to pin the posted passage with Anna's initial instead of the glyph. */
+async function assertPinnedByAnna(window, who, screenshot) {
+  const pinned = async () => (await readerPins(window)).some((pin) => pin.text === "A" && !pin.glyph);
+  try {
+    await window.waitUntil(`the ${who}'s reader to pin the passage with Anna's initial`, pinned, { timeout: 30_000 });
+  } finally {
+    await window.screenshot(screenshot);
+  }
 }
 
 /** Shows the specification's Discussions panel at its list. */
@@ -123,6 +145,15 @@ export async function run(app) {
     await assertTitleBarFits(host, "in the host's window with a guest");
     await host.screenshot("06-host-avatars");
 
+    // Clicking Anna's avatar names her in a popover; Escape closes it.
+    await host.click(".toolbar-group-sharing button.avatar");
+    await host.waitUntil("the avatar popover to name Anna", () =>
+      host.evaluate(`document.querySelector(".avatar-popover")?.innerText.includes("Anna") ?? false`),
+    );
+    await host.screenshot("06b-host-avatar-popover");
+    await host.press("Escape");
+    await host.waitUntil("the avatar popover to close", () => host.evaluate(`document.querySelector(".avatar-popover") === null`));
+
     // Discussions: the host starts one; the guest sees it, and each sees who wrote what.
     await showDiscussions(host);
     await host.click(".discussion-start-field");
@@ -144,6 +175,18 @@ export async function run(app) {
     await host.screenshot("08-host-discussion");
     const guestAuthors = await transcriptAuthors(guest);
     if (guestAuthors.join("|") !== "Alex|You") throw new StepFailure(`The guest sees the authors ${JSON.stringify(guestAuthors)}; expected Alex, You.`);
+
+    // Anna comments on a passage: both readers pin it with her initial, not the discussion glyph.
+    await pointAtWord(guest, "c", "small");
+    await setMessageMode(guest, POINTED_COMPOSER, "comment");
+    await guest.click(`${POINTED_COMPOSER} .composer textarea`);
+    await guest.type("Anna on a passage");
+    await guest.press("Enter");
+    await guest.waitUntil("the pointed composer to close", () =>
+      guest.evaluate(`document.querySelector(${JSON.stringify(POINTED_COMPOSER)}) === null`),
+    { timeout: 30_000 });
+    await assertPinnedByAnna(guest, "guest", "09-guest-pin-initials");
+    await assertPinnedByAnna(host, "host", "10-host-pin-initials");
   } catch (error) {
     failures.push(error);
   }

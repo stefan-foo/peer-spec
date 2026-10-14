@@ -176,6 +176,7 @@ export function reviewDiscussionPage(ids = ["c1"]): DiscussionPage {
       has_unread_agent_reply: false,
       last_activity_at: null,
       preview: null,
+      starter: null,
       attention: "Review",
       group: "ReadyForReview",
     })),
