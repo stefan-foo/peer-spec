@@ -104,7 +104,7 @@ struct IdentityRemountDriver {
             draftRevision: savedDraft.revision,
             submissionId: UUID().uuidString,
             contentDigest: "fixture",
-            mode: .post, targetRun: nil, choice: nil, refinementId: nil
+            mode: .post, choice: nil, refinementId: nil
         ))
         let messages = try await workbench.listMessages(
             conversationId: submission.conversationId,

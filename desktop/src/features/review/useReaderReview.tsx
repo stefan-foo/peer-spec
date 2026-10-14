@@ -12,10 +12,13 @@ import {
   decideSuggestions,
   documentPassages,
   inlineDecision,
+  isWholeFileStep,
   orderedPassages,
   unplacedSuggestions,
-  type ReviewPassage,
+  type ReviewStep,
+  wholeFileSteps,
 } from "./inlineReviewModel";
+import { entryKindLabel } from "./reviewEntries";
 import { ReviewBar } from "./ReviewBar";
 import { useReviewNavigation } from "./ReviewNavigation";
 import { type Decision, decisionRequest } from "./reviewModel";
@@ -47,7 +50,7 @@ const undoWindowMs = 5000;
 
 /** A keyboard decision held back from the core so Undo can cancel it; nothing is written yet. */
 interface HeldDecision {
-  entry: ReviewPassage;
+  entry: ReviewStep;
   decision: Decision;
   kind: "accept" | "reject";
 }
@@ -86,13 +89,14 @@ export function useReaderReview(
   const [held, setHeld] = useState<HeldDecision | null>(null);
   const timer = useRef<number | null>(null);
   const heldRef = useRef<HeldDecision | null>(null);
-  const sendDecision = useRef<(entry: ReviewPassage, decision: Decision) => Promise<void>>(() =>
+  const sendDecision = useRef<(entry: ReviewStep, decision: Decision) => Promise<void>>(() =>
     Promise.resolve(),
   );
   const passages = useMemo(
     () => orderedPassages(state.suggestions, state.documents),
     [state.suggestions, state.documents],
   );
+  const wholeFiles = useMemo(() => wholeFileSteps(state.suggestions), [state.suggestions]);
   const shown = useMemo(() => documentPassages(passages, path, revision), [passages, path, revision]);
   const unplaced = useMemo(
     () => unplacedSuggestions(state.suggestions, path, revision, shown.overflow),
@@ -107,12 +111,18 @@ export function useReaderReview(
     requested?.specificationId === specificationId && requested.path === path ? requested : null;
   const selectedId =
     request?.passageId ?? (selected?.specificationId === specificationId ? selected.id : null);
-  const traversable = passages.filter(
-    (entry) => entry.path !== path || shown.placed.some((shown) => shown.id === entry.id),
-  );
+  const traversable: ReviewStep[] = [
+    ...passages.filter((entry) => entry.path !== path || shown.placed.some((shown) => shown.id === entry.id)),
+    ...wholeFiles,
+  ];
   const go = useCallback(
-    (entry: ReviewPassage) => {
+    (entry: ReviewStep) => {
       setSelected({ specificationId, id: entry.id });
+      if (isWholeFileStep(entry)) {
+        // An added or renamed file has no document yet; a deleted one shows its pending removal.
+        if (entry.entry.kind === "Deleted" && entry.path !== path) openDocument(specificationId, entry.path);
+        return;
+      }
       if (navigation !== null) navigation.show(specificationId, entry.path, entry.id);
       else {
         openDocument(specificationId, entry.path);
@@ -248,6 +258,14 @@ export function useReaderReview(
   const focusedIndex = traversable.findIndex((entry) => entry.id === selectedId);
   const position = focusedIndex < 0 ? null : { index: focusedIndex + 1, total: traversable.length };
   const focusedEntry = traversable[focusedIndex];
+  const focusedFile = focusedEntry !== undefined && isWholeFileStep(focusedEntry) ? focusedEntry : null;
+  // The shown document is itself the subject of a pending whole-file change.
+  const pendingRemoval =
+    wholeFiles.find(
+      (step) =>
+        (step.entry.kind === "Deleted" && step.path === path) ||
+        (step.entry.kind === "Renamed" && step.entry.renamedFrom === path),
+    ) ?? null;
   // The bar's Accept and Reject act like A and R: only on a focused change of the shown document.
   const focusedDecisions =
     focusedEntry === undefined || controls.mode === "source" || held !== null
@@ -266,7 +284,18 @@ export function useReaderReview(
           busy={busy}
           source={controls.mode === "source"}
           canShowRead={controls.canSwitchMode || traversable.length > 0}
-          file={path}
+          file={focusedFile?.path ?? path}
+          wholeFile={
+            focusedFile === null
+              ? null
+              : {
+                  label: entryKindLabel(focusedFile.entry) ?? "",
+                  path: focusedFile.path,
+                  onShow: () => {
+                    setExact(focusedFile);
+                  },
+                }
+          }
           position={position}
           canPrevious={adjacentPassage(traversable, selectedId, path, -1) !== null}
           canNext={adjacentPassage(traversable, selectedId, path, 1) !== null}
@@ -304,6 +333,16 @@ export function useReaderReview(
           }
           announcement={announcement}
         />
+      )}
+      {pendingRemoval !== null && (
+        <InlineNotice
+          severity="information"
+          title={pendingRemoval.entry.kind === "Deleted" ? "Deleted file" : "Renamed file"}
+        >
+          {pendingRemoval.entry.kind === "Deleted"
+            ? "Accepting the pending suggestion removes this document."
+            : `Accepting the pending suggestion renames this document to ${pendingRemoval.path}.`}
+        </InlineNotice>
       )}
       {held !== null && (
         <div className="reader-undo-toast" role="status">

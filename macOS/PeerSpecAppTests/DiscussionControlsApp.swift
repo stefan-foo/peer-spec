@@ -73,7 +73,7 @@ struct DiscussionControlsApp: App {
             let draft = try await workbench.startChatDraft(specificationId: opened.id, draftId: UUID().uuidString)
             let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                                                      title: "Review the discussion flow", body: "How should this review flow handle follow-up questions?")
-            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil))
         }
         await workspace.load(specificationID: opened.id)
         let fixtureDirectory = Bundle.main.object(forInfoDictionaryKey: "PeerSpecFixtureDirectory") as? String ?? ""

@@ -469,6 +469,206 @@ fn walk(
     }
     Ok(())
 }
+
+/// Why the derivation walk left an entry out (SPEC-016 REQ-101.2). The walk reports these instead
+/// of skipping silently, so a workspace's owner can name every entry that was not collected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WalkExclusion {
+    /// A symbolic link or other refused reparse point, or a file with more than one hard link.
+    Link,
+    /// A name the source rules always skip (`.git`, `.peer-spec`, OS metadata, build folders).
+    SkippedFolder,
+    /// A name that is not Unicode, collides by case, or cannot be a specification path.
+    InvalidPath,
+    /// An entry that could not be opened or listed, or that is neither a file nor a folder.
+    Unreadable,
+}
+
+/// One regular single-link file the derivation walk found, with its volume file index.
+pub(crate) struct WalkedFile {
+    pub relative: SpecPath,
+    pub metadata: Metadata,
+    pub index: platform::FileIndex,
+}
+
+/// Every regular file and folder below a walked root, and every entry left out with its reason.
+/// `excluded` paths are `/`-joined labels; a lossy label names an entry whose name is not Unicode.
+pub(crate) struct DerivationWalk {
+    pub files: Vec<WalkedFile>,
+    /// Folders that were entered, parents before children.
+    pub folders: Vec<SpecPath>,
+    pub excluded: Vec<(String, WalkExclusion)>,
+}
+
+/// Visits every entry under `root` like [`inventory_with_cancellation`], but reports what the
+/// inventory walk skips instead of dropping it, and never fails for one entry (SPEC-016
+/// REQ-101.2). Opens are descriptor-relative and never follow links; a file with a link count
+/// other than one is reported as [`WalkExclusion::Link`]. Resource limits (20 folder levels,
+/// 10,000 entries) and cancellation still fail the whole walk.
+pub(crate) fn derivation_walk(
+    root: &File,
+    cancellation: &Cancellation,
+) -> Result<DerivationWalk, WorkbenchError> {
+    let mut walk = DerivationWalk {
+        files: Vec::new(),
+        folders: Vec::new(),
+        excluded: Vec::new(),
+    };
+    let mut entries = 0;
+    derivation_folder(root, None, 0, &mut entries, &mut walk, cancellation)?;
+    walk.files.sort_by(|a, b| a.relative.cmp(&b.relative));
+    Ok(walk)
+}
+
+/// Counts one visited entry against the walk's 10,000-entry bound.
+fn count_derivation_entry(entries: &mut usize) -> Result<(), WorkbenchError> {
+    *entries += 1;
+    if *entries > 10_000 {
+        return Err(WorkbenchError::Limit(
+            "The workspace exceeds 10,000 directory entries.".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn derivation_folder(
+    dir: &File,
+    prefix: Option<&SpecPath>,
+    depth: usize,
+    entries: &mut usize,
+    output: &mut DerivationWalk,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
+    if depth > 20 {
+        return Err(WorkbenchError::Limit(
+            "The workspace exceeds 20 directory levels.".into(),
+        ));
+    }
+    let location = prefix.map(SpecPath::as_str);
+    let listing = match listing_with_cancellation(dir, cancellation) {
+        Ok(listing) => listing,
+        Err(error @ (WorkbenchError::Limit(_) | WorkbenchError::Cancelled(_))) => {
+            return Err(error);
+        }
+        Err(error) => match location {
+            Some(location) => {
+                output
+                    .excluded
+                    .push((location.to_owned(), WalkExclusion::Unreadable));
+                return Ok(());
+            }
+            None => return Err(error),
+        },
+    };
+    for warning in &listing.warnings {
+        count_derivation_entry(entries)?;
+        let (EntryWarning::InvalidEncoding(name) | EntryWarning::CaseCollision(name)) = warning;
+        output
+            .excluded
+            .push((entry_label(location, name), WalkExclusion::InvalidPath));
+    }
+    for name in listing.names {
+        cancellation.check()?;
+        count_derivation_entry(entries)?;
+        let label = entry_label(location, &name);
+        if skipped(&name) {
+            output.excluded.push((label, WalkExclusion::SkippedFolder));
+            continue;
+        }
+        let relative = match prefix {
+            None => SpecPath::name(&name),
+            Some(prefix) => prefix.join(&name),
+        };
+        let Ok(relative) = relative else {
+            output.excluded.push((label, WalkExclusion::InvalidPath));
+            continue;
+        };
+        let child = match open_child(dir, &name, false) {
+            Ok(file) => file,
+            Err(error) => {
+                match platform::open_refusal(&error) {
+                    // Removed between listing and opening: there is nothing left to report.
+                    Some(OpenRefusal::NotFound) => {}
+                    Some(OpenRefusal::Link) => output.excluded.push((label, WalkExclusion::Link)),
+                    _ => output.excluded.push((label, WalkExclusion::Unreadable)),
+                }
+                continue;
+            }
+        };
+        let Ok(metadata) = child.metadata() else {
+            output.excluded.push((label, WalkExclusion::Unreadable));
+            continue;
+        };
+        if metadata.is_dir() {
+            output.folders.push(relative.clone());
+            derivation_folder(
+                &child,
+                Some(&relative),
+                depth + 1,
+                entries,
+                output,
+                cancellation,
+            )?;
+        } else if !metadata.is_file() {
+            output.excluded.push((label, WalkExclusion::Unreadable));
+        } else {
+            match (platform::link_count(&child), platform::file_index(&child)) {
+                (Ok(1), Ok(index)) => output.files.push(WalkedFile {
+                    relative,
+                    metadata,
+                    index,
+                }),
+                (Ok(count), _) if count != 1 => output.excluded.push((label, WalkExclusion::Link)),
+                _ => output.excluded.push((label, WalkExclusion::Unreadable)),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Removes a folder tree the core owns (a run folder, scratch, an agent workspace or its trash)
+/// without following links. A missing folder is already removed; a link or file in its place is
+/// refused. When removal is refused because another program took the owner's write or search
+/// permission away inside the tree, the owner's access to every folder in it is restored
+/// ([`platform::allow_owner_removal`]) and removal is tried once more. A file another program
+/// holds open without delete sharing still fails it (Windows).
+pub(crate) fn remove_owned_tree(path: &Path) -> Result<(), WorkbenchError> {
+    match std::fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+        Ok(metadata) if !metadata.is_dir() => {
+            return Err(WorkbenchError::RecoveryRequired(
+                "A folder Peer Spec owns was replaced by a link or another file type. Removal was refused.".into(),
+            ));
+        }
+        Ok(_) => {}
+    }
+    // Rust's remove_dir_all does not follow symbolic links (nor, on Windows, junctions).
+    match std::fs::remove_dir_all(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            allow_owner_removal_below(path)?;
+            Ok(std::fs::remove_dir_all(path)?)
+        }
+        result => Ok(result?),
+    }
+}
+
+/// Restores the owner's access to `root` and every folder below it, parents first, so their
+/// entries can be listed and removed. Links are never followed.
+fn allow_owner_removal_below(root: &Path) -> std::io::Result<()> {
+    let mut folders = vec![root.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        platform::allow_owner_removal(&folder)?;
+        for entry in std::fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                folders.push(entry.path());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The inventory entry named by `relative`, found by walking only that path: every folder on
 /// the way is listed for the exact name, and nothing else is visited. `None` when the path is
 /// excluded, a link, missing, or not a regular file. Whole-inventory limits do not apply.

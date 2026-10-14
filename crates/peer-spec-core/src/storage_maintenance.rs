@@ -22,13 +22,21 @@ pub(crate) const OBJECT_GRACE: Duration = Duration::from_secs(24 * 60 * 60);
 const STAGE_GRACE: Duration = Duration::from_secs(60 * 60);
 /// Directory depth guard for measurement; there is no entry-count cap (REQ-052.3).
 const MAXIMUM_DEPTH: usize = 128;
+/// How many idle `Synced` agent workspaces maintenance keeps, newest first (SPEC-016 Q3).
+const WORKSPACE_BUDGET: WorkspaceBudget = WorkspaceBudget {
+    bytes: 2 * 1024 * 1024 * 1024,
+    count: 20,
+};
 
-/// Finite storage groups; run working files, provider temporary files and unreferenced saved
-/// objects are disposable.
+/// Finite storage groups; run working files, provider temporary files, unreferenced saved
+/// objects and agent workspaces beyond their budget are disposable. Variants are in display
+/// order, which is also the order of [`StorageUsage::rows`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum StorageCategory {
     AgentRuns,
+    /// Private specification copies that agent contexts edit (SPEC-016 DD-12).
+    AgentWorkspaces,
     TemporaryFiles,
     SavedHistory,
     Database,
@@ -154,7 +162,7 @@ fn operation_active(connection: &Connection) -> Result<bool, WorkbenchError> {
 }
 
 /// Every text column that can name an object, as described on [`ObjectSweep`].
-const REFERENCE_QUERIES: [&str; 9] = [
+const REFERENCE_QUERIES: [&str; 10] = [
     "SELECT source_revision || ' ' || original_evidence FROM discussion_anchors",
     "SELECT source_revision || ' ' || evidence FROM discussion_reattachments",
     "SELECT evidence FROM proposals",
@@ -165,7 +173,9 @@ const REFERENCE_QUERIES: [&str; 9] = [
     // Shared source manifests: guests fetch their objects from the host (SPEC-009).
     "SELECT CAST(record AS TEXT) FROM share_events",
     "SELECT input FROM editing_jobs
-        WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped')",
+        WHERE state NOT IN ('Applied','AlreadySatisfied','NoChanges','Skipped','Superseded')",
+    // The base files an agent workspace was last made equal to (SPEC-016 DD-12).
+    "SELECT base FROM agent_workspaces",
 ];
 /// Admissions and captures of runs whose provider work is active, queued or still reserved.
 const RUN_REFERENCE_QUERY: &str = "
@@ -312,6 +322,26 @@ enum Candidate {
     Stage {
         path: PathBuf,
     },
+    /// A context's agent workspace folder, removable for `removal`.
+    Workspace {
+        path: PathBuf,
+        bytes: u64,
+        context_id: String,
+        removal: WorkspaceRemoval,
+    },
+}
+
+/// Why maintenance may remove an agent workspace folder (SPEC-016 DD-12); rechecked under the
+/// writer immediately before removal.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum WorkspaceRemoval {
+    /// A folder with neither a record nor an active run.
+    Unrecorded,
+    /// An idle `Synced` workspace beyond the budget, last used at this time.
+    OverBudget { last_used_at: String },
+    /// A record whose context is no longer its owner's current one (a closed or replaced
+    /// context, a deleted discussion), with no live run.
+    Orphaned,
 }
 
 impl Candidate {
@@ -333,15 +363,245 @@ impl Candidate {
                 } else {
                     None
                 };
-                remove_directory(path)?;
+                crate::files::remove_owned_tree(path)?;
                 Ok(Some(*bytes))
             }
             Self::Object { digest } => core
                 .objects()
                 .remove_unreferenced(digest, sweep.object_cutoff),
             Self::Stage { path } => core.objects().remove_stale_stage(path, sweep.stage_cutoff),
+            Self::Workspace {
+                path,
+                bytes,
+                context_id,
+                removal,
+            } => Ok(remove_workspace(core, path, context_id, removal)?.then_some(*bytes)),
         }
     }
+}
+
+/// Rechecks the workspace under the writer, deletes its record and moves its folder aside before
+/// committing: an admission after the commit finds neither and starts a fresh workspace, and a
+/// workspace that a turn reserved or whose state changed since inventory is kept. The moved
+/// folder is removed after the writer is released; a crash leaves it for the next cleanup.
+fn remove_workspace(
+    core: &CoreState,
+    path: &Path,
+    context_id: &str,
+    removal: &WorkspaceRemoval,
+) -> Result<bool, WorkbenchError> {
+    let removed = path.with_file_name(format!(".removed-{}", uuid::Uuid::new_v4()));
+    {
+        let state = core.writer()?;
+        let transaction = state.store.connection.unchecked_transaction()?;
+        let eligible = match removal {
+            WorkspaceRemoval::OverBudget { last_used_at } => {
+                // A queued or admitted turn of the context that has not reserved the record
+                // yet keeps it, as for every other removal.
+                !context_run_live(&transaction, context_id)?
+                    && transaction.execute(
+                        "DELETE FROM agent_workspaces WHERE context_id=?1
+                                AND settled_state='Synced' AND running_run_id IS NULL
+                                AND last_used_at=?2",
+                        rusqlite::params![context_id, last_used_at],
+                    )? == 1
+            }
+            WorkspaceRemoval::Unrecorded => !workspace_in_use(&transaction, context_id)?,
+            WorkspaceRemoval::Orphaned => {
+                let orphaned = orphaned_workspace(&transaction, context_id)?;
+                if orphaned {
+                    crate::agent::workspace::forget(&transaction, context_id)?;
+                }
+                orphaned
+            }
+        };
+        if !eligible {
+            return Ok(false);
+        }
+        require_directory(path)?;
+        match std::fs::rename(path, &removed) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            // A lingering provider process still holds a file inside: keep the workspace for now.
+            Err(error) if platform::is_sharing_violation(&error) => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+        transaction.commit()?;
+    }
+    crate::files::remove_owned_tree(&removed)?;
+    Ok(true)
+}
+
+/// A context's workspace folder has a record, or a run of that context is live: the context's
+/// first preparation creates the folder before its record is written.
+fn workspace_in_use(connection: &Connection, context_id: &str) -> Result<bool, WorkbenchError> {
+    let recorded: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_workspaces WHERE context_id=?1)",
+        [context_id],
+        |row| row.get(0),
+    )?;
+    Ok(recorded || context_run_live(connection, context_id)?)
+}
+
+/// A run of the context is active, queued or reserved.
+fn context_run_live(connection: &Connection, context_id: &str) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM agent_runs a
+            WHERE json_extract(a.snapshot,'$.context_id')=?1
+              AND (json_extract(a.snapshot,'$.status')
+                      IN ('Preparing','Running','WaitingForAnswers','Applying','Queued')
+                   OR EXISTS(SELECT 1 FROM agent_reservations r WHERE r.run_id=a.id)))",
+        [context_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// The workspace's record outlived its context: the context is no longer its owner's current one
+/// and neither the record nor a live run holds it.
+fn orphaned_workspace(connection: &Connection, context_id: &str) -> Result<bool, WorkbenchError> {
+    Ok(
+        crate::agent::workspace::retention_record(connection, context_id)?
+            .is_some_and(|record| !record.current && !record.running)
+            && !context_run_live(connection, context_id)?,
+    )
+}
+
+/// The most idle `Synced` agent workspaces maintenance keeps (SPEC-016 Q3).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WorkspaceBudget {
+    pub bytes: u64,
+    pub count: usize,
+}
+
+/// One measured idle `Synced` workspace that the budget may remove.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct BudgetedWorkspace {
+    pub context_id: String,
+    pub last_used_at: String,
+    pub bytes: u64,
+}
+
+/// The workspaces beyond `budget`, removed least recently used first: the most recently used are
+/// kept while both the count and the summed size stay within the budget; the first that does not
+/// fit and every one used before it are returned. Callers pass only idle `Synced` workspaces, so a
+/// running, `Collected`, `NeedsSync` or `Unverifiable` one is never removed by the budget.
+pub(crate) fn over_budget(
+    mut workspaces: Vec<BudgetedWorkspace>,
+    budget: WorkspaceBudget,
+) -> Vec<BudgetedWorkspace> {
+    workspaces.sort_by(|a, b| b.last_used_at.cmp(&a.last_used_at));
+    let mut kept_bytes = 0_u64;
+    let mut kept = 0;
+    for workspace in &workspaces {
+        match kept_bytes.checked_add(workspace.bytes) {
+            Some(total) if total <= budget.bytes && kept < budget.count => {
+                kept_bytes = total;
+                kept += 1;
+            }
+            _ => break,
+        }
+    }
+    workspaces.split_off(kept)
+}
+
+/// Measures each context's workspace folder and lists the removable ones: records whose context
+/// is no longer its owner's current one, idle `Synced` workspaces beyond [`WORKSPACE_BUDGET`],
+/// folders with neither a record nor an active run, and folders an interrupted removal moved
+/// aside. Records are read only when the folder exists, that is once a workspace was prepared.
+fn inventory_workspaces(
+    core: &CoreState,
+    directory: &Path,
+    row: &mut StorageUsageRow,
+    candidates: &mut Vec<Candidate>,
+    cancellation: &Cancellation,
+) -> Result<(), WorkbenchError> {
+    let records = crate::agent::workspace::retention_records(&*core.reads()?)?;
+    let mut budgeted = Vec::new();
+    let mut paths = std::collections::HashMap::new();
+    for entry in std::fs::read_dir(directory)? {
+        cancellation.check()?;
+        let entry = entry?;
+        let path = entry.path();
+        let bytes = measure(&path, 0, cancellation)?;
+        row.bytes += bytes;
+        if !entry.file_type()?.is_dir() {
+            row.retained_items += 1;
+            continue;
+        }
+        let context_id = entry
+            .file_name()
+            .to_str()
+            .filter(|name| uuid::Uuid::parse_str(name).is_ok())
+            .map(str::to_owned);
+        let candidate = match context_id {
+            Some(context_id) => match records.get(&context_id) {
+                Some(record)
+                    if !record.current
+                        && !record.running
+                        && !context_run_live(&*core.reads()?, &context_id)? =>
+                {
+                    Some(Candidate::Workspace {
+                        path,
+                        bytes,
+                        context_id,
+                        removal: WorkspaceRemoval::Orphaned,
+                    })
+                }
+                Some(record)
+                    if record.settled == crate::agent::workspace::SettledState::Synced
+                        && !record.running =>
+                {
+                    paths.insert(context_id.clone(), path);
+                    budgeted.push(BudgetedWorkspace {
+                        context_id,
+                        last_used_at: record.last_used_at.clone(),
+                        bytes,
+                    });
+                    continue;
+                }
+                Some(_) => None,
+                None if workspace_in_use(&*core.reads()?, &context_id)? => None,
+                None => Some(Candidate::Workspace {
+                    path,
+                    bytes,
+                    context_id,
+                    removal: WorkspaceRemoval::Unrecorded,
+                }),
+            },
+            // What an interrupted removal moved aside.
+            None => Some(Candidate::Directory {
+                path,
+                bytes,
+                run_id: None,
+            }),
+        };
+        match candidate {
+            Some(candidate) => {
+                row.reclaimable_bytes += bytes;
+                row.removable_items += 1;
+                candidates.push(candidate);
+            }
+            None => row.retained_items += 1,
+        }
+    }
+    for workspace in over_budget(budgeted, WORKSPACE_BUDGET) {
+        let Some(path) = paths.remove(&workspace.context_id) else {
+            continue;
+        };
+        row.reclaimable_bytes += workspace.bytes;
+        row.removable_items += 1;
+        candidates.push(Candidate::Workspace {
+            path,
+            bytes: workspace.bytes,
+            context_id: workspace.context_id,
+            removal: WorkspaceRemoval::OverBudget {
+                last_used_at: workspace.last_used_at,
+            },
+        });
+    }
+    // The budgeted workspaces that are kept.
+    row.retained_items += paths.len() as u64;
+    Ok(())
 }
 
 fn inventory(
@@ -352,6 +612,7 @@ fn inventory(
 ) -> Result<(StorageUsage, Vec<Candidate>), WorkbenchError> {
     let mut rows: Vec<_> = [
         StorageCategory::AgentRuns,
+        StorageCategory::AgentWorkspaces,
         StorageCategory::TemporaryFiles,
         StorageCategory::SavedHistory,
         StorageCategory::Database,
@@ -374,16 +635,23 @@ fn inventory(
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_str();
-        let index = match name {
-            Some("agent-runs") => 0,
-            Some(name) if TEMPORARY_DIRECTORIES.contains(&name) => 1,
-            Some(crate::storage::OBJECTS_DIRECTORY) => 2,
-            Some("workbench.sqlite" | "workbench.sqlite-wal" | "workbench.sqlite-shm") => 3,
-            Some("worktrees") => 4,
-            _ => 5,
+        let category = match name {
+            Some("agent-runs") => StorageCategory::AgentRuns,
+            Some(crate::agent::workspace::WORKSPACES_DIRECTORY) => StorageCategory::AgentWorkspaces,
+            Some(name) if TEMPORARY_DIRECTORIES.contains(&name) => StorageCategory::TemporaryFiles,
+            Some(crate::storage::OBJECTS_DIRECTORY) => StorageCategory::SavedHistory,
+            Some("workbench.sqlite" | "workbench.sqlite-wal" | "workbench.sqlite-shm") => {
+                StorageCategory::Database
+            }
+            Some("worktrees") => StorageCategory::Worktrees,
+            _ => StorageCategory::Other,
         };
-        let row = &mut rows[index];
-        if index == 0 {
+        // Rows are built in the enum's declaration order.
+        let row = &mut rows[category as usize];
+        if category == StorageCategory::AgentWorkspaces {
+            require_directory(&path)?;
+            inventory_workspaces(core, &path, row, &mut candidates, cancellation)?;
+        } else if category == StorageCategory::AgentRuns {
             require_directory(&path)?;
             for run_entry in std::fs::read_dir(&path)? {
                 cancellation.check()?;
@@ -412,7 +680,7 @@ fn inventory(
                     row.retained_items += 1;
                 }
             }
-        } else if index == 2 {
+        } else if category == StorageCategory::SavedHistory {
             require_directory(&path)?;
             core.objects().visit(cancellation, |object| {
                 match object {
@@ -454,7 +722,7 @@ fn inventory(
         } else {
             let bytes = measure(&path, 0, cancellation)?;
             row.bytes += bytes;
-            if index == 1 && temporary_available {
+            if category == StorageCategory::TemporaryFiles && temporary_available {
                 require_directory(&path)?;
                 row.reclaimable_bytes += bytes;
                 row.removable_items += 1;
@@ -515,18 +783,6 @@ fn require_directory(path: &Path) -> Result<(), WorkbenchError> {
             "A managed storage directory was replaced by a link or another file type. Cleanup was refused.".into(),
         ));
     }
-    Ok(())
-}
-
-fn remove_directory(path: &Path) -> Result<(), WorkbenchError> {
-    match std::fs::symlink_metadata(path) {
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error.into()),
-        Ok(_) => require_directory(path)?,
-    }
-    // Rust's remove_dir_all does not follow symbolic links (nor, on Windows, junctions),
-    // including links inside scratch.
-    std::fs::remove_dir_all(path)?;
     Ok(())
 }
 

@@ -7,8 +7,10 @@
 //! that version reported for each model (`supportedEffortLevels`) on 2026-10-10.
 use crate::agent::{AgentModel, ProviderKind};
 
-/// The Claude Code version this allowlist and the invocation contract were tested with.
-pub(in crate::agent) const TESTED_VERSION: &str = "2.1.293";
+/// The Claude Code version invocation contract 2 was proven with (SPEC-016 T7); the allowlist
+/// was read from 2.1.293. Older versions lack what contract 2 relies on (a command tool named by
+/// `--tools` kept under `--restricted`).
+pub(in crate::agent) const TESTED_VERSION: &str = "2.1.296";
 
 /// The effort levels every listed model reported.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];

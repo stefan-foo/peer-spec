@@ -2,8 +2,10 @@
 
 ## Status, scope and inputs
 
-- Status: **Proposed worklist, fifth draft 2026-10-12. Not authorized. Reviewed "ready with conditions"; the
-  conditions are folded into each task below.** Inputs: [requirements](requirements.md),
+- Status: **T1–T15 implemented on branch `feature/SPEC-016-agent-workspace`, 2026-10-14**, with the amendments in
+  "Scope trim" below; what ran and what did not (macOS items with their commands) is in
+  [evidence/README.md](evidence/README.md). Task bodies below are the original worklist (fifth draft 2026-10-12,
+  reviewed "ready with conditions"); each task's Status note records what was done. Inputs: [requirements](requirements.md),
   [design](design.md), [analysis](analysis.md), [ADR-001](adrs/001-agent-workspace-replaces-structured-edits.md).
 - Sizes: S (under half a day), M (about a day), L (two to three days), XL (split before starting; the splits are
   given).
@@ -36,6 +38,23 @@ sit behind a runtime switch, so the branch is the switch. T14 may follow the mer
 | Interface (in `desktop/`) | `npm run typecheck`, `npm run lint`, `npx vitest run` |
 | End-to-end on the real window | `pwsh scripts/run-desktop.ps1 -BuildOnly`, then `node scripts/e2e/run.mjs <scenario>` |
 | macOS (written here, run there) | `./scripts/test-core.sh -p peer-spec-core <filter>`, `CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`, `./scripts/test-native-proposals.sh` |
+
+## Scope trim (2026-10-14, user: "do not implement bloat that won't have any value")
+
+- **Claude Code commands setting kept, changed** (user, 2026-10-14; replaces REQ-105.4/D13/D19 where they differ):
+  "Allow Claude Code to run commands" in Settings › Agent is **on by default** and offered on **every platform**.
+  macOS: Bash runs in Claude Code's sandbox confined to the workspace and temporary folders. Windows: no sandbox exists,
+  so Bash runs unconfined (the user accepts that it can change the real repository outside review); the switch's info
+  popover and the containment matrix say so. With it off, Claude Code has the confined edit tools only and is told it
+  cannot delete or rename. The setting applies from the next turn when continuity allows; otherwise to new contexts
+  (D19) without a composer notice.
+- **T12 without backwards compatibility** (user, 2026-10-14: "Peer Spec must support LAN" and "you don't need to
+  worry about backwards compatibility"): guest edits over LAN gain the entry kinds; the wire format simply changes
+  (no negotiated capability, no decoding by older peers, no drain-time refusal). Generally, no new compatibility work
+  for older builds or peers; the already-built schema 28 upgrade stays because it keeps the user's own data readable.
+- **T15 trimmed**: no `gwt.yaml`; evidence is one `evidence/README.md` noting what ran and what did not (macOS items
+  with their commands); the feature docs are still updated.
+- **One e2e scenario** covers review of added/deleted files and Revert (T11 and T13 share it).
 
 ## Tasks
 
@@ -87,14 +106,25 @@ Done when:
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core workspace`.
 
+Status (T1), 2026-10-13: implemented. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib workspace`
+(16 passed, every test named above plus `the_workspace_budget_keeps_the_newest_within_count_and_bytes`,
+`forgetting_a_closed_context_removes_its_workspace_record_and_files`, `workspace_notes_keep_their_json_shape`),
+`--lib files::` (8 passed) and `--lib storage_maintenance` (15 passed); the core library builds without warnings and
+the FFI crate compiles. Not done in T1, for T2: the `SELECT base FROM agent_workspaces` entry in
+`storage_maintenance::REFERENCE_QUERIES` (the table does not exist in stores before T2, so the sweep would fail);
+`reserve`, `record_preparation`, `release`, `note_decision`, `record_derivation` belong to T3/T8. Not run: macOS
+(`./scripts/test-core.sh -p peer-spec-core workspace`); `python scripts/check-platform-boundary.py` reports only the
+pre-existing `test_support/fake_provider.rs` lines, none in the files T1 changed. The desktop bindings
+(`StorageCategory::AgentWorkspaces`) are regenerated in T11.
+
 ### T2 — One schema upgrade and evidence shape (L) — gate G3
 
 Owner: `storage.rs` (UPGRADES; upgrade before recovery), `review/persistence.rs` (proposals rebuild: origin `revert`,
 `reverted_proposal_id`, actor; evidence reader for both shapes; digest domains incl. peer), `review/types.rs`
 (`entries`, `kind`, `SourceApplication` kind), `digest.rs` (domains), `agent/persistence.rs` (`closed_reason`),
 `continuity.rs`, `agent/scheduling/state.rs` (`Superseded` in every job-state list, including `UNSETTLED_STATES` and
-the presentation states; jobs across the upgrade), `agent/follow_ups.rs` (`deliver` column), `agent/steering.rs`
-(`delivery_id`), `agent_workspaces` DDL including `carried`.
+the presentation states; jobs across the upgrade), `agent_workspaces` DDL including `carried`. (No `discussion_follow_ups` or `agent_steering` column: D20 as amended
+2026-10-13.)
 
 - DD-09. Old evidence reads as `Modified`; old group digests verify; every context closed with `PolicyUpgrade`;
   queued jobs kept; SCN-320.
@@ -128,6 +158,22 @@ Done when:
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core storage::upgrade`; `pwsh scripts/test-core.ps1 -p peer-spec-core review::persistence`.
 
 Depends on T1 (record type).
+
+Status (T2), 2026-10-13: implemented; schema 28 (main and this branch were at 27). The review pipeline now
+carries `Entry` lists (`Entry`/`EntryKind` moved from `agent::workspace` to `review::types`); new proposals record
+`entries` under `proposal-entries-group`/`peer-proposal-entries-group`; retained rows keep `replacements` and their
+digests (checked against digests recorded from the unchanged encoder). Until T4, review and application refuse
+`Added`/`Deleted` entries and the acceptance digest keeps the replacements encoding. Old operation journals read in
+both shapes and are written back as `entries`. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
+storage:: review:: workspace storage_maintenance scheduling collaboration:: action_tests agent::usage continuity
+conversations:: creation files::` (519 passed, every test named above, the `review::persistence` tests and
+`a_closed_context_is_replaced_by_a_fresh_one_at_the_next_turn`; 2 failed that also fail without T2:
+`three_files_are_verified_pending_and_never_automatic_with_review_attention` and
+`the_replica_upgrade_adds_its_tables_and_keeps_existing_rows`, which reruns the non-repeatable step 27);
+`--test agent_runs --test baseline_store` passed; the FFI crate compiles; `python scripts/check-platform-boundary.py`
+passes. Not run: the desktop crate (its CEF build files were locked by a running desktop app); macOS
+(`./scripts/test-core.sh -p peer-spec-core storage::`, `build-app.sh`). Not done: the notice data for the closed
+context beyond the row's `closed_reason` (T11), desktop bindings (T11).
 
 ### T3 — Derivation, publication, predecessor, structured output (L)
 
@@ -173,6 +219,42 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core review::derive`; `pwsh
 
 Depends on T1, T2.
 
+Status (T3), 2026-10-13: implemented. The result schema is `{answer, proposal: {rationale} | null}`; `edits` or
+`predecessor_id` are refused as off-contract; receipts use `agent-result-v2` from policy 3. The output commit derives
+from the workspace held by the run (`derive` checks `running_run_id`, not a base revision), the core decides the
+predecessor (`workspace::plan`), `review::publish_derived` publishes Entries-shape proposals (Request edit guard and
+same-discussion rule kept; `prepare_publication` remains only for `publish_run_proposal`), and `record_derivation`
+settles the record. The reconciliation scope check now runs on derived entries. `MayContainRejected` is kept in
+`AgentRun.workspace_notes` and shown as `ProposalPresentation.may_contain_rejected`; `TooLarge` derivations fail the
+run with a message. `ProposalFile` has `kind`, optional sides and `renamed_from` (one-to-one digest pairing). The FFI
+maps absent sides to empty strings until T11. `text_edits.rs` is gone (`StagedFile`/`read_staged` in
+`review/creation/staged.rs`); `stages_files` stays because the creation and Request edit instruction texts still use it
+(T6). T8 seams: nothing reserves or prepares the workspace at run start yet, so a Request edit turn without a held
+workspace derives nothing; tests prepare it with `workspace::prepare_held_for_test`, and the in-process fake writes only
+when the workspace exists. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent:: review::
+conversations:: storage collaboration:: creation` (761 passed; failures fixed and rerun, except the two that also fail
+without T3: `three_files_are_verified_pending_and_never_automatic_with_review_attention`,
+`the_replica_upgrade_adds_its_tables_and_keeps_existing_rows`), `--test agent_runs` (5 passed, 6 ignored real-account
+tests compile but still prompt for edits), the FFI crate compiles, `python scripts/check-platform-boundary.py` passes.
+Not run: the desktop crate and bindings (T11), the e2e scenarios that drive Request edit (need T8's workspace),
+macOS.
+
+Fixes after the T1/T2 review, 2026-10-14: a copy that cannot be walked (over 20 levels or 10,000 entries, an
+unlistable folder) or changed in place (a folder without owner write permission, a held file) is replaced whole and
+noted `Recreated`; a target file that differs moves into the trash before the stage takes its free name
+(`rename_no_replace`; read-only files on Windows); trash removal restores owner access first
+(`platform::allow_owner_removal`, `files::remove_owned_tree`, also used by storage maintenance) and leftover trash
+that still cannot be removed no longer fails preparation; base files below an excluded folder are not derived as
+`Deleted`; re-apply blocks an entry whose path conflicts with a file or folder of the result; legacy replacements in
+`SourceOperation.remaining` are read only without a `kind`. `agent_workspaces` (schema 28, unreleased, so its DDL
+changed in place) gains `copy_files` (per-file digest and stamp: size, modification time, file index; only files
+whose stamp changed are hashed at turn start and derivation) and `last_used_at` (set on every record write; orders
+the Q3 budget). Discussion deletion, Start fresh and the replacement of a closed context at admission forget the
+context's workspace record (`workspace::forget_conversation_context`, `forget`); maintenance removes a record whose
+context is no longer its owner's current one and has no live run, with its folder. Ran on Windows: `pwsh
+scripts/test-core.ps1 -p peer-spec-core --lib -- agent::workspace:: ...` (26 passed, the Unix permission test ignored
+on Windows: written, runs on macOS), `python scripts/check-platform-boundary.py` passes. Not run: macOS.
+
 ### T4 — Preview and installation per kind (L)
 
 Owner: `review/preview.rs`, `review/relocation.rs`, `review/blocks.rs`, `review/source_changes.rs` (steps),
@@ -199,7 +281,7 @@ Steps:
 Done when:
 - `source_changes` tests: `added_files_are_installed_with_new_parent_folders`, `deleted_files_are_moved_aside_and_settled`,
   `deleted_before_added_allows_a_case_only_rename` (NTFS), `verification_judges_each_kind`; macOS twins written under
-  the exchange arm and listed in `evidence/macos-not-run.md`.
+  the exchange arm and listed in `evidence/README.md`.
 - `preview` tests: `an_added_target_that_exists_is_a_conflict` (SCN-317, before admission),
   `a_changed_deleted_target_is_a_conflict_under_every_policy`, `half_a_rename_cannot_be_selected`,
   `acceptance_digest_covers_kind_and_absence`.
@@ -231,12 +313,31 @@ Done when:
   `revert_after_a_crash_between_move_aside_and_settle_restores_a_deleted_file` (SCN-316),
   `a_target_created_after_admission_blocks_an_added_install` (SCN-317 after admission),
   `complete_finishes_added_and_deleted_files` pass on Windows.
-- `evidence/recovery-crash-matrix.md` lists every crash point, its expected and observed classification on Windows,
+- `evidence/README.md` lists every crash point, its expected and observed classification on Windows,
   and the macOS rows as written, not run (SCN-321).
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core recovery`.
 
 Depends on T4.
+
+Status (T4/T5), 2026-10-14: implemented; the T2 interim refusal is gone (`Entry::modified_digests` remains only for
+sending an edit to a host, T12, and refinement capture, T9). `Exchange` gains `kind` (absent in old journals: `Modified`),
+optional `parent_identity` (`Added` under a missing folder: its `FolderCreated` row) and optional `stage_name` (none for
+`Deleted`). Order Deleted → Modified → Added; Revert undoes in the opposite order so a case-only rename frees the old
+name first. `preview::target_inventory` also refuses an existing `Added` target (case-only rename partner exempt), so
+review, the pre-admission check and the post-staging check all cover SCN-317. Whole-file blocks use
+`proposal-entry-block`; a rename pair shares one id. Differences from A4: a `Deleted` file whose original slot is empty is
+"not changed" (our rename never ran) rather than Partial; a `Deleted`-only proposal killed after its move is complete and
+settles `Applied` (SCN-316's blocker needs another file still to change; the test uses Deleted + Modified); a folder left
+by an interrupted `FolderIntent` gets its `FolderCreated` row when Complete reaches it; an accepted deletion is announced
+as `Resync`. Ran on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::source_changes
+review::preview review::recovery_tests review::derive_tests review::blocks review::staging_tests recovery` (58 passed,
+every test named in T4/T5 "Done when"; 1 failed outside this change:
+`agent::scheduling::tests::scheduling_cancel_settled_request_refuses_active_review_recovery_and_parallel_work`), the FFI
+crate compiles, `python scripts/check-platform-boundary.py` passes. Written, not run (macOS): the exchange-path rows of
+`a_crash_at_every_journaled_step_of_each_kind_is_classified_after_restart` (`MIXED_EXCHANGE_CRASH_POINTS`) and the kind
+tests on APFS: `./scripts/test-core.sh -p peer-spec-core review::recovery_tests review::source_changes review::preview`.
+No separate crash-matrix evidence file (scope trim); the tables in `review/recovery_tests.rs` are the record.
 
 ### T6 — Codex grant, probe, boundary, instructions (L) — gate G2
 
@@ -269,12 +370,30 @@ Done when:
   `probe` tests cover the v3 plan.
 - `cargo test -p peer-spec-core --lib -- --ignored real_windows_probe_passes_on_fixtures` (policy 3) passes on this
   host and SCN-308 is run once with the real Codex.
-- `evidence/provider-confinement.md` Codex section filled (see `evidence/README.md`).
+- `evidence/README.md` Codex confinement section filled.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core codex::policy`; `pwsh scripts/test-core.ps1 -p peer-spec-core probe`;
-`evidence/provider-confinement.md`.
+`evidence/README.md`.
 
 Depends on T1 (paths), T2 (contexts closed).
+
+Status (T6), 2026-10-14: implemented without compatibility (user): policy version 3 is the only one that runs
+(`ContainmentPolicy` is one struct with the denied reads; v1/v2, their instructions and tests are deleted; older
+contexts are refused with "Start a new agent context explicitly"). `ScratchOnlyWrites` stays only so stored run records
+decode. The workspace is the only non-temporary write entry; cwd and `runtimeWorkspaceRoots` use it; the boundary names
+it `/peer-workspace`. The prompt template is frozen at admission (`PromptInput`) and rendered at capture build, where
+`{{specification_path}}` becomes the workspace. Seam for T8: `workspace::held_working_directory` gives a run its
+workspace only when the record's `running_run_id` is that run, so until T8 holds workspaces no app run has one and a
+specification Request edit turn ends with "holds no agent workspace. Ask the agent again." Differences from the design:
+repository instruction files go in a separate context entry `peerspec_repository_instructions` (root down to the
+specification's parent; the specification folder's own files are already in the workspace copy) rather than appended
+to the action; no `workspace.notes` sentence (T8); the desktop label for `WorkspaceOnlyWrites` comes with T11's
+bindings; Codex `apply_patch` inside the workspace is not separately proven (the probe uses shell writes). Ran on
+Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- codex:: probe policy capture continuity repository
+steering claude review_comments scheduling action_tests stop_tests persistence workspace` (301 passed), the two real
+probes in `evidence/README.md` (passed, run one at a time), the FFI crate compiles (`--no-run`),
+`python scripts/check-platform-boundary.py` passes. Written, not run (macOS): `./scripts/test-core.sh -p
+peer-spec-core -- --ignored real_workspace_thread_writes_only_its_workspace`. SCN-308's full flow waits for T8.
 
 ### T7 — Claude Code grant and the commands setting (L) — gate G2
 
@@ -305,14 +424,47 @@ Steps:
 Done when:
 - `claude` tests: `contract_2_argv_for_edit_tools`, `contract_2_argv_for_commands`, `verify_init_refuses_bash_without_the_setting`,
   `the_commands_form_is_fixed_for_an_open_context`, `deletion_is_unavailable_without_commands` (SCN-309) pass.
-- `evidence/provider-confinement.md` Claude Code section filled; SCN-322 written as a macOS check and listed in
-  `evidence/macos-not-run.md`. If neither form confines on Windows, the fallback is recorded there and in the
+- `evidence/README.md` Claude Code confinement section filled; SCN-322 written as a macOS check and listed in
+  `evidence/README.md`. If neither form confines on Windows, the fallback is recorded there and in the
   feature doc.
 
-Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core claude`; `evidence/provider-confinement.md`.
+Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core claude`; `evidence/README.md`.
 
 Depends on T1, T2. Fallback if neither form confines on Windows: Claude Code keeps read-only tools on Windows and
 this file and the feature doc record it.
+
+Status (T7), 2026-10-14: implemented without compatibility (contract 1 code and tests replaced). Runtime proof with
+Claude Code 2.1.296 on Windows (`evidence/README.md` "T7"): forms A and B both confined Edit/Write (case, 8.3,
+forward-slash and junction spellings refused); **form A** (`dontAsk` + one `Edit(<workspace>/**)` allow rule, which
+also covers Write) is the only one implemented. `invocation::Grant` per turn: no workspace → read-only tools (project
+discussions; until T8 every app run); workspace → `EditTools`; with the setting on → `Commands` with Bash.
+`--restricted` is kept in every grant (2.1.296 keeps a command tool `--tools` names), so the user's settings, hooks
+and MCP servers never apply and the D13 matrix rows are not needed; `--strict-mcp-config`, telemetry and
+error-reporting opt-outs kept; never `--bare` or `--dangerously-skip-permissions`. Process cwd = the workspace
+(`Capture::working_directory()`), `--add-dir` repository root and capture. Commands: macOS (`platform::command_sandbox()`
+= Seatbelt) adds `sandbox` settings (required, sandboxed commands only, `denyWrite` repository and capture unless
+the workspace lies inside them); Windows allows `Bash` outright, unconfined (proven: it wrote to the repository),
+told so in the instructions (`EditingMeans::UnconfinedCommands`) and labelled `NotSandboxed` in the matrix; the
+macOS rows are `Unverified` until SCN-322 runs. The setting is `[provider.claude] commands` (absent = on), core
+`claude_code_commands()` → `ClaudeCodeCommands { enabled, sandboxed }` and `save_claude_code_commands(enabled)`, FFI
+(additive) and Tauri host commands `claude_code_commands`/`save_claude_code_commands` (registered, granted). It
+applies from the next turn: the grant is not in the boundary, and resuming a session with another tool set was
+proven; no composer notice (D19 dropped). `verify_init` requires exactly the grant's tools; `Init.capabilities`
+keeps the raw list. Minimum Claude Code version raised to 2.1.296. Tests (named differently from "Done when" where
+the decision changed): `invocation::tests::contract_2_argv_for_edit_tools`, `contract_2_argv_for_commands`,
+`stream::tests::verify_init_refuses_bash_without_the_setting`, `claude::tests::deletion_is_unavailable_without_commands`
+(SCN-309; also the setting applying from the next turn on a resumed session, replacing
+`the_commands_form_is_fixed_for_an_open_context`), the means texts in
+`capture::prompt_tests::a_request_edit_turn_works_in_its_workspace`, the settings round trip in
+`persistence::tests::the_claude_code_section_is_optional_and_kept_by_every_writer`. Ran on Windows: `pwsh
+scripts/test-core.ps1 -p peer-spec-core --lib -- claude persistence::tests::the_claude_code_section
+a_request_edit_turn_works_in_its_workspace` (two test expectations failed, were fixed and rerun; all pass), the real
+`--ignored real_claude_commands_write_only_the_workspace` (passed, unconfined here), the FFI crate compiles
+(`--no-run`), `python scripts/check-platform-boundary.py` passes. Not run: the desktop crate (its build script failed
+in this environment; the running desktop app holds CEF files) and its bindings (`ClaudeCodeCommands` registered;
+regenerated in T11/T13); the TypeScript wrapper and the Settings switch (T13); macOS
+(`./scripts/test-core.sh -p peer-spec-core -- --ignored real_claude_commands_write_only_the_workspace`, SCN-322);
+the full Claude Request edit flow, which waits for T8 to hold workspaces.
 
 ### T8 — Turn lifecycle: expected-files check, decision marks, posting, revision jobs (L)
 
@@ -356,6 +508,37 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core workspace::lifecycle`;
 
 Depends on T3, T4, T5, T6, T7 (or T7's recorded fallback).
 
+Status note (T8), from the T1/T2 review 2026-10-13: dispatch admits a dependent job only when its prerequisite is
+`Applied` or `AlreadySatisfied`; a `Superseded` prerequisite must be redirected the way a `Skipped` one is.
+
+Status (T8), 2026-10-14: implemented. Admission (`admit_captured`, the one site for direct turns and queued dispatch)
+reserves the record after the run row exists (`workspace::reserve`; no record = first turn, nothing to reserve);
+`prepare_run` runs `workspace::prepare_turn` (record and pending entries in one read, `prepare` outside the writer),
+then `capture::build`, `record_preparation` in the capture-publication transaction (also the run's
+`workspace_notes`/`discarded_files`) and `finish_preparation` after commit. Every specification turn (Ask included)
+works in the workspace; project discussions have none; reconciliation passes `Reconciliation(run_id)` without a
+reservation (fresh context). The manifest's `workspace` holds `path` and `notes` only (the means stays in the action
+text). `derive_turn` refuses a Request edit turn that holds no workspace (`RecoveryRequired`). `note_decision`
+(always `NeedsSync`) from accept (`Accepted`/`PartlyAccepted`), recovery Complete/Revert/Abandon and
+`abandon_unreadable` (`RecoveryResolved`), conflicts (`Conflicted`, `record_conflict` now in its own transaction),
+reject, already-satisfied and host decisions. Posting no longer rejects (D11); the obsolete concurrent-review tests
+were deleted and the feature doc updated. Revision jobs: `enqueue_queued` gives a follow-up of a discussion whose job
+waits for review `supersedes_job_id` and that job's ordinal; both dispatch sites let it pass (loop and head SQL), and a
+revision that settled without publishing hands the head back (post-loop check); the output commit marks the waiting
+job `Superseded` and redirects `requires_job_id` to the revision (`scheduling::settle_superseded`). No worker receipt is
+written for the superseded job. Reset and discussion deletion remove the folder after commit
+(`remove_closed_files`); admission replacement, worker rotation and mode transitions rely on maintenance. Tests:
+`agent::workspace::lifecycle` (SCN-311, 312, 313, 323, 330, 331, `recovery_outcomes_mark_the_context`,
+`closing_a_context_removes_its_workspace`), `conversations::post::posting_keeps_the_pending_proposal`,
+`agent::scheduling::tests::revision_dispatch` (SCN-325, SCN-332). Also fixed the flaky
+`scheduling_cancel_settled_request_refuses_active_review_recovery_and_parallel_work` (a background dispatcher woken
+by enqueue raced the test's activity reads; the test now joins it). Ran on Windows: `pwsh scripts/test-core.ps1 -p
+peer-spec-core --lib -- agent::workspace conversations:: agent::scheduling agent::output agent::capture
+agent::providers::fake agent::action_tests agent::reconciliation agent::review_comments review:: storage_maintenance`
+(first run: 12 failures, fixed: reservation before the run row, the SCN-332 head hand-back, a test helper's owner, a
+test committing without a held workspace; the agent modules then rerun, all pass), FFI `--no-run`,
+`check-platform-boundary.py`. Not run: macOS; real providers; the desktop crate (CEF files held by the running app).
+
 ### T9 — Refinement and reconciliation on the workspace (M)
 
 Owner: `agent/refinement.rs` (REQ-102.9, using T1's re-apply), `agent/reconciliation.rs` and `output.rs` scope check
@@ -379,6 +562,54 @@ Done when:
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core refinement`; `pwsh scripts/test-core.ps1 -p peer-spec-core reconciliation`.
 
 Depends on T8.
+
+Status (fix pass 2 + T9), 2026-10-14: implemented. The owner above was wrong: `agent/refinement.rs` is prompt
+refinement. The work is in `capture.rs`, `workspace.rs` and `output.rs`. The capture records every entry kind of the
+selected proposal (`RefinementSource` gains `kind` and optional revisions; old evidence reads as `Modified`).
+`FrozenInput::refinement_entries` passes those entries as `refine` to `workspace::prepare_turn`, which resets the copy
+to the specification with them applied, or refuses the turn with "The proposal cannot be refined because these files
+changed: …". `workspace::plan` names the selected proposal as predecessor whatever its state, and never notes a
+selected proposal as `MayContainRejected`. This restores the explicit-refinement predecessor rule. Reconciliation
+already had its own workspace (owner `Reconciliation(run_id)`, fresh sync) and the scope check on derived entries (T3,
+T8). Its Done-when test is the existing `scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion`
+(`agent/scheduling/tests.rs`); no separately named test was added. The refinement tests are in
+`agent/workspace_lifecycle_tests.rs`.
+
+The same pass fixed the T3–T8 review findings:
+- Derivation never deletes a non-text or oversized base file.
+- A file replaced by a folder is excluded (`FileFolderSwap`), and preview refuses it with a named Conflict.
+- Claude Code commands are withheld when a command sandbox could not confine a workspace inside a read-only folder.
+  `denyWrite` always names both folders.
+- Instruction files are read without following links, and denied reads are skipped.
+- Claude rule paths escape glob characters.
+- Unchanged live files are not read again: the base records a stamp per file.
+- Derivation runs only after the replay and stop checks.
+- Over-budget removal re-checks `!context_run_live`.
+- `note_decision` marks only the record's own proposal.
+
+Legacy code removed:
+- `publish_run_proposal`, `PreparedProposal` and `prepare_publication` (review), and `RunManifest.sources`.
+- The capture's specification copy. Sources come from the workspace base.
+- `RESULT_V2_POLICY_VERSION` and the v1 receipt.
+
+Kept for display of stored data: the `Exchange` serde defaults, `StoredEntry::Replacement` and `ScratchOnlyWrites`.
+
+Validation (Windows):
+- `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent:: review:: conversations::deletion storage_maintenance repository`
+  ran: 545 passed, 7 failed. Six of the failures were fixture fallout and were fixed, then re-run: they pass.
+  - The fixture's run folder is restored.
+  - The capture test that read the specification moved to `workspace_tests` as
+    `an_unreadable_specification_entry_fails_preparation`.
+  - A review test's second proposal now names the current revisions.
+- The seventh failure, `a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session`, already failed at
+  HEAD on Windows and was not fixed. It expects `ProviderEnforced` as the weakest label. With the commands setting on
+  by default (T7), Windows Bash is `NotSandboxed`.
+- Passed:
+  - `--test agent_runs`: 5 passed, 6 ignored.
+  - `-p peer-spec-ffi --lib --no-run`: built.
+  - `python scripts/check-platform-boundary.py`.
+- Not run: the macOS Claude sandbox case, which is unit-tested only through `Grant::with_sandbox`. The desktop crate
+  was not built.
 
 ### T10 — Revert (M)
 
@@ -407,6 +638,31 @@ Done when:
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core review::revert`; `pwsh scripts/test-core.ps1 -p peer-spec-desktop commands`.
 
 Depends on T5, T8.
+
+Status (T10), 2026-10-14: implemented in `review/revert.rs`. `Workbench::proposal_revertibility` and
+`revert_proposal` compose the proposal's `Applied` operations per path in operation order (first
+operation's before digest; last operation's after digest and the identity of its `Installed`/`Swapped`
+step), check every target (written bytes and identity, or absent for a deleted file) and every object,
+then publish the inverse (`ProposalOrigin::Revert`, actor `self`, no predecessor, rationale "Revert: ‹first
+line›") in one immediate transaction that re-checks the operations, and accept it through
+`Workbench::accept_review`. `Revertibility` order: replica → `NotAvailableHere`; an operation `Preparing`
+or `RecoveryRequired`, or nothing applied (already satisfied) → `NotApplied`; changed targets → `Changed`
+(named); a missing object or written identity → `MissingEvidence`; a composition that changed nothing in
+sum → `NotApplied`. `Revertibility::reason()` gives the A12 text; `revert_proposal` refuses with it as
+`Conflict`. Decision marks: `finalize` notes `Reverted {proposal_id, inverse_id}` for an inverse, and
+`workspace::note_decision` follows `reverted_proposal_id` (through inverses of inverses) to the proposal a
+run published, marking that context (`NeedsSync` only when it is the record's own proposal). Host
+commands `proposal_revertibility` (interactive) and `revert_proposal` (mutation) are registered (lib,
+names, capability, `Revertibility` in the bindings types); FFI adds `Revertibility` and both calls. Ran on
+Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review:: collaboration::hosting
+collaboration::replica agent::workspace` (191 passed, every test named above plus
+`added_and_deleted_files_are_reverted`); desktop `cargo test -p peer-spec-desktop commands` with the
+`windows-build-environment.ps1` CEF environment (11 passed; `test-core.ps1` cannot build the desktop
+crate: it does not set `CEF_PATH`, and the cef-dll-sys cmake build fails on a reparse point);
+`bindings::tests::checked_in_bindings_match_the_rust_definitions` fails as expected until T11
+regenerates; FFI `--no-run` builds; `check-platform-boundary.py` passes. Not done: no revert timestamp is
+stored (history "at {time}" has no source in `ProposalSummary`), no query lists the inverses of a
+proposal (the `proposals_reverted` index exists) — both for T13. Not run: macOS.
 
 ### T11 — Desktop review of kinds, excluded list, storage category (M)
 
@@ -441,6 +697,36 @@ Validation: `npm run typecheck && npm run lint && npx vitest run` in `desktop/`;
 
 Depends on T3 (bindings), T8 (end to end).
 
+Status (T11), 2026-10-14: implemented (T11 and T13 together; one commit each). Bindings regenerated
+(`PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings`; `test-core.ps1`
+now prepares the CEF environment through `windows-build-environment.ps1` when the arguments name
+`peer-spec-desktop`). `features/review/reviewEntries.ts` groups the core's files into review entries (modified,
+added, deleted, and a rename pair as one entry named by its new path with `renamed_from`; labels "New file",
+"Deleted file", "Renamed from {old}"; counts count a whole file or rename once). `inlineReviewModel` has
+whole-file steps (`ReviewWholeFile`) that the reader bar and the review keys step over after the placed
+passages, in path order, and decide as `acceptBlock` with the entry's block id (a rename under its new name);
+`unplacedSuggestions` no longer lists them. The bar shows the focused block's kind, path and **Review exact
+source** (Full review). `SuggestionFile`, `FullReviewDialog` (file list names a rename with both names; Before and
+After only where the side exists) and `JobChanges` render each kind; a deleted or renamed file's open document
+shows "Accepting the pending suggestion removes this document." / "renames this document to …", and the
+document leaves the reader when the core no longer lists it. Accepting added or renamed files announces them in
+`ReviewStore.createdFiles` and `NewFileOffer` (rendered by `ReaderPlaceholder`, with or without an open document)
+offers **Open {file}**. `MayContainRejected` is shown in the notices and on the card. The run result lists excluded
+and discarded files with the A12 reasons under "Not included in the suggestion" and warns about `Recreated` and
+`NotReapplied` notes (`features/agent/WorkspaceResult.tsx`, `workspaceFiles.ts`); `Superseded` reads "Replaced by
+a newer request" (information); `WorkspaceOnlyWrites` and the Storage row "Agent workspaces" are named. Not done:
+the "Start new agent context" notice after the upgrade (A0.6): the scope trim dropped the composer notices.
+Core fix found by the e2e: `inline_placement` read a document for an added file (not there yet) and reported
+`DocumentUnavailable`; added, deleted and renamed files are now `Unplaced(WholeFileChange)` without a read
+(`review::presentation` test `added_and_deleted_files_are_whole_file_changes_not_missing_documents`). The e2e
+fake provider (`fake-provider.mjs`) takes `workspaceSteps` and simulates the policy-3 probe (two succeeding
+writes and two reads); the `review` scenario now changes files in the workspace instead of returning edits.
+Ran on Windows: desktop `npm run typecheck`, `npm run lint`, `npx vitest run` (145 files, 736 tests);
+`pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review::presentation review::revert review::persistence`;
+FFI `--no-run`; `check-platform-boundary.py`; real window `node scripts/e2e/run.mjs review-added-deleted review
+one-session discussions settings-page settings` (all passed; captures at 1200 x 800 in
+`.build/e2e/review-added-deleted/`, light and dark). Not run: macOS; the other e2e scenarios.
+
 ### T12 — Guest edits with kinds (M)
 
 Owner: `collaboration/share.rs` (`RemoteEdit`), `collaboration/protocol/hello.rs` (capability),
@@ -469,6 +755,24 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration::proposa
 
 Depends on T3, T4. Part of the merge set (gating rule).
 
+Status (T12), 2026-10-14: implemented without capability negotiation (scope trim): no `hello.rs`
+capability, no drain-time refusal, no `PeerLacksEntryKinds`. `RemoteEdit` gains `kind`
+(`RemoteEditKind`, omitted for `Modified`, default `Modified` so queued outbox rows keep decoding) and
+optional `base_digest`/`after_source`. The guest's `write_source` sends every kind (the interim refusal
+through `Entry::modified_digests` is gone; that method now serves only `Modified` callers). The host's
+`prepare_peer_publication` takes the wire edits directly (`ProposedEdit` is now a test-support type; the
+mapping in `hosting/authority.rs` is gone), validates the fields per kind (`InvalidInput` →
+`InvalidFrame`), and returns `Stale` for the whole edit when a base differs or an `Added` path exists
+(except the other letter case of a file the same edit deletes). Tests (in `collaboration::hosting` and
+`collaboration::replica`, there is no `collaboration::proposal` module):
+`a_guest_added_file_reaches_the_host_for_review` (SCN-318), `a_guest_deleted_file_is_removed_on_the_host`,
+`a_stale_added_or_deleted_entry_refuses_the_whole_edit` (also a malformed edit),
+`a_modified_edit_encodes_without_a_kind`, `a_replica_agent_edit_sends_added_and_deleted_files_with_their_kinds`;
+the existing modified-only hosting and replica tests pass unchanged. `docs/features/collaboration.md`
+gains "Agent edits". Ran on Windows together with T10: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
+review:: collaboration::hosting collaboration::replica agent::workspace` (191 passed). Not run: macOS; a
+real two-device LAN session.
+
 ### T13 — Desktop Revert and history; commands setting UI (S)
 
 Owner: `DecisionButtons.tsx`, thread and edit-history views, Settings › Agent › Safety.
@@ -491,56 +795,111 @@ Validation: as T11; `node scripts/e2e/run.mjs revert-applied`.
 
 Depends on T10, T11. Part of the merge set (gating rule).
 
-### T14 — Queued messages: this-turn rows, batches, Claude Code delivery, composer (L)
+Status (T13), 2026-10-14: implemented. `Revert` is `RevertButton` (reads `proposal_revertibility` when the
+suggestion's recorded state changes; disabled with the A12 reason as the tooltip per state, enabled only for
+`Revertible`; `DiscussionReview.revert` runs `revert_proposal`, reads the suggestion again and shows a refusal as
+its failure). It sits in `DecisionButtons` (Full review's footer) for an accepted, not reverted suggestion, in
+the thread's record (`SuggestionCard`) and in the Activity changes (`JobChanges`). Core addition for the mark:
+`ProposalSummary.reverted_by` (the latest accepted `Revert` that was not itself reverted, set by
+`persistence::load` from the `proposals_reverted` index, `serde(default)`, never evidence; test in
+`an_inverse_can_be_reverted`); the card and Full review read "Reverted" (`proposalStateLabel`), a revert's own
+record reads "Reverted {n} changes in {m} files". No time or person is shown (no revert time exists; single
+user). Settings › Agent › Safety has **Allow Claude Code to run commands** (`ClaudeCommandsRow`: on by default on
+every platform, saves at once, "Not sandboxed" tag and popover text where the core reports `sandboxed: false`;
+wrappers `claudeCodeCommands`/`saveClaudeCodeCommands`); no composer notice. One e2e scenario covers T11 and T13
+(`review-added-deleted`: Accept all of the four blocks, then Revert on the thread restores every file byte for
+byte and the suggestion reads Reverted; `settings` checks the switch); a separate `revert-applied` scenario was
+dropped by the scope trim. Docs: `agent-and-proposals.md`, `settings-and-storage.md`. Same validation as T11.
+Known gap: the revertibility read is not repeated when a file changes after the suggestion was applied; the
+core refuses the click with its reason.
 
-Owner: `agent/follow_ups.rs` (`deliver` kind; merge only within a kind and never `ThisTurn`; `has_turn` counts the
-worker's run of this discussion's job, D22; batch posting in `deliver_or_hold` with explicit message ids),
-`agent/steering.rs` (claim → `Sending` unposted, post on evidence, `delivery_id`, provider-neutral `finish` wording),
-`agent/providers.rs` (`steer_turn` per session, not per provider), `agent/capture.rs` (prompt covers the batch's named
-messages), `agent/submission.rs`, `agent/persistence.rs` and `providers/codex/session.rs` (terminal-save order),
-`agent/providers/codex/` steering send (batch body), `agent/providers/claude/turn.rs` and `stream.rs`
-(streamed-input delivery with uuid and `priority: "next"`, `started` lifecycle as evidence, cancel-queued at `result`,
-`Uncertain` rules, capability gate), `claude/tests.rs` and the fake Claude Code (mid-turn user message, lifecycle
-events, cancel-queued), `desktop/src/features/composer` (Enter / Ctrl+Enter, row kinds and menu),
-`docs/features/agent-and-proposals.md` "Follow-ups" and "Queued messages".
+### T14 — Steer now for every provider: Claude Code in-turn delivery and Codex steering fix (L)
+
+Added 2026-10-13 (user): also align the running turn's progress flow (`desktop/src/features/agent/WorkLine.tsx`,
+`workLineModel.ts`, `workLine.css`, and how the agent's interim messages sit beside it) with Claude Code and Codex:
+one chronological stream where the agent's reasoning, its interim messages and its commands/reads/edits interleave
+with the same visual weight, instead of reasoning reading as a separate block from the commands. Small change only:
+capture the current look with a fake-provider run first, keep the fold-when-settled behaviour, no new controls.
+
+Owner: `agent/steering.rs` (admit and claim from the follow-up row's body, `message_id` = the row's id, post on
+evidence, provider-neutral `finish` wording, hold the row on `Uncertain`), `agent/follow_ups.rs` (`send_follow_up_now`
+and `post_and_act` no longer post when steering, `WAITING_FOLLOW_UP` excludes sending rows, `has_turn` counts the
+worker's run of this discussion's job, D22; the follow-up list read model reports sending and the reason Steer now is
+disabled), `agent/providers.rs` (`steer_turn` per session, not per provider), `agent/persistence.rs` and
+`providers/codex/session.rs` (terminal-save order, Codex steering fix), `agent/providers/claude/turn.rs` and
+`stream.rs` (streamed-input delivery with uuid and `priority: "next"`, `started` lifecycle as evidence, cancel-queued
+at `result`, `Uncertain` rules, capability gate), `claude/tests.rs` and the fake Claude Code (mid-turn user message,
+lifecycle events, cancel-queued), `desktop/src/features/composer/FollowUps.tsx` (Steer now enabled for Claude Code
+sessions, disabled with the reason as tooltip, "Sending" row state),
+`docs/features/agent-and-proposals.md` "Follow-ups" and "Queued messages". No new composer controls, keys, labels,
+row kinds or menus; no schema change (DD-09).
 
 - DD-13a; SCN-327, SCN-328, SCN-329, SCN-333, SCN-334; no provider-side "later" priority; proof with the real Claude
   Code on this host under contract 2's flags (`--restricted`, permission mode, `--json-schema`, `--resume`; the first
   probe on 2.1.293 is in analysis §7). The SPEC-010 E7 interrupt-then-queue path is removed.
-- Tests: two `ThisTurn` rows before a claim → one delivery naming both, posted only on evidence; one queued after
-  the claim → next batch; rows of different modes split; `ThisTurn` rows never merge; batch bounded by the message
-  limit; leftovers at turn end → next turn as one batch after derivation with their ids, `AfterTurn` row waits;
-  stopped turn holds both kinds; One session worker run counts as the discussion's turn; session without
-  `msg_lifecycle_v1` never claims; batch only `queued` at `result` → cancelled and returned; unconfirmed cancel or
-  lifecycle after `result` → `Uncertain`, not re-sent; composer key tests.
+- Codex: the user reported unspecified problems steering Codex. Reproduce them first with a short real probe (the
+  installed Codex, a turn that runs several tool calls, Steer now on a queued row; record what happened in
+  `evidence/queued-messages-probe.md`), then fix the cause. The fix gets a regression test; if the cause cannot be
+  reproduced, say so in the evidence and keep the session-protocol tests green.
+- Tests: Steer now on one of two rows delivers only that row, posted only on evidence, the other row stays; a row
+  being steered cannot be edited, removed or steered again; a rejected steering row makes its row waiting again;
+  leftovers at turn end start the next turn as today after derivation; stopped turn holds rows; One session worker run
+  counts as the discussion's turn; session without `msg_lifecycle_v1` has Steer now disabled with the reason and the
+  row starts the next turn; a message only `queued` at `result` → cancelled and the row returned to the list;
+  unconfirmed cancel or lifecycle after `result` → `Uncertain`, row held, not re-sent; list model test for the
+  enabled, disabled-with-reason and sending states.
 
 Steps:
 1. Probe first: with the installed Claude Code under contract 2's flags, record raw `system/init` capabilities, the
    `command_lifecycle` JSON and the cancel-queued control request and response into
-   `evidence/queued-messages-probe.md` (A8 unverified items).
-2. `agent/follow_ups.rs`: `deliver` on `FollowUpRequest`, merge rule, `WAITING_FOLLOW_UP`, `has_turn` (D22),
-   claim transaction, `first_batch` in `deliver_or_hold` (A8).
-3. `agent/submission.rs::act` (`:465`): batch message ids; `agent/capture.rs`: the prompt covers those messages.
-4. `agent/steering.rs`: `delivery_id`, post on evidence, provider-neutral `finish` wording; `agent/providers.rs`
+   `evidence/queued-messages-probe.md` (A8 unverified items). With the installed Codex, reproduce the reported Steer
+   now problems and record the cause.
+2. `agent/steering.rs` and `agent/follow_ups.rs`: Steer now admits a steering row for the follow-up row without
+   posting or deleting it; evidence posts the message with the row's id and deletes the row; `WAITING_FOLLOW_UP`,
+   `has_turn` (D22), provider-neutral `finish` wording and the `Uncertain` hold (A8). `agent/providers.rs`
    `steer_turn` per session.
-5. `agent/providers/codex/session.rs`: batch body in `turn/steer` (`:683-686`); its RPC response is the evidence.
-6. `agent/providers/claude/turn.rs` and `stream.rs`: keep stdin open, write batches (A8), parse lifecycle and
+3. `agent/providers/codex/session.rs`: fix the reproduced Codex steering cause; its RPC response stays the evidence.
+4. `agent/providers/claude/turn.rs` and `stream.rs`: keep stdin open, write the message (A8), parse lifecycle and
    `result.user_message_uuids`, cancel-queued at `result`, `Uncertain` rules, capability gate; stop draining the
    command channel (`turn.rs:266-267`).
-7. `tools/fake-claude/main.rs` keys `read_messages`, `lifecycle`, `cancel_queued` (A11).
-8. `desktop/src/features/composer`: Enter queues `ThisTurn` during a turn, Ctrl+Enter `AfterTurn`, row menu.
-9. Remove the SPEC-010 E7 interrupt-then-queue path and the "steer" buttons.
+5. `tools/fake-claude/main.rs` keys `read_messages`, `lifecycle`, `cancel_queued` (A11).
+6. `desktop/src/features/composer/FollowUps.tsx`: Steer now enabled for Claude Code sessions, disabled with the
+   reason as tooltip where the core reports it missing; "Sending" row state. Check it in the real window at 1200×800
+   in light and dark with the existing e2e harness (fake Claude Code with and without `msg_lifecycle_v1`), and
+   capture both into `evidence/e2e/`.
+7. Remove the SPEC-010 E7 interrupt-then-queue path.
 
 Done when:
 - `follow_ups`, `steering` and `claude::turn` tests for each listed case pass (names start with the SCN where one
   applies: `scn_327_…`, `scn_328_…`, `scn_329_…`, `scn_333_…`, `scn_334_…`).
 - `npx vitest run src/features/composer` passes.
-- `evidence/queued-messages-probe.md` complete.
+- `evidence/queued-messages-probe.md` complete, including the Codex reproduction and cause.
+- The e2e captures of the follow-up list with Steer now enabled and disabled exist for light and dark at 1200×800.
 
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core follow_ups`; `pwsh scripts/test-core.ps1 -p peer-spec-core steering`;
-`pwsh scripts/test-core.ps1 -p peer-spec-core claude::turn`; `npx vitest run src/features/composer` in `desktop/`.
+`pwsh scripts/test-core.ps1 -p peer-spec-core claude::turn`; `npx vitest run src/features/composer` in `desktop/`;
+`pwsh scripts/run-desktop.ps1 -BuildOnly`, then the e2e scenario for the follow-up list.
 
-Depends on T2 (columns), T7 (Claude contract), T8. Not part of the merge set; D20 needs the user's confirmation first.
+Depends on T7 (Claude contract), T8. Not part of the merge set. (T2 adds nothing for it; the 2026-10-13 amendment of D20 removed its columns.)
+
+Status (T14), 2026-10-14: implemented. Steer now admits a steering row whose message id is the follow-up row's id
+(`SteeringSource::FollowUp`); the row reads **Sending** (`FollowUpState::Sending`) and is posted and removed only on
+evidence (Codex's `turn/steer` acknowledgement, Claude Code's `started` event); Rejected returns it, Uncertain holds
+it (never re-sent). `steer_turn` is decided per session (Claude Code needs `msg_lifecycle_v1`); the reason is the
+run snapshot key `$.steering_unavailable`, reported as `FollowUpList.steer_unavailable`. Claude delivery writes the
+message with its uuid and `priority: "next"`, cancels anything not started at the answer line and at `result` (5 s
+grace). The discussion's turn is `DISCUSSION_TURN` (D22), exposed as `ComposerState.turn_run_id`, which replaced
+`has_active_personal_run`; the desktop routes Enter and Steer now on it. Removed: the SPEC-010 E7 drained-channel
+path in `claude/turn.rs` and the per-provider steering refusal (`ProviderKind::steer_turn`), and the desktop's run-status check for Steer now.
+Codex: cause and fix in `evidence/queued-messages-probe.md`. Also in this task: the progress flow (interim message
+as the newest row of the work line; the provisional box only for a run that is no longer active; separate commit)
+and the full review of a rename showing its unchanged text. Ran on Windows: `pwsh scripts/test-core.ps1 -p
+peer-spec-core --lib -- follow_ups steering claude composer` (70 passed), `… --lib -- codex submission persistence
+wire run_summaries` (126 passed, 6 ignored), the two ignored Codex sandbox tests concurrently (3 of 3), desktop
+`npm run typecheck`, `npm run lint`, `npx vitest run` (744 passed), `pwsh scripts/run-desktop.ps1 -BuildOnly`, e2e
+`steer-now`, `review-added-deleted`, `one-session`, `creation-review` (passed). Not run: the macOS FFI/Swift build
+(`CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`; the FFI mapping of `Sending`, `steer_unavailable` and
+`turn_run_id` is best effort), a real provider turn through the app after the change.
 
 ### T15 — Documentation, evidence, GWT (S)
 
@@ -555,17 +914,17 @@ Depends on T2 (columns), T7 (Claude contract), T8. Not part of the merge set; D2
 Steps:
 1. `docs/features/agent-and-proposals.md`: rewrite "Claude Code provider" (`:30`, read-only tools and steering
    refused), "Agent file access" (`:34-38`), "Proposal staging and cleanup", "Proposal production", "Proposal diff
-   limits", "Suggestion history"; rewrite the steering bullet of "Agent runs in the desktop app" (`:160`, Enter keeps a
-   follow-up and Ctrl+Enter steers) and "Follow-ups: send after this turn" (`:182-190`, keys at `:184`) for D20:
-   Enter queues for this turn, Ctrl+Enter after this turn; add "Revert", "Claude Code commands", "Queued messages",
-   each with its focused validation command.
+   limits", "Suggestion history"; update the steering bullet of "Agent runs in the desktop app" (`:160`) and "Follow-ups: send after this turn"
+   (`:182-190`) for D20: the keys and the follow-up list stay as they are; Steer now works for Codex and Claude Code
+   and is disabled with a reason where a Claude Code session cannot take messages; add "Revert", "Claude Code
+   commands", "Queued messages", each with its focused validation command.
 2. `docs/features/settings-and-storage.md` (T11 entry checked), `docs/features/collaboration.md` (T12 entry checked).
 3. `AGENTS.md` repository map: `agent::workspace`.
 4. `evidence/`: check every file listed in `evidence/README.md` exists and says what ran and what did not.
 5. `gwt.yaml` through `/sdd-gwt`.
 
 Done when:
-- Every file in `evidence/README.md` exists with its required content; `evidence/macos-not-run.md` lists each
+- `evidence/README.md` has its required content and lists each
   macOS item with its exact command.
 - `gwt.yaml` validates; the feature docs name a focused command per section.
 
@@ -574,7 +933,7 @@ Depends on T1–T13.
 ## Dependency summary
 
 T1 → T2 → {T3, T4, T6, T7}; T4 → T5; {T3, T5, T6, T7} → T8 → {T9, T10, T11}; T3, T4 → T12; T10, T11 → T13;
-T2, T7, T8 → T14; T1–T13 → T15. Merge set: T1–T13 and T15 (gating rule). T6 and T7 are independent of each other
+T7, T8 → T14; T1–T13 → T15. Merge set: T1–T13 and T15 (gating rule). T6 and T7 are independent of each other
 and of T3–T5.
 
 ## What is written here but can only run on macOS

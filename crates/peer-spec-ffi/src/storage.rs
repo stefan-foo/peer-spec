@@ -6,6 +6,7 @@ use peer_spec_core::{Lane, storage_maintenance as core};
 #[derive(uniffi::Enum)]
 pub enum StorageCategory {
     AgentRuns,
+    AgentWorkspaces,
     TemporaryFiles,
     SavedHistory,
     Database,
@@ -52,6 +53,7 @@ impl From<core::StorageUsage> for StorageUsage {
                 .map(|row| StorageUsageRow {
                     category: match row.category {
                         core::StorageCategory::AgentRuns => StorageCategory::AgentRuns,
+                        core::StorageCategory::AgentWorkspaces => StorageCategory::AgentWorkspaces,
                         core::StorageCategory::TemporaryFiles => StorageCategory::TemporaryFiles,
                         core::StorageCategory::SavedHistory => StorageCategory::SavedHistory,
                         core::StorageCategory::Database => StorageCategory::Database,

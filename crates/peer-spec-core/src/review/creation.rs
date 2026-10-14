@@ -13,6 +13,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
+mod staged;
+pub(crate) use staged::{StagedFile, read_staged};
+
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE creation_proposals (
  ordinal INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
@@ -374,7 +377,7 @@ pub(crate) fn prepare_publication(
         parents: plan.parents,
         files: entries,
     };
-    proposal.summary.group_digest = group_digest(&proposal);
+    proposal.summary.group_digest = group_digest(&proposal)?;
     Ok(PreparedProposal {
         proposal,
         capture_digest,
@@ -384,8 +387,8 @@ pub(crate) fn prepare_publication(
 /// `digest-v2` of immutable creation evidence. A local run keeps the original
 /// `creation-proposal-group` encoding; a peer publication has its own
 /// `peer-creation-proposal-group` domain, so the two origins never share a digest and retained
-/// local digests are unchanged.
-fn group_digest(proposal: &CreationProposal) -> String {
+/// local digests are unchanged. A creation is never a revert; that origin is refused.
+fn group_digest(proposal: &CreationProposal) -> Result<String, WorkbenchError> {
     let s = &proposal.summary;
     let mut encoder = match &s.origin {
         ProposalOrigin::LocalRun { run_id } => {
@@ -409,6 +412,11 @@ fn group_digest(proposal: &CreationProposal) -> String {
                 .text(&publication.operation);
             encoder
         }
+        ProposalOrigin::Revert { .. } => {
+            return Err(WorkbenchError::RecoveryRequired(
+                "A creation proposal cannot be a revert.".into(),
+            ));
+        }
     };
     encoder
         .text(&s.conversation_id)
@@ -421,7 +429,7 @@ fn group_digest(proposal: &CreationProposal) -> String {
         .list(&proposal.files, |encoder, file| {
             encoder.text(&file.relative_path).text(&file.digest);
         });
-    encoder.finish()
+    Ok(encoder.finish())
 }
 
 /// Loads immutable evidence, checking its column origin and digest before overlaying live decisions.
@@ -439,7 +447,7 @@ pub(crate) fn load(connection: &Connection, id: &str) -> Result<CreationProposal
         || s.project_id != project
         || !origin.states(&s.origin)
         || s.predecessor_id != predecessor
-        || group_digest(&proposal) != s.group_digest
+        || group_digest(&proposal).ok().as_ref() != Some(&s.group_digest)
     {
         return Err(WorkbenchError::RecoveryRequired(
             "Creation proposal evidence failed its immutable digest check.".into(),

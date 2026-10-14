@@ -1659,8 +1659,8 @@ struct NewMessage<'a> {
 ///
 /// - the discussion's message version advances; the own person's post keeps a fully read
 ///   discussion read (they saw their text), any other post leaves it unread;
-/// - a person's post (of any device) declines the discussion's outstanding suggestions, except
-///   one whose source operation is already prepared, and reopens a resolved discussion;
+/// - a person's post (of any device) reopens a resolved discussion; it leaves the discussion's
+///   pending proposals pending (SPEC-016 D11);
 /// - a discussion created without a title ([`shared::insert_shared_conversation`]) takes its provisional
 ///   name from its first message.
 ///
@@ -1707,19 +1707,9 @@ fn record_posted_message(
             params![conversation.id, initial_title(message.body)],
         )?;
     }
-    if !by_person {
-        return Ok(());
-    }
-    // Continuing the discussion declines its outstanding suggestions in the same transaction.
-    // An already prepared source operation retains its recovery authority and evidence.
-    connection.execute(
-        "UPDATE proposals SET status='\"Rejected\"'
-         WHERE conversation_id=?1 AND status IN ('\"Pending\"','\"Conflicted\"')
-         AND NOT EXISTS(SELECT 1 FROM source_operations o WHERE o.proposal_id=proposals.id
-             AND json_extract(o.journal,'$.status') IN ('Preparing','RecoveryRequired'))",
-        [&conversation.id],
-    )?;
-    if conversation.resolved {
+    // A post never decides the discussion's pending proposals: the next turn revises them, and
+    // Reject stays an explicit action (SPEC-016 D11, design DD-04).
+    if by_person && conversation.resolved {
         record_resolution(connection, conversation, false, message.recorded_at)?;
     }
     Ok(())
@@ -1812,3 +1802,7 @@ fn record_correction(
         is_own_human_message(&target.author, target.person.is_self()),
     )
 }
+
+#[cfg(test)]
+#[path = "conversations/post_tests.rs"]
+mod post;

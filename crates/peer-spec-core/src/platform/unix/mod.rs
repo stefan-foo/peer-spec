@@ -10,8 +10,8 @@ mod process;
 pub(crate) mod fixtures;
 
 pub(crate) use access::{
-    access_mode, create_directory_with, create_file, grants_group_or_other, inherit_access,
-    is_executable, set_access_mode, set_file_access_mode,
+    access_mode, allow_owner_removal, create_directory_with, create_file, grants_group_or_other,
+    inherit_access, is_executable, set_access_mode, set_file_access_mode,
 };
 pub(in crate::platform) use fs::c_name;
 #[cfg(test)]
@@ -21,9 +21,7 @@ pub(crate) use fs::{
     open_directory_following, open_guarded, open_refusal, read_directory, remove_child,
     set_modified_time, sync_directory, sync_directory_path,
 };
-#[cfg(test)]
-pub(crate) use metadata::file_index;
-pub(crate) use metadata::{link_count, modified_time, path_stat};
+pub(crate) use metadata::{file_index, link_count, modified_time, path_stat};
 pub(crate) use paths::{canonicalize, reported_path, user_folders};
 pub(crate) use process::{
     ProcessTree, contain_application_processes, exit_signal, git_install_locations,

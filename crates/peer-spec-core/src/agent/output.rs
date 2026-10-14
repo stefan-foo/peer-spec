@@ -1,15 +1,16 @@
 //! The pinned provider's constrained final message is decoded once, then committed atomically with
-//! its answer and optional immutable proposal. Streamed answer previews grant no publication or
-//! proposal authority. Human messages never enter this parser.
+//! its answer and the immutable proposal the core derives from the turn's workspace (SPEC-016
+//! DD-03). Streamed answer previews grant no publication or proposal authority. Human messages
+//! never enter this parser.
 pub(super) mod preview;
+use super::workspace::{DerivedProposal, PlannedPublication, WorkspaceNote};
 use super::{AgentRun, AgentRunStatus, persistence, unavailable};
-use crate::{CoreState, WorkbenchError, files, review::ProposedEdit, wire::required_option};
+use crate::{CoreState, WorkbenchError, files, wire::required_option};
 use rusqlite::{OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub(super) const ANSWER_LIMIT: usize = 256 * 1024;
-const PROPOSAL_LIMIT: usize = 4 * 1024 * 1024;
 pub(super) const FINAL_LIMIT: usize = 6 * 1024 * 1024;
 
 /// The admitted owner and action select the terminal contract; transports carry either form.
@@ -73,7 +74,7 @@ struct CreationReplacement {
         deserialize_with = "present_value",
         skip_serializing_if = "Option::is_none"
     )]
-    staged_file: Option<super::text_edits::StagedFile>,
+    staged_file: Option<crate::review::creation::StagedFile>,
 }
 
 /// Strict provider-neutral creation schema (SPEC-014 §6.1).
@@ -172,7 +173,7 @@ fn commit_creation(
         let sources = p.files.iter().map(|file| {
             let source = match (&file.source, &file.staged_file) {
                 (Some(source), None) => source.clone(),
-                (None, Some(staged)) => super::text_edits::read_staged(core.directory(), &run.run_id, staged)
+                (None, Some(staged)) => crate::review::creation::read_staged(core.directory(), &run.run_id, staged)
                     .map_err(|error| error.with_diagnostic("Creation check 6 (staged file)."))?,
                 _ => return Err(WorkbenchError::InvalidInput("Creation check 6 (representation): choose exactly one source or staged_file.".into())),
             };
@@ -254,7 +255,9 @@ fn commit_creation(
     persistence::publish_run(&state, &run.run_id)
 }
 
-/// A final result has a required answer and an explicitly nullable suggestion.
+/// A final result has a required answer and an explicitly nullable suggestion. It carries no
+/// edits and no predecessor (SPEC-016 REQ-101.6): the core derives the changes from the turn's
+/// workspace and decides the predecessor itself, so a result naming either is off-contract.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct CompletedOutput {
@@ -271,39 +274,11 @@ enum ReconciliationDecision {
     NeedsClarification,
     InsufficientEvidence,
 }
-/// Provider suggestions contain relative captured references, not source-write authority or app IDs.
+/// The agent's one-sentence account of the changes it made in its workspace; it grants nothing.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Suggestion {
     rationale: String,
-    #[serde(deserialize_with = "required_option")]
-    predecessor_id: Option<String>,
-    edits: Vec<Replacement>,
-}
-/// Unknown nested fields are rejected instead of silently changing a patch's meaning.
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Replacement {
-    relative_path: String,
-    expected_revision: String,
-    #[serde(
-        default,
-        deserialize_with = "present_value",
-        skip_serializing_if = "Option::is_none"
-    )]
-    after_source: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "present_value",
-        skip_serializing_if = "Option::is_none"
-    )]
-    replacements: Option<Vec<super::text_edits::TextReplacement>>,
-    #[serde(
-        default,
-        deserialize_with = "present_value",
-        skip_serializing_if = "Option::is_none"
-    )]
-    staged_file: Option<super::text_edits::StagedFile>,
 }
 fn present_value<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
@@ -319,71 +294,33 @@ pub(super) fn schema() -> Value {
     json!({"type":"object","additionalProperties":false,"required":["answer","proposal"],"properties":{
         "answer":{"type":"string"},
         "proposal":{"anyOf":[{"type":"null"},{"type":"object","additionalProperties":false,
-            "required":["rationale","predecessor_id","edits"],"properties":{
-                "rationale":{"type":"string"},"predecessor_id":{"type":["string","null"]},
-                "edits":{"type":"array","items":{"anyOf":[
-                    {"type":"object","additionalProperties":false,
-                        "required":["relative_path","expected_revision","staged_file"],"properties":{
-                            "relative_path":{"type":"string"},"expected_revision":{"type":"string"},
-                            "staged_file":{"type":"object","additionalProperties":false,
-                                "required":["relative_path","digest"],"properties":{
-                                    "relative_path":{"type":"string"},"digest":{"type":"string"}}}
-                        }},
-                    {"type":"object","additionalProperties":false,
-                        "required":["relative_path","expected_revision","replacements"],"properties":{
-                            "relative_path":{"type":"string"},"expected_revision":{"type":"string"},
-                            "replacements":{"type":"array","items":{"type":"object","additionalProperties":false,
-                                "required":["before","after"],"properties":{"before":{"type":"string"},"after":{"type":"string"}}}}
-                        }},
-                    {"type":"object","additionalProperties":false,
-                        "required":["relative_path","expected_revision","after_source"],"properties":{
-                            "relative_path":{"type":"string"},"expected_revision":{"type":"string"},"after_source":{"type":"string"}
-                        }}
-                ]}}
-            }}]}
+            "required":["rationale"],"properties":{"rationale":{"type":"string"}}}]}
     }})
 }
 
 impl CompletedOutput {
-    /// `digest-v2` of the decoded result, stored as the run's result receipt: answer, then the
-    /// optional proposal (rationale, predecessor, edits), then the optional reconciliation
-    /// decision. Each edit encodes its path, expected revision and its optional full text,
-    /// replacements and staged file, so an exact replay reproduces the same receipt.
+    /// `digest-v2` of the decoded result in the `agent-result-v2` domain (SPEC-016 A2), stored as
+    /// the run's result receipt: the answer, the optional rationale and the optional
+    /// reconciliation decision. Contexts of earlier policy versions no longer run, so no result is
+    /// committed in the earlier `agent-result` domain.
     fn receipt_digest(&self) -> String {
-        let mut encoder = crate::digest::DigestEncoder::new("agent-result");
-        encoder.text(&self.answer);
-        match &self.proposal {
-            None => {
-                encoder.optional_text(None);
-            }
-            Some(proposal) => {
-                encoder
-                    .text(&proposal.rationale)
-                    .optional_text(proposal.predecessor_id.as_deref())
-                    .list(&proposal.edits, |encoder, edit| {
-                        encoder
-                            .text(&edit.relative_path)
-                            .text(&edit.expected_revision)
-                            .optional_text(edit.after_source.as_deref())
-                            .optional_list(edit.replacements.as_deref(), |encoder, replacement| {
-                                replacement.encode(encoder)
-                            });
-                        match &edit.staged_file {
-                            Some(staged) => staged.encode(encoder),
-                            None => {
-                                encoder.optional_text(None);
-                            }
-                        }
-                    });
-            }
-        }
-        encoder.optional_text(self.reconciliation_decision.as_ref().map(
-            |decision| match decision {
-                ReconciliationDecision::Compatible => "Compatible",
-                ReconciliationDecision::NeedsClarification => "NeedsClarification",
-                ReconciliationDecision::InsufficientEvidence => "InsufficientEvidence",
-            },
-        ));
+        let rationale = self
+            .proposal
+            .as_ref()
+            .map(|proposal| proposal.rationale.as_str());
+        let mut encoder = crate::digest::DigestEncoder::new("agent-result-v2");
+        encoder
+            .text(&self.answer)
+            .optional_text(rationale)
+            .optional_text(
+                self.reconciliation_decision
+                    .as_ref()
+                    .map(|decision| match decision {
+                        ReconciliationDecision::Compatible => "Compatible",
+                        ReconciliationDecision::NeedsClarification => "NeedsClarification",
+                        ReconciliationDecision::InsufficientEvidence => "InsufficientEvidence",
+                    }),
+            );
         encoder.finish()
     }
 
@@ -401,131 +338,130 @@ impl CompletedOutput {
         }
         if let Some(proposal) = &output.proposal
             && (proposal.rationale.trim().is_empty()
-                || proposal.rationale.len() > 64 * 1024
-                || proposal.edits.is_empty()
-                || proposal.edits.len() > files::INVENTORY_LIMIT
-                || proposal.edits.iter().any(|edit| {
-                    [
-                        edit.after_source.is_some(),
-                        edit.replacements.is_some(),
-                        edit.staged_file.is_some(),
-                    ]
-                    .into_iter()
-                    .filter(|present| *present)
-                    .count()
-                        != 1
-                })
-                || serde_json::to_vec(proposal)?.len() > PROPOSAL_LIMIT)
+                || proposal.rationale.len() > crate::review::RATIONALE_LIMIT)
         {
             return Err(unavailable(
-                "The final proposal exceeded its bounded rationale/edit contract.",
+                "The final proposal needs a rationale within 64 KiB.",
             ));
         }
         Ok(output)
     }
+
+    /// The published proposal's rationale: the result's own, else the answer's first paragraph
+    /// within the rationale limit.
+    fn rationale(&self) -> String {
+        if let Some(proposal) = &self.proposal {
+            return proposal.rationale.clone();
+        }
+        let answer = self.answer.replace("\r\n", "\n");
+        let paragraph = answer
+            .split("\n\n")
+            .map(str::trim)
+            .find(|paragraph| !paragraph.is_empty())
+            .unwrap_or_default();
+        let mut end = paragraph.len().min(crate::review::RATIONALE_LIMIT);
+        while !paragraph.is_char_boundary(end) {
+            end -= 1;
+        }
+        paragraph[..end].to_owned()
+    }
 }
 
-/// Application-generated output identity and captured predecessor references are immutable run input.
+/// The application-generated output identity and the action frozen in the run's capture.
 #[derive(Deserialize)]
 struct OutputContext {
     proposal_id: String,
-    prior_proposals: Vec<PriorProposal>,
-    #[serde(default)]
-    selected_refinement_proposal_id: Option<String>,
-}
-/// A predecessor must have been visible in this exact captured discussion context.
-#[derive(Deserialize)]
-struct PriorProposal {
-    proposal_id: String,
+    action: super::AgentAction,
 }
 
-/// Prepares a result's proposal without the writer: verifies the captured context, materializes
-/// compact or staged edits from the run's files and installs the proposal objects.
-fn prepare_proposal(
-    core: &CoreState,
-    run: &AgentRun,
-    proposal: &Suggestion,
-) -> Result<crate::review::PreparedProposal, WorkbenchError> {
-    let (manifest, digest) = core.reads()?.query_row(
-        "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
-        [&run.run_id],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-    )?;
+/// A Request edit turn's change, derived from its workspace before the commit transaction.
+struct TurnDerivation {
+    /// The output identity the published proposal takes.
+    proposal_id: String,
+    derivation: super::workspace::Derivation,
+}
+
+/// Derives a completed turn's change from its workspace without the writer (DD-03 steps 1–4):
+/// verifies the captured context, then compares the workspace the turn holds with its base and
+/// installs the after objects. Ask and handoff turns derive nothing (D16). A Request edit turn
+/// whose workspace is not held by it (`RecoveryRequired`) has no edits that can be attributed to
+/// it: admission reserves the workspace and only the run's terminal save releases it.
+fn derive_turn(core: &CoreState, run: &AgentRun) -> Result<Option<TurnDerivation>, WorkbenchError> {
+    let (manifest, digest, record) = {
+        let reads = core.reads()?;
+        let (manifest, digest) = reads.query_row(
+            "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
+            [&run.run_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )?;
+        let record = super::workspace::load(&reads, &run.context_id)?;
+        (manifest, digest, record)
+    };
     if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
         return Err(unavailable(
             "The result's captured context failed verification.",
         ));
     }
     let context: OutputContext = serde_json::from_str(&manifest)?;
-    if context
-        .selected_refinement_proposal_id
-        .as_ref()
-        .is_some_and(|selected| proposal.predecessor_id.as_ref() != Some(selected))
-    {
-        return Err(WorkbenchError::Conflict(
-            "The result must refine the exact selected proposal version.".into(),
-        ));
+    if context.action.intent != super::AgentActionIntent::RequestEdit {
+        return Ok(None);
     }
-    if proposal.predecessor_id.as_ref().is_some_and(|id| {
-        context.selected_refinement_proposal_id.as_ref() != Some(id)
-            && !context
-                .prior_proposals
-                .iter()
-                .any(|prior| &prior.proposal_id == id)
-    }) {
-        return Err(WorkbenchError::Conflict(
-            "The proposed predecessor was not captured in this discussion turn.".into(),
-        ));
-    }
-    let directory = core.directory();
-    let mut materialized_bytes = 0usize;
-    let edits = proposal
-        .edits
-        .iter()
-        .map(|edit| {
-            let after_source = match (&edit.after_source, &edit.replacements, &edit.staged_file) {
-                (Some(source), None, None) => source.clone(),
-                (None, Some(replacements), None) => super::text_edits::materialize(
-                    directory,
-                    &run.run_id,
-                    &edit.relative_path,
-                    &edit.expected_revision,
-                    replacements,
-                )?,
-                (None, None, Some(staged)) => {
-                    super::text_edits::read_staged(directory, &run.run_id, staged)?
-                }
-                _ => {
-                    return Err(unavailable(
-                        "Choose exactly one edit representation per file.",
-                    ));
-                }
-            };
-            materialized_bytes += after_source.len();
-            if materialized_bytes > PROPOSAL_LIMIT {
-                return Err(unavailable("Materialized proposal text exceeds 4 MiB."));
-            }
-            Ok(ProposedEdit {
-                relative_path: edit.relative_path.clone(),
-                expected_revision: edit.expected_revision.clone(),
-                after_source,
-            })
-        })
-        .collect::<Result<Vec<_>, WorkbenchError>>()?;
-    crate::review::prepare_publication(
-        core,
+    let record = record
+        .filter(|record| record.running_run_id.as_deref() == Some(run.run_id.as_str()))
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(
+                "This Request edit turn holds no agent workspace, so its edits cannot be collected. Ask the agent again.".into(),
+            )
+        })?;
+    let derivation = super::workspace::derive(
+        core.directory(),
+        &record,
         &run.run_id,
-        &context.proposal_id,
-        proposal.predecessor_id.clone(),
-        &proposal.rationale,
-        edits,
-        false,
-    )
+        core.objects(),
+        &crate::Cancellation::new(),
+    )?;
+    Ok(Some(TurnDerivation {
+        proposal_id: context.proposal_id,
+        derivation,
+    }))
 }
 
-/// Commits a completed result. Answer and evidence publication share one short transaction;
-/// the proposal's files are read and its objects installed beforehand without the writer, and a
-/// preparation error surfaces only where publication needs it, so exact replays still succeed.
+/// How a result commit ends before anything new is committed: `Ok(true)` for an exact replay of
+/// the run's retained result; a conflict for a different retained result or a stopped run;
+/// `Ok(false)` when the result is still to be committed.
+fn settled(
+    connection: &rusqlite::Connection,
+    run_id: &str,
+    digest: &str,
+) -> Result<bool, WorkbenchError> {
+    let prior: Option<String> = connection
+        .query_row(
+            "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(prior) = prior {
+        if prior != digest {
+            return Err(WorkbenchError::Conflict(
+                "This run already retains a different completed result.".into(),
+            ));
+        }
+        return Ok(true);
+    }
+    if persistence::cancellation_requested(connection, run_id)? {
+        return Err(WorkbenchError::Conflict(
+            "The run was stopped before its terminal result committed.".into(),
+        ));
+    }
+    Ok(false)
+}
+
+/// Commits a completed result. An exact replay or a stopped run ends before the workspace is
+/// walked; otherwise the turn's change is derived from its workspace without the writer, and a
+/// derivation error surfaces only where publication needs it. Answer, run, derived proposal and
+/// the workspace's settled state then share one short transaction, which checks the replay and
+/// stop again and in which the core decides what to publish and its predecessor (DD-03).
 /// Captured automatic approval then uses the checked source journal without the writer; exact
 /// replays never reapply source.
 pub(super) fn commit(
@@ -534,36 +470,18 @@ pub(super) fn commit(
     output: &CompletedOutput,
 ) -> Result<(), WorkbenchError> {
     let digest = output.receipt_digest();
-    let prepared = output
-        .proposal
-        .as_ref()
-        .map(|proposal| prepare_proposal(core, run, proposal))
-        .transpose();
+    if settled(&*core.reads()?, &run.run_id, &digest)? {
+        return Ok(());
+    }
+    let derived = derive_turn(core, run);
     let (mut completed, identity, proposal_id) = {
         let state = core.writer()?;
         let transaction = rusqlite::Transaction::new_unchecked(
             &state.store.connection,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        let prior: Option<String> = transaction
-            .query_row(
-                "SELECT digest FROM agent_result_receipts WHERE run_id=?1",
-                [&run.run_id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        if let Some(prior) = prior {
-            if prior != digest {
-                return Err(WorkbenchError::Conflict(
-                    "This run already retains a different completed result.".into(),
-                ));
-            }
+        if settled(&transaction, &run.run_id, &digest)? {
             return Ok(());
-        }
-        if persistence::cancellation_requested(&transaction, &run.run_id)? {
-            return Err(WorkbenchError::Conflict(
-                "The run was stopped before its terminal result committed.".into(),
-            ));
         }
         let saved = persistence::load(&transaction, &run.run_id)?
             .ok_or_else(|| unavailable("The result has no admitted provider run."))?;
@@ -584,15 +502,22 @@ pub(super) fn commit(
                 "The completed result differs from its admitted origin.".into(),
             ));
         }
+        let derived = derived?;
+        let derived_entries = derived
+            .as_ref()
+            .and_then(|turn| match &turn.derivation.proposal {
+                DerivedProposal::Entries(entries) => Some(entries.as_slice()),
+                DerivedProposal::TooLarge { .. } => None,
+            });
         let mut identity = super::capture::identity(&state, &saved)?;
         if let Some(evidence) = &identity.reconciliation {
             let decision = output.reconciliation_decision.as_ref().ok_or_else(|| {
                 unavailable("Reconciliation requires an explicit compatibility decision.")
             })?;
-            if output.proposal.as_ref().is_some_and(|p| {
-                p.edits
+            if derived_entries.is_some_and(|entries| {
+                entries
                     .iter()
-                    .any(|e| !evidence.eligible_paths.contains(&e.relative_path))
+                    .any(|entry| !evidence.eligible_paths.contains(&entry.relative_path))
             }) {
                 return Err(WorkbenchError::Conflict(
                     "Reconciliation cannot expand the original affected-file scope.".into(),
@@ -622,11 +547,71 @@ pub(super) fn commit(
         if identity.automatically_apply_edits {
             completed.status = AgentRunStatus::Applying;
         }
-        persistence::save(&transaction, &completed)?;
-        let proposal_id = match prepared? {
-            Some(prepared) => Some(crate::review::publish_prepared(&state.store, prepared)?),
+        let plan = match derived {
+            Some(TurnDerivation {
+                proposal_id,
+                derivation,
+            }) => {
+                if let DerivedProposal::TooLarge {
+                    entry_count,
+                    after_text_bytes,
+                } = derivation.proposal
+                {
+                    completed.error = Some(format!(
+                        "No suggestion was published: the {entry_count} changed files with {after_text_bytes} bytes of text exceed the limit of 2,000 files and 4 MiB."
+                    ));
+                }
+                completed.excluded_files = derivation.excluded;
+                super::workspace::plan(
+                    &transaction,
+                    run,
+                    derivation.proposal,
+                    identity.selected_refinement_proposal_id.as_deref(),
+                )?
+                .map(|plan| (proposal_id, plan))
+            }
             None => None,
         };
+        if let Some((_, plan)) = &plan
+            && let PlannedPublication::Publish {
+                may_contain_rejected: Some(rejected),
+                ..
+            } = &plan.publication
+        {
+            completed
+                .workspace_notes
+                .push(WorkspaceNote::MayContainRejected {
+                    proposal_id: rejected.clone(),
+                });
+        }
+        persistence::save(&transaction, &completed)?;
+        let mut proposal_id = None;
+        if let Some((output_id, plan)) = plan {
+            if let PlannedPublication::Publish {
+                entries,
+                inventory,
+                root_identity,
+                predecessor_id,
+                ..
+            } = &plan.publication
+            {
+                proposal_id = Some(crate::review::publish_derived(
+                    &transaction,
+                    crate::review::DerivedPublication {
+                        run_id: run.run_id.clone(),
+                        proposal_id: output_id,
+                        predecessor_id: predecessor_id.clone(),
+                        rationale: output.rationale(),
+                        root_identity: root_identity.clone(),
+                        inventory: inventory.clone(),
+                        entries: entries.clone(),
+                    },
+                )?);
+                // A revision job's proposal replaces the one its revised job waits on.
+                super::scheduling::settle_superseded(&transaction, &run.run_id)?;
+            }
+            super::workspace::record_derivation(&transaction, &plan, proposal_id.as_deref())?;
+        }
         crate::conversations::append_agent_message(
             &transaction,
             &run.conversation_id,
@@ -722,8 +707,9 @@ mod tests {
             refinement_proposal_id,
         )
     }
-    fn proposed(fixture: &ProposalFixture) -> CompletedOutput {
-        CompletedOutput::parse(&json!({"answer":"The exact changes are ready for your review.","proposal":{"rationale":"Align the documents", "predecessor_id":null,"edits":fixture.edits()}}).to_string()).unwrap()
+    /// A Request edit result whose changes the run made in its workspace.
+    fn proposed() -> CompletedOutput {
+        CompletedOutput::parse(&json!({"answer":"The exact changes are ready for your review.","proposal":{"rationale":"Align the documents"}}).to_string()).unwrap()
     }
 
     fn automatic_run(fixture: &ProposalFixture, app: &Workbench, enabled: bool) -> AgentRun {
@@ -760,10 +746,11 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, true);
+        fixture.edit_workspace(&app, &run);
         // Later preference changes cannot revoke or grant this run's captured approval.
         app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences::default())
             .unwrap();
-        let output = proposed(&fixture);
+        let output = proposed();
         commit(&app.core, &run, &output).unwrap();
         let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
         assert_eq!(summary.status, crate::review::ProposalStatus::Accepted);
@@ -773,7 +760,7 @@ mod tests {
         );
         for edit in fixture.edits() {
             assert_eq!(
-                std::fs::read_to_string(fixture.root.join("spec").join(edit.relative_path))
+                std::fs::read_to_string(fixture.root.join("spec").join(&edit.relative_path))
                     .unwrap(),
                 edit.after_source
             );
@@ -816,9 +803,10 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, true);
+        fixture.edit_workspace(&app, &run);
         let human_source = "# Human edit\r\nCafé 🚀\r\n";
         std::fs::write(fixture.root.join("spec/README.md"), human_source).unwrap();
-        let output = proposed(&fixture);
+        let output = proposed();
         commit(&app.core, &run, &output).unwrap();
         // An expected user edit leaves the proposal for review; the run itself completed.
         let completed = app.agent_run(&run.run_id).unwrap();
@@ -854,11 +842,12 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, false);
+        fixture.edit_workspace(&app, &run);
         app.save_agent_edit_preferences(crate::preferences::AgentEditPreferences {
             automatically_apply: true,
         })
         .unwrap();
-        commit(&app.core, &run, &proposed(&fixture)).unwrap();
+        commit(&app.core, &run, &proposed()).unwrap();
         assert_eq!(
             app.agent_run_proposal(&run.run_id).unwrap().unwrap().status,
             crate::review::ProposalStatus::Pending
@@ -871,11 +860,12 @@ mod tests {
         let stopped_fixture = ProposalFixture::new();
         let stopped_app = stopped_fixture.app();
         let stopped = automatic_run(&stopped_fixture, &stopped_app, true);
+        stopped_fixture.edit_workspace(&stopped_app, &stopped);
         stopped_fixture.database().execute(
             "INSERT INTO agent_reservations(run_id,conversation_id,specification_id,owner_id,cancel_requested) VALUES(?1,?2,?3,'test',1)",
             params![stopped.run_id, stopped.conversation_id, stopped.specification_id]
         ).unwrap();
-        assert!(commit(&stopped_app.core, &stopped, &proposed(&stopped_fixture)).is_err());
+        assert!(commit(&stopped_app.core, &stopped, &proposed()).is_err());
         assert!(
             stopped_app
                 .list_proposals(&stopped.conversation_id, 0)
@@ -920,7 +910,7 @@ mod tests {
                 run.capture = super::super::AgentCaptureState::Ready { digest };
                 persistence::save(&state.store.connection, &run).unwrap();
             }
-            assert!(commit(&app.core, &run, &proposed(&fixture)).is_err());
+            assert!(commit(&app.core, &run, &proposed()).is_err());
             assert!(
                 app.list_proposals(&run.conversation_id, 0)
                     .unwrap()
@@ -952,7 +942,8 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = automatic_run(&fixture, &app, true);
-        commit(&app.core, &run, &proposed(&fixture)).unwrap();
+        fixture.edit_workspace(&app, &run);
+        commit(&app.core, &run, &proposed()).unwrap();
         println!("NATIVE_PROPOSAL_FIXTURE={}", fixture.root.display());
         drop(app);
         std::mem::forget(fixture);
@@ -990,7 +981,8 @@ mod tests {
         // Only final output is synthetic; admission, capture and publication are real.
         run.status = AgentRunStatus::Running;
         persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-        commit(&app.core, &run, &proposed(&fixture)).unwrap();
+        fixture.edit_workspace(&app, &run);
+        commit(&app.core, &run, &proposed()).unwrap();
         let proposal = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
         assert_eq!(proposal.status, crate::review::ProposalStatus::Pending);
         let activity = app.editing_activity(&fixture.specification_id).unwrap();
@@ -1066,7 +1058,7 @@ mod tests {
             r#"{"answer":"Ready"}"#,
             r#"{"answer":"Ready","proposal":null,"accept":true}"#,
             r#"{"answer":"","proposal":null}"#,
-            r#"{"answer":"Ready","proposal":{"rationale":"x","edits":[]}}"#,
+            r#"{"answer":"Ready","proposal":{"rationale":""}}"#,
             r#"{"answer":"Ready","proposal":{"rationale":"x","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":"x","after_source":"y","write":true}]}}"#,
         ] {
             assert!(CompletedOutput::parse(text).is_err(), "{text}");
@@ -1081,131 +1073,12 @@ mod tests {
     }
 
     #[test]
-    fn staged_command_results_are_digest_bound_and_retained_before_acceptance() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let run = active(&fixture, &app);
-        let scratch = fixture
-            .root
-            .join("state/agent-runs")
-            .join(&run.run_id)
-            .join("scratch");
-        std::fs::create_dir_all(scratch.join("proposals")).unwrap();
-        let after = "# Script result\r\nCafé 🚀\r\n";
-        std::fs::write(scratch.join("proposals/result.md"), after).unwrap();
-        let mut value = json!({"answer":"Ready", "proposal":{"rationale":"Command-produced edit", "predecessor_id":null,
-            "edits":[{"relative_path":"README.md", "expected_revision":fixture.edits()[0].expected_revision,
-                "staged_file":{"relative_path":"proposals/result.md", "digest":files::digest(after.as_bytes())}}]}});
-        for path in [
-            "../capture/specification/README.md",
-            "/etc/passwd",
-            "result.md",
-            "proposals/missing.md",
-        ] {
-            value["proposal"]["edits"][0]["staged_file"]["relative_path"] = json!(path);
-            assert!(
-                commit(
-                    &app.core,
-                    &run,
-                    &CompletedOutput::parse(&value.to_string()).unwrap()
-                )
-                .is_err()
-            );
-        }
-        crate::platform::symlink(
-            fixture.root.join("spec/README.md"),
-            scratch.join("proposals/link.md"),
-        )
-        .unwrap();
-        value["proposal"]["edits"][0]["staged_file"]["relative_path"] = json!("proposals/link.md");
-        assert!(
-            commit(
-                &app.core,
-                &run,
-                &CompletedOutput::parse(&value.to_string()).unwrap()
-            )
-            .is_err()
-        );
-        value["proposal"]["edits"][0]["staged_file"]["relative_path"] =
-            json!("proposals/result.md");
-        std::fs::write(scratch.join("proposals/result.md"), "changed after digest").unwrap();
-        assert!(
-            commit(
-                &app.core,
-                &run,
-                &CompletedOutput::parse(&value.to_string()).unwrap()
-            )
-            .is_err()
-        );
-        std::fs::write(scratch.join("proposals/result.md"), after).unwrap();
-        let output = CompletedOutput::parse(&value.to_string()).unwrap();
-        commit(&app.core, &run, &output).unwrap();
-        let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
-        std::fs::remove_dir_all(scratch).unwrap();
-        commit(&app.core, &run, &output).unwrap();
-        let proposal = app.read_proposal(&summary.proposal_id).unwrap();
-        assert_eq!(proposal.files[0].after_source, after);
-        assert!(
-            std::fs::read_to_string(fixture.root.join("spec/README.md"))
-                .unwrap()
-                .contains("Original")
-        );
-        fixture.accept(&app, &proposal).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-            after
-        );
-    }
-
-    #[test]
-    fn compact_edits_commit_exact_review_and_require_acceptance() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let run = active(&fixture, &app);
-        let original = "# Original\r\nCafé 🚀\r\n";
-        let mut value = json!({"answer":"Ready", "proposal":{"rationale":"Rename heading", "predecessor_id":null,
-            "edits":[{"relative_path":"README.md", "expected_revision":files::digest(original.as_bytes()),
-                "replacements":[{"before":"# Original", "after":"# Revised"}]}]}});
-        value["proposal"]["edits"][0]["replacements"][0]["before"] = json!("absent");
-        let invalid = CompletedOutput::parse(&value.to_string()).unwrap();
-        assert!(commit(&app.core, &run, &invalid).is_err());
-        assert_eq!(
-            app.agent_run(&run.run_id).unwrap().status,
-            AgentRunStatus::Running
-        );
-        assert_eq!(
-            app.list_messages(&fixture.conversation_id, 0)
-                .unwrap()
-                .len(),
-            1
-        );
-        value["proposal"]["edits"][0]["replacements"][0]["before"] = json!("# Original");
-        let output = CompletedOutput::parse(&value.to_string()).unwrap();
-        commit(&app.core, &run, &output).unwrap();
-        commit(&app.core, &run, &output).unwrap();
-        let summary = app.agent_run_proposal(&run.run_id).unwrap().unwrap();
-        let proposal = app.read_proposal(&summary.proposal_id).unwrap();
-        assert_eq!(proposal.files[0].before_source, original);
-        assert_eq!(proposal.files[0].after_source, "# Revised\r\nCafé 🚀\r\n");
-        assert_eq!(
-            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-            original
-        );
-        fixture.accept(&app, &proposal).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-            proposal.files[0].after_source
-        );
-        value["proposal"]["edits"][0]["after_source"] = json!("also supplied");
-        assert!(CompletedOutput::parse(&value.to_string()).is_err());
-    }
-
-    #[test]
     fn final_answer_proposal_and_run_commit_atomically_and_replay_exactly_once() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = active(&fixture, &app);
-        let output = proposed(&fixture);
+        fixture.edit_workspace(&app, &run);
+        let output = proposed();
         commit(&app.core, &run, &output).unwrap();
         assert_eq!(
             app.agent_run(&run.run_id).unwrap().status,
@@ -1262,12 +1135,10 @@ mod tests {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let run = active(&fixture, &app);
-        let mut output = proposed(&fixture);
-        output.proposal.as_mut().unwrap().edits[0].expected_revision = "stale-digest".into();
-        assert!(matches!(
-            commit(&app.core, &run, &output),
-            Err(WorkbenchError::Conflict(_))
-        ));
+        let workspace = fixture.edit_workspace(&app, &run);
+        std::fs::remove_dir_all(&workspace).unwrap();
+        let output = proposed();
+        assert!(commit(&app.core, &run, &output).is_err());
         assert_eq!(
             app.agent_run(&run.run_id).unwrap().status,
             AgentRunStatus::Running
@@ -1283,7 +1154,7 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        let output = proposed(&fixture);
+        fixture.edit_workspace(&app, &run);
         let database = fixture.database();
         database.execute_batch("CREATE TRIGGER fail_result_receipt BEFORE INSERT ON agent_result_receipts BEGIN SELECT RAISE(ABORT,'injected result failure'); END;").unwrap();
         assert!(matches!(
@@ -1316,29 +1187,7 @@ mod tests {
     }
 
     #[test]
-    fn uncaptured_predecessor_refuses_publication_without_partial_answer() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let run = active(&fixture, &app);
-        let mut output = proposed(&fixture);
-        output.proposal.as_mut().unwrap().predecessor_id = Some(uuid::Uuid::new_v4().to_string());
-        assert!(matches!(
-            commit(&app.core, &run, &output),
-            Err(WorkbenchError::Conflict(_))
-        ));
-        assert_eq!(
-            app.list_messages(&fixture.conversation_id, 0)
-                .unwrap()
-                .len(),
-            1
-        );
-        assert_eq!(
-            app.agent_run(&run.run_id).unwrap().status,
-            AgentRunStatus::Running
-        );
-    }
-    #[test]
-    fn capture_rejects_mixed_inventory_then_retries_with_new_output_identity_and_prior_versions() {
+    fn capture_takes_a_new_output_identity_and_names_prior_versions() {
         let fixture = ProposalFixture::new();
         let app = fixture.app();
         let prior = fixture.propose(&app);
@@ -1352,24 +1201,7 @@ mod tests {
             skills_enabled: true,
             debug_diagnostics: false,
         };
-        let path = fixture.root.join("spec/README.md");
-        super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
-            *hook.borrow_mut() = Some(Box::new(move || {
-                std::fs::write(path, "# Changed during capture\n").unwrap()
-            }))
-        });
         let state = app.writer().unwrap();
-        assert!(matches!(
-            super::super::capture::prepare(
-                &state,
-                &fixture.conversation_id,
-                1,
-                &run_id,
-                &configuration
-            ),
-            Err(WorkbenchError::Conflict(_))
-        ));
-        assert!(!fixture.root.join("state/agent-runs").join(&run_id).exists());
         let capture = super::super::capture::prepare(
             &state,
             &fixture.conversation_id,
@@ -1388,10 +1220,6 @@ mod tests {
             prior.summary.proposal_id
         );
         assert_eq!(manifest["prior_proposals_omitted"], 0);
-        assert_eq!(
-            std::fs::read_to_string(capture.directory.join("specification/README.md")).unwrap(),
-            "# Changed during capture\n"
-        );
     }
 
     #[test]
@@ -1497,7 +1325,7 @@ mod tests {
             ] {
                 let bytes =
                     std::fs::read(directory.join(reference[path_key].as_str().unwrap())).unwrap();
-                assert_eq!(bytes, source.as_bytes());
+                assert_eq!(bytes, source.as_deref().unwrap().as_bytes());
                 assert_eq!(reference[revision_key], files::digest(&bytes));
             }
         }
@@ -1537,7 +1365,7 @@ mod tests {
             .is_err()
         );
         assert_eq!(
-            std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
+            Some(std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap()),
             selected.files[0].before_source
         );
         let draft = app
@@ -1579,105 +1407,51 @@ mod tests {
         );
     }
 
+    /// REQ-102.1: a turn that ends without derivation (here, failed) releases its workspace in
+    /// its terminal save and leaves the settled state; its edits are never published.
     #[test]
-    fn explicit_refinement_rejects_wrong_predecessor_atomically_and_allows_exact_revision_or_answer_only()
-     {
-        for answer_only in [false, true] {
-            let fixture = ProposalFixture::new();
-            let app = fixture.app();
-            let selected = fixture.propose(&app);
-            let other = fixture.propose(&app);
-            let mut run = active(&fixture, &app);
-            // This capture intentionally excludes the selected ID from the bounded recent list.
-            let state = app.writer().unwrap();
-            let manifest: String = state
-                .store
-                .connection
-                .query_row(
-                    "SELECT manifest FROM agent_captures WHERE run_id=?1",
-                    [&run.run_id],
-                    |row| row.get(0),
-                )
-                .unwrap();
-            let mut manifest: Value = serde_json::from_str(&manifest).unwrap();
-            manifest["selected_refinement_proposal_id"] = json!(selected.summary.proposal_id);
-            manifest["prior_proposals"] = json!([{"proposal_id":other.summary.proposal_id}]);
-            let manifest = manifest.to_string();
-            run.capture = super::super::AgentCaptureState::Ready {
-                digest: files::digest(manifest.as_bytes()),
-            };
-            state
-                .store
-                .connection
-                .execute(
-                    "UPDATE agent_captures SET manifest=?2,digest=?3 WHERE run_id=?1",
-                    params![run.run_id, manifest, run.capture.digest().unwrap()],
-                )
-                .unwrap();
-            persistence::save(&state.store.connection, &run).unwrap();
-            drop(state);
-            let mut output = proposed(&fixture);
-            for predecessor in [None, Some(other.summary.proposal_id)] {
-                output.proposal.as_mut().unwrap().predecessor_id = predecessor;
-                assert!(matches!(
-                    commit(&app.core, &run, &output),
-                    Err(WorkbenchError::Conflict(_))
-                ));
-                let state = app.writer().unwrap();
-                assert_eq!(
-                    persistence::load(&state.store.connection, &run.run_id)
-                        .unwrap()
-                        .unwrap()
-                        .status,
-                    AgentRunStatus::Running
-                );
-                assert_eq!(
-                    state
-                        .store
-                        .connection
-                        .query_row("SELECT COUNT(*) FROM agent_result_receipts", [], |row| row
-                            .get::<_, i64>(
-                            0
-                        ))
-                        .unwrap(),
-                    0
-                );
-            }
-            if answer_only {
-                output.proposal = None;
-            } else {
-                output.proposal.as_mut().unwrap().predecessor_id =
-                    Some(selected.summary.proposal_id.clone());
-            }
-            commit(&app.core, &run, &output).unwrap();
-            commit(&app.core, &run, &output).unwrap();
-            assert_eq!(
-                app.list_messages(&fixture.conversation_id, 0)
-                    .unwrap()
-                    .len(),
-                2
-            );
-            assert_eq!(
-                app.list_proposals(&fixture.conversation_id, 0)
-                    .unwrap()
-                    .len(),
-                if answer_only { 2 } else { 3 }
-            );
-            if !answer_only {
-                assert_eq!(
-                    app.latest_proposal(&fixture.conversation_id)
-                        .unwrap()
-                        .unwrap()
-                        .predecessor_id
-                        .as_deref(),
-                    Some(selected.summary.proposal_id.as_str())
-                );
-            }
-            assert_eq!(
-                std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
-                selected.files[0].before_source
-            );
+    fn a_failed_turn_releases_its_workspace_and_keeps_its_settled_state() {
+        let fixture = ProposalFixture::new();
+        let app = fixture.app();
+        let mut run = active(&fixture, &app);
+        fixture.edit_workspace(&app, &run);
+        run.status = AgentRunStatus::Failed;
+        persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+        let record = super::super::workspace::load(&fixture.database(), &run.context_id)
+            .unwrap()
+            .unwrap();
+        assert_eq!(record.running_run_id, None);
+        assert_eq!(
+            record.settled,
+            super::super::workspace::SettledState::Synced
+        );
+        assert!(app.agent_run_proposal(&run.run_id).unwrap().is_none());
+    }
+
+    /// REQ-101.6: the result carries no edits and no predecessor; naming either is off-contract,
+    /// and the provider schema has no place for them.
+    #[test]
+    fn edits_in_the_result_are_off_contract() {
+        for text in [
+            r#"{"answer":"Ready","proposal":{"rationale":"x","edits":[]}}"#,
+            r#"{"answer":"Ready","proposal":{"rationale":"x","predecessor_id":null}}"#,
+            r#"{"answer":"Ready","proposal":{"rationale":"x","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":"x","after_source":"y"}]}}"#,
+            r#"{"answer":"Ready","proposal":null,"edits":[]}"#,
+        ] {
+            assert!(CompletedOutput::parse(text).is_err(), "{text}");
         }
+        assert!(
+            CompletedOutput::parse(r#"{"answer":"Ready","proposal":{"rationale":"x"}}"#).is_ok()
+        );
+        let schema = schema();
+        assert_eq!(
+            schema["properties"]["proposal"]["anyOf"][1]["required"],
+            json!(["rationale"])
+        );
+        assert_eq!(
+            schema["properties"]["proposal"]["anyOf"][1]["additionalProperties"],
+            json!(false)
+        );
     }
 }
 

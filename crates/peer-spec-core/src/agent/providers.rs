@@ -150,16 +150,30 @@ impl ProviderKind {
         }
     }
 
-    /// Steering a turn in progress. A provider without it refuses steering visibly; the comment
-    /// stays posted (SPEC-010 E13: Claude Code's interrupt-then-queue steering is a later
-    /// increment).
-    pub fn steer_turn(self) -> Capability {
+    /// Whether a session of this provider takes a message into its running turn (Steer now,
+    /// SPEC-016 DD-13a), judged per session from the `capabilities` its start reported: Codex
+    /// sessions always do (`turn/steer`); a Claude Code session does when it reports message
+    /// lifecycle events (`msg_lifecycle_v1`), its delivery evidence. The core never interrupts a
+    /// turn to deliver a message.
+    pub(super) fn steer_turn(self, capabilities: &[String]) -> Capability {
         match self {
             Self::Codex => Capability::Available,
+            Self::ClaudeCode if capabilities.iter().any(|c| c == "msg_lifecycle_v1") => {
+                Capability::Available
+            }
             Self::ClaudeCode => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
+    }
+
+    /// Why a session of this provider without [`Self::steer_turn`] has Steer now disabled; the
+    /// message waits for the next turn instead (SPEC-016 A12).
+    pub(super) fn steering_unavailable_reason(self) -> String {
+        format!(
+            "This {} session can't take messages during a turn. The message will be sent after the turn.",
+            self.display_name()
+        )
     }
 
     /// What the provider reports about usage and which usage actions it allows (SPEC-012 D2).
@@ -208,9 +222,9 @@ impl ProviderKind {
         }
     }
 
-    /// Whether the provider can write staged files into the run's scratch for a proposal. Claude
-    /// Code runs with read-only file tools in this increment (E13), so its instructions ask for
-    /// inline replacements or full text instead.
+    /// Whether the provider can write a creation proposal's staged files into the run's scratch
+    /// (SPEC-014). Claude Code runs a project discussion with read-only file tools (E13), so its
+    /// instructions ask for the files' full text instead.
     pub(super) fn stages_files(self) -> bool {
         match self {
             Self::Codex => true,
@@ -219,6 +233,21 @@ impl ProviderKind {
             Self::Fake => true,
         }
     }
+}
+
+/// How a turn's agent can change its workspace, as a Request edit turn's instructions state it
+/// (SPEC-016 DD-07, A7). Codex's commands always run in its OS sandbox; a Claude Code turn's means
+/// follow its grant (`claude::invocation::Grant`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum EditingMeans {
+    /// The provider's own file-editing tools only; it cannot delete or rename files.
+    EditTools,
+    /// Edit tools, and commands whose writes the provider's OS sandbox confines to the
+    /// workspace and the run's scratch.
+    ConfinedCommands,
+    /// Edit tools, and commands that no sandbox confines (Claude Code on an OS without its
+    /// command sandbox): only the instructions keep them inside the workspace and scratch.
+    UnconfinedCommands,
 }
 
 /// The models of providers that list them without discovery, for the shared selector: Claude

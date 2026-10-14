@@ -373,15 +373,38 @@ pub struct RenameDiscussionInput {
 
 // `ResolveDiscussion` and `ReopenDiscussion` take a [`DiscussionRef`].
 
-/// One file of an agent edit: the base it was made from and the complete new text.
+/// What an agent edit does to one file (SPEC-016 A10). Omitted on the wire for `Modified`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RemoteEditKind {
+    #[default]
+    Modified,
+    Added,
+    Deleted,
+}
+
+impl RemoteEditKind {
+    fn is_modified(&self) -> bool {
+        *self == Self::Modified
+    }
+}
+
+/// One file of an agent edit: the base it was made from and the complete new text, as its kind
+/// requires (SPEC-016 A10): `Modified` has both, `Added` only the text, `Deleted` only the base.
+/// The host refuses an edit whose fields do not match its kind. Queued edits written before
+/// entry kinds existed read as `Modified`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RemoteEdit {
     pub relative_path: String,
+    #[serde(default, skip_serializing_if = "RemoteEditKind::is_modified")]
+    pub kind: RemoteEditKind,
     /// Lowercase-hex digest of the file the agent read; the host refuses the edit as
-    /// `StaleReview` when the current file differs (D12).
-    pub base_digest: String,
-    pub after_source: String,
+    /// `StaleReview` when the current file differs (D12). Present for `Modified` and `Deleted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_digest: Option<String>,
+    /// The complete new text. Present for `Modified` and `Added`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after_source: Option<String>,
 }
 
 /// The key of a committed `PublishProposal` receipt's `result` that names what became of the edit.

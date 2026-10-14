@@ -1,5 +1,12 @@
 import protocol from "../../../../renderer/protocol.json";
 import type { DocumentEntry, InlinePassage, ProposalDetail } from "../../generated/bindings";
+import {
+  entryChangeCounts,
+  isWholeFile,
+  reviewEntries,
+  type WholeFileEntry,
+  wholeFileBlockId,
+} from "./reviewEntries";
 import type { Decision } from "./reviewModel";
 import type { OutstandingSuggestion } from "./specificationReview";
 
@@ -9,6 +16,31 @@ export interface ReviewPassage extends OutstandingSuggestion {
   path: string;
   documentRevision: string;
   passage: InlinePassage;
+}
+
+/**
+ * An added, deleted or renamed file of an outstanding suggestion, reviewed as one block beside the
+ * passages: it has no passage in a document (an added file has no document yet), so the reader's
+ * bar steps to it and decides it like a passage (SPEC-016 REQ-107.1).
+ */
+export interface ReviewWholeFile extends OutstandingSuggestion {
+  id: string;
+  /** The file's path; a rename's new name. */
+  path: string;
+  entry: WholeFileEntry;
+  blockId: string;
+}
+
+/** What the review keys and the bar's step controls move over. */
+export type ReviewStep = ReviewPassage | ReviewWholeFile;
+
+export function isWholeFileStep(step: ReviewStep): step is ReviewWholeFile {
+  return "entry" in step;
+}
+
+/** The core block a step decides. */
+export function stepBlockId(step: ReviewStep): string {
+  return isWholeFileStep(step) ? step.blockId : step.passage.block_id;
 }
 
 /** One part of a passage id in the renderer's identifier alphabet; `_` escapes every other byte. */
@@ -57,6 +89,30 @@ export function orderedPassages(
   );
 }
 
+/** The whole-file blocks of the suggestions, in path order (suggestion order for equal paths). */
+export function wholeFileSteps(suggestions: readonly OutstandingSuggestion[]): ReviewWholeFile[] {
+  return suggestions
+    .flatMap((suggestion) =>
+      reviewEntries(suggestion.presentation.detail)
+        .filter(isWholeFile)
+        .flatMap((entry) => {
+          const blockId = wholeFileBlockId(entry);
+          return blockId === null
+            ? []
+            : [
+                {
+                  ...suggestion,
+                  id: passageId(suggestion.presentation.detail.summary.proposal_id, entry.path, blockId),
+                  path: entry.path,
+                  entry,
+                  blockId,
+                },
+              ];
+        }),
+    )
+    .sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+}
+
 /** Span indexes from another revision are never sent to the document renderer. */
 export function documentPassages(
   passages: readonly ReviewPassage[],
@@ -91,7 +147,11 @@ export function unplacedSuggestions(
     ({ presentation }) =>
       overflow.has(presentation.detail.summary.proposal_id) ||
       presentation.files.some((file) => {
-        if ("Unplaced" in file.placement) return file.placement.Unplaced.reason !== "NotOutstanding";
+        if ("Unplaced" in file.placement) {
+          const { reason } = file.placement.Unplaced;
+          // Whole-file blocks are steps of the bar, not passages the document could not place.
+          return reason !== "NotOutstanding" && reason !== "WholeFileChange";
+        }
         return file.relative_path === path && file.placement.Placed.document_revision !== revision;
       }),
   );
@@ -104,10 +164,8 @@ export function changeCounts(
 ): { path: string; count: number }[] {
   const counts = new Map<string, number>();
   for (const { presentation } of suggestions)
-    for (const file of presentation.detail.files) {
-      if (file.blocks.length > 0)
-        counts.set(file.relative_path, (counts.get(file.relative_path) ?? 0) + file.blocks.length);
-    }
+    for (const { path, count } of entryChangeCounts(presentation.detail))
+      counts.set(path, (counts.get(path) ?? 0) + count);
   const paths = [...documents.map((document) => document.relative_path), ...counts.keys()];
   return [...new Set(paths)].flatMap((path) => {
     const count = counts.get(path);
@@ -116,18 +174,19 @@ export function changeCounts(
 }
 
 export function suggestionRecord(detail: ProposalDetail): string {
-  const files = detail.files.filter((file) => file.blocks.length > 0);
-  const changes = files.reduce((count, file) => count + file.blocks.length, 0);
-  return `Suggested ${String(changes)} ${changes === 1 ? "change" : "changes"} in ${String(files.length)} ${files.length === 1 ? "file" : "files"}`;
+  const files = entryChangeCounts(detail);
+  const changes = files.reduce((count, file) => count + file.count, 0);
+  const verb = detail.summary.reverted_proposal_id === undefined ? "Suggested" : "Reverted";
+  return `${verb} ${String(changes)} ${changes === 1 ? "change" : "changes"} in ${String(files.length)} ${files.length === 1 ? "file" : "files"}`;
 }
 
 /** Steps across documents without wrapping; a fresh selection starts in the shown document. */
 export function adjacentPassage(
-  passages: readonly ReviewPassage[],
+  passages: readonly ReviewStep[],
   selectedId: string | null,
   path: string,
   direction: -1 | 1,
-): ReviewPassage | null {
+): ReviewStep | null {
   const index = passages.findIndex((passage) => passage.id === selectedId);
   if (index >= 0) return passages[index + direction] ?? null;
   const inDocument = passages.filter((passage) => passage.path === path);
@@ -150,7 +209,7 @@ export async function decideSuggestions(
  * block when the core allows that, otherwise the entire suggestion. The pointer controls and the
  * review keys both use it, so they can never offer different decisions.
  */
-export function inlineDecision(entry: ReviewPassage, kind: "accept" | "reject"): Decision | null {
+export function inlineDecision(entry: ReviewStep, kind: "accept" | "reject"): Decision | null {
   const { decisions, detail } = entry.presentation;
   const view = entry.review.getSnapshot();
   if (view.deciding !== null) return null;
@@ -164,6 +223,6 @@ export function inlineDecision(entry: ReviewPassage, kind: "accept" | "reject"):
   )
     return null;
   return block
-    ? { kind: "acceptBlock", relativePath: entry.path, blockId: entry.passage.block_id }
+    ? { kind: "acceptBlock", relativePath: entry.path, blockId: stepBlockId(entry) }
     : { kind: "acceptAll" };
 }

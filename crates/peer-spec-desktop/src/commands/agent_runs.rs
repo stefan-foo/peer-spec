@@ -8,10 +8,10 @@
 //! provider.
 
 use peer_spec_core::agent::{
-    AgentAction, AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun, AgentSteering,
+    AgentAction, AgentActionIntent, AgentAnswer, AgentQuestionDraft, AgentRun,
     ConversationRunWorkSteps, Enforcement, RunContainment, RunWorkStep,
 };
-use peer_spec_core::conversations::{Message, MessagePage};
+use peer_spec_core::conversations::Message;
 use peer_spec_core::review::ProposalSummary;
 use peer_spec_core::{Lane, WorkbenchFailure};
 use serde::Serialize;
@@ -184,21 +184,6 @@ pub async fn latest_human_message(
     .await
 }
 
-/// The transcript page that holds one message, for showing a steering comment or an answer; a
-/// message of another discussion is unavailable.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn message_page_containing(
-    launched: State<'_, LaunchedWorkbench>,
-    conversation_id: String,
-    message_id: String,
-) -> Result<MessagePage, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.message_page_containing(&conversation_id, &message_id)
-    })
-    .await
-}
-
 /// The retained question requests of a run with their saved answers, including asynchronous
 /// requests that stay live while the agent continues. Reading never restarts a provider.
 #[tauri::command(rename_all = "snake_case")]
@@ -257,20 +242,6 @@ pub async fn answer_agent_questions(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.answer_agent_questions(&run_id, &request_id, expected_draft_revision)
-    })
-    .await
-}
-
-/// The delivery evidence of a steering request, keyed by the submission's identity; `null` when
-/// none is retained. Uncertainty never triggers a resend; this read is the check.
-#[tauri::command(rename_all = "snake_case")]
-pub async fn agent_steering(
-    launched: State<'_, LaunchedWorkbench>,
-    request_id: String,
-) -> Result<Option<AgentSteering>, WorkbenchFailure> {
-    let workbench = workbench(&launched)?;
-    submit(Lane::Interactive, move |_| {
-        workbench.agent_steering(&request_id)
     })
     .await
 }

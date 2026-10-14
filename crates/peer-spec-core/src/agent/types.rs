@@ -114,6 +114,20 @@ pub struct ClaudeCodeSettings {
     pub executable_path: Option<String>,
 }
 
+/// The "Allow Claude Code to run commands" setting for Settings (SPEC-016 DD-08, changed
+/// 2026-10-14): offered on every OS, on unless the user turns it off, applied from the next
+/// Claude Code turn.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ClaudeCodeCommands {
+    /// Whether Claude Code turns in a workspace get Bash besides Edit and Write.
+    pub enabled: bool,
+    /// Whether this OS has Claude Code's command sandbox, which confines the commands' writes to
+    /// the workspace and temporary folders. `false` (Windows): commands run unconfined and can
+    /// change anything the user can, including the repository, outside review.
+    pub sandboxed: bool,
+}
+
 /// The Codex section of `settings.toml` (`[provider.codex]`, SPEC-010 E14). Every provider is
 /// optional. A file without this section reads as [`Default`] (Codex on, executable found by
 /// detection) except that a legacy `[provider]` `executable_path` stays the saved path.
@@ -341,9 +355,31 @@ pub struct AgentRun {
     pub error: Option<String>,
     pub question_request: Option<AgentQuestionRequest>,
     pub capture: AgentCaptureState,
+    /// Workspace files the turn's derived proposal left out, with the reason (SPEC-016
+    /// REQ-101.2); set when the completed result is committed.
+    #[serde(default)]
+    pub excluded_files: Vec<super::workspace::ExcludedFile>,
+    /// Workspace paths the synchronization before this turn discarded (REQ-102.2): unfinished
+    /// edits of a stopped turn, an Ask turn's writes, stray writes. Set by turn preparation.
+    #[serde(default)]
+    pub discarded_files: Vec<String>,
+    /// What happened to the context's workspace since its previous turn (REQ-102.7), and the
+    /// `MayContainRejected` note of this turn's own proposal (REQ-102.6).
+    #[serde(default)]
+    pub workspace_notes: Vec<super::workspace::WorkspaceNote>,
 }
 
 impl AgentRun {
+    /// The rejected proposal whose edits this run's proposal may still contain (REQ-102.6).
+    pub fn may_contain_rejected(&self) -> Option<&str> {
+        self.workspace_notes.iter().find_map(|note| match note {
+            super::workspace::WorkspaceNote::MayContainRejected { proposal_id } => {
+                Some(proposal_id.as_str())
+            }
+            _ => None,
+        })
+    }
+
     /// The specification or project the run belongs to. A snapshot naming neither or both is a
     /// damaged record (`RecoveryRequired`); no build writes one.
     pub fn owner(&self) -> Result<crate::conversations::DiscussionOwner, crate::WorkbenchError> {

@@ -5,7 +5,6 @@ import type {
   AgentQuestionRequest,
   AgentRun,
   AgentRunStatus,
-  AgentSteeringStatus,
   ContainmentProperty,
   Enforcement,
   Integration,
@@ -79,25 +78,6 @@ export function modelAndEffort(run: AgentRun): string {
   const effort = run.effective_reasoning_effort ?? run.requested_reasoning_effort;
   return `${model.model_id} · ${effort}`;
 }
-
-/** Delivery evidence of a steering comment; a queued or sent comment is not yet delivered. */
-export function steeringLabel(status: AgentSteeringStatus): string {
-  switch (status) {
-    case "Queued":
-      return "Queued";
-    case "Sending":
-      return "Sending";
-    case "Delivered":
-      return "Delivered to the agent";
-    case "Rejected":
-      return "Rejected";
-    case "Uncertain":
-      return "Delivery uncertain — check before another action";
-  }
-}
-
-/** The first characters of a steering comment the composer repeats (the native app's 90). */
-export const steeringExcerptCharacters = 90;
 
 /** Where a question's answers went. */
 export function deliveryLabel(delivery: AgentAnswerDelivery | null): string | null {
@@ -205,6 +185,8 @@ export function propertyLabel(property: ContainmentProperty): string {
       return "Denied reads fail";
     case "ScratchOnlyWrites":
       return "Writes only to the run’s scratch folder";
+    case "WorkspaceOnlyWrites":
+      return "Writes only to the agent’s copy of the specification";
     case "NoNetwork":
       return "No network for commands";
     case "DisabledIntegrations":

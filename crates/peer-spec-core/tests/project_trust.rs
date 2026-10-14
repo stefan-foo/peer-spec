@@ -194,7 +194,6 @@ fn an_untrusted_project_is_readable_but_refuses_agents_and_fetch_until_trusted()
             submission_id: id(),
             content_digest: "fixture-digest".into(),
             mode: SubmitMode::Ask,
-            target_run: None,
             choice: None,
             refinement_id: None,
         })

@@ -253,7 +253,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     let rpc = transport
         .begin_request(
             "turn/start",
-            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context().unwrap()}),
+            json!({"input":[{"type":"text","text":capture.turn_prompt().unwrap()}],"additionalContext":capture.additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[]).unwrap()}),
         )
         .unwrap();
     let (sender, receiver) = mpsc::sync_channel(4);
@@ -357,19 +357,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
                 == Some(AgentAnswerDelivery::Delivered)
         });
     }
-    // Post two comments; explicitly steer the earlier one. Posting alone emits no RPC.
-    let draft = app.read_draft(&fixture.draft_id).unwrap();
-    let draft = app
-        .save_draft(
-            &draft.id,
-            draft.revision,
-            &draft.title,
-            "Steer this earlier comment",
-        )
-        .unwrap();
-    let posted = app
-        .submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
-        .unwrap();
+    // Post a comment, then steer a follow-up in. Posting alone emits no RPC.
     let draft = app.read_draft(&fixture.draft_id).unwrap();
     let draft = app
         .save_draft(
@@ -387,10 +375,10 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
     );
     let request = uuid::Uuid::new_v4().to_string();
     let first = app
-        .steer_agent(&run.run_id, &request, &posted.message_id, 1)
+        .steer_text(&run.run_id, &request, "Steer this earlier comment")
         .unwrap();
     assert_eq!(first.status, AgentSteeringStatus::Queued);
-    app.steer_agent(&run.run_id, &request, &posted.message_id, 1)
+    app.steer_text(&run.run_id, &request, "Steer this earlier comment")
         .unwrap();
     if async_terminal {
         wait_for(|| {
@@ -414,7 +402,7 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
         }
     );
     assert_eq!(
-        app.steer_agent(&run.run_id, &request, &posted.message_id, 1)
+        app.steer_text(&run.run_id, &request, "Steer this earlier comment")
             .unwrap()
             .status,
         if acknowledge || async_terminal {
@@ -466,11 +454,10 @@ fn steering_terminal_case(acknowledge: bool, async_terminal: bool) {
             .all(|q| !q.is_live)
     );
     assert!(
-        app.steer_agent(
+        app.steer_text(
             &run.run_id,
             &uuid::Uuid::new_v4().to_string(),
-            &posted.message_id,
-            1
+            "Steer this earlier comment"
         )
         .is_err()
     );
