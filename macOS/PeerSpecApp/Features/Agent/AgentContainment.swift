@@ -28,6 +28,7 @@ extension ContainmentProperty {
         switch self {
         case .deniedReads: "Denied reads"
         case .scratchOnlyWrites: "Scratch-only writes"
+        case .workspaceOnlyWrites: "Workspace-only writes"
         case .noNetwork: "No network"
         case .disabledIntegrations: "Disabled integrations"
         }

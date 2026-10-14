@@ -4,7 +4,14 @@ import { Button, InlineNotice } from "../../components";
 import type { ProposalDetail, ProposalRow } from "../../generated/bindings";
 import { passageId, suggestionRecord } from "./inlineReviewModel";
 import { useReviewNavigation } from "./ReviewNavigation";
-import { sourceNotes, statusLabels, suggestionTitle } from "./reviewModel";
+import {
+  canOfferRevert,
+  proposalStateLabel,
+  sourceNotes,
+  statusLabels,
+  suggestionTitle,
+} from "./reviewModel";
+import { RevertButton } from "./RevertButton";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
 import { SuggestionFailure, SuggestionUnavailable } from "./SuggestionStatus";
 
@@ -20,14 +27,20 @@ export function SuggestionNotices({
   detail,
   diagnostic,
   acceptUnavailable,
+  mayContainRejected,
 }: {
   detail: ProposalDetail;
   diagnostic: string | null;
   acceptUnavailable: string | null;
+  /** The turn started from changes of a suggestion that was rejected meanwhile. */
+  mayContainRejected: boolean;
 }): ReactElement {
   const notes = sourceNotes(detail);
   return (
     <>
+      {mayContainRejected && (
+        <InlineNotice severity="warning">May still contain changes from the rejected suggestion</InlineNotice>
+      )}
       {notes.accepted !== null && <p className="proposal-caption">{notes.accepted}</p>}
       {notes.warning !== null && <InlineNotice severity="warning">{notes.warning}</InlineNotice>}
       {diagnostic !== null && <InlineNotice severity="warning">{diagnostic}</InlineNotice>}
@@ -86,7 +99,7 @@ export function SuggestionCard({
         <span className="proposal-record-text">
           {presentation === undefined ? suggestionTitle(row.status) : suggestionRecord(presentation.detail)}
         </span>
-        <span className="proposal-secondary">{statusLabels[row.status]}</span>
+        <span className="proposal-secondary">{proposalStateLabel(row)}</span>
         {firstFile !== undefined && firstPassage !== undefined && navigation?.canOpenDocument === true && (
           <Button
             variant="borderless"
@@ -110,7 +123,11 @@ export function SuggestionCard({
         >
           Review exact source
         </Button>
+        {canOfferRevert(row) && <RevertButton summary={row} review={review} busy={view.deciding !== null} />}
       </div>
+      {presentation?.may_contain_rejected != null && (
+        <p className="proposal-caption">May still contain changes from the rejected suggestion</p>
+      )}
       {presentation === undefined && (
         <SuggestionUnavailable
           proposalId={id}

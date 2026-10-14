@@ -1,7 +1,6 @@
 // Real UI and core, scripted JSONL provider: no model service or direct database fixture writes.
-import { randomUUID, createHash } from "node:crypto";
-
 import { StepFailure } from "../window.mjs";
+import { fixtureSpecification, requestEdit } from "./agent-edit.mjs";
 import { installFakeProvider, invoke } from "./fake-provider.mjs";
 import {
   addFixtureProject,
@@ -23,51 +22,23 @@ const OVERVIEW = "main.reader .reader-overview";
 const SCROLLER = "main.reader .content-surface-scroller";
 const CHANGE_DOTS = ".document-bar .file-strip .file-strip-change-dot";
 
-/** Same length-prefixed opaque retry digest as the desktop's Post submission. */
-function postDigest(body) {
-  const hash = createHash("sha256");
-  const append = (text) => {
-    const bytes = Buffer.from(text);
-    const length = Buffer.alloc(8);
-    length.writeBigUInt64BE(BigInt(bytes.length));
-    hash.update(length).update(bytes);
-  };
-  append(body); append("post"); hash.update(Buffer.from([0])); append("");
-  return hash.digest("hex");
-}
-
 export async function run(app) {
   await addFixtureProject(app);
   await openFixtureDocument(app.window, "requirements.md", "E2E-001 Reading fixture");
   await postBlockComment(app.window);
   // Pinned beside the document (a new data directory floats it), so the document bar stays reachable.
   await pinDiscussionsPanel(app.window);
-  const catalog = await invoke(app.window, "catalog_view", {
-    sort: { projects: "LastUpdate", specifications: "LastUpdate", manual_project_order: [] }, query: "", visibility: "Complete",
-  });
-  const specification = catalog.projects.flatMap((project) => project.specifications)[0];
-  if (specification === undefined) throw new Error("Fixture specification not discovered.");
+  const specification = await fixtureSpecification(app.window);
   const paths = ["requirements.md", "design.md"];
   const edits = await Promise.all(paths.map(async (relative_path) => {
     const snapshot = await invoke(app.window, "read_document", { specification_id: specification.id, relative_path });
     return { relative_path, expected_revision: snapshot.revision, after_source: snapshot.source + "\n## Review fixture\n\nAccepted in place.\n" };
   }));
+  // The provider changes both files in the turn's workspace; the core derives the proposal.
   await installFakeProvider(app, JSON.stringify({ answer: "Fixture suggestions ready for review.", proposal: {
-    rationale: "Exercise in-place review with disposable source files.", predecessor_id: null, edits,
-  } }));
-  const draft = await invoke(app.window, "start_chat_draft", { owner: { Specification: { specification_id: specification.id } }, draft_id: randomUUID() });
-  const body = "Suggest the fixture changes for in-place review.";
-  const saved = await invoke(app.window, "save_draft", { draft_id: draft.id, expected_revision: draft.revision, title: "Review fixture", body });
-  const receipt = await invoke(app.window, "submit_and_act", { request: { draft_id: saved.id, draft_revision: saved.revision,
-    submission_id: randomUUID(), content_digest: postDigest(body), mode: "Post", target_run: null, choice: null, refinement_id: null } });
-  const runId = randomUUID();
-  await invoke(app.window, "begin_agent_action", { conversation_id: receipt.conversation_id, run_id: runId,
-    expected_message_version: 1, trigger_message_id: receipt.message_id, intent: "RequestEdit", refinement_proposal_id: null });
-  await app.window.waitUntil("the fixture proposal to complete", async () => {
-    const run = await invoke(app.window, "agent_run", { run_id: runId });
-    if (run.status === "Failed") throw new Error(run.error ?? "Fixture turn failed without a diagnostic.");
-    return run.status === "Completed";
-  }, { timeout: 30_000 });
+    rationale: "Exercise in-place review with disposable source files.",
+  } }), { workspaceSteps: edits.map((edit) => ({ write: { path: edit.relative_path, contents: edit.after_source } })) });
+  await requestEdit(app.window, specification.id, "Suggest the fixture changes for in-place review.", "Review fixture");
   await app.window.waitForName("Review suggestions", { role: "toolbar" });
   // The floating pill (prototype `.revbar`) shows what is left; the per-file counts are its tooltip.
   await app.window.waitUntil("the review pill to count both files' changes", () => app.window.evaluate(`(() => {

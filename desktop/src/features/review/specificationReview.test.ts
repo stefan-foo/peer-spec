@@ -10,7 +10,7 @@ import {
   orderedPassages,
   unplacedSuggestions,
 } from "./inlineReviewModel";
-import { reviewDocuments, reviewPresentation, reviewRow } from "./reviewFixtures";
+import { noRevert, reviewDocuments, reviewPresentation, reviewRow } from "./reviewFixtures";
 import { ReviewStore, type ReviewApi } from "./reviewStore";
 import { SpecificationReview, type SpecificationReviewApi } from "./specificationReview";
 
@@ -22,6 +22,7 @@ function fixture() {
     latest: vi.fn(() => Promise.resolve(null)),
     presentation: vi.fn(() => Promise.resolve(evidence)),
     decide: vi.fn(() => Promise.resolve(evidence.detail)),
+    ...noRevert,
   };
   const reviews = new ReviewStore(cache, api);
   const discovery: SpecificationReviewApi = {

@@ -149,7 +149,8 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
             .is_err()
         );
         assert!(
-            app.publish_run_proposal(
+            crate::review::test_support::publish_edits(
+                &app,
                 &fixture.run_id,
                 &id(),
                 None,
@@ -225,6 +226,58 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
             .is_err()
         );
     }
+}
+
+/// SPEC-016 DD-12: the discussion's agent context ends with it, so its workspace record goes in
+/// the deletion transaction although it names the discussion's retained proposal.
+#[test]
+fn deleting_a_discussion_forgets_its_agent_workspace() {
+    use crate::agent::workspace::{self, SettledState, WorkspaceOwner, WorkspaceRecord};
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let pending = fixture.propose(&app);
+    let context_id = id();
+    {
+        let state = app.writer().unwrap();
+        let connection = &state.store.connection;
+        connection
+            .execute(
+                "INSERT INTO agent_contexts(conversation_id,context_id) VALUES(?1,?2)
+                 ON CONFLICT(conversation_id) DO UPDATE SET context_id=excluded.context_id",
+                params![fixture.conversation_id, context_id],
+            )
+            .unwrap();
+        workspace::store(
+            connection,
+            &WorkspaceRecord {
+                context_id: context_id.clone(),
+                owner: WorkspaceOwner::Conversation(fixture.conversation_id.clone()),
+                specification_id: fixture.specification_id.clone(),
+                settled: SettledState::Collected,
+                running_run_id: None,
+                carried: false,
+                root_identity: "root".into(),
+                base: Vec::new(),
+                base_stamps: Default::default(),
+                base_revision: "revision".into(),
+                proposal_id: Some(pending.summary.proposal_id.clone()),
+                notes: Vec::new(),
+                synced_at: "2026-01-01T00:00:00Z".into(),
+                copy: Vec::new(),
+            },
+        )
+        .unwrap();
+    }
+    let preview = app
+        .preview_discussion_deletion(&fixture.conversation_id)
+        .unwrap();
+    app.delete_discussion(&fixture.conversation_id, &preview.revision_token)
+        .unwrap();
+    assert!(
+        workspace::load(&fixture.database(), &context_id)
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

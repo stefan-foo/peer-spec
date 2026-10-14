@@ -234,9 +234,8 @@ part of the boundary from the context's first turn and never change with the edi
   recovery under their closed contexts. Editing jobs: `Queued` stay queued and dispatch under new contexts;
   `WaitingForReview` keep waiting (their proposals are untouched); the job state enum and every SQL state list gain
   `Superseded` (DD-04; `editing_jobs.state` has no CHECK).
-- `discussion_follow_ups` gains `deliver TEXT NOT NULL DEFAULT 'AfterTurn' CHECK(deliver IN ('ThisTurn','AfterTurn'))`
-  and `delivery_id TEXT` (a claimed row is one whose `delivery_id` is set; the table has no status column), and
-  `agent_steering` gains `delivery_id TEXT` (DD-13a); all are part of this one upgrade so T14 needs none of its own.
+- `discussion_follow_ups` and `agent_steering` gain no column (2026-10-13 amendment of D20): a row being steered is
+  identified by the steering row whose `message_id` equals the follow-up row's id (DD-13a), so T14 needs no schema work.
 - `agent_result_receipts`: unchanged shape.
 
 ## DD-10 Guest edits
@@ -280,44 +279,55 @@ they are today; no `cfg(target_os)` is added outside `platform/` (`scripts/check
 types `ProposalEntryKind`, `Revertibility`, `WorkspaceNote`, calls `revert_proposal`, `proposal_revertibility`; the
 Swift app handles the new enum cases minimally (REQ-109.4).
 
-## DD-13a Steering batches and Claude Code in-turn delivery (REQ-110)
+## DD-13a Steering a queued message and Claude Code in-turn delivery (REQ-110)
 
-Queued messages are **follow-up rows** (`agent/follow_ups.rs`, `discussion_follow_ups`) with a `deliver` column:
-`ThisTurn` (Enter during a turn) or `AfterTurn` (Ctrl+Enter; today's follow-up). Both kinds are unposted, editable
-and removable rows with the mode and model chosen at queue time, so REQ-110.1 and SPEC-008 D42 are the same list;
-holds (`hold_reason`), the "has turn" race handling and Up-to-edit are reused. D42's merge-on-queue applies only
-between rows of the same `deliver` kind and never to `ThisTurn` rows, so each queued message keeps its identity.
-`has_turn` counts the worker's run of this discussion's job in One session mode (D22; today's `NOT WORKER_RUN`
-exclusion is dropped for this purpose), and the claim looks the run up through the job's discussion.
+Queued messages are the **follow-up rows** that exist today (`agent/follow_ups.rs`, `discussion_follow_ups`):
+unposted, editable and removable, with the mode and model chosen at queue time, SPEC-008 D42 merge-on-queue, holds
+(`hold_reason`), the "has turn" race handling and Up-to-edit, all unchanged. There is one kind of row; no column, key,
+label or menu is added (user decision 2026-10-13, amending D20). Two things change. First, `has_turn` counts the
+worker's run of this discussion's job in One session mode (D22; today's `NOT WORKER_RUN` exclusion is dropped for this
+purpose, and the steering target is looked up through the job's discussion). Second, **Steer now**
+(`send_follow_up_now` while the discussion's turn runs) works for every provider and posts on delivery evidence.
 
-- **In-turn delivery.** The run worker, when it is between provider events, claims every waiting `ThisTurn` row of
-  its discussion (same mode; the rest wait): in one transaction the rows get a new `delivery_id` (that is their
-  "claimed" state; `discussion_follow_ups` has no status column) and one `agent_steering` row per message is admitted
-  with the same `delivery_id`, still unposted; the steering row's message id is filled in when the message is posted
-  on evidence, and its thread and turn ids are the provider's where it has them (Codex) or the run id (Claude Code,
-  which registers no live turn). It hands the adapter one batch: raw bodies joined by
-  blank lines, in order, within the 64 KiB message limit; the steer template wraps the batch once. On **delivery
-  evidence** (below) the rows are posted as messages at that point of the transcript and removed from the list;
-  `providers.rs::steer_turn` becomes a per-session capability instead of a per-provider refusal. `steering::finish`
-  at terminal save rejects only rows that were admitted but never claimed (today's wording, provider-neutral).
-- **At turn end**, after derivation, `settle_follow_ups` runs as today with two changes to `deliver_or_hold`: it
-  takes every consecutive waiting `ThisTurn` row of the same mode first, posts them as one batch and acts once,
-  passing the batch's message ids to the act and the capture (the prompt covers exactly those messages); then the
-  first `AfterTurn` row waits for that turn. In ordered modes the batch is the revision job (DD-04). Stop, failure, a
-  pending question, restart and refused delivery hold both kinds exactly as today. `AfterTurn` rows never use a
-  provider-side "later" priority: Claude Code runs one process per turn and the core ends it after `result`.
-- **Adapters.** Codex keeps today's in-turn send; its acknowledgement is the evidence. Claude Code (`claude/turn.rs`)
-  writes the batch as one user message with a uuid and `priority: "next"` on the open streamed stdin; the
+- **Steer now.** Today `post_and_act` posts the message and admits a steering row in one transaction. Instead, one
+  transaction admits one `agent_steering` row for the follow-up row and leaves the follow-up row in place, unposted:
+  `request_id` a fresh UUID, `message_id` the follow-up row's own id (a UUID; it becomes the transcript message's id on
+  evidence, and it is what ties the steering row to the list row, so no column is needed), `message_version` 1, `body`
+  the steer template over the row's raw body (one row, one message; no joining, no claiming), thread and turn ids the
+  provider's where it has them (Codex) or the session id and the run id (Claude Code, which registers no live turn).
+  `steering::admit` and `steering::claim` take the body from the row instead of reading an already posted message
+  (`steering.rs:217`, `:283`). A row is *sending* while a steering row with its id as `message_id` is `Queued` or
+  `Sending`; the waiting predicate (`WAITING_FOLLOW_UP`) excludes sending rows, and Edit, Remove and a second Steer now
+  on a sending row are refused with the reason. A refusal (turn not yet acknowledged, stopping, capacity, capability
+  missing) keeps the row waiting, as today.
+- **Delivery evidence.** In one transaction: the message is posted with the pre-allocated id at that point of the
+  transcript, the steering row becomes `Delivered` and the message joins `agent_continuity.sent_messages` (as
+  `steering::complete` does), and the follow-up row is deleted. Nothing is posted earlier. A steering row that ends
+  `Rejected` (a confirmed cancel, or never sent) makes its row waiting again by itself; one that ends `Uncertain`
+  holds its row as `DeliveryRefused` with the reason and is never re-sent.
+- **At turn end**, `steering::finish` runs in the terminal save, before the discussion's follow-ups are settled: it
+  rejects what was only `Queued` ("The turn ended before this message was sent.", provider-neutral wording) and marks
+  what was `Sending` and unconfirmed `Uncertain` ("The agent did not confirm delivery before the turn ended. This
+  message will not be resent."). `settle_follow_ups` and `deliver_or_hold` then work exactly as today: after
+  derivation the first waiting row starts the next turn (in ordered modes as the revision job, DD-04); stop, failure,
+  a pending question, restart and refused delivery hold rows exactly as today. No batch, claim or message-id list is
+  added to `act` or the capture.
+- **Adapters.** The core owns the behaviour; an adapter delivers one message and reports evidence. Codex keeps its
+  in-turn `turn/steer`; its acknowledgement is the evidence. T14 first reproduces the steering problems the user
+  reported with a short real probe and fixes their cause. Claude Code (`claude/turn.rs`) writes the message as one user
+  message with `uuid` = the steering row's `request_id` and `priority: "next"` on the open streamed stdin; the
   `command_lifecycle` `started` event for that uuid is the evidence, `completed` and `result.user_message_uuids`
-  confirm it. At `result`, a batch still only `queued` is cancelled through the session's cancel-queued control
-  (`interrupt_cancel_queued_v1`) and, on a confirmed cancel, its rows return to the list as waiting `ThisTurn` rows
-  for the end-of-turn settlement (SCN-334); an unconfirmed cancel, or a lifecycle that completes after `result`, is
-  recorded `Uncertain` and never re-sent. The session's `system/init` capabilities must list `msg_lifecycle_v1`;
-  otherwise the worker never claims `ThisTurn` rows for that session and the row shows "sent after this turn" with
-  the reason. Verified on 2.1.293 (analysis §7); the T14 proof repeats it under contract 2's flags. No
-  `--replay-user-messages` is needed; the turn is never interrupted (SPEC-010 E7 retired).
-- **Composer.** Enter during a turn queues `ThisTurn`, Ctrl+Enter queues `AfterTurn`; the row menu offers the other
-  kind, Edit and Remove. No workspace change: derivation runs once, when the turn ends, before the queue is settled.
+  confirm it. At `result`, a message still only `queued` is cancelled through the session's cancel-queued control
+  (`interrupt_cancel_queued_v1`) and, on a confirmed cancel, its steering row becomes `Rejected` so the row is waiting
+  again for the end-of-turn settlement (SCN-334); an unconfirmed cancel, or a lifecycle that completes after `result`,
+  is recorded `Uncertain` and never re-sent. The session's `system/init` capabilities must list `msg_lifecycle_v1`;
+  otherwise Steer now is disabled with the reason as its tooltip and the row waits for the next turn.
+  `providers.rs::steer_turn` becomes a per-session capability instead of a per-provider refusal. Verified on 2.1.293
+  (analysis §7); the T14 proof repeats it under contract 2's flags. No `--replay-user-messages` is needed; the turn is
+  never interrupted (SPEC-010 E7 retired).
+- **Composer and list.** The composer's keys and the row's actions are today's; the only interface change is that
+  Steer now is available for Claude Code sessions and disabled with the reason as tooltip where the core reports the
+  capability missing. No workspace change: derivation runs once, when the turn ends, before the queue is settled.
 
 ## DD-14 What stays as it is
 
@@ -342,8 +352,7 @@ or during the named task.
 
 ### A0 Points where the code differed from the first DD text (reconciled into DD-02, DD-06, DD-08, DD-09, DD-13 and DD-13a on 2026-10-12; kept as the record)
 
-Each item below was folded into the named DD section the same day; item 7's extra `discussion_follow_ups.delivery_id`
-column is adopted in DD-09 and DD-13a. The DD text and the appendix now agree; where they ever differ again, the DD
+Each item below was folded into the named DD section the same day; item 7 is superseded (see its note). The DD text and the appendix now agree; where they ever differ again, the DD
 text wins and the appendix is corrected.
 
 1. DD-02 says preparation runs "on the mutation lane". `prepare_run` (`agent.rs:1507`) runs on the run's own
@@ -371,8 +380,8 @@ text wins and the appendix is corrected.
    `hold_reason IS NULL` (`agent/follow_ups.rs:42-53`, `:83`). `agent_steering` needs a posted `message_id`, a
    `thread_id` and a `turn_id` (`agent/steering.rs:12-28`) and admission reads the posted message
    (`agent/steering.rs:217-218`); Claude Code registers no live turn (`steering::register` is called only from
-   `providers/codex/session.rs:819`). A8's `delivery_id` column on `discussion_follow_ups` is now listed in
-   DD-09.
+   `providers/codex/session.rs:819`). **Superseded 2026-10-13:** the `ThisTurn` rows, `Sending` claim state and
+   `delivery_id` columns this item reconciled were removed with the row kinds (D20 as amended); see DD-13a and A8.
 8. DD-13 lists Linux for `platform::command_sandbox()`. The core has no Linux platform module (`platform/mod.rs:121-132`,
    "Linux has no platform module yet (T1.6)"); the capability reports macOS only until one exists (the user adds a
    note to DD-13).
@@ -597,13 +606,7 @@ ALTER TABLE agent_contexts ADD COLUMN closed_reason TEXT CHECK(closed_reason IS 
   ('PolicyUpgrade','StartedFresh','IdleRotation','Compacted','DiscussionDeleted','SpecificationArchived'));
 UPDATE agent_contexts SET closed_reason='PolicyUpgrade';
 UPDATE editing_specs SET worker_context_id=NULL, worker_provider_thread_id=NULL;
--- agent::follow_ups (agent/follow_ups.rs:42-53; precedent for ADD COLUMN … CHECK: upgrade_to_27, state.rs:60-84)
-ALTER TABLE discussion_follow_ups ADD COLUMN deliver TEXT NOT NULL DEFAULT 'AfterTurn'
-  CHECK(deliver IN ('ThisTurn','AfterTurn'));
-ALTER TABLE discussion_follow_ups ADD COLUMN delivery_id TEXT;   -- A0.7: proposed, needs confirmation
--- agent::steering (agent/steering.rs:12-28)
-ALTER TABLE agent_steering ADD COLUMN delivery_id TEXT;
-CREATE INDEX agent_steering_delivery ON agent_steering(delivery_id) WHERE delivery_id IS NOT NULL;
+-- agent::follow_ups and agent::steering: no schema change (D20 as amended 2026-10-13; DD-13a, A8)
 ```
 
 Admission (`agent.rs:1031-1040`) then reads `context_id` only `WHERE closed_reason IS NULL`; a closed row is replaced
@@ -801,38 +804,40 @@ specification, within the prompt-input limit: `Repository instructions from {rep
 **unverified:** `fix.py` is a "configuration text kind"? Today's text kinds are decided by the capture's Markdown and
 configuration check (`review.rs:378-589`); T1 reuses that predicate, and SCN-310 expects `fix.py` excluded.
 
-### A8 Queued messages
+### A8 Queued messages (simplified 2026-10-13)
 
-Row lifecycle (`discussion_follow_ups`, A3):
+Row lifecycle (`discussion_follow_ups` is unchanged; the sending state is derived from `agent_steering`):
 
-| State | Columns | Shown |
+| State | How it is known | Shown |
 |---|---|---|
-| Waiting this turn | `deliver='ThisTurn'`, `hold_reason NULL`, `delivery_id NULL` | "This turn" |
-| Claimed | `delivery_id` set | "Sending" |
+| Waiting | `hold_reason NULL` and no `Queued`/`Sending` steering row whose `message_id` is the row's id | today's row; Steer now enabled while the discussion's turn runs and the provider session can take messages |
+| Sending | such a steering row exists | "Sending", Edit, Remove and Steer now refused |
 | Delivered | row deleted; message posted | transcript message at the delivery point |
-| Held | `hold_reason` set (both kinds, today's rules) | "Held: <reason>" |
-| Waiting after turn | `deliver='AfterTurn'` | "After this turn" |
+| Held | `hold_reason` set (today's rules; `DeliveryRefused` after an `Uncertain` steering row) | "Held: <reason>"; Send now as today |
 
-`WAITING_FOLLOW_UP` (`agent/follow_ups.rs:83`) becomes `f.hold_reason IS NULL AND f.delivery_id IS NULL`.
+`WAITING_FOLLOW_UP` (`agent/follow_ups.rs:83`) gains `AND NOT EXISTS (SELECT 1 FROM agent_steering s WHERE s.message_id = f.id AND s.status IN ('Queued','Sending'))`.
 
-Claim transaction (run thread, between provider events; one Immediate writer section): (1) select waiting
-`ThisTurn` rows of the run's conversation in `ordinal` order with the first row's `mode`, stopping before the
-cumulative joined size would exceed `MAX_FOLLOW_UP_BYTES` (64 KiB, `follow_ups.rs:85`); (2) new `delivery_id`
-(UUID v4); (3) `UPDATE discussion_follow_ups SET delivery_id=?, version=version+1` for those rows; (4) one
-`agent_steering` row per row: `request_id` new, `run_id`, `message_id` pre-allocated UUID, `message_version=1`,
-`body` = rendered steer template over the row body, `thread_id`/`turn_id` = Codex live turn
-(`agent/steering.rs:207`) or, for Claude Code, the session id and the run id, `status='Sending'`, `delivery_id`;
-(5) commit; publish. On evidence, in one transaction: post each message with its pre-allocated id
-(`conversations::post_question_answer`, as `follow_ups.rs:653`), set steering rows `Delivered` and append to
-`agent_continuity.sent_messages` (as `steering::complete`, `agent/steering.rs:298-334`), delete the follow-up rows.
-Confirmed cancel: steering rows `Rejected` with detail "Returned to the list.", follow-up rows `delivery_id=NULL`.
-Unconfirmed: steering rows `Uncertain`, follow-up rows held `DeliveryRefused` with the reason.
+Steer now transaction (`send_follow_up_now`, `follow_ups.rs:465-510`; one Immediate writer section): the version check
+and target lookup stay; `post_and_act` no longer posts or deletes when it steers. It calls `steering::admit` with the
+row's id as `message_id`, `message_version` 1, a fresh `request_id` and the body taken from the row (today `admit`
+reads a posted message, `steering.rs:217-218`; `claim` reads `message_versions`, `:283`; both take the body from the
+row for this path). The target run's terminal or non-running status keeps today's behaviour: a run that ended starts a
+new turn with the row (`SteeringTargetEnded`), posting and deleting the row as `act` does. `thread_id`/`turn_id` are
+the Codex live turn (`agent/steering.rs:207`) or, for Claude Code, the session id and the run id. Then commit and
+publish the follow-ups and the run's steering version (as today).
 
-Claude Code stdin batch (today's message shape `turn.rs:179-194` plus `uuid` and `priority`):
+Evidence, in one transaction: post the message with the pre-allocated id (`conversations::post_question_answer`, as
+`follow_ups.rs:653`), set the steering row `Delivered` and append to `agent_continuity.sent_messages` (as
+`steering::complete`, `agent/steering.rs:298-334`), delete the follow-up row. Confirmed cancel or never sent: steering
+row `Rejected` (detail "Returned to the list."), the follow-up row is waiting again with no further change.
+Unconfirmed: steering row `Uncertain`, follow-up row held `DeliveryRefused` with the reason; never re-sent.
+
+Claude Code stdin message (today's message shape `turn.rs:179-194` plus `uuid` and `priority`; `uuid` is the steering
+row's `request_id`, so a re-steer after a cancel uses a new uuid):
 
 ```json
-{"type":"user","uuid":"<delivery_id>","priority":"next",
- "message":{"role":"user","content":[{"type":"text","text":"<body 1>\n\n<body 2>"}]},
+{"type":"user","uuid":"<request_id>","priority":"next",
+ "message":{"role":"user","content":[{"type":"text","text":"<steer template over the row body>"}]},
  "parent_tool_use_id":null,"session_id":""}
 ```
 
@@ -851,21 +856,20 @@ Cancel-queued: today's control request is
 `control_response` carries `response.request_id` (`stream.rs:124-129`). **unverified:** the request for
 `interrupt_cancel_queued_v1` (subtype name and the field naming the queued uuid) is not in the code or the specs;
 check the installed CLI's stream-json control protocol (Agent SDK `interrupt` options) and record it in the probe
-evidence. Use `request_id` `cancel-<delivery_id>`; a `control_response` for it with success is the confirmation.
+evidence. Use `request_id` `cancel-<request_id>`; a `control_response` for it with success is the confirmation.
 
-`deliver_or_hold` (`follow_ups.rs:532-622`): `first_waiting` becomes `first_batch`: every consecutive waiting
-`ThisTurn` row of the first row's mode (in ordered modes the revision job, DD-04), posted in one transaction with
-one message per row and acted once with `act(…)` (`agent/submission.rs:465-526`) taking the batch's message ids
-(new parameter: `messages: &[(String, i64)]` replacing the single `(conversation_id, message_id, message_version)`
-tuple; the capture freezes exactly those, `agent/capture.rs:702-714`); otherwise the first `AfterTurn` row as today.
-`has_turn` (`follow_ups.rs:708-735`): the SQL `NOT {WORKER_RUN}` (`:714-723`, `WORKER_RUN` at
-`agent/run_summaries.rs:16`) becomes "or the worker run of a job whose `conversation_id` is this conversation"
-(`EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=r.id AND j.mode='SingleWorker' AND j.conversation_id=?1)`), and
-the in-memory check (`:727-734`) drops `!run.editing_worker` for that job. Merge-on-queue (`commit_follow_up`,
-`:326-339`) adds `last.deliver == request.deliver && request.deliver == AfterTurn`. `ProviderKind::steer_turn`
-(`agent/providers.rs:156`) becomes a per-session capability (Codex: always; Claude Code: `msg_lifecycle_v1` in
-`system/init`). `steering::finish` (`agent/steering.rs:340-345`) wording: "The turn ended before this message was
-sent." / "The agent did not confirm delivery before the turn ended. This message will not be resent."
+End of turn is today's `deliver_or_hold` (`follow_ups.rs:532-622`) unchanged: the first waiting row starts the next
+turn (in ordered modes the revision job, DD-04) and `act(…)` (`agent/submission.rs:465-526`) keeps its single
+message identity. `steering::finish` (`agent/steering.rs:340-345`) runs first in the terminal save and gets the
+provider-neutral wording: "The turn ended before this message was sent." / "The agent did not confirm delivery before
+the turn ended. This message will not be resent."; when it marks a steering row `Uncertain` it also holds that
+follow-up row as `DeliveryRefused`. `has_turn` (`follow_ups.rs:708-735`): the SQL `NOT {WORKER_RUN}` (`:714-723`,
+`WORKER_RUN` at `agent/run_summaries.rs:16`) becomes "or the worker run of a job whose `conversation_id` is this
+conversation" (`EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=r.id AND j.mode='SingleWorker' AND j.conversation_id=?1)`),
+and the in-memory check (`:727-734`) drops `!run.editing_worker` for that job. Merge-on-queue (`commit_follow_up`,
+`:326-339`) is unchanged. `ProviderKind::steer_turn` (`agent/providers.rs:156`) becomes a per-session capability
+(Codex: always; Claude Code: `msg_lifecycle_v1` in `system/init`), and the follow-up list read model reports it per
+row so the interface can disable Steer now with the reason.
 
 ### A9 Desktop contracts
 
@@ -892,19 +896,17 @@ export type ExcludedFile = { relative_path: string, reason: ExcludedReason };
 export type WorkspaceNote = { kind: "Accepted", proposal_id: string, paths: string[] } | …;  // A1 Note, tagged by "kind"
 export type AgentRun = { …today :170-186…, excluded_files: ExcludedFile[], discarded_files: string[], workspace_notes: WorkspaceNote[] };
 export type EditingJobState = …today :1262… | "Superseded";
-export type FollowUpDelivery = …; export type FollowUp = { …today :1297-1309…, deliver: FollowUpDeliver, sending: boolean };
-export type FollowUpDeliver = "ThisTurn" | "AfterTurn";
+export type FollowUpDelivery = …; export type FollowUp = { …today :1297-1309…, sending: boolean, steer_unavailable: string | null };   // reason Steer now is disabled; null when it can steer
 export type StorageCategory = …today :3026… | "AgentWorkspaces";
 export type ProposalSummary = …today :2213-2228… & ProposalOrigin;   // ProposalOrigin gains the revert variant
 export type ClaudeCodeCommands = { available: boolean, enabled: boolean };
 ```
 
-`FollowUpRequest` gains `deliver`. Host commands (`crates/peer-spec-desktop/src/commands/review.rs`, pattern
+`FollowUpRequest` is unchanged. Host commands (`crates/peer-spec-desktop/src/commands/review.rs`, pattern
 `accept_reviewed_proposal` `:157-175`, `Lane::Mutation`): `revert_proposal(proposal_id: String) -> ProposalDetail`
 and `proposal_revertibility(proposal_id: String) -> Revertibility` (`Lane::Interactive`); `commands/agent_settings.rs`:
 `claude_code_commands() -> ClaudeCodeCommands`, `save_claude_code_commands(enabled: bool) -> null`. Hand-written:
-`desktop/src/ipc/review.ts` (`revertProposal`, `proposalRevertibility`), `agentSettings.ts`, `followUps.ts`
-(`deliver`). Storage needs no new command (`storageUsage`, `desktop/src/ipc/storage.ts:5`). FFI: additive records in
+`desktop/src/ipc/review.ts` (`revertProposal`, `proposalRevertibility`), `agentSettings.ts`. `followUps.ts` is unchanged. Storage needs no new command (`storageUsage`, `desktop/src/ipc/storage.ts:5`). FFI: additive records in
 `crates/peer-spec-ffi/src/review.rs` (`ProposalFile` `:126-148` gains `kind`), new `Revertibility`, calls in the same
 file.
 
@@ -950,7 +952,7 @@ workspace instead; the answer to its question, when it parses as JSON (precedent
 script `{"write": [{"path", "text"}], "delete": [path], "rename": [[from, to]], "write_outside": path,
 "write_after_end": path, "wait_for_message": true}`; without one it writes "Fake revision\n" to the first source.
 `write_outside` must fail (provider-independent check of the core's paths, not sandbox proof);
-`write_after_end` simulates a lingering process (SCN-324); `wait_for_message` waits for a claimed batch on the
+`write_after_end` simulates a lingering process (SCN-324); `wait_for_message` waits for a steered message on the
 command channel and reports evidence (A8) before completing.
 
 fake-codex (`tools/fake-codex/main.rs`, language in its header `:1-47`; `scripts/e2e/README.md:75-81` only points
@@ -988,8 +990,8 @@ settable through `init`).
 | History | "Reverted by {person} at {time}" |
 | Added / deleted / renamed file | "New file" / "Deleted file" / "Renamed from {old}" |
 | Half rename | "A rename is accepted as one block." |
-| Queued row | "This turn" / "After this turn" / "Sending" |
-| No lifecycle support | "Sent after this turn: this Claude Code version can't take messages during a turn" |
+| Queued row being steered | "Sending" |
+| Steer now without lifecycle support (tooltip) | "This Claude Code session can't take messages during a turn. The message will be sent after the turn." |
 | `PeerLacksEntryKinds` | "Not sent: the host's Peer Spec can't receive added or deleted files. Ask the host to update." |
 | After upgrade | "Peer Spec was updated. Your next message starts a new agent context." |
 | Commands setting | "Allow Claude Code to run commands" |

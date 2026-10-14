@@ -141,6 +141,29 @@ fn temporary_state() -> PathBuf {
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
+/// Whether the run's frozen context records `path` at the bytes of `text`: its workspace base
+/// (SPEC-016 DD-02), which the capture keeps as `sources` without copying the specification.
+fn captured(state: &std::path::Path, run_id: &str, path: &str, text: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let db = rusqlite::Connection::open(state.join("workbench.sqlite")).unwrap();
+    let manifest: String = db
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let digest: String = Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    manifest["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source["relative_path"] == path && source["digest"] == digest.as_str())
+}
 #[test]
 fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answer() {
     let f = Fixture::new();
@@ -154,16 +177,12 @@ fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answ
     std::fs::write(f.root.join("spec/README.md"), "# Externally changed\n").unwrap();
     assert_eq!(result.status, AgentRunStatus::Failed);
     assert_eq!(f.app().list_messages(&conversation, 0).unwrap().len(), 1);
-    assert!(
-        std::fs::read_to_string(
-            f.state
-                .join("agent-runs")
-                .join(&run_id)
-                .join("capture/specification/README.md")
-        )
-        .unwrap()
-        .contains("APRICOT-791")
-    );
+    assert!(captured(
+        &f.state,
+        &run_id,
+        "README.md",
+        "# Captured specification\n\nThe fixture sentinel is APRICOT-791.\n"
+    ));
     assert_eq!(
         f.begin_answer(&conversation, &run_id, 1).unwrap().capture,
         result.capture
@@ -230,11 +249,12 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     let fresh = f.await_run(&new_id);
     assert_eq!(fresh.status, AgentRunStatus::Failed);
     assert!(matches!(fresh.capture, AgentCaptureState::Ready { .. }));
-    let run_root = f.state.join("agent-runs").join(new_id);
-    assert_eq!(
-        std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
+    assert!(captured(
+        &f.state,
+        &new_id,
+        "README.md",
         "# Repaired source\n"
-    );
+    ));
     assert_eq!(f.app().list_messages(&conversation, 0).unwrap().len(), 1);
     assert_eq!(f.app().list_agent_runs(&conversation).unwrap().len(), 2);
 }
@@ -282,10 +302,12 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
     let terminal = f.await_run(&run_id);
     assert_eq!(terminal.status, AgentRunStatus::Failed);
     assert!(!run_root.join("interrupted-preparation").exists());
-    assert_eq!(
-        std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
+    assert!(captured(
+        &f.state,
+        &run_id,
+        "README.md",
         "# Current retry input\n"
-    );
+    ));
     let manifest: String = db
         .query_row(
             "SELECT manifest FROM agent_captures WHERE run_id=?1",
@@ -611,18 +633,24 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     assert_eq!(first.summary.affected_paths, ["README.md"]);
     assert_eq!(first.files.len(), 1);
     assert_eq!(first.files[0].relative_path, "README.md");
-    assert_eq!(first.files[0].before_source.as_bytes(), before.as_bytes());
-    assert_eq!(first.files[0].before_revision, displayed.revision);
+    assert_eq!(
+        first.files[0].before_source.as_deref().unwrap().as_bytes(),
+        before.as_bytes()
+    );
+    assert_eq!(
+        first.files[0].before_revision,
+        Some(displayed.revision.clone())
+    );
     let accepted_source = before.replacen("APRICOT-791", "APRICOT-792", 1);
     assert_eq!(
-        first.files[0].after_source.as_bytes(),
+        first.files[0].after_source.as_deref().unwrap().as_bytes(),
         accepted_source.as_bytes()
     );
     let after_digest = Sha256::digest(accepted_source.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
-    assert_eq!(first.files[0].after_revision, after_digest);
+    assert_eq!(first.files[0].after_revision, Some(after_digest));
     assert_eq!(first.summary.group_digest.len(), 64);
     assert_eq!(first.summary.base_revision.len(), 64);
     assert_eq!(
@@ -653,7 +681,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
             .read_document(&f.specification_id, "README.md")
             .unwrap()
             .revision,
-        first.files[0].after_revision
+        first.files[0].after_revision.clone().unwrap()
     );
     let thread = f.app().read_conversation(&conversation).unwrap();
     assert!(!thread.resolved);
@@ -701,7 +729,11 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     assert_eq!(revised.files.len(), 1);
     assert_eq!(revised.files[0].relative_path, "README.md");
     assert_eq!(
-        revised.files[0].before_source.as_bytes(),
+        revised.files[0]
+            .before_source
+            .as_deref()
+            .unwrap()
+            .as_bytes(),
         accepted_source.as_bytes()
     );
     assert_eq!(
@@ -710,7 +742,7 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     );
     assert_eq!(
         revised.files[0].after_source,
-        accepted_source.replacen("APRICOT-792", "APRICOT-793", 1)
+        Some(accepted_source.replacen("APRICOT-792", "APRICOT-793", 1))
     );
     assert_eq!(
         std::fs::read(&source_path).unwrap(),
@@ -740,8 +772,11 @@ fn real_codex_inline_proposal_accept_and_revised_proposal_reject() {
     assert_eq!(retained[0].status, ProposalStatus::Accepted);
     assert_eq!(retained[1].status, ProposalStatus::Rejected);
     let original_history = reopened.read_proposal(&first.summary.proposal_id).unwrap();
-    assert_eq!(original_history.files[0].before_source, before);
-    assert_eq!(original_history.files[0].after_source, accepted_source);
+    assert_eq!(original_history.files[0].before_source, Some(before));
+    assert_eq!(
+        original_history.files[0].after_source,
+        Some(accepted_source)
+    );
     assert_eq!(
         original_history.summary.group_digest,
         first.summary.group_digest
@@ -900,14 +935,22 @@ fn real_codex_questions_and_explicit_steering() {
                 .unwrap();
         }
         if answered_async_choice && !steered && run.status == AgentRunStatus::Running {
-            f.submit(Some(&conversation), &format!("Explicit steering: finish your acceptance answer now after incorporating both question answers. Include this exact marker: {steering_marker}."));
-            let message = f
+            // Steer now from the composer: a follow-up handed to the running turn.
+            let draft = f.app().start_reply_draft(&conversation, &id()).unwrap();
+            let draft = f
                 .app()
-                .latest_human_message(&conversation)
-                .unwrap()
+                .save_draft(&draft.id, draft.revision, &draft.title, &format!("Explicit steering: finish your acceptance answer now after incorporating both question answers. Include this exact marker: {steering_marker}."))
                 .unwrap();
             f.app()
-                .steer_agent(&run_id, &steering_id, &message.id, message.version)
+                .queue_follow_up(peer_spec_core::agent::FollowUpRequest {
+                    draft_id: draft.id,
+                    draft_revision: draft.revision,
+                    submission_id: steering_id.clone(),
+                    content_digest: "steer".into(),
+                    mode: peer_spec_core::agent::FollowUpMode::Ask,
+                    choice: None,
+                    steer: true,
+                })
                 .unwrap();
             steered = true;
         }
@@ -1078,9 +1121,9 @@ fn real_global_refinement_reads_unresolved_comments_on_demand() {
             "rules.yaml" => "enabled: true\n".into(),
             other => panic!("unexpected proposed file: {other}"),
         };
-        assert_eq!(file.after_source, expected);
+        assert_eq!(file.after_source, Some(expected));
         assert_eq!(
-            std::fs::read_to_string(f.root.join("spec").join(&file.relative_path)).unwrap(),
+            Some(std::fs::read_to_string(f.root.join("spec").join(&file.relative_path)).unwrap()),
             file.before_source
         );
     }

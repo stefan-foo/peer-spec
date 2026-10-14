@@ -353,18 +353,16 @@ final class ConversationSession: ObservableObject, Identifiable {
             let contentDigest: String
         }
         let mode: ComposerMode
-        /// The live turn this submission steers; nil starts or queues a turn instead.
-        let targetRunID: String?
+        /// Steer now: the follow-up is handed to the running turn at once instead of waiting for it.
+        let steers: Bool
         /// The discussion's explicit model and effort; nil leaves the core to apply its defaults.
         let choice: InlineChatDefaults?
         let refinementID: String?
         /// Nil uses an immediate submission; otherwise the same identity transfers the draft into follow-ups.
         let followUpMode: FollowUpMode?
-        let allowsNewTurn: Bool
         var identity: Identity?
 
         var submitMode: SubmitMode {
-            if targetRunID != nil { return .steer(allowNewTurn: allowsNewTurn) }
             switch mode {
             case .note: return .post
             case .discuss: return .ask
@@ -608,7 +606,7 @@ final class ConversationSession: ObservableObject, Identifiable {
         if mode == .proposeChanges && editingActivity.snapshot == nil { return false }
         guard pendingAgentAction == nil, !isAdmittingAgentAction, !agent.isStarting,
               steeringRequestID == nil else { return false }
-        if frozenSubmission?.targetRunID != nil { return true }
+        if frozenSubmission?.steers == true { return true }
         // Whether an Agent submission steers the running turn or is queued is the core's answer for the choices
         // shown; until it is read again after a choice, sending would steer a turn it should have queued behind.
         if mode == .proposeChanges, agent.hasActiveRun, currentComposerState == nil { return false }
@@ -911,16 +909,15 @@ final class ConversationSession: ObservableObject, Identifiable {
     }
 
     private func freezeSubmission(mode: ComposerMode, steerNow: Bool = false) -> FrozenSubmission {
+        // During the discussion's own turn a message is its follow-up; Steer now hands it to the turn at once.
         let duringTurn = mode != .note && followsOwnTurn
-        let target = duringTurn && steerNow ? agent.activeRun?.runId : nil
-        let followUpMode: FollowUpMode? = duringTurn && !steerNow ? (mode == .discuss ? .ask : .agent) : nil
+        let followUpMode: FollowUpMode? = duringTurn ? (mode == .discuss ? .ask : .agent) : nil
         return FrozenSubmission(
             mode: mode,
-            targetRunID: target,
+            steers: duringTurn && steerNow,
             choice: mode == .note ? nil : modelSelection,
-            refinementID: mode == .proposeChanges && target == nil && followUpMode == nil ? refinementProposal?.proposalId : nil,
+            refinementID: mode == .proposeChanges && followUpMode == nil ? refinementProposal?.proposalId : nil,
             followUpMode: followUpMode,
-            allowsNewTurn: steerNow,
             identity: nil
         )
     }
@@ -1018,7 +1015,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             let identity = frozen.identity ?? FrozenSubmission.Identity(
                 id: UUID().uuidString,
                 draftRevision: saved.revision,
-                contentDigest: SubmissionDigest.hex(body: saved.body, mode: frozen.submitMode, targetRun: frozen.targetRunID)
+                contentDigest: SubmissionDigest.hex(body: saved.body, mode: frozen.submitMode)
             )
             frozen.identity = identity
             frozenSubmission = frozen
@@ -1028,7 +1025,6 @@ final class ConversationSession: ObservableObject, Identifiable {
                 submissionId: identity.id,
                 contentDigest: identity.contentDigest,
                 mode: frozen.submitMode,
-                targetRun: frozen.targetRunID,
                 choice: frozen.choice.map { AgentChoice(model: $0.model, reasoningEffort: $0.reasoningEffort, integrations: nil) },
                 refinementId: frozen.refinementID
             )
@@ -1037,7 +1033,7 @@ final class ConversationSession: ObservableObject, Identifiable {
                     let receipt = try await workbench.queueFollowUp(request: FollowUpRequest(
                         draftId: request.draftId, draftRevision: request.draftRevision,
                         submissionId: request.submissionId, contentDigest: request.contentDigest,
-                        mode: mode, choice: request.choice))
+                        mode: mode, choice: request.choice, steer: frozen.steers))
                     switch receipt {
                     case .queued:
                         await adoptQueuedFollowUp()
@@ -1208,11 +1204,7 @@ final class ConversationSession: ObservableObject, Identifiable {
             }
         }
         frozenSubmission = nil
-        if WorkbenchErrorPresentation.present(error).code == WorkbenchErrorPresentation.Code.steeringTargetEnded.rawValue {
-            failure = reason
-        } else {
-            failure = "Message not sent: \(reason) Your draft is kept."
-        }
+        failure = "Message not sent: \(reason) Your draft is kept."
         return false
     }
 

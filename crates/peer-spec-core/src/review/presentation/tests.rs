@@ -24,6 +24,7 @@ fn summary(status: ProposalStatus, operation: Option<SourceOperationStatus>) -> 
         operation_status: operation,
         diagnostic: None,
         after_message_id: Some("answer".into()),
+        reverted_by: None,
     }
 }
 
@@ -290,11 +291,13 @@ fn document(source: &str, revision: &str, spans: Vec<SourceSpan>) -> DocumentSna
 fn file(before: &str, after: &str, revision: &str) -> ProposalFile {
     ProposalFile {
         relative_path: "review.md".into(),
-        before_source: before.into(),
-        after_source: after.into(),
+        kind: crate::review::EntryKind::Modified,
+        before_source: Some(before.into()),
+        after_source: Some(after.into()),
         after_html: None,
-        before_revision: revision.into(),
-        after_revision: "after".into(),
+        before_revision: Some(revision.into()),
+        after_revision: Some("after".into()),
+        renamed_from: None,
         blocks: blocks::compute(before, after).unwrap(),
     }
 }
@@ -381,7 +384,7 @@ fn placement_refuses_in_the_documented_order() {
     );
 
     let mut stale = good.clone();
-    stale.before_revision = "old".into();
+    stale.before_revision = Some("old".into());
     assert_eq!(
         reason(place_inline(&stale, &doc)),
         InlineUnplacedReason::StaleRevision
@@ -490,6 +493,39 @@ fn markup_over_the_inline_limit_is_refused_by_utf16_length() {
     );
 }
 
+/// An added file has no document yet and a deleted one no passage: the core presents both as
+/// whole-file changes, so interfaces review them as blocks instead of reporting a missing document.
+#[test]
+fn added_and_deleted_files_are_whole_file_changes_not_missing_documents() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose_workspace(&app, |workspace| {
+        std::fs::write(workspace.join("added.md"), "# Added
+").unwrap();
+        std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+    });
+
+    let presentation = app
+        .proposal_presentation(&proposal.summary.proposal_id)
+        .unwrap();
+
+    let reasons: Vec<(&str, &InlinePlacement)> = presentation
+        .files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), &file.placement))
+        .collect();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    for (path, placement) in reasons {
+        assert_eq!(
+            *placement,
+            InlinePlacement::Unplaced {
+                reason: InlineUnplacedReason::WholeFileChange
+            },
+            "{path}"
+        );
+    }
+}
+
 #[test]
 fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
     let fixture = Fixture::new();
@@ -549,7 +585,6 @@ fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
     assert!(transcript.offers_inline_decisions);
 }
 
-#[cfg_attr(not(unix), ignore = "fails on any OS: a reply declines the suggestion")]
 #[test]
 fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
     let fixture = Fixture::new();
@@ -574,11 +609,8 @@ fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
     assert!(presentation.transcript.has_following_person_message);
     assert!(presentation.transcript.starts_collapsed);
     assert!(!presentation.transcript.offers_inline_decisions);
-    // Posting the human message rejects outstanding suggestions in every presentation.
-    assert_eq!(
-        presentation.decisions.reject,
-        blocked(DecisionBlocker::AlreadyDecided)
-    );
+    // Posting keeps the suggestion pending (SPEC-016 D11): it can still be rejected.
+    assert_eq!(presentation.decisions.reject, available());
 }
 
 #[test]
@@ -678,15 +710,15 @@ fn outstanding_proposals_are_current_versions_including_resolved_and_conflicted(
     );
     assert!(app.outstanding_proposals("missing").is_err());
     let first = fixture.propose(&app);
-    let successor = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            Some(first.summary.proposal_id.clone()),
-            "Revision",
-            fixture.edits(),
-        )
-        .unwrap();
+    let successor = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        Some(first.summary.proposal_id.clone()),
+        "Revision",
+        fixture.edits(),
+    )
+    .unwrap();
     let connection = fixture.database();
     connection
         .execute(

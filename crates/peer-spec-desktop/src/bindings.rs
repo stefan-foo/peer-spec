@@ -19,9 +19,9 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeSettings, CodexSettings, ComposerState,
-    ConversationRunWorkSteps, FollowUpDelivery, FollowUpList, FollowUpReceipt, FollowUpRequest,
-    RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
+    AgentSetup, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings,
+    CodexSettings, ComposerState, ConversationRunWorkSteps, FollowUpDelivery, FollowUpList,
+    FollowUpReceipt, FollowUpRequest, RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
 };
 use peer_spec_core::anchors::{AnchorKind, AnchorResolution, AttachmentBasis, UnattachedReason};
 use peer_spec_core::conversations::{
@@ -44,7 +44,7 @@ use peer_spec_core::repository::{
     ProjectSpecificationSelection, RepositoryBranchPreview, RepositorySnapshot,
 };
 use peer_spec_core::review::{
-    OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary,
+    OutstandingProposals, ProposalDetail, ProposalPresentation, ProposalSummary, Revertibility,
     SourceRecoveryAction,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
@@ -168,6 +168,7 @@ fn types() -> Types {
         .register::<peer_spec_core::agent::LimitsRefresh>()
         .register::<peer_spec_core::agent::ProviderKind>()
         .register::<ClaudeCodeSettings>()
+        .register::<ClaudeCodeCommands>()
         .register::<CodexSettings>()
         .register::<InlineChatDefaults>()
         .register::<AgentSkill>()
@@ -187,7 +188,6 @@ fn types() -> Types {
         .register::<AgentAction>()
         .register::<AgentQuestionDraft>()
         .register::<AgentAnswer>()
-        .register::<AgentSteering>()
         .register::<ProposalSummary>()
         .register::<OutstandingProposals>()
         .register::<RunContainmentView>()
@@ -199,6 +199,7 @@ fn types() -> Types {
         .register::<ProposalPresentation>()
         .register::<RecoveryBlocker>()
         .register::<SourceRecoveryAction>()
+        .register::<Revertibility>()
 }
 
 /// The generated `bindings.ts`.

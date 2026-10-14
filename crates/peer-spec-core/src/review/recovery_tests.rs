@@ -260,8 +260,19 @@ fn crash_and_restart(
     phase: Phase,
     occurrence: u32,
 ) -> (Workbench, ProposalDetail) {
+    crash_and_restart_with(fixture, Fixture::propose, kind, phase, occurrence)
+}
+
+/// [`crash_and_restart`] for the proposal `propose` publishes.
+fn crash_and_restart_with(
+    fixture: &Fixture,
+    propose: impl FnOnce(&Fixture, &Workbench) -> ProposalDetail,
+    kind: StepKind,
+    phase: Phase,
+    occurrence: u32,
+) -> (Workbench, ProposalDetail) {
     let app = fixture.app();
-    let proposal = fixture.propose(&app);
+    let proposal = propose(fixture, &app);
     let crash = faults::arm(app.data_directory(), kind, phase, occurrence);
     let accepted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         fixture.accept(&app, &proposal)
@@ -639,15 +650,15 @@ fn a_target_changed_during_application_settles_failed_and_releases_at_once() {
     assert_eq!(read(&fixture, "README.md"), "Saved by an editor\n");
     assert_eq!(read(&fixture, "rules.yaml"), ORIGINAL_RULES);
     // The next proposal can be reviewed and accepted.
-    let fresh = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Only configuration",
-            vec![fixture.edits().remove(1)],
-        )
-        .unwrap();
+    let fresh = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Only configuration",
+        vec![fixture.edits().remove(1)],
+    )
+    .unwrap();
     fixture.accept(&app, &fresh).unwrap();
     assert_eq!(read(&fixture, "rules.yaml"), REVISED_RULES);
 }
@@ -994,4 +1005,546 @@ fn completing_after_a_crash_before_the_access_step_restores_the_folder_access() 
         crate::platform::fixtures::access_mode(&fixture.root.join("spec/rules.yaml")),
         before
     );
+}
+
+// Entry kinds (SPEC-016 T5): a mixed proposal that deletes rules.yaml, modifies README.md and adds
+// adrs/004-x.md in a new folder, crashed at every journaled step (SCN-316, SCN-321).
+
+const ADDED_ADR: &str = "# ADR 4\n";
+const ADR: &str = "adrs/004-x.md";
+
+/// What the mixed proposal's three files hold after a crash (`None`: the name is empty).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MixedFiles {
+    readme: Option<String>,
+    rules: Option<String>,
+    adr: Option<String>,
+}
+
+impl MixedFiles {
+    fn new(readme: Option<&str>, rules: Option<&str>, adr: Option<&str>) -> Self {
+        Self {
+            readme: readme.map(str::to_owned),
+            rules: rules.map(str::to_owned),
+            adr: adr.map(str::to_owned),
+        }
+    }
+
+    /// The files as found.
+    fn read(fixture: &Fixture) -> Self {
+        Self {
+            readme: read_optional(fixture, "README.md"),
+            rules: read_optional(fixture, "rules.yaml"),
+            adr: read_optional(fixture, ADR),
+        }
+    }
+
+    fn original() -> Self {
+        Self::new(Some(ORIGINAL_README), Some(ORIGINAL_RULES), None)
+    }
+}
+
+/// The contents a partly applied mixed proposal leaves: README.md, rules.yaml, the ADR.
+type MixedContents = (
+    Option<&'static str>,
+    Option<&'static str>,
+    Option<&'static str>,
+);
+
+/// The classification a crash of the mixed proposal must produce after restart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MixedExpected {
+    NotAdmitted,
+    Failed,
+    Partial(MixedContents),
+    Applied,
+}
+
+type MixedCrashPoint = (StepKind, Phase, u32, MixedExpected);
+
+/// rules.yaml moved aside (deleted), nothing else changed.
+const RULES_DELETED: MixedExpected = MixedExpected::Partial((Some(ORIGINAL_README), None, None));
+/// rules.yaml deleted and README.md moved aside, not installed.
+const README_MOVED_ASIDE: MixedExpected = MixedExpected::Partial((None, None, None));
+/// rules.yaml deleted and README.md installed; the ADR not installed.
+const README_INSTALLED: MixedExpected = MixedExpected::Partial((Some(REVISED_README), None, None));
+
+/// Admission, staging (README.md, then the ADR; a `Deleted` file stages nothing) and the
+/// `Deleted` file's move aside, shared by every platform.
+const MIXED_PREPARATION_CRASH_POINTS: [MixedCrashPoint; 15] = [
+    (
+        StepKind::Reserved,
+        Phase::BeforeRecord,
+        1,
+        MixedExpected::NotAdmitted,
+    ),
+    (
+        StepKind::Reserved,
+        Phase::AfterRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::StagingIntent,
+        Phase::AfterRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::StagingCreated,
+        Phase::BeforeRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::StagingCreated,
+        Phase::AfterRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::StageIntent,
+        Phase::AfterRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::Staged,
+        Phase::BeforeRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::Staged,
+        Phase::AfterRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::StageIntent,
+        Phase::AfterRecord,
+        2,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::Staged,
+        Phase::BeforeRecord,
+        2,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::Staged,
+        Phase::AfterRecord,
+        2,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::OriginalMoveIntent,
+        Phase::BeforeRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::OriginalMoveIntent,
+        Phase::AfterRecord,
+        1,
+        MixedExpected::Failed,
+    ),
+    (
+        StepKind::OriginalMoved,
+        Phase::BeforeRecord,
+        1,
+        RULES_DELETED,
+    ),
+    (
+        StepKind::OriginalMoved,
+        Phase::AfterRecord,
+        1,
+        RULES_DELETED,
+    ),
+];
+
+/// README.md on the move-aside path (Windows): its own move aside and install.
+const MIXED_MOVE_ASIDE_CRASH_POINTS: [MixedCrashPoint; 8] = [
+    (
+        StepKind::OriginalMoveIntent,
+        Phase::BeforeRecord,
+        2,
+        RULES_DELETED,
+    ),
+    (
+        StepKind::OriginalMoveIntent,
+        Phase::AfterRecord,
+        2,
+        RULES_DELETED,
+    ),
+    (
+        StepKind::OriginalMoved,
+        Phase::BeforeRecord,
+        2,
+        README_MOVED_ASIDE,
+    ),
+    (
+        StepKind::OriginalMoved,
+        Phase::AfterRecord,
+        2,
+        README_MOVED_ASIDE,
+    ),
+    (
+        StepKind::InstallIntent,
+        Phase::BeforeRecord,
+        1,
+        README_MOVED_ASIDE,
+    ),
+    (
+        StepKind::InstallIntent,
+        Phase::AfterRecord,
+        1,
+        README_MOVED_ASIDE,
+    ),
+    (
+        StepKind::Installed,
+        Phase::BeforeRecord,
+        1,
+        README_INSTALLED,
+    ),
+    (StepKind::Installed, Phase::AfterRecord, 1, README_INSTALLED),
+];
+
+/// README.md on the exchange path (macOS; written here, run there): one atomic exchange.
+const MIXED_EXCHANGE_CRASH_POINTS: [MixedCrashPoint; 4] = [
+    (StepKind::SwapIntent, Phase::BeforeRecord, 1, RULES_DELETED),
+    (StepKind::SwapIntent, Phase::AfterRecord, 1, RULES_DELETED),
+    (StepKind::Swapped, Phase::BeforeRecord, 1, README_INSTALLED),
+    (StepKind::Swapped, Phase::AfterRecord, 1, README_INSTALLED),
+];
+
+/// The ADR's folder and install, then settlement; `install` is the occurrence of the ADR's
+/// `InstallIntent`/`Installed` (after README.md's own on the move-aside path).
+fn mixed_addition_crash_points(install: u32) -> [MixedCrashPoint; 13] {
+    [
+        (
+            StepKind::FolderIntent,
+            Phase::BeforeRecord,
+            1,
+            README_INSTALLED,
+        ),
+        (
+            StepKind::FolderIntent,
+            Phase::AfterRecord,
+            1,
+            README_INSTALLED,
+        ),
+        (
+            StepKind::FolderCreated,
+            Phase::BeforeRecord,
+            1,
+            README_INSTALLED,
+        ),
+        (
+            StepKind::FolderCreated,
+            Phase::AfterRecord,
+            1,
+            README_INSTALLED,
+        ),
+        (
+            StepKind::InstallIntent,
+            Phase::BeforeRecord,
+            install,
+            README_INSTALLED,
+        ),
+        (
+            StepKind::InstallIntent,
+            Phase::AfterRecord,
+            install,
+            README_INSTALLED,
+        ),
+        (
+            StepKind::Installed,
+            Phase::BeforeRecord,
+            install,
+            MixedExpected::Applied,
+        ),
+        (
+            StepKind::Installed,
+            Phase::AfterRecord,
+            install,
+            MixedExpected::Applied,
+        ),
+        (
+            StepKind::Verified,
+            Phase::BeforeRecord,
+            1,
+            MixedExpected::Applied,
+        ),
+        (
+            StepKind::SettleIntent,
+            Phase::BeforeRecord,
+            1,
+            MixedExpected::Applied,
+        ),
+        (
+            StepKind::SettleIntent,
+            Phase::AfterRecord,
+            1,
+            MixedExpected::Applied,
+        ),
+        (
+            StepKind::Settled,
+            Phase::BeforeRecord,
+            1,
+            MixedExpected::Applied,
+        ),
+        (
+            StepKind::Settled,
+            Phase::AfterRecord,
+            1,
+            MixedExpected::Applied,
+        ),
+    ]
+}
+
+/// Every journaled step of the mixed proposal on this platform, in application order: rules.yaml
+/// (`Deleted`), README.md (`Modified`), the ADR (`Added`). Only this platform's `Modified` rows
+/// run; the other platform's are written beside them.
+fn mixed_crash_points() -> Vec<MixedCrashPoint> {
+    let (modified, install): (&[MixedCrashPoint], u32) = match crate::platform::SOURCE_REPLACEMENT {
+        crate::platform::SourceReplacement::Exchange => (&MIXED_EXCHANGE_CRASH_POINTS, 1),
+        crate::platform::SourceReplacement::MoveAsideThenInstall => {
+            (&MIXED_MOVE_ASIDE_CRASH_POINTS, 2)
+        }
+    };
+    [
+        &MIXED_PREPARATION_CRASH_POINTS[..],
+        modified,
+        &mixed_addition_crash_points(install)[..],
+    ]
+    .concat()
+}
+
+/// Proposes the mixed change as an agent's workspace edit.
+fn propose_mixed(fixture: &Fixture, app: &Workbench) -> ProposalDetail {
+    fixture.propose_workspace(app, |workspace| {
+        std::fs::write(workspace.join("README.md"), REVISED_README).unwrap();
+        std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+        std::fs::create_dir_all(workspace.join("adrs")).unwrap();
+        std::fs::write(workspace.join(ADR), ADDED_ADR).unwrap();
+    })
+}
+
+#[test]
+fn a_crash_at_every_journaled_step_of_each_kind_is_classified_after_restart() {
+    for (kind, phase, occurrence, expected) in mixed_crash_points() {
+        let fixture = Fixture::new();
+        let (app, proposal) =
+            crash_and_restart_with(&fixture, propose_mixed, kind, phase, occurrence);
+        let point = format!("{kind:?} {phase:?} {occurrence}");
+        let summary = app
+            .read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary;
+        let reserved = count(&fixture, "SELECT count(*) FROM source_reservations");
+        match expected {
+            MixedExpected::NotAdmitted => {
+                assert_eq!(summary.operation_status, None, "{point}");
+                assert_eq!(reserved, 0, "{point}");
+                assert_eq!(
+                    MixedFiles::read(&fixture),
+                    MixedFiles::original(),
+                    "{point}"
+                );
+            }
+            MixedExpected::Failed => {
+                assert_eq!(
+                    summary.operation_status,
+                    Some(SourceOperationStatus::Failed),
+                    "{point}"
+                );
+                assert_eq!(reserved, 0, "{point}");
+                assert_staging_removed(&fixture);
+                assert_eq!(
+                    MixedFiles::read(&fixture),
+                    MixedFiles::original(),
+                    "{point}"
+                );
+            }
+            MixedExpected::Partial((readme, rules, adr)) => {
+                assert_eq!(
+                    summary.operation_status,
+                    Some(SourceOperationStatus::RecoveryRequired),
+                    "{point}"
+                );
+                assert_eq!(
+                    source_blockers(&app)[0].actions,
+                    [
+                        RecoveryAction::Complete,
+                        RecoveryAction::Revert,
+                        RecoveryAction::Abandon
+                    ],
+                    "{point}"
+                );
+                assert_eq!(
+                    MixedFiles::read(&fixture),
+                    MixedFiles::new(readme, rules, adr),
+                    "{point}"
+                );
+                // Revert restores every kind from any partial state (REQ-104.4).
+                app.resolve_source_operation(
+                    &blocked_operation(&app),
+                    SourceRecoveryAction::Revert,
+                )
+                .unwrap_or_else(|error| panic!("{point}: {error}"));
+                assert_eq!(
+                    MixedFiles::read(&fixture),
+                    MixedFiles::original(),
+                    "{point}"
+                );
+                assert_staging_removed(&fixture);
+            }
+            MixedExpected::Applied => {
+                assert_eq!(summary.status, ProposalStatus::Accepted, "{point}");
+                assert_eq!(reserved, 0, "{point}");
+                assert_staging_removed(&fixture);
+                assert_eq!(
+                    MixedFiles::read(&fixture),
+                    MixedFiles::new(Some(REVISED_README), None, Some(ADDED_ADR)),
+                    "{point}"
+                );
+            }
+        }
+    }
+}
+
+/// SCN-316: killed after the deleted file was moved aside, before settlement; Revert puts the
+/// original file itself back. (A proposal that only deletes is complete once its file is moved
+/// aside, so it settles `Applied`; the blocker needs another file still to change.)
+#[test]
+fn revert_after_a_crash_between_move_aside_and_settle_restores_a_deleted_file() {
+    let fixture = Fixture::new();
+    let original = crate::platform::file_index(
+        &std::fs::File::open(fixture.root.join("spec/rules.yaml")).unwrap(),
+    )
+    .unwrap();
+    let propose = |fixture: &Fixture, app: &Workbench| {
+        fixture.propose_workspace(app, |workspace| {
+            std::fs::write(workspace.join("README.md"), REVISED_README).unwrap();
+            std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+        })
+    };
+    let (app, proposal) = crash_and_restart_with(
+        &fixture,
+        propose,
+        StepKind::OriginalMoved,
+        Phase::AfterRecord,
+        1,
+    );
+    assert_eq!(read_optional(&fixture, "rules.yaml"), None);
+    assert_eq!(
+        source_blockers(&app)[0].actions,
+        [
+            RecoveryAction::Complete,
+            RecoveryAction::Revert,
+            RecoveryAction::Abandon
+        ]
+    );
+    app.resolve_source_operation(&blocked_operation(&app), SourceRecoveryAction::Revert)
+        .unwrap();
+    assert_eq!(read(&fixture, "rules.yaml"), ORIGINAL_RULES);
+    assert_eq!(read(&fixture, "README.md"), ORIGINAL_README);
+    assert_eq!(
+        crate::platform::file_index(
+            &std::fs::File::open(fixture.root.join("spec/rules.yaml")).unwrap()
+        )
+        .unwrap(),
+        original
+    );
+    assert_eq!(
+        app.read_proposal(&proposal.summary.proposal_id)
+            .unwrap()
+            .summary
+            .operation_status,
+        Some(SourceOperationStatus::Reverted)
+    );
+    assert_staging_removed(&fixture);
+}
+
+/// SCN-317 after admission: a file that appears at an `Added` path once the operation holds the
+/// specification is never replaced; the partly applied operation needs a decision.
+#[test]
+fn a_target_created_after_admission_blocks_an_added_install() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose_workspace(&app, |workspace| {
+        std::fs::write(workspace.join("README.md"), REVISED_README).unwrap();
+        std::fs::create_dir_all(workspace.join("adrs")).unwrap();
+        std::fs::write(workspace.join(ADR), ADDED_ADR).unwrap();
+    });
+    let path = fixture.root.join("spec").join(ADR);
+    let created = faults::arm_action(
+        app.data_directory(),
+        StepKind::FolderCreated,
+        Phase::AfterRecord,
+        1,
+        move || std::fs::write(path, "Created by an editor\n").unwrap(),
+    );
+    let error = fixture.accept(&app, &proposal).unwrap_err();
+    assert!(created.fired());
+    assert!(
+        matches!(error, WorkbenchError::RecoveryRequired(_)),
+        "{error}"
+    );
+    assert_eq!(read(&fixture, ADR), "Created by an editor\n");
+    assert_eq!(read(&fixture, "README.md"), REVISED_README);
+    let operation = blocked_operation(&app);
+    assert!(matches!(
+        app.resolve_source_operation(&operation, SourceRecoveryAction::Complete),
+        Err(WorkbenchError::Conflict(_))
+    ));
+    assert_eq!(read(&fixture, ADR), "Created by an editor\n");
+    app.resolve_source_operation(&operation, SourceRecoveryAction::Revert)
+        .unwrap();
+    assert_eq!(read(&fixture, "README.md"), ORIGINAL_README);
+    assert_eq!(read(&fixture, ADR), "Created by an editor\n");
+    assert_eq!(
+        count(&fixture, "SELECT count(*) FROM source_reservations"),
+        0
+    );
+    assert_staging_removed(&fixture);
+}
+
+/// Complete moves the remaining deleted file aside, creates the new folder (or takes over the one
+/// an interrupted step created) and installs the added file.
+#[test]
+fn complete_finishes_added_and_deleted_files() {
+    // After the first deletion; after the folder was created, before its completion row.
+    for (kind, phase) in [
+        (StepKind::OriginalMoved, Phase::AfterRecord),
+        (StepKind::FolderCreated, Phase::BeforeRecord),
+    ] {
+        let fixture = Fixture::new();
+        let propose = |fixture: &Fixture, app: &Workbench| {
+            fixture.propose_workspace(app, |workspace| {
+                std::fs::remove_file(workspace.join("README.md")).unwrap();
+                std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+                std::fs::create_dir_all(workspace.join("adrs")).unwrap();
+                std::fs::write(workspace.join(ADR), ADDED_ADR).unwrap();
+            })
+        };
+        let (app, proposal) = crash_and_restart_with(&fixture, propose, kind, phase, 1);
+        let point = format!("{kind:?} {phase:?}");
+        app.resolve_source_operation(&blocked_operation(&app), SourceRecoveryAction::Complete)
+            .unwrap_or_else(|error| panic!("{point}: {error}"));
+        assert_eq!(read_optional(&fixture, "README.md"), None, "{point}");
+        assert_eq!(read_optional(&fixture, "rules.yaml"), None, "{point}");
+        assert_eq!(read(&fixture, ADR), ADDED_ADR, "{point}");
+        assert_eq!(
+            app.read_proposal(&proposal.summary.proposal_id)
+                .unwrap()
+                .summary
+                .status,
+            ProposalStatus::Accepted,
+            "{point}"
+        );
+        assert_staging_removed(&fixture);
+    }
 }

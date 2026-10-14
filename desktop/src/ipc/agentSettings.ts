@@ -1,6 +1,7 @@
 import type {
   AgentConfiguration,
   AgentSwitches,
+  ClaudeCodeCommands,
   ClaudeCodeSettings,
   ModelDefault,
   ModelPickerState,
@@ -61,6 +62,19 @@ export function claudeCodeSettings(): Promise<ClaudeCodeSettings> {
 /** `save_claude_code_settings`: saves Claude Code's section; the Codex selection and switches are kept. */
 export function saveClaudeCodeSettings(settings: ClaudeCodeSettings): Promise<null> {
   return call("save_claude_code_settings", { settings });
+}
+
+/**
+ * `claude_code_commands`: the "Allow Claude Code to run commands" setting (on unless turned off)
+ * and whether this computer has the command sandbox. Reads a file only.
+ */
+export function claudeCodeCommands(): Promise<ClaudeCodeCommands> {
+  return call("claude_code_commands");
+}
+
+/** `save_claude_code_commands`: saves the setting; it applies from the next Claude Code turn. */
+export function saveClaudeCodeCommands(enabled: boolean): Promise<null> {
+  return call("save_claude_code_commands", { enabled });
 }
 
 /** `codex_settings`: Codex's saved settings (turned on, optional path). Reads a file only. */

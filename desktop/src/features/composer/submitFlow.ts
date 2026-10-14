@@ -46,7 +46,6 @@ const refusalCodes: ReadonlySet<string> = new Set([
   "git_failed",
   "mode_change_pending",
   "agent_capacity",
-  "steering_target_ended",
   "closed",
   "cancelled",
   "project_not_trusted",

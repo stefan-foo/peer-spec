@@ -11,7 +11,8 @@ import {
   SegmentedControl,
 } from "../../components";
 import type { ProposalPresentation, ProposalStatus } from "../../generated/bindings";
-import { decodeCurrentFile, fileCount, isDecided, statusLabels } from "./reviewModel";
+import { entryLabel, reviewEntries } from "./reviewEntries";
+import { decodeCurrentFile, fileCount, isDecided, proposalStateLabel } from "./reviewModel";
 import { DecisionButtons } from "./DecisionButtons";
 import type { DiscussionReview, ReviewView } from "./reviewStore";
 import { SuggestionNotices } from "./SuggestionCard";
@@ -88,7 +89,7 @@ export function FullReviewDialog({
       <div className="proposal-review-footer">
         {busy && <LoadingStatus>Deciding…</LoadingStatus>}
         <span className="proposal-decisions-spacer" />
-        {presentation !== undefined && !isDecided(presentation) && (
+        {presentation !== undefined && (
           <DecisionButtons
             presentation={presentation}
             review={review}
@@ -118,7 +119,8 @@ function ReviewContent({
 }): ReactElement {
   const { detail } = presentation;
   const { summary } = detail;
-  const paths = detail.files.map((file) => file.relative_path);
+  const entries = reviewEntries(detail);
+  const paths = entries.map((entry) => entry.path);
   const [selection, setSelection] = useState<{ proposalId: string; path: string; display: Display }>({
     proposalId: summary.proposal_id,
     path: paths[0] ?? "",
@@ -130,27 +132,28 @@ function ReviewContent({
     selection.proposalId === summary.proposal_id && paths.includes(selection.path)
       ? selection
       : { proposalId: summary.proposal_id, path: paths[0] ?? "", display: "changes" as const };
-  const file = detail.files.find((candidate) => candidate.relative_path === current.path);
+  const entry = entries.find((candidate) => candidate.path === current.path);
+  const file = entry?.file;
   const currentFile = detail.current_files.find((candidate) => candidate.relative_path === current.path);
-  const display: Display =
-    current.display === "current" && currentFile === undefined ? "changes" : current.display;
+  // A side the file lacks (an added file's before, a deleted file's after) has no view.
   const segments: { value: Display; label: string }[] = [
     { value: "changes", label: "Changes" },
-    { value: "before", label: "Before" },
-    { value: "after", label: "After" },
+    ...(file?.before_source == null ? [] : [{ value: "before" as const, label: "Before" }]),
+    ...(file?.after_source == null ? [] : [{ value: "after" as const, label: "After" }]),
     ...(currentFile === undefined ? [] : [{ value: "current" as const, label: "Current" }]),
   ];
+  const display: Display = segments.some((segment) => segment.value === current.display)
+    ? current.display
+    : "changes";
 
   return (
     <>
       <div className="proposal-review-header">
         <h3 className="proposal-review-title">
           <Icon name={statusIcons[summary.status]} size={16} />
-          {statusLabels[summary.status]}
+          {proposalStateLabel(summary)}
         </h3>
-        {detail.files.length > 1 && (
-          <span className="proposal-caption">{fileCount(detail.files.length)}</span>
-        )}
+        {entries.length > 1 && <span className="proposal-caption">{fileCount(entries.length)}</span>}
         <span className="proposal-decisions-spacer" />
         {summary.predecessor_id !== null && <span className="proposal-caption">Revised suggestion</span>}
         <span className="proposal-review-id">{summary.proposal_id.slice(0, shownIdentityCharacters)}</span>
@@ -162,7 +165,7 @@ function ReviewContent({
         {paths.length > 0 && (
           <PopUpButton
             label="File"
-            options={paths.map((path) => ({ value: path, label: path }))}
+            options={entries.map((candidate) => ({ value: candidate.path, label: entryLabel(candidate) }))}
             value={current.path}
             onChange={(path) => {
               setSelection({ ...current, path });
@@ -195,9 +198,9 @@ function ReviewContent({
         />
       </div>
       <div className="proposal-review-content">
-        {file !== undefined && display === "changes" && (
+        {entry !== undefined && display === "changes" && (
           <SuggestionFile
-            file={file}
+            entry={entry}
             presentation={presentation}
             review={review}
             showsDecisions={!isDecided(presentation)}
@@ -206,10 +209,10 @@ function ReviewContent({
             fontSize={fontSize}
           />
         )}
-        {file !== undefined && display === "before" && (
+        {file?.before_source != null && display === "before" && (
           <ExactSource source={file.before_source} fontSize={fontSize} />
         )}
-        {file !== undefined && display === "after" && (
+        {file?.after_source != null && display === "after" && (
           <ExactSource source={file.after_source} fontSize={fontSize} />
         )}
         {display === "current" && currentFile !== undefined && (
@@ -220,6 +223,7 @@ function ReviewContent({
         detail={detail}
         diagnostic={summary.diagnostic}
         acceptUnavailable={acceptUnavailable}
+        mayContainRejected={presentation.may_contain_rejected !== null}
       />
     </>
   );

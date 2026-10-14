@@ -255,7 +255,7 @@ impl Workbench {
                 ContextScope::Personal,
                 reads
                     .query_row(
-                        "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
+                        "SELECT context_id FROM agent_contexts WHERE conversation_id=?1 AND closed_reason IS NULL",
                         [conversation_id],
                         |row| row.get::<_, String>(0),
                     )

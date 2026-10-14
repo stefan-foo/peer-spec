@@ -111,6 +111,10 @@ pub struct ComposerState {
     /// edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
     /// offer from the core rather than assume it.
     pub agent_mode_available: bool,
+    /// The discussion's turn in progress that a sent Ask or Agent message waits for as a
+    /// follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
+    /// the job it queued; `None` when none runs.
+    pub turn_run_id: Option<String>,
 }
 
 /// What the cached provider facts say about a configured provider.
@@ -145,8 +149,8 @@ pub(super) struct ComposerFacts {
     pub effective_mode: EditingMode,
     pub worker_override: Option<(ModelRef, String)>,
     pub waiting_job_id: Option<String>,
-    /// The discussion has a personal provider turn in progress (a Single worker's runs do not count).
-    pub has_active_personal_run: bool,
+    /// The discussion's turn in progress ([`super::DISCUSSION_TURN`]).
+    pub turn_run_id: Option<String>,
     pub provider: Provider,
 }
 
@@ -180,10 +184,11 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
             })
         }
     };
-    // A discussion's turn in progress is steered by the next send, which needs no new choice; a
-    // queued or Single worker submission is a new admission instead.
-    let steers = facts.has_active_personal_run && !queues && !(agent && submits_work);
-    let send_unavailable = if mode == DiscussionComposerMode::Comment || steers {
+    // An Ask or Agent message for the discussion's turn in progress is its follow-up in every
+    // editing mode (SPEC-016 D22, DD-13a): it waits for the turn or steers it, so it needs no new
+    // admission now; its delivery is admitted, and refused with the reason, when the turn ends.
+    let follows_turn = facts.turn_run_id.is_some();
+    let send_unavailable = if mode == DiscussionComposerMode::Comment || follows_turn {
         None
     } else if agent
         && mode_change_pending
@@ -208,6 +213,7 @@ pub(super) fn compose(facts: &ComposerFacts) -> ComposerState {
         selection,
         send_unavailable,
         agent_mode_available: true,
+        turn_run_id: facts.turn_run_id.clone(),
     }
 }
 
@@ -268,7 +274,7 @@ struct Rows {
     effective_mode: EditingMode,
     worker_override: Option<(ModelRef, String)>,
     waiting_job_id: Option<String>,
-    has_active_personal_run: bool,
+    turn_run_id: Option<String>,
 }
 
 /// Reads a posted discussion's rows.
@@ -285,13 +291,12 @@ fn read_conversation_rows(
             |row| row.get(0),
         )
         .optional()?;
-    let (active_run_id, _) = super::personal_run_ids(connection, conversation_id)?;
     read_rows(
         connection,
         conversation.owner()?,
         crate::conversations::preferences::for_conversation(connection, conversation_id)?,
         waiting_job_id,
-        active_run_id.is_some(),
+        super::discussion_turn_id(connection, conversation_id)?,
     )
 }
 
@@ -303,7 +308,7 @@ fn read_rows(
     owner: DiscussionOwner,
     preferences: ComposerPreferences,
     waiting_job_id: Option<String>,
-    has_active_personal_run: bool,
+    turn_run_id: Option<String>,
 ) -> Result<Rows, WorkbenchError> {
     let specification_id = match &owner {
         DiscussionOwner::Specification { specification_id } => specification_id.clone(),
@@ -315,7 +320,7 @@ fn read_rows(
                 effective_mode: EditingMode::ParallelSessions,
                 worker_override: None,
                 waiting_job_id,
-                has_active_personal_run,
+                turn_run_id,
             });
         }
     };
@@ -336,7 +341,7 @@ fn read_rows(
         effective_mode: decode(effective)?,
         worker_override: options.worker_model.zip(options.worker_reasoning),
         waiting_job_id,
-        has_active_personal_run,
+        turn_run_id,
     })
 }
 
@@ -387,7 +392,7 @@ impl Workbench {
         let rows = {
             let reads = self.core.reads()?;
             let transaction = reads.unchecked_transaction()?;
-            read_rows(&transaction, owner, draft.composer_preferences, None, false)?
+            read_rows(&transaction, owner, draft.composer_preferences, None, None)?
         };
         self.compose_rows(rows)
     }
@@ -400,7 +405,7 @@ impl Workbench {
             effective_mode: rows.effective_mode,
             worker_override: rows.worker_override,
             waiting_job_id: rows.waiting_job_id,
-            has_active_personal_run: rows.has_active_personal_run,
+            turn_run_id: rows.turn_run_id,
             provider,
         }))
     }

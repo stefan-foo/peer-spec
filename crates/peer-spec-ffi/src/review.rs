@@ -84,6 +84,11 @@ pub enum ProposalOrigin {
         session: String,
         operation: String,
     },
+    /// The inverse of an accepted proposal, composed when a person chose Revert (SPEC-016 DD-05).
+    Revert {
+        reverted_proposal_id: String,
+        actor_person_id: String,
+    },
 }
 impl From<core::ProposalOrigin> for ProposalOrigin {
     fn from(value: core::ProposalOrigin) -> Self {
@@ -96,6 +101,13 @@ impl From<core::ProposalOrigin> for ProposalOrigin {
                 agent_model: publication.agent_model,
                 session: publication.session,
                 operation: publication.operation,
+            },
+            core::ProposalOrigin::Revert {
+                reverted_proposal_id,
+                actor_person_id,
+            } => Self::Revert {
+                reverted_proposal_id,
+                actor_person_id,
             },
         }
     }
@@ -148,26 +160,51 @@ impl From<core::ProposalSummary> for ProposalSummary {
         }
     }
 }
+/// The kind of one affected file.
+#[derive(uniffi::Enum)]
+pub enum ProposalEntryKind {
+    Modified,
+    Added,
+    Deleted,
+}
+impl From<core::EntryKind> for ProposalEntryKind {
+    fn from(value: core::EntryKind) -> Self {
+        match value {
+            core::EntryKind::Modified => Self::Modified,
+            core::EntryKind::Added => Self::Added,
+            core::EntryKind::Deleted => Self::Deleted,
+        }
+    }
+}
+
 /// Exact source retains its Unicode and line endings; diff computation is presentation only.
+///
+/// `kind` says which side exists: an `Added` file has empty before source and revision, a
+/// `Deleted` file empty after source and revision (the core reports them as absent).
 #[derive(uniffi::Record)]
 pub struct ProposalFile {
     pub relative_path: String,
+    pub kind: ProposalEntryKind,
     pub before_source: String,
     pub after_source: String,
     pub after_html: Option<String>,
     pub before_revision: String,
     pub after_revision: String,
+    /// Set on the `Added` half of a rename: the deleted path whose bytes it carries.
+    pub renamed_from: Option<String>,
     pub blocks: Vec<ProposalBlock>,
 }
 impl From<core::ProposalFile> for ProposalFile {
     fn from(v: core::ProposalFile) -> Self {
         Self {
             relative_path: v.relative_path,
-            before_source: v.before_source,
-            after_source: v.after_source,
+            kind: v.kind.into(),
+            before_source: v.before_source.unwrap_or_default(),
+            after_source: v.after_source.unwrap_or_default(),
             after_html: v.after_html,
-            before_revision: v.before_revision,
-            after_revision: v.after_revision,
+            before_revision: v.before_revision.unwrap_or_default(),
+            after_revision: v.after_revision.unwrap_or_default(),
+            renamed_from: v.renamed_from,
             blocks: v.blocks.into_iter().map(Into::into).collect(),
         }
     }
@@ -217,6 +254,29 @@ impl From<core::ProposalDetail> for ProposalDetail {
         }
     }
 }
+/// Whether an applied proposal can be reverted now (SPEC-016 A5); host-only.
+#[derive(uniffi::Enum)]
+pub enum Revertibility {
+    Revertible,
+    Changed { files: Vec<String> },
+    MissingEvidence,
+    NotApplied,
+    Unsettled,
+    NotAvailableHere,
+}
+impl From<core::Revertibility> for Revertibility {
+    fn from(value: core::Revertibility) -> Self {
+        match value {
+            core::Revertibility::Revertible => Self::Revertible,
+            core::Revertibility::Changed { files } => Self::Changed { files },
+            core::Revertibility::MissingEvidence => Self::MissingEvidence,
+            core::Revertibility::NotApplied => Self::NotApplied,
+            core::Revertibility::Unsettled => Self::Unsettled,
+            core::Revertibility::NotAvailableHere => Self::NotAvailableHere,
+        }
+    }
+}
+
 #[uniffi::export]
 impl Workbench {
     pub async fn list_proposals(
@@ -313,6 +373,32 @@ impl Workbench {
         })
         .await?
         .into())
+    }
+
+    /// Whether an applied proposal can be reverted now, or why not. Reads only.
+    pub async fn proposal_revertibility(
+        &self,
+        proposal_id: String,
+    ) -> Result<Revertibility, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(run(Lane::Interactive, move |_| {
+            inner.proposal_revertibility(&proposal_id)
+        })
+        .await?
+        .into())
+    }
+
+    /// Publishes the inverse of an applied proposal and accepts it; returns the inverse.
+    pub async fn revert_proposal(
+        &self,
+        proposal_id: String,
+    ) -> Result<ProposalDetail, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(
+            run(Lane::Mutation, move |_| inner.revert_proposal(&proposal_id))
+                .await?
+                .into(),
+        )
     }
 
     pub async fn reject_proposal(

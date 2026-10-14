@@ -15,6 +15,12 @@ use rusqlite::Connection;
 /// worker job.
 pub(crate) const WORKER_RUN: &str = "EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND (j.id=r.id OR j.reconciliation_run_id=r.id))";
 
+/// SQL condition, for an `agent_runs` row aliased `r`, that the run is its discussion's own turn
+/// for queued messages (SPEC-016 D22): a personal run, or the Single worker's run of a job that
+/// came from the run's discussion (a worker job's run carries its discussion). A worker's
+/// reconciliation run is not one.
+pub(crate) const DISCUSSION_TURN: &str = "(NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.mode='SingleWorker' AND (j.id=r.id OR j.reconciliation_run_id=r.id)) OR EXISTS(SELECT 1 FROM editing_jobs j WHERE j.id=r.id AND j.mode='SingleWorker' AND j.conversation_id=r.conversation_id))";
+
 /// SQL condition, for an `agent_runs` row aliased `r`, that a provider turn is in progress
 /// ([`AgentRunStatus::is_active`](super::AgentRunStatus::is_active)); a queued run is not.
 pub(crate) const ACTIVE_RUN: &str =
@@ -72,6 +78,36 @@ pub(crate) fn personal_run_ids(
         newest_personal_run(connection, conversation_id, ACTIVE_RUN)?,
         newest_personal_run(connection, conversation_id, "1=1")?,
     ))
+}
+
+/// The discussion's turn in progress that its queued messages wait for and Steer now reaches
+/// ([`DISCUSSION_TURN`]); `None` when none runs.
+pub(crate) fn discussion_turn_id(
+    connection: &Connection,
+    conversation_id: &str,
+) -> Result<Option<String>, WorkbenchError> {
+    let sql = format!(
+        "SELECT r.id FROM agent_runs r WHERE r.conversation_id=?1 AND {ACTIVE_RUN} AND {DISCUSSION_TURN}
+         ORDER BY r.ordinal DESC LIMIT 1"
+    );
+    match connection.query_row(&sql, [conversation_id], |row| row.get(0)) {
+        Ok(id) => Ok(Some(id)),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+/// Whether `run_id` is its discussion's own turn ([`DISCUSSION_TURN`]), whatever its status.
+pub(crate) fn is_discussion_turn(
+    connection: &Connection,
+    run_id: &str,
+) -> Result<bool, WorkbenchError> {
+    let sql = format!("SELECT {DISCUSSION_TURN} FROM agent_runs r WHERE r.id=?1");
+    match connection.query_row(&sql, [run_id], |row| row.get(0)) {
+        Ok(turn) => Ok(turn),
+        Err(rusqlite::Error::QueryReturnedNoRows) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
 impl Workbench {

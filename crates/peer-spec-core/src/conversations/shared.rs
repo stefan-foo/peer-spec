@@ -180,8 +180,8 @@ pub(crate) fn insert_shared_conversation(
 }
 
 /// Posts a person's or an agent's message, idempotently by message identity, with every side
-/// effect of local posting ([`super::record_posted_message`]): a person's post declines
-/// outstanding suggestions and reopens a resolved discussion, and only the own person's post
+/// effect of local posting ([`super::record_posted_message`]): a person's post reopens a
+/// resolved discussion, and only the own person's post
 /// keeps the discussion read. A message already recorded with the same discussion, text, author
 /// and person is `Unchanged` (its sync state and time are not touched; see
 /// [`set_message_sync`]); different content under the identity is a `Conflict`.

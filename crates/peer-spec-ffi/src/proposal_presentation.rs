@@ -105,6 +105,7 @@ pub enum InlineUnplacedReason {
     StaleRevision,
     SourceMismatch,
     NoChanges,
+    WholeFileChange,
     TooManyPassages { count: u64, maximum: u64 },
     NoSourceSpans,
     NoAdjacentSpan { block_id: String },
@@ -122,6 +123,7 @@ impl From<core::InlineUnplacedReason> for InlineUnplacedReason {
             Core::StaleRevision => Self::StaleRevision,
             Core::SourceMismatch => Self::SourceMismatch,
             Core::NoChanges => Self::NoChanges,
+            Core::WholeFileChange => Self::WholeFileChange,
             Core::TooManyPassages { count, maximum } => Self::TooManyPassages { count, maximum },
             Core::NoSourceSpans => Self::NoSourceSpans,
             Core::NoAdjacentSpan { block_id } => Self::NoAdjacentSpan { block_id },
@@ -181,6 +183,8 @@ pub struct ProposalPresentation {
     pub transcript: ProposalTranscriptPlacement,
     /// One entry per `detail.files`, in the same order.
     pub files: Vec<ProposalFilePresentation>,
+    /// The rejected proposal whose edits this one may still contain.
+    pub may_contain_rejected: Option<String>,
 }
 impl From<core::ProposalPresentation> for ProposalPresentation {
     fn from(value: core::ProposalPresentation) -> Self {
@@ -189,6 +193,7 @@ impl From<core::ProposalPresentation> for ProposalPresentation {
             decisions: value.decisions.into(),
             transcript: value.transcript.into(),
             files: value.files.into_iter().map(Into::into).collect(),
+            may_contain_rejected: value.may_contain_rejected,
         }
     }
 }

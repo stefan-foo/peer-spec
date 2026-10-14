@@ -282,12 +282,11 @@ fn cleanup_preserves_discussions_drafts_pending_proposals_and_history_after_rest
         accepted.summary.status,
         crate::review::ProposalStatus::Accepted
     );
-    assert!(
-        accepted
-            .files
-            .iter()
-            .any(|file| file.before_source.contains("Original"))
-    );
+    assert!(accepted.files.iter().any(|file| {
+        file.before_source
+            .as_deref()
+            .is_some_and(|source| source.contains("Original"))
+    }));
     // An unavailable old specification keeps its discussion and captured proposal history.
     std::fs::remove_dir_all(fixture.root.join("spec")).unwrap();
     let catalog = app
@@ -684,4 +683,190 @@ fn ten_thousand_mostly_unreferenced_objects_are_measured_and_swept() {
         row(&result.usage, StorageCategory::SavedHistory).removable_items,
         0
     );
+}
+
+/// SPEC-016 Q3, DD-12: the budget removes only idle `Synced` workspaces, least recently used
+/// first; folders without a record and records of a context its owner no longer uses are removed
+/// whatever their state; a workspace reserved by a turn after inventory is kept.
+#[test]
+fn maintenance_keeps_running_collected_and_needs_sync_workspaces() {
+    use crate::agent::workspace::{self, SettledState, WorkspaceOwner, WorkspaceRecord};
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let data = fixture.root.join("state");
+    // Records the workspace as last used at `at`; every record write sets the current time.
+    let used = |context_id: &str, at: &str| {
+        app.writer()
+            .unwrap()
+            .store
+            .connection
+            .execute(
+                "UPDATE agent_workspaces SET last_used_at=?2 WHERE context_id=?1",
+                rusqlite::params![context_id, at],
+            )
+            .unwrap();
+    };
+    // A workspace of a discussion's agent context, open or closed.
+    let make = |settled: SettledState, running: bool, last_used_at: &str, open: bool| {
+        let context_id = uuid::Uuid::new_v4().to_string();
+        let conversation_id = uuid::Uuid::new_v4().to_string();
+        let folder = workspace::working_directory(&data, &context_id).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("design.md"), "# Design\n").unwrap();
+        let record = WorkspaceRecord {
+            context_id: context_id.clone(),
+            owner: WorkspaceOwner::Conversation(conversation_id.clone()),
+            specification_id: fixture.specification_id.clone(),
+            settled,
+            running_run_id: running.then(|| fixture.run_id.clone()),
+            carried: false,
+            root_identity: "root".into(),
+            base: Vec::new(),
+            base_stamps: Default::default(),
+            base_revision: "revision".into(),
+            proposal_id: None,
+            notes: Vec::new(),
+            synced_at: "2026-01-01T00:00:00Z".into(),
+            copy: Vec::new(),
+        };
+        {
+            let state = app.writer().unwrap();
+            let connection = &state.store.connection;
+            connection
+                .execute(
+                    "INSERT INTO conversations(id,specification_id,title,scope)
+                     VALUES(?1,?2,'Workspace','global')",
+                    rusqlite::params![conversation_id, fixture.specification_id],
+                )
+                .unwrap();
+            connection
+                .execute(
+                    "INSERT INTO agent_contexts(conversation_id,context_id,closed_reason)
+                     VALUES(?1,?2,?3)",
+                    rusqlite::params![conversation_id, context_id, (!open).then_some("Compacted")],
+                )
+                .unwrap();
+            workspace::store(connection, &record).unwrap();
+        }
+        used(&context_id, last_used_at);
+        record
+    };
+    let running = make(SettledState::Synced, true, "2026-01-01T00:00:00Z", true);
+    let collected = make(SettledState::Collected, false, "2026-01-01T00:00:00Z", true);
+    let needs_sync = make(SettledState::NeedsSync, false, "2026-01-01T00:00:00Z", true);
+    let synced: Vec<_> = (0..21)
+        .map(|day| {
+            make(
+                SettledState::Synced,
+                false,
+                &format!("2026-02-{:02}T00:00:00Z", day + 1),
+                true,
+            )
+        })
+        .collect();
+    // The record of a closed context, waiting for review when its context closed.
+    let closed = make(
+        SettledState::Collected,
+        false,
+        "2026-03-01T00:00:00Z",
+        false,
+    );
+    let orphan = uuid::Uuid::new_v4().to_string();
+    std::fs::create_dir_all(workspace::working_directory(&data, &orphan).unwrap()).unwrap();
+    let folder = |context_id: &str| data.join(workspace::WORKSPACES_DIRECTORY).join(context_id);
+
+    let usage = app.storage_usage(&Cancellation::new()).unwrap();
+    let workspaces = row(&usage, StorageCategory::AgentWorkspaces);
+    assert!(workspaces.bytes > 0);
+    assert_eq!(
+        workspaces.removable_items, 3,
+        "the least recently used Synced one, the closed context's and the folder without a record"
+    );
+    assert_eq!(workspaces.retained_items, 23);
+
+    // A deletion attempt while a turn prepares the workspace inventory had listed: the turn's
+    // reservation wins and the folder stays. The turn then ends.
+    let listed = &synced[0];
+    let mut taken = listed.clone();
+    taken.running_run_id = Some(fixture.run_id.clone());
+    workspace::store(&app.writer().unwrap().store.connection, &taken).unwrap();
+    assert!(
+        !remove_workspace(
+            &app.core,
+            &folder(&listed.context_id),
+            &listed.context_id,
+            &WorkspaceRemoval::OverBudget {
+                last_used_at: "2026-02-01T00:00:00Z".into()
+            },
+        )
+        .unwrap()
+    );
+    assert!(folder(&listed.context_id).exists());
+    workspace::store(&app.writer().unwrap().store.connection, listed).unwrap();
+    used(&listed.context_id, "2026-02-01T00:00:00Z");
+
+    let result = app
+        .clear_storage(&Cancellation::new(), Duration::ZERO)
+        .unwrap();
+    assert!(!folder(&synced[0].context_id).exists());
+    assert!(!folder(&closed.context_id).exists());
+    assert!(!folder(&orphan).exists());
+    for kept in [&running, &collected, &needs_sync]
+        .into_iter()
+        .chain(&synced[1..])
+    {
+        assert!(folder(&kept.context_id).exists(), "{kept:?}");
+    }
+    {
+        let state = app.writer().unwrap();
+        let connection = &state.store.connection;
+        assert!(
+            workspace::load(connection, &synced[0].context_id)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            workspace::load(connection, &running.context_id)
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            workspace::load(connection, &closed.context_id)
+                .unwrap()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        row(&result.usage, StorageCategory::AgentWorkspaces).removable_items,
+        0
+    );
+}
+
+#[test]
+fn the_workspace_budget_keeps_the_newest_within_count_and_bytes() {
+    let workspace = |id: &str, day: u32, bytes: u64| BudgetedWorkspace {
+        context_id: id.into(),
+        last_used_at: format!("2026-03-{day:02}T00:00:00Z"),
+        bytes,
+    };
+    let all = vec![
+        workspace("old", 1, 10),
+        workspace("new", 4, 10),
+        workspace("big", 3, 50),
+        workspace("mid", 2, 10),
+    ];
+    let ids = |removed: Vec<BudgetedWorkspace>| -> Vec<String> {
+        removed.into_iter().map(|w| w.context_id).collect()
+    };
+    let bytes = WorkspaceBudget {
+        bytes: 40,
+        count: 20,
+    };
+    // "big" does not fit, so it and everything older go, although "mid" and "old" would fit.
+    assert_eq!(ids(over_budget(all.clone(), bytes)), ["big", "mid", "old"]);
+    let count = WorkspaceBudget {
+        bytes: u64::MAX,
+        count: 2,
+    };
+    assert_eq!(ids(over_budget(all, count)), ["mid", "old"]);
 }

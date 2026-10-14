@@ -51,6 +51,28 @@ pub(crate) fn set_access_mode(path: &Path, mode: AccessMode) -> io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode.0))
 }
 
+/// Lets the owner list, enter and change the directory at `path` again (`0o700`) so that its
+/// entries can be removed, without following a final link. Used before removing a core-owned tree
+/// in which another program took the owner's write or search permission away.
+pub(crate) fn allow_owner_removal(path: &Path) -> io::Result<()> {
+    let path = std::ffi::CString::new(path.as_os_str().as_encoded_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "Invalid path"))?;
+    // SAFETY: `path` is a NUL-terminated string that outlives the call; AT_FDCWD resolves it as
+    // given and AT_SYMLINK_NOFOLLOW keeps a final link from being followed.
+    if unsafe {
+        libc::fchmodat(
+            libc::AT_FDCWD,
+            path.as_ptr(),
+            0o700,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    } != 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Replaces the access of an open file.
 pub(crate) fn set_file_access_mode(file: &File, mode: AccessMode) -> io::Result<()> {
     file.set_permissions(std::fs::Permissions::from_mode(mode.0))

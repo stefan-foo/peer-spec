@@ -49,6 +49,7 @@ pub(in crate::agent) fn execute(
             working_directory: &repository.working_directory,
             repository_root: &repository.root,
             capture: &capture,
+            workspace: None,
             scratch: &scratch,
             contract: if prepared.inputs.is_empty() {
                 ProtocolContract::Context
@@ -64,7 +65,7 @@ pub(in crate::agent) fn execute(
     let response = transport.request("thread/start", json!({
         "cwd":repository.working_directory, "model":configuration.model.model_id,
         "approvalPolicy":"never", "permissions":"peer-ask", "developerInstructions":INSTRUCTIONS,
-        "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(&repository.root, &capture, configuration, policy)?,
+        "runtimeWorkspaceRoots":super::policy::runtime_workspace_roots(&repository.root, &capture, None, configuration)?,
         "allowProviderModelFallback":false, "ephemeral":true
     }))?;
     super::policy::verify_thread(&response, configuration, &repository.working_directory)?;

@@ -61,25 +61,26 @@ pub(crate) use macos::{
 };
 #[cfg(unix)]
 pub(crate) use unix::{
-    ProcessTree, access_mode, canonicalize, contain_application_processes, create_child_directory,
-    create_directory_with, create_file, create_new_child_file, exit_signal, git_install_locations,
-    grants_group_or_other, inherit_access, is_executable, launch_outside_application_job,
-    link_count, modified_time, open_child, open_child_metadata, open_directory,
-    open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
-    read_directory, remove_child, reported_path, set_access_mode, set_file_access_mode,
+    ProcessTree, access_mode, allow_owner_removal, canonicalize, contain_application_processes,
+    create_child_directory, create_directory_with, create_file, create_new_child_file, exit_signal,
+    file_index, git_install_locations, grants_group_or_other, inherit_access, is_executable,
+    launch_outside_application_job, link_count, modified_time, open_child, open_child_metadata,
+    open_directory, open_directory_following, open_guarded, open_refusal, operating_system_release,
+    path_stat, read_directory, remove_child, reported_path, set_access_mode, set_file_access_mode,
     set_modified_time, sync_directory, sync_directory_path, unblock_child_exit_signal,
     user_folders,
 };
 #[cfg(windows)]
 pub(crate) use windows::{
     HELD_DIRECTORY_RENAME, NATIVE_TARGET_TRIPLE, ProcessTree, SOURCE_REPLACEMENT, access_mode,
-    canonicalize, codex_fallback, codex_locations, codex_relocation, contain_application_processes,
-    create_child_directory, create_directory_with, create_file, create_new_child_file, exchange,
-    exit_signal, filesystem_kind, git_install_locations, grants_group_or_other, inherit_access,
-    is_executable, is_sharing_violation, launch_outside_application_job, link_count, modified_time,
-    name_case, native_program_refusal, object_identity, open_child, open_child_metadata,
-    open_directory, open_directory_following, open_guarded, open_refusal, operating_system_release,
-    path_stat, read_directory, remove_child, rename_no_replace, rename_replace, reported_path,
+    allow_owner_removal, canonicalize, codex_fallback, codex_locations, codex_relocation,
+    contain_application_processes, create_child_directory, create_directory_with, create_file,
+    create_new_child_file, exchange, exit_signal, file_index, filesystem_kind,
+    git_install_locations, grants_group_or_other, inherit_access, is_executable,
+    is_sharing_violation, launch_outside_application_job, link_count, modified_time, name_case,
+    native_program_refusal, object_identity, open_child, open_child_metadata, open_directory,
+    open_directory_following, open_guarded, open_refusal, operating_system_release, path_stat,
+    read_directory, remove_child, rename_no_replace, rename_replace, reported_path,
     set_access_mode, set_file_access_mode, set_modified_time, sync_directory, sync_directory_path,
     unblock_child_exit_signal, user_folders,
 };
@@ -90,12 +91,6 @@ pub(crate) use windows::{
 pub(crate) use unix::symlink;
 #[cfg(all(test, windows))]
 pub(crate) use windows::symlink;
-
-/// The OS's index of an open file, for tests that compare file identities.
-#[cfg(all(test, unix))]
-pub(crate) use unix::file_index;
-#[cfg(all(test, windows))]
-pub(crate) use windows::file_index;
 
 /// Fixtures for unit tests that need OS-specific access modes, process checks or commands.
 #[cfg(all(test, unix))]
@@ -169,6 +164,24 @@ pub(crate) enum CodexRelocation {
         expect(dead_code, reason = "only Windows packages are version-stamped")
     )]
     Reresolve,
+}
+
+/// The OS sandbox Claude Code confines its commands with when Peer Spec lets it run them
+/// (SPEC-016 DD-08). Where none exists, Claude Code's commands run unconfined.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum CommandSandbox {
+    /// macOS Seatbelt, configured through Claude Code's `sandbox` settings.
+    Seatbelt,
+}
+
+/// The command sandbox Claude Code has on this OS. Windows has none: Claude Code 2.1.296 refuses
+/// its `sandbox` settings there ("the Windows sandbox is not active on this session"). Linux has
+/// no platform module yet (T1.6).
+pub(crate) fn command_sandbox() -> Option<CommandSandbox> {
+    match HOST_OS {
+        HostOs::Macos => Some(CommandSandbox::Seatbelt),
+        HostOs::Windows | HostOs::Linux => None,
+    }
 }
 
 /// Why the OS would not start a regular file directly as a native program.

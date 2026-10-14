@@ -1,40 +1,45 @@
-//! The versioned invocation contract of a Claude Code turn (SPEC-010 REQ-066.5, SCN-196, SCN-244).
+//! The versioned invocation contract of a Claude Code turn (SPEC-010 REQ-066.5, SPEC-016 DD-08).
 //!
-//! **Contract 1** (tested with Claude Code 2.1.293): one process per turn, started without a
-//! shell in the run's scratch directory with `TMPDIR`/`TEMP`/`TMP` there too (the shared process
-//! owner sets them), as
+//! **Contract 2** (proven with Claude Code 2.1.296 on Windows, SPEC-016 evidence "T7"): one
+//! process per turn, started without a shell in the turn's working directory (the context's
+//! workspace when the run holds one, else the repository context's working directory) with
+//! `TMPDIR`/`TEMP`/`TMP` in the run's scratch (the shared process owner sets them), as
 //!
 //! ```text
 //! claude -p --input-format stream-json --output-format stream-json --verbose
 //!   --include-partial-messages --permission-mode dontAsk --restricted --strict-mcp-config
-//!   --model <id> --effort <level> --tools Read,Grep,Glob
-//!   --add-dir <working directory> --add-dir <repository root> --add-dir <capture>
+//!   --model <id> --effort <level> --tools <the grant's tools>
+//!   --add-dir <repository root> --add-dir <capture>
 //!   --append-system-prompt <instructions> --json-schema <output schema>
-//!   --settings <{"permissions":{"deny":[Read(...) for each denied location]}}>
+//!   --settings <the grant's settings>
 //!   (--session-id <new uuid> | --resume <session id>)
 //! ```
 //!
 //! with `DISABLE_TELEMETRY=1` and `DISABLE_ERROR_REPORTING=1` added to the user's environment.
-//! `--restricted` removes every command-running tool and web fetch, ignores user, project and
-//! local settings files (their hooks, MCP servers and `env` blocks), confines the file tools to
-//! the working directories and refuses bypass permissions; `--strict-mcp-config` with no
-//! `--mcp-config` starts no MCP server. The tools are read-only, so a turn cannot write anywhere
-//! (E13). Managed settings still apply; what they add shows in `system/init` and refuses the turn
-//! (`stream::verify_init`).
+//! The [`Grant`] decides the tools and the settings. Every grant denies the policy's credential
+//! locations with `Read` rules (Claude Code applies them to its search tools too). Under
+//! `dontAsk` a tool call that no rule allows is refused, never asked, so the one `Edit` allow rule
+//! for the workspace confines Edit and Write to it; a junction inside the workspace, another case,
+//! an 8.3 short name or another separator spelling of a path outside it is refused (proven).
+//! `--restricted` stays in every grant: it removes the command-running tools that `--tools` does
+//! not name, ignores user, project and local settings files (their hooks, MCP servers and `env`
+//! blocks), confines the file tools to the working directories and refuses bypass permissions;
+//! `--strict-mcp-config` with no `--mcp-config` starts no MCP server. Managed settings still apply;
+//! what they add shows in `system/init` and refuses the turn (`stream::verify_init`).
 //!
 //! Never passed: `--bare` (it changes authentication), `--dangerously-skip-permissions`,
 //! `--no-session-persistence` (resuming depends on Claude Code's own session),
 //! `--fallback-model`. No authentication or configuration-location variable is set or removed
 //! (REQ-064.5).
 use crate::agent::policy::ContainmentPolicy;
+use crate::agent::providers::EditingMeans;
+use crate::platform::{self, CommandSandbox};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::Command;
 
 /// The version of this contract, recorded in each context's boundary.
-pub(in crate::agent) const CONTRACT_VERSION: u32 = 1;
-/// The tools a turn may use.
-pub(in crate::agent) const TOOLS: [&str; 3] = ["Read", "Grep", "Glob"];
+pub(in crate::agent) const CONTRACT_VERSION: u32 = 2;
 /// The permission mode every turn passes explicitly: anything not allowed is denied, never asked.
 pub(in crate::agent) const PERMISSION_MODE: &str = "dontAsk";
 
@@ -56,24 +61,102 @@ impl Session {
     }
 }
 
+/// What a Claude Code turn may change (SPEC-016 DD-08). Chosen per turn from the run's workspace
+/// and the user's "Allow Claude Code to run commands" setting, so a changed setting applies from
+/// the next turn: a session resumes with another tool set (proven), and the grant is not part of
+/// the context's boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::agent) enum Grant<'a> {
+    /// A run without a workspace (a project discussion): read-only file tools.
+    ReadOnly,
+    /// Edit and Write confined to the workspace; no command can delete or rename a file.
+    EditTools { workspace: &'a Path },
+    /// The edit tools and Bash. `sandbox` confines Bash's writes to the workspace and temporary
+    /// folders; without one (Windows) Bash runs unconfined, as the user accepted.
+    Commands {
+        workspace: &'a Path,
+        sandbox: Option<CommandSandbox>,
+    },
+}
+
+impl<'a> Grant<'a> {
+    /// The grant of a turn in `workspace` (if the run holds one) with the commands setting
+    /// `commands`, on this OS. `readable` are the folders added for reading only (the repository
+    /// and the capture).
+    pub(in crate::agent) fn for_turn(
+        workspace: Option<&'a Path>,
+        commands: bool,
+        readable: [&Path; 2],
+    ) -> Self {
+        Self::with_sandbox(workspace, commands, platform::command_sandbox(), readable)
+    }
+
+    /// [`Self::for_turn`] with the platform's command sandbox given. A sandbox denies writes to
+    /// the readable folders as a whole, so it cannot confine commands to a workspace that lies
+    /// inside one of them (a data directory inside the repository): such a turn keeps the edit
+    /// tools only, rather than leave the rest of that folder writable for commands.
+    fn with_sandbox(
+        workspace: Option<&'a Path>,
+        commands: bool,
+        sandbox: Option<CommandSandbox>,
+        readable: [&Path; 2],
+    ) -> Self {
+        match workspace {
+            None => Self::ReadOnly,
+            Some(workspace)
+                if commands
+                    && (sandbox.is_none()
+                        || !readable.iter().any(|folder| workspace.starts_with(folder))) =>
+            {
+                Self::Commands { workspace, sandbox }
+            }
+            Some(workspace) => Self::EditTools { workspace },
+        }
+    }
+
+    /// The exact tools `--tools` names and `system/init` must report.
+    pub(in crate::agent) fn tools(self) -> &'static [&'static str] {
+        match self {
+            Self::ReadOnly => &["Read", "Grep", "Glob"],
+            Self::EditTools { .. } => &["Read", "Grep", "Glob", "Edit", "Write"],
+            Self::Commands { .. } => &["Read", "Grep", "Glob", "Edit", "Write", "Bash"],
+        }
+    }
+
+    /// How the turn's agent can change its workspace. A read-only grant has no workspace, so its
+    /// means are never stated; it reports the narrowest.
+    pub(in crate::agent) fn editing_means(self) -> EditingMeans {
+        match self {
+            Self::ReadOnly | Self::EditTools { .. } => EditingMeans::EditTools,
+            Self::Commands {
+                sandbox: Some(_), ..
+            } => EditingMeans::ConfinedCommands,
+            Self::Commands { sandbox: None, .. } => EditingMeans::UnconfinedCommands,
+        }
+    }
+}
+
 /// Everything one turn's command line is built from.
 pub(in crate::agent) struct Invocation<'a> {
     pub executable: &'a Path,
     pub model: &'a str,
     pub effort: &'a str,
     pub session: &'a Session,
-    /// Readable directories besides the scratch working directory.
-    pub readable: [&'a Path; 3],
+    /// The repository root, readable besides the working directory.
+    pub repository: &'a Path,
+    /// The run's capture directory, readable besides the working directory.
+    pub capture: &'a Path,
     pub instructions: &'a str,
     pub schema: &'a Value,
     pub policy: &'a ContainmentPolicy,
+    pub grant: Grant<'a>,
 }
 
 impl Invocation<'_> {
     /// The command of the module documentation; the caller's process owner adds the working
     /// directory, the temporary-file variables and stdio.
     pub(in crate::agent) fn command(&self) -> Command {
-        let tools = TOOLS.join(",");
+        let tools = self.grant.tools().join(",");
         let mut command = Command::new(self.executable);
         command.args([
             "-p",
@@ -94,7 +177,7 @@ impl Invocation<'_> {
             "--tools",
             tools.as_str(),
         ]);
-        for directory in self.readable {
+        for directory in [self.repository, self.capture] {
             command.arg("--add-dir").arg(directory);
         }
         command
@@ -103,13 +186,47 @@ impl Invocation<'_> {
             .arg("--json-schema")
             .arg(self.schema.to_string())
             .arg("--settings")
-            .arg(settings(self.policy).to_string());
+            .arg(self.settings().to_string());
         match self.session {
             Session::New(id) => command.arg("--session-id").arg(id),
             Session::Resume(id) => command.arg("--resume").arg(id),
         };
         opt_out(&mut command);
         command
+    }
+
+    /// The inline `--settings` of the turn: the policy's `Read` deny rules; for a grant with a
+    /// workspace the `Edit` allow rule that confines Edit and Write to it (an `Edit` rule covers
+    /// Write, proven); without a command sandbox, `Bash` allowed outright; with one, Claude Code's
+    /// sandbox, required, allowing sandboxed commands only, with the repository and the capture
+    /// (added only for reading) denied for writes; [`Grant::for_turn`] never gives commands to a
+    /// workspace inside them.
+    fn settings(&self) -> Value {
+        let mut permissions = json!({"deny": read_rules(self.policy)});
+        let (Grant::EditTools { workspace } | Grant::Commands { workspace, .. }) = self.grant
+        else {
+            return json!({ "permissions": permissions });
+        };
+        let mut allow = vec![format!("Edit({}/**)", rule_path(workspace))];
+        if let Grant::Commands { sandbox: None, .. } = self.grant {
+            allow.push("Bash".into());
+        }
+        permissions["allow"] = json!(allow);
+        let mut settings = json!({ "permissions": permissions });
+        if let Grant::Commands {
+            sandbox: Some(CommandSandbox::Seatbelt),
+            ..
+        } = self.grant
+        {
+            settings["sandbox"] = json!({
+                "enabled": true,
+                "failIfUnavailable": true,
+                "autoAllowBashIfSandboxed": true,
+                "allowUnsandboxedCommands": false,
+                "filesystem": {"denyWrite": [self.repository, self.capture]},
+            });
+        }
+        settings
     }
 }
 
@@ -121,25 +238,22 @@ pub(in crate::agent) fn opt_out(command: &mut Command) {
         .env("DISABLE_ERROR_REPORTING", "1");
 }
 
-/// The inline `--settings` of a turn: one `Read` deny rule pair per denied location of the
-/// policy. Claude Code applies `Read` rules to its search tools too.
-pub(in crate::agent) fn settings(policy: &ContainmentPolicy) -> Value {
-    let denied: Vec<PathBuf> = match policy {
-        ContainmentPolicy::Initial => Vec::new(),
-        ContainmentPolicy::CredentialCatalog(catalog) => catalog.denied_reads.clone(),
-    };
-    let rules: Vec<String> = denied
+/// One `Read` deny rule pair per denied location of the policy. They are the part of a turn's
+/// settings that the context's boundary keeps.
+pub(in crate::agent) fn read_rules(policy: &ContainmentPolicy) -> Vec<String> {
+    policy
+        .denied_reads
         .iter()
         .flat_map(|path| {
             let rule = rule_path(path);
             [format!("Read({rule})"), format!("Read({rule}/**)")]
         })
-        .collect();
-    json!({"permissions": {"deny": rules}})
+        .collect()
 }
 
 /// `path` in Claude Code's rule form for an absolute path: `//` then the path with forward
-/// slashes; a Windows drive `C:\x` becomes `//c/x`.
+/// slashes; a Windows drive `C:\x` becomes `//c/x`. Rules are gitignore-style patterns, so the
+/// glob characters a folder name may hold (`*`, `?`, `[`, `]`) are escaped to match themselves.
 fn rule_path(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     let bytes = text.as_bytes();
@@ -148,28 +262,184 @@ fn rule_path(path: &Path) -> String {
     } else {
         text
     };
-    format!("/{}", posix.trim_end_matches('/'))
+    let mut rule = String::from("/");
+    for character in posix.trim_end_matches('/').chars() {
+        if matches!(character, '*' | '?' | '[' | ']') {
+            rule.push('\\');
+        }
+        rule.push(character);
+    }
+    rule
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
+
+    fn policy() -> ContainmentPolicy {
+        ContainmentPolicy {
+            denied_reads: vec![PathBuf::from("/home/a/.ssh")],
+        }
+    }
+
+    /// The argv of `grant`, with the repository `/repo` and the capture `/data/run/capture`.
+    fn argv(grant: Grant<'_>) -> Vec<String> {
+        let policy = policy();
+        let session = Session::New("s".into());
+        let schema = json!({});
+        Invocation {
+            executable: Path::new("claude"),
+            model: "m",
+            effort: "low",
+            session: &session,
+            repository: Path::new("/repo"),
+            capture: Path::new("/data/run/capture"),
+            instructions: "i",
+            schema: &schema,
+            policy: &policy,
+            grant,
+        }
+        .command()
+        .get_args()
+        .map(|argument| argument.to_string_lossy().into_owned())
+        .collect()
+    }
+
+    fn after<'a>(argv: &'a [String], flag: &str) -> &'a str {
+        let index = argv.iter().position(|argument| argument == flag).unwrap();
+        &argv[index + 1]
+    }
+
+    fn settings(argv: &[String]) -> Value {
+        serde_json::from_str(after(argv, "--settings")).unwrap()
+    }
 
     #[test]
     fn deny_rules_use_the_absolute_rule_form_on_every_os() {
         assert_eq!(rule_path(Path::new("/Users/a/.ssh")), "//Users/a/.ssh");
         assert_eq!(rule_path(Path::new(r"C:\Users\a\.aws")), "//c/Users/a/.aws");
-        let catalog =
-            ContainmentPolicy::CredentialCatalog(crate::agent::policy::CredentialCatalog {
-                denied_reads: vec![PathBuf::from("/home/a/.ssh")],
-            });
         assert_eq!(
-            settings(&catalog),
+            rule_path(Path::new(r"C:\Users\Bob [Work]\.ssh")),
+            r"//c/Users/Bob \[Work\]/.ssh"
+        );
+        assert_eq!(rule_path(Path::new("/home/a*b?/x")), r"//home/a\*b\?/x");
+        assert_eq!(
+            read_rules(&policy()),
+            ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"]
+        );
+    }
+
+    /// SPEC-016 DD-08: the edit-tools grant adds Edit and Write, allowed only inside the
+    /// workspace under `dontAsk`, and keeps `--restricted`; the repository and the capture are
+    /// added for reading only. Without a workspace the tools stay read-only.
+    #[test]
+    fn contract_2_argv_for_edit_tools() {
+        let workspace = Path::new("/data/agent-workspaces/c/specification");
+        let edit = argv(Grant::EditTools { workspace });
+        assert_eq!(after(&edit, "--permission-mode"), "dontAsk");
+        assert!(edit.iter().any(|a| a == "--restricted"));
+        assert!(edit.iter().any(|a| a == "--strict-mcp-config"));
+        assert_eq!(after(&edit, "--tools"), "Read,Grep,Glob,Edit,Write");
+        let added: Vec<&str> = edit
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| *a == "--add-dir")
+            .map(|(index, _)| edit[index + 1].as_str())
+            .collect();
+        assert_eq!(added, ["/repo", "/data/run/capture"]);
+        assert_eq!(
+            settings(&edit),
+            json!({"permissions": {
+                "deny": ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"],
+                "allow": ["Edit(//data/agent-workspaces/c/specification/**)"]}})
+        );
+        for forbidden in ["--bare", "--dangerously-skip-permissions"] {
+            assert!(!edit.iter().any(|a| a == forbidden), "{forbidden}");
+        }
+
+        let read_only = argv(Grant::ReadOnly);
+        assert_eq!(after(&read_only, "--tools"), "Read,Grep,Glob");
+        assert_eq!(
+            settings(&read_only),
             json!({"permissions": {"deny": ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"]}})
         );
+    }
+
+    /// SPEC-016 DD-08 as changed 2026-10-14: the commands grant keeps `--restricted` (Claude Code
+    /// 2.1.296 keeps a command tool that `--tools` names) and adds Bash. Without a command
+    /// sandbox (Windows) Bash is allowed outright and runs unconfined; with one (macOS) the
+    /// sandbox is required, only sandboxed commands run, and the repository and capture are
+    /// denied for writes. A workspace inside the repository (a data directory inside it) cannot
+    /// be confined that way, so it keeps the edit tools only.
+    #[test]
+    fn contract_2_argv_for_commands() {
+        let workspace = Path::new("/data/agent-workspaces/c/specification");
+        let unconfined = argv(Grant::Commands {
+            workspace,
+            sandbox: None,
+        });
+        assert!(unconfined.iter().any(|a| a == "--restricted"));
+        assert_eq!(after(&unconfined, "--permission-mode"), "dontAsk");
         assert_eq!(
-            settings(&ContainmentPolicy::Initial),
-            json!({"permissions": {"deny": []}})
+            after(&unconfined, "--tools"),
+            "Read,Grep,Glob,Edit,Write,Bash"
         );
+        let settings_unconfined = settings(&unconfined);
+        assert_eq!(
+            settings_unconfined["permissions"]["allow"],
+            json!(["Edit(//data/agent-workspaces/c/specification/**)", "Bash"])
+        );
+        assert!(settings_unconfined.get("sandbox").is_none());
+
+        let sandboxed = settings(&argv(Grant::Commands {
+            workspace,
+            sandbox: Some(CommandSandbox::Seatbelt),
+        }));
+        assert_eq!(
+            sandboxed["permissions"]["allow"],
+            json!(["Edit(//data/agent-workspaces/c/specification/**)"])
+        );
+        assert_eq!(
+            sandboxed["sandbox"],
+            json!({"enabled": true, "failIfUnavailable": true, "autoAllowBashIfSandboxed": true,
+                "allowUnsandboxedCommands": false,
+                "filesystem": {"denyWrite": ["/repo", "/data/run/capture"]}})
+        );
+        let readable = [Path::new("/repo"), Path::new("/data/run/capture")];
+        let inside = Path::new("/repo/.build/data/agent-workspaces/c/specification");
+        let seatbelt = Some(CommandSandbox::Seatbelt);
+        assert_eq!(
+            Grant::with_sandbox(Some(inside), true, seatbelt, readable),
+            Grant::EditTools { workspace: inside }
+        );
+        assert_eq!(
+            Grant::with_sandbox(Some(workspace), true, seatbelt, readable),
+            Grant::Commands {
+                workspace,
+                sandbox: seatbelt
+            }
+        );
+        // Unconfined commands confine nothing, so the workspace's place does not matter.
+        assert_eq!(
+            Grant::with_sandbox(Some(inside), true, None, readable),
+            Grant::Commands {
+                workspace: inside,
+                sandbox: None
+            }
+        );
+
+        assert_eq!(
+            Grant::for_turn(Some(workspace), false, readable),
+            Grant::EditTools { workspace }
+        );
+        assert_eq!(
+            Grant::for_turn(Some(workspace), true, readable),
+            Grant::Commands {
+                workspace,
+                sandbox: platform::command_sandbox()
+            }
+        );
+        assert_eq!(Grant::for_turn(None, true, readable), Grant::ReadOnly);
     }
 }

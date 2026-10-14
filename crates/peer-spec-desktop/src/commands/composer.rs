@@ -419,7 +419,7 @@ mod tests {
         );
         let request: SubmitRequest = serde_json::from_value(json!({
             "draft_id": "d", "draft_revision": 2, "submission_id": "s", "content_digest": "c",
-            "mode": "Post", "target_run": null, "choice": null, "refinement_id": null
+            "mode": "Post", "choice": null, "refinement_id": null
         }))
         .unwrap();
         assert_eq!(request.mode, SubmitMode::Post);

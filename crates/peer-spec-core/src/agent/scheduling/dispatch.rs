@@ -668,6 +668,15 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
                 bump_revision(&tx, id)?;
             }
             if settled == EditingJobState::WaitingForReview {
+                // Its revision runs in its place (SPEC-016 REQ-102.8); the job keeps waiting.
+                let revised: bool = tx.query_row(
+                    &format!("SELECT {REVISION_PENDING} FROM editing_jobs j WHERE j.id=?1"),
+                    [&job.job_id],
+                    |row| row.get(0),
+                )?;
+                if revised {
+                    continue;
+                }
                 tx.commit()?;
                 return Ok(HeadClaim::Wait);
             }
@@ -700,6 +709,20 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
         pause_queue(&tx, id, reason)?;
         tx.commit()?;
         return Ok(HeadClaim::Idle);
+    }
+    // A revision that settled in this pass without publishing hands the head back to the job it
+    // revised, which keeps waiting for review (SCN-332).
+    let waiting: bool = tx.query_row(
+        &format!(
+            "SELECT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=?1
+             AND j.mode!='ParallelSessions' AND j.state='WaitingForReview' AND NOT {REVISION_PENDING})"
+        ),
+        [id],
+        |row| row.get(0),
+    )?;
+    if waiting {
+        tx.commit()?;
+        return Ok(HeadClaim::Wait);
     }
     let Some(job) = view.jobs.iter().find(|j| {
         matches!(
@@ -769,7 +792,8 @@ pub(super) fn claim_head(state: &WriterSection<'_>, id: &str) -> Result<HeadClai
         return Ok(HeadClaim::Wait);
     }
     // Round-robin eligible specification heads; blocked review/recovery heads do not take turns.
-    let first: Option<String> = tx.query_row("SELECT e.specification_id FROM editing_specs e WHERE e.paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.state IN('Queued','NeedsResubmission') AND j.mode=e.effective_mode AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))) AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.mode!='ParallelSessions' AND j.state IN('Running','WaitingForReview','RecoveryRequired','Failed','Rejected','NeedsClarification')) AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id) AND NOT EXISTS(SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit') AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1",[],|r|r.get(0)).optional()?;
+    // A job waiting for review whose revision is pending does not hold its head (REQ-102.8).
+    let first: Option<String> = tx.query_row(&format!("SELECT e.specification_id FROM editing_specs e WHERE e.paused=0 AND EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.state IN('Queued','NeedsResubmission') AND j.mode=e.effective_mode AND (j.requires_job_id IS NULL OR EXISTS(SELECT 1 FROM editing_jobs p WHERE p.id=j.requires_job_id AND p.state IN('Applied','AlreadySatisfied')))) AND NOT EXISTS(SELECT 1 FROM editing_jobs j WHERE j.specification_id=e.specification_id AND j.mode!='ParallelSessions' AND (j.state IN('Running','RecoveryRequired','Failed','Rejected','NeedsClarification') OR (j.state='WaitingForReview' AND NOT {REVISION_PENDING}))) AND NOT EXISTS(SELECT 1 FROM source_reservations s WHERE s.specification_id=e.specification_id) AND NOT EXISTS(SELECT 1 FROM agent_reservations a JOIN agent_admissions i ON i.run_id=a.run_id WHERE a.specification_id=e.specification_id AND json_extract(i.input,'$.manifest.action.intent')='RequestEdit') AND NOT EXISTS(SELECT 1 FROM specifications s JOIN projects p ON p.id=s.project_id WHERE s.id=e.specification_id AND p.opened=0) ORDER BY e.last_dispatch_order,e.specification_id LIMIT 1"),[],|r|r.get(0)).optional()?;
     if first.as_deref().is_some_and(|first| first != id) {
         tx.commit()?;
         return Ok(HeadClaim::Wait);

@@ -753,6 +753,7 @@ impl From<core::ContainmentPolicyNotice> for ContainmentPolicyNotice {
 pub enum ContainmentProperty {
     DeniedReads,
     ScratchOnlyWrites,
+    WorkspaceOnlyWrites,
     NoNetwork,
     DisabledIntegrations,
 }
@@ -761,6 +762,7 @@ impl From<core::ContainmentProperty> for ContainmentProperty {
         match value {
             core::ContainmentProperty::DeniedReads => Self::DeniedReads,
             core::ContainmentProperty::ScratchOnlyWrites => Self::ScratchOnlyWrites,
+            core::ContainmentProperty::WorkspaceOnlyWrites => Self::WorkspaceOnlyWrites,
             core::ContainmentProperty::NoNetwork => Self::NoNetwork,
             core::ContainmentProperty::DisabledIntegrations => Self::DisabledIntegrations,
         }
@@ -1073,6 +1075,9 @@ mod tests {
             error: None,
             question_request: None,
             capture: core::AgentCaptureState::Pending,
+            excluded_files: Vec::new(),
+            discarded_files: Vec::new(),
+            workspace_notes: Vec::new(),
         }
     }
 

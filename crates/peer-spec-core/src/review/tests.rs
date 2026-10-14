@@ -2,7 +2,7 @@
 //! Completed run captures are fixtures; these tests do not claim live provider acceptance.
 use super::*;
 
-use super::test_support::ProposalFixture as Fixture;
+use super::test_support::{ProposalFixture as Fixture, ProposedEdit};
 
 #[test]
 fn accepted_atomic_replacement_preserves_unedited_discussion_after_restart() {
@@ -58,7 +58,10 @@ fn coherent_acceptance_preserves_exact_bytes_origin_history_and_idempotency() {
     let app = fixture.app();
     let proposal = fixture.propose(&app);
     assert_eq!(proposal.summary.conversation_id, fixture.conversation_id);
-    assert_eq!(proposal.files[0].before_source, "# Original\r\nCafé 🚀\r\n");
+    assert_eq!(
+        proposal.files[0].before_source.as_deref(),
+        Some("# Original\r\nCafé 🚀\r\n")
+    );
     assert!(matches!(
         app.accept_proposal(
             &proposal.summary.proposal_id,
@@ -114,15 +117,15 @@ fn rejection_and_revised_versions_never_rewrite_earlier_evidence_or_source() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let original = fixture.propose(&app);
-    let revised = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            Some(original.summary.proposal_id.clone()),
-            "Revised explanation",
-            fixture.edits(),
-        )
-        .unwrap();
+    let revised = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        Some(original.summary.proposal_id.clone()),
+        "Revised explanation",
+        fixture.edits(),
+    )
+    .unwrap();
     app.reject_proposal(
         &original.summary.proposal_id,
         &original.summary.group_digest,
@@ -154,7 +157,8 @@ fn rejection_and_revised_versions_never_rewrite_earlier_evidence_or_source() {
         "enabled: false\n"
     );
     assert!(matches!(
-        app.publish_run_proposal(
+        crate::review::test_support::publish_edits(
+            &app,
             &fixture.run_id,
             &original.summary.proposal_id,
             None,
@@ -201,55 +205,6 @@ fn unrelated_new_files_and_same_bytes_atomic_saves_allow_acceptance() {
             "enabled: true\n"
         );
     }
-}
-
-#[test]
-fn unsupported_paths_overlap_and_wrong_capture_are_rejected_before_publication() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    for name in ["../outside.md", "/tmp/outside.md", "created.md"] {
-        let mut edits = fixture.edits();
-        edits[0].relative_path = name.into();
-        assert!(
-            app.publish_run_proposal(
-                &fixture.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                None,
-                "Invalid path",
-                edits
-            )
-            .is_err()
-        );
-    }
-    let mut edits = fixture.edits();
-    edits.push(edits[0].clone());
-    assert!(
-        app.publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Overlap",
-            edits
-        )
-        .is_err()
-    );
-    let mut edits = fixture.edits();
-    edits[0].expected_revision = "wrong".into();
-    assert!(matches!(
-        app.publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Wrong base",
-            edits
-        ),
-        Err(WorkbenchError::Conflict(_))
-    ));
-    assert!(
-        app.list_proposals(&fixture.conversation_id, 0)
-            .unwrap()
-            .is_empty()
-    );
 }
 
 #[test]
@@ -349,7 +304,19 @@ fn external_edit_between_file_exchanges_keeps_partial_result_reserved_across_res
         std::fs::read_to_string(fixture.root.join("spec/README.md")).unwrap(),
         "# Revised\r\nCafé 🚀\r\n"
     );
-    let fresh = fixture.propose(&app);
+    let fresh = super::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Revise the retained text",
+        vec![ProposedEdit {
+            relative_path: "rules.yaml".into(),
+            expected_revision: crate::files::digest(b"external: retained\n"),
+            after_source: "enabled: true\n".into(),
+        }],
+    )
+    .unwrap();
     assert!(matches!(
         fixture.accept(&app, &fresh),
         Err(WorkbenchError::RecoveryRequired(_))
@@ -510,29 +477,45 @@ fn seed_native_inline_proposal_fixture() {
     println!("NATIVE_INLINE_PROPOSAL_FIXTURE={}", root.display());
 }
 
-/// Schema 23 keeps a local run's evidence and digest: its summary still serializes the original
-/// `run_id` field (retained evidence and admission inputs read it back), and its group digest is
-/// the original `proposal-group` encoding, distinct from a peer publication of the same content.
+/// A local run's summary still serializes the original `run_id` field (retained evidence and
+/// admission inputs read it back). From schema 28 its evidence records `entries` with kinds and
+/// its group digest is the `proposal-entries-group` encoding (SPEC-016 A2), distinct from a peer
+/// publication of the same content.
 #[test]
-fn a_local_run_proposal_keeps_its_evidence_shape_and_original_digest() {
+fn a_local_run_proposal_records_entries_under_the_entries_digest_domain() {
     let fixture = Fixture::new();
     let app = fixture.app();
     let detail = fixture.propose(&app);
     let summary = serde_json::to_value(&detail.summary).unwrap();
     assert_eq!(summary["run_id"].as_str(), detail.summary.origin.run_id());
     assert!(summary.get("publication").is_none());
+    let evidence: serde_json::Value = serde_json::from_str(
+        &fixture
+            .database()
+            .query_row(
+                "SELECT evidence FROM proposals WHERE id=?1",
+                [&detail.summary.proposal_id],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(evidence.get("replacements").is_none());
+    assert_eq!(evidence["entries"][0]["kind"], "Modified");
     let proposal = persistence::load(&fixture.database(), &detail.summary.proposal_id).unwrap();
-    let mut encoder = crate::digest::DigestEncoder::new("proposal-group");
+    assert_eq!(proposal.shape, EvidenceShape::Entries);
+    let mut encoder = crate::digest::DigestEncoder::new("proposal-entries-group");
     encoder
         .text(&proposal.summary.proposal_id)
         .optional_text(proposal.summary.predecessor_id.as_deref())
+        .text("local_run")
         .text(proposal.summary.origin.run_id().unwrap())
         .text(&proposal.summary.conversation_id)
         .text(&proposal.summary.specification_id)
         .text(&proposal.summary.rationale)
         .text(&proposal.root_identity);
     encode_inventory(&mut encoder, &proposal.inventory);
-    encode_replacements(&mut encoder, &proposal.replacements);
+    encode_entries(&mut encoder, &proposal.entries);
     assert_eq!(encoder.finish(), proposal.summary.group_digest);
     let mut peer = proposal.clone();
     peer.summary.origin = ProposalOrigin::PeerPublication {
@@ -545,8 +528,41 @@ fn a_local_run_proposal_keeps_its_evidence_shape_and_original_digest() {
             operation: uuid::Uuid::nil().to_string(),
         },
     };
-    assert_ne!(group_digest(&peer), proposal.summary.group_digest);
+    assert_ne!(group_digest(&peer).unwrap(), proposal.summary.group_digest);
     let decoded: ProposalSummary =
         serde_json::from_value(serde_json::to_value(&peer.summary).unwrap()).unwrap();
     assert_eq!(decoded.origin, peer.summary.origin);
+}
+
+/// A peer's agent edit addresses each file once by its canonical path: two spellings of one file
+/// (`./README.md`, `README.md`) are refused as overlapping, and a redundant spelling is recorded
+/// as the canonical path.
+#[test]
+fn a_peer_edit_addresses_each_file_once_by_its_canonical_path() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let base = files::digest(&std::fs::read(fixture.root.join("spec/README.md")).unwrap());
+    let edit = |relative_path: &str, text: &str| RemoteEdit {
+        relative_path: relative_path.into(),
+        kind: RemoteEditKind::Modified,
+        base_digest: Some(base.clone()),
+        after_source: Some(text.into()),
+    };
+    let twice = prepare_peer_publication(
+        &app.core,
+        &fixture.specification_id,
+        "Edit the README",
+        &[edit("./README.md", "# A\n"), edit("README.md", "# B\n")],
+    );
+    assert!(matches!(twice, Err(WorkbenchError::InvalidInput(_))));
+    let Ok(PeerPreparation::Ready(prepared)) = prepare_peer_publication(
+        &app.core,
+        &fixture.specification_id,
+        "Edit the README",
+        &[edit("./README.md", "# A\n")],
+    ) else {
+        panic!("the edit was not prepared");
+    };
+    assert_eq!(prepared.entries[0].relative_path, "README.md");
+    assert_eq!(prepared.inventory[0].relative_path, "README.md");
 }
