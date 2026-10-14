@@ -1,14 +1,6 @@
 //! Immutable proposal evidence and independent source-operation outcomes.
 use serde::{Deserialize, Serialize};
 
-/// Agent-authored replacement text references a captured source revision, never an absolute path.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProposedEdit {
-    pub relative_path: String,
-    pub expected_revision: String,
-    pub after_source: String,
-}
-
 /// A decision does not resolve its originating conversation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
@@ -310,15 +302,18 @@ impl Entry {
         }
     }
 
-    /// The before and after digests of a `Modified` entry. Callers that handle only modifications
-    /// (sending an edit to a host, refinement) refuse the other kinds with this error.
+    /// The before and after digests of a `Modified` entry; any other kind is an inconsistent
+    /// record (callers match the kind first, or read evidence that holds only modifications).
     pub(super) fn modified_digests(&self) -> Result<(&str, &str), crate::WorkbenchError> {
         match self.kind {
             EntryKind::Modified => Ok((self.before()?, self.after()?)),
-            EntryKind::Added | EntryKind::Deleted => Err(crate::WorkbenchError::Conflict(format!(
-                "{} is an added or deleted file, which this action does not support yet.",
-                self.relative_path
-            ))),
+            EntryKind::Added | EntryKind::Deleted => {
+                Err(crate::WorkbenchError::RecoveryRequired(format!(
+                    "The {} entry {} is not a modification.",
+                    self.kind.name(),
+                    self.relative_path
+                )))
+            }
         }
     }
 

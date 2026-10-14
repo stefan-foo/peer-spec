@@ -6,6 +6,14 @@ use crate::spec_path::SpecPath;
 use serde_json::json;
 use std::path::PathBuf;
 
+/// One file's new text for [`publish_edits`], made from the file at `expected_revision`.
+#[derive(Clone, Debug)]
+pub(crate) struct ProposedEdit {
+    pub relative_path: String,
+    pub expected_revision: String,
+    pub after_source: String,
+}
+
 pub(crate) struct ProposalFixture {
     pub(crate) root: PathBuf,
     pub(crate) specification_id: String,
