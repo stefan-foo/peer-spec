@@ -72,23 +72,38 @@
   color: var(--text-3);
 }
 
+/* A long command wraps to two lines at most; the whole label is the tooltip. */
 .agent-work-line li code {
+  display: -webkit-box;
   flex: 1 1 160px;
   min-width: 0;
+  overflow: hidden;
   font: 11.5px var(--font-family-mono);
   line-height: 1.5;
   color: var(--text);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-.agent-work-line li[data-thought] .agent-work-text {
+/*
+ * Reasoning summaries and the interim message are quiet text rows of the same stream, with the same
+ * type size as the steps: thoughts are tertiary, the agent's own words secondary.
+ */
+.agent-work-line .agent-work-text {
   flex: 1 1 100%;
   min-width: 0;
-  margin: 4px 0;
+  margin: 0;
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
   line-height: 1.45;
   color: var(--text-3);
+  user-select: text;
+}
+
+.agent-work-line li[data-interim] .agent-work-text {
+  color: var(--color-text-secondary);
 }
 
 .agent-work-response {

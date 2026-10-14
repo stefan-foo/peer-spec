@@ -24,7 +24,7 @@ export function WorkLine({ run }: { run: AgentRun }) {
       window.clearInterval(timer);
     };
   }, [active]);
-  const model = workLineModel(run.status, evidence?.steps ?? null, now);
+  const model = workLineModel(run.status, evidence?.steps ?? null, now, run.provisional_text);
   const failure = evidence?.failure ?? null;
   if (!model.visible && failure === null) return null;
   return (
@@ -55,7 +55,7 @@ export function WorkLine({ run }: { run: AgentRun }) {
                     ) : (
                       <>
                         <span className="agent-work-verb">{step.verb}</span>
-                        <code>{step.label}</code>
+                        <code title={step.label}>{step.label}</code>
                       </>
                     )}
                     {step.completion !== null && <small>{step.completion}</small>}
@@ -68,6 +68,11 @@ export function WorkLine({ run }: { run: AgentRun }) {
                   </li>
                 );
               })}
+              {model.interim !== null && (
+                <li data-interim="true">
+                  <p className="agent-work-text">{model.interim}</p>
+                </li>
+              )}
             </ol>
           )}
         </details>

@@ -42,4 +42,15 @@ describe("work evidence disclosure", () => {
     expect(query(first, "pre").textContent).toBe("Exit status: 0");
     view.unmount();
   });
+
+  it("lists the interim message as the newest quiet row of the stream while the turn runs", () => {
+    evidence.steps = [step("Command", "rg invariant", "Exit status: 0")];
+    const view = mount(h(WorkLine, { run: { ...run, provisional_text: "I’ll inspect the repository." } }));
+    const rows = view.container.querySelectorAll("li");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]?.textContent).toBe("I’ll inspect the repository.");
+    expect(rows[1]?.hasAttribute("data-live")).toBe(false);
+    expect(view.container.querySelector(".agent-run-provisional")).toBeNull();
+    view.unmount();
+  });
 });

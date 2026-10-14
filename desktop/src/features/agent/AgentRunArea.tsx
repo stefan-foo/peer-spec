@@ -100,7 +100,8 @@ export function AgentRunArea({
           )}
           <WorkLine run={shown} />
           <WorkspaceResult run={shown} />
-          {shown.provisional_text !== "" && shown.status !== "Completed" && (
+          {/* While the turn runs the work line carries the interim text as its newest row. */}
+          {!active && shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}
           <RunFailure run={shown} />
