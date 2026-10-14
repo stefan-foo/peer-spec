@@ -60,21 +60,30 @@ fn post(app: &Workbench, fixture: &ProposalFixture, text: &str) {
 
 /// Starts a turn of `intent` on the discussion's latest message and waits for the fake's question.
 fn start(app: &Workbench, fixture: &ProposalFixture, intent: AgentActionIntent) -> AgentRun {
-    let conversation = &fixture.conversation_id;
-    let trigger = app.latest_human_message(conversation).unwrap().unwrap();
-    let run = app
-        .begin_agent_action(
-            conversation,
-            &id(),
-            app.read_conversation(conversation).unwrap().message_version,
-            &trigger.id,
-            intent,
-            None,
-        )
-        .unwrap();
+    let run = begin(app, fixture, intent, None);
     await_run(app, &run.run_id, |run| {
         run.status == AgentRunStatus::WaitingForAnswers
     })
+}
+
+/// Admits a turn of `intent` on the discussion's latest message, refining `refinement` if given.
+fn begin(
+    app: &Workbench,
+    fixture: &ProposalFixture,
+    intent: AgentActionIntent,
+    refinement: Option<&str>,
+) -> AgentRun {
+    let conversation = &fixture.conversation_id;
+    let trigger = app.latest_human_message(conversation).unwrap().unwrap();
+    app.begin_agent_action(
+        conversation,
+        &id(),
+        app.read_conversation(conversation).unwrap().message_version,
+        &trigger.id,
+        intent,
+        refinement,
+    )
+    .unwrap()
 }
 
 /// Runs a turn of `intent` to its end; `reply` is the fake's answer, a JSON edit script for
@@ -85,7 +94,11 @@ fn turn(
     intent: AgentActionIntent,
     reply: serde_json::Value,
 ) -> AgentRun {
-    let run = start(app, fixture, intent);
+    answer(app, start(app, fixture, intent), reply)
+}
+
+/// Answers the fake's question of the waiting `run` with `reply` and runs it to its end.
+fn answer(app: &Workbench, run: AgentRun, reply: serde_json::Value) -> AgentRun {
     let request = run.question_request.unwrap();
     let draft = app
         .read_agent_question_draft(&run.run_id, &request.request_id)
@@ -375,6 +388,181 @@ fn scn_331_a_moved_target_blocks_reapplying_the_pending_proposal() {
             .summary
             .status,
         ProposalStatus::Pending
+    );
+}
+
+/// REQ-102.6 (review finding T8): deciding an older proposal of the context that the workspace no
+/// longer carries is noted for the next turn but leaves the carried pending proposal carried: the
+/// next turn continues on it and names it as predecessor.
+#[test]
+fn deciding_an_older_proposal_keeps_the_carried_one() {
+    let (fixture, app, first) = pending(serde_json::json!([
+        {"path": "README.md", "text": "# First\r\n"}
+    ]));
+    let older = proposal_of(&app, &first);
+    std::fs::write(fixture.root.join("spec/README.md"), "# Edited by hand\r\n").unwrap();
+    post(&app, &fixture, "Continue");
+    let second = request_edit(
+        &app,
+        &fixture,
+        serde_json::json!({"write": [{"path": "rules.yaml", "text": "enabled: true\n"}]}),
+    );
+    let carried = proposal_of(&app, &second);
+    assert_eq!(carried.predecessor_id, None);
+
+    app.reject_proposal(
+        &older.proposal_id,
+        &older.group_digest,
+        &older.base_revision,
+    )
+    .unwrap();
+    let marked = record(&fixture, &first.context_id).unwrap();
+    assert_eq!(marked.settled, SettledState::Collected);
+    assert_eq!(
+        marked.proposal_id.as_deref(),
+        Some(carried.proposal_id.as_str())
+    );
+    post(&app, &fixture, "And the design");
+
+    let third = request_edit(
+        &app,
+        &fixture,
+        serde_json::json!({"write": [{"path": "notes.md", "text": "# Notes\n"}]}),
+    );
+    assert!(third.workspace_notes.contains(&WorkspaceNote::Rejected {
+        proposal_id: older.proposal_id.clone()
+    }));
+    let revised = proposal_of(&app, &third);
+    assert_eq!(
+        revised.predecessor_id.as_deref(),
+        Some(carried.proposal_id.as_str())
+    );
+    assert_eq!(revised.affected_paths, ["notes.md", "rules.yaml"]);
+}
+
+/// Runs a Request edit turn that refines `proposal_id`, answering with `reply`.
+fn refine(
+    app: &Workbench,
+    fixture: &ProposalFixture,
+    proposal_id: &str,
+    reply: serde_json::Value,
+) -> AgentRun {
+    let run = begin(
+        app,
+        fixture,
+        AgentActionIntent::RequestEdit,
+        Some(proposal_id),
+    );
+    let run = await_run(app, &run.run_id, |run| {
+        run.status == AgentRunStatus::WaitingForAnswers
+    });
+    answer(app, run, reply)
+}
+
+/// A first proposal that wrote README.md and added adrs/004-x.md, revised by a second turn that
+/// also enabled the rules, so the first is no longer the one the workspace carries.
+fn revised() -> (ProposalFixture, Workbench, String) {
+    let (fixture, app, first) = pending(serde_json::json!([
+        {"path": "README.md", "text": "# First\r\n"},
+        {"path": "adrs/004-x.md", "text": "# Decision\n"}
+    ]));
+    let older = proposal_of(&app, &first).proposal_id;
+    post(&app, &fixture, "Enable the rules too");
+    let second = request_edit(
+        &app,
+        &fixture,
+        serde_json::json!({"write": [{"path": "rules.yaml", "text": "enabled: true\n"}]}),
+    );
+    assert_eq!(
+        proposal_of(&app, &second).predecessor_id.as_deref(),
+        Some(older.as_str())
+    );
+    post(&app, &fixture, "Go back to the first version");
+    (fixture, app, older)
+}
+
+/// REQ-102.9 (T9): refining a proposal the workspace no longer carries resets the workspace to
+/// the specification with that proposal's entries applied before the turn; the carried revision's
+/// other edits are not kept.
+#[test]
+fn refining_applies_entries_into_the_workspace() {
+    let (fixture, app, older) = revised();
+    let refined = refine(
+        &app,
+        &fixture,
+        &older,
+        serde_json::json!({"write": [{"path": "notes.md", "text": "# Notes\n"}]}),
+    );
+    assert!(
+        refined.workspace_notes.contains(&WorkspaceNote::Reapplied {
+            proposal_id: older.clone(),
+            paths: vec!["README.md".into(), "adrs/004-x.md".into()],
+        }),
+        "{:?}",
+        refined.workspace_notes
+    );
+    assert_eq!(workspace_text(&app, &refined, "README.md"), "# First\r\n");
+    assert_eq!(
+        workspace_text(&app, &refined, "rules.yaml"),
+        "enabled: false\n"
+    );
+    assert_eq!(
+        proposal_of(&app, &refined).affected_paths,
+        ["README.md", "adrs/004-x.md", "notes.md"]
+    );
+}
+
+/// REQ-102.9 (T9): a refinement whose target the person changed since is refused before the
+/// provider starts, naming the changed file; nothing is published.
+#[test]
+fn refining_is_refused_when_a_target_moved() {
+    let (fixture, app, older) = revised();
+    std::fs::write(fixture.root.join("spec/README.md"), "# Edited by hand\r\n").unwrap();
+    let run = begin(&app, &fixture, AgentActionIntent::RequestEdit, Some(&older));
+    let ended = finish(&app, &run.run_id);
+    assert_eq!(ended.status, AgentRunStatus::Failed, "{ended:?}");
+    let error = ended.error.unwrap_or_default();
+    assert!(
+        error.contains("cannot be refined") && error.contains("README.md"),
+        "{error}"
+    );
+    assert!(app.agent_run_proposal(&run.run_id).unwrap().is_none());
+}
+
+/// REQ-102.9 (T9): the refined result names the refined proposal as predecessor, here a rejected
+/// one, and does not note that it may contain rejected edits.
+#[test]
+fn refinement_names_the_refined_proposal_as_predecessor() {
+    let (fixture, app, first) = pending(serde_json::json!([
+        {"path": "README.md", "text": "# First\r\n"}
+    ]));
+    let rejected = proposal_of(&app, &first);
+    app.reject_proposal(
+        &rejected.proposal_id,
+        &rejected.group_digest,
+        &rejected.base_revision,
+    )
+    .unwrap();
+    post(&app, &fixture, "Keep the title but enable the rules");
+    let refined = refine(
+        &app,
+        &fixture,
+        &rejected.proposal_id,
+        serde_json::json!({"write": [{"path": "rules.yaml", "text": "enabled: true\n"}]}),
+    );
+    let published = proposal_of(&app, &refined);
+    assert_eq!(
+        published.predecessor_id.as_deref(),
+        Some(rejected.proposal_id.as_str())
+    );
+    assert_eq!(published.affected_paths, ["README.md", "rules.yaml"]);
+    assert!(
+        !refined
+            .workspace_notes
+            .iter()
+            .any(|note| matches!(note, WorkspaceNote::MayContainRejected { .. })),
+        "{:?}",
+        refined.workspace_notes
     );
 }
 

@@ -561,6 +561,54 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core refinement`; `pwsh scr
 
 Depends on T8.
 
+Status (fix pass 2 + T9), 2026-10-14: implemented. The owner above was wrong: `agent/refinement.rs` is prompt
+refinement. The work is in `capture.rs`, `workspace.rs` and `output.rs`. The capture records every entry kind of the
+selected proposal (`RefinementSource` gains `kind` and optional revisions; old evidence reads as `Modified`).
+`FrozenInput::refinement_entries` passes those entries as `refine` to `workspace::prepare_turn`, which resets the copy
+to the specification with them applied, or refuses the turn with "The proposal cannot be refined because these files
+changed: …". `workspace::plan` names the selected proposal as predecessor whatever its state, and never notes a
+selected proposal as `MayContainRejected`. This restores the explicit-refinement predecessor rule. Reconciliation
+already had its own workspace (owner `Reconciliation(run_id)`, fresh sync) and the scope check on derived entries (T3,
+T8). Its Done-when test is the existing `scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion`
+(`agent/scheduling/tests.rs`); no separately named test was added. The refinement tests are in
+`agent/workspace_lifecycle_tests.rs`.
+
+The same pass fixed the T3–T8 review findings:
+- Derivation never deletes a non-text or oversized base file.
+- A file replaced by a folder is excluded (`FileFolderSwap`), and preview refuses it with a named Conflict.
+- Claude Code commands are withheld when a command sandbox could not confine a workspace inside a read-only folder.
+  `denyWrite` always names both folders.
+- Instruction files are read without following links, and denied reads are skipped.
+- Claude rule paths escape glob characters.
+- Unchanged live files are not read again: the base records a stamp per file.
+- Derivation runs only after the replay and stop checks.
+- Over-budget removal re-checks `!context_run_live`.
+- `note_decision` marks only the record's own proposal.
+
+Legacy code removed:
+- `publish_run_proposal`, `PreparedProposal` and `prepare_publication` (review), and `RunManifest.sources`.
+- The capture's specification copy. Sources come from the workspace base.
+- `RESULT_V2_POLICY_VERSION` and the v1 receipt.
+
+Kept for display of stored data: the `Exchange` serde defaults, `StoredEntry::Replacement` and `ScratchOnlyWrites`.
+
+Validation (Windows):
+- `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- agent:: review:: conversations::deletion storage_maintenance repository`
+  ran: 545 passed, 7 failed. Six of the failures were fixture fallout and were fixed, then re-run: they pass.
+  - The fixture's run folder is restored.
+  - The capture test that read the specification moved to `workspace_tests` as
+    `an_unreadable_specification_entry_fails_preparation`.
+  - A review test's second proposal now names the current revisions.
+- The seventh failure, `a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session`, already failed at
+  HEAD on Windows and was not fixed. It expects `ProviderEnforced` as the weakest label. With the commands setting on
+  by default (T7), Windows Bash is `NotSandboxed`.
+- Passed:
+  - `--test agent_runs`: 5 passed, 6 ignored.
+  - `-p peer-spec-ffi --lib --no-run`: built.
+  - `python scripts/check-platform-boundary.py`.
+- Not run: the macOS Claude sandbox case, which is unit-tested only through `Grant::with_sandbox`. The desktop crate
+  was not built.
+
 ### T10 — Revert (M)
 
 Owner: `review.rs` (`revert_proposal`, `proposal_revertibility`, per-path composition), `review/persistence.rs`
