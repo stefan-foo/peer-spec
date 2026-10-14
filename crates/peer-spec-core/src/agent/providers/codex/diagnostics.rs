@@ -194,6 +194,7 @@ mod tests {
                 policy::base_overrides(),
                 &root.join("capture"),
                 &repository,
+                None,
                 &root.join("scratch"),
                 &configuration,
                 &containment,
@@ -212,11 +213,11 @@ mod tests {
             let runtime_workspace_roots = policy::runtime_workspace_roots(
                 &repository,
                 &root.join("capture"),
+                None,
                 &configuration,
-                &containment,
             )
             .unwrap();
-            let result = transport.request("thread/start",json!({"cwd":cwd,"model":configuration.model.model_id,"approvalPolicy":"never","permissions":"peer-ask","developerInstructions":crate::agent::continuity::instructions(&containment),"runtimeWorkspaceRoots":runtime_workspace_roots,"allowProviderModelFallback":false,"ephemeral":false}));
+            let result = transport.request("thread/start",json!({"cwd":cwd,"model":configuration.model.model_id,"approvalPolicy":"never","permissions":"peer-ask","developerInstructions":crate::agent::continuity::DEVELOPER_INSTRUCTIONS,"runtimeWorkspaceRoots":runtime_workspace_roots,"allowProviderModelFallback":false,"ephemeral":false}));
             eprintln!(
                 "Attempt {attempt}: {:.3}s, thread setup {}",
                 started.elapsed().as_secs_f64(),

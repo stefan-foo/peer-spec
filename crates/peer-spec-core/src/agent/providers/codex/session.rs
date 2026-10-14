@@ -528,15 +528,15 @@ impl TurnSession {
             let guard = state
                 .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-            steering::complete(
-                &guard.store.connection,
+            steering::settle(
+                &guard,
+                &run.run_id,
                 &request_id,
                 AgentSteeringStatus::Uncertain,
                 Some(
-                    "Codex did not acknowledge steering within 30 seconds. This request will not be resent.",
+                    "Codex did not acknowledge this message within 30 seconds. It will not be resent.",
                 ),
             )?;
-            persistence::publish_run(&guard, &run.run_id)?;
             self.steering = SteeringState::Idle;
         }
         let expired: Vec<u64> = self
@@ -580,13 +580,13 @@ impl TurnSession {
         let guard = state
             .writer()
             .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-        steering::complete(
-            &guard.store.connection,
+        steering::settle(
+            &guard,
+            &run.run_id,
             &request_id,
             AgentSteeringStatus::Rejected,
-            Some("The turn ended before the selected skills were prepared. No steering was sent."),
-        )?;
-        persistence::publish_run(&guard, &run.run_id)
+            Some("The turn ended before the selected skills were prepared. Nothing was sent."),
+        )
     }
 
     fn finish_if_settled(
@@ -694,13 +694,13 @@ impl TurnSession {
                 let guard = state
                     .writer()
                     .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-                steering::complete(
-                    &guard.store.connection,
+                steering::settle(
+                    &guard,
+                    &run.run_id,
                     &request_id,
                     AgentSteeringStatus::Rejected,
                     Some(&error.to_string()),
                 )?;
-                persistence::publish_run(&guard, &run.run_id)?;
             }
         }
         Ok(())
@@ -771,9 +771,7 @@ impl TurnSession {
             let (status, detail) = if frame.error.is_some() {
                 (
                     AgentSteeringStatus::Rejected,
-                    Some(
-                        "Codex rejected steering; the turn may have completed. The comment remains posted.",
-                    ),
+                    Some("Codex did not take this message; its turn may have ended."),
                 )
             } else if frame.result.as_ref().and_then(|v| v["turnId"].as_str()) == self.turn_id() {
                 (AgentSteeringStatus::Delivered, None)
@@ -781,15 +779,14 @@ impl TurnSession {
                 (
                     AgentSteeringStatus::Uncertain,
                     Some(
-                        "Codex returned an unexpected steering identity; this request will not be resent.",
+                        "Codex returned an unexpected turn for this message. It will not be resent.",
                     ),
                 )
             };
             let guard = state
                 .writer()
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
-            steering::complete(&guard.store.connection, &request_id, status, detail)?;
-            persistence::publish_run(&guard, &run.run_id)?;
+            steering::settle(&guard, &run.run_id, &request_id, status, detail)?;
             return Ok(true);
         }
         if frame.id != Some(json!(self.start_id)) {
@@ -816,8 +813,17 @@ impl TurnSession {
                 .map_err(|_| unavailable("Workbench storage is unavailable."))?;
             let transaction = state.store.connection.unchecked_transaction()?;
             continuity::acknowledged(&transaction, run, capture)?;
-            steering::register(&transaction, run, &self.thread_id, &acknowledged_turn_id)?;
+            let listed = steering::record_session(
+                &transaction,
+                run,
+                &[],
+                &self.thread_id,
+                &acknowledged_turn_id,
+            )?;
             transaction.commit()?;
+            if listed {
+                crate::agent::publish_follow_ups(&state, &run.conversation_id)?;
+            }
         }
         self.acknowledge(acknowledged_turn_id);
         // Steering can be admitted from now on; look once instead of waiting for the fallback.

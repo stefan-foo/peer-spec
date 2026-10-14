@@ -175,6 +175,7 @@ struct StorageSettingsView: View {
     private func title(_ category: StorageCategory) -> String {
         switch category {
         case .agentRuns: "Agent run files"
+        case .agentWorkspaces: "Agent workspaces"
         case .temporaryFiles: "Provider temporary files"
         case .savedHistory: "Saved source and images"
         case .database: "Discussions and history"

@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EntityCache } from "../../app/entityCache";
 import { click, mount, query } from "../../components/mountForTest";
 import { CommandError } from "../../ipc/host";
-import { reviewDocuments, reviewPresentation, reviewRow } from "./reviewFixtures";
+import {
+  noRevert,
+  reviewDocuments,
+  reviewPresentation,
+  reviewRow,
+  wholeFile,
+  wholeFilePresentation,
+} from "./reviewFixtures";
 import { ReviewStore } from "./reviewStore";
 import { SpecificationReview } from "./specificationReview";
 import { useReaderReview } from "./useReaderReview";
@@ -31,6 +38,7 @@ describe("reader decision failure", () => {
       list: () => Promise.resolve([reviewRow(presentation)]),
       latest: () => Promise.resolve(null),
       presentation: () => Promise.resolve(presentation),
+      ...noRevert,
       decide,
     });
     const collector = new SpecificationReview("spec", cache, reviews, {
@@ -83,13 +91,16 @@ describe("held review key decisions", () => {
     vi.useRealTimers();
   });
 
-  async function mountReader(decide: ReturnType<typeof vi.fn>) {
+  async function mountReader(
+    decide: ReturnType<typeof vi.fn>,
+    presentation = reviewPresentation("p1", "c1", [{ path: "requirements.md", spans: [2, 4] }]),
+  ) {
     const cache = new EntityCache();
-    const presentation = reviewPresentation("p1", "c1", [{ path: "requirements.md", spans: [2, 4] }]);
     const reviews = new ReviewStore(cache, {
       list: () => Promise.resolve([reviewRow(presentation)]),
       latest: () => Promise.resolve(null),
       presentation: () => Promise.resolve(presentation),
+      ...noRevert,
       decide: decide as never,
     });
     const collector = new SpecificationReview("spec", cache, reviews, {
@@ -144,6 +155,35 @@ describe("held review key decisions", () => {
     });
     expect(decide).not.toHaveBeenCalled();
     expect(mounted.container.textContent).toContain("Decision undone");
+    mounted.unmount();
+  });
+
+  it("steps over a whole-file block and holds its acceptance as that block", async () => {
+    vi.useFakeTimers();
+    const decide = vi.fn(() => Promise.reject(new Error("refused")));
+    const { mounted, review } = await mountReader(
+      decide,
+      wholeFilePresentation([
+        wholeFile("Deleted", "notes.md", { blockId: "rename" }),
+        wholeFile("Added", "guide.md", { blockId: "rename", renamedFrom: "notes.md" }),
+      ]),
+    );
+    // One rename is one block: it is the only step, and its kind and names are on the bar.
+    act(() => {
+      review().step(1);
+    });
+    expect(mounted.container.textContent).toContain("Change 1 of 1");
+    expect(mounted.container.textContent).toContain("Renamed from notes.md");
+    act(() => {
+      review().decideFocused("accept");
+    });
+    expect(mounted.container.textContent).toContain("Accepting change in guide.md");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5_000);
+    });
+    expect(decide).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ kind: "acceptBlock", relativePath: "guide.md", blockId: "rename" }),
+    );
     mounted.unmount();
   });
 

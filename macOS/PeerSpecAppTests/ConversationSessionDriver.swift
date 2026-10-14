@@ -1095,7 +1095,7 @@ struct ConversationSessionDriver {
         for index in 1...51 {
             draft = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                 title: "Paged inline Send", body: "Posted context \(index)")
-            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: draft.id, draftRevision: draft.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: draft.id, draftRevision: draft.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil))
             draft = try await workbench.readDraft(draftId: draft.id)
         }
         let paged = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
@@ -1573,7 +1573,7 @@ struct ConversationSessionDriver {
             let draft = try await workbench.startChatDraft(specificationId: specification.id, draftId: UUID().uuidString)
             let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                 title: "Discussion \(index)", body: "Created in position \(index).")
-            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil))
             created.append(draft.id)
         }
         let workspace = ConversationWorkspace(workbench: workbench, changes: changes)
@@ -1681,7 +1681,7 @@ struct ConversationSessionDriver {
             }
             let saved = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
                 title: "\(inline ? "Inline" : "Global") discussion \(index + 1)", body: "Posted review comment \(index + 1)")
-            let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: saved.id, draftRevision: saved.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil))
             let conversation = try await workbench.readConversation(conversationId: receipt.conversationId)
             if inline { inlines.append(conversation) } else { globals.append(conversation) }
         }
@@ -1737,7 +1737,7 @@ struct ConversationSessionDriver {
         let oldReceipt = try await workbench.readConversation(conversationId: globals[51].id)
         let replyDraft = try await workbench.startReplyDraft(conversationId: oldReceipt.id, draftId: UUID().uuidString)
         let reply = try await workbench.saveDraft(draftId: replyDraft.id, expectedRevision: replyDraft.revision, title: replyDraft.title, body: "New concern")
-        _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: reply.id, draftRevision: reply.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+        _ = try await workbench.submitAndAct(request: SubmitRequest(draftId: reply.id, draftRevision: reply.revision, submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil))
         await session.loadMessages(after: 0)
         session.applyResolutionReceipt(oldReceipt)
         guard session.conversation?.resolved == false else { fatalError("late bulk receipts must preserve newer reopened state") }
@@ -1813,8 +1813,8 @@ struct ConversationSessionDriver {
         let posted = try await workbench.saveDraft(draftId: initial.id, expectedRevision: initial.revision, title: "Follow-ups", body: "Initial message")
         let receipt = try await workbench.submitAndAct(request: SubmitRequest(
             draftId: posted.id, draftRevision: posted.revision, submissionId: UUID().uuidString,
-            contentDigest: SubmissionDigest.hex(body: posted.body, mode: .post, targetRun: nil),
-            mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            contentDigest: SubmissionDigest.hex(body: posted.body, mode: .post),
+            mode: .post, choice: nil, refinementId: nil))
         let draft = try await workbench.startReplyDraft(conversationId: receipt.conversationId, draftId: UUID().uuidString)
         let session = ConversationSession(workbench: workbench, draft: draft, agentSettings: settings)
         let runID = UUID().uuidString
@@ -2118,7 +2118,7 @@ struct ConversationSessionDriver {
                 draftRevision: pagedDraft.revision,
                 submissionId: UUID().uuidString,
                 contentDigest: "fixture",
-                mode: .post, targetRun: nil, choice: nil, refinementId: nil
+                mode: .post, choice: nil, refinementId: nil
             ))
             pagedDraft = try await workbench.readDraft(draftId: pagedDraft.id)
         }
@@ -2269,7 +2269,7 @@ struct ConversationSessionDriver {
         )
         let deletionReceipt = try await reopened.submitAndAct(request: SubmitRequest(
             draftId: deletionDraft.id, draftRevision: deletionDraft.revision, submissionId: UUID().uuidString,
-            contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil
+            contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil
         ))
         var deletionSibling = try await reopened.startReplyDraft(
             conversationId: deletionReceipt.conversationId, draftId: UUID().uuidString

@@ -19,7 +19,6 @@ fn ask(app: &Workbench, chat: &str) -> AgentRun {
             submission_id: uuid::Uuid::new_v4().to_string(),
             content_digest: crate::files::digest(draft.body.as_bytes()),
             mode: crate::agent::SubmitMode::Ask,
-            target_run: None,
             choice: None,
             refinement_id: None,
         })
@@ -103,6 +102,7 @@ fn one_session_orders_asks_and_edits_without_coalescing_and_routes_answers() {
         &fixture.root.join("state"),
         &second.run_id,
         claimed.1,
+        None,
         &Cancellation::new(),
         &|| Ok(()),
     )

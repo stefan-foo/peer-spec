@@ -108,7 +108,7 @@ enum DiscussionDeletionChecks {
         let postedInput = try await workbench.saveDraft(draftId: postedDraft.id, expectedRevision: postedDraft.revision,
                                                        title: "Posted discussion", body: "Original comment")
         let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: postedDraft.id, draftRevision: postedInput.revision,
-            submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            submissionId: UUID().uuidString, contentDigest: "fixture", mode: .post, choice: nil, refinementId: nil))
         let postedWorkspace = ConversationWorkspace(workbench: workbench, changes: changes)
         await postedWorkspace.load(specificationID: opened.id)
         guard let postedSession = postedWorkspace.sessions[postedDraft.id] else { fatalError("missing posted editor") }

@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
 
+import { ClaudeCommandsRow } from "./ClaudeCommandsRow";
 import { IntegrationSwitchRow } from "./IntegrationSwitchRow";
 import { ProtectionStatus } from "./ProtectionStatus";
 import { SettingsRow } from "./SettingsRow";
@@ -46,6 +47,7 @@ export function AgentSafetySettings(): ReactElement {
         />
         <IntegrationSwitchRow label="Plugins" field="plugins_enabled" info={pluginsInfo} runsOutsideSandbox />
         <IntegrationSwitchRow label="Skills" field="skills_enabled" info={skillsInfo} />
+        <ClaudeCommandsRow />
         <SettingsRow label="Web search" info={webSearchInfo}>
           <span className="settings-secondary">Follows your Codex configuration</span>
         </SettingsRow>

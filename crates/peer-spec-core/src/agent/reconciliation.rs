@@ -104,10 +104,14 @@ pub(super) fn execute(
     };
     let (run, input, directory, lease) = prepared;
     let (_sender, receiver) = mpsc::sync_channel(4);
+    // The attempt's fresh context gets its own workspace, synchronized at preparation (SPEC-016
+    // DD-02 step 4); it has no record to reserve before then.
+    let owner = super::workspace::WorkspaceOwner::Reconciliation(run.run_id.clone());
     super::prepare_run(
         state.clone(),
         run,
         input,
+        Some(owner),
         directory,
         lease,
         cancellation.clone(),

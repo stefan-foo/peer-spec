@@ -13,7 +13,7 @@ pub(super) struct PreparedPreview {
     pub digest: String,
     pub changed_paths: Vec<String>,
     pub previous_operation_id: Option<String>,
-    pub remaining: Vec<Replacement>,
+    pub remaining: Vec<Entry>,
     pub accepted_block_count: u64,
     pub automatic_run_id: Option<String>,
 }
@@ -56,14 +56,32 @@ pub(super) fn prepare_checked(
         .as_ref()
         .filter(|op| op.status == SourceOperationStatus::Applied)
         .and_then(|op| op.remaining.as_ref())
-        .unwrap_or(&proposal.replacements);
+        .unwrap_or(&proposal.entries);
     let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity))?;
     let mut application = proposal.clone();
     application.inventory.clear();
-    application.replacements.clear();
+    application.entries.clear();
     let mut changed_paths = Vec::new();
     for replacement in remaining {
         let relative = SpecPath::parse(&replacement.relative_path)?;
+        match replacement.kind {
+            EntryKind::Modified => {}
+            EntryKind::Added => {
+                // The bytes to install are retained; the target's absence is checked with every
+                // other target by `target_inventory` below.
+                persistence::object(directory, replacement.after()?)?;
+                application.entries.push(replacement.clone());
+                continue;
+            }
+            EntryKind::Deleted => {
+                application
+                    .inventory
+                    .push(unchanged_deleted_target(&root, proposal, replacement)?);
+                application.entries.push(replacement.clone());
+                continue;
+            }
+        }
+        let (before_digest, after_digest) = replacement.modified_digests()?;
         let current = files::read_verified_file_with_cancellation(
             &root,
             &relative,
@@ -71,8 +89,8 @@ pub(super) fn prepare_checked(
             &Cancellation::new(),
         )?;
         let digest = files::digest(&current.bytes);
-        let base = persistence::object(directory, &replacement.before_digest)?;
-        let proposed = persistence::object(directory, &replacement.after_digest)?;
+        let base = persistence::object(directory, before_digest)?;
+        let proposed = persistence::object(directory, after_digest)?;
         let decode = |bytes| {
             String::from_utf8(bytes).map_err(|_| {
                 WorkbenchError::Conflict(format!(
@@ -90,7 +108,7 @@ pub(super) fn prepare_checked(
                 )),
                 reconciliation_eligible: error.eligible,
             })?;
-        if digest != replacement.before_digest {
+        if digest != before_digest {
             changed_paths.push(replacement.relative_path.clone());
         }
         let after_digest = files::digest(after.as_bytes());
@@ -102,11 +120,11 @@ pub(super) fn prepare_checked(
             identity: current.identity,
             size: current_source.len(),
         });
-        application.replacements.push(Replacement {
-            relative_path: replacement.relative_path.clone(),
-            before_digest: digest,
+        application.entries.push(Entry::modified(
+            replacement.relative_path.clone(),
+            digest,
             after_digest,
-        });
+        ));
     }
     if target_inventory(&root, &application)? != application.inventory {
         return Err(WorkbenchError::Conflict(
@@ -130,38 +148,117 @@ pub(super) fn prepare_checked(
     })
 }
 
-/// `digest-v2` binding a reviewed preview: the group digest, the previous operation, and the
-/// affected files' current entries and recalculated replacements.
+/// A `Deleted` entry's target as review saw it: its current bytes and identity must be those the
+/// proposal recorded. A changed target is a conflict under every policy and never relocated, so
+/// it is not eligible for reconciliation either (SPEC-016 REQ-104.1).
+fn unchanged_deleted_target(
+    root: &File,
+    proposal: &Proposal,
+    entry: &Entry,
+) -> Result<SourceEntry, WorkbenchError> {
+    let recorded = proposal
+        .inventory
+        .iter()
+        .find(|source| source.relative_path == entry.relative_path)
+        .ok_or_else(|| {
+            WorkbenchError::RecoveryRequired(format!(
+                "{} has no recorded target to delete.",
+                entry.relative_path
+            ))
+        })?;
+    let current = files::read_verified_file_with_cancellation(
+        root,
+        &SpecPath::parse(&entry.relative_path)?,
+        files::TEXT_LIMIT,
+        &Cancellation::new(),
+    )?;
+    let digest = files::digest(&current.bytes);
+    if digest != entry.before()? || current.identity != recorded.identity {
+        return Err(WorkbenchError::Conflict(format!(
+            "{} changed after it was proposed for deletion.",
+            entry.relative_path
+        )));
+    }
+    Ok(SourceEntry {
+        relative_path: entry.relative_path.clone(),
+        digest,
+        identity: current.identity,
+        size: current.bytes.len(),
+    })
+}
+
+/// `digest-v2` binding a reviewed preview: the group digest, the previous operation, the current
+/// entries of the `Modified` and `Deleted` targets, the entries with their kinds, and the paths
+/// of the `Added` targets, whose absence the preview observed (SPEC-016 A2).
 fn acceptance_digest(group_digest: &str, previous: Option<&str>, application: &Proposal) -> String {
     let mut encoder = crate::digest::DigestEncoder::new("acceptance-preview");
     encoder.text(group_digest).optional_text(previous);
     super::encode_inventory(&mut encoder, &application.inventory);
-    super::encode_replacements(&mut encoder, &application.replacements);
+    super::encode_entries(&mut encoder, &application.entries);
+    let absent: Vec<&str> = application
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::Added)
+        .map(|entry| entry.relative_path.as_str())
+        .collect();
+    encoder.list(&absent, |encoder, path| {
+        encoder.text(path);
+    });
     encoder.finish()
 }
 
 impl PreparedPreview {
     /// Restricts application to one validated block, retaining the full remaining exact result.
+    /// A selection naming one half of a rename is refused: a rename is one block.
     pub(super) fn select(
         &mut self,
         objects: &ObjectStore,
         selection: Option<(&str, &str)>,
     ) -> Result<(), WorkbenchError> {
         let directory = objects.directory();
+        let entries = &self.proposal.entries;
+        let pairs = super::blocks::rename_pairs(entries);
         let mut application = Vec::new();
         let mut remaining = Vec::new();
         let mut selected = false;
-        for replacement in &self.proposal.replacements {
-            let before =
-                String::from_utf8(persistence::object(directory, &replacement.before_digest)?)
-                    .map_err(|_| {
-                        WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
-                    })?;
-            let after =
-                String::from_utf8(persistence::object(directory, &replacement.after_digest)?)
-                    .map_err(|_| {
-                        WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into())
-                    })?;
+        for (index, replacement) in entries.iter().enumerate() {
+            if replacement.kind != EntryKind::Modified {
+                let group = super::blocks::whole_file_group(&pairs, index);
+                let members: Vec<&Entry> = group.iter().map(|&member| &entries[member]).collect();
+                // A rename pair is one block, counted at its first entry.
+                let counted = u64::from(group[0] == index);
+                match selection {
+                    None => {}
+                    Some((path, id))
+                        if members.iter().any(|member| member.relative_path == path) =>
+                    {
+                        if id != super::blocks::whole_file_block_id(&members) {
+                            let half = members.len() == 2
+                                && members.iter().any(|member| {
+                                    super::blocks::whole_file_block_id(&[member]) == id
+                                });
+                            return Err(WorkbenchError::Conflict(if half {
+                                "A rename is accepted as one block.".into()
+                            } else {
+                                "This block changed after review. Refresh the suggestion.".into()
+                            }));
+                        }
+                        selected = true;
+                    }
+                    Some(_) => {
+                        remaining.push(replacement.clone());
+                        continue;
+                    }
+                }
+                application.push(replacement.clone());
+                self.accepted_block_count += counted;
+                continue;
+            }
+            let (before_digest, after_digest) = replacement.modified_digests()?;
+            let before = String::from_utf8(persistence::object(directory, before_digest)?)
+                .map_err(|_| WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into()))?;
+            let after = String::from_utf8(persistence::object(directory, after_digest)?)
+                .map_err(|_| WorkbenchError::RecoveryRequired("Invalid preview UTF-8.".into()))?;
             let blocks = super::blocks::compute(&before, &after)?;
             if let Some((path, id)) = selection {
                 if path != replacement.relative_path {
@@ -180,17 +277,17 @@ impl PreparedPreview {
                 );
                 let digest = files::digest(applied.as_bytes());
                 objects.install(&digest, applied.as_bytes())?;
-                application.push(Replacement {
-                    relative_path: path.into(),
-                    before_digest: replacement.before_digest.clone(),
-                    after_digest: digest.clone(),
-                });
-                if digest != replacement.after_digest {
-                    remaining.push(Replacement {
-                        relative_path: path.into(),
-                        before_digest: digest,
-                        after_digest: replacement.after_digest.clone(),
-                    });
+                application.push(Entry::modified(
+                    path.into(),
+                    before_digest.to_owned(),
+                    digest.clone(),
+                ));
+                if digest != after_digest {
+                    remaining.push(Entry::modified(
+                        path.into(),
+                        digest,
+                        after_digest.to_owned(),
+                    ));
                 }
                 selected = true;
                 self.accepted_block_count += 1;
@@ -209,20 +306,46 @@ impl PreparedPreview {
                 .iter()
                 .any(|r| r.relative_path == entry.relative_path)
         });
-        self.proposal.replacements = application;
+        self.proposal.entries = application;
         self.remaining = remaining;
         Ok(())
     }
 }
 
-/// Rechecks only affected regular files; unrelated documents never enter application validation.
+/// Rechecks only affected files; unrelated documents never enter application validation. Returns
+/// the current entries of the `Modified` and `Deleted` targets, in entry order, and fails unless
+/// every `Added` target is absent (SCN-317). The one exception is a case-only rename: an `Added`
+/// path that opens the target of a `Deleted` entry of the same proposal whose path differs only in
+/// letter case, which the `Deleted` step moves aside first (REQ-104.1, REQ-104.3).
 pub(super) fn target_inventory(
     root: &File,
     proposal: &Proposal,
 ) -> Result<Vec<SourceEntry>, WorkbenchError> {
-    proposal
-        .replacements
+    // A file replaced by a folder of the same name cannot be installed: every step addresses a
+    // path as one kind of entry. Derivation leaves such changes out; a proposal from elsewhere
+    // is refused here rather than failing on the file in place of the folder.
+    for added in proposal
+        .entries
         .iter()
+        .filter(|entry| entry.kind == EntryKind::Added)
+    {
+        if let Some(deleted) = proposal.entries.iter().find(|deleted| {
+            deleted.kind == EntryKind::Deleted
+                && added
+                    .relative_path
+                    .strip_prefix(deleted.relative_path.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        }) {
+            return Err(WorkbenchError::Conflict(format!(
+                "{}: the proposal replaces the file {} with a folder of the same name, which cannot be applied.",
+                added.relative_path, deleted.relative_path
+            )));
+        }
+    }
+    let inventory = proposal
+        .entries
+        .iter()
+        .filter(|entry| entry.kind != EntryKind::Added)
         .map(|replacement| {
             let relative = SpecPath::parse(&replacement.relative_path)?;
             if platform::link_count(&files::open_relative(root, &relative, false)?)? != 1 {
@@ -244,7 +367,34 @@ pub(super) fn target_inventory(
                 size: file.bytes.len(),
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, WorkbenchError>>()?;
+    for added in proposal
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::Added)
+    {
+        let relative = SpecPath::parse(&added.relative_path)?;
+        let existing = match files::open_relative(root, &relative, false) {
+            Err(WorkbenchError::NotFound(_)) => continue,
+            Err(error) => return Err(error),
+            Ok(file) => files::identity(&file)?,
+        };
+        let renamed = proposal.entries.iter().any(|deleted| {
+            deleted.kind == EntryKind::Deleted
+                && SpecPath::parse(&deleted.relative_path)
+                    .is_ok_and(|path| path.same_entry(&relative, platform::NameCase::Insensitive))
+                && inventory.iter().any(|current| {
+                    current.relative_path == deleted.relative_path && current.identity == existing
+                })
+        });
+        if !renamed {
+            return Err(WorkbenchError::Conflict(format!(
+                "{}: a file now exists at this path.",
+                added.relative_path
+            )));
+        }
+    }
+    Ok(inventory)
 }
 
 /// Previews a retained proposal against current source. `previous` and `records` were read for
@@ -277,7 +427,7 @@ pub(super) fn detail(
                 && previous.status == SourceOperationStatus::Applied
                 && let Some(remaining) = previous.remaining
             {
-                pending.replacements = remaining;
+                pending.entries = remaining;
             }
             let mut detail = persistence::detail(directory, pending, records)?;
             detail.acceptance_diagnostic = Some(format!("Cannot apply this suggestion: {error}"));
@@ -285,3 +435,7 @@ pub(super) fn detail(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "preview_tests.rs"]
+mod tests;

@@ -5,8 +5,11 @@ import type {
   ProposalPresentation,
   ProposalRow,
   ProposalStatus,
+  ProposalSummary,
+  Revertibility,
 } from "../../generated/bindings";
 import type { DisplayedProposal } from "../../ipc/review";
+import { entryChangeCounts } from "./reviewEntries";
 
 /**
  * Wording for the core's typed proposal presentation (`ProposalPresentationText.swift`). The core
@@ -21,6 +24,30 @@ export const statusLabels: Readonly<Record<ProposalStatus, string>> = {
   Rejected: "Rejected",
   Conflicted: "Conflict",
 };
+
+/** The state of a suggestion as a person reads it: "Reverted" once an accepted Revert undoes it. */
+export function proposalStateLabel(summary: Pick<ProposalSummary, "status" | "reverted_by">): string {
+  return summary.reverted_by === null || summary.reverted_by === undefined
+    ? statusLabels[summary.status]
+    : "Reverted";
+}
+
+/** Whether Revert applies: the suggestion was accepted and no accepted Revert undoes it now. */
+export function canOfferRevert(summary: Pick<ProposalSummary, "status" | "reverted_by">): boolean {
+  return summary.status === "Accepted" && (summary.reverted_by ?? null) === null;
+}
+
+/** The core's reason Revert is disabled (A12), or `null` while the suggestion can be reverted. */
+export function revertibilityReason(revertibility: Revertibility): string | null {
+  if (revertibility === "Revertible") return null;
+  if (revertibility === "MissingEvidence")
+    return "Can’t revert: the saved copy of the earlier text is missing";
+  if (revertibility === "NotApplied") return "Nothing to revert: no file was changed";
+  if (revertibility === "NotAvailableHere") return "Only the host can revert";
+  if (revertibility === "Unsettled")
+    return "Can’t revert yet: this change is still being applied or needs recovery";
+  return `Can’t revert: ${revertibility.Changed.files.join(", ")} changed after this was applied`;
+}
 
 const blockerTexts: Readonly<Record<DecisionBlocker, string>> = {
   AlreadyDecided: "This suggestion has already been accepted or rejected.",
@@ -61,10 +88,10 @@ export function fileCount(count: number): string {
  * are the displayed evidence's blocks, the changes Accept all takes (and the acceptance digest binds).
  */
 export function acceptAllLabel(detail: ProposalDetail): string {
-  const changed = detail.files.filter((file) => file.blocks.length > 0);
-  const changes = changed.reduce((total, file) => total + file.blocks.length, 0);
+  const counts = entryChangeCounts(detail);
+  const changes = counts.reduce((total, file) => total + file.count, 0);
   if (changes < 2) return "Accept all";
-  const files = changed.length > 1 ? ` in ${fileCount(changed.length)}` : "";
+  const files = counts.length > 1 ? ` in ${fileCount(counts.length)}` : "";
   return `Accept all ${String(changes)} changes${files}`;
 }
 

@@ -1,19 +1,17 @@
-//! One idempotent command posts a draft and acts on it: post only, ask, request edits or steer
-//! (REQ-054.1, 054.6, 054.7; R-07, REV-24; design §5.2).
+//! One idempotent command posts a draft and acts on it: post only, ask or request edits
+//! (REQ-054.1, 054.6, 054.7; R-07, REV-24; design §5.2). Steering a running turn is a follow-up
+//! (`queue_follow_up` with `steer`, SPEC-016 DD-13a), never a posted message.
 //!
 //! Identity: the interface chooses a `submission_id` (a UUID) and a `content_digest` of what it
 //! submits (opaque to the core, at most 128 printable ASCII characters). The submission identity
-//! is also the identity of what the submission starts: the run of a new turn, the queued editing
-//! job (`run_id == job_id == submission_id`, the queue's admission key) and the steering request.
+//! is also the identity of what the submission starts: the run of a new turn or the queued editing
+//! job (`run_id == job_id == submission_id`, the queue's admission key).
 //!
 //! - The same identity and digest return the stored [`SubmitReceipt`]; nothing is posted twice.
 //! - The same identity with another digest (or another draft) fails with
 //!   [`WorkbenchError::InvalidInput`] (SCN-205).
 //! - A new identity for a draft revision that is no longer the draft's head fails with
 //!   [`WorkbenchError::Conflict`], so the interface posts the current text (R-07, SCN-164).
-//! - A steering target that has ended starts a new turn only when the request allows it
-//!   ([`SubmitAction::StartedNewTurn`]); otherwise [`WorkbenchError::SteeringTargetEnded`]
-//!   refuses and the draft is kept (SCN-206).
 //! - An `Agent` submission follows the specification's effective editing mode: Parallel sessions
 //!   start a turn; Sequential sessions and Single worker admit into the durable queue
 //!   ([`SubmitAction::Queued`], or [`SubmitAction::ReplacedQueued`] when it replaces the chat's
@@ -21,7 +19,7 @@
 //!   needs new editing admission fails with [`WorkbenchError::ModeChangePending`] and the draft is
 //!   kept (SCN-249). `Ask` is never queued. Run now stays `run_queued_edit_now`.
 //!
-//! The receipt, the posted message, the draft clearing and the run, job or steering identity are
+//! The receipt, the posted message, the draft clearing and the run or job identity are
 //! written in one transaction; every refusal rolls all of them back. After
 //! [`WorkbenchError::OutcomeUnknown`] the interface calls [`Workbench::submission_receipt`] before
 //! submitting again; `None` means nothing was posted.
@@ -29,7 +27,6 @@ use super::{
     Admitted, AgentActionIntent, AgentChoice, CapturedRequest, PendingStart, TurnPreparation,
     capture, persistence,
     scheduling::{Enqueued, QueuedRequest},
-    steering::{self, PreparedSteering, SteeringAdmission},
 };
 use crate::{Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -57,9 +54,6 @@ pub enum SubmitMode {
     Ask,
     /// Request edits under the specification's effective editing mode.
     Agent,
-    /// Steer `target_run` with the posted message. When the target has ended, start a new turn
-    /// with the target's action only if `allow_new_turn`.
-    Steer { allow_new_turn: bool },
 }
 
 /// One submission of a saved draft revision; see the module documentation.
@@ -75,10 +69,6 @@ pub struct SubmitRequest {
     pub submission_id: String,
     pub content_digest: String,
     pub mode: SubmitMode,
-    /// The run to steer; required for `Steer`, refused otherwise.
-    #[serde(deserialize_with = "required_option")]
-    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
-    pub target_run: Option<String>,
     /// The provider choice of a started or queued turn; refused for `Post`.
     #[serde(deserialize_with = "required_option")]
     #[cfg_attr(feature = "specta", specta(type = Option<AgentChoice>))]
@@ -89,17 +79,18 @@ pub struct SubmitRequest {
     pub refinement_id: Option<String>,
 }
 
-/// Why a submission started a turn other than the one it asked for.
+/// Why a follow-up sent now started a turn other than the one it asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum TurnStartReason {
-    /// The steering target had ended and the request allowed a new turn.
+    /// The turn it was to steer had ended, so it started the next one.
     SteeringTargetEnded,
 }
 
-/// What a committed submission did besides posting. Run, job and steering identities equal the
-/// submission identity, except `Steered::run_id`, which is the steered run (the steering request
-/// is identified by the submission identity).
+/// What a committed submission (or a follow-up sent now) did besides posting. Run, job and
+/// steering identities equal the submission identity, except `Steered::run_id`, which is the
+/// steered run (the steering request is identified by the submission identity). Only a follow-up
+/// steers, or starts the next turn for one that ended.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub enum SubmitAction {
@@ -154,20 +145,6 @@ impl SubmitRequest {
                 "A submission needs a content digest of 1–128 printable ASCII characters.".into(),
             ));
         }
-        match (&self.mode, &self.target_run) {
-            (SubmitMode::Steer { .. }, Some(target)) => crate::conversations::valid_id(target)?,
-            (SubmitMode::Steer { .. }, None) => {
-                return Err(WorkbenchError::InvalidInput(
-                    "Steering needs the run to steer.".into(),
-                ));
-            }
-            (_, Some(_)) => {
-                return Err(WorkbenchError::InvalidInput(
-                    "Only steering names a target run.".into(),
-                ));
-            }
-            (_, None) => {}
-        }
         if let Some(refinement) = &self.refinement_id {
             crate::conversations::valid_id(refinement)?;
             if self.mode != SubmitMode::Agent {
@@ -183,13 +160,6 @@ impl SubmitRequest {
         }
         Ok(())
     }
-}
-
-/// The result of one writer attempt of [`Workbench::submit_and_act`].
-enum Committed {
-    Done(SubmitReceipt),
-    /// The steering target ended after the preparation; prepare a turn and try again.
-    NeedsTurn,
 }
 
 /// What must happen after the commit.
@@ -225,38 +195,16 @@ impl Workbench {
             let reads = self.core.reads()?;
             crate::conversations::required_draft(&reads, &request.draft_id)?.owner()?
         };
-        let mut needs_turn = match request.mode {
-            SubmitMode::Post => false,
-            SubmitMode::Ask | SubmitMode::Agent => true,
-            SubmitMode::Steer { allow_new_turn } => {
-                allow_new_turn && self.steering_target_ended(&request)?
-            }
-        };
         // Preparation (repository walk, templates, settings, cached discovery) runs without the
-        // writer. A steering target that ends between preparation and commit needs one retry.
-        for _ in 0..2 {
-            let turn = needs_turn.then(|| {
-                TurnPreparation::prepare(
-                    &self.core,
-                    capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
-                    request.choice.clone(),
-                )
-            });
-            let steering = match (&request.mode, &request.target_run) {
-                (SubmitMode::Steer { .. }, Some(target)) => {
-                    Some(PreparedSteering::prepare(&self.core, target)?)
-                }
-                _ => None,
-            };
-            match self.commit_submission(&request, turn, steering.as_ref())? {
-                Committed::Done(receipt) => return Ok(receipt),
-                Committed::NeedsTurn => needs_turn = true,
-            }
-        }
-        Err(WorkbenchError::RecoveryRequired(
-            "The steering target changed twice while the submission was prepared. Submit again."
-                .into(),
-        ))
+        // writer.
+        let turn = (request.mode != SubmitMode::Post).then(|| {
+            TurnPreparation::prepare(
+                &self.core,
+                capture::AdmissionContext::prepare_for_owner(&self.core, &owner),
+                request.choice.clone(),
+            )
+        });
+        self.commit_submission(&request, turn)
     }
 
     /// The stored receipt of `submission_id`, read after any submission that holds the writer
@@ -280,25 +228,13 @@ impl Workbench {
             .transpose()
     }
 
-    /// Whether the steering target of `request` has reached a terminal status (read pool).
-    fn steering_target_ended(&self, request: &SubmitRequest) -> Result<bool, WorkbenchError> {
-        let Some(target) = &request.target_run else {
-            return Ok(false);
-        };
-        let reads = self.core.reads()?;
-        Ok(persistence::load(&reads, target)?.is_some_and(|run| {
-            !run.status.is_active() && run.status != super::AgentRunStatus::Queued
-        }))
-    }
-
-    /// One writer attempt: replays a stored receipt, or posts, acts, records the receipt and
+    /// The writer section: replays a stored receipt, or posts, acts, records the receipt and
     /// commits, then publishes and starts what the submission admitted.
     fn commit_submission(
         &self,
         request: &SubmitRequest,
         turn: Option<TurnPreparation>,
-        steering: Option<&PreparedSteering>,
-    ) -> Result<Committed, WorkbenchError> {
+    ) -> Result<SubmitReceipt, WorkbenchError> {
         let state = self.writer()?;
         if request.mode != SubmitMode::Post {
             persistence::recover_published(&state)?;
@@ -308,7 +244,7 @@ impl Workbench {
             rusqlite::TransactionBehavior::Immediate,
         )?;
         if let Some(receipt) = stored_receipt(&transaction, request)? {
-            return Ok(Committed::Done(receipt));
+            return Ok(receipt);
         }
         let reused: bool = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM submissions WHERE id=?1)
@@ -339,7 +275,6 @@ impl Workbench {
         let message_version =
             crate::conversations::required_conversation(&transaction, &posted.conversation_id)?
                 .message_version;
-        let turn_prepared = turn.is_some();
         let mut turn = turn;
         let mut act = |intent: AgentActionIntent, refinement: Option<&str>| {
             self.act(
@@ -362,47 +297,6 @@ impl Workbench {
                 )?,
                 None,
             ),
-            SubmitMode::Steer { allow_new_turn } => {
-                let target = request.target_run.as_deref().ok_or_else(|| {
-                    WorkbenchError::InvalidInput("Steering needs the run to steer.".into())
-                })?;
-                let steering = steering.ok_or_else(|| {
-                    WorkbenchError::RecoveryRequired("Steering was not prepared.".into())
-                })?;
-                match steering::admit(
-                    &transaction,
-                    steering,
-                    target,
-                    &request.submission_id,
-                    &posted.message_id,
-                    1,
-                )? {
-                    SteeringAdmission::Admitted(_) => (
-                        SubmitAction::Steered {
-                            run_id: target.to_owned(),
-                        },
-                        Effect::Steered(target.to_owned()),
-                    ),
-                    SteeringAdmission::Ended if !allow_new_turn => {
-                        return Err(WorkbenchError::SteeringTargetEnded(
-                            "The agent turn ended before this comment could steer it. Nothing was posted; your draft is kept.".into(),
-                        ));
-                    }
-                    SteeringAdmission::Ended => {
-                        if !turn_prepared {
-                            return Ok(Committed::NeedsTurn);
-                        }
-                        let ended = persistence::load(&transaction, target)?.ok_or_else(|| {
-                            WorkbenchError::Unavailable("Agent run is unavailable.".into())
-                        })?;
-                        let intent = capture::identity(&state, &ended)?.action.intent;
-                        started_or_queued(
-                            act(intent, None)?,
-                            Some(TurnStartReason::SteeringTargetEnded),
-                        )
-                    }
-                }
-            }
         };
         let receipt = SubmitReceipt {
             submission_id: request.submission_id.clone(),
@@ -424,7 +318,7 @@ impl Workbench {
         transaction.commit()?;
         crate::conversations::publish_changed(&state, &posted.conversation_id)?;
         self.apply_effect(state, effect)?;
-        Ok(Committed::Done(receipt))
+        Ok(receipt)
     }
 
     /// Publishes and starts what a committed submission admitted: launches a started turn, wakes

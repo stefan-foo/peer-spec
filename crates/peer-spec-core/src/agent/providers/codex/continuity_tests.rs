@@ -155,16 +155,7 @@ fn establish(
     capture: &Capture,
     provider: &Provider,
 ) -> Result<Value, WorkbenchError> {
-    establish_under(app, run, capture, provider, &context_policy(app, run))
-}
-/// [`establish`] under `policy` instead of the context's own.
-fn establish_under(
-    app: &Workbench,
-    run: &AgentRun,
-    capture: &Capture,
-    provider: &Provider,
-    policy: &ContainmentPolicy,
-) -> Result<Value, WorkbenchError> {
+    let policy = &context_policy(app, run);
     let mut transport = provider.spawn(capture);
     let settings =
         policy::verify_integrations(&mut transport, &capture.repository.working_directory)?;
@@ -405,14 +396,8 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     let instructions = fixture.root.join("AGENTS.md");
     std::fs::write(&instructions, "Original instruction").unwrap();
     response["instructionSources"] = json!([instructions]);
-    let boundary = Boundary::from_response(
-        requested.clone(),
-        &response,
-        &configuration(),
-        &capture,
-        &policy,
-    )
-    .unwrap();
+    let boundary =
+        Boundary::from_response(requested.clone(), &response, &configuration(), &capture).unwrap();
     boundary.verify_requested(&requested).unwrap();
     let mut restricted_request = requested.clone();
     for entry in restricted_request["overrides"].as_array_mut().unwrap() {
@@ -430,7 +415,6 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
         &response,
         &configuration(),
         &capture,
-        &policy,
     )
     .unwrap();
     assert!(restricted_boundary.verify_requested(&requested).is_err());
@@ -446,28 +430,18 @@ fn model_and_instruction_updates_preserve_context_but_repository_changes_do_not(
     std::fs::write(&instructions, "Changed instruction").unwrap();
     assert!(boundary.verify_requested(&requested).is_ok());
     std::fs::remove_file(&instructions).unwrap();
-    Boundary::from_response(
-        requested.clone(),
-        &response,
-        &configuration(),
-        &capture,
-        &policy,
-    )
-    .unwrap();
+    Boundary::from_response(requested.clone(), &response, &configuration(), &capture).unwrap();
     // An instruction file whose read would block is not opened. Only Unix can create one.
     if crate::platform::fixtures::create_fifo(&instructions) {
         let started = Instant::now();
-        Boundary::from_response(requested, &response, &configuration(), &capture, &policy).unwrap();
+        Boundary::from_response(requested, &response, &configuration(), &capture).unwrap();
         assert!(started.elapsed() < Duration::from_secs(1));
     }
-    // The other policy version's instructions and overrides are another boundary (D20).
-    let older =
-        boundary::requested(&configuration(), &capture, &[], &ContainmentPolicy::Initial).unwrap();
-    assert_ne!(
-        older["developerInstructions"],
-        restricted_request["developerInstructions"]
-    );
-    assert!(boundary.verify_requested(&older).is_err());
+    // A working directory in the context's workspace is another boundary (SPEC-016 REQ-105.1).
+    let mut in_workspace = captured(&app, &run);
+    in_workspace.workspace = Some(fixture.root.join("workspace"));
+    let elsewhere = boundary::requested(&configuration(), &in_workspace, &[], &policy).unwrap();
+    assert!(boundary.verify_requested(&elsewhere).is_err());
 }
 
 /// Opens a thread on `provider` and stops the setup 200 ms into `thread/start` or
@@ -552,104 +526,49 @@ fn stop_during_thread_setup_lets_the_next_turn_continue_the_context() {
     assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
 }
 
-/// The developer instructions of every `thread/start` and `thread/resume` `provider` received.
-fn thread_instructions(provider: &Provider) -> Vec<(String, String)> {
-    std::fs::read_to_string(&provider.requests)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| {
-            let frame: Value = serde_json::from_str(line).unwrap();
-            let method = frame["method"].as_str()?.to_owned();
-            matches!(method.as_str(), "thread/start" | "thread/resume").then(|| {
-                let text = frame["params"]["developerInstructions"].as_str().unwrap();
-                (method, text.to_owned())
-            })
-        })
-        .collect()
-}
-
-/// SCN-258 (D20): a discussion context recorded under policy version 1 (before schema 12) keeps
-/// resuming under version 1, with its instructions and overrides, and shows that newer protection
-/// is available; a new context records and uses the current version and shows no notice.
+/// SPEC-016 DD-08: a context with a workspace starts its thread there. The workspace is a
+/// runtime root and the profile's write entry (symbolic in the recorded boundary, with the real
+/// path recorded as `cwd`), and the context resumes in it.
 #[test]
-fn a_context_resumes_under_its_recorded_policy_version_and_shows_the_newer_one() {
-    use crate::agent::policy::{CONTAINMENT_POLICY_VERSION, ContainmentPolicyNotice};
+fn a_workspace_context_starts_and_resumes_its_thread_in_the_workspace() {
     let fixture = ProposalFixture::new();
     let app = fixture.app();
     let run = app.agent_run(&fixture.run_id).unwrap();
     bind_context(&app, &run);
-    let capture = captured(&app, &run);
-    let initial = continuity::instructions(&ContainmentPolicy::Initial).to_owned();
+    let workspace = fixture.root.join("workspace");
+    let mut capture = captured(&app, &run);
+    capture.workspace = Some(workspace.clone());
     let provider = Provider::new(&fixture.root, "ok");
-    // A context bound before schema 12, under version 1, which the upgrade then records.
-    let first =
-        establish_under(&app, &run, &capture, &provider, &ContainmentPolicy::Initial).unwrap();
+    let started = establish(&app, &run, &capture, &provider).unwrap();
+    assert_eq!(started["thread"]["cwd"], json!(workspace));
+    assert!(
+        started["runtimeWorkspaceRoots"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(workspace))
+    );
+    let requested =
+        boundary::requested(&configuration(), &capture, &[], &context_policy(&app, &run)).unwrap();
+    assert_eq!(requested["cwd"], json!(workspace));
+    let permissions = requested["overrides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry[0] == "permissions")
+        .unwrap()[1]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        permissions.contains(r#""/peer-workspace"="write""#),
+        "{permissions}"
+    );
     continuity::pending(&app.writer().unwrap().store.connection, &run).unwrap();
     continuity::acknowledged(&app.writer().unwrap().store.connection, &run, &capture).unwrap();
-    app.writer()
-        .unwrap()
-        .store
-        .connection
-        .execute("UPDATE agent_continuity SET policy_version=1", [])
-        .unwrap();
     let followup = next(&app, &run);
-    let resumed = establish(&app, &followup, &captured(&app, &followup), &provider).unwrap();
-    assert_eq!(first["thread"]["id"], resumed["thread"]["id"]);
-    assert_eq!(
-        thread_instructions(&provider),
-        vec![
-            ("thread/start".to_owned(), initial.clone()),
-            ("thread/resume".to_owned(), initial.clone())
-        ]
-    );
-    assert_eq!(
-        continuity::policy_version(&app.writer().unwrap().store.connection, &run.context_id)
-            .unwrap(),
-        1
-    );
-    assert_eq!(
-        app.conversation_snapshot(&run.conversation_id)
-            .unwrap()
-            .newer_containment_policy,
-        Some(ContainmentPolicyNotice {
-            context_version: 1,
-            current_version: CONTAINMENT_POLICY_VERSION
-        })
-    );
-
-    // A new agent context for the discussion uses the current version.
-    let mut fresh = next(&app, &run);
-    fresh.context_id = uuid::Uuid::new_v4().to_string();
-    app.writer()
-        .unwrap()
-        .store
-        .connection
-        .execute(
-            "UPDATE agent_contexts SET context_id=?2, provider_thread_id=NULL WHERE conversation_id=?1",
-            params![fresh.conversation_id, fresh.context_id],
-        )
-        .unwrap();
-    // This provider names its new thread differently from the first context's.
-    let provider = Provider::new(&fixture.root, "wrong-id");
-    establish(&app, &fresh, &captured(&app, &fresh), &provider).unwrap();
-    let current = ContainmentPolicy::current(app.core.directory()).unwrap();
-    assert_eq!(
-        thread_instructions(&provider),
-        vec![(
-            "thread/start".to_owned(),
-            continuity::instructions(&current).to_owned()
-        )]
-    );
-    assert_ne!(continuity::instructions(&current), initial);
-    assert_eq!(
-        continuity::policy_version(&app.writer().unwrap().store.connection, &fresh.context_id)
-            .unwrap(),
-        CONTAINMENT_POLICY_VERSION
-    );
-    assert_eq!(
-        app.conversation_snapshot(&run.conversation_id)
-            .unwrap()
-            .newer_containment_policy,
-        None
-    );
+    let mut followup_capture = captured(&app, &followup);
+    followup_capture.workspace = Some(workspace.clone());
+    let resumed = establish(&app, &followup, &followup_capture, &provider).unwrap();
+    assert_eq!(started["thread"]["id"], resumed["thread"]["id"]);
+    assert_eq!(resumed["thread"]["cwd"], json!(workspace));
 }

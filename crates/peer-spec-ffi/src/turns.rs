@@ -38,7 +38,6 @@ pub enum SubmitMode {
     Post,
     Ask,
     Agent,
-    Steer { allow_new_turn: bool },
 }
 impl From<SubmitMode> for core::SubmitMode {
     fn from(v: SubmitMode) -> Self {
@@ -46,7 +45,6 @@ impl From<SubmitMode> for core::SubmitMode {
             SubmitMode::Post => Self::Post,
             SubmitMode::Ask => Self::Ask,
             SubmitMode::Agent => Self::Agent,
-            SubmitMode::Steer { allow_new_turn } => Self::Steer { allow_new_turn },
         }
     }
 }
@@ -60,7 +58,6 @@ pub struct SubmitRequest {
     pub submission_id: String,
     pub content_digest: String,
     pub mode: SubmitMode,
-    pub target_run: Option<String>,
     pub choice: Option<AgentChoice>,
     pub refinement_id: Option<String>,
 }
@@ -72,14 +69,13 @@ impl From<SubmitRequest> for core::SubmitRequest {
             submission_id: v.submission_id,
             content_digest: v.content_digest,
             mode: v.mode.into(),
-            target_run: v.target_run,
             choice: v.choice.map(Into::into),
             refinement_id: v.refinement_id,
         }
     }
 }
 
-/// Why a submission started a turn other than the one it asked for.
+/// Why a follow-up sent now started a turn other than the one it asked for.
 #[derive(uniffi::Enum)]
 pub enum TurnStartReason {
     SteeringTargetEnded,

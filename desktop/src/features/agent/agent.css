@@ -215,9 +215,8 @@
   color: var(--color-text-secondary);
 }
 
-/* The retained agent action and the steering lines. */
-.agent-pending,
-.agent-steering {
+/* The retained agent action. */
+.agent-pending {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -229,23 +228,6 @@
   flex-wrap: wrap;
   gap: var(--space-3);
   align-items: center;
-}
-
-.agent-steering p {
-  margin: 0;
-  font-size: var(--font-size-caption);
-  overflow-wrap: anywhere;
-  user-select: text;
-}
-
-.agent-steering-comment {
-  display: -webkit-box;
-  overflow: hidden;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  /* The clamp clips the line boxes: keep Segoe UI's descenders. */
-  padding-block: var(--clip-bleed);
-  margin-block: calc(-1 * var(--clip-bleed)) !important;
 }
 
 /* The question form: a card of 10 padding and radius 8 on a faint fill (agent.md section 5). */

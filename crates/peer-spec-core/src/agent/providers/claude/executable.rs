@@ -278,7 +278,7 @@ mod tests {
             run(&executable, &["--version"], &folder, &Cancellation::new()).unwrap();
         assert!(started.elapsed() < Duration::from_secs(20));
         assert!(succeeded);
-        assert_eq!(check::parse_version(&output).as_deref(), Some("2.1.293"));
+        assert_eq!(check::parse_version(&output).as_deref(), Some("2.1.296"));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

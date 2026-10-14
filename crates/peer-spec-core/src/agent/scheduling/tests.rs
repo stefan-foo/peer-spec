@@ -76,6 +76,7 @@ fn scn_251_killed_applying_owner_releases_dispatcher_lease_without_replay() {
             &directory,
             &run_id,
             frozen,
+            None,
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -218,6 +219,16 @@ pub(super) fn restart_in_mode(fixture: &ProposalFixture, mode: EditingMode) -> W
     drop(app);
     fixture.app()
 }
+/// Prepares `run`'s workspace as a turn start does, held by the run, and writes `files` into it as
+/// the agent's own tools would. Returns the workspace.
+fn edit_workspace(app: &Workbench, run: &AgentRun, files: &[(&str, &str)]) -> std::path::PathBuf {
+    let workspace = crate::agent::workspace::prepare_held_for_test(&app.core, run);
+    for (path, text) in files {
+        std::fs::write(workspace.join(path), text).unwrap();
+    }
+    workspace
+}
+
 pub(super) fn enqueue(app: &Workbench, conversation: &str, dependency: Option<&str>) -> AgentRun {
     let message = app.latest_human_message(conversation).unwrap().unwrap();
     app.enqueue_editing_action(
@@ -759,7 +770,12 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
     assert!(matches!(run.capture, AgentCaptureState::Ready { .. }));
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed first change","proposal":{"rationale":"Update title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest(b"# Original\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"),"after_source":"# First saved result\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
+    edit_workspace(
+        &app,
+        &run,
+        &[("README.md", "# First saved result\r\nCafé 🚀\r\n")],
+    );
+    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed first change","proposal":{"rationale":"Update title"}}).to_string()).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     assert!(
         app.dispatch_editing_head(&fixture.specification_id)
@@ -781,14 +797,9 @@ fn scheduling_dispatch_captures_predecessor_saved_source_and_waits_for_full_revi
             .unwrap()
     );
     let second = action_tests::await_terminal(&app, &second.run_id);
-    let captured = fixture
-        .root
-        .join("state/agent-runs")
-        .join(&second.run_id)
-        .join("capture/specification/README.md");
     assert_eq!(
-        std::fs::read_to_string(captured).unwrap(),
-        "# First saved result\r\nCafé 🚀\r\n"
+        captured_digest(&fixture, &second.run_id, "README.md"),
+        crate::files::digest("# First saved result\r\nCafé 🚀\r\n".as_bytes())
     );
 }
 #[test]
@@ -1109,12 +1120,21 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     app.stop_all_agents().unwrap();
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    edit_workspace(
+        &app,
+        &run,
+        &[("README.md", "# Requested title\r\nCafé 🚀\r\n")],
+    );
     std::fs::write(
         fixture.root.join("spec/README.md"),
         "# Competing title\r\nCafé 🚀\r\n",
     )
     .unwrap();
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Original proposal","proposal":{"rationale":"Change title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest(b"# Original\r\nCaf\xc3\xa9 \xf0\x9f\x9a\x80\r\n"),"after_source":"# Requested title\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
+    let output = output::CompletedOutput::parse(
+        &serde_json::json!({"answer":"Original proposal","proposal":{"rationale":"Change title"}})
+            .to_string(),
+    )
+    .unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     assert_eq!(
         app.agent_run(&run.run_id).unwrap().status,
@@ -1146,18 +1166,17 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
             |r| r.get(0),
         )
         .unwrap();
+    assert_eq!(
+        Some(original_proposal),
+        app.agent_run_proposal(&run.run_id)
+            .unwrap()
+            .map(|proposal| proposal.proposal_id)
+    );
     let mut child = app.agent_run(&replacement).unwrap();
     assert_ne!(child.context_id, run.context_id);
     assert_eq!(
-        std::fs::read_to_string(
-            fixture
-                .root
-                .join("state/agent-runs")
-                .join(&replacement)
-                .join("capture/specification/README.md")
-        )
-        .unwrap(),
-        "# Competing title\r\nCafé 🚀\r\n"
+        captured_digest(&fixture, &replacement, "README.md"),
+        crate::files::digest("# Competing title\r\nCafé 🚀\r\n".as_bytes())
     );
     let manifest: String = db
         .query_row(
@@ -1174,8 +1193,14 @@ fn scheduling_reconciliation_is_one_fresh_attempt_and_rejects_scope_expansion() 
     assert_eq!(manifest["conflict_policy"], "CleanMerge");
     child.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &child).unwrap();
-    let expanded=output::CompletedOutput::parse(&serde_json::json!({"answer":"Invalid expansion","reconciliation_decision":"Compatible","proposal":{"rationale":"Expands scope","predecessor_id":original_proposal,"edits":[{"relative_path":"rules.yaml","expected_revision":crate::files::digest(b"enabled: false\n"),"after_source":"enabled: true\n"}]}}).to_string()).unwrap();
-    assert!(output::commit(&app.core, &child, &expanded).is_err());
+    // A derived entry outside the original proposal's files expands its scope.
+    let workspace = edit_workspace(&app, &child, &[("rules.yaml", "enabled: true\n")]);
+    let expanded=output::CompletedOutput::parse(&serde_json::json!({"answer":"Invalid expansion","reconciliation_decision":"Compatible","proposal":{"rationale":"Expands scope"}}).to_string()).unwrap();
+    assert!(matches!(
+        output::commit(&app.core, &child, &expanded),
+        Err(crate::WorkbenchError::Conflict(_))
+    ));
+    std::fs::write(workspace.join("rules.yaml"), "enabled: false\n").unwrap();
     assert_eq!(
         std::fs::read_to_string(fixture.root.join("spec/rules.yaml")).unwrap(),
         "enabled: false\n"
@@ -1207,7 +1232,8 @@ fn scheduling_partial_review_and_rejection_retain_saved_subset_and_block_depende
     let mut run = action_tests::await_terminal(&app, &first.run_id);
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Review both files","proposal":{"rationale":"Complete result requires both changes","predecessor_id":null,"edits":fixture.edits()}}).to_string()).unwrap();
+    fixture.edit_workspace(&app, &run);
+    let output=output::CompletedOutput::parse(&serde_json::json!({"answer":"Review both files","proposal":{"rationale":"Complete result requires both changes"}}).to_string()).unwrap();
     output::commit(&app.core, &run, &output).unwrap();
     app.dispatch_editing_head(&fixture.specification_id)
         .unwrap();
@@ -1348,7 +1374,7 @@ fn scheduling_run_now_retains_frozen_input_and_replays_while_another_edit_is_act
         .unwrap();
     let (paused, pause) = std::sync::mpsc::channel();
     let (release, released) = std::sync::mpsc::channel();
-    capture::AFTER_SOURCE_COPY.with(|hook| {
+    capture::AFTER_SOURCES_FROZEN.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             paused.send(()).unwrap();
             released
@@ -1569,7 +1595,12 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
     let mut run = action_tests::await_terminal(&app, &first.run_id);
     run.status = AgentRunStatus::Running;
     persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
-    let result=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed bypass change","proposal":{"rationale":"Update title","predecessor_id":null,"edits":[{"relative_path":"README.md","expected_revision":crate::files::digest("# Original\r\nCafé 🚀\r\n".as_bytes()),"after_source":"# Bypassed result\r\nCafé 🚀\r\n"}]}}).to_string()).unwrap();
+    edit_workspace(
+        &app,
+        &run,
+        &[("README.md", "# Bypassed result\r\nCafé 🚀\r\n")],
+    );
+    let result=output::CompletedOutput::parse(&serde_json::json!({"answer":"Proposed bypass change","proposal":{"rationale":"Update title"}}).to_string()).unwrap();
     output::commit(&app.core, &run, &result).unwrap();
     unpause_without_dispatch(&app, &fixture.specification_id);
     assert!(
@@ -1629,15 +1660,8 @@ fn scheduling_run_now_parallel_review_does_not_block_independent_queue_and_retai
         AgentCaptureState::Ready { .. }
     ));
     assert_eq!(
-        std::fs::read_to_string(
-            fixture
-                .root
-                .join("state/agent-runs")
-                .join(&dependent.run_id)
-                .join("capture/specification/README.md")
-        )
-        .unwrap(),
-        "# Bypassed result\r\nCafé 🚀\r\n"
+        captured_digest(&fixture, &dependent.run_id, "README.md"),
+        crate::files::digest("# Bypassed result\r\nCafé 🚀\r\n".as_bytes())
     );
 }
 
@@ -1650,7 +1674,7 @@ fn scheduling_run_now_paused_cancellation_and_recovery_settle_without_replay() {
         app.scheduling.stop_and_join().unwrap();
         let (paused, pause) = std::sync::mpsc::channel();
         let (release, released) = std::sync::mpsc::channel();
-        capture::AFTER_SOURCE_COPY.with(|hook| {
+        capture::AFTER_SOURCES_FROZEN.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {
                 paused.send(()).unwrap();
                 released
@@ -1971,6 +1995,11 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             input,
+            Some(capture::WorkspaceContext {
+                path: fixture.root.join("workspace"),
+                notes: Vec::new(),
+                base: Vec::new(),
+            }),
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -1984,7 +2013,9 @@ fn scheduling_session_dispatch_includes_later_ask_answers_and_comments_under_fro
                 .contains("Ask answer: cancellation keeps verified history")
         );
         assert!(
-            capture.additional_context().unwrap()["peerspec_action"]["value"]
+            capture
+                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
+                .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
                 .contains("pending editing requests together")
@@ -3160,6 +3191,9 @@ fn scheduling_cancel_settled_request_refuses_active_review_recovery_and_parallel
         let fixture = ProposalFixture::new();
         let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
         let first = enqueue(&app, &fixture.conversation_id, None);
+        // Enqueueing woke a dispatcher whose pass recovers runs without an owner; join it so it
+        // cannot mark the run below Interrupted between the two activity reads.
+        app.scheduling.stop_and_join().unwrap();
         ended(&app, &first, &encoded(&job_state).unwrap(), run_status);
         if parallel {
             app.writer()
@@ -3293,7 +3327,7 @@ fn scheduling_session_controls_owned_stop_cancels_capture_before_provider_and_ho
     unpause_without_dispatch(&app, &fixture.specification_id);
     let (arrived, capture_paused) = std::sync::mpsc::channel();
     let (release, capture_release) = std::sync::mpsc::channel();
-    capture::AFTER_SOURCE_COPY.with(|hook| {
+    capture::AFTER_SOURCES_FROZEN.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             arrived.send(()).unwrap();
             capture_release
@@ -3592,4 +3626,192 @@ fn await_session_condition(mut ready: impl FnMut() -> bool) {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// Posts a person's follow-up in `conversation`.
+fn post_reply(app: &Workbench, conversation: &str, text: &str) {
+    let draft = app
+        .start_reply_draft(conversation, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let draft = app
+        .save_draft(&draft.id, draft.revision, &draft.title, text)
+        .unwrap();
+    app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+}
+
+/// Runs the queue head's claimed job to a completed Request edit result that writes `files` into
+/// its workspace, as the provider would (the configured provider is missing, so the admitted run
+/// ends first and is set running again).
+fn complete_job(app: &Workbench, job: &AgentRun, files: &[(&str, &str)]) {
+    let mut run = action_tests::await_terminal(app, &job.run_id);
+    run.status = AgentRunStatus::Running;
+    persistence::save(&app.writer().unwrap().store.connection, &run).unwrap();
+    edit_workspace(app, &run, files);
+    let output = output::CompletedOutput::parse(
+        &serde_json::json!({"answer":"Revised","proposal":{"rationale":"Revise the overview"}})
+            .to_string(),
+    )
+    .unwrap();
+    output::commit(&app.core, &run, &output).unwrap();
+}
+
+/// Sequential sessions: discussion A's job waits for review with a pending proposal, discussion
+/// B's job is queued behind it, and A's follow-up is enqueued as A's revision job. Returns
+/// (A's waiting job, B's job, A's revision job).
+fn revision_queue(fixture: &ProposalFixture, app: &Workbench) -> (AgentRun, AgentRun, AgentRun) {
+    let spec = &fixture.specification_id;
+    let waiting = enqueue(app, &fixture.conversation_id, None);
+    let other = new_conversation(app, spec, "Edit after A");
+    let queued = enqueue(app, &other, None);
+    unpause_without_dispatch(app, spec);
+    app.dispatch_editing_head(spec).unwrap();
+    complete_job(app, &waiting, &[("README.md", "# First\r\n")]);
+    app.dispatch_editing_head(spec).unwrap();
+    let activity = app.editing_activity(spec).unwrap();
+    assert_eq!(
+        job_of(&activity, &waiting.run_id).state,
+        EditingJobState::WaitingForReview
+    );
+    // The follow-up is enqueued while the queue is paused, so no background dispatcher claims it.
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE editing_specs SET paused=1 WHERE specification_id=?1",
+            [spec],
+        )
+        .unwrap();
+    post_reply(app, &fixture.conversation_id, "Shorter title, please");
+    let revision = enqueue(app, &fixture.conversation_id, None);
+    unpause_without_dispatch(app, spec);
+    let (supersedes, ordinal, waiting_ordinal): (Option<String>, i64, i64) = fixture
+        .database()
+        .query_row(
+            "SELECT supersedes_job_id,ordinal,(SELECT ordinal FROM editing_jobs WHERE id=?2)
+             FROM editing_jobs WHERE id=?1",
+            params![revision.run_id, waiting.run_id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(supersedes.as_deref(), Some(waiting.run_id.as_str()));
+    assert_eq!(ordinal, waiting_ordinal);
+    (waiting, queued, revision)
+}
+
+fn job_state(fixture: &ProposalFixture, id: &str) -> String {
+    fixture
+        .database()
+        .query_row("SELECT state FROM editing_jobs WHERE id=?1", [id], |row| {
+            row.get(0)
+        })
+        .unwrap()
+}
+
+/// Revision jobs at the queue head (SPEC-016 REQ-102.8).
+mod revision_dispatch {
+    use super::*;
+
+    /// SCN-325 (REQ-102.8): a follow-up in a discussion whose job waits for review runs ahead of the
+    /// queue as that job's revision; its proposal replaces the pending one, the waiting job becomes
+    /// Superseded and the next discussion keeps waiting behind the revision.
+    #[test]
+    fn a_revision_job_runs_ahead_of_its_waiting_job() {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let (waiting, queued, revision) = revision_queue(&fixture, &app);
+        let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
+
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        assert_ne!(
+            app.agent_run(&revision.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        assert_eq!(
+            app.agent_run(&queued.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        complete_job(&app, &revision, &[("README.md", "# Second\r\n")]);
+
+        let revised = app.agent_run_proposal(&revision.run_id).unwrap().unwrap();
+        assert_eq!(
+            revised.predecessor_id.as_deref(),
+            Some(pending.proposal_id.as_str())
+        );
+        assert_eq!(job_state(&fixture, &waiting.run_id), "Superseded");
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        let activity = app.editing_activity(&fixture.specification_id).unwrap();
+        assert_eq!(
+            job_of(&activity, &revision.run_id).state,
+            EditingJobState::WaitingForReview
+        );
+        assert_eq!(
+            job_of(&activity, &queued.run_id).state,
+            EditingJobState::Queued
+        );
+        assert!(matches!(
+            claim(&app, &fixture.specification_id),
+            dispatch::HeadClaim::Wait
+        ));
+    }
+
+    /// SCN-332 (REQ-102.8): a revision that publishes nothing leaves the waiting job and its pending
+    /// proposal as they were, and the next discussion still waits behind it.
+    #[test]
+    fn a_revision_that_publishes_nothing_keeps_the_queue_waiting() {
+        let fixture = ProposalFixture::new();
+        let app = restart_in_mode(&fixture, EditingMode::SequentialSessions);
+        let (waiting, queued, revision) = revision_queue(&fixture, &app);
+        let pending = app.agent_run_proposal(&waiting.run_id).unwrap().unwrap();
+
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        complete_job(&app, &revision, &[]);
+
+        assert!(app.agent_run_proposal(&revision.run_id).unwrap().is_none());
+        assert_eq!(
+            app.read_proposal(&pending.proposal_id)
+                .unwrap()
+                .summary
+                .status,
+            crate::review::ProposalStatus::Pending
+        );
+        app.dispatch_editing_head(&fixture.specification_id)
+            .unwrap();
+        assert_eq!(job_state(&fixture, &waiting.run_id), "WaitingForReview");
+        assert_eq!(
+            app.agent_run(&queued.run_id).unwrap().status,
+            AgentRunStatus::Queued
+        );
+        assert!(matches!(
+            claim(&app, &fixture.specification_id),
+            dispatch::HeadClaim::Wait
+        ));
+    }
+}
+
+/// The digest the run's frozen context records for `path`: its workspace base (SPEC-016 DD-02),
+/// which the capture keeps as `sources` without copying the specification.
+fn captured_digest(fixture: &ProposalFixture, run_id: &str, path: &str) -> String {
+    let manifest: String = fixture
+        .database()
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|source| source["relative_path"] == path)
+        .unwrap()["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }

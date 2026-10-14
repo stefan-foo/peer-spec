@@ -398,7 +398,7 @@ pub(super) fn activity(
     let (effective,selected,generation,revision,paused,reason):(String,String,i64,i64,bool,Option<String>)=state.store.connection.query_row("SELECT effective_mode,selected_mode,generation,revision,paused,reason FROM editing_specs WHERE specification_id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?)))?;
     let mut jobs = Vec::new();
     let mut stop_windows = std::collections::HashSet::new();
-    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic,session_stop_until IS NOT NULL AND session_stop_until>julianday('now') FROM editing_jobs WHERE specification_id=?1 AND (?2 OR state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped')) ORDER BY ordinal")?;
+    let mut query=state.store.connection.prepare("SELECT id,conversation_id,mode,version,state,requires_job_id,diagnostic,session_stop_until IS NOT NULL AND session_stop_until>julianday('now') FROM editing_jobs WHERE specification_id=?1 AND (?2 OR state NOT IN('Applied','AlreadySatisfied','NoChanges','Skipped','Superseded')) ORDER BY ordinal")?;
     for row in query.query_map(params![id, include_history], |r| {
         Ok((
             r.get::<_, String>(0)?,

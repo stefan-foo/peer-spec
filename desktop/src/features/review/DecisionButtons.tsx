@@ -2,7 +2,8 @@ import type { ReactElement } from "react";
 
 import { Button, Icon } from "../../components";
 import type { ProposalPresentation } from "../../generated/bindings";
-import { acceptAllLabel, decisionHelp } from "./reviewModel";
+import { acceptAllLabel, canOfferRevert, decisionHelp, isDecided } from "./reviewModel";
+import { RevertButton } from "./RevertButton";
 import type { DiscussionReview } from "./reviewStore";
 
 /**
@@ -14,7 +15,9 @@ export type DecisionLayout = "inline" | "footer";
 
 /**
  * Reject, Refresh and the prominent Accept all of one suggestion, each enabled only as the core's
- * decisions for the displayed evidence say; the core revalidates every decision it receives.
+ * decisions for the displayed evidence say; the core revalidates every decision it receives. An
+ * accepted suggestion offers Revert instead (SPEC-016 REQ-107.3), enabled as the core's
+ * revertibility says.
  */
 export function DecisionButtons({
   presentation,
@@ -30,8 +33,16 @@ export function DecisionButtons({
   layout: DecisionLayout;
 }): ReactElement {
   const { decisions } = presentation;
-  const id = presentation.detail.summary.proposal_id;
+  const { summary } = presentation.detail;
+  const id = summary.proposal_id;
   const inline = layout === "inline";
+  if (isDecided(presentation)) {
+    if (!canOfferRevert(summary)) return <></>;
+    const revert = (
+      <RevertButton summary={summary} review={review} busy={busy} size={inline ? "small" : "regular"} />
+    );
+    return inline ? <div className="proposal-decisions">{revert}</div> : revert;
+  }
   const size = inline ? "small" : "regular";
   const iconSize = inline ? 12 : 14;
   const refresh = (

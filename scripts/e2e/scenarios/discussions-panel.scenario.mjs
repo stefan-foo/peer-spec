@@ -1,6 +1,6 @@
 // The Discussions panel and the window's regions (SPEC-015 DD-01, REQ-086, REQ-089): the document
-// stays beside an open thread (SCN-296), Expand gives the thread the document area, Escape restores
-// it and then returns to the list with the thread's row focused, the navigator unpins only while
+// stays beside an open thread (SCN-296), Open chat gives the thread the document area, Escape
+// returns to the list there with the thread's row focused, the navigator unpins only while
 // the window is too narrow and returns when it widens (SCN-297), and the panel floats in a narrow
 // window. In One session mode the list shows the session strip (REQ-099.4–5).
 
@@ -19,7 +19,7 @@ import {
 
 export const name = "discussions-panel";
 export const description =
-  "open a thread beside the document, expand it and restore it, return to the list with Escape, narrow and widen the window (the navigator unpins and returns), and float the panel in a narrow window";
+  "open a thread beside the document, open it as a chat over the document, return to the list with Escape and restore it, narrow and widen the window (the navigator unpins and returns), and float the panel in a narrow window";
 
 /** Emulates a window of `width` x `height` CSS pixels, so the layout responds as at that size. */
 async function viewport(window, width, height) {
@@ -79,8 +79,8 @@ export async function run(app) {
     if (beside.content < 560) throw new StepFailure(`The document is ${String(beside.content)} px wide beside the thread; expected at least 560.`);
     await window.screenshot("01-thread-beside-document");
 
-    // Expand: the thread takes the document area, which is inert; Escape restores it.
-    await window.clickByName("Expand thread", { role: "button" });
+    // Open chat: the thread takes the document area, which is inert.
+    await window.clickByName("Open chat", { role: "button" });
     await window.waitUntil("the thread to expand", async () => (await regions(window)).expanded);
     await settled(window);
     const expanded = await window.evaluate(`({
@@ -93,15 +93,13 @@ export async function run(app) {
     }
     if (!expanded.inert) throw new StepFailure("The document stays interactive under the expanded thread.");
     await window.screenshot("02-thread-expanded");
-    await window.press("Escape");
-    await window.waitUntil("the thread to restore", async () => !(await regions(window)).expanded);
-    await settled(window);
 
-    // Escape again returns to the list with the thread's row focused.
+    // Escape returns to the list, still over the document area, with the thread's row focused.
     await window.press("Escape");
     await window.waitUntil("the panel's list", () =>
       window.evaluate(`document.querySelector(${JSON.stringify(PANEL_THREAD)}) === null`),
     );
+    if (!(await regions(window)).expanded) throw new StepFailure("Escape from the expanded thread restored the document.");
     const focus = await window.evaluate(`(() => {
       const active = document.activeElement;
       const list = active?.closest(${JSON.stringify(PANEL_LIST)}) ?? null;
@@ -115,6 +113,9 @@ export async function run(app) {
     if (!focus.inList) throw new StepFailure("Escape from the thread did not focus the discussion list.");
     if (focus.row === null) throw new StepFailure("No row of the list is selected after Escape.");
     await window.screenshot("03-list-row-focused");
+    await window.clickByName("Show discussions beside specification", { role: "button" });
+    await window.waitUntil("the list to return beside the document", async () => !(await regions(window)).expanded);
+    await settled(window);
 
     // REQ-099.4–5: in One session mode the list shows the session strip: its request and line, the
     // shared session's context pie (unavailable here, as no run reported: never a zero or an
