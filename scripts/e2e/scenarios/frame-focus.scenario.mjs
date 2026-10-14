@@ -32,7 +32,7 @@ async function ask(window, specificationId, body) {
   await invoke(window, "save_composer_preferences", { draft_id: draft.id, preferences: { ...draft.composer_preferences, mode: "ask" } });
   const id = randomUUID();
   return invoke(window, "submit_and_act", { request: { draft_id: draft.id, draft_revision: draft.revision,
-    submission_id: id, content_digest: id, mode: "Ask", target_run: null,
+    submission_id: id, content_digest: id, mode: "Ask",
     choice: { model: { provider: "Codex", model_id: "fixture" }, reasoning_effort: "high", integrations: null },
     refinement_id: null } });
 }
@@ -57,7 +57,11 @@ export async function run(app) {
   if (specification === undefined) throw new StepFailure("No fixture specification");
   // A long answer, so the transcript scrolls and its end is in view only once scrolled there.
   const ANSWER = ["The answer to read", ...Array.from({ length: 40 }, (_, line) => `Paragraph ${String(line + 1)} of a long answer.`)].join("\n\n");
-  await installFakeProvider(app, JSON.stringify({ answer: ANSWER, proposal: null }));
+  // The usage popover reads the account limits; the fake answers them, so nothing is left running.
+  const soon = Math.floor(Date.now() / 1000);
+  await installFakeProvider(app, JSON.stringify({ answer: ANSWER, proposal: null }), {
+    usage: { footprint: 1_000, window: 272_000, fiveHourPercent: 1, fiveHourResetsAt: soon + 3600, weeklyPercent: 1, weeklyResetsAt: soon + 86_400 },
+  });
 
   // Ctrl+Tab and Ctrl+Shift+Tab with the keyboard focus in the reader frame.
   await openFixtureDocument(window, "requirements.md", "E2E-001 Reading fixture");
@@ -118,6 +122,8 @@ export async function run(app) {
   await window.waitForSelector(PIE);
   await window.click(PIE);
   await window.waitForSelector(POPOVER);
+  await window.waitUntil("the account limits to load", () =>
+    window.evaluate(`document.querySelector(${JSON.stringify(POPOVER)})?.innerText.includes("Weekly") === true`), { timeout: 30_000 });
   await clickIntoFrame(window, THREAD_FRAME);
   await window.waitUntil("a click in the transcript to close the usage popover", () =>
     window.evaluate(`document.querySelector(${JSON.stringify(POPOVER)}) === null`));
