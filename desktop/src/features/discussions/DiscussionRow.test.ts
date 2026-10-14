@@ -27,6 +27,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
     person: { id: "self", label: "", is_self: true },
     text: "What do we call it?",
   },
+  starter: null,
   attention: null,
   group: "Recent",
   ...overrides,

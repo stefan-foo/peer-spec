@@ -2,7 +2,7 @@
 import { act, createElement as h } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { mount, query } from "../../components/mountForTest";
+import { click, mount, pressKey, query } from "../../components/mountForTest";
 import type { ShareStatus } from "../../generated/bindings";
 import { setHostOpenFile } from "../../ipc/collaboration";
 import { CollaborationControls } from "./CollaborationControls";
@@ -78,6 +78,49 @@ describe("the host title-bar sharing controls", () => {
     const share = query(view.container, "button[aria-label='Share']");
     expect(share.nextElementSibling?.querySelector(".avatar-row")).not.toBeNull();
     expect(setHostOpenFile).toHaveBeenCalledExactlyOnceWith("s1", "design.md");
+    view.unmount();
+  });
+  it("opens a person's full name from their avatar and closes it with Escape", async () => {
+    hooks.sharing.mockReturnValue({
+      sharing: {
+        specificationId: "s1",
+        share: {
+          ...active,
+          people: [
+            {
+              pin: "p1",
+              label: "Ana Petrović",
+              role: "commenter",
+              connected: true,
+              open_file: "requirements.md",
+            },
+          ],
+        },
+        replica: null,
+        failure: null,
+      },
+      reload: vi.fn(),
+    });
+    const view = mount(
+      h(CollaborationControls, {
+        specification: { id: "s1", title: "Checkout flow" },
+        shownPath: "design.md",
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const avatar = query(view.container, "button.avatar");
+    expect(avatar.textContent).toBe("AP");
+    click(avatar);
+    const popover = query(document.body, ".avatar-popover");
+    expect(popover.textContent).toContain("Ana Petrović");
+    expect(popover.textContent).toContain("Viewing requirements.md");
+    expect(avatar.getAttribute("aria-expanded")).toBe("true");
+
+    pressKey(popover, "Escape");
+    expect(document.body.querySelector(".avatar-popover")).toBeNull();
     view.unmount();
   });
 });

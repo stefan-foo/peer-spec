@@ -1106,6 +1106,11 @@ export type DiscussionSummary = {
 	last_activity_at: string | null,
 	/**  The newest message's current version as one line; absent without a message. */
 	preview: DiscussionPreview | null,
+	/**
+	 *  Who started the discussion: the person of its first message's first version (or whose
+	 *  agent wrote it); absent without a message.
+	 */
+	starter: PersonRef | null,
 	/**  What the discussion needs from the person now, if anything. */
 	attention: DiscussionAttention | null,
 	/**  The same exclusive group used by the cross-specification inbox; absent when resolved. */

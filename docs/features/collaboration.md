@@ -66,8 +66,9 @@ the title-bar search field. It opens **Share "‹specification›"**:
 
 While a specification is shared its title bar shows an avatar row (initials, a dot for people
 connected now; the tooltip reads `‹Name› · viewing ‹file›`) after the Share button; it lists the
-people with access, and you alone only while nobody else has access. In narrower windows the Share
-button keeps its icon, then the avatar row leaves.
+people with access, and you alone only while nobody else has access. Clicking an avatar opens a
+small popover with the person's full name, the file they view and their checkout. In narrower
+windows the Share button keeps its icon, then the avatar row leaves.
 
 **Join.** **File → Join shared specification…** (Ctrl+Shift+J, Cmd+Shift+J), the command palette
 and Home (with Collaboration on) open **Join a shared specification**: **Your name**, the shares

@@ -27,8 +27,63 @@
   box-shadow: 0 0 0 0.5px var(--color-control-border);
 }
 
-.avatar-row .avatar + .avatar {
+.avatar-anchor {
+  display: inline-flex;
+  flex: 0 0 auto;
+}
+
+.avatar-row .avatar-anchor + .avatar-anchor {
   margin-inline-start: -6px;
+}
+
+/* A title-bar avatar is a button that opens its person's popover. */
+button.avatar {
+  padding: 0;
+  font-family: inherit;
+  cursor: default;
+}
+
+button.avatar:hover,
+button.avatar[aria-expanded="true"] {
+  /* Above its overlapping neighbour, so the whole circle shows. */
+  z-index: 1;
+  box-shadow: 0 0 0 1px var(--color-control-border);
+}
+
+button.avatar:focus-visible {
+  z-index: 1;
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
+  outline-offset: 0;
+}
+
+/* The person's full name, the file they view and their checkout. */
+.avatar-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  display: grid;
+  gap: var(--space-1);
+  max-width: min(320px, calc(100vw - 16px));
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--font-size-callout);
+  color: var(--color-text);
+  background: var(--surface-raised);
+  border-radius: var(--radius-popover);
+  box-shadow: var(--shadow-menu);
+}
+
+.avatar-popover:focus {
+  outline: none;
+}
+
+.avatar-popover-name {
+  font-weight: var(--font-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.avatar-popover-detail {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
 }
 
 .avatar[data-self] {

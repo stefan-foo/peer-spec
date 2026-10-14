@@ -1,4 +1,5 @@
 import type { DiscussionSummary } from "../../generated/bindings";
+import { initials } from "../collaboration/collaborationModel";
 import type { AnchoredSpan, RenderedRange } from "./anchoredSpans";
 
 /** What a pin says about its discussion: the renderer rings and colours it by this. */
@@ -31,10 +32,26 @@ function pinState(summary: DiscussionSummary | null): DiscussionPinState {
 }
 
 /**
- * The pins of the shown document: one at the end of each anchored passage (`anchoredSpans`). A
- * resolved discussion has no pin. The summaries name no starter, so no pin carries initials yet.
+ * Who a pin shows, as initials: a discussion a peer started always names the peer; the person's
+ * own discussion names them only while the specification is shared or joined (`selfName`, `null`
+ * otherwise or while they have no name), so a single-person specification keeps the glyph.
  */
-export function discussionPins(discussions: Iterable<PinnedDiscussion>): DiscussionPin[] {
+function starterInitials(summary: DiscussionSummary | null, selfName: string | null): string | null {
+  const starter = summary?.starter ?? null;
+  if (starter === null) return null;
+  if (!starter.is_self) return initials(starter.label);
+  return selfName === null ? null : initials(selfName);
+}
+
+/**
+ * The pins of the shown document: one at the end of each anchored passage (`anchoredSpans`). A
+ * resolved discussion has no pin. `selfName` is the person's own name while the specification is
+ * shared or joined, else `null` (see `starterInitials`).
+ */
+export function discussionPins(
+  discussions: Iterable<PinnedDiscussion>,
+  selfName: string | null,
+): DiscussionPin[] {
   const pins: DiscussionPin[] = [];
   for (const { anchored, summary } of discussions) {
     if (summary?.resolved === true) continue;
@@ -42,7 +59,7 @@ export function discussionPins(discussions: Iterable<PinnedDiscussion>): Discuss
       markerID: anchored.id,
       range: anchored.range,
       label: summary?.title ?? "Draft discussion",
-      initials: null,
+      initials: starterInitials(summary, selfName),
       state: pinState(summary),
     });
   }
