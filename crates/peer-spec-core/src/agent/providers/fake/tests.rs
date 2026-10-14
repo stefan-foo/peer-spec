@@ -89,8 +89,6 @@ fn a_second_provider_streams_asks_and_proposes_through_the_neutral_types() {
     let request = waiting.question_request.clone().unwrap();
     assert_eq!(request.request_id, request_id(&run.run_id));
     assert_eq!(request.questions[0].id, QUESTION);
-    // The turn's workspace, prepared as its start does; the fake edits it after the answer.
-    crate::agent::workspace::prepare_held_for_test(&app.core, &waiting);
     let notices =
         crate::execution::tests::block_on(app.wait_for_changes(cursor, Duration::from_secs(5)))
             .unwrap();

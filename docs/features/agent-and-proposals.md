@@ -101,7 +101,7 @@ Suggestions validate only their affected documents. Changes to other files do no
 
 ## Suggestion history
 
-Suggestions appear after the message that proposed them. Posting another message rejects outstanding suggestions in that discussion and collapses them into expandable history; accepted suggestions also collapse. History keeps the original location and never regains Accept/Reject controls. Drafting alone does not reject suggestions. See [concurrent proposal review](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/concurrent-proposal-review.md) for validation and matching limits.
+Suggestions appear after the message that proposed them. Posting another message collapses outstanding suggestions in that discussion into expandable history but keeps them pending: Accept and Reject stay available, and the agent's next turn revises them (its suggestion then replaces the pending one). Rejecting is always an explicit action. Accepted suggestions also collapse. See [concurrent proposal review](../../.specs/SPEC-001-local-macos-workbench/evidence/reports/concurrent-proposal-review.md) for validation and matching limits.
 
 ## Automatic proposal refresh and block review
 

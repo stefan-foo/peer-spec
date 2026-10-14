@@ -551,7 +551,6 @@ fn presentation_of_a_real_proposal_places_it_and_offers_its_decisions() {
     assert!(transcript.offers_inline_decisions);
 }
 
-#[cfg_attr(not(unix), ignore = "fails on any OS: a reply declines the suggestion")]
 #[test]
 fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
     let fixture = Fixture::new();
@@ -576,11 +575,8 @@ fn a_person_message_after_the_suggestion_collapses_it_in_the_presentation() {
     assert!(presentation.transcript.has_following_person_message);
     assert!(presentation.transcript.starts_collapsed);
     assert!(!presentation.transcript.offers_inline_decisions);
-    // Posting the human message rejects outstanding suggestions in every presentation.
-    assert_eq!(
-        presentation.decisions.reject,
-        blocked(DecisionBlocker::AlreadyDecided)
-    );
+    // Posting keeps the suggestion pending (SPEC-016 D11): it can still be rejected.
+    assert_eq!(presentation.decisions.reject, available());
 }
 
 #[test]

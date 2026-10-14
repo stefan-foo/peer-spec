@@ -12,13 +12,13 @@
 //! (descriptor-relative creation and renames), `review` (the base entry and its revision encoding)
 //! and the object store. File work here runs without the writer (SPEC-007 REQ-050.1); the record is
 //! read and written by callers inside their own transactions through [`load`] and [`store`].
-#![cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "admission and run preparation reserve and prepare the workspace from SPEC-016 T8"
-    )
-)]
+//!
+//! A turn's lifecycle (DD-02–DD-04): admission [`reserve`]s the workspace for the run; run
+//! preparation reads the record with [`prepare_turn`], synchronizes the copy outside the writer,
+//! writes the result with [`record_preparation`] in the capture-publication transaction and then
+//! [`finish_preparation`]; the output commit derives and records the outcome ([`derive`],
+//! [`plan`], [`record_derivation`]); the run's terminal save [`release`]s it. Review decisions only
+//! mark the record ([`note_decision`]); the next turn's preparation acts on the mark.
 
 use crate::cancellation::Cancellation;
 use crate::files::{self, WalkExclusion};
@@ -479,23 +479,191 @@ pub(crate) fn forget(connection: &Connection, context_id: &str) -> Result<(), Wo
 }
 
 /// Removes the workspace record of the discussion's agent context, in the transaction that ends
-/// that context (the discussion is deleted, or Start fresh resets it). The folder is left to
-/// storage maintenance, which removes a workspace folder without a record.
+/// that context (the discussion is deleted, or Start fresh resets it). Returns the context, whose
+/// folder the caller removes after commit with [`remove_closed_files`].
 pub(crate) fn forget_conversation_context(
     connection: &Connection,
     conversation_id: &str,
-) -> Result<(), WorkbenchError> {
-    connection.execute(
-        "DELETE FROM agent_workspaces
-         WHERE context_id IN (SELECT context_id FROM agent_contexts WHERE conversation_id=?1)",
-        [conversation_id],
-    )?;
-    Ok(())
+) -> Result<Option<String>, WorkbenchError> {
+    let context_id = connection
+        .query_row(
+            "SELECT context_id FROM agent_contexts WHERE conversation_id=?1",
+            [conversation_id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    if let Some(context_id) = &context_id {
+        forget(connection, context_id)?;
+    }
+    Ok(context_id)
 }
 
 /// Removes a context's workspace folder, outside the writer. A missing folder is already removed.
 pub(crate) fn remove_files(data_directory: &Path, context_id: &str) -> Result<(), WorkbenchError> {
     files::remove_owned_tree(&context_directory(data_directory, context_id)?)
+}
+
+/// Removes a closed context's workspace folder after the commit that forgot its record
+/// (REQ-102.11). A folder that cannot be removed yet (a lingering process holds a file) is left
+/// to storage maintenance, which removes a workspace folder without a record; closing the
+/// context never fails for it.
+pub(crate) fn remove_closed_files(data_directory: &Path, context_id: &str) {
+    if let Err(error) = remove_files(data_directory, context_id) {
+        crate::diagnostics_log::warning(
+            "agent workspace",
+            format_args!("A closed context's workspace is left for storage maintenance: {error}"),
+        );
+    }
+}
+
+/// Reserves the context's workspace for the admitted `run_id`, in the admission transaction
+/// (DD-02): from then on no other turn and no storage maintenance touches it until the run's
+/// terminal save [`release`]s it. A context without a record (its first turn) has nothing to
+/// reserve yet: maintenance keeps the folder of a context with a live run, and the turn's
+/// preparation writes the record. No file is touched.
+///
+/// Errors: `Conflict` when another run that still holds its reservation holds the workspace.
+pub(crate) fn reserve(
+    connection: &Connection,
+    context_id: &str,
+    run_id: &str,
+) -> Result<(), WorkbenchError> {
+    let held: Option<Option<String>> = connection
+        .query_row(
+            "SELECT running_run_id FROM agent_workspaces WHERE context_id=?1",
+            [context_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let Some(held) = held else {
+        return Ok(());
+    };
+    if let Some(other) = held.filter(|other| other != run_id) {
+        let live: bool = connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM agent_reservations WHERE run_id=?1)",
+            [&other],
+            |row| row.get(0),
+        )?;
+        if live {
+            return Err(WorkbenchError::Conflict(
+                "Another agent turn of this context is still using its workspace.".into(),
+            ));
+        }
+    }
+    connection.execute(
+        "UPDATE agent_workspaces SET running_run_id=?2,last_used_at=?3 WHERE context_id=?1",
+        params![context_id, run_id, now()],
+    )?;
+    Ok(())
+}
+
+/// Prepares the workspace `run` holds for its turn (DD-02 step 1), on the run's thread: reads the
+/// record and, for a `Collected` workspace, the pending proposal's entries in one read, then
+/// synchronizes the copy with [`prepare`] without the writer. The caller records the result with
+/// [`record_preparation`] in its capture-publication transaction.
+///
+/// Errors: the record is held by another run (`RecoveryRequired`); those of [`prepare`].
+pub(crate) fn prepare_turn(
+    core: &crate::CoreState,
+    run: &super::AgentRun,
+    owner: &WorkspaceOwner,
+    specification: &SpecificationRoot,
+    cancellation: &Cancellation,
+) -> Result<Preparation, WorkbenchError> {
+    let (record, pending) = {
+        let reads = core.reads()?;
+        let record = load(&reads, &run.context_id)?;
+        if record
+            .as_ref()
+            .is_some_and(|record| record.running_run_id.as_deref() != Some(run.run_id.as_str()))
+        {
+            return Err(WorkbenchError::RecoveryRequired(
+                "The agent workspace is not reserved for this turn.".into(),
+            ));
+        }
+        let pending = match record.as_ref() {
+            Some(record) if record.settled == SettledState::Collected => {
+                match &record.proposal_id {
+                    Some(id) => {
+                        let carried = crate::review::carried_proposal(&reads, id)?;
+                        carried.pending.then(|| PendingEntries {
+                            proposal_id: id.clone(),
+                            entries: carried.entries,
+                        })
+                    }
+                    None => None,
+                }
+            }
+            _ => None,
+        };
+        (record, pending)
+    };
+    prepare(
+        core.directory(),
+        PreparationRequest {
+            context_id: &run.context_id,
+            owner,
+            record,
+            specification,
+            pending: pending.as_ref(),
+            refine: None,
+        },
+        core.objects(),
+        cancellation,
+    )
+}
+
+/// Writes a prepared workspace's record held by `run_id`, inside the capture-publication
+/// transaction (DD-02 step 5), with its notes cleared: they travel in the turn's frozen context.
+///
+/// Errors: `Conflict` when the record changed since the preparation read it (it was forgotten,
+/// or another run holds it); the preparation's files are then left for the next turn to check.
+pub(crate) fn record_preparation(
+    connection: &Connection,
+    run_id: &str,
+    preparation: &Preparation,
+) -> Result<(), WorkbenchError> {
+    let current: Option<Option<String>> = connection
+        .query_row(
+            "SELECT running_run_id FROM agent_workspaces WHERE context_id=?1",
+            [&preparation.record.context_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let held = match (current, preparation.record.running_run_id.as_deref()) {
+        // The context's first turn: no record existed when it was prepared, and none since.
+        (None, None) => true,
+        (Some(Some(current)), Some(prepared)) => current == run_id && prepared == run_id,
+        _ => false,
+    };
+    if !held {
+        return Err(WorkbenchError::Conflict(
+            "The agent workspace changed while this turn was being prepared.".into(),
+        ));
+    }
+    let mut record = preparation.record.clone();
+    record.running_run_id = Some(run_id.into());
+    store(connection, &record)
+}
+
+/// Marks the workspace of the context that produced `proposal_id` for synchronization and
+/// records `note` for its next turn (DD-04, REQ-102.6), inside the transaction that records the
+/// decision. Always `NeedsSync`, whether or not a turn of that context runs: a running turn's
+/// derivation decides what it publishes, and the next turn start resets the copy. No file is
+/// touched; a proposal without a local producing context (a peer's publication) marks nothing.
+pub(crate) fn note_decision(
+    connection: &Connection,
+    proposal_id: &str,
+    note: &WorkspaceNote,
+) -> Result<(), WorkbenchError> {
+    connection.execute(
+        "UPDATE agent_workspaces SET settled_state='NeedsSync',
+             notes=json_insert(notes,'$[#]',json(?2)),last_used_at=?3
+         WHERE context_id=(SELECT json_extract(r.snapshot,'$.context_id')
+             FROM proposals p JOIN agent_runs r ON r.id=p.run_id WHERE p.id=?1)",
+        params![proposal_id, serde_json::to_string(note)?, now()],
+    )?;
+    Ok(())
 }
 
 /// The working directory of a context's turns: `<data dir>/agent-workspaces/<id>/specification`.
@@ -1757,54 +1925,52 @@ pub(crate) fn retention_record(
     }))
 }
 
-/// Test stand-in for turn preparation (SPEC-016 T8): synchronizes the context's workspace for
-/// `run` as a turn start does, carrying the context's pending proposal, and records it held by the
-/// run. Returns the working directory.
+/// Runs a turn start's workspace steps for a test-made `run`, or one whose provider never ran: [`reserve`], [`prepare_turn`], [`record_preparation`] and
+/// [`finish_preparation`]. Returns the working directory.
 #[cfg(test)]
 pub(crate) fn prepare_held_for_test(core: &crate::CoreState, run: &super::AgentRun) -> PathBuf {
     let specification_id = run.require_specification().unwrap().to_owned();
     let row = crate::specification(&core.catalog(), &specification_id).unwrap();
-    let (record, identity, pending) = {
-        let reads = core.reads().unwrap();
-        let record = load(&reads, &run.context_id).unwrap();
-        let identity = crate::storage::spec_identity(&reads, &specification_id).unwrap();
-        let pending = record
-            .as_ref()
-            .filter(|record| record.settled == SettledState::Collected)
-            .and_then(|record| record.proposal_id.clone())
-            .and_then(|id| {
-                let carried = crate::review::carried_proposal(&reads, &id).unwrap();
-                carried.pending.then_some(PendingEntries {
-                    proposal_id: id,
-                    entries: carried.entries,
-                })
-            });
-        (record, identity, pending)
-    };
-    let preparation = prepare(
-        core.directory(),
-        PreparationRequest {
-            context_id: &run.context_id,
-            owner: &WorkspaceOwner::Conversation(run.conversation_id.clone()),
-            record,
-            specification: &SpecificationRoot {
-                specification_id,
-                path: PathBuf::from(&row.path),
-                identity,
-            },
-            pending: pending.as_ref(),
-            refine: None,
+    let identity =
+        crate::storage::spec_identity(&*core.reads().unwrap(), &specification_id).unwrap();
+    reserve(
+        &core.writer().unwrap().store.connection,
+        &run.context_id,
+        &run.run_id,
+    )
+    .unwrap();
+    // A context that already has a record (a worker's, a reconciliation's) keeps its owner.
+    let owner = load(&*core.reads().unwrap(), &run.context_id)
+        .unwrap()
+        .map_or_else(
+            || WorkspaceOwner::Conversation(run.conversation_id.clone()),
+            |record| record.owner,
+        );
+    let preparation = prepare_turn(
+        core,
+        run,
+        &owner,
+        &SpecificationRoot {
+            specification_id,
+            path: PathBuf::from(&row.path),
+            identity,
         },
-        core.objects(),
         &Cancellation::new(),
     )
     .unwrap();
-    let mut record = preparation.record.clone();
-    record.running_run_id = Some(run.run_id.clone());
-    store(&core.writer().unwrap().store.connection, &record).unwrap();
+    record_preparation(
+        &core.writer().unwrap().store.connection,
+        &run.run_id,
+        &preparation,
+    )
+    .unwrap();
     finish_preparation(&preparation).unwrap();
     preparation.working_directory
 }
+
+#[cfg(test)]
+#[path = "workspace_lifecycle_tests.rs"]
+mod lifecycle;
 
 #[cfg(test)]
 #[path = "workspace_tests.rs"]

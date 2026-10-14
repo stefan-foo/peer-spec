@@ -166,7 +166,10 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &run_id,
         frozen,
-        Some(&fixture.root.join("workspace")),
+        Some(capture::WorkspaceContext {
+            path: fixture.root.join("workspace"),
+            notes: Vec::new(),
+        }),
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -212,7 +215,10 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &id(),
         fresh,
-        Some(&fixture.root.join("workspace")),
+        Some(capture::WorkspaceContext {
+            path: fixture.root.join("workspace"),
+            notes: Vec::new(),
+        }),
         &Cancellation::new(),
         &|| Ok(()),
     )
@@ -236,7 +242,10 @@ fn global_capture_advertises_lookup_without_injecting_comments_and_old_admission
         &fixture.root.join("state"),
         &id(),
         serde_json::from_value(legacy).unwrap(),
-        Some(&fixture.root.join("workspace")),
+        Some(capture::WorkspaceContext {
+            path: fixture.root.join("workspace"),
+            notes: Vec::new(),
+        }),
         &Cancellation::new(),
         &|| Ok(()),
     )

@@ -297,9 +297,34 @@ impl Workbench {
         if waiting.is_empty() {
             require_editing_admission(&state.store, id)?;
         }
-        let ordinal = match waiting.first() {
-            Some((_, ordinal, _)) => *ordinal,
-            None => tx.query_row(
+        // A follow-up in the discussion whose job waits for review revises that job (SPEC-016
+        // REQ-102.8, DD-04): it takes the job's place at the head of the queue, and an update of
+        // a waiting revision stays one.
+        let revises: Option<(String, i64)> = match waiting.first() {
+            Some((old, _, _)) => tx
+                .query_row(
+                    "SELECT w.id,w.ordinal FROM editing_jobs j JOIN editing_jobs w ON w.id=j.supersedes_job_id
+                     WHERE j.id=?1 AND w.state='WaitingForReview'",
+                    [old],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+            None => tx
+                .query_row(
+                    &format!(
+                        "SELECT j.id,j.ordinal FROM editing_jobs j WHERE j.conversation_id=?1
+                         AND j.specification_id=?2 AND j.mode=?3 AND j.state='WaitingForReview'
+                         AND NOT {REVISION_PENDING} ORDER BY j.ordinal LIMIT 1"
+                    ),
+                    params![conversation_id, id, encoded(&mode)?],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()?,
+        };
+        let ordinal = match (waiting.first(), &revises) {
+            (_, Some((_, ordinal))) => *ordinal,
+            (Some((_, ordinal, _)), None) => *ordinal,
+            (None, None) => tx.query_row(
                 "SELECT COALESCE(MAX(ordinal),0)+1 FROM editing_jobs WHERE specification_id=?1",
                 [id],
                 |r| r.get(0),
@@ -414,9 +439,15 @@ impl Workbench {
         if let Some((old, _, _)) = waiting.first() {
             tx.execute(
                 "UPDATE editing_jobs SET supersedes_job_id=?2 WHERE id=?1",
-                params![run_id, old],
+                params![run_id, revises.as_ref().map_or(old, |(waiting, _)| waiting)],
             )?;
             tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Waiting session updated without changing its queue position')",params![id,run_id])?;
+        } else if let Some((waiting, _)) = &revises {
+            tx.execute(
+                "UPDATE editing_jobs SET supersedes_job_id=?2 WHERE id=?1",
+                params![run_id, waiting],
+            )?;
+            tx.execute("INSERT INTO editing_context_events(specification_id,run_id,kind) VALUES(?1,?2,'Follow-up revises the request waiting for review')",params![id,run_id])?;
         }
         bump_revision(tx, id)?;
         let position: i64 = tx.query_row(

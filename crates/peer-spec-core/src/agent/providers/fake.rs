@@ -92,10 +92,8 @@ pub(in crate::agent) fn turn(
 /// Edits the turn's workspace as an agent's own tools would (SPEC-016 A11). A reply that is a
 /// JSON script `{"write": [{"path", "text"}], "delete": [path], "rename": [[from, to]]}` says
 /// what, applied in that order; any other reply writes "Fake revision\n" over the first captured
-/// file. Paths are specification paths relative to the workspace.
-///
-/// A context whose workspace was never prepared has none to edit; nothing is written. Until turn
-/// preparation reserves and synchronizes the workspace (SPEC-016 T8), tests prepare it.
+/// file. Paths are specification paths relative to the workspace, which the turn's preparation
+/// synchronized.
 fn edit_workspace(
     state: &Arc<CoreState>,
     run: &AgentRun,
@@ -103,9 +101,6 @@ fn edit_workspace(
     reply: &str,
 ) -> Result<(), WorkbenchError> {
     let root = workspace::working_directory(state.directory(), &run.context_id)?;
-    if !root.is_dir() {
-        return Ok(());
-    }
     let script = serde_json::from_str::<Value>(reply)
         .ok()
         .filter(Value::is_object)
