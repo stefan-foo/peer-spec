@@ -9,6 +9,7 @@ mod relocation;
 mod source_changes;
 mod staging;
 mod types;
+use crate::agent::workspace::WorkspaceNote;
 use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, CoreState, DocumentKind, Workbench, WorkbenchError, agent::AgentRun, files,
@@ -292,6 +293,13 @@ impl Workbench {
                     ));
                 }
                 persistence::set_status(&state.store, proposal_id, ProposalStatus::Rejected)?;
+                crate::agent::workspace::note_decision(
+                    &transaction,
+                    proposal_id,
+                    &WorkspaceNote::Rejected {
+                        proposal_id: proposal_id.into(),
+                    },
+                )?;
                 transaction.commit()?;
                 crate::agent::scheduling::settle_mode_transition(
                     &state.store,
@@ -1360,6 +1368,13 @@ fn apply_agent_candidate(
             ));
         }
         persistence::set_status(&state.store, proposal_id, ProposalStatus::Accepted)?;
+        crate::agent::workspace::note_decision(
+            &tx,
+            proposal_id,
+            &WorkspaceNote::AlreadySatisfied {
+                proposal_id: proposal_id.into(),
+            },
+        )?;
         tx.commit()?;
         return Ok(AutomaticApplication::AlreadySatisfied);
     }
@@ -1562,6 +1577,14 @@ pub(crate) fn settle_host_decision(
     connection.execute(
         "UPDATE proposals SET status=?2 WHERE id=?1",
         params![proposal_id, serde_json::to_string(&status)?],
+    )?;
+    crate::agent::workspace::note_decision(
+        connection,
+        proposal_id,
+        &WorkspaceNote::HostDecided {
+            proposal_id: proposal_id.into(),
+            accepted,
+        },
     )?;
     Ok(Some(proposal.summary.specification_id))
 }

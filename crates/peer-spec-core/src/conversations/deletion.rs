@@ -145,8 +145,9 @@ impl Workbench {
             )?;
         }
         // The agent context ends with the discussion: its workspace record goes before the
-        // context row, and storage maintenance removes the folder (SPEC-016 DD-12).
-        crate::agent::workspace::forget_conversation_context(&transaction, conversation_id)?;
+        // context row, and its folder after the commit (SPEC-016 REQ-102.11).
+        let closed =
+            crate::agent::workspace::forget_conversation_context(&transaction, conversation_id)?;
         for sql in [
             "DELETE FROM submissions WHERE draft_id IN (SELECT id FROM drafts WHERE conversation_id=?1)",
             "DELETE FROM message_versions WHERE message_id IN (SELECT id FROM messages WHERE conversation_id=?1)",
@@ -168,6 +169,10 @@ impl Workbench {
         super::publish_changed(&state, conversation_id)?;
         // Its follow-ups were removed with it (a trigger of the follow-up schema).
         crate::agent::publish_follow_ups(&state, conversation_id)?;
+        drop(state);
+        if let Some(context_id) = closed {
+            crate::agent::workspace::remove_closed_files(self.core.directory(), &context_id);
+        }
         Ok(())
     }
 

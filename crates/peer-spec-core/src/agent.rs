@@ -393,6 +393,9 @@ struct PendingStart {
     frozen: capture::FrozenInput,
     lease: ownership::RunLease,
     editing_worker: bool,
+    /// Who owns the workspace the run holds; `None` for a project discussion's run, which has
+    /// none (SPEC-016 REQ-100.8).
+    workspace_owner: Option<workspace::WorkspaceOwner>,
 }
 impl PendingStart {
     fn run(&self) -> &AgentRun {
@@ -1081,6 +1084,15 @@ impl Workbench {
                 params![conversation_id, context_id],
             )?;
         }
+        // Every turn of a specification's context, Ask included, works in its workspace, which
+        // admission reserves for this run (SPEC-016 DD-02, REQ-100.1).
+        let workspace_owner = admitted_specification.map(|specification_id| {
+            if editing_worker {
+                workspace::WorkspaceOwner::Worker(specification_id.to_owned())
+            } else {
+                workspace::WorkspaceOwner::Conversation(conversation_id.to_owned())
+            }
+        });
         let run = AgentRun {
             run_id: run_id.into(),
             conversation_id: conversation_id.into(),
@@ -1105,6 +1117,10 @@ impl Workbench {
             "INSERT INTO agent_runs(id,conversation_id,snapshot) VALUES(?1,?2,?3) ON CONFLICT(id) DO UPDATE SET snapshot=excluded.snapshot",
             params![run_id, conversation_id, serde_json::to_string(&run)?],
         )?;
+        // After the run row exists: the record names the run that holds it.
+        if workspace_owner.is_some() {
+            workspace::reserve(transaction, &run.context_id, run_id)?;
+        }
         let input = serde_json::to_string(&frozen)?;
         let digest = crate::files::digest(input.as_bytes());
         if !queued_dispatch {
@@ -1119,6 +1135,7 @@ impl Workbench {
             frozen,
             lease,
             editing_worker,
+            workspace_owner,
         })))
     }
 
@@ -1135,6 +1152,7 @@ impl Workbench {
             frozen,
             lease,
             editing_worker,
+            workspace_owner,
         } = pending;
         let storage_directory = self.core.directory().to_path_buf();
         let cancellation = Cancellation::new();
@@ -1165,6 +1183,7 @@ impl Workbench {
                     worker_state,
                     worker_run,
                     frozen,
+                    workspace_owner,
                     storage_directory,
                     lease,
                     worker_cancel,
@@ -1462,13 +1481,17 @@ impl Workbench {
                 "Stop the active turn before starting a new agent context.".into(),
             ));
         }
-        // The context's workspace record goes with it; storage maintenance removes the folder.
-        workspace::forget_conversation_context(&transaction, conversation_id)?;
+        // The context's workspace goes with it (REQ-102.11).
+        let closed = workspace::forget_conversation_context(&transaction, conversation_id)?;
         transaction.execute(
             "DELETE FROM agent_contexts WHERE conversation_id=?1",
             [conversation_id],
         )?;
         transaction.commit()?;
+        drop(state);
+        if let Some(context_id) = closed {
+            workspace::remove_closed_files(self.core.directory(), &context_id);
+        }
         Ok(())
     }
     pub(crate) fn require_no_agent_for_specifications(
@@ -1549,10 +1572,17 @@ impl FollowUpSettlement {
 }
 
 /// Owns the OS lease from durable admission through preparation and the provider's terminal result.
+///
+/// A run whose context has a workspace (`workspace_owner`) first synchronizes it without the
+/// writer (SPEC-016 DD-02); the capture-publication transaction records the prepared workspace
+/// with the capture, and the copy's trash is removed after that commit. The provider then works
+/// in the workspace.
+#[allow(clippy::too_many_arguments)]
 fn prepare_run(
     state: std::sync::Arc<crate::CoreState>,
     mut run: AgentRun,
     frozen: capture::FrozenInput,
+    workspace_owner: Option<workspace::WorkspaceOwner>,
     directory: std::path::PathBuf,
     lease: ownership::RunLease,
     cancellation: Cancellation,
@@ -1565,14 +1595,26 @@ fn prepare_run(
     let checkpoint = || stop.check();
     let prepared = (|| {
         capture::discard_pending(&directory, &run.run_id)?;
-        // The workspace this run holds, which its provider works in (SPEC-016 DD-08). Turn
-        // preparation reserves and synchronizes it from T8; until then only tests hold one.
-        let workspace = workspace::held_working_directory(&*state.reads()?, &directory, &run)?;
+        let preparation = match &workspace_owner {
+            Some(owner) => Some(workspace::prepare_turn(
+                &state,
+                &run,
+                owner,
+                &frozen.specification_root(run.require_specification()?),
+                &cancellation,
+            )?),
+            None => None,
+        };
         let capture = capture::build(
             &directory,
             &run.run_id,
             frozen,
-            workspace.as_deref(),
+            preparation
+                .as_ref()
+                .map(|preparation| capture::WorkspaceContext {
+                    path: preparation.working_directory.clone(),
+                    notes: preparation.notes.clone(),
+                }),
             &cancellation,
             &checkpoint,
         )?;
@@ -1601,9 +1643,32 @@ fn prepare_run(
         ready.capture = AgentCaptureState::Ready {
             digest: capture.digest.clone(),
         };
+        if let Some(preparation) = &preparation {
+            workspace::record_preparation(&transaction, &run.run_id, preparation)?;
+            // What happened since the context's previous turn is shown with this turn's result.
+            ready.discarded_files = preparation
+                .notes
+                .iter()
+                .flat_map(|note| match note {
+                    workspace::WorkspaceNote::Discarded { paths } => paths.clone(),
+                    _ => Vec::new(),
+                })
+                .collect();
+            ready.workspace_notes = preparation.notes.clone();
+        }
         persistence::save(&transaction, &ready)?;
         transaction.commit()?;
         persistence::publish_run(&state, &ready.run_id)?;
+        drop(state);
+        if let Some(preparation) = &preparation
+            && let Err(error) = workspace::finish_preparation(preparation)
+        {
+            // The next preparation of the context removes the leftover trash first.
+            crate::diagnostics_log::warning(
+                "agent workspace",
+                format_args!("A synchronization folder is kept for now: {error}"),
+            );
+        }
         Ok((ready, capture))
     })();
     match prepared {

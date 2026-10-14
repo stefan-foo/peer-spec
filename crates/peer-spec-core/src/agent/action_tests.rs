@@ -419,6 +419,8 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
             AgentActionIntent::RequestEdit,
         ),
     );
+    // The turn holds its workspace and leaves it unchanged.
+    crate::agent::workspace::prepare_held_for_test(&app.core, &no_edit_run);
     commit(&app.core, &no_edit_run, &answer).unwrap();
     assert_eq!(
         app.agent_run(&no_edit_run.run_id).unwrap().status,

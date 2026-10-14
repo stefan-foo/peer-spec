@@ -109,6 +109,19 @@ pub(super) struct Manifest {
     /// Exact provider skill identities; copied packages retain the selection's evidence.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     skill_inputs: Vec<serde_json::Value>,
+    /// The workspace the run holds and what happened to it since the context's previous turn
+    /// (SPEC-016 DD-07, A7); `turn-context.json` carries it to the agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    workspace: Option<WorkspaceContext>,
+}
+/// The context's workspace a run holds, as its frozen context records it (SPEC-016 A7).
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct WorkspaceContext {
+    /// The workspace's specification folder: the turn's working directory.
+    pub path: PathBuf,
+    /// The record's notes since the previous turn, then the synchronization's own.
+    #[serde(default)]
+    pub notes: Vec<super::workspace::WorkspaceNote>,
 }
 /// A prompt template and the request it wraps (SPEC-016 REQ-105.5). It is rendered when the run's
 /// capture is built, because `{{specification_path}}` names the run's workspace, which is known
@@ -204,6 +217,19 @@ pub(super) struct ReconciliationEvidence {
     pub eligible_paths: Vec<String>,
 }
 impl FrozenInput {
+    /// The live specification `specification_id` as this admission froze it: the folder its
+    /// workspace copies, refused by identity if it was replaced since (SPEC-016 DD-02).
+    pub(super) fn specification_root(
+        &self,
+        specification_id: &str,
+    ) -> super::workspace::SpecificationRoot {
+        super::workspace::SpecificationRoot {
+            specification_id: specification_id.into(),
+            path: PathBuf::from(&self.source_path),
+            identity: self.source_identity.clone(),
+        }
+    }
+
     pub(super) fn reconcile(
         &mut self,
         state: &WriterSection<'_>,
@@ -823,6 +849,7 @@ pub(super) fn freeze_prepared(
             prompt_input: Some(prompt_input),
             review_comments: None,
             skill_inputs: Vec::new(),
+            workspace: None,
         },
     })
 }
@@ -933,13 +960,14 @@ fn reopen_project() -> WorkbenchError {
 }
 
 /// Copies only application-owned input paths and exact verified source, outside all SQLite/state borrows.
-/// `workspace` is the working directory of the context's workspace the run holds, if any; the
-/// prompt's `{{specification_path}}` names it (SPEC-016 REQ-105.5).
+/// `workspace` is the context's workspace the run holds, if any: the prompt's
+/// `{{specification_path}}` names its folder (SPEC-016 REQ-105.5) and the frozen context keeps
+/// its notes for the agent (DD-07).
 pub(super) fn build(
     storage_directory: &Path,
     run_id: &str,
     input: FrozenInput,
-    workspace: Option<&Path>,
+    workspace: Option<WorkspaceContext>,
     cancellation: &Cancellation,
     checkpoint: &dyn Fn() -> Result<(), WorkbenchError>,
 ) -> Result<Capture, WorkbenchError> {
@@ -1113,7 +1141,11 @@ pub(super) fn build(
         .ok_or_else(|| {
             WorkbenchError::InvalidInput("Discussion has no captured triggering message.".into())
         })?;
-    let specification_path = workspace.unwrap_or(repository.working_directory.as_path());
+    let specification_path = workspace
+        .as_ref()
+        .map_or(repository.working_directory.as_path(), |workspace| {
+            workspace.path.as_path()
+        });
     let render = |template: &str, request: &str| {
         super::prompts::render(
             template,
@@ -1147,6 +1179,8 @@ pub(super) fn build(
     let skill_selection_source = trigger.body.clone();
     let prompt = super::skills::rewrite_mentions(&skill_selection_source, &prompt)?;
     manifest.skill_inputs = skills.inputs.clone();
+    let working_directory = workspace.as_ref().map(|workspace| workspace.path.clone());
+    manifest.workspace = workspace;
     let bytes = serde_json::to_vec_pretty(&manifest)?;
     write_captured(&directory.join("context.json"), &bytes)?;
     sync_directories(&run_root, checkpoint)?;
@@ -1167,7 +1201,7 @@ pub(super) fn build(
         skill_selection_source,
         configuration: input.configuration,
         repository,
-        workspace: workspace.map(Path::to_owned),
+        workspace: working_directory,
     })
 }
 
@@ -1225,13 +1259,25 @@ impl Capture {
         } else {
             "The changes require the user's acceptance before they reach the specification."
         };
+        // What happened since the context's previous turn (SPEC-016 REQ-102.7, DD-07).
+        let since = manifest
+            .workspace
+            .as_ref()
+            .filter(|workspace| !workspace.notes.is_empty())
+            .map(|_| {
+                format!(
+                    " What happened to the copy since your previous turn (decisions on proposals; discarded, excluded or re-applied files) is under workspace.notes in {}/turn-context.json.",
+                    self.directory.display()
+                )
+            })
+            .unwrap_or_default();
         // A turn in a workspace is told what its working directory is (SPEC-016 DD-07, A7).
         let answer_only = self
             .workspace
             .as_ref()
             .map(|workspace| {
                 format!(
-                    " Your working directory, {}, is a private copy of the specification. This request asks for an answer; do not edit files. Edits made during this turn are discarded.",
+                    " Your working directory, {}, is a private copy of the specification. This request asks for an answer; do not edit files. Edits made during this turn are discarded.{since}",
                     workspace.display()
                 )
             })
@@ -1284,7 +1330,7 @@ impl Capture {
                     EditingMeans::UnconfinedCommands => format!("with your edit tools or with commands and scripts. Commands are not sandboxed on this computer: write only inside the copy and {scratch}, and never change the repository, the real specification or anything else."),
                 };
                 format!(
-                    "Action: Request edit. Your working directory, {}, is a private copy of the specification that Peer Spec keeps for this discussion. Make the changes there directly, {means} When this turn ends, Peer Spec compares the copy with the specification and shows the changed, added and deleted files to the user for review; nothing reaches the specification before that. {approval} Only text files (Markdown and configuration text, at most 2 MiB each) are collected; other files you leave in the copy are reported and left out. Put helper scripts and temporary files in {scratch}, never in the copy. Do not return diffs, patches, digests or lists of edits. The real specification is at {} and the repository at {}; both are read-only. The discussion and its earlier proposals are in {}/turn-context.json. Return proposal: {{rationale}} with one sentence on what you changed, or proposal: null if you changed nothing.",
+                    "Action: Request edit. Your working directory, {}, is a private copy of the specification that Peer Spec keeps for this discussion. Make the changes there directly, {means} When this turn ends, Peer Spec compares the copy with the specification and shows the changed, added and deleted files to the user for review; nothing reaches the specification before that. {approval} Only text files (Markdown and configuration text, at most 2 MiB each) are collected; other files you leave in the copy are reported and left out. Put helper scripts and temporary files in {scratch}, never in the copy. Do not return diffs, patches, digests or lists of edits. The real specification is at {} and the repository at {}; both are read-only. The discussion and its earlier proposals are in {}/turn-context.json.{since} Return proposal: {{rationale}} with one sentence on what you changed, or proposal: null if you changed nothing.",
                     workspace.display(),
                     self.repository.working_directory.display(),
                     self.repository.root.display(),
@@ -1872,7 +1918,10 @@ mod prompt_tests {
             &fixture.root.join("state"),
             &uuid::Uuid::new_v4().to_string(),
             frozen.clone(),
-            Some(&workspace),
+            Some(WorkspaceContext {
+                path: workspace,
+                notes: Vec::new(),
+            }),
             &Cancellation::new(),
             &|| Ok(()),
         )
@@ -1954,7 +2003,10 @@ mod prompt_tests {
                 &fixture.root.join("state"),
                 &uuid::Uuid::new_v4().to_string(),
                 frozen.clone(),
-                workspace,
+                workspace.map(|path: &Path| WorkspaceContext {
+                    path: path.to_owned(),
+                    notes: Vec::new(),
+                }),
                 &Cancellation::new(),
                 &|| Ok(()),
             )

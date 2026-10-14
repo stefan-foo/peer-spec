@@ -176,8 +176,8 @@ fn shared_conversations_and_messages_are_recorded_once_with_host_identity_and_ti
     assert!(app.read_conversation(&shared.id).unwrap().resolved);
 }
 
-/// A person's shared post declines outstanding suggestions and reopens the discussion exactly as
-/// a local post does; only the own person's post keeps the discussion read.
+/// A person's shared post keeps pending suggestions and reopens the discussion exactly as a local
+/// post does; only the own person's post keeps the discussion read.
 #[test]
 fn shared_and_local_posts_have_the_same_posting_side_effects() {
     let local = ProposalFixture::new();
@@ -221,8 +221,8 @@ fn shared_and_local_posts_have_the_same_posting_side_effects() {
             conversation.read_message_version == conversation.message_version,
         ));
     }
-    assert_eq!(outcomes[0], ("\"Rejected\"".into(), false, 2, 2, true));
-    assert_eq!(outcomes[1], ("\"Rejected\"".into(), false, 2, 2, false));
+    assert_eq!(outcomes[0], ("\"Pending\"".into(), false, 2, 2, true));
+    assert_eq!(outcomes[1], ("\"Pending\"".into(), false, 2, 2, false));
 }
 
 #[test]

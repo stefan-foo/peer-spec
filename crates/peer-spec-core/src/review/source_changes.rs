@@ -37,13 +37,14 @@
 //! Evidence is the before bytes already retained as objects and the stage files; nothing copies
 //! the whole specification (REQ-049.6). Displaced files remain private until verified cleanup.
 use super::{persistence, preview, staging, types::*};
+use crate::agent::workspace::WorkspaceNote;
 use crate::journal::{Observation, StepKind, Steps};
 use crate::platform::{self, SourceReplacement};
 use crate::spec_path::SpecPath;
 use crate::{
     Cancellation, ChangeKind, CoreState, WorkbenchError, WriterSection, files, storage::Store,
 };
-use rusqlite::params;
+use rusqlite::{OptionalExtension, params};
 use std::fs::File;
 use std::io::Write;
 use std::path::Path;
@@ -352,8 +353,9 @@ pub(super) fn apply(
         operation.application.entries.push(replacement.clone());
     }
     admit(core, preview, root_path, &operation)?;
-    let applied = apply_prepared(journal, proposal, &root, root_path, &operation)
-        .and_then(|()| journal.with_store(|store| finalize(store, proposal, &mut operation, None)));
+    let applied = apply_prepared(journal, proposal, &root, root_path, &operation).and_then(|()| {
+        journal.with_store(|store| finalize(store, proposal, &mut operation, None, None))
+    });
     match applied {
         Ok(()) => {
             let root = files::open_root(Path::new(root_path), Some(&proposal.root_identity));
@@ -1207,13 +1209,16 @@ fn verify_installed(
 }
 
 /// Settles `Applied` in one immediate transaction: `Verified` rows, `SettleIntent`, the
-/// operation, the proposal decision and the reservation release commit together. `note` is kept
-/// as the operation's diagnostic (for example files that changed after installation).
+/// operation, the proposal decision, the producing context's workspace mark (SPEC-016 DD-04) and
+/// the reservation release commit together. `note` is kept as the operation's diagnostic (for
+/// example files that changed after installation). `resolved` is the recovery action that
+/// completed the operation, if one did.
 fn finalize(
     store: &Store,
     proposal: &Proposal,
     operation: &mut SourceOperation,
     note: Option<String>,
+    resolved: Option<SourceRecoveryAction>,
 ) -> Result<(), WorkbenchError> {
     let transaction = rusqlite::Transaction::new_unchecked(
         &store.connection,
@@ -1251,15 +1256,39 @@ fn finalize(
     operation.diagnostic = note;
     operation.recovery = None;
     persistence::save_operation(store, operation)?;
+    let proposal_id = &proposal.summary.proposal_id;
+    let kept = paths(&operation.exchanges);
+    let remaining: Vec<String> = operation
+        .remaining
+        .iter()
+        .flatten()
+        .map(|entry| entry.relative_path.clone())
+        .collect();
     persistence::set_status(
         store,
-        &proposal.summary.proposal_id,
-        if operation.remaining.as_ref().is_some_and(|r| !r.is_empty()) {
-            ProposalStatus::Pending
-        } else {
+        proposal_id,
+        if remaining.is_empty() {
             ProposalStatus::Accepted
+        } else {
+            ProposalStatus::Pending
         },
     )?;
+    let decision = match (resolved, remaining.is_empty()) {
+        (Some(action), _) => WorkspaceNote::RecoveryResolved {
+            proposal_id: proposal_id.clone(),
+            action,
+        },
+        (None, true) => WorkspaceNote::Accepted {
+            proposal_id: proposal_id.clone(),
+            paths: kept,
+        },
+        (None, false) => WorkspaceNote::PartlyAccepted {
+            proposal_id: proposal_id.clone(),
+            kept,
+            remaining,
+        },
+    };
+    crate::agent::workspace::note_decision(&transaction, proposal_id, &decision)?;
     transaction.execute(
         "DELETE FROM source_reservations WHERE specification_id=?1 AND operation_id=?2",
         params![operation.specification_id, operation.id],
@@ -1273,8 +1302,9 @@ fn finalize(
 }
 
 /// Settles `Failed`, `Reverted` or `Abandoned` in one immediate transaction: `SettleIntent`, the
-/// operation, a `Conflicted` proposal decision (this version applied nothing that remains) and
-/// the reservation release. `Abandoned` touches no file, so its `Settled` row commits too.
+/// operation, a `Conflicted` proposal decision (this version applied nothing that remains), the
+/// producing context's workspace mark (SPEC-016 DD-04) and the reservation release. `Abandoned`
+/// touches no file, so its `Settled` row commits too.
 fn settle(
     store: &Store,
     operation: &mut SourceOperation,
@@ -1312,6 +1342,22 @@ fn settle(
     operation.recovery = None;
     persistence::save_operation(store, operation)?;
     persistence::set_status(store, &operation.proposal_id, ProposalStatus::Conflicted)?;
+    let proposal_id = operation.proposal_id.clone();
+    let decision = match status {
+        SourceOperationStatus::Reverted => WorkspaceNote::RecoveryResolved {
+            proposal_id,
+            action: SourceRecoveryAction::Revert,
+        },
+        SourceOperationStatus::Abandoned => WorkspaceNote::RecoveryResolved {
+            proposal_id,
+            action: SourceRecoveryAction::Abandon,
+        },
+        _ => WorkspaceNote::Conflicted {
+            proposal_id,
+            paths: paths(&operation.exchanges),
+        },
+    };
+    crate::agent::workspace::note_decision(&transaction, &operation.proposal_id, &decision)?;
     transaction.execute(
         "DELETE FROM source_reservations WHERE operation_id=?1",
         [&operation.id],
@@ -1374,7 +1420,7 @@ fn settle_observed(
                     platform::inherit_access(&parent, name.as_ref())?;
                 }
             }
-            journal.with_store(|store| finalize(store, proposal, operation, None))?;
+            journal.with_store(|store| finalize(store, proposal, operation, None, None))?;
             Settlement::Applied
         }
         Observed::Partial(detail) => {
@@ -1958,7 +2004,15 @@ fn complete(
             ));
         }
     };
-    journal.with_store(|store| finalize(store, proposal, operation, note))?;
+    journal.with_store(|store| {
+        finalize(
+            store,
+            proposal,
+            operation,
+            note,
+            Some(SourceRecoveryAction::Complete),
+        )
+    })?;
     staging::cleanup(journal, operation, Ok(root))
 }
 
@@ -2083,10 +2137,24 @@ fn abandon_unreadable(
             &Observation::outcome("Abandoned"),
         )?;
     }
-    transaction.execute(
-        "UPDATE proposals SET status=?2 WHERE id=(SELECT proposal_id FROM source_operations WHERE id=?1)",
-        params![operation_id, serde_json::to_string(&ProposalStatus::Conflicted)?],
-    )?;
+    let proposal_id: Option<String> = transaction
+        .query_row(
+            "UPDATE proposals SET status=?2 WHERE id=(SELECT proposal_id FROM source_operations WHERE id=?1)
+             RETURNING id",
+            params![operation_id, serde_json::to_string(&ProposalStatus::Conflicted)?],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some(proposal_id) = proposal_id {
+        crate::agent::workspace::note_decision(
+            &transaction,
+            &proposal_id,
+            &WorkspaceNote::RecoveryResolved {
+                proposal_id: proposal_id.clone(),
+                action: SourceRecoveryAction::Abandon,
+            },
+        )?;
+    }
     transaction.execute(
         "DELETE FROM source_reservations WHERE operation_id=?1",
         [operation_id],
@@ -2142,20 +2210,46 @@ fn record_conflict_evidence(
     Ok(())
 }
 
-/// Marks the proposal conflicted, then retains the affected files' current bytes. The decision
-/// commits even when retention fails; that failure is returned for the caller to append to its
-/// primary error.
+/// Marks the proposal conflicted and its producing context's workspace for synchronization
+/// (SPEC-016 DD-04) in one transaction, then retains the affected files' current bytes. The
+/// decision commits even when retention fails; that failure is returned for the caller to append
+/// to its primary error.
 pub(super) fn record_conflict(
     core: &CoreState,
     proposal: &Proposal,
     root_path: &str,
 ) -> Result<(), WorkbenchError> {
-    persistence::set_status(
-        &core.writer()?.store,
-        &proposal.summary.proposal_id,
-        ProposalStatus::Conflicted,
-    )?;
+    {
+        let state = core.writer()?;
+        let transaction = rusqlite::Transaction::new_unchecked(
+            &state.store.connection,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        let proposal_id = &proposal.summary.proposal_id;
+        persistence::set_status(&state.store, proposal_id, ProposalStatus::Conflicted)?;
+        crate::agent::workspace::note_decision(
+            &transaction,
+            proposal_id,
+            &WorkspaceNote::Conflicted {
+                proposal_id: proposal_id.clone(),
+                paths: proposal
+                    .entries
+                    .iter()
+                    .map(|entry| entry.relative_path.clone())
+                    .collect(),
+            },
+        )?;
+        transaction.commit()?;
+    }
     record_conflict_evidence(core, proposal, root_path)
+}
+
+/// The paths of an operation's files, in its order.
+fn paths(exchanges: &[Exchange]) -> Vec<String> {
+    exchanges
+        .iter()
+        .map(|exchange| exchange.relative_path.clone())
+        .collect()
 }
 
 #[cfg(test)]
