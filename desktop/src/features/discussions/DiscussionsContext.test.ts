@@ -43,11 +43,16 @@ const stubs = vi.hoisted(() => {
       loaded: true,
       failure: null,
       add: () => undefined,
-      remove: () => undefined,
+      remove: vi.fn(),
       posted: () => undefined,
       replyDraft: () => Promise.reject(new Error("not used")),
     },
-    registry: { peek: () => undefined, observePosted: () => () => undefined },
+    // Composer states by draft, as `ComposerRegistry.peek` reads them.
+    composers: new Map<string, unknown>(),
+    registry: {
+      peek: (draftId: string): unknown => stubs.composers.get(draftId),
+      observePosted: () => () => undefined,
+    },
     passThrough: ({ children }: { children: ReactNode }) => children,
   };
 });
@@ -106,6 +111,8 @@ describe("the panel's selection of the shown specification", () => {
     state = null;
     openDocument.mockClear();
     showPanel.mockClear();
+    stubs.drafts.remove.mockClear();
+    stubs.composers.clear();
   });
 
   it("opens a thread in the panel and goes back to the list with the row still selected", () => {
@@ -158,6 +165,26 @@ describe("the panel's selection of the shown specification", () => {
     expect(current().threadOpen).toBe(true);
     view.rerender(provider("s1"));
     expect(current().threadOpen).toBe(false);
+    view.unmount();
+  });
+
+  it("forgets a cancelled composer without text even when its chosen mode is not saved yet", () => {
+    const composer = (text: string, body: string) => ({
+      projection: { text },
+      draft: { body },
+      unsaved: true,
+      posting: false,
+    });
+    stubs.composers.set("empty", composer("", ""));
+    stubs.composers.set("typed", composer("A question", ""));
+    stubs.composers.set("cleared", composer("", "Saved text"));
+    const view = mount(provider("s1"));
+    run((discussions) => {
+      discussions.forgetEmptyDraft("empty");
+      discussions.forgetEmptyDraft("typed");
+      discussions.forgetEmptyDraft("cleared");
+    });
+    expect(stubs.drafts.remove.mock.calls).toEqual([["empty"]]);
     view.unmount();
   });
 
