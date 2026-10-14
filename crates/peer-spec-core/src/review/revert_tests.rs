@@ -312,3 +312,86 @@ fn revert_marks_the_reverted_proposals_context() {
         })
     );
 }
+
+/// A case-only rename (`README.md` → `Readme.md`) reverts on a case-insensitive folder: the old
+/// name opens the renamed file, which is not a change, and the inverse is the opposite rename pair
+/// that acceptance applies.
+#[test]
+fn a_case_only_rename_is_reverted() {
+    let fixture = ProposalFixture::new();
+    let root = files::open_root(&fixture.root.join("spec"), None).unwrap();
+    if files::name_case(&root).unwrap() != crate::platform::NameCase::Insensitive {
+        // Only a case-insensitive folder (NTFS, APFS by default) opens the old name.
+        return;
+    }
+    drop(root);
+    let app = fixture.app();
+    let proposal = fixture.propose_workspace(&app, |workspace| {
+        std::fs::rename(workspace.join("README.md"), workspace.join("Readme.md")).unwrap();
+    });
+    accept(&fixture, &app, &proposal);
+    assert_eq!(
+        app.proposal_revertibility(&proposal.summary.proposal_id)
+            .unwrap(),
+        Revertibility::Revertible
+    );
+
+    let inverse = app.revert_proposal(&proposal.summary.proposal_id).unwrap();
+
+    let kinds: Vec<(&str, EntryKind, Option<&str>)> = inverse
+        .files
+        .iter()
+        .map(|file| {
+            (
+                file.relative_path.as_str(),
+                file.kind,
+                file.renamed_from.as_deref(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("README.md", EntryKind::Added, Some("Readme.md")),
+            ("Readme.md", EntryKind::Deleted, None),
+        ]
+    );
+    assert_eq!(inverse.summary.status, ProposalStatus::Accepted);
+    let names: Vec<String> = std::fs::read_dir(fixture.root.join("spec"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".md"))
+        .collect();
+    assert_eq!(names, ["README.md"]);
+    assert_eq!(read(&fixture, "README.md"), ORIGINAL_README);
+}
+
+/// Revert while the first inverse still waits for a decision returns that inverse and publishes
+/// no second one.
+#[test]
+fn a_second_revert_returns_the_waiting_inverse() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose(&app);
+    accept(&fixture, &app, &proposal);
+    let records = RevertRecords::read(&fixture.database(), &proposal.summary.proposal_id).unwrap();
+    let (_, inverse) = plan(&app.core, &proposal.summary.proposal_id).unwrap();
+    let waiting = {
+        let state = app.writer().unwrap();
+        publish_inverse(&state.store.connection, &records, inverse.ok().unwrap()).unwrap()
+    };
+    let count = proposal_count(&fixture);
+
+    let again = app.revert_proposal(&proposal.summary.proposal_id).unwrap();
+
+    assert_eq!(again.summary.proposal_id, waiting.proposal_id);
+    assert_eq!(again.summary.status, ProposalStatus::Pending);
+    assert_eq!(proposal_count(&fixture), count);
+    let records = RevertRecords::read(&fixture.database(), &proposal.summary.proposal_id).unwrap();
+    let (_, inverse) = plan(&app.core, &proposal.summary.proposal_id).unwrap();
+    let state = app.writer().unwrap();
+    assert!(matches!(
+        publish_inverse(&state.store.connection, &records, inverse.ok().unwrap()),
+        Err(WorkbenchError::Conflict(_))
+    ));
+}

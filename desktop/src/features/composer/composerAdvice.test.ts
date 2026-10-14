@@ -5,7 +5,6 @@ import type { ComposerSnapshot } from "./composerSession";
 import {
   canSteerNow,
   canResumeConversation,
-  hasComposerActiveRun,
   modeLabel,
   offeredModes,
   placeholderFor,
@@ -60,7 +59,6 @@ function snapshot(overrides: Partial<ComposerSnapshot>): ComposerSnapshot {
     messageVersion: 3,
     latestHuman: null,
     pendingAction: null,
-    steering: null,
     stopFailure: null,
     stopping: false,
     posting: false,
@@ -145,7 +143,7 @@ describe("sendAdvice", () => {
     expect(advise({ submissionPending: true, state: refused }).canSend).toBe(true);
   });
 
-  it("queues whatever the turn is doing but steers only a working one, and settles a held action or steering comment first", () => {
+  it("queues whatever the turn is doing but steers only a working one, and settles a held action first", () => {
     expect(steerable({ activeRunId: "r1", state: duringTurn })).toBe(true);
     // A session that takes no messages: the message waits for the next turn instead.
     expect(advise({ activeRunId: "r1", state: duringTurn }).canSend).toBe(true);
@@ -156,9 +154,9 @@ describe("sendAdvice", () => {
     expect(steerable({ activeRunId: null })).toBe(false);
     // One session: the worker's run of the discussion's job is its turn (D22).
     expect(steerable({ mode: "agent", state: duringWorkerTurn })).toBe(true);
-    const steering = { requestId: "s", runId: "r1", comment: null, status: null, failure: null };
-    expect(advise({ activeRunId: "r1", steering: { ...steering, following: true } }).canSend).toBe(false);
-    expect(advise({ activeRunId: "r1", steering: { ...steering, following: false } }).canSend).toBe(true);
+    // An ordered edit queues new work, yet a message for the discussion's own turn still follows it (DD-13a).
+    const queuedTurn = { ...readyState, next_submission_queued: true, turn_run_id: "r1" };
+    expect(steerable({ activeRunId: "r1", mode: "agent", state: queuedTurn })).toBe(true);
     const pending = {
       runId: "a",
       conversationId: "c1",
@@ -193,7 +191,7 @@ describe("Continue conversation", () => {
     expect(advise({ ...empty, mode: "agent", state: worker }).resume).toBe(false);
   });
 
-  it("follows the core's answer and holds back for a turn, a retained action or a steering comment", () => {
+  it("follows the core's answer and holds back for a turn or a retained action", () => {
     const unavailable = { ...readyState, send_unavailable: "ModelMissing" } as const;
     expect(advise({ ...empty, state: unavailable })).toMatchObject({
       canSend: false,
@@ -205,23 +203,6 @@ describe("Continue conversation", () => {
     expect(canResumeConversation(snapshot(empty))).toBe(true);
     expect(canResumeConversation(snapshot({ ...empty, messageVersion: null }))).toBe(false);
     expect(advise(empty, true).canSend).toBe(false);
-  });
-});
-
-describe("Stop", () => {
-  it("is the discussion's own run in progress; the worker's run has its own Stop", () => {
-    expect(hasComposerActiveRun(snapshot({ activeRunId: "r1", state: duringTurn }))).toBe(true);
-    expect(
-      hasComposerActiveRun(
-        snapshot({
-          activeRunId: "r1",
-          mode: "agent",
-          state: { ...duringTurn, next_submission_queued: true },
-        }),
-      ),
-    ).toBe(true);
-    expect(hasComposerActiveRun(snapshot({}))).toBe(false);
-    expect(hasComposerActiveRun(snapshot({ mode: "agent", state: duringWorkerTurn }))).toBe(false);
   });
 });
 

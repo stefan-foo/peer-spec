@@ -5,8 +5,8 @@ import { fire, mount, query } from "../../components/mountForTest";
 import type { AgentRun, RunWorkStep } from "../../generated/bindings";
 import { WorkLine } from "./WorkLine";
 
-const evidence = vi.hoisted(() => ({ steps: [] as RunWorkStep[], failure: null }));
-vi.mock("./useRunWork", () => ({ useRunWork: () => evidence }));
+const evidence = vi.hoisted(() => ({ steps: [] as RunWorkStep[], failure: null, loaded: true }));
+vi.mock("./useRunWork", () => ({ useRunWork: () => (evidence.loaded ? evidence : null) }));
 
 const run = { run_id: "run", status: "Running" } as AgentRun;
 const step = (kind: RunWorkStep["kind"], label: string, detail: string | null): RunWorkStep => ({
@@ -43,14 +43,22 @@ describe("work evidence disclosure", () => {
     view.unmount();
   });
 
-  it("lists the interim message as the newest quiet row of the stream while the turn runs", () => {
+  it("shows the interim message below the steps while the turn runs, folded or not, and before they are read", () => {
     evidence.steps = [step("Command", "rg invariant", "Exit status: 0")];
-    const view = mount(h(WorkLine, { run: { ...run, provisional_text: "I’ll inspect the repository." } }));
-    const rows = view.container.querySelectorAll("li");
-    expect(rows).toHaveLength(2);
-    expect(rows[1]?.textContent).toBe("I’ll inspect the repository.");
-    expect(rows[1]?.hasAttribute("data-live")).toBe(false);
+    const interim = { ...run, provisional_text: "I’ll inspect the repository." };
+    const view = mount(h(WorkLine, { run: interim }));
+    expect(view.container.querySelectorAll("li")).toHaveLength(1);
+    const text = query(view.container, ".agent-work-interim");
+    expect(text.textContent).toBe("I’ll inspect the repository.");
+    expect(text.closest("details")).toBeNull();
     expect(view.container.querySelector(".agent-run-provisional")).toBeNull();
     view.unmount();
+
+    evidence.loaded = false;
+    const loading = mount(h(WorkLine, { run: interim }));
+    expect(loading.container.textContent).toContain("Loading work steps…");
+    expect(query(loading.container, ".agent-work-interim").textContent).toBe("I’ll inspect the repository.");
+    loading.unmount();
+    evidence.loaded = true;
   });
 });

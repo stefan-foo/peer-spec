@@ -86,7 +86,6 @@ impl Fixture {
                 submission_id: uuid::Uuid::new_v4().to_string(),
                 content_digest: "fixture-digest".into(),
                 mode,
-                target_run: None,
                 choice: None,
                 refinement_id: None,
             })

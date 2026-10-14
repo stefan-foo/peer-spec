@@ -102,8 +102,16 @@
   user-select: text;
 }
 
-.agent-work-line li[data-interim] .agent-work-text {
+/* The interim message sits below the steps, folded or not, and scrolls past 150 px. */
+.agent-work-line .agent-work-interim {
+  max-height: 150px;
+  margin-top: var(--space-1);
+  overflow-y: auto;
   color: var(--color-text-secondary);
+}
+
+.agent-work-line .agent-work-interim:focus-visible {
+  outline: var(--size-focus-ring) solid var(--color-focus-ring);
 }
 
 .agent-work-response {

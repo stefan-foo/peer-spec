@@ -140,6 +140,8 @@ pub struct FollowUpRequest {
     pub content_digest: String,
     pub mode: FollowUpMode,
     pub choice: Option<AgentChoice>,
+    /// Steer now: hand the text to the running turn at once instead of after it.
+    pub steer: bool,
 }
 impl From<FollowUpRequest> for core::FollowUpRequest {
     fn from(value: FollowUpRequest) -> Self {
@@ -150,6 +152,7 @@ impl From<FollowUpRequest> for core::FollowUpRequest {
             content_digest: value.content_digest,
             mode: value.mode.into(),
             choice: value.choice.map(Into::into),
+            steer: value.steer,
         }
     }
 }

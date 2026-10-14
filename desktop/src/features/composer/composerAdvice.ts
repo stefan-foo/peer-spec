@@ -132,23 +132,6 @@ export function steersTurn(snapshot: ComposerSnapshot): boolean {
 }
 
 /**
- * Whether the discussion’s own turn is in progress, so the composer offers its Stop
- * (`conversations-review.md` §6.2). The specification's worker has its own Stop.
- */
-export function hasComposerActiveRun(snapshot: ComposerSnapshot): boolean {
-  return snapshot.activeRunId !== null;
-}
-
-/**
- * Whether Send keeps the Ask or Agent text for the next turn while the discussion’s own turn runs
- * (Queue for next turn, with Steer now beside it). Unlike {@link steersTurn} it holds while the
- * core’s answer for the choices shown is not read yet; Send and Steer now then wait for it.
- */
-export function queuesForNextTurn(snapshot: ComposerSnapshot): boolean {
-  return steersTurn(snapshot) && snapshot.projection.text.trim() !== "";
-}
-
-/**
  * Whether an empty Ask or Agent composer offers Continue conversation: acting on the newest
  * posted comment of a person without adding a message (`conversations-review.md` §6.2). The
  * specification's worker takes the draft in its own mode, so it has no such action.
@@ -175,15 +158,13 @@ export function resumeIntent(mode: DiscussionComposerMode): AgentActionIntent {
  * that answer.
  */
 export function canResumeConversation(snapshot: ComposerSnapshot): boolean {
-  const { loaded, posting, submissionPending, pendingAction, steering, state, messageVersion, activeRunId } =
-    snapshot;
+  const { loaded, posting, submissionPending, pendingAction, state, messageVersion, activeRunId } = snapshot;
   return (
     loaded &&
     !posting &&
     !submissionPending &&
     showsResumeAction(snapshot) &&
     pendingAction === null &&
-    steering?.following !== true &&
     messageVersion !== null &&
     state !== null &&
     state.send_unavailable === null &&
@@ -245,18 +226,8 @@ function resumeHelp(mode: DiscussionComposerMode): string {
 
 /** The advice for the composer as it is shown now. */
 export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): SendAdvice {
-  const {
-    mode,
-    state,
-    stateFailure,
-    activeRunId,
-    posting,
-    submissionPending,
-    loaded,
-    draft,
-    pendingAction,
-    steering,
-  } = snapshot;
+  const { mode, state, stateFailure, activeRunId, posting, submissionPending, loaded, draft, pendingAction } =
+    snapshot;
   const hasText = snapshot.projection.text.trim() !== "";
   const unposted = draft.conversation_id === null;
   const none = (help: string): SendAdvice => ({ canSend: false, notice: null, help, resume: false });
@@ -278,16 +249,16 @@ export function sendAdvice({ snapshot, discoveringModels }: AdviceContext): Send
   if (submissionPending || mode === "comment") {
     return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
   }
-  // A held action or an undelivered steering comment is settled before another message.
-  if (pendingAction !== null || steering?.following === true) return none(helpFor(snapshot, null));
+  // A held action is settled before another message.
+  if (pendingAction !== null) return none(helpFor(snapshot, null));
   // Whether a message steers the running turn or is queued behind it is the core's answer for the
   // choices shown; until it is read again after a choice, sending could steer what it should queue.
   if (activeRunId !== null && state === null) {
     return { canSend: false, notice: stateFailure, help: helpFor(snapshot, stateFailure), resume: false };
   }
   if (steersTurn(snapshot)) {
-    // The message waits for the turn as a follow-up; the core submits it at once if the turn has
-    // just ended. Steering it in instead is `canSteerNow`.
+    // The message is the turn's follow-up; the core submits it at once if the turn has just ended.
+    // Handing it to the turn now instead is `canSteerNow`.
     return { canSend: true, notice: null, help: helpFor(snapshot, null), resume: false };
   }
   if (discoveringModels) {

@@ -159,8 +159,6 @@ function typingSession(): ComposerSession {
     beginAgentAction: never,
     findAgentRun: never,
     stopAgent: never,
-    agentSteering: never,
-    messagePageContaining: never,
     locateSkillMentions: () => Promise.resolve([]),
     validateSkillMentions: never,
     refinePrompt: never,

@@ -88,6 +88,11 @@ export interface ReviewView {
   failure: { proposalId: string; message: string } | null;
   /** Suggestions whose acceptance the core refused as `unavailable`, with its reason (SCN-217). */
   acceptUnavailable: ReadonlyMap<string, string>;
+  /**
+   * Counts the file-change notices for the specifications of the loaded suggestions. An applied
+   * suggestion's Revert asks the core again when it changes, since an edit may make it stale.
+   */
+  fileGeneration: number;
 }
 
 const emptyView: ReviewView = {
@@ -99,6 +104,7 @@ const emptyView: ReviewView = {
   deciding: null,
   failure: null,
   acceptUnavailable: new Map(),
+  fileGeneration: 0,
 };
 
 /**
@@ -116,6 +122,8 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
   private readonly presentationReads = new Map<string, Promise<void>>();
   /** The newest started presentation read of each suggestion; older reads' results are ignored. */
   private readonly readSequence = new Map<string, number>();
+  /** The core's revertibility answer per suggestion, for the state it was asked in. */
+  private readonly revertibilities = new Map<string, { state: string; answer: Promise<Revertibility> }>();
 
   constructor(
     readonly conversationId: string,
@@ -127,7 +135,23 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
   }
 
   protected follow(refresh: () => void): () => void {
-    return this.followNotices((notice) => this.concerns(notice), refresh);
+    const stopReview = this.followNotices((notice) => this.concerns(notice), refresh);
+    const stopFiles = this.cache.observeNotices((notices) => {
+      if (notices.some((notice) => this.changesFiles(notice)))
+        this.set({ fileGeneration: this.view.fileGeneration + 1 });
+    });
+    return () => {
+      stopReview();
+      stopFiles();
+    };
+  }
+
+  /** Whether a notice changes a file of a specification some loaded suggestion edits. */
+  private changesFiles({ kind }: ChangeNotice): boolean {
+    if (kind === "Resync") return true;
+    if (!("DocumentChanged" in kind)) return false;
+    const specificationId = kind.DocumentChanged.specification_id;
+    return this.view.rows.some((row) => row.specification_id === specificationId);
   }
 
   /** Whether a notice may change what this discussion's suggestions show. */
@@ -409,9 +433,19 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
     return confirmed;
   }
 
-  /** Whether the applied suggestion can be reverted now (the core's answer, never cached). */
-  revertibility(proposalId: string): Promise<Revertibility> {
-    return this.api.revertibility(proposalId);
+  /**
+   * Whether the applied suggestion can be reverted, asked once per `state` (its recorded state and
+   * the file generation) and shared by every Revert of it; a failed answer is asked again.
+   */
+  revertibility(proposalId: string, state: string): Promise<Revertibility> {
+    const held = this.revertibilities.get(proposalId);
+    if (held?.state === state) return held.answer;
+    const answer = this.api.revertibility(proposalId);
+    this.revertibilities.set(proposalId, { state, answer });
+    answer.catch(() => {
+      if (this.revertibilities.get(proposalId)?.answer === answer) this.revertibilities.delete(proposalId);
+    });
+    return answer;
   }
 
   /**

@@ -1462,6 +1462,12 @@ export type FollowUpRequest = {
 	content_digest: string,
 	mode: FollowUpMode,
 	choice: AgentChoice | null,
+	/**
+	 *  Steer now: hand the text to the discussion's running turn at once (SPEC-016 DD-13a)
+	 *  instead of keeping it until the turn ends. It is still a row of its own, never appended,
+	 *  so a confirmed cancel returns it to the list and the turn's end delivers it.
+	 */
+	steer: boolean,
 };
 
 /**  Whether a follow-up is sent automatically when the discussion's turn ends. */
@@ -2746,10 +2752,15 @@ export type Revertibility =
 /**  A retained copy of the text, or the record of a written file, is missing. */
 "MissingEvidence" | 
 /**
- *  No file is left to change back: nothing was applied (or it was already satisfied), the
- *  operations changed nothing in sum, or an operation is in flight or awaits recovery.
+ *  No file is left to change back: nothing was applied (or it was already satisfied), or the
+ *  operations changed nothing in sum.
  */
 "NotApplied" | 
+/**
+ *  An operation of the proposal is still being applied or awaits recovery; Revert is possible
+ *  once it settles.
+ */
+"Unsettled" | 
 /**  This device holds a guest replica of the specification; only its host reverts. */
 "NotAvailableHere";
 
@@ -3234,9 +3245,10 @@ export type StoreRefusal =
 } }) & { CreatedByNewerVersion?: never; InUse?: never; NeedsFreshStart?: never; NetworkFilesystem?: never; NotADataDirectory?: never; NotWritable?: never };
 
 /**
- *  What a committed submission did besides posting. Run, job and steering identities equal the
- *  submission identity, except `Steered::run_id`, which is the steered run (the steering request
- *  is identified by the submission identity).
+ *  What a committed submission (or a follow-up sent now) did besides posting. Run, job and
+ *  steering identities equal the submission identity, except `Steered::run_id`, which is the
+ *  steered run (the steering request is identified by the submission identity). Only a follow-up
+ *  steers, or starts the next turn for one that ended.
  */
 export type SubmitAction = "None" | ({ TurnStarted: {
 	run_id: string,
@@ -3267,14 +3279,7 @@ export type SubmitMode =
 /**  Ask the agent (answer only); never queued. */
 "Ask" | 
 /**  Request edits under the specification's effective editing mode. */
-"Agent" | 
-/**
- *  Steer `target_run` with the posted message. When the target has ended, start a new turn
- *  with the target's action only if `allow_new_turn`.
- */
-{ Steer: {
-	allow_new_turn: boolean,
-} };
+"Agent";
 
 /**  The durable outcome of one submission, returned again for an identical retry. */
 export type SubmitReceipt = {
@@ -3298,8 +3303,6 @@ export type SubmitRequest = {
 	submission_id: string,
 	content_digest: string,
 	mode: SubmitMode,
-	/**  The run to steer; required for `Steer`, refused otherwise. */
-	target_run: string | null,
 	/**  The provider choice of a started or queued turn; refused for `Post`. */
 	choice: AgentChoice | null,
 	/**  The proposal an `Agent` submission refines; refused for other modes. */
@@ -3344,9 +3347,9 @@ export type ToolClass =
 /**  MCP servers, plugins, apps and hosted tools, governed by the provider's configuration. */
 "Integrations";
 
-/**  Why a submission started a turn other than the one it asked for. */
+/**  Why a follow-up sent now started a turn other than the one it asked for. */
 export type TurnStartReason = 
-/**  The steering target had ended and the request allowed a new turn. */
+/**  The turn it was to steer had ended, so it started the next one. */
 "SteeringTargetEnded";
 
 /**  Explicit absence of a safe current attachment. */

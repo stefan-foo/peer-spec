@@ -67,7 +67,6 @@ export async function requestEdit(
       submission_id: randomUUID(),
       content_digest: postDigest(body),
       mode: "Post",
-      target_run: null,
       choice: null,
       refinement_id: null,
     },
