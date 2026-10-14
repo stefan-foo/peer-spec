@@ -4,6 +4,7 @@ import { EntityCache } from "../../app/entityCache";
 import type { ProposalDetail, ProposalPresentation, ProposalStatus } from "../../generated/bindings";
 import { CommandError } from "../../ipc/host";
 import { acceptAllLabel, decisionRefusal, decisionRequest } from "./reviewModel";
+import { noRevert } from "./reviewFixtures";
 import { DiscussionReview, type ReviewApi } from "./reviewStore";
 
 function detail(status: ProposalStatus = "Pending", acceptedBlocks = 0): ProposalDetail {
@@ -54,6 +55,7 @@ function presentation(evidence: ProposalDetail = detail()): ProposalPresentation
       offers_inline_decisions: !decided,
     },
     files: [],
+    may_contain_rejected: null,
   };
 }
 
@@ -138,6 +140,7 @@ describe("a discussion's review", () => {
       list: () => Promise.resolve([]),
       latest: () => Promise.resolve(null),
       presentation: () => Promise.resolve(presentation()),
+      ...noRevert,
       decide: (request) => {
         sent.push(request.kind);
         return Promise.reject(failure("unavailable", "Unavailable: exFAT has no persistent file identity."));
@@ -171,6 +174,7 @@ describe("a discussion's review", () => {
         failNext
           ? Promise.reject(failure("storage", "lost"))
           : new Promise<ProposalPresentation>((resolve) => reads.push(resolve)),
+      ...noRevert,
       decide: () => Promise.resolve(detail("Rejected")),
     };
     const review = new DiscussionReview("conversation-1", new EntityCache(), api);
@@ -194,6 +198,8 @@ describe("acceptAllLabel", () => {
     ...detail(),
     files: blocksPerFile.map((count, index) => ({
       relative_path: `file-${String(index)}.md`,
+      kind: "Modified" as const,
+      renamed_from: null,
       before_source: "",
       after_source: "",
       after_html: null,

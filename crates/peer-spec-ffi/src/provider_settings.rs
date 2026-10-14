@@ -48,6 +48,21 @@ impl From<ClaudeCodeSettings> for core::ClaudeCodeSettings {
     }
 }
 
+/// Whether Claude Code turns may run commands, and whether this OS confines them.
+#[derive(uniffi::Record)]
+pub struct ClaudeCodeCommands {
+    pub enabled: bool,
+    pub sandboxed: bool,
+}
+impl From<core::ClaudeCodeCommands> for ClaudeCodeCommands {
+    fn from(value: core::ClaudeCodeCommands) -> Self {
+        Self {
+            enabled: value.enabled,
+            sandboxed: value.sandboxed,
+        }
+    }
+}
+
 #[uniffi::export]
 impl Workbench {
     /// Reads saved choices only, without provider discovery or a process.
@@ -85,6 +100,25 @@ impl Workbench {
         let inner = self.inner.clone();
         run(Lane::Mutation, move |_| {
             inner.save_claude_code_settings(settings.into())
+        })
+        .await
+    }
+
+    /// Reads the saved Claude Code commands setting only.
+    pub async fn claude_code_commands(&self) -> Result<ClaudeCodeCommands, WorkbenchError> {
+        let inner = self.inner.clone();
+        Ok(
+            run(Lane::Interactive, move |_| inner.claude_code_commands())
+                .await?
+                .into(),
+        )
+    }
+
+    /// Saves the Claude Code commands setting; the next Claude Code turn uses it.
+    pub async fn save_claude_code_commands(&self, enabled: bool) -> Result<(), WorkbenchError> {
+        let inner = self.inner.clone();
+        run(Lane::Mutation, move |_| {
+            inner.save_claude_code_commands(enabled)
         })
         .await
     }

@@ -183,6 +183,8 @@ pub enum InlineUnplacedReason {
     SourceMismatch,
     /// The file has no source changes to place.
     NoChanges,
+    /// The file is added or deleted as a whole; there is no passage of the document to place.
+    WholeFileChange,
     /// More changed passages than [`MAXIMUM_INLINE_PASSAGES`]; review the whole proposal.
     TooManyPassages { count: u64, maximum: u64 },
     /// The document has no source spans (plain source text), so nothing can be placed over it.
@@ -227,6 +229,9 @@ pub struct ProposalPresentation {
     pub transcript: ProposalTranscriptPlacement,
     /// One entry per `detail.files`, in the same order.
     pub files: Vec<ProposalFilePresentation>,
+    /// The rejected proposal whose edits this one may still contain: its turn started from that
+    /// proposal's changes, which were rejected while the turn ran (SPEC-016 REQ-102.6).
+    pub may_contain_rejected: Option<String>,
 }
 
 /// Places a file's changed passages over the source spans of `document`, and prepares their markup.
@@ -252,10 +257,15 @@ fn place(
     if file.relative_path != document.relative_path {
         return Err(InlineUnplacedReason::WrongDocument);
     }
-    if file.before_revision != document.revision {
+    let (super::EntryKind::Modified, Some(before_revision), Some(before_source)) =
+        (file.kind, &file.before_revision, &file.before_source)
+    else {
+        return Err(InlineUnplacedReason::WholeFileChange);
+    };
+    if before_revision != &document.revision {
         return Err(InlineUnplacedReason::StaleRevision);
     }
-    if file.before_source.as_bytes() != document.source.as_bytes() {
+    if before_source.as_bytes() != document.source.as_bytes() {
         return Err(InlineUnplacedReason::SourceMismatch);
     }
     if file.blocks.is_empty() {
@@ -395,7 +405,7 @@ impl Workbench {
                 .as_ref()
                 .filter(|op| op.status == SourceOperationStatus::Applied)
                 .and_then(|op| op.remaining.as_ref())
-                .unwrap_or(&proposal.replacements);
+                .unwrap_or(&proposal.entries);
             paths.extend(
                 remaining
                     .iter()
@@ -429,14 +439,20 @@ impl Workbench {
     ) -> Result<ProposalPresentation, WorkbenchError> {
         let detail = self.proposal_preview(proposal_id)?;
         let summary = &detail.summary;
-        let has_following_person_message = {
+        let (has_following_person_message, may_contain_rejected) = {
             let reads = self.core.reads()?;
             let placement_message = placement_message_id(summary);
-            crate::conversations::has_following_person_message(
+            let following = crate::conversations::has_following_person_message(
                 &reads,
                 &summary.conversation_id,
                 placement_message,
-            )?
+            )?;
+            let rejected = match summary.origin.run_id() {
+                Some(run_id) => crate::agent::load_run(&reads, run_id)?
+                    .and_then(|run| run.may_contain_rejected().map(str::to_owned)),
+                None => None,
+            };
+            (following, rejected)
         };
         let outstanding = is_outstanding(summary.status);
         let files = detail
@@ -461,6 +477,7 @@ impl Workbench {
             transcript: transcript_placement(summary, has_following_person_message),
             files,
             detail,
+            may_contain_rejected,
         })
     }
 
@@ -469,6 +486,13 @@ impl Workbench {
         specification_id: &str,
         file: &ProposalFile,
     ) -> Result<InlinePlacement, WorkbenchError> {
+        // An added file has no document to read yet and a deleted one has no passage to place:
+        // both are reviewed as whole-file blocks, never as an unavailable document.
+        if file.kind != super::EntryKind::Modified {
+            return Ok(InlinePlacement::Unplaced {
+                reason: InlineUnplacedReason::WholeFileChange,
+            });
+        }
         match self.read_document(specification_id, &file.relative_path) {
             Ok(document) => Ok(place_inline(file, &document)),
             Err(

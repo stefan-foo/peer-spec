@@ -96,6 +96,8 @@ export function jobStateLabel(state: EditingJobState): string {
       return "Skipped";
     case "NeedsClarification":
       return "Needs clarification";
+    case "Superseded":
+      return "Replaced by a newer request";
   }
 }
 
@@ -104,6 +106,7 @@ export function diagnosticSeverity(state: EditingJobState): "information" | "war
   switch (state) {
     case "Skipped":
     case "Cancelled":
+    case "Superseded":
       return "information";
     case "NeedsClarification":
     case "NeedsResubmission":

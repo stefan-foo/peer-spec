@@ -90,18 +90,13 @@ impl Drop for ProjectRepository {
     }
 }
 
-fn submit(
-    draft: &crate::conversations::Draft,
-    mode: SubmitMode,
-    target_run: Option<&str>,
-) -> SubmitRequest {
+fn submit(draft: &crate::conversations::Draft, mode: SubmitMode) -> SubmitRequest {
     SubmitRequest {
         draft_id: draft.id.clone(),
         draft_revision: draft.revision,
         submission_id: uuid::Uuid::new_v4().to_string(),
         content_digest: "fixture-digest".into(),
         mode,
-        target_run: target_run.map(str::to_owned),
         choice: None,
         refinement_id: None,
     }
@@ -157,9 +152,7 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
     let app = fixture.app();
 
     let draft = fixture.draft("What should we specify first?");
-    let receipt = app
-        .submit_and_act(submit(&draft, SubmitMode::Ask, None))
-        .unwrap();
+    let receipt = app.submit_and_act(submit(&draft, SubmitMode::Ask)).unwrap();
     let conversation_id = receipt.conversation_id.clone();
     let first = started_run(&receipt.action);
     let waiting = await_run(app, &first, |run| {
@@ -244,6 +237,7 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
         content_digest: "follow-up-digest".into(),
         mode,
         choice: None,
+        steer: false,
     };
     assert!(matches!(
         app.queue_follow_up(follow_up(FollowUpMode::Ask)).unwrap(),
@@ -290,7 +284,7 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
     let stopped = await_run(app, &second, |run| !run.status.is_active());
     assert_eq!(stopped.status, AgentRunStatus::Stopped);
 
-    // Steering the ended turn starts a new Ask turn in the same discussion.
+    // Steer now after the turn ended starts a new Ask turn in the same discussion.
     let steer = app
         .start_reply_draft(&conversation_id, &uuid::Uuid::new_v4().to_string())
         .unwrap();
@@ -298,14 +292,19 @@ fn a_project_ask_runs_from_the_repository_root_with_no_captured_source() {
         .save_draft(&steer.id, steer.revision, &steer.title, "Focus on CSV")
         .unwrap();
     let steered = app
-        .submit_and_act(submit(
-            &steer,
-            SubmitMode::Steer {
-                allow_new_turn: true,
-            },
-            Some(&second),
-        ))
+        .queue_follow_up(crate::agent::FollowUpRequest {
+            draft_id: steer.id.clone(),
+            draft_revision: steer.revision,
+            submission_id: uuid::Uuid::new_v4().to_string(),
+            content_digest: "fixture-digest".into(),
+            mode: crate::agent::FollowUpMode::Ask,
+            choice: None,
+            steer: true,
+        })
         .unwrap();
+    let crate::agent::FollowUpReceipt::Submitted { receipt: steered } = steered else {
+        panic!("an ended turn takes no follow-up: {steered:?}");
+    };
     let third = started_run(&steered.action);
     let third_run = await_run(app, &third, |run| {
         run.status == AgentRunStatus::WaitingForAnswers
@@ -366,9 +365,7 @@ fn a_project_question_reaches_the_inbox_and_the_bell_through_an_owner_notice() {
     let app = fixture.app();
     let before = app.latest_change_sequence();
     let draft = fixture.draft("Which exports should we specify?");
-    let receipt = app
-        .submit_and_act(submit(&draft, SubmitMode::Ask, None))
-        .unwrap();
+    let receipt = app.submit_and_act(submit(&draft, SubmitMode::Ask)).unwrap();
     let conversation_id = receipt.conversation_id.clone();
     let run_id = started_run(&receipt.action);
     let waiting = await_run(app, &run_id, |run| {
@@ -442,6 +439,9 @@ fn startup_recovery_interrupts_an_unowned_project_run() {
         project_id: Some(fixture.project_id.clone()),
         captured_message_version: 1,
         context_id: uuid::Uuid::new_v4().to_string(),
+        excluded_files: Vec::new(),
+        discarded_files: Vec::new(),
+        workspace_notes: Vec::new(),
         status: AgentRunStatus::Running,
         requested_model: ModelRef::codex("fixture"),
         requested_reasoning_effort: "low".into(),
@@ -610,7 +610,7 @@ fn a_project_composer_offers_every_mode_and_judges_the_provider_at_the_repositor
     // Once posted, the discussion's composer answers the same way.
     let comment = fixture.draft("A first note");
     let receipt = app
-        .submit_and_act(submit(&comment, SubmitMode::Post, None))
+        .submit_and_act(submit(&comment, SubmitMode::Post))
         .unwrap();
     let state = app.composer_state(&receipt.conversation_id).unwrap();
     assert!(state.agent_mode_available);

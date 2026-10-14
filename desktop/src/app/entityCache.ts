@@ -39,7 +39,6 @@ export const entityKeys = {
    */
   conversations: "conversations",
   run: (runId: string) => `run:${runId}`,
-  steering: (runId: string) => `steering:${runId}`,
   /** A discussion's follow-ups, the messages waiting for its turn to end. */
   followUps: (conversationId: string) => `follow-ups:${conversationId}`,
   editing: (specificationId: string) => `editing:${specificationId}`,
@@ -74,10 +73,6 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
   if ("RunChanged" in kind) {
     return { kind: "entity", key: entityKeys.run(kind.RunChanged.run_id), version: kind.RunChanged.version };
   }
-  if ("SteeringChanged" in kind) {
-    const { run_id, version } = kind.SteeringChanged;
-    return { kind: "entity", key: entityKeys.steering(run_id), version };
-  }
   if ("FollowUpsChanged" in kind) {
     const { conversation_id, version } = kind.FollowUpsChanged;
     return { kind: "entity", key: entityKeys.followUps(conversation_id), version };
@@ -106,7 +101,8 @@ export function noticeEffect(kind: ChangeKind): NoticeEffect {
       version: null,
     };
   }
-  // `OperationSettled` reports a command's outcome, which its own call also returns.
+  // `OperationSettled` reports a command's outcome, which its own call also returns. A steered
+  // follow-up shows its delivery through `FollowUpsChanged`, so `SteeringChanged` has no reader.
   return { kind: "none" };
 }
 

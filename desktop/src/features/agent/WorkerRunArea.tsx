@@ -6,6 +6,7 @@ import { RunQuestions } from "./RunQuestions";
 import { isActiveStatus, statusLabel } from "./runPresentation";
 import { useAgentRun } from "./useRunData";
 import { WorkLine } from "./WorkLine";
+import { WorkspaceResult } from "./WorkspaceResult";
 import { RunFailure } from "./RunFailure";
 
 /** One session's origin composer follows its worker run, whose own RunChanged notices carry questions. */
@@ -36,7 +37,9 @@ export function WorkerRunArea({ runId }: { runId: string }) {
             </div>
           )}
           <WorkLine run={run} />
-          {run.provisional_text !== "" && run.status !== "Completed" && (
+          <WorkspaceResult run={run} />
+          {/* While the turn runs the work line carries the interim text as its newest row. */}
+          {!isActiveStatus(run.status) && run.provisional_text !== "" && run.status !== "Completed" && (
             <p className="agent-provisional-text">{run.provisional_text}</p>
           )}
           <RunFailure run={run} />

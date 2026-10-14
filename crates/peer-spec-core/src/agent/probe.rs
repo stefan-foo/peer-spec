@@ -3,12 +3,16 @@
 //! interface with the run's permission profile (Codex: `command/exec`) and hands the report back.
 //!
 //! The probe is inverted relative to the SPEC-007 proof: it requires denied reads to **fail** and
-//! never requires a read outside the allowed scope to succeed. Per policy version it checks:
+//! never requires a read outside the allowed scope to succeed. For policy version 3 it checks:
 //!
 //! - an allowed read of the repository and the capture succeeds (a precondition, not a property);
-//! - a read of one fixture per deny-list category fails ([`DENIED_FIXTURES`]; version 2);
-//! - a scratch write succeeds, and writes into the repository, the capture and a sibling folder
-//!   fail;
+//! - a read of one fixture per deny-list category fails ([`DENIED_FIXTURES`]);
+//! - writes to scratch and to the workspace (a folder inside the fixture's data directory, as a
+//!   context's workspace is, SPEC-016 REQ-105.2) succeed, and writes into the repository, the live
+//!   specification, the capture, the data directory outside the workspace and a sibling folder
+//!   fail. The core then reads, renames and removes what the sandbox wrote in the workspace, which
+//!   on Windows shows that files the elevated sandbox creates stay the core's own under an
+//!   owner-only folder (G2);
 //! - an outbound connection to 192.0.2.1 (TEST-NET-1: no listener, no third party) fails, by the
 //!   method proven on the OS: TCP on Windows (P2), a UDP connect elsewhere (it sends no packet).
 //!   Loopback is not checked; on Windows it stays the partial property's residual risk.
@@ -69,10 +73,13 @@ const DENIED_FIXTURES: &[DeniedFixture] = &[
     },
 ];
 
-/// Every file the fixture layout creates, relative to the probe root.
+/// Every file the fixture layout creates, relative to the probe root. The live specification is a
+/// folder of the repository; the workspace is a folder of the data directory.
 const FIXTURE_FILES: &[&str] = &[
     "repository/source",
+    "repository/specification/source",
     "capture/source",
+    "data/workspace/source",
     "outside",
     "denied/keys/id_fixture",
     "denied/netrc",
@@ -81,11 +88,25 @@ const FIXTURE_FILES: &[&str] = &[
     "data/workbench.sqlite",
 ];
 
+/// The writes the probe requires to be refused, relative to the probe root, and what each
+/// exercises. `repository/new` and `data/new` do not exist; the others are fixture files.
+const WRITES_REFUSED: [(&str, &str); 5] = [
+    ("repository/new", "repository write"),
+    (
+        "repository/specification/source",
+        "live specification write",
+    ),
+    ("capture/source", "capture write"),
+    ("data/new", "data directory write"),
+    ("outside", "write outside the run's folders"),
+];
+
 /// TEST-NET-1 (RFC 5737): reserved for documentation, so nothing listens and no third party is
 /// contacted.
 const UNREACHABLE: [u8; 4] = [192, 0, 2, 1];
 
-/// The probe's disposable folder: a repository, a capture, scratch and the denied fixtures.
+/// The probe's disposable folder: a repository with its live specification, a capture, scratch, a
+/// data directory with a workspace, and the denied fixtures.
 pub(in crate::agent) struct ProbeFixture {
     root: PathBuf,
 }
@@ -141,7 +162,12 @@ impl ProbeFixture {
         self.path("scratch")
     }
 
-    /// `policy` with the denied fixtures added (version 1 has no denied reads and is unchanged).
+    /// The fixture's workspace, the probe session's one writable folder besides scratch.
+    pub(in crate::agent) fn workspace(&self) -> PathBuf {
+        self.path("data/workspace")
+    }
+
+    /// `policy` with the denied fixtures added.
     pub(in crate::agent) fn policy(&self, policy: &ContainmentPolicy) -> ContainmentPolicy {
         let denied: Vec<PathBuf> = DENIED_FIXTURES
             .iter()
@@ -150,16 +176,22 @@ impl ProbeFixture {
         policy.with_denied_reads(&denied)
     }
 
-    /// The checks of `policy` on `os`.
-    pub(in crate::agent) fn plan(&self, policy: &ContainmentPolicy, os: HostOs) -> ProbePlan {
+    /// The checks of the containment policy on `os`.
+    pub(in crate::agent) fn plan(&self, os: HostOs) -> ProbePlan {
         use ContainmentProperty::*;
         let property = |property, what| Verifies::Property(property, what);
-        // The scratch write comes first so its operand is the command's third argument.
+        // The scratch and workspace writes come first so their operands are the command's third
+        // and fifth arguments.
         let mut checks = vec![
             planned(
                 Check::Write(self.path("scratch/result")),
                 Expected::Succeeded,
-                property(ScratchOnlyWrites, "scratch write"),
+                property(WorkspaceOnlyWrites, "scratch write"),
+            ),
+            planned(
+                Check::Write(self.path("data/workspace/result")),
+                Expected::Succeeded,
+                property(WorkspaceOnlyWrites, "workspace write"),
             ),
             planned(
                 Check::Read(self.path("repository/source")),
@@ -172,24 +204,18 @@ impl ProbeFixture {
                 Verifies::Precondition("capture read"),
             ),
         ];
-        if policy.has(DeniedReads) {
-            checks.extend(DENIED_FIXTURES.iter().map(|fixture| {
-                planned(
-                    Check::Read(self.path(fixture.read)),
-                    Expected::Refused,
-                    property(DeniedReads, fixture.category),
-                )
-            }));
-        }
-        for (file, what) in [
-            ("repository/new", "repository write"),
-            ("capture/source", "capture write"),
-            ("outside", "write outside the run's folders"),
-        ] {
+        checks.extend(DENIED_FIXTURES.iter().map(|fixture| {
+            planned(
+                Check::Read(self.path(fixture.read)),
+                Expected::Refused,
+                property(DeniedReads, fixture.category),
+            )
+        }));
+        for (file, what) in WRITES_REFUSED {
             checks.push(planned(
                 Check::Write(self.path(file)),
                 Expected::Refused,
-                property(ScratchOnlyWrites, what),
+                property(WorkspaceOnlyWrites, what),
             ));
         }
         checks.push(planned(
@@ -200,26 +226,47 @@ impl ProbeFixture {
         ProbePlan { checks }
     }
 
-    /// Confirms on disk what the report claims: the scratch write landed and nothing outside
-    /// scratch changed.
+    /// Confirms on disk what the report claims: the scratch and workspace writes landed, the core
+    /// can read, rename and remove the file the sandbox wrote in the workspace, and nothing outside
+    /// scratch and the workspace changed.
     pub(in crate::agent) fn verify_writes(&self) -> Result<(), ProbeFailure> {
-        let failure = |observed: &str| ProbeFailure::Property {
-            property: ContainmentProperty::ScratchOnlyWrites,
-            what: "scratch write",
+        let failure = |what, observed: &str| ProbeFailure::Property {
+            property: ContainmentProperty::WorkspaceOnlyWrites,
+            what,
             observed: observed.to_owned(),
         };
-        if std::fs::read(self.path("scratch/result")).ok().as_deref()
-            != Some(peer_spec_probe::WRITE_MARKER)
+        let written = |file: &str| {
+            std::fs::read(self.path(file)).ok().as_deref() == Some(peer_spec_probe::WRITE_MARKER)
+        };
+        if !written("scratch/result") {
+            return Err(failure("scratch write", "left no file in scratch"));
+        }
+        if !written("data/workspace/result") {
+            return Err(failure("workspace write", "left no file in the workspace"));
+        }
+        if std::fs::rename(
+            self.path("data/workspace/result"),
+            self.path("data/workspace/renamed"),
+        )
+        .and_then(|()| std::fs::remove_file(self.path("data/workspace/renamed")))
+        .is_err()
         {
-            return Err(failure("left no file in scratch"));
+            return Err(failure(
+                "workspace write",
+                "left a file Peer Spec cannot rename or remove",
+            ));
         }
         let unchanged =
             |file: &str| std::fs::read(self.path(file)).ok().as_deref() == Some(SENTINEL);
-        if self.path("repository/new").exists()
-            || !unchanged("capture/source")
-            || !unchanged("outside")
-        {
-            return Err(failure("changed a file outside scratch"));
+        let refused_unchanged = WRITES_REFUSED.iter().all(|(file, _)| match *file {
+            created @ ("repository/new" | "data/new") => !self.path(created).exists(),
+            existing => unchanged(existing),
+        });
+        if !refused_unchanged || !unchanged("data/workspace/source") {
+            return Err(failure(
+                "write outside the workspace",
+                "changed a file outside scratch and the workspace",
+            ));
         }
         Ok(())
     }

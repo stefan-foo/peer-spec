@@ -19,7 +19,7 @@ enum MessageProvenanceChecks {
         let input = try await workbench.saveDraft(draftId: draft.id, expectedRevision: draft.revision,
             title: "Authorship", body: "A comment with durable attribution")
         let receipt = try await workbench.submitAndAct(request: SubmitRequest(draftId: draft.id, draftRevision: input.revision,
-            submissionId: UUID().uuidString, contentDigest: "provenance", mode: .post, targetRun: nil, choice: nil, refinementId: nil))
+            submissionId: UUID().uuidString, contentDigest: "provenance", mode: .post, choice: nil, refinementId: nil))
         let saved = try await workbench.readDraft(draftId: draft.id)
         let session = ConversationSession(workbench: workbench, draft: saved,
             agentSettings: AgentSettings(workbench: workbench, changes: changes))

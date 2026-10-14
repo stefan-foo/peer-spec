@@ -26,10 +26,16 @@ describe("FollowUpList", () => {
     Held: { reason: "DeliveryRefused", detail: "Four agent conversations are already active." },
   });
 
-  it("offers Steer now for a waiting follow-up and Send now with the reason for a held one", () => {
+  it("offers Steer now for every follow-up while the turn runs, and shows why one is held", () => {
     const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
     const view = mount(
-      h(FollowUpList, { followUps: [waiting, held], running: true, busy: false, ...handlers }),
+      h(FollowUpList, {
+        followUps: [waiting, held],
+        running: true,
+        steerUnavailable: null,
+        busy: false,
+        ...handlers,
+      }),
     );
     const items = view.container.querySelectorAll("li");
     expect(items).toHaveLength(2);
@@ -41,8 +47,9 @@ describe("FollowUpList", () => {
 
     click(query(view.container, "button[aria-label^='Steer now with follow-up “Then']"));
     expect(handlers.onSendNow).toHaveBeenCalledWith(waiting);
-    click(query(view.container, "button[aria-label^='Send follow-up “And']"));
+    click(query(view.container, "button[aria-label^='Steer now with follow-up “And']"));
     expect(handlers.onSendNow).toHaveBeenCalledWith(held);
+    expect(view.container.querySelector("button[aria-label^='Send follow-up']")).toBeNull();
     click(query(view.container, "button[aria-label^='Edit follow-up “And']"));
     expect(handlers.onEdit).toHaveBeenCalledWith(held);
     click(query(view.container, "button[aria-label^='Remove follow-up “Then']"));
@@ -52,11 +59,73 @@ describe("FollowUpList", () => {
 
   it("sends a waiting follow-up instead of steering when no turn runs, and renders nothing when empty", () => {
     const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
-    const view = mount(h(FollowUpList, { followUps: [waiting], running: false, busy: false, ...handlers }));
+    const view = mount(
+      h(FollowUpList, {
+        followUps: [waiting],
+        running: false,
+        steerUnavailable: null,
+        busy: false,
+        ...handlers,
+      }),
+    );
     expect(view.container.querySelector("button[aria-label^='Steer now']")).toBeNull();
     expect(query(view.container, "button[aria-label^='Send follow-up']").textContent).toBe("Send now");
-    view.rerender(h(FollowUpList, { followUps: [], running: false, busy: false, ...handlers }));
+    view.rerender(
+      h(FollowUpList, { followUps: [], running: false, steerUnavailable: null, busy: false, ...handlers }),
+    );
     expect(view.container.querySelector("ul")).toBeNull();
+    view.unmount();
+  });
+
+  it("disables Steer now with the core's reason when the turn takes no messages", () => {
+    const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
+    const reason =
+      "This Claude Code session can't take messages during a turn. The message will be sent after the turn.";
+    const view = mount(
+      h(FollowUpList, {
+        followUps: [waiting, held],
+        running: true,
+        steerUnavailable: reason,
+        busy: false,
+        ...handlers,
+      }),
+    );
+    const steers = Array.from(
+      view.container.querySelectorAll<HTMLButtonElement>("button[aria-label^='Steer now with follow-up']"),
+    );
+    // A held row cannot be sent past a turn that takes no messages either.
+    expect(steers).toHaveLength(2);
+    for (const steer of steers) {
+      expect(steer.disabled).toBe(true);
+      expect(steer.getAttribute("title")).toBe(reason);
+    }
+    expect(
+      (query(view.container, "button[aria-label^='Edit follow-up “Then']") as HTMLButtonElement).disabled,
+    ).toBe(false);
+    view.unmount();
+  });
+
+  it("shows a row being sent as Sending, with nothing to change until it is delivered or returned", () => {
+    const handlers = { onEdit: vi.fn(), onSendNow: vi.fn(), onRemove: vi.fn() };
+    const sending = followUp("f3", "Also read the tests", "Sending");
+    const view = mount(
+      h(FollowUpList, {
+        followUps: [sending, waiting],
+        running: true,
+        steerUnavailable: null,
+        busy: false,
+        ...handlers,
+      }),
+    );
+    const [first, second] = Array.from(view.container.querySelectorAll("li"));
+    expect(first?.textContent).toContain("Sending");
+    for (const button of Array.from((first as HTMLElement).querySelectorAll("button"))) {
+      expect(button.disabled).toBe(true);
+    }
+    expect(second?.textContent).toContain("Queued · Ask");
+    expect(
+      (query(second as HTMLElement, "button[aria-label^='Steer now']") as HTMLButtonElement).disabled,
+    ).toBe(false);
     view.unmount();
   });
 });

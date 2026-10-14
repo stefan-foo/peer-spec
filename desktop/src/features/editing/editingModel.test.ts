@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import { activity, job } from "./editingFixtures";
 import {
   blockerDescription,
+  diagnosticSeverity,
+  jobStateLabel,
   modeChoices,
   pauseAffects,
   pauseSummary,
@@ -17,6 +19,13 @@ describe("agent modes", () => {
       ["SequentialSessions", "Separate sessions, edits in order"],
       ["SingleWorker", "One session"],
     ]);
+  });
+});
+
+describe("a superseded request", () => {
+  it("reads as replaced by a newer request and is information, not an error", () => {
+    expect(jobStateLabel("Superseded")).toBe("Replaced by a newer request");
+    expect(diagnosticSeverity("Superseded")).toBe("information");
   });
 });
 

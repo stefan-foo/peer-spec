@@ -1,10 +1,11 @@
 import { type ReactElement, useEffect, useState } from "react";
 
 import { Button, Icon, InlineNotice, LoadingStatus } from "../../components";
-import type { ProposalFile } from "../../generated/bindings";
 import { FullReviewDialog } from "../review/FullReviewDialog";
 import { ProposalDiffBlock } from "../review/ProposalDiff";
-import { statusLabels } from "../review/reviewModel";
+import { entryKindLabel, type ReviewEntry, reviewEntries } from "../review/reviewEntries";
+import { canOfferRevert, proposalStateLabel } from "../review/reviewModel";
+import { RevertButton } from "../review/RevertButton";
 import { useDiscussionReview } from "../review/useDiscussionReview";
 
 /**
@@ -42,17 +43,17 @@ export function JobChanges({
       {failure !== null && <InlineNotice>{failure}</InlineNotice>}
       {detail !== undefined && (
         <>
-          <p className="activity-caption">{statusLabels[detail.summary.status]}</p>
+          <p className="activity-caption">{proposalStateLabel(detail.summary)}</p>
           {detail.acceptance_diagnostic !== null && (
             <InlineNotice severity="information">{detail.acceptance_diagnostic}</InlineNotice>
           )}
-          {detail.files.map((file) => (
-            <ChangedFile key={file.relative_path} file={file} />
+          {reviewEntries(detail).map((entry) => (
+            <ChangedFile key={entry.path} entry={entry} />
           ))}
           {detail.files.length === 0 && <p className="activity-caption">No retained file changes</p>}
         </>
       )}
-      <div>
+      <div className="activity-changes-actions">
         <Button
           size="small"
           onClick={() => {
@@ -61,6 +62,9 @@ export function JobChanges({
         >
           Full review
         </Button>
+        {detail !== undefined && review !== null && canOfferRevert(detail.summary) && (
+          <RevertButton summary={detail.summary} review={review} busy={state.deciding !== null} />
+        )}
       </div>
       {reviewing && review !== null && (
         <FullReviewDialog
@@ -76,21 +80,29 @@ export function JobChanges({
   );
 }
 
-function ChangedFile({ file }: { file: ProposalFile }): ReactElement {
+function ChangedFile({ entry }: { entry: ReviewEntry }): ReactElement {
+  const { file } = entry;
+  const kind = entryKindLabel(entry);
+  const text =
+    entry.kind === "Added" ? file.after_source : entry.kind === "Deleted" ? file.before_source : null;
   return (
     <div className="activity-file">
       <p className="activity-file-path">
         <Icon name="document" size={12} />
-        <span>{file.relative_path}</span>
+        <span>{entry.path}</span>
+        {kind !== null && <span className="activity-file-kind">{kind}</span>}
       </p>
-      {file.blocks.map((block) => (
-        <ProposalDiffBlock
-          key={block.id}
-          rows={block.rows}
-          label={`Changed lines of ${file.relative_path}`}
-        />
-      ))}
-      {file.blocks.length === 0 && file.before_source !== file.after_source && (
+      {entry.kind === "Modified" &&
+        file.blocks.map((block) => (
+          <ProposalDiffBlock key={block.id} rows={block.rows} label={`Changed lines of ${entry.path}`} />
+        ))}
+      {text !== null && (
+        <details className="activity-source">
+          <summary>{entry.kind === "Added" ? "New text" : "Removed text"}</summary>
+          <pre tabIndex={0}>{text}</pre>
+        </details>
+      )}
+      {entry.kind === "Modified" && file.blocks.length === 0 && file.before_source !== file.after_source && (
         <>
           <details className="activity-source">
             <summary>Before</summary>

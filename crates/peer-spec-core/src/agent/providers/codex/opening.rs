@@ -26,12 +26,16 @@ use std::path::Path;
 /// Where and how a session runs.
 pub(in crate::agent) struct SessionTarget<'a> {
     pub configuration: &'a AgentConfiguration,
-    /// The provider's working directory (the specification folder inside its repository).
+    /// The provider's working directory: the context's workspace when it has one, else the
+    /// specification folder inside its repository or a project's repository root.
     pub working_directory: &'a Path,
     pub repository_root: &'a Path,
     /// The run's application-owned capture directory, readable by the provider.
     pub capture: &'a Path,
-    /// The only writable directory of the provider.
+    /// The context's workspace (SPEC-016 DD-08), writable by the provider; `None` for a session
+    /// without one (a project discussion, prompt refinement).
+    pub workspace: Option<&'a Path>,
+    /// The run's scratch, the provider's other writable directory.
     pub scratch: &'a Path,
     pub contract: ProtocolContract,
     /// The containment policy of the session: the context's recorded version for a turn, the
@@ -85,6 +89,7 @@ pub(in crate::agent) fn open(
         policy::base_overrides(),
         target.capture,
         target.repository_root,
+        target.workspace,
         target.scratch,
         configuration,
         target.policy,

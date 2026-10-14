@@ -82,8 +82,9 @@ fn accepted_stages_are_private_and_reclaimed_without_removing_history_or_unowned
         app.read_proposal(&proposal.summary.proposal_id)
             .unwrap()
             .files[0]
-            .before_source,
-        "# Original\r\nCafé 🚀\r\n"
+            .before_source
+            .as_deref(),
+        Some("# Original\r\nCafé 🚀\r\n")
     );
     assert_clean(&fixture);
 }
@@ -145,7 +146,7 @@ fn changed_staging_is_retained_and_cleanup_retries_without_touching_newer_source
         2
     );
     // Restore the journalled bytes in the same file; restart may now remove the redundant copy.
-    std::fs::write(&first, &proposal.files[0].before_source).unwrap();
+    std::fs::write(&first, proposal.files[0].before_source.as_deref().unwrap()).unwrap();
     drop(app);
     let app = fixture.app();
     assert_clean(&fixture);

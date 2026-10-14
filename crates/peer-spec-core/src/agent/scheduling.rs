@@ -57,6 +57,39 @@ fn bump_revision(connection: &rusqlite::Connection, id: &str) -> Result<(), Work
     )?;
     Ok(())
 }
+/// SQL condition: the job `j`, waiting for review, has a revision that has not run to its end
+/// yet (SPEC-016 REQ-102.8). Such a job does not hold the queue: its revision runs at its place.
+const REVISION_PENDING: &str = "EXISTS(SELECT 1 FROM editing_jobs r WHERE r.supersedes_job_id=j.id AND r.state IN('Queued','Running','NeedsResubmission'))";
+
+/// After a revision job published its proposal, in the output commit transaction (SPEC-016
+/// DD-04): the job it revises, still waiting for review, becomes `Superseded`, and waiting jobs
+/// that require it now require the revision, as for a revised or retried request. A revision
+/// that publishes nothing never comes here, so its job keeps waiting (SCN-332). Any other run
+/// changes nothing.
+pub(super) fn settle_superseded(
+    tx: &rusqlite::Connection,
+    revision_id: &str,
+) -> Result<(), WorkbenchError> {
+    let superseded: Option<(String, String)> = tx
+        .query_row(
+            "UPDATE editing_jobs SET state='Superseded',version=version+1
+             WHERE id=(SELECT supersedes_job_id FROM editing_jobs WHERE id=?1)
+               AND state='WaitingForReview'
+             RETURNING id,specification_id",
+            [revision_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    if let Some((superseded, specification_id)) = superseded {
+        tx.execute(
+            "UPDATE editing_jobs SET requires_job_id=?2,version=version+1
+             WHERE requires_job_id=?1 AND state IN('Queued','NeedsResubmission')",
+            params![superseded, revision_id],
+        )?;
+        bump_revision(tx, &specification_id)?;
+    }
+    Ok(())
+}
 /// Withdraws a waiting job before it started: the job becomes `Skipped` with `diagnostic` and
 /// its queued run `Stopped`, and the queue revision advances. A withdrawn job never holds the
 /// queue. Refuses (as stale) a job that is no longer waiting. The caller commits and publishes.

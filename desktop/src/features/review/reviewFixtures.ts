@@ -1,9 +1,17 @@
 import type {
   DiscussionPage,
   DocumentEntry,
+  ProposalFile,
   ProposalPresentation,
   ProposalRow,
 } from "../../generated/bindings";
+import type { ReviewApi } from "./reviewStore";
+
+/** The revert half of a test fake's review API, for tests that never revert. */
+export const noRevert: Pick<ReviewApi, "revertibility" | "revert"> = {
+  revertibility: () => Promise.resolve("NotApplied"),
+  revert: () => Promise.reject(new Error("Revert is not used by this test.")),
+};
 
 /** Core-shaped evidence for review UI tests; no provider, placement or decisions are simulated in production. */
 export const reviewDocuments: DocumentEntry[] = [
@@ -38,6 +46,8 @@ export function reviewPresentation(
       },
       files: files.map((file) => ({
         relative_path: file.path,
+        kind: "Modified" as const,
+        renamed_from: null,
         before_source: "Old",
         after_source: "New",
         after_html: "<p>New</p>",
@@ -69,6 +79,7 @@ export function reviewPresentation(
       offers_inline_decisions: true,
       has_following_person_message: false,
     },
+    may_contain_rejected: null,
     files: files.map((file) => ({
       relative_path: file.path,
       placement: {
@@ -81,6 +92,58 @@ export function reviewPresentation(
           })),
         },
       },
+    })),
+  };
+}
+
+/** An added, deleted or renamed file as the core sends it: one whole-file block, no diff rows. */
+export function wholeFile(
+  kind: "Added" | "Deleted",
+  path: string,
+  options: { renamedFrom?: string; text?: string; blockId?: string } = {},
+): ProposalFile {
+  const text = options.text ?? "# Text\n";
+  return {
+    relative_path: path,
+    kind,
+    before_source: kind === "Deleted" ? text : null,
+    after_source: kind === "Added" ? text : null,
+    after_html: null,
+    before_revision: kind === "Deleted" ? "r1" : null,
+    after_revision: kind === "Added" ? "r2" : null,
+    renamed_from: options.renamedFrom ?? null,
+    blocks: [
+      {
+        id: options.blockId ?? `whole-${path}`,
+        before_start: 0,
+        before_end: kind === "Deleted" ? text.length : 0,
+        after_source: kind === "Added" ? text : "",
+        rows: [],
+      },
+    ],
+  };
+}
+
+/** A pending suggestion whose files are the given ones; an added or deleted file has no passage to place. */
+export function wholeFilePresentation(
+  files: readonly ProposalFile[],
+  id = "p1",
+  conversationId = "c1",
+): ProposalPresentation {
+  const base = reviewPresentation(id, conversationId, []);
+  return {
+    ...base,
+    detail: {
+      ...base.detail,
+      summary: { ...base.detail.summary, affected_paths: files.map((file) => file.relative_path) },
+      files: [...files],
+    },
+    files: files.map((file) => ({
+      relative_path: file.relative_path,
+      placement:
+        file.kind === "Modified"
+          ? { Placed: { document_revision: "r1", passages: [] } }
+          : { Unplaced: { reason: "WholeFileChange" as const } },
     })),
   };
 }

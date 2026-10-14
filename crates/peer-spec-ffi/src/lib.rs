@@ -120,11 +120,6 @@ pub enum WorkbenchError {
         code: String,
         message: String,
     },
-    /// A steering submission's target turn ended and no new turn was allowed; the draft is kept.
-    SteeringTargetEnded {
-        code: String,
-        message: String,
-    },
     /// The workbench was closed; open a new one to continue.
     Closed {
         code: String,
@@ -265,7 +260,6 @@ impl std::fmt::Display for WorkbenchError {
             | Self::GitFailed { message, .. }
             | Self::ModeChangePending { message, .. }
             | Self::AgentCapacity { message, .. }
-            | Self::SteeringTargetEnded { message, .. }
             | Self::Closed { message, .. }
             | Self::ProjectNotTrusted { message, .. }
             | Self::ProviderSetupRequired { message, .. } => message,
@@ -303,9 +297,6 @@ impl From<core::WorkbenchError> for WorkbenchError {
             },
             core::WorkbenchError::ModeChangePending(_) => Self::ModeChangePending { code, message },
             core::WorkbenchError::AgentCapacity(_) => Self::AgentCapacity { code, message },
-            core::WorkbenchError::SteeringTargetEnded(_) => {
-                Self::SteeringTargetEnded { code, message }
-            }
             core::WorkbenchError::Closed(_) => Self::Closed { code, message },
             core::WorkbenchError::ProjectNotTrusted(_) => Self::ProjectNotTrusted { code, message },
             core::WorkbenchError::ProviderSetupRequired(_) => {

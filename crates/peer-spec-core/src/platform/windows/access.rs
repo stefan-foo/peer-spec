@@ -117,6 +117,15 @@ pub(crate) fn set_access_mode(path: &Path, mode: AccessMode) -> io::Result<()> {
     win32(status)
 }
 
+/// Lets the owner remove the entries of the directory at `path`. Windows: nothing to change. The
+/// read-only attribute does not block removal (POSIX deletion with
+/// `FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE`, as `std::fs::remove_dir_all` and
+/// `remove_child` use), and a file another program holds open without delete sharing blocks it
+/// until that program closes the file, which no change of access can lift.
+pub(crate) fn allow_owner_removal(_path: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Replaces the access of an open file. An owner-only mode installs a protected owner-only DACL
 /// through the handle; any other mode keeps the access the file inherited when it was created.
 pub(crate) fn set_file_access_mode(file: &File, mode: AccessMode) -> io::Result<()> {
