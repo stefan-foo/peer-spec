@@ -637,6 +637,7 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core review::revert`; `pwsh
 
 Depends on T5, T8.
 
+
 ### T11 — Desktop review of kinds, excluded list, storage category (M)
 
 Owner: `desktop/src/generated/bindings.ts` (regenerated), `desktop/src/ipc/`, `desktop/src/features/review/*`,
@@ -697,6 +698,24 @@ Done when:
 Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core collaboration::proposal`.
 
 Depends on T3, T4. Part of the merge set (gating rule).
+
+Status (T12), 2026-10-14: implemented without capability negotiation (scope trim): no `hello.rs`
+capability, no drain-time refusal, no `PeerLacksEntryKinds`. `RemoteEdit` gains `kind`
+(`RemoteEditKind`, omitted for `Modified`, default `Modified` so queued outbox rows keep decoding) and
+optional `base_digest`/`after_source`. The guest's `write_source` sends every kind (the interim refusal
+through `Entry::modified_digests` is gone; that method now serves only `Modified` callers). The host's
+`prepare_peer_publication` takes the wire edits directly (`ProposedEdit` is now a test-support type; the
+mapping in `hosting/authority.rs` is gone), validates the fields per kind (`InvalidInput` →
+`InvalidFrame`), and returns `Stale` for the whole edit when a base differs or an `Added` path exists
+(except the other letter case of a file the same edit deletes). Tests (in `collaboration::hosting` and
+`collaboration::replica`, there is no `collaboration::proposal` module):
+`a_guest_added_file_reaches_the_host_for_review` (SCN-318), `a_guest_deleted_file_is_removed_on_the_host`,
+`a_stale_added_or_deleted_entry_refuses_the_whole_edit` (also a malformed edit),
+`a_modified_edit_encodes_without_a_kind`, `a_replica_agent_edit_sends_added_and_deleted_files_with_their_kinds`;
+the existing modified-only hosting and replica tests pass unchanged. `docs/features/collaboration.md`
+gains "Agent edits". Ran on Windows together with T10: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib --
+review:: collaboration::hosting collaboration::replica agent::workspace` (191 passed). Not run: macOS; a
+real two-device LAN session.
 
 ### T13 — Desktop Revert and history; commands setting UI (S)
 
