@@ -34,11 +34,20 @@ import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
-import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
+import { isCollaborating, replicaPins } from "../collaboration/collaborationModel";
+import { useSharing } from "../collaboration/useSharing";
+import {
+  type Attachment,
+  attachmentOf,
+  displayTitle,
+  rowLocation,
+  transcriptParticipants,
+} from "./discussionModel";
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { ThreadComposer } from "./ThreadComposer";
+import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
@@ -226,15 +235,26 @@ export function DiscussionThread({
   );
   const now = useMinuteClock();
   const day = startOfLocalDay(now.getTime());
+  // People, avatars and person colours appear only in a specification that is shared or joined (REQ-113.6).
+  const sharing = useSharing(specificationId).sharing;
+  const replica = sharing?.replica ?? null;
+  const sharedPins = useMemo(
+    () => (sharing !== null && isCollaborating(sharing.share, replica) ? replicaPins(replica) : null),
+    [sharing, replica],
+  );
+  const participants = useMemo(
+    () => (sharedPins === null || messages === undefined ? [] : transcriptParticipants(messages)),
+    [sharedPins, messages],
+  );
   const content = useMemo(
     () =>
       selectedId === null || messages === undefined || messages.length === 0
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, new Date(day), work?.work, proposals.messageSpans),
+            markup: transcriptMarkup(messages, new Date(day), work?.work, proposals.messageSpans, sharedPins),
           },
-    [selectedId, messages, day, work?.work, proposals.messageSpans],
+    [selectedId, messages, day, work?.work, proposals.messageSpans, sharedPins],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -482,6 +502,11 @@ export function DiscussionThread({
     >
       <ThreadBar
         panel={panel}
+        participants={
+          sharedPins !== null && participants.length > 0 ? (
+            <ThreadParticipants participants={participants} pins={sharedPins} />
+          ) : undefined
+        }
         title={
           renaming !== null ? (
             <form

@@ -96,6 +96,32 @@ the new `personColor.ts`.
   - e2e screenshots in the side panel and the popped-out window.
 - Covers REQ-113.
 
+Done 2026-10-15 (desktop UI and renderer CSS; no Rust or generated bindings changed):
+
+- `personColor.ts` (FNV-1a of the pin, index 0 to 7), eight `--person-*` tokens plus `--person-on` in `tokens.css` and,
+  because the renderer iframe cannot read the app's tokens, repeated in `renderer/hosts/tauri.html`. `authorLabel` now
+  gives "Agent" / "‹Name›'s agent". `transcriptMarkup.ts` emits `is-own` / `is-person` / `is-agent`, a `person-N` class
+  (the renderer drops `style` and `data-*`, so the colour is a class that `reader.css` maps to `--person`), the avatar,
+  `is-continued` (same author within 5 minutes), a separate hover/focus time element and the "Worked for" line. Nothing
+  shared-only is emitted when the specification is not shared (`sharedPins` is `null`). Layout B is in `reader.css`
+  with token overrides in `tauri.html`; `ThreadParticipants` fills the thread bar's participants slot (T3 adds presence
+  there).
+- Reasoning finding: no reasoning *level* reaches the transcript. `AgentRun` holds `requested_reasoning_effort` and
+  `effective_reasoning_effort`, but the transcript reads `ConversationRunWorkSteps` (`run_id`, `status`, `steps`) and
+  `Message.author` holds provider and model only, so the metadata shows the model alone ("Opus 5.5"). The reasoning
+  *summary* is persisted: `ReasoningSummary` steps carry it in `detail`, and the own-agent disclosure shows those with
+  the commands. A core lane must add the level (for example `reasoning_effort` on `ConversationRunWorkSteps`, then the
+  optional message field of design §3 for peers' answers).
+- Other gaps for a core lane: (1) a peer's answer has no duration source (no run, no wire field), so another person's
+  "Worked for ‹d›" renders only when a work model exists for the message and is absent today; (2) `PersonRef` carries no
+  pin and `SharePerson` no person id, so the host cannot map a message's person to a pin and this device's own person has
+  no readable pin: colours fall back to the person identifier there and can differ from what peers show (REQ-113.2).
+- Validated: `npx vitest run` for `src/features/discussions` and `src/features/collaboration` (markup tests for
+  SCN-340 to SCN-342, colour, grouping, participants), `npm run typecheck`, `npx eslint` and `npx prettier --check` on the
+  changed files. A static preview of the markup with the real stylesheets was checked in dark appearance only.
+  Not run: e2e screenshots in the side panel and the popped-out window (left to the integrator, with `ThreadParticipants`
+  and the hover time), macOS suites.
+
 ### T6 — One message box, autocomplete and markers (L)
 
 Owner:
