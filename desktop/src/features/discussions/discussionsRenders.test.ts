@@ -138,6 +138,7 @@ const composerState: ComposerState = {
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
   agent_mode_available: true,
+  turn_run_id: null,
 };
 
 /** A composer session whose host answers only what loading and typing ask. */

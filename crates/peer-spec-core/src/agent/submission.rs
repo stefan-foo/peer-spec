@@ -29,7 +29,7 @@ use super::{
     Admitted, AgentActionIntent, AgentChoice, CapturedRequest, PendingStart, TurnPreparation,
     capture, persistence,
     scheduling::{Enqueued, QueuedRequest},
-    steering::{self, PreparedSteering, SteeringAdmission},
+    steering::{self, PreparedSteering, SteeringAdmission, SteeringSource},
 };
 use crate::{Workbench, WorkbenchError, WriterSection, wire::required_option};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -374,8 +374,10 @@ impl Workbench {
                     steering,
                     target,
                     &request.submission_id,
-                    &posted.message_id,
-                    1,
+                    SteeringSource::Posted {
+                        message_id: &posted.message_id,
+                        version: 1,
+                    },
                 )? {
                     SteeringAdmission::Admitted(_) => (
                         SubmitAction::Steered {

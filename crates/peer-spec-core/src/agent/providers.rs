@@ -150,16 +150,30 @@ impl ProviderKind {
         }
     }
 
-    /// Steering a turn in progress. A provider without it refuses steering visibly; the comment
-    /// stays posted (SPEC-010 E13: Claude Code's interrupt-then-queue steering is a later
-    /// increment).
-    pub fn steer_turn(self) -> Capability {
+    /// Whether a session of this provider takes a message into its running turn (Steer now,
+    /// SPEC-016 DD-13a), judged per session from the `capabilities` its start reported: Codex
+    /// sessions always do (`turn/steer`); a Claude Code session does when it reports message
+    /// lifecycle events (`msg_lifecycle_v1`), its delivery evidence. The core never interrupts a
+    /// turn to deliver a message.
+    pub(super) fn steer_turn(self, capabilities: &[String]) -> Capability {
         match self {
             Self::Codex => Capability::Available,
+            Self::ClaudeCode if capabilities.iter().any(|c| c == "msg_lifecycle_v1") => {
+                Capability::Available
+            }
             Self::ClaudeCode => Capability::Unavailable,
             #[cfg(test)]
             Self::Fake => Capability::Unavailable,
         }
+    }
+
+    /// Why a session of this provider without [`Self::steer_turn`] has Steer now disabled; the
+    /// message waits for the next turn instead (SPEC-016 A12).
+    pub(super) fn steering_unavailable_reason(self) -> String {
+        format!(
+            "This {} session can't take messages during a turn. The message will be sent after the turn.",
+            self.display_name()
+        )
     }
 
     /// What the provider reports about usage and which usage actions it allows (SPEC-012 D2).

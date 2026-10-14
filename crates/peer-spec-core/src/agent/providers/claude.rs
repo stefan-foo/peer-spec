@@ -10,10 +10,11 @@
 //! - `invocation`: the versioned command line and environment of a turn (the contract);
 //! - `stream`: decoding the output lines and verifying the session-start report;
 //! - `usage`: the context usage and limit events of the user's runs (SPEC-012 D6);
-//! - `turn`: one turn from checks to its completed output.
+//! - `turn`: one turn from checks to its completed output, with messages steered into it
+//!   (SPEC-016 DD-13a).
 //!
-//! Not yet: steering (refused, `ProviderKind::steer_turn`), clarifying-question forms (questions
-//! come as prose), `$` skills, prompt refinement, compaction, reconciliation and write tools.
+//! Not yet: clarifying-question forms (questions come as prose), `$` skills, prompt refinement,
+//! compaction and reconciliation.
 //!
 //! Dependency direction: uses the neutral `agent` modules (runs, captures, continuity, output,
 //! policy) and the shared process owner; they reach Claude Code only through `ProviderKind`

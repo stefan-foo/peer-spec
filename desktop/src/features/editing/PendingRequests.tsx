@@ -11,8 +11,10 @@ import "./activity.css";
 export type PendingItemAction = {
   /** The accessible name. */
   label: string;
-  /** What the action does, shown on hover. */
+  /** What the action does, shown on hover; for a disabled action, why it is unavailable. */
   title: string;
+  /** Unavailable for this item only (the whole list is disabled while busy). */
+  disabled?: boolean;
   onSelect: () => void;
 } & ({ kind: "icon"; icon: IconName } | { kind: "text"; text: string });
 
@@ -65,7 +67,7 @@ export function PendingItemList({
                 variant="borderless"
                 aria-label={action.label}
                 title={action.title}
-                disabled={busy}
+                disabled={busy || action.disabled === true}
                 onClick={action.onSelect}
               >
                 {action.text}
@@ -78,7 +80,7 @@ export function PendingItemList({
                 label={action.label}
                 title={action.title}
                 icon={<Icon name={action.icon} size={12} />}
-                disabled={busy}
+                disabled={busy || action.disabled === true}
                 onClick={action.onSelect}
               />
             ),

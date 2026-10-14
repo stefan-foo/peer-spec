@@ -56,6 +56,9 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
             primary: { usedPercent: usage.fiveHourPercent, windowDurationMins: 300, resetsAt: usage.fiveHourResetsAt },
             secondary: { usedPercent: usage.weeklyPercent, windowDurationMins: 10080, resetsAt: usage.weeklyResetsAt } } } } }] },
       ]),
+      // Steer now: the fake takes every steered message into its turn (it answers once the turn's
+      // own steps ran, so a held turn shows the message as sending until it is released).
+      { method: "turn/steer", steps: [{ respond: { turnId: "fixture-turn" } }] },
       { method: "thread/start", steps: [{ respond: boundary }] },
       { method: "thread/resume", steps: [{ respond: boundary }] },
       { method: "turn/start", steps: [

@@ -2,7 +2,11 @@ import { type ReactElement, useCallback, useState } from "react";
 
 import { entityKeys } from "../../app/entityCache";
 import { useCoalescedRead } from "../../app/useCoalescedRead";
-import type { FollowUp, FollowUpHoldReason } from "../../generated/bindings";
+import type {
+  FollowUp,
+  FollowUpHoldReason,
+  FollowUpList as FollowUpListModel,
+} from "../../generated/bindings";
 import { listFollowUps, removeFollowUp, sendFollowUpNow } from "../../ipc/followUps";
 import { describeFailure } from "../../ipc/host";
 import { instructionExcerpt } from "../editing/editingModel";
@@ -27,14 +31,17 @@ function holdLabel(reason: FollowUpHoldReason): string {
 
 /**
  * A discussion's follow-ups as pending items above its composer (SPEC-008 D42): what waits for the
- * running turn to end, and what the core held (a stopped or failed turn, a question, a restart, a
- * refused delivery). **Edit** takes one back into the composer; **Steer now** sends a waiting one
- * into the running turn and **Send now** sends a held one (or any, when no turn runs); **Remove**
- * drops it. Renders nothing without follow-ups.
+ * running turn to end, what Steer now is sending into it (SPEC-016 DD-13a), and what the core held
+ * (a stopped or failed turn, a question, a restart, a refused delivery). **Edit** takes one back
+ * into the composer; **Steer now** sends a waiting one into the running turn at its next step and
+ * **Send now** sends a held one (or any, when no turn runs); **Remove** drops it. A row being sent
+ * cannot be changed until the agent takes it (it then leaves the list as a posted message) or it
+ * returns. Renders nothing without follow-ups.
  */
 export function FollowUpList({
   followUps,
   running,
+  steerUnavailable,
   busy,
   onEdit,
   onSendNow,
@@ -43,6 +50,8 @@ export function FollowUpList({
   followUps: readonly FollowUp[];
   /** The discussion's own turn is running, so Send now steers it. */
   running: boolean;
+  /** Why the running turn takes no messages: Steer now is disabled with this as its tooltip. */
+  steerUnavailable: string | null;
   busy: boolean;
   onEdit: (followUp: FollowUp) => void;
   onSendNow: (followUp: FollowUp) => void;
@@ -50,32 +59,41 @@ export function FollowUpList({
 }): ReactElement | null {
   const items: PendingItem[] = followUps.map((followUp) => {
     const excerpt = instructionExcerpt(followUp.body, 30);
-    const held = followUp.state === "Waiting" ? null : followUp.state.Held;
+    const sending = followUp.state === "Sending";
+    const held = typeof followUp.state === "object" ? followUp.state.Held : null;
     const steers = running && held === null;
+    const sendingTitle = "Being sent into the running turn";
     const actions: PendingItemAction[] = [
       {
         label: `Edit follow-up “${excerpt}”`,
-        title: "Take this follow-up back into the composer",
+        title: sending ? sendingTitle : "Take this follow-up back into the composer",
         kind: "icon",
         icon: "rename",
+        disabled: sending,
         onSelect: () => {
           onEdit(followUp);
         },
       },
       {
         label: steers ? `Steer now with follow-up “${excerpt}”` : `Send follow-up “${excerpt}” now`,
-        title: steers ? "Send this follow-up into the running turn now" : "Send this follow-up now",
+        title: sending
+          ? sendingTitle
+          : steers
+            ? (steerUnavailable ?? "Send this follow-up into the running turn at its next step")
+            : "Send this follow-up now",
         kind: "text",
         text: steers ? "Steer now" : "Send now",
+        disabled: sending || (steers && steerUnavailable !== null),
         onSelect: () => {
           onSendNow(followUp);
         },
       },
       {
         label: `Remove follow-up “${excerpt}”`,
-        title: "Remove this follow-up; nothing is sent",
+        title: sending ? sendingTitle : "Remove this follow-up; nothing is sent",
         kind: "icon",
         icon: "close",
+        disabled: sending,
         onSelect: () => {
           onRemove(followUp);
         },
@@ -84,7 +102,7 @@ export function FollowUpList({
     return {
       id: followUp.id,
       text: followUp.body,
-      status: held === null ? `Queued · ${followUp.mode}` : holdLabel(held.reason),
+      status: sending ? "Sending" : held === null ? `Queued · ${followUp.mode}` : holdLabel(held.reason),
       ...(held === null ? {} : { badge: { detail: held.detail } }),
       actions,
     };
@@ -95,6 +113,8 @@ export function FollowUpList({
 /** A discussion's follow-ups as last read, the actions on them and why one failed. */
 export interface FollowUpsState {
   followUps: readonly FollowUp[];
+  /** Why the discussion's running turn takes no messages, as the core reported with the list. */
+  steerUnavailable: string | null;
   failure: string | null;
   busy: boolean;
   remove: (followUp: FollowUp) => void;
@@ -109,13 +129,13 @@ export interface FollowUpsState {
  * read again.
  */
 export function useFollowUps(conversationId: string | null): FollowUpsState {
-  const [state, setState] = useState<{ conversationId: string; followUps: FollowUp[] } | null>(null);
+  const [state, setState] = useState<{ conversationId: string; list: FollowUpListModel } | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const read = useCoalescedRead(conversationId, entityKeys.followUps, async (id, isCurrent) => {
     try {
       const list = await listFollowUps(id);
-      if (isCurrent()) setState({ conversationId: id, followUps: list.follow_ups });
+      if (isCurrent()) setState({ conversationId: id, list });
     } catch (error: unknown) {
       if (isCurrent()) setFailure(`Follow-ups could not be read: ${describeFailure(error)}`);
     }
@@ -139,10 +159,10 @@ export function useFollowUps(conversationId: string | null): FollowUpsState {
     [read],
   );
 
-  const followUps =
-    conversationId !== null && state?.conversationId === conversationId ? state.followUps : [];
+  const list = conversationId !== null && state?.conversationId === conversationId ? state.list : null;
   return {
-    followUps,
+    followUps: list?.follow_ups ?? [],
+    steerUnavailable: list?.steer_unavailable ?? null,
     failure,
     busy,
     remove: (followUp) => {

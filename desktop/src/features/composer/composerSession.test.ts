@@ -34,6 +34,7 @@ const state: ComposerState = {
   selection: { model: { provider: "Codex", model_id: "m" }, reasoning_effort: "high" },
   send_unavailable: null,
   agent_mode_available: true,
+  turn_run_id: null,
 };
 
 const comment = {
@@ -245,6 +246,7 @@ describe("Sending while the discussion's turn runs", () => {
     };
     host.api.agentSteering = () => Promise.resolve(null);
     host.api.messagePageContaining = () => Promise.resolve({ messages: [] } as unknown as MessagePage);
+    host.api.composerState = () => Promise.resolve({ ...state, turn_run_id: "r1" });
     const session = await readySession(host);
     expect(session.getSnapshot().activeRunId).toBe("r1");
     return { session, queued, submitted };

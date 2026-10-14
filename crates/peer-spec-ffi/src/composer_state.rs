@@ -76,6 +76,8 @@ pub struct ComposerState {
     /// The choice the next submission would use; absent while no provider is configured.
     pub selection: Option<ComposerSelection>,
     pub send_unavailable: Option<SendUnavailableReason>,
+    /// The discussion's turn in progress that a sent message waits for and Steer now reaches.
+    pub turn_run_id: Option<String>,
 }
 impl From<core::ComposerState> for ComposerState {
     fn from(value: core::ComposerState) -> Self {
@@ -95,6 +97,7 @@ impl From<core::ComposerState> for ComposerState {
                 reasoning_effort: selection.reasoning_effort,
             }),
             send_unavailable: value.send_unavailable.map(Into::into),
+            turn_run_id: value.turn_run_id,
         }
     }
 }

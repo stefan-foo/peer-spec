@@ -702,9 +702,14 @@ pub(crate) fn load(connection: &Connection, id: &str) -> Result<Option<AgentRun>
         .map(|value| serde_json::from_str(&value).map_err(Into::into))
         .transpose()
 }
-/// Snapshot keys the run's typed value does not carry: the work steps and the context usage
-/// (SPEC-012 D4). The turn records them; [`save`] keeps whichever exist when it rewrites the run.
-const RECORDED_KEYS: [&str; 2] = ["$.work_steps", "$.context_usage"];
+/// Snapshot keys the run's typed value does not carry: the work steps, the context usage
+/// (SPEC-012 D4) and why its session takes no steered messages (SPEC-016 DD-13a). The turn records
+/// them; [`save`] keeps whichever exist when it rewrites the run.
+const RECORDED_KEYS: [&str; 3] = [
+    "$.work_steps",
+    "$.context_usage",
+    super::steering::UNAVAILABLE_KEY,
+];
 
 /// Replaces a run's snapshot with `?2`, keeping its [`RECORDED_KEYS`].
 static SAVE_SNAPSHOT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {

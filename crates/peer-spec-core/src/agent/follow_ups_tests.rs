@@ -407,3 +407,303 @@ fn dropping_the_workbench_joins_a_worker_that_is_settling_follow_ups() {
         // The fixture's drop deletes the data directory, which fails while anything holds it.
     }
 }
+
+/// The fixture's run as the discussion's turn in progress whose session takes messages (its
+/// live turn is registered and its context records what it was sent); keep the lease while it
+/// runs.
+fn steerable(app: &Workbench, fixture: &ProposalFixture) -> RunLease {
+    let lease = running(app, fixture);
+    let run = app.agent_run(&fixture.run_id).unwrap();
+    let state = app.writer().unwrap();
+    state
+        .store
+        .connection
+        .execute(
+            "INSERT OR IGNORE INTO agent_continuity(context_id) VALUES(?1)",
+            [&run.context_id],
+        )
+        .unwrap();
+    steering::register(&state.store.connection, &run, "thread", "turn").unwrap();
+    lease
+}
+
+fn queue(app: &Workbench, fixture: &ProposalFixture, text: &str, mode: FollowUpMode) -> String {
+    let draft = reply_draft(app, &fixture.conversation_id, text);
+    queued_id(
+        &app.queue_follow_up(request(&draft, &uuid::Uuid::new_v4().to_string(), mode))
+            .unwrap(),
+    )
+}
+
+fn listed(app: &Workbench, fixture: &ProposalFixture, id: &str) -> Option<FollowUp> {
+    follow_ups(app, fixture).into_iter().find(|f| f.id == id)
+}
+
+/// Steer now on `id` at its listed version; the steering request's identity.
+fn steer(app: &Workbench, fixture: &ProposalFixture, id: &str) -> String {
+    let version = listed(app, fixture, id).unwrap().version;
+    let delivery = app.send_follow_up_now(id, version).unwrap();
+    assert_eq!(
+        delivery.action,
+        SubmitAction::Steered {
+            run_id: fixture.run_id.clone()
+        }
+    );
+    assert_eq!(
+        delivery.message_id, id,
+        "the row's id becomes the message's"
+    );
+    delivery.submission_id
+}
+
+/// The run worker's side: claims the next request and records `status` for it.
+fn deliver(
+    app: &Workbench,
+    fixture: &ProposalFixture,
+    status: crate::agent::AgentSteeringStatus,
+    detail: Option<&str>,
+) {
+    let state = app.writer().unwrap();
+    let claimed = steering::claim(&state.store.connection, &fixture.run_id)
+        .unwrap()
+        .unwrap();
+    steering::settle(
+        &state,
+        &fixture.run_id,
+        &claimed.receipt.request_id,
+        status,
+        detail,
+    )
+    .unwrap();
+}
+
+/// SCN-327: Steer now on one of two rows sends only that row; it shows as sending, cannot be
+/// changed or sent again, and is posted with its id only on delivery evidence. The other row
+/// stays waiting.
+#[test]
+fn scn_327_steer_now_sends_only_that_row_and_posts_it_on_evidence() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = steerable(&app, &fixture);
+    let first = queue(&app, &fixture, "Look at the tests too", FollowUpMode::Ask);
+    let second = queue(&app, &fixture, "Then edit it", FollowUpMode::Agent);
+    let before = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    steer(&app, &fixture, &first);
+
+    let sending = listed(&app, &fixture, &first).unwrap();
+    assert_eq!(sending.state, FollowUpState::Sending);
+    assert_eq!(
+        listed(&app, &fixture, &second).unwrap().state,
+        FollowUpState::Waiting
+    );
+    assert_eq!(
+        app.latest_human_message(&fixture.conversation_id)
+            .unwrap()
+            .unwrap()
+            .id,
+        before.id,
+        "nothing is posted before the agent takes it"
+    );
+    for error in [
+        app.remove_follow_up(&first, sending.version).unwrap_err(),
+        app.send_follow_up_now(&first, sending.version).unwrap_err(),
+    ] {
+        assert_eq!(error.to_string(), steering::sending_refusal().to_string());
+    }
+    let draft = app
+        .start_reply_draft(&fixture.conversation_id, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    let error = app
+        .edit_follow_up(&first, sending.version, &draft.id, draft.revision)
+        .unwrap_err();
+    assert_eq!(error.to_string(), steering::sending_refusal().to_string());
+
+    deliver(
+        &app,
+        &fixture,
+        crate::agent::AgentSteeringStatus::Delivered,
+        None,
+    );
+    assert!(listed(&app, &fixture, &first).is_none());
+    let posted = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (posted.id.as_str(), posted.body.as_str()),
+        (first.as_str(), "Look at the tests too")
+    );
+    assert_eq!(
+        listed(&app, &fixture, &second).unwrap().state,
+        FollowUpState::Waiting
+    );
+}
+
+/// A steering request the agent did not take (a confirmed cancel) makes its row waiting again,
+/// at a new version, and it can be sent again.
+#[test]
+fn a_rejected_steering_request_returns_its_row_to_the_list() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = steerable(&app, &fixture);
+    let id = queue(&app, &fixture, "Also check the rules", FollowUpMode::Ask);
+    let queued_version = listed(&app, &fixture, &id).unwrap().version;
+    steer(&app, &fixture, &id);
+    deliver(
+        &app,
+        &fixture,
+        crate::agent::AgentSteeringStatus::Rejected,
+        Some(steering::RETURNED),
+    );
+    let returned = listed(&app, &fixture, &id).unwrap();
+    assert_eq!(returned.state, FollowUpState::Waiting);
+    assert!(returned.version > queued_version);
+    steer(&app, &fixture, &id);
+}
+
+/// SCN-329: a row Steer now handed over that was never sent when the turn completed starts the
+/// next turn, as any waiting row does.
+#[test]
+fn scn_329_a_row_not_sent_before_the_turn_ended_starts_the_next_turn() {
+    let fixture = ProposalFixture::new();
+    configure(&fixture);
+    let app = fixture.app();
+    let turn = steerable(&app, &fixture);
+    let id = queue(&app, &fixture, "Now summarize it", FollowUpMode::Ask);
+    let request = steer(&app, &fixture, &id);
+    record(&app, &fixture, AgentRunStatus::Completed);
+    assert_eq!(
+        app.agent_steering(&request).unwrap().unwrap().status,
+        crate::agent::AgentSteeringStatus::Rejected
+    );
+    drop(turn);
+    settle(&app, &fixture);
+
+    assert!(follow_ups(&app, &fixture).is_empty());
+    let posted = app
+        .latest_human_message(&fixture.conversation_id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(posted.body, "Now summarize it");
+    let delivered = &app.list_agent_runs(&fixture.conversation_id).unwrap()[0];
+    assert_ne!(delivered.run_id, fixture.run_id);
+    await_terminal(&app, &delivered.run_id);
+    assert!(
+        app.wait_for_agents_to_stop(Duration::from_secs(10))
+            .unwrap()
+    );
+}
+
+/// A row being sent when its turn is stopped is held with the unconfirmed delivery and never
+/// sent again; a waiting row is held as stopped.
+#[test]
+fn a_stopped_turn_holds_the_row_it_was_sending_without_resending_it() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = steerable(&app, &fixture);
+    let sending = queue(&app, &fixture, "Sent while stopping", FollowUpMode::Ask);
+    let waiting = queue(&app, &fixture, "Waits", FollowUpMode::Agent);
+    let request = steer(&app, &fixture, &sending);
+    let state = app.writer().unwrap();
+    steering::claim(&state.store.connection, &fixture.run_id)
+        .unwrap()
+        .unwrap();
+    drop(state);
+    record(&app, &fixture, AgentRunStatus::Stopped);
+    settle(&app, &fixture);
+    assert_eq!(
+        listed(&app, &fixture, &sending).unwrap().state,
+        FollowUpState::Held {
+            reason: FollowUpHoldReason::DeliveryRefused,
+            detail: Some(steering::ENDED_UNCONFIRMED.into()),
+        }
+    );
+    assert_eq!(
+        listed(&app, &fixture, &waiting).unwrap().state,
+        FollowUpState::Held {
+            reason: FollowUpHoldReason::TurnStopped,
+            detail: None,
+        }
+    );
+    assert_eq!(
+        app.agent_steering(&request).unwrap().unwrap().status,
+        crate::agent::AgentSteeringStatus::Uncertain
+    );
+}
+
+/// SCN-328 (core): a session that takes no messages lists the reason Steer now is disabled and
+/// refuses it with that reason; the row stays waiting for the next turn.
+#[test]
+fn scn_328_a_session_without_message_delivery_lists_why_steer_now_is_disabled() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = running(&app, &fixture);
+    let id = queue(&app, &fixture, "After this turn", FollowUpMode::Ask);
+    let mut run = app.agent_run(&fixture.run_id).unwrap();
+    run.requested_model.provider = crate::agent::ProviderKind::ClaudeCode;
+    {
+        let state = app.writer().unwrap();
+        persistence::save(&state.store.connection, &run).unwrap();
+        assert!(
+            steering::record_session(&state.store.connection, &run, &[], "session", &run.run_id)
+                .unwrap()
+        );
+    }
+    let reason = crate::agent::ProviderKind::ClaudeCode.steering_unavailable_reason();
+    let list = app.list_follow_ups(&fixture.conversation_id).unwrap();
+    assert_eq!(list.steer_unavailable.as_deref(), Some(reason.as_str()));
+    let version = listed(&app, &fixture, &id).unwrap().version;
+    let error = app.send_follow_up_now(&id, version).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        WorkbenchError::Conflict(reason).to_string()
+    );
+    let kept = listed(&app, &fixture, &id).unwrap();
+    assert_eq!(
+        (kept.state, kept.version),
+        (FollowUpState::Waiting, version)
+    );
+}
+
+/// SCN-333 (D22): in One session the worker's run of the discussion's own job is the
+/// discussion's turn: a message waits for it as a follow-up and the composer names it.
+#[test]
+fn scn_333_the_workers_run_of_the_discussions_job_is_its_turn() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let _turn = running(&app, &fixture);
+    fixture
+        .database()
+        .execute(
+            "INSERT INTO editing_jobs(id,specification_id,conversation_id,mode,generation,ordinal,input,digest)
+             VALUES(?1,?2,?3,'SingleWorker',1,1,'{}','digest')",
+            rusqlite::params![
+                fixture.run_id,
+                fixture.specification_id,
+                fixture.conversation_id
+            ],
+        )
+        .unwrap();
+    assert_eq!(
+        crate::agent::personal_run_ids(&app.core.reads().unwrap(), &fixture.conversation_id)
+            .unwrap()
+            .0,
+        None,
+        "the worker's run is not a personal run"
+    );
+    assert_eq!(
+        app.composer_state(&fixture.conversation_id)
+            .unwrap()
+            .turn_run_id
+            .as_deref(),
+        Some(fixture.run_id.as_str())
+    );
+    let id = queue(&app, &fixture, "While the worker edits", FollowUpMode::Ask);
+    assert_eq!(
+        listed(&app, &fixture, &id).unwrap().state,
+        FollowUpState::Waiting
+    );
+}

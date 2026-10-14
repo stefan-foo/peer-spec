@@ -665,6 +665,12 @@ export type ComposerState = {
 	 *  offer from the core rather than assume it.
 	 */
 	agent_mode_available: boolean,
+	/**
+	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
+	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
+	 *  the job it queued; `None` when none runs.
+	 */
+	turn_run_id: string | null,
 };
 
 /**  Additional captured authority, independent of edit approval and execution order. */
@@ -1415,6 +1421,11 @@ export type FollowUpList = {
 	conversation_id: string,
 	version: number,
 	follow_ups: FollowUp[],
+	/**
+	 *  Why the discussion's running turn takes no messages (Steer now is disabled); `None` when
+	 *  it does, or nothing runs.
+	 */
+	steer_unavailable: string | null,
 };
 
 /**  What a follow-up asks the agent when it is posted. */
@@ -1454,7 +1465,12 @@ export type FollowUpRequest = {
 };
 
 /**  Whether a follow-up is sent automatically when the discussion's turn ends. */
-export type FollowUpState = "Waiting" | { Held: {
+export type FollowUpState = "Waiting" | 
+/**
+ *  Steer now handed it to the running turn; it cannot be changed until it is delivered
+ *  (posted and removed from the list), returned (waiting) or held.
+ */
+"Sending" | { Held: {
 	reason: FollowUpHoldReason,
 	/**  The refusal, for [`FollowUpHoldReason::DeliveryRefused`]. */
 	detail: string | null,

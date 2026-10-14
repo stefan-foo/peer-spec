@@ -1,6 +1,5 @@
 import type {
   AgentActionIntent,
-  AgentRunStatus,
   ComposerState,
   DiscussionComposerMode,
   EditingMode,
@@ -115,32 +114,29 @@ export interface AdviceContext {
 }
 
 /**
- * Whether the next Ask or Agent message meets the discussion’s turn in progress: it then waits for
- * the turn as a follow-up (Enter) or steers it (Ctrl+Enter) instead of starting or queuing another.
+ * Whether the discussion’s turn is in progress as the core names it (`turn_run_id`, SPEC-016 D22):
+ * its own run, or in One session the worker’s run of the job it queued. Its follow-ups wait for it
+ * and their Steer now reaches it.
  */
-export function steersTurn(snapshot: ComposerSnapshot): boolean {
-  const { mode, state, activeRunId } = snapshot;
-  return (
-    mode !== "comment" &&
-    activeRunId !== null &&
-    state !== null &&
-    !state.next_submission_queued &&
-    !(mode === "agent" && state.editing_action === "SubmitWork")
-  );
+export function hasDiscussionTurn(snapshot: ComposerSnapshot): boolean {
+  return (snapshot.state?.turn_run_id ?? null) !== null;
 }
 
 /**
- * Whether the discussion’s own turn is in progress, so Send is the discussion’s Stop
- * (`conversations-review.md` §6.2). A turn the next message would queue behind, or that the
- * specification's worker takes, is not the composer's own.
+ * Whether the next Ask or Agent message meets the discussion’s turn in progress: it then waits for
+ * the turn as a follow-up (Enter) or steers it (Steer now) instead of starting or queuing another,
+ * whatever the editing mode.
+ */
+export function steersTurn(snapshot: ComposerSnapshot): boolean {
+  return snapshot.mode !== "comment" && hasDiscussionTurn(snapshot);
+}
+
+/**
+ * Whether the discussion’s own turn is in progress, so the composer offers its Stop
+ * (`conversations-review.md` §6.2). The specification's worker has its own Stop.
  */
 export function hasComposerActiveRun(snapshot: ComposerSnapshot): boolean {
-  const { mode, state, activeRunId } = snapshot;
-  return (
-    activeRunId !== null &&
-    state?.next_submission_queued !== true &&
-    !(mode === "agent" && state?.editing_action === "SubmitWork")
-  );
+  return snapshot.activeRunId !== null;
 }
 
 /**
@@ -149,9 +145,7 @@ export function hasComposerActiveRun(snapshot: ComposerSnapshot): boolean {
  * core’s answer for the choices shown is not read yet; Send and Steer now then wait for it.
  */
 export function queuesForNextTurn(snapshot: ComposerSnapshot): boolean {
-  return (
-    hasComposerActiveRun(snapshot) && snapshot.mode !== "comment" && snapshot.projection.text.trim() !== ""
-  );
+  return steersTurn(snapshot) && snapshot.projection.text.trim() !== "";
 }
 
 /**
@@ -216,28 +210,30 @@ function helpFor(snapshot: ComposerSnapshot, reason: string | null): string {
   if (mode === "agent" && state !== null && isModeChangePending(state.send_unavailable)) {
     return "New edits are paused until existing work finishes or is resolved. Ask remains available.";
   }
+  if (steersTurn(snapshot)) {
+    return "Queue this message for the agent’s next turn; it is sent when the current turn ends";
+  }
   if (mode === "agent" && state?.next_submission_queued === true) {
     if (state.waiting_job_id !== null) return "Update this queued chat without changing its position";
     return state.editing_action === "SubmitWork"
       ? "Queue this chat for the specification’s worker"
       : "Queue this chat for editing";
   }
-  if (mode !== "comment" && steersTurn(snapshot)) {
-    return "Queue this message for the agent’s next turn; it is sent when the current turn ends";
-  }
   return base;
 }
 
 /**
  * Whether the message can steer the discussion’s running turn now instead of waiting for it
- * (Steer now, Ctrl+Enter): only while a send is possible and the turn is working.
+ * (Steer now, Ctrl+Enter): while a send is possible and the turn’s session takes messages
+ * (`steerUnavailable` is the core’s reason when it does not). A turn not taking messages yet
+ * refuses in the core, which keeps the draft.
  */
 export function canSteerNow(
   advice: SendAdvice,
   snapshot: ComposerSnapshot,
-  runStatus: AgentRunStatus | null,
+  steerUnavailable: string | null,
 ): boolean {
-  return advice.canSend && !advice.resume && steersTurn(snapshot) && runStatus === "Running";
+  return advice.canSend && !advice.resume && steersTurn(snapshot) && steerUnavailable === null;
 }
 
 /** What Continue conversation does, in the words of the mode. */
