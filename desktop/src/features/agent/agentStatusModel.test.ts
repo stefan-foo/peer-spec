@@ -28,6 +28,7 @@ const row = (
     has_unread_agent_reply: unread,
     last_activity_at: null,
     preview: null,
+    starter: null,
     attention: null,
     group,
   },
