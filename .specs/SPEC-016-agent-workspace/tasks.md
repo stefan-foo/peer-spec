@@ -637,6 +637,30 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core review::revert`; `pwsh
 
 Depends on T5, T8.
 
+Status (T10), 2026-10-14: implemented in `review/revert.rs`. `Workbench::proposal_revertibility` and
+`revert_proposal` compose the proposal's `Applied` operations per path in operation order (first
+operation's before digest; last operation's after digest and the identity of its `Installed`/`Swapped`
+step), check every target (written bytes and identity, or absent for a deleted file) and every object,
+then publish the inverse (`ProposalOrigin::Revert`, actor `self`, no predecessor, rationale "Revert: ‹first
+line›") in one immediate transaction that re-checks the operations, and accept it through
+`Workbench::accept_review`. `Revertibility` order: replica → `NotAvailableHere`; an operation `Preparing`
+or `RecoveryRequired`, or nothing applied (already satisfied) → `NotApplied`; changed targets → `Changed`
+(named); a missing object or written identity → `MissingEvidence`; a composition that changed nothing in
+sum → `NotApplied`. `Revertibility::reason()` gives the A12 text; `revert_proposal` refuses with it as
+`Conflict`. Decision marks: `finalize` notes `Reverted {proposal_id, inverse_id}` for an inverse, and
+`workspace::note_decision` follows `reverted_proposal_id` (through inverses of inverses) to the proposal a
+run published, marking that context (`NeedsSync` only when it is the record's own proposal). Host
+commands `proposal_revertibility` (interactive) and `revert_proposal` (mutation) are registered (lib,
+names, capability, `Revertibility` in the bindings types); FFI adds `Revertibility` and both calls. Ran on
+Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- review:: collaboration::hosting
+collaboration::replica agent::workspace` (191 passed, every test named above plus
+`added_and_deleted_files_are_reverted`); desktop `cargo test -p peer-spec-desktop commands` with the
+`windows-build-environment.ps1` CEF environment (11 passed; `test-core.ps1` cannot build the desktop
+crate: it does not set `CEF_PATH`, and the cef-dll-sys cmake build fails on a reparse point);
+`bindings::tests::checked_in_bindings_match_the_rust_definitions` fails as expected until T11
+regenerates; FFI `--no-run` builds; `check-platform-boundary.py` passes. Not done: no revert timestamp is
+stored (history "at {time}" has no source in `ProposalSummary`), no query lists the inverses of a
+proposal (the `proposals_reverted` index exists) — both for T13. Not run: macOS.
 
 ### T11 — Desktop review of kinds, excluded list, storage category (M)
 

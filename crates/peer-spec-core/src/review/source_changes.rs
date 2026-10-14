@@ -1278,9 +1278,16 @@ fn finalize(
             proposal_id: proposal_id.clone(),
             action,
         },
-        (None, true) => WorkspaceNote::Accepted {
-            proposal_id: proposal_id.clone(),
-            paths: kept,
+        // A revert names the reverted proposal to the context that produced it.
+        (None, true) => match proposal.summary.origin.reverted_proposal_id() {
+            Some(reverted) => WorkspaceNote::Reverted {
+                proposal_id: reverted.to_owned(),
+                inverse_id: proposal_id.clone(),
+            },
+            None => WorkspaceNote::Accepted {
+                proposal_id: proposal_id.clone(),
+                paths: kept,
+            },
         },
         (None, false) => WorkspaceNote::PartlyAccepted {
             proposal_id: proposal_id.clone(),

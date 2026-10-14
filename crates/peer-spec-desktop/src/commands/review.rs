@@ -9,7 +9,9 @@
 //! notices from the core; nothing here polls.
 
 use peer_spec_core::review::presentation::{is_outstanding, placement_message_id};
-use peer_spec_core::review::{ProposalDetail, ProposalPresentation, ProposalSummary};
+use peer_spec_core::review::{
+    ProposalDetail, ProposalPresentation, ProposalSummary, Revertibility,
+};
 use peer_spec_core::{Lane, WorkbenchFailure};
 use serde::Serialize;
 use tauri::State;
@@ -212,6 +214,35 @@ pub async fn reject_proposal(
     let workbench = workbench(&launched)?;
     submit(Lane::Mutation, move |_| {
         workbench.reject_proposal(&proposal_id, &group_digest, &expected_base_revision)
+    })
+    .await
+}
+
+/// Whether an applied suggestion can be reverted now, or why not (`Changed` names the files).
+/// Host-only: a guest replica reports `NotAvailableHere`. Reads only.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn proposal_revertibility(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+) -> Result<Revertibility, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Interactive, move |_| {
+        workbench.proposal_revertibility(&proposal_id)
+    })
+    .await
+}
+
+/// Reverts an applied suggestion: the core publishes its inverse in the same discussion and
+/// accepts it through the normal acceptance path. Returns the inverse; refused as a conflict with
+/// the reason when it cannot be reverted.
+#[tauri::command(rename_all = "snake_case")]
+pub async fn revert_proposal(
+    launched: State<'_, LaunchedWorkbench>,
+    proposal_id: String,
+) -> Result<ProposalDetail, WorkbenchFailure> {
+    let workbench = workbench(&launched)?;
+    submit(Lane::Mutation, move |_| {
+        workbench.revert_proposal(&proposal_id)
     })
     .await
 }

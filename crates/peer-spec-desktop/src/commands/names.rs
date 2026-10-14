@@ -211,6 +211,8 @@ pub const COMMANDS: &[&str] = &[
     "accept_reviewed_proposal",
     "accept_proposal_block",
     "reject_proposal",
+    "proposal_revertibility",
+    "revert_proposal",
     "recovery_blockers",
     "resolve_source_operation",
     "discard_creation",
