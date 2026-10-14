@@ -1,13 +1,18 @@
 import { calendarDaysBetween, shortDate, yesterdayWord } from "../../components/localTime";
 import type { Message, MessageSync } from "../../generated/bindings";
+import { pluralize } from "../../components/pluralize";
+import { initials } from "../collaboration/collaborationModel";
+import { personColorOf } from "../collaboration/personColor";
 import { authorLabel } from "./discussionModel";
 import { type WorkLineModel, workLineModel } from "../agent/workLineModel";
 
 /**
  * The markup of a discussion transcript for the content surface (design §7.3: all messages of a
  * discussion in one surface, not one web view per message). Each message's body is the markup
- * the core rendered; this adds only the header the renderer's transcript styles expect (author
- * and time). The renderer sanitizes the whole markup again.
+ * the core rendered; this adds what the renderer's transcript styles expect: layout B of SPEC-018
+ * REQ-113 (role classes, person colour class, avatar, run grouping, author and time). The renderer
+ * sanitizes the whole markup again, which drops `style` and `data-*` attributes, so the person
+ * colour is a class (`person-0` to `person-7`) that `renderer/reader.css` turns into `--person`.
  */
 
 const escapes: Readonly<Record<string, string>> = {
@@ -84,54 +89,105 @@ function workStepMarkup(step: WorkLineModel["steps"][number]): string {
   );
 }
 
-/** The work line of an agent reply: the summary, and the steps on a thin rail with a verb column. */
-function workMarkup(model: WorkLineModel): string {
+/**
+ * The work line of an agent reply: the summary, and the steps on a thin rail with a verb column. The
+ * `summary` is the line's own unless given.
+ */
+function workMarkup(model: WorkLineModel, summary: string = model.summary): string {
   if (!model.visible) return "";
-  return `<details class="discussion-work-line"${model.active ? " data-active open" : ""}><summary title="Duration of reported work, from provider step observation times">${escapeText(model.summary)}</summary><ol>${model.steps
+  return `<details class="discussion-work-line"${model.active ? " data-active open" : ""}><summary title="Duration of reported work, from provider step observation times">${escapeText(summary)}</summary><ol>${model.steps
     .map(workStepMarkup)
     .join("")}</ol></details>`;
 }
 
+/**
+ * What an agent answer says about its work (REQ-113.4). Your own agent's settled answer reads "Worked for
+ * ‹duration› · ‹n› commands" and opens to the reported reasoning summaries and commands; another person's
+ * reads "Worked for ‹duration›" only (SPEC-018 D13). A running line keeps its live summary, and a run
+ * whose duration was not reported keeps the model's own wording, which says what was not reported.
+ */
+function workedMarkup(model: WorkLineModel, own: boolean): string {
+  if (!model.visible) return "";
+  if (model.active || model.elapsed === null) return own ? workMarkup(model) : "";
+  const duration = `Worked for ${model.elapsed}`;
+  if (!own) return `<p class="discussion-worked">${escapeText(duration)}</p>`;
+  const commands = model.steps.filter((step) => step.kind === "Command").length;
+  return workMarkup(model, commands === 0 ? duration : `${duration} · ${pluralize(commands, "command")}`);
+}
+
+/** Consecutive messages of one author within this many minutes are one run (REQ-113.1). */
+const runGroupMinutes = 5;
+
+/** Whether `message` continues the run of `previous`: the same person and kind of author, close in time. */
+function continuesRun(message: Message, previous: Message | undefined): boolean {
+  if (previous === undefined || previous.person.id !== message.person.id) return false;
+  if ((previous.author === "LocalHuman") !== (message.author === "LocalHuman")) return false;
+  const gap = Date.parse(message.recorded_at) - Date.parse(previous.recorded_at);
+  return gap >= 0 && gap <= runGroupMinutes * 60_000;
+}
+
+/** The glyph of an agent's square avatar. */
+const agentGlyph = "›_";
+
 function messageMarkup(
   message: Message,
+  previous: Message | undefined,
   now: Date,
-  shared: boolean,
+  sharedPins: ReadonlyMap<string, string> | null,
   work: ReadonlyMap<string, WorkLineModel>,
   spanIndex: number | undefined,
 ): string {
-  const author = authorLabel(message.author, message.person);
   const agent = message.author !== "LocalHuman";
-  const owner = message.person.is_self ? "you" : message.person.label;
+  const own = message.person.is_self;
+  const author = authorLabel(message.author, message.person);
   const model = message.author === "LocalHuman" ? null : message.author.Provider.model;
-  const authorTitle = model === null ? author : `${author} · ${model} · for ${owner}`;
+  const authorTitle = model === null ? author : `${author} · ${model}`;
   const times = messageTimes(message.recorded_at, now);
   const sync = syncText(message.sync);
-  const shownTime = sync === null ? times.short : `${times.short} · ${sync.text}`;
-  const timeTitle = sync === null ? times.full : `${sync.title}. ${times.full}`;
-  return (
-    `<article class="discussion-message"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}><header title="${escapeText(authorTitle)}">` +
-    // The who-line (prototype `.msg .who`): "Agent", then "for you · model · 7:17" in quiet text.
-    `<strong>${escapeText(author)}</strong><span class="discussion-message-meta">` +
-    (agent && shared ? `<span class="discussion-agent-owner">for ${escapeText(owner)}</span> · ` : "") +
-    (model === null ? "" : `${escapeText(model)} · `) +
-    `<span class="discussion-message-time" title="${escapeText(timeTitle)}">${escapeText(shownTime)}</span></span>` +
-    `</header><div class="discussion-message-body">${agent ? workMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime())) : ""}${message.html}</div></article>`
-  );
+  // Shared layout only: the person's colour, the avatar and the run grouping. A specification that is not
+  // shared shows your messages on the right and the agent's on the left, and nothing that implies other people.
+  const classes = ["discussion-message", agent ? "is-agent" : own ? "is-own" : "is-person"];
+  if (agent && own) classes.push("is-own");
+  let avatar = "";
+  if (sharedPins !== null) {
+    classes.push(`person-${String(personColorOf(message.person, sharedPins))}`);
+    if (continuesRun(message, previous)) classes.push("is-continued");
+    if (agent) avatar = `<span class="discussion-avatar" aria-hidden="true">${agentGlyph}</span>`;
+    else if (!own)
+      avatar = `<span class="discussion-avatar" aria-hidden="true">${escapeText(initials(author))}</span>`;
+  }
+  const syncMarkup =
+    sync === null
+      ? ""
+      : `<span class="discussion-message-sync" title="${escapeText(sync.title)}">${escapeText(sync.text)}</span>`;
+  const header =
+    `<header title="${escapeText(authorTitle)}">${agent ? avatar : ""}<strong>${escapeText(author)}</strong>` +
+    (model === null ? "" : `<span class="discussion-message-meta">${escapeText(model)}</span>`) +
+    `${syncMarkup}</header>`;
+  const time = `<span class="discussion-message-time" title="${escapeText(times.full)}">${escapeText(times.short)}</span>`;
+  const body = `<div class="discussion-message-body">${agent ? workedMarkup(work.get(message.id) ?? workLineModel(null, null, now.getTime()), own) : ""}${message.html}</div>`;
+  const open = `<article class="${classes.join(" ")}" tabindex="0"${spanIndex === undefined ? "" : ` data-ps-source="${String(spanIndex)}"`}>`;
+  // Agent answers are unboxed with the avatar leading the header; people's messages are bubbles with the avatar beside.
+  return `${open}${agent ? "" : avatar}<div class="discussion-bubble">${header}${body}</div>${time}</article>`;
 }
 
 /**
  * The transcript of `messages` in their given (submission) order; `now` decides which messages are
- * from today or yesterday (see {@link messageTimes}).
+ * from today or yesterday (see {@link messageTimes}). `sharedPins` is `null` when the specification
+ * is not shared; otherwise it maps person identifiers to key pins for the person colours (see
+ * {@link personColorOf}).
  */
 export function transcriptMarkup(
   messages: ReadonlyArray<Message>,
   now: Date = new Date(),
   work: ReadonlyMap<string, WorkLineModel> = new Map(),
   messageSpans: ReadonlyMap<string, number> = new Map(),
+  sharedPins: ReadonlyMap<string, string> | null = null,
 ): string {
-  const shared = new Set(messages.map((message) => message.person.id)).size > 1;
   const articles = messages
-    .map((message) => messageMarkup(message, now, shared, work, messageSpans.get(message.id)))
+    .map((message, index) =>
+      messageMarkup(message, messages[index - 1], now, sharedPins, work, messageSpans.get(message.id)),
+    )
     .join("");
   return `<section class="discussion-transcript">${articles}</section>`;
 }
