@@ -73,7 +73,7 @@ export function ResolveAllDialog({
 
   const count = targets?.length ?? 0;
   return (
-    <ModalDialog title="Resolve all discussions?" onCancel={onClose} busy={resolving}>
+    <ModalDialog title="Resolve all discussions?" onCancel={onClose} busy={resolving} dismissOnOutsidePress>
       <div className="dialog-form">
         {/* One status line from counting to the result; a failed count shows only the notice. */}
         {(targets !== null || failure === null) && (

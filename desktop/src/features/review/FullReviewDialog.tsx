@@ -64,7 +64,13 @@ export function FullReviewDialog({
   const failure = view.failure?.proposalId === proposalId ? view.failure.message : null;
 
   return (
-    <ModalDialog title="Suggested changes" onCancel={onClose} busy={busy} className="proposal-review">
+    <ModalDialog
+      title="Suggested changes"
+      onCancel={onClose}
+      busy={busy}
+      dismissOnOutsidePress
+      className="proposal-review"
+    >
       <div className="proposal-review-body">
         {presentation === undefined && (
           <SuggestionUnavailable

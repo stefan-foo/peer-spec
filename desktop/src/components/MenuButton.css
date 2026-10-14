@@ -19,6 +19,8 @@
   margin: 0;
   padding: 6px 0;
   font-size: var(--font-size-body);
+  /* A menu opened from a bold row (a navigator project or specification) does not inherit its weight. */
+  font-weight: var(--font-weight-regular);
   line-height: 18px;
   list-style: none;
   color: var(--text);

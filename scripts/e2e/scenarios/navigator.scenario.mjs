@@ -112,6 +112,9 @@ export async function run(app) {
   const matches = items.length === MENU_ITEMS.length && MENU_ITEMS.every((expected, index) =>
     expected instanceof RegExp ? expected.test(items[index]) : expected === items[index]);
   if (!matches) throw new StepFailure(`The project menu offers ${JSON.stringify(items)}; expected ${MENU_ITEMS.map(String).join(", ")}.`);
+  // The menu keeps its regular weight, whatever the weight of the row that opened it.
+  const heavy = await window.evaluate(`[...document.querySelectorAll('[role="menu"] .ps-menu-label')].filter((label) => Number(getComputedStyle(label).fontWeight) > 400).map((label) => label.textContent.trim())`);
+  if (heavy.length > 0) throw new StepFailure(`The project menu draws bold entries: ${JSON.stringify(heavy)}.`);
   await window.screenshot("03-project-menu");
   await window.press("Escape");
 

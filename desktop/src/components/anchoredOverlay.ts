@@ -61,7 +61,9 @@ export function useAnchoredOverlay(
 
 /**
  * Calls `onDismiss` when a pointer press lands outside both the overlay and its anchor while
- * `open`, so pressing the anchor toggles instead of closing and reopening.
+ * `open`, so pressing the anchor toggles instead of closing and reopening. A press in a document or
+ * transcript frame never reaches this page, but it moves the focus out of the page, as does
+ * switching to another application: losing the focus dismisses too.
  */
 export function useDismissOnOutsidePress(
   open: boolean,
@@ -81,9 +83,14 @@ export function useDismissOnOutsidePress(
       }
       onDismiss();
     };
+    const blurred = (): void => {
+      onDismiss();
+    };
     document.addEventListener("pointerdown", handler);
+    window.addEventListener("blur", blurred);
     return () => {
       document.removeEventListener("pointerdown", handler);
+      window.removeEventListener("blur", blurred);
     };
   }, [open, overlay, anchor, onDismiss]);
 }

@@ -53,6 +53,7 @@ function ActivityDialog({
   const detail = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [revising, setRevising] = useState(false);
   const [navigationFailure, setNavigationFailure] = useState<string | null>(null);
   const focused = useRef(false);
   const { activity, busy } = editing;
@@ -61,7 +62,11 @@ function ActivityDialog({
   const close = useCallback(() => {
     presenter?.close();
   }, [presenter]);
-  const dialogHandlers = useModalDialog(popover, { onCancel: close });
+  // A press outside closes Edit history, unless its settings or a revised request hold a draft.
+  const dialogHandlers = useModalDialog(popover, {
+    onCancel: close,
+    dismissOnOutsidePress: !optionsOpen && !revising,
+  });
 
   // The list takes focus once the requests are shown, so the keyboard reaches them at once.
   const loaded = activity !== null;
@@ -168,6 +173,7 @@ function ActivityDialog({
                     editing={editing}
                     onGoToChat={goToChat}
                     onRevised={showRevised}
+                    onRevisingChange={setRevising}
                   />
                 )}
               </div>

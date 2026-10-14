@@ -1,4 +1,4 @@
-import { type ReactElement, useState } from "react";
+import { type ReactElement, useEffect, useState } from "react";
 
 import { Button, InlineNotice } from "../../components";
 import type { EditingJob } from "../../generated/bindings";
@@ -29,6 +29,7 @@ export function JobDetail({
   editing,
   onGoToChat,
   onRevised,
+  onRevisingChange,
 }: {
   job: EditingJob;
   editing: EditingState;
@@ -36,11 +37,19 @@ export function JobDetail({
   onGoToChat: (job: EditingJob) => void;
   /** The core took a revised request under `newId`; it replaces this one in the list. */
   onRevised: (newId: string) => void;
+  /** Whether a revised instruction is being written, a draft that a dismissal would lose. */
+  onRevisingChange: (revising: boolean) => void;
 }): ReactElement {
   const { activity, actions, busy } = editing;
   const { sessions: questions, failure: questionFailure } = useQuestionSessions(job.run);
   const [revising, setRevising] = useState(false);
   const [instruction, setInstruction] = useState("");
+  useEffect(() => {
+    onRevisingChange(revising);
+    return () => {
+      onRevisingChange(false);
+    };
+  }, [revising, onRevisingChange]);
 
   const jobs = activity?.jobs ?? [];
   const times = submittedTimes(job.submitted_at);
