@@ -650,15 +650,15 @@ fn a_target_changed_during_application_settles_failed_and_releases_at_once() {
     assert_eq!(read(&fixture, "README.md"), "Saved by an editor\n");
     assert_eq!(read(&fixture, "rules.yaml"), ORIGINAL_RULES);
     // The next proposal can be reviewed and accepted.
-    let fresh = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Only configuration",
-            vec![fixture.edits().remove(1)],
-        )
-        .unwrap();
+    let fresh = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Only configuration",
+        vec![fixture.edits().remove(1)],
+    )
+    .unwrap();
     fixture.accept(&app, &fresh).unwrap();
     assert_eq!(read(&fixture, "rules.yaml"), REVISED_RULES);
 }

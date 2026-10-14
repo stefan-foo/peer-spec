@@ -171,6 +171,9 @@ pub(crate) struct WorkspaceRecord {
     pub root_identity: String,
     /// The live files at the last synchronization, sorted by path.
     pub base: Vec<BaseEntry>,
+    /// The [`live_stamp`] of each base file as that synchronization read it, by path. A live file
+    /// whose stamp still matches is not read again (DD-02); a base file without one is.
+    pub base_stamps: BTreeMap<String, String>,
     /// `review::base_revision` over `base`.
     pub base_revision: String,
     /// The pending proposal the copy carries.
@@ -180,6 +183,27 @@ pub(crate) struct WorkspaceRecord {
     pub synced_at: String,
     /// The copy's files as the last synchronization left them, sorted by path.
     pub copy: Vec<CopyFile>,
+}
+
+/// One base entry as the `base` column stores it: the entry and, when known, the live file's
+/// [`live_stamp`] at the synchronization that read it.
+#[derive(Serialize, Deserialize)]
+struct StoredBaseEntry {
+    #[serde(flatten)]
+    entry: BaseEntry,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stamp: Option<String>,
+}
+
+/// The metadata that shows a live specification file is unchanged since a synchronization read
+/// it: its size, modification time and recorded identity. Any change means it is read and hashed
+/// again.
+fn live_stamp(metadata: &Metadata, identity: &str) -> String {
+    format!(
+        "{}:{}:{identity}",
+        metadata.len(),
+        platform::modified_time(metadata).as_nanoseconds()
+    )
 }
 
 /// One file of the copy as a synchronization left it: the bytes it holds and the [`stamp`] that
@@ -222,6 +246,9 @@ pub enum ExcludedReason {
     InvalidPath,
     /// An entry that could not be read as an ordinary file or folder.
     Unreadable,
+    /// A file replaced by a folder of the same name, or a folder by a file: a proposal cannot
+    /// install that change, so both sides are left out.
+    FileFolderSwap,
 }
 
 /// One workspace entry left out of a derived proposal, with its reason.
@@ -406,6 +433,15 @@ pub(crate) fn load(
     else {
         return Ok(None);
     };
+    let stored: Vec<StoredBaseEntry> = serde_json::from_str(&base)?;
+    let base_stamps = stored
+        .iter()
+        .filter_map(|stored| {
+            let stamp = stored.stamp.clone()?;
+            Some((stored.entry.relative_path.clone(), stamp))
+        })
+        .collect();
+    let base = stored.into_iter().map(|stored| stored.entry).collect();
     Ok(Some(WorkspaceRecord {
         context_id: context_id.into(),
         owner: WorkspaceOwner::parse(&owner)?,
@@ -414,7 +450,8 @@ pub(crate) fn load(
         running_run_id,
         carried,
         root_identity,
-        base: serde_json::from_str(&base)?,
+        base,
+        base_stamps,
         base_revision,
         proposal_id,
         notes: serde_json::from_str(&notes)?,
@@ -450,7 +487,16 @@ pub(crate) fn store(
             record.running_run_id,
             record.carried,
             record.root_identity,
-            serde_json::to_string(&record.base)?,
+            serde_json::to_string(
+                &record
+                    .base
+                    .iter()
+                    .map(|entry| StoredBaseEntry {
+                        entry: entry.clone(),
+                        stamp: record.base_stamps.get(&entry.relative_path).cloned(),
+                    })
+                    .collect::<Vec<_>>()
+            )?,
             record.base_revision,
             record.proposal_id,
             serde_json::to_string(&record.notes)?,
@@ -559,7 +605,9 @@ pub(crate) fn reserve(
 
 /// Prepares the workspace `run` holds for its turn (DD-02 step 1), on the run's thread: reads the
 /// record and, for a `Collected` workspace, the pending proposal's entries in one read, then
-/// synchronizes the copy with [`prepare`] without the writer. The caller records the result with
+/// synchronizes the copy with [`prepare`] without the writer. A refinement turn passes the
+/// entries of the proposal it refines as `refine` (REQ-102.9): the copy is reset to the
+/// specification with them applied, or the turn is refused. The caller records the result with
 /// [`record_preparation`] in its capture-publication transaction.
 ///
 /// Errors: the record is held by another run (`RecoveryRequired`); those of [`prepare`].
@@ -568,6 +616,7 @@ pub(crate) fn prepare_turn(
     run: &super::AgentRun,
     owner: &WorkspaceOwner,
     specification: &SpecificationRoot,
+    refine: Option<&PendingEntries>,
     cancellation: &Cancellation,
 ) -> Result<Preparation, WorkbenchError> {
     let (record, pending) = {
@@ -606,7 +655,7 @@ pub(crate) fn prepare_turn(
             record,
             specification,
             pending: pending.as_ref(),
-            refine: None,
+            refine,
         },
         core.objects(),
         cancellation,
@@ -646,18 +695,22 @@ pub(crate) fn record_preparation(
     store(connection, &record)
 }
 
-/// Marks the workspace of the context that produced `proposal_id` for synchronization and
-/// records `note` for its next turn (DD-04, REQ-102.6), inside the transaction that records the
-/// decision. Always `NeedsSync`, whether or not a turn of that context runs: a running turn's
-/// derivation decides what it publishes, and the next turn start resets the copy. No file is
-/// touched; a proposal without a local producing context (a peer's publication) marks nothing.
+/// Records `note` for the next turn of the context that produced `proposal_id` (DD-04,
+/// REQ-102.6), inside the transaction that records the decision, and marks its workspace
+/// `NeedsSync` when the decided proposal is the one the record carries, whether or not a turn of
+/// that context runs: a running turn's derivation decides what it publishes, and the next turn
+/// start resets the copy. Deciding an older proposal of the context leaves the settled state, so
+/// the carried pending proposal stays carried; a specification that the decision changed is
+/// found by the next turn start, which resets onto it and re-applies the pending entries. No file
+/// is touched; a proposal without a local producing context (a peer's publication) marks nothing.
 pub(crate) fn note_decision(
     connection: &Connection,
     proposal_id: &str,
     note: &WorkspaceNote,
 ) -> Result<(), WorkbenchError> {
     connection.execute(
-        "UPDATE agent_workspaces SET settled_state='NeedsSync',
+        "UPDATE agent_workspaces SET
+             settled_state=CASE WHEN proposal_id=?1 THEN 'NeedsSync' ELSE settled_state END,
              notes=json_insert(notes,'$[#]',json(?2)),last_used_at=?3
          WHERE context_id=(SELECT json_extract(r.snapshot,'$.context_id')
              FROM proposals p JOIN agent_runs r ON r.id=p.run_id WHERE p.id=?1)",
@@ -737,7 +790,11 @@ pub(crate) fn prepare(
     }
     let context_path = context_directory(data_directory, context_id)?;
     let source = files::open_root(&specification.path, Some(&specification.identity))?;
-    let current = specification_entries(&source, objects, cancellation)?;
+    let previous = record
+        .as_ref()
+        .filter(|record| record.root_identity == specification.identity);
+    let (current, current_stamps) =
+        specification_entries(&source, previous, objects, cancellation)?;
     let context = open_context(&context_path)?;
     remove_leftover_trash(&context, &context_path, cancellation)?;
     let sync_id = uuid::Uuid::new_v4().to_string();
@@ -818,6 +875,7 @@ pub(crate) fn prepare(
         let mut record = record.clone();
         record.carried = record.settled == SettledState::Collected;
         record.notes = Vec::new();
+        record.base_stamps = current_stamps;
         // The copy holds every expected file; a file only touched is not read again next time.
         record.copy = observed.copy_files(expected);
         return Ok(Preparation {
@@ -930,6 +988,7 @@ pub(crate) fn prepare(
             root_identity: specification.identity.clone(),
             base_revision: crate::review::base_revision(&current),
             base: current,
+            base_stamps: current_stamps,
             proposal_id,
             notes: Vec::new(),
             synced_at: now(),
@@ -1088,14 +1147,26 @@ pub(crate) fn derive(
         });
     }
     // A base file that is now a link or otherwise excluded, or that lies below an excluded folder
-    // (a link, a skipped or an unreadable folder), is reported, not deleted.
+    // (a link, a skipped or an unreadable folder), is reported, not deleted. A proposal changes
+    // only text files, so a missing base file that is not one (an image, an oversized file) is
+    // reported as excluded and never deleted (REQ-101.2, REQ-101.3).
     for entry in &record.base {
         let path = entry.relative_path.as_str();
         let left_out = excluded_labels.contains(path)
             || path
                 .match_indices('/')
                 .any(|(end, _)| excluded_labels.contains(&path[..end]));
-        if !present.contains(path) && !left_out {
+        if present.contains(path) || left_out {
+            continue;
+        }
+        if !matches!(
+            files::kind(path),
+            DocumentKind::Markdown | DocumentKind::SourceText
+        ) {
+            excluded.push(excluded_file(path, ExcludedReason::NotText));
+        } else if entry.size as u64 > files::TEXT_LIMIT {
+            excluded.push(excluded_file(path, ExcludedReason::TooLarge));
+        } else {
             entries.push(Entry {
                 relative_path: entry.relative_path.clone(),
                 kind: EntryKind::Deleted,
@@ -1103,6 +1174,15 @@ pub(crate) fn derive(
                 after_digest: None,
             });
         }
+    }
+    let swapped = file_folder_swaps(&entries);
+    if !swapped.is_empty() {
+        entries.retain(|entry| !swapped.contains(entry.relative_path.as_str()));
+        excluded.extend(
+            swapped
+                .iter()
+                .map(|path| excluded_file(path, ExcludedReason::FileFolderSwap)),
+        );
     }
     entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
     let proposal = if entries.len() > PROPOSAL_ENTRY_LIMIT || after_text_bytes > PROPOSAL_TEXT_LIMIT
@@ -1115,6 +1195,36 @@ pub(crate) fn derive(
         DerivedProposal::Entries(entries)
     };
     Ok(Derivation { proposal, excluded })
+}
+
+/// The paths of entries that replace a file by a folder of the same name (`Deleted` `adrs` with
+/// `Added` `adrs/x.md`) or a folder by a file (the reverse): both sides of each, sorted. A
+/// proposal cannot install either; installation, verification and recovery address a path as
+/// one kind of entry throughout.
+fn file_folder_swaps(entries: &[Entry]) -> std::collections::BTreeSet<String> {
+    let paths: HashMap<&str, EntryKind> = entries
+        .iter()
+        .map(|entry| (entry.relative_path.as_str(), entry.kind))
+        .collect();
+    let mut swapped = std::collections::BTreeSet::new();
+    for entry in entries {
+        let path = entry.relative_path.as_str();
+        for (end, _) in path.match_indices('/') {
+            let folder = &path[..end];
+            let replaced = match (paths.get(folder), entry.kind) {
+                // A file deleted where an added file needs its folder.
+                (Some(EntryKind::Deleted), EntryKind::Added) => true,
+                // A file added where a deleted file's folder was.
+                (Some(EntryKind::Added), EntryKind::Deleted) => true,
+                _ => false,
+            };
+            if replaced {
+                swapped.insert(folder.to_owned());
+                swapped.insert(path.to_owned());
+            }
+        }
+    }
+    swapped
 }
 
 fn excluded_file(path: &str, reason: ExcludedReason) -> ExcludedFile {
@@ -1159,12 +1269,15 @@ pub(crate) enum PlannedPublication {
 /// no entries or a change over the bounds; nothing new when the entries equal the carried pending
 /// proposal's; otherwise a proposal that names the carried proposal as predecessor only while it
 /// is pending, in the turn's discussion and carried (D17), and notes a carried proposal rejected
-/// meanwhile. `None` when the context's record is gone or no longer held by the turn (the context
-/// was closed while it ran): the turn publishes nothing.
+/// meanwhile. A turn whose admission `selected` a proposal of its discussion (a refinement, whose
+/// workspace carries it, or a reconciliation) names that proposal as predecessor whatever its
+/// state (REQ-102.9, REQ-102.10). `None` when the context's record is gone or no longer held by
+/// the turn (the context was closed while it ran): the turn publishes nothing.
 pub(crate) fn plan(
     connection: &Connection,
     run: &super::AgentRun,
     proposal: DerivedProposal,
+    selected: Option<&str>,
 ) -> Result<Option<DerivationPlan>, WorkbenchError> {
     let Some(record) = load(connection, &run.context_id)?
         .filter(|record| record.running_run_id.as_deref() == Some(run.run_id.as_str()))
@@ -1200,13 +1313,17 @@ pub(crate) fn plan(
                 .filter(|entry| targets.contains(entry.relative_path.as_str()))
                 .cloned()
                 .collect();
-            let predecessor_id = carried.as_ref().and_then(|(id, carried)| {
-                (carried.pending && carried.conversation_id == run.conversation_id)
-                    .then(|| id.clone())
+            let predecessor_id = match selected {
+                Some(selected) => Some(selected.to_owned()),
+                None => carried.as_ref().and_then(|(id, carried)| {
+                    (carried.pending && carried.conversation_id == run.conversation_id)
+                        .then(|| id.clone())
+                }),
+            };
+            // A refined proposal was chosen as it is, rejected or not.
+            let may_contain_rejected = carried.as_ref().and_then(|(id, carried)| {
+                (carried.rejected && selected != Some(id.as_str())).then(|| id.clone())
             });
-            let may_contain_rejected = carried
-                .as_ref()
-                .and_then(|(id, carried)| carried.rejected.then(|| id.clone()));
             PlannedPublication::Publish {
                 entries,
                 inventory,
@@ -1287,32 +1404,61 @@ fn read_workspace_file(
     }
 }
 
-/// Reads, hashes and installs every live specification file: the new base (REQ-100.6). The
-/// inventory must be complete and within the capture limits (REQ-100.5).
+/// The live specification files: the new base (REQ-100.6), with each file's [`live_stamp`]. The
+/// inventory must be complete and within the capture limits (REQ-100.5). A file whose stamp equals
+/// the one `previous` recorded keeps its entry without being read: its object was installed when
+/// it was read and stays referenced by the record. Every other file is read, hashed and installed.
 fn specification_entries(
     root: &File,
+    previous: Option<&WorkspaceRecord>,
     objects: &ObjectStore,
     cancellation: &Cancellation,
-) -> Result<Vec<BaseEntry>, WorkbenchError> {
+) -> Result<(Vec<BaseEntry>, BTreeMap<String, String>), WorkbenchError> {
+    let recorded: HashMap<&str, &BaseEntry> = previous
+        .map(|record| {
+            record
+                .base
+                .iter()
+                .map(|entry| (entry.relative_path.as_str(), entry))
+                .collect()
+        })
+        .unwrap_or_default();
     let inventory = files::inventory_with_cancellation(root, cancellation)?.into_complete()?;
     let mut entries = Vec::with_capacity(inventory.len());
+    let mut stamps = BTreeMap::new();
     for file in inventory {
-        let verified = files::read_verified_file_with_cancellation(
-            root,
-            &file.relative,
-            files::ASSET_LIMIT,
-            cancellation,
-        )?;
-        let digest = files::digest(&verified.bytes);
-        objects.install(&digest, &verified.bytes)?;
-        entries.push(BaseEntry {
-            relative_path: file.relative.into_string(),
-            digest,
-            identity: verified.identity,
-            size: verified.bytes.len(),
-        });
+        cancellation.check()?;
+        let path = file.relative.as_str().to_owned();
+        let opened = files::open_relative(root, &file.relative, false)?;
+        let identity = files::identity(&opened)?;
+        let stamp = live_stamp(&opened.metadata()?, &identity);
+        drop(opened);
+        let unchanged = previous
+            .and_then(|record| record.base_stamps.get(&path))
+            .is_some_and(|recorded| recorded == &stamp);
+        let entry = match recorded.get(path.as_str()) {
+            Some(entry) if unchanged => (*entry).clone(),
+            _ => {
+                let verified = files::read_verified_file_with_cancellation(
+                    root,
+                    &file.relative,
+                    files::ASSET_LIMIT,
+                    cancellation,
+                )?;
+                let digest = files::digest(&verified.bytes);
+                objects.install(&digest, &verified.bytes)?;
+                BaseEntry {
+                    relative_path: path.clone(),
+                    digest,
+                    identity: verified.identity,
+                    size: verified.bytes.len(),
+                }
+            }
+        };
+        stamps.insert(path, stamp);
+        entries.push(entry);
     }
-    Ok(entries)
+    Ok((entries, stamps))
 }
 
 /// Where the bytes of one file the copy must hold come from.
@@ -1955,6 +2101,7 @@ pub(crate) fn prepare_held_for_test(core: &crate::CoreState, run: &super::AgentR
             path: PathBuf::from(&row.path),
             identity,
         },
+        None,
         &Cancellation::new(),
     )
     .unwrap();

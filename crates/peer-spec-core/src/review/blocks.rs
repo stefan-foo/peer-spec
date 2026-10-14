@@ -172,15 +172,15 @@ mod tests {
         let app = fixture.app();
         let mut edits = fixture.edits();
         edits[0].after_source = "# Revised\r\nCafé 🚀\r\nAdded ending\n".into();
-        let proposal = app
-            .publish_run_proposal(
-                &fixture.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                None,
-                "Two blocks",
-                edits,
-            )
-            .unwrap();
+        let proposal = crate::review::test_support::publish_edits(
+            &app,
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+            "Two blocks",
+            edits,
+        )
+        .unwrap();
         let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
         assert_eq!(preview.files[0].blocks.len(), 2);
         let partial = accept_block(&app, &preview, 0, 1).unwrap();

@@ -81,14 +81,35 @@ pub(in crate::agent) enum Grant<'a> {
 
 impl<'a> Grant<'a> {
     /// The grant of a turn in `workspace` (if the run holds one) with the commands setting
-    /// `commands`, on this OS.
-    pub(in crate::agent) fn for_turn(workspace: Option<&'a Path>, commands: bool) -> Self {
+    /// `commands`, on this OS. `readable` are the folders added for reading only (the repository
+    /// and the capture).
+    pub(in crate::agent) fn for_turn(
+        workspace: Option<&'a Path>,
+        commands: bool,
+        readable: [&Path; 2],
+    ) -> Self {
+        Self::with_sandbox(workspace, commands, platform::command_sandbox(), readable)
+    }
+
+    /// [`Self::for_turn`] with the platform's command sandbox given. A sandbox denies writes to
+    /// the readable folders as a whole, so it cannot confine commands to a workspace that lies
+    /// inside one of them (a data directory inside the repository): such a turn keeps the edit
+    /// tools only, rather than leave the rest of that folder writable for commands.
+    fn with_sandbox(
+        workspace: Option<&'a Path>,
+        commands: bool,
+        sandbox: Option<CommandSandbox>,
+        readable: [&Path; 2],
+    ) -> Self {
         match workspace {
             None => Self::ReadOnly,
-            Some(workspace) if commands => Self::Commands {
-                workspace,
-                sandbox: platform::command_sandbox(),
-            },
+            Some(workspace)
+                if commands
+                    && (sandbox.is_none()
+                        || !readable.iter().any(|folder| workspace.starts_with(folder))) =>
+            {
+                Self::Commands { workspace, sandbox }
+            }
             Some(workspace) => Self::EditTools { workspace },
         }
     }
@@ -178,7 +199,8 @@ impl Invocation<'_> {
     /// workspace the `Edit` allow rule that confines Edit and Write to it (an `Edit` rule covers
     /// Write, proven); without a command sandbox, `Bash` allowed outright; with one, Claude Code's
     /// sandbox, required, allowing sandboxed commands only, with the repository and the capture
-    /// (added only for reading) denied for writes unless the workspace lies inside them.
+    /// (added only for reading) denied for writes; [`Grant::for_turn`] never gives commands to a
+    /// workspace inside them.
     fn settings(&self) -> Value {
         let mut permissions = json!({"deny": read_rules(self.policy)});
         let (Grant::EditTools { workspace } | Grant::Commands { workspace, .. }) = self.grant
@@ -196,16 +218,12 @@ impl Invocation<'_> {
             ..
         } = self.grant
         {
-            let deny_write: Vec<&Path> = [self.repository, self.capture]
-                .into_iter()
-                .filter(|path| !workspace.starts_with(path))
-                .collect();
             settings["sandbox"] = json!({
                 "enabled": true,
                 "failIfUnavailable": true,
                 "autoAllowBashIfSandboxed": true,
                 "allowUnsandboxedCommands": false,
-                "filesystem": {"denyWrite": deny_write},
+                "filesystem": {"denyWrite": [self.repository, self.capture]},
             });
         }
         settings
@@ -234,7 +252,8 @@ pub(in crate::agent) fn read_rules(policy: &ContainmentPolicy) -> Vec<String> {
 }
 
 /// `path` in Claude Code's rule form for an absolute path: `//` then the path with forward
-/// slashes; a Windows drive `C:\x` becomes `//c/x`.
+/// slashes; a Windows drive `C:\x` becomes `//c/x`. Rules are gitignore-style patterns, so the
+/// glob characters a folder name may hold (`*`, `?`, `[`, `]`) are escaped to match themselves.
 fn rule_path(path: &Path) -> String {
     let text = path.to_string_lossy().replace('\\', "/");
     let bytes = text.as_bytes();
@@ -243,7 +262,14 @@ fn rule_path(path: &Path) -> String {
     } else {
         text
     };
-    format!("/{}", posix.trim_end_matches('/'))
+    let mut rule = String::from("/");
+    for character in posix.trim_end_matches('/').chars() {
+        if matches!(character, '*' | '?' | '[' | ']') {
+            rule.push('\\');
+        }
+        rule.push(character);
+    }
+    rule
 }
 
 #[cfg(test)]
@@ -294,6 +320,11 @@ mod tests {
         assert_eq!(rule_path(Path::new("/Users/a/.ssh")), "//Users/a/.ssh");
         assert_eq!(rule_path(Path::new(r"C:\Users\a\.aws")), "//c/Users/a/.aws");
         assert_eq!(
+            rule_path(Path::new(r"C:\Users\Bob [Work]\.ssh")),
+            r"//c/Users/Bob \[Work\]/.ssh"
+        );
+        assert_eq!(rule_path(Path::new("/home/a*b?/x")), r"//home/a\*b\?/x");
+        assert_eq!(
             read_rules(&policy()),
             ["Read(//home/a/.ssh)", "Read(//home/a/.ssh/**)"]
         );
@@ -339,7 +370,8 @@ mod tests {
     /// 2.1.296 keeps a command tool that `--tools` names) and adds Bash. Without a command
     /// sandbox (Windows) Bash is allowed outright and runs unconfined; with one (macOS) the
     /// sandbox is required, only sandboxed commands run, and the repository and capture are
-    /// denied for writes, except a repository that contains the workspace (R1).
+    /// denied for writes. A workspace inside the repository (a data directory inside it) cannot
+    /// be confined that way, so it keeps the edit tools only.
     #[test]
     fn contract_2_argv_for_commands() {
         let workspace = Path::new("/data/agent-workspaces/c/specification");
@@ -374,26 +406,40 @@ mod tests {
                 "allowUnsandboxedCommands": false,
                 "filesystem": {"denyWrite": ["/repo", "/data/run/capture"]}})
         );
-        let inside = settings(&argv(Grant::Commands {
-            workspace: Path::new("/repo/.build/data/agent-workspaces/c/specification"),
-            sandbox: Some(CommandSandbox::Seatbelt),
-        }));
+        let readable = [Path::new("/repo"), Path::new("/data/run/capture")];
+        let inside = Path::new("/repo/.build/data/agent-workspaces/c/specification");
+        let seatbelt = Some(CommandSandbox::Seatbelt);
         assert_eq!(
-            inside["sandbox"]["filesystem"]["denyWrite"],
-            json!(["/data/run/capture"])
+            Grant::with_sandbox(Some(inside), true, seatbelt, readable),
+            Grant::EditTools { workspace: inside }
+        );
+        assert_eq!(
+            Grant::with_sandbox(Some(workspace), true, seatbelt, readable),
+            Grant::Commands {
+                workspace,
+                sandbox: seatbelt
+            }
+        );
+        // Unconfined commands confine nothing, so the workspace's place does not matter.
+        assert_eq!(
+            Grant::with_sandbox(Some(inside), true, None, readable),
+            Grant::Commands {
+                workspace: inside,
+                sandbox: None
+            }
         );
 
         assert_eq!(
-            Grant::for_turn(Some(workspace), false),
+            Grant::for_turn(Some(workspace), false, readable),
             Grant::EditTools { workspace }
         );
         assert_eq!(
-            Grant::for_turn(Some(workspace), true),
+            Grant::for_turn(Some(workspace), true, readable),
             Grant::Commands {
                 workspace,
                 sandbox: platform::command_sandbox()
             }
         );
-        assert_eq!(Grant::for_turn(None, true), Grant::ReadOnly);
+        assert_eq!(Grant::for_turn(None, true, readable), Grant::ReadOnly);
     }
 }

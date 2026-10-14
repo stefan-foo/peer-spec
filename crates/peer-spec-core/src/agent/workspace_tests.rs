@@ -203,6 +203,45 @@ fn reset_from_empty_copies_the_complete_inventory() {
     assert_eq!(continued.record, preparation.record);
 }
 
+/// Review finding (T8, performance): a turn start reads and hashes only the live files whose
+/// size, modification time or identity changed since the last synchronization. A file rewritten
+/// in place with its size and time kept is not read again; one whose time changed is.
+#[test]
+fn unchanged_live_files_are_not_read_again() {
+    let fixture = Fixture::new();
+    let first = fixture.prepare(None, None).record;
+    assert_eq!(first.base_stamps.len(), first.base.len());
+    let digest_of = |record: &WorkspaceRecord, path: &str| {
+        record
+            .base
+            .iter()
+            .find(|entry| entry.relative_path == path)
+            .unwrap()
+            .digest
+            .clone()
+    };
+    let path = fixture.spec("design.md");
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    std::io::Write::write_all(&mut &file, b"# DESIGN\n").unwrap();
+    file.set_modified(modified).unwrap();
+    drop(file);
+    let kept = fixture.prepare(Some(first.clone()), None).record;
+    assert_eq!(
+        digest_of(&kept, "design.md"),
+        digest_of(&first, "design.md")
+    );
+
+    std::fs::write(&path, "# DESIGN\n").unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(modified + std::time::Duration::from_secs(5))
+        .unwrap();
+    drop(file);
+    let read = fixture.prepare(Some(kept), None).record;
+    assert_eq!(digest_of(&read, "design.md"), files::digest(b"# DESIGN\n"));
+    assert_eq!(read.base_revision, crate::review::base_revision(&read.base));
+}
+
 #[test]
 fn reset_reports_changed_added_and_removed_files_as_discarded() {
     let fixture = Fixture::new();
@@ -550,6 +589,53 @@ fn derivation_excludes_non_text_oversized_and_skipped_folders() {
     assert_eq!(derived[0].kind, EntryKind::Modified);
 }
 
+/// Review finding (T3): a proposal changes only text files, so a non-text or oversized base file
+/// that is gone from the copy (an image renamed, a large file removed) is reported as excluded and
+/// never derived as `Deleted`, which acceptance would remove unreviewed; a file replaced by a
+/// folder of the same name is left out on both sides.
+#[test]
+fn derivation_never_deletes_non_text_or_oversized_files_or_swaps_a_file_for_a_folder() {
+    let fixture = Fixture::new();
+    std::fs::write(fixture.spec("diagram.png"), [0x89, b'P', b'N', b'G']).unwrap();
+    std::fs::write(
+        fixture.spec("big.md"),
+        "x".repeat(files::TEXT_LIMIT as usize + 1),
+    )
+    .unwrap();
+    let record = fixture.prepare(None, None).record;
+    fixture.write("requirements.md", "# Requirements, revised\n");
+    std::fs::rename(
+        fixture.workspace("diagram.png"),
+        fixture.workspace("diagram-2.png"),
+    )
+    .unwrap();
+    std::fs::remove_file(fixture.workspace("big.md")).unwrap();
+    std::fs::remove_file(fixture.workspace("design.md")).unwrap();
+    fixture.write("design.md/x.md", "# Design as a folder\n");
+
+    let derivation = fixture.derive(&record);
+    let mut excluded: Vec<_> = derivation
+        .excluded
+        .iter()
+        .map(|e| (e.relative_path.as_str(), e.reason))
+        .collect();
+    excluded.sort_by_key(|(path, _)| *path);
+    assert_eq!(
+        excluded,
+        [
+            ("big.md", ExcludedReason::TooLarge),
+            ("design.md", ExcludedReason::FileFolderSwap),
+            ("design.md/x.md", ExcludedReason::FileFolderSwap),
+            ("diagram-2.png", ExcludedReason::NotText),
+            ("diagram.png", ExcludedReason::NotText),
+        ]
+    );
+    let derived = entries(derivation);
+    assert_eq!(derived.len(), 1);
+    assert_eq!(derived[0].relative_path, "requirements.md");
+    assert_eq!(derived[0].kind, EntryKind::Modified);
+}
+
 #[test]
 fn derivation_over_bounds_is_too_large() {
     let fixture = Fixture::new();
@@ -703,6 +789,35 @@ fn folders_without_owner_access_are_replaced_whole() {
     assert!(!fixture.workspace("locked").exists());
     assert_eq!(fixture.read("design.md"), "# Design\n");
     assert!(fixture.trash_folders().is_empty());
+}
+
+/// The workspace base is the complete specification (DD-02): an entry the walk must skip fails the
+/// preparation closed, naming the entry. (Moved from the capture, which no longer reads it.)
+#[test]
+fn an_unreadable_specification_entry_fails_preparation() {
+    let fixture = Fixture::new();
+    let locked = fixture.spec("Locked.md");
+    std::fs::write(&locked, "# Locked\n").unwrap();
+    let held = platform::fixtures::make_unreadable(&locked);
+    let result = prepare(
+        fixture.data(),
+        PreparationRequest {
+            context_id: &fixture.context_id,
+            owner: &fixture.owner,
+            record: None,
+            specification: &fixture.specification,
+            pending: None,
+            refine: None,
+        },
+        fixture.app.core.objects(),
+        &Cancellation::new(),
+    );
+    drop(held);
+    match result {
+        Err(WorkbenchError::Io(message)) => assert!(message.contains("Locked.md"), "{message}"),
+        Err(other) => panic!("unexpected error: {other:?}"),
+        Ok(_) => panic!("a preparation that skipped an entry succeeded"),
+    }
 }
 
 /// A base file below a folder that became a link is excluded with the folder, not derived as

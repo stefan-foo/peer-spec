@@ -64,7 +64,11 @@ pub(in crate::agent) fn turn(
     let settings = persistence::settings_at(state.directory(), || state.reads())?;
     let executable =
         executable::require_ready(&settings.claude, &capture.scratch, stop.cancellation())?;
-    let grant = Grant::for_turn(capture.workspace.as_deref(), settings.claude_commands);
+    let grant = Grant::for_turn(
+        capture.workspace.as_deref(),
+        settings.claude_commands,
+        [&capture.repository.root, &capture.directory],
+    );
     let policy = {
         let guard = state
             .writer()
@@ -95,7 +99,7 @@ pub(in crate::agent) fn turn(
         None => Session::New(uuid::Uuid::new_v4().to_string()),
     };
     let schema = capture.output_schema()?;
-    let message = user_message(capture, grant)?;
+    let message = user_message(capture, grant, &policy)?;
     let invocation = Invocation {
         executable: &executable,
         model: &configuration.model.model_id,
@@ -182,9 +186,15 @@ fn boundary(capture: &Capture, policy: &ContainmentPolicy) -> Value {
 /// The one user message of a turn: the turn prompt, then each application or untrusted context
 /// entry in its own marked section (Codex receives the same entries as structured context). The
 /// action states the editing means of `grant`.
-fn user_message(capture: &Capture, grant: Grant<'_>) -> Result<Value, WorkbenchError> {
+fn user_message(
+    capture: &Capture,
+    grant: Grant<'_>,
+    policy: &ContainmentPolicy,
+) -> Result<Value, WorkbenchError> {
     let mut text = capture.turn_prompt()?;
-    if let Value::Object(entries) = capture.additional_context(grant.editing_means())? {
+    if let Value::Object(entries) =
+        capture.additional_context(grant.editing_means(), &policy.denied_reads)?
+    {
         for (name, entry) in entries {
             let kind = entry["kind"].as_str().unwrap_or("untrusted");
             let value = entry["value"].as_str().unwrap_or_default();

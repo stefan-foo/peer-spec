@@ -43,50 +43,10 @@ struct RunManifest {
     #[serde(default)]
     specification_id: Option<String>,
     conversation_id: String,
-    sources: Vec<SourceEntry>,
     action: crate::agent::AgentAction,
 }
 
 impl Workbench {
-    /// Publishes one immutable coherent group from a completed agent run. This never writes source.
-    /// Every replacement must name an existing captured UTF-8 file and its exact captured digest.
-    /// Reusing an ID reconciles only the identical result; revisions must use a new ID/predecessor.
-    /// Captured files are verified and objects installed before the short publishing transaction.
-    pub fn publish_run_proposal(
-        &self,
-        run_id: &str,
-        proposal_id: &str,
-        predecessor_id: Option<String>,
-        rationale: &str,
-        edits: Vec<ProposedEdit>,
-    ) -> Result<ProposalDetail, WorkbenchError> {
-        let prepared = prepare_publication(
-            &self.core,
-            run_id,
-            proposal_id,
-            predecessor_id,
-            rationale,
-            edits,
-        )?;
-        let id = {
-            let state = self.writer()?;
-            let id = publish_prepared(&state.store, prepared)?;
-            let (conversation_id, specification_id): (String, String) =
-                state.store.connection.query_row(
-                    "SELECT conversation_id,specification_id FROM proposals WHERE id=?1",
-                    [&id],
-                    |row| Ok((row.get(0)?, row.get(1)?)),
-                )?;
-            crate::conversations::publish_groups(
-                &state,
-                &crate::conversations::DiscussionOwner::specification(specification_id),
-                Some(&conversation_id),
-            )?;
-            id
-        };
-        self.proposal_detail(&id)
-    }
-
     /// Returns up to fifty version rows in stable creation order, independent of current navigation.
     pub fn list_proposals(
         &self,
@@ -364,135 +324,6 @@ impl Workbench {
         let row = crate::specification(&self.core.catalog(), &proposal.summary.specification_id)?;
         preview::detail(previous, records, self.core.objects(), proposal, &row.path)
     }
-}
-
-/// Proposal inputs whose captured files were verified and whose objects were installed without
-/// the writer. Publication revalidates the run and its capture digest before inserting the row.
-pub(crate) struct PreparedProposal {
-    run_id: String,
-    proposal_id: String,
-    predecessor_id: Option<String>,
-    rationale: String,
-    capture_digest: String,
-    sources: Vec<SourceEntry>,
-    entries: Vec<Entry>,
-}
-
-/// Prepares a proposal from a completed run's capture ([`Workbench::publish_run_proposal`]):
-/// reads the run and capture records through the read pool, then verifies captured files and
-/// installs before/after objects with nothing held. An agent's own turn publishes what it
-/// derived from its workspace instead ([`publish_derived`]).
-pub(crate) fn prepare_publication(
-    core: &CoreState,
-    run_id: &str,
-    proposal_id: &str,
-    predecessor_id: Option<String>,
-    rationale: &str,
-    edits: Vec<ProposedEdit>,
-) -> Result<PreparedProposal, WorkbenchError> {
-    uuid::Uuid::parse_str(proposal_id)
-        .map_err(|_| WorkbenchError::InvalidInput("A proposal needs a UUID identity.".into()))?;
-    uuid::Uuid::parse_str(run_id)
-        .map_err(|_| WorkbenchError::InvalidInput("Invalid proposal run identity.".into()))?;
-    require_publication_bounds(rationale, &edits)?;
-    let (run, manifest, digest) = {
-        let reads = core.reads()?;
-        let run: AgentRun = serde_json::from_str(&reads.query_row(
-            "SELECT snapshot FROM agent_runs WHERE id=?1",
-            [run_id],
-            |r| r.get::<_, String>(0),
-        )?)?;
-        crate::conversations::deletion::require_live(&reads, &run.conversation_id)?;
-        require_publishable(&run)?;
-        let (manifest, digest) = reads.query_row(
-            "SELECT manifest,digest FROM agent_captures WHERE run_id=?1",
-            [run_id],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )?;
-        (run, manifest, digest)
-    };
-    if files::digest(manifest.as_bytes()) != digest || digest != run.capture.digest()? {
-        return Err(WorkbenchError::RecoveryRequired(
-            "The originating run capture failed verification.".into(),
-        ));
-    }
-    let mut manifest: RunManifest = serde_json::from_str(&manifest)?;
-    require_edit_origin(&manifest, &run)?;
-    manifest
-        .sources
-        .sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    let objects = core.objects();
-    let capture = files::open_root(
-        &core
-            .directory()
-            .join("agent-runs")
-            .join(run_id)
-            .join("capture/specification"),
-        None,
-    )?;
-    let mut paths = HashSet::new();
-    let mut total = 0usize;
-    for entry in &manifest.sources {
-        let relative = SpecPath::parse(&entry.relative_path)?;
-        if !paths.insert(relative.clone()) {
-            return Err(WorkbenchError::RecoveryRequired(
-                "Duplicate captured source path.".into(),
-            ));
-        }
-        let bytes = files::read_verified_with_cancellation(
-            &capture,
-            &relative,
-            files::ASSET_LIMIT,
-            &Cancellation::new(),
-        )?;
-        if files::digest(&bytes) != entry.digest || bytes.len() != entry.size {
-            return Err(WorkbenchError::RecoveryRequired(
-                "Captured proposal source failed verification.".into(),
-            ));
-        }
-        total = total
-            .checked_add(bytes.len())
-            .ok_or_else(|| WorkbenchError::Limit("Source capture overflow.".into()))?;
-        if total as u64 > files::INVENTORY_BYTES || paths.len() > files::INVENTORY_LIMIT {
-            return Err(WorkbenchError::Limit(
-                "Proposal base exceeds the bounded specification inventory.".into(),
-            ));
-        }
-        objects.install(&entry.digest, &bytes)?;
-    }
-    let mut entries = Vec::new();
-    let mut edited = HashSet::new();
-    for edit in edits {
-        require_replaceable(&edit.relative_path, &mut edited)?;
-        let captured_entry = manifest
-            .sources
-            .iter()
-            .find(|entry| entry.relative_path == edit.relative_path)
-            .ok_or_else(|| WorkbenchError::InvalidInput("New, renamed or deleted files require a scope-preview workflow that is not yet available.".into()))?;
-        if captured_entry.digest != edit.expected_revision {
-            return Err(WorkbenchError::Conflict(
-                "The suggestion does not name its captured source revision.".into(),
-            ));
-        }
-        let bytes = persistence::object(objects.directory(), &captured_entry.digest)?;
-        entries.push(replacement(
-            objects,
-            edit.relative_path,
-            &captured_entry.digest,
-            &bytes,
-            &edit.after_source,
-        )?);
-    }
-    entries.sort_by(|a, b| a.relative_path.cmp(&b.relative_path));
-    Ok(PreparedProposal {
-        run_id: run_id.into(),
-        proposal_id: proposal_id.into(),
-        predecessor_id,
-        rationale: rationale.into(),
-        capture_digest: digest,
-        sources: manifest.sources,
-        entries,
-    })
 }
 
 /// Only a Request edit capture of the run's own discussion and specification publishes source
@@ -956,84 +787,6 @@ pub(crate) fn publish_peer_decision(
     let state = core.writer()?;
     crate::agent::scheduling::settle_mode_transition(&state.store, specification_id)?;
     publish_decision(&state, specification_id)
-}
-
-/// Publishes a prepared proposal in a short transaction (the caller's, if one is open). Revalidates
-/// the run's state and capture digest; database work only. Returns the proposal identity; an
-/// identical existing proposal is reconciled, a different one is refused.
-pub(crate) fn publish_prepared(
-    store: &Store,
-    prepared: PreparedProposal,
-) -> Result<String, WorkbenchError> {
-    let transaction = if store.connection.is_autocommit() {
-        Some(rusqlite::Transaction::new_unchecked(
-            &store.connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )?)
-    } else {
-        None
-    };
-    let PreparedProposal {
-        run_id,
-        proposal_id,
-        predecessor_id,
-        rationale,
-        capture_digest,
-        sources,
-        entries,
-    } = prepared;
-    let run: AgentRun = serde_json::from_str(&store.connection.query_row(
-        "SELECT snapshot FROM agent_runs WHERE id=?1",
-        [&run_id],
-        |r| r.get::<_, String>(0),
-    )?)?;
-    crate::conversations::deletion::require_live(&store.connection, &run.conversation_id)?;
-    require_publishable(&run)?;
-    let digest: String = store.connection.query_row(
-        "SELECT digest FROM agent_captures WHERE run_id=?1",
-        [&run_id],
-        |r| r.get(0),
-    )?;
-    if digest != capture_digest || digest != run.capture.digest()? {
-        return Err(WorkbenchError::RecoveryRequired(
-            "The originating run capture failed verification.".into(),
-        ));
-    }
-    if let Some(id) = &predecessor_id {
-        let earlier = persistence::load(&store.connection, id)?;
-        if earlier.summary.conversation_id != run.conversation_id || id == &proposal_id {
-            return Err(WorkbenchError::InvalidInput(
-                "A revised proposal must follow an earlier version in this discussion.".into(),
-            ));
-        }
-    }
-    let proposal = Proposal {
-        summary: ProposalSummary {
-            ordinal: 0,
-            proposal_id: proposal_id.clone(),
-            predecessor_id,
-            conversation_id: run.conversation_id.clone(),
-            specification_id: run.require_specification()?.to_owned(),
-            origin: ProposalOrigin::LocalRun { run_id },
-            rationale,
-            group_digest: String::new(),
-            base_revision: base_revision(&sources),
-            affected_paths: Vec::new(),
-            status: ProposalStatus::Pending,
-            operation_status: None,
-            diagnostic: None,
-            after_message_id: last_message(&store.connection, &run.conversation_id)?,
-        },
-        root_identity: store.spec_identity(run.require_specification()?)?,
-        inventory: sources,
-        entries,
-        shape: EvidenceShape::Entries,
-    };
-    insert_proposal(&store.connection, proposal)?;
-    if let Some(transaction) = transaction {
-        transaction.commit()?;
-    }
-    Ok(proposal_id)
 }
 
 /// The newest message of a discussion: where a new proposal is placed in its transcript.
@@ -1810,15 +1563,13 @@ pub(crate) fn capture_refinement(
     let files = proposal
         .entries
         .iter()
-        .map(|entry| {
-            let (before, after) = entry.modified_digests()?;
-            Ok(RefinementSource {
-                relative_path: entry.relative_path.clone(),
-                before_revision: before.to_owned(),
-                after_revision: after.to_owned(),
-            })
+        .map(|entry| RefinementSource {
+            relative_path: entry.relative_path.clone(),
+            kind: entry.kind,
+            before_revision: entry.before_digest.clone(),
+            after_revision: entry.after_digest.clone(),
         })
-        .collect::<Result<Vec<_>, WorkbenchError>>()?;
+        .collect();
     Ok(RefinementEvidence {
         summary: proposal.summary,
         files,

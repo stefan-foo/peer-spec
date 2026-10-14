@@ -20,7 +20,7 @@ fn pending_capture_keeps_posting_and_reads_responsive_and_durable_stop_prevents_
         .id;
     let (paused, pause) = mpsc::channel();
     let (release, released) = mpsc::channel();
-    super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
+    super::super::capture::AFTER_SOURCES_FROZEN.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             paused.send(()).unwrap();
             released.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -191,7 +191,7 @@ fn ready_publication_uses_frozen_discussion_and_rolls_back_all_capture_evidence_
             .unwrap();
         let (paused, pause) = mpsc::channel();
         let (release, released) = mpsc::channel();
-        super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
+        super::super::capture::AFTER_SOURCES_FROZEN.with(|hook| {
             *hook.borrow_mut() = Some(Box::new(move || {
                 paused.send(()).unwrap();
                 released.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -312,7 +312,7 @@ fn abandoned_actual_preparation_is_interrupted_and_same_id_never_recaptures() {
         .unwrap()
         .unwrap();
     let (paused, pause) = mpsc::channel();
-    super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
+    super::super::capture::AFTER_SOURCES_FROZEN.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             paused.send(()).unwrap();
             panic!("injected worker interruption after actual source copy");
@@ -335,7 +335,7 @@ fn abandoned_actual_preparation_is_interrupted_and_same_id_never_recaptures() {
         "the test explicitly interrupts the owner"
     );
     let root = fixture.root.join("state/agent-runs").join(&run_id);
-    assert!(root.join("capture/specification/README.md").exists());
+    assert!(root.join("capture").is_dir());
     let frozen: String = fixture
         .database()
         .query_row(
@@ -443,7 +443,7 @@ fn durable_project_reservation_blocks_closure_until_owner_stops() {
         .unwrap();
     let (paused, pause) = mpsc::channel();
     let (release, released) = mpsc::channel();
-    super::super::capture::AFTER_SOURCE_COPY.with(|hook| {
+    super::super::capture::AFTER_SOURCES_FROZEN.with(|hook| {
         *hook.borrow_mut() = Some(Box::new(move || {
             paused.send(()).unwrap();
             released.recv_timeout(Duration::from_secs(5)).unwrap();

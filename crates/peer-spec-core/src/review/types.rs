@@ -649,12 +649,19 @@ impl SourceOperation {
     }
 }
 
-/// Frozen refinement references retain immutable objects without copying/rendering them under admission.
+/// Frozen refinement references retain immutable objects without copying/rendering them under
+/// admission: one entry of the selected proposal with its kind (SPEC-016 REQ-101.1). An `Added`
+/// file has no before revision and a `Deleted` file no after revision; references frozen before
+/// schema 28 read as `Modified`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct RefinementSource {
     pub relative_path: String,
-    pub before_revision: String,
-    pub after_revision: String,
+    #[serde(default = "EntryKind::recorded_before_kinds")]
+    pub kind: EntryKind,
+    #[serde(default)]
+    pub before_revision: Option<String>,
+    #[serde(default)]
+    pub after_revision: Option<String>,
 }
 /// Selected proposal attribution and exact object references are copied into immutable admission input.
 #[derive(Clone, Debug, Serialize, Deserialize)]

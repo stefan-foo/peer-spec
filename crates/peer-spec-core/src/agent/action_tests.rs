@@ -369,7 +369,8 @@ fn action_output_permissions_and_run_specific_results_are_atomic_and_leave_sourc
         CompletedOutput::parse(r#"{"answer":"Fixture answer only", "proposal":null}"#).unwrap();
     commit(&app.core, &answer_run, &answer).unwrap();
     assert!(
-        app.publish_run_proposal(
+        crate::review::test_support::publish_edits(
+            &app,
             &answer_run.run_id,
             &uuid::Uuid::new_v4().to_string(),
             None,

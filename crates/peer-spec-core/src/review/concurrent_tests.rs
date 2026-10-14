@@ -25,15 +25,15 @@ fn different_documents_accept_independently_without_warnings_even_after_preview(
             .into_iter()
             .zip([fixture.run_id.clone(), parallel])
         {
-            let proposal = app
-                .publish_run_proposal(
-                    &run_id,
-                    &uuid::Uuid::new_v4().to_string(),
-                    None,
-                    "Independent document",
-                    vec![edit],
-                )
-                .unwrap();
+            let proposal = crate::review::test_support::publish_edits(
+                &app,
+                &run_id,
+                &uuid::Uuid::new_v4().to_string(),
+                None,
+                "Independent document",
+                vec![edit],
+            )
+            .unwrap();
             proposals.push(app.preview_proposal(&proposal.summary.proposal_id).unwrap());
         }
         if reverse {
@@ -62,15 +62,15 @@ fn unrelated_edits_additions_and_removals_leave_the_reviewed_preview_valid() {
     for change in ["edit", "add", "remove"] {
         let fixture = Fixture::new();
         let app = fixture.app();
-        let proposal = app
-            .publish_run_proposal(
-                &fixture.run_id,
-                &uuid::Uuid::new_v4().to_string(),
-                None,
-                "Only the README",
-                vec![fixture.edits().remove(0)],
-            )
-            .unwrap();
+        let proposal = crate::review::test_support::publish_edits(
+            &app,
+            &fixture.run_id,
+            &uuid::Uuid::new_v4().to_string(),
+            None,
+            "Only the README",
+            vec![fixture.edits().remove(0)],
+        )
+        .unwrap();
         let preview = app.preview_proposal(&proposal.summary.proposal_id).unwrap();
         match change {
             "edit" => {
@@ -96,27 +96,27 @@ fn same_file_suggestions_relocate_after_acceptance_and_retain_original_evidence(
     let fixture = Fixture::new();
     let app = fixture.app();
     let edit = fixture.edits().remove(0);
-    let first = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Header",
-            vec![edit.clone()],
-        )
-        .unwrap();
-    let second = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            None,
-            "Body",
-            vec![ProposedEdit {
-                after_source: "# Original\r\nNew body 🚀\r\n".into(),
-                ..edit
-            }],
-        )
-        .unwrap();
+    let first = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Header",
+        vec![edit.clone()],
+    )
+    .unwrap();
+    let second = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        "Body",
+        vec![ProposedEdit {
+            after_source: "# Original\r\nNew body 🚀\r\n".into(),
+            ..edit
+        }],
+    )
+    .unwrap();
     fixture.accept(&app, &first).unwrap();
     let preview = app.preview_proposal(&second.summary.proposal_id).unwrap();
     assert_eq!(preview.changed_paths, ["README.md"]);
@@ -334,20 +334,6 @@ fn parallel_run(fixture: &Fixture, app: &Workbench) -> String {
     run.capture = crate::agent::AgentCaptureState::Ready {
         digest: digest.clone(),
     };
-    let source = fixture
-        .root
-        .join("state/agent-runs")
-        .join(&fixture.run_id)
-        .join("capture/specification");
-    let target = fixture
-        .root
-        .join("state/agent-runs")
-        .join(&run_id)
-        .join("capture/specification");
-    std::fs::create_dir_all(&target).unwrap();
-    for path in ["README.md", "rules.yaml"] {
-        std::fs::copy(source.join(path), target.join(path)).unwrap();
-    }
     state
         .store
         .connection
