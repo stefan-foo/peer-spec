@@ -1173,12 +1173,12 @@ impl Workbench {
             phase: phase.clone(),
         };
         #[cfg(test)]
-        let capture_hook = capture::AFTER_SOURCE_COPY.with(|hook| hook.borrow_mut().take());
+        let capture_hook = capture::AFTER_SOURCES_FROZEN.with(|hook| hook.borrow_mut().take());
         let worker = std::thread::Builder::new()
             .name("peer-codex-turn".into())
             .spawn(move || {
                 #[cfg(test)]
-                capture::AFTER_SOURCE_COPY.with(|hook| *hook.borrow_mut() = capture_hook);
+                capture::AFTER_SOURCES_FROZEN.with(|hook| *hook.borrow_mut() = capture_hook);
                 let outcome = prepare_run(
                     worker_state,
                     worker_run,
@@ -1601,6 +1601,7 @@ fn prepare_run(
                 &run,
                 owner,
                 &frozen.specification_root(run.require_specification()?),
+                frozen.refinement_entries().as_ref(),
                 &cancellation,
             )?),
             None => None,
@@ -1614,6 +1615,7 @@ fn prepare_run(
                 .map(|preparation| capture::WorkspaceContext {
                     path: preparation.working_directory.clone(),
                     notes: preparation.notes.clone(),
+                    base: preparation.record.base.clone(),
                 }),
             &cancellation,
             &checkpoint,

@@ -141,6 +141,29 @@ fn temporary_state() -> PathBuf {
 fn id() -> String {
     uuid::Uuid::new_v4().to_string()
 }
+/// Whether the run's frozen context records `path` at the bytes of `text`: its workspace base
+/// (SPEC-016 DD-02), which the capture keeps as `sources` without copying the specification.
+fn captured(state: &std::path::Path, run_id: &str, path: &str, text: &str) -> bool {
+    use sha2::{Digest, Sha256};
+    let db = rusqlite::Connection::open(state.join("workbench.sqlite")).unwrap();
+    let manifest: String = db
+        .query_row(
+            "SELECT manifest FROM agent_captures WHERE run_id=?1",
+            [run_id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    let digest: String = Sha256::digest(text.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    manifest["sources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|source| source["relative_path"] == path && source["digest"] == digest.as_str())
+}
 #[test]
 fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answer() {
     let f = Fixture::new();
@@ -154,16 +177,12 @@ fn unavailable_provider_retains_exact_capture_and_idempotent_run_without_an_answ
     std::fs::write(f.root.join("spec/README.md"), "# Externally changed\n").unwrap();
     assert_eq!(result.status, AgentRunStatus::Failed);
     assert_eq!(f.app().list_messages(&conversation, 0).unwrap().len(), 1);
-    assert!(
-        std::fs::read_to_string(
-            f.state
-                .join("agent-runs")
-                .join(&run_id)
-                .join("capture/specification/README.md")
-        )
-        .unwrap()
-        .contains("APRICOT-791")
-    );
+    assert!(captured(
+        &f.state,
+        &run_id,
+        "README.md",
+        "# Captured specification\n\nThe fixture sentinel is APRICOT-791.\n"
+    ));
     assert_eq!(
         f.begin_answer(&conversation, &run_id, 1).unwrap().capture,
         result.capture
@@ -230,11 +249,12 @@ fn failed_capture_retains_admission_and_only_a_new_request_captures_current_byte
     let fresh = f.await_run(&new_id);
     assert_eq!(fresh.status, AgentRunStatus::Failed);
     assert!(matches!(fresh.capture, AgentCaptureState::Ready { .. }));
-    let run_root = f.state.join("agent-runs").join(new_id);
-    assert_eq!(
-        std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
+    assert!(captured(
+        &f.state,
+        &new_id,
+        "README.md",
         "# Repaired source\n"
-    );
+    ));
     assert_eq!(f.app().list_messages(&conversation, 0).unwrap().len(), 1);
     assert_eq!(f.app().list_agent_runs(&conversation).unwrap().len(), 2);
 }
@@ -282,10 +302,12 @@ fn failed_admission_rolls_back_capture_and_context_then_reconciles_same_request(
     let terminal = f.await_run(&run_id);
     assert_eq!(terminal.status, AgentRunStatus::Failed);
     assert!(!run_root.join("interrupted-preparation").exists());
-    assert_eq!(
-        std::fs::read_to_string(run_root.join("capture/specification/README.md")).unwrap(),
+    assert!(captured(
+        &f.state,
+        &run_id,
+        "README.md",
         "# Current retry input\n"
-    );
+    ));
     let manifest: String = db
         .query_row(
             "SELECT manifest FROM agent_captures WHERE run_id=?1",

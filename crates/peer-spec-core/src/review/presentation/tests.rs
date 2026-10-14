@@ -676,15 +676,15 @@ fn outstanding_proposals_are_current_versions_including_resolved_and_conflicted(
     );
     assert!(app.outstanding_proposals("missing").is_err());
     let first = fixture.propose(&app);
-    let successor = app
-        .publish_run_proposal(
-            &fixture.run_id,
-            &uuid::Uuid::new_v4().to_string(),
-            Some(first.summary.proposal_id.clone()),
-            "Revision",
-            fixture.edits(),
-        )
-        .unwrap();
+    let successor = crate::review::test_support::publish_edits(
+        &app,
+        &fixture.run_id,
+        &uuid::Uuid::new_v4().to_string(),
+        Some(first.summary.proposal_id.clone()),
+        "Revision",
+        fixture.edits(),
+    )
+    .unwrap();
     let connection = fixture.database();
     connection
         .execute(

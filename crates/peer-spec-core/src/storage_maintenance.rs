@@ -394,22 +394,27 @@ fn remove_workspace(
     {
         let state = core.writer()?;
         let transaction = state.store.connection.unchecked_transaction()?;
-        let eligible =
-            match removal {
-                WorkspaceRemoval::OverBudget { last_used_at } => transaction.execute(
-                    "DELETE FROM agent_workspaces WHERE context_id=?1 AND settled_state='Synced'
-                        AND running_run_id IS NULL AND last_used_at=?2",
-                    rusqlite::params![context_id, last_used_at],
-                )? == 1,
-                WorkspaceRemoval::Unrecorded => !workspace_in_use(&transaction, context_id)?,
-                WorkspaceRemoval::Orphaned => {
-                    let orphaned = orphaned_workspace(&transaction, context_id)?;
-                    if orphaned {
-                        crate::agent::workspace::forget(&transaction, context_id)?;
-                    }
-                    orphaned
+        let eligible = match removal {
+            WorkspaceRemoval::OverBudget { last_used_at } => {
+                // A queued or admitted turn of the context that has not reserved the record
+                // yet keeps it, as for every other removal.
+                !context_run_live(&transaction, context_id)?
+                    && transaction.execute(
+                        "DELETE FROM agent_workspaces WHERE context_id=?1
+                                AND settled_state='Synced' AND running_run_id IS NULL
+                                AND last_used_at=?2",
+                        rusqlite::params![context_id, last_used_at],
+                    )? == 1
+            }
+            WorkspaceRemoval::Unrecorded => !workspace_in_use(&transaction, context_id)?,
+            WorkspaceRemoval::Orphaned => {
+                let orphaned = orphaned_workspace(&transaction, context_id)?;
+                if orphaned {
+                    crate::agent::workspace::forget(&transaction, context_id)?;
                 }
-            };
+                orphaned
+            }
+        };
         if !eligible {
             return Ok(false);
         }

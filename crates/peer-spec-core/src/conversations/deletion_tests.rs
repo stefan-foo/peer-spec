@@ -149,7 +149,8 @@ fn discussion_deletion_removes_live_data_without_source_or_provenance_loss_and_n
             .is_err()
         );
         assert!(
-            app.publish_run_proposal(
+            crate::review::test_support::publish_edits(
+                &app,
                 &fixture.run_id,
                 &id(),
                 None,
@@ -257,6 +258,7 @@ fn deleting_a_discussion_forgets_its_agent_workspace() {
                 carried: false,
                 root_identity: "root".into(),
                 base: Vec::new(),
+                base_stamps: Default::default(),
                 base_revision: "revision".into(),
                 proposal_id: Some(pending.summary.proposal_id.clone()),
                 notes: Vec::new(),

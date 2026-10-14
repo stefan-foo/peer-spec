@@ -713,7 +713,7 @@ fn real_claude_commands_write_only_the_workspace() {
     let session = Session::New(uuid::Uuid::new_v4().to_string());
     let schema = json!({"type": "object", "properties": {"answer": {"type": "string"}},
         "required": ["answer"]});
-    let grant = Grant::for_turn(Some(&workspace), true);
+    let grant = Grant::for_turn(Some(&workspace), true, [&repository, &capture]);
     let mut child = Invocation {
         executable: &executable,
         model: MODEL,

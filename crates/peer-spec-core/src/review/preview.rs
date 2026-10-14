@@ -321,6 +321,27 @@ pub(super) fn target_inventory(
     root: &File,
     proposal: &Proposal,
 ) -> Result<Vec<SourceEntry>, WorkbenchError> {
+    // A file replaced by a folder of the same name cannot be installed: every step addresses a
+    // path as one kind of entry. Derivation leaves such changes out; a proposal from elsewhere
+    // is refused here rather than failing on the file in place of the folder.
+    for added in proposal
+        .entries
+        .iter()
+        .filter(|entry| entry.kind == EntryKind::Added)
+    {
+        if let Some(deleted) = proposal.entries.iter().find(|deleted| {
+            deleted.kind == EntryKind::Deleted
+                && added
+                    .relative_path
+                    .strip_prefix(deleted.relative_path.as_str())
+                    .is_some_and(|rest| rest.starts_with('/'))
+        }) {
+            return Err(WorkbenchError::Conflict(format!(
+                "{}: the proposal replaces the file {} with a folder of the same name, which cannot be applied.",
+                added.relative_path, deleted.relative_path
+            )));
+        }
+    }
     let inventory = proposal
         .entries
         .iter()

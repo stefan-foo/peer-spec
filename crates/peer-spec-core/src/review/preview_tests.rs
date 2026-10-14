@@ -61,6 +61,36 @@ fn an_added_target_that_exists_is_a_conflict() {
     );
 }
 
+/// Review finding (T4): a proposal that replaces a file by a folder of the same name (`Deleted`
+/// `rules.yaml` with `Added` `rules.yaml/x.md`) is refused with a named conflict before any file
+/// is touched, not with the I/O error of opening a file as a folder.
+#[test]
+fn a_file_replaced_by_a_folder_is_a_named_conflict() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose_workspace(&app, |workspace| {
+        std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+    });
+    let mut stored = persistence::load(&fixture.database(), &proposal.summary.proposal_id).unwrap();
+    stored.entries.push(Entry {
+        relative_path: "rules.yaml/x.md".into(),
+        kind: EntryKind::Added,
+        before_digest: None,
+        after_digest: Some(files::digest(b"# X\n")),
+    });
+    let root = files::open_root(&fixture.root.join("spec"), None).unwrap();
+    let error = target_inventory(&root, &stored).unwrap_err();
+    assert!(
+        matches!(&error, WorkbenchError::Conflict(message)
+            if message.contains("replaces the file rules.yaml with a folder")),
+        "{error:?}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(spec(&fixture, "rules.yaml")).unwrap(),
+        ORIGINAL_RULES
+    );
+}
+
 /// A `Deleted` target is never relocated: any change refuses it, whatever the conflict policy,
 /// and is not a reason for agent reconciliation.
 #[test]

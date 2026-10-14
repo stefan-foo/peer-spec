@@ -122,6 +122,10 @@ pub(super) struct WorkspaceContext {
     /// The record's notes since the previous turn, then the synchronization's own.
     #[serde(default)]
     pub notes: Vec<super::workspace::WorkspaceNote>,
+    /// The live files the synchronization made the copy equal to (the record's base), frozen as
+    /// the manifest's `sources`; not repeated in the manifest's `workspace` entry.
+    #[serde(skip)]
+    pub base: Vec<crate::review::SourceEntry>,
 }
 /// A prompt template and the request it wraps (SPEC-016 REQ-105.5). It is rendered when the run's
 /// capture is built, because `{{specification_path}}` names the run's workspace, which is known
@@ -174,14 +178,16 @@ struct CapturedRefinement {
     summary: crate::review::ProposalSummary,
     files: Vec<RefinementFile>,
 }
-/// Before/after paths are relative to the capture and retain the exact historical bytes and digests.
+/// Before/after paths are relative to the capture and retain the exact historical bytes and
+/// digests; an `Added` file has no before side and a `Deleted` file no after side.
 #[derive(Clone, Serialize, Deserialize)]
 struct RefinementFile {
     relative_path: String,
-    before_path: String,
-    after_path: String,
-    before_revision: String,
-    after_revision: String,
+    kind: crate::review::EntryKind,
+    before_path: Option<String>,
+    after_path: Option<String>,
+    before_revision: Option<String>,
+    after_revision: Option<String>,
 }
 
 /// Owned admission authority is durable before source work. New ordered sessions authorize
@@ -230,6 +236,31 @@ impl FrozenInput {
         }
     }
 
+    /// The entries of the proposal this turn refines (REQ-102.9), which its preparation applies
+    /// into the workspace: the admission's selected proposal, except for a reconciliation turn,
+    /// whose workspace is synchronized fresh to the current specification (REQ-102.10) and which
+    /// reads the selected proposal from its capture.
+    pub(super) fn refinement_entries(&self) -> Option<super::workspace::PendingEntries> {
+        if self.manifest.reconciliation.is_some() {
+            return None;
+        }
+        self.refinement
+            .as_ref()
+            .map(|refinement| super::workspace::PendingEntries {
+                proposal_id: refinement.summary.proposal_id.clone(),
+                entries: refinement
+                    .files
+                    .iter()
+                    .map(|file| crate::review::Entry {
+                        relative_path: file.relative_path.clone(),
+                        kind: file.kind,
+                        before_digest: file.before_revision.clone(),
+                        after_digest: file.after_revision.clone(),
+                    })
+                    .collect(),
+            })
+    }
+
     pub(super) fn reconcile(
         &mut self,
         state: &WriterSection<'_>,
@@ -256,7 +287,7 @@ impl FrozenInput {
         self.manifest.prompt_input = None;
         let instruction = self.instruction()?.to_owned();
         self.manifest.rendered_prompt = Some(format!(
-            "Reconcile this original instruction against CURRENT captured source: {instruction}\nThe selected refinement contains the original base and proposed result. Preserve compatible effects already present in current source and the original requested effect. Do not choose precedence between incompatible requirements. Ask a focused clarification for contradictory behavior; otherwise retain an explanation of missing evidence. Return reconciliation_decision as Compatible, NeedsClarification or InsufficientEvidence. Only Compatible permits captured automatic approval. Use current source digests, set predecessor_id to {proposal_id}, and limit edits to the predecessor's affected files. This is the sole automatic reconciliation turn; no additional retry is authorized."
+            "Reconcile this original instruction against CURRENT captured source: {instruction}\nThe selected refinement contains the original base and proposed result. Preserve compatible effects already present in current source and the original requested effect. Do not choose precedence between incompatible requirements. Ask a focused clarification for contradictory behavior; otherwise retain an explanation of missing evidence. Return reconciliation_decision as Compatible, NeedsClarification or InsufficientEvidence. Only Compatible permits captured automatic approval. Your workspace holds the current specification; change only the predecessor's affected files there. Peer Spec names {proposal_id} as the predecessor of the result. This is the sole automatic reconciliation turn; no additional retry is authorized."
         ));
         Ok(())
     }
@@ -959,10 +990,12 @@ fn reopen_project() -> WorkbenchError {
     WorkbenchError::Conflict("Reopen this project before starting a new Codex turn.".into())
 }
 
-/// Copies only application-owned input paths and exact verified source, outside all SQLite/state borrows.
-/// `workspace` is the context's workspace the run holds, if any: the prompt's
+/// Writes the run's capture (application-owned inputs: creation, refinement and review-comment
+/// files, the frozen context), outside all SQLite/state borrows. `workspace` is the context's
+/// workspace the run holds, if any: its base becomes the capture's `sources`, the prompt's
 /// `{{specification_path}}` names its folder (SPEC-016 REQ-105.5) and the frozen context keeps
-/// its notes for the agent (DD-07).
+/// its notes for the agent (DD-07). The specification itself is not copied: the agent works in
+/// the workspace.
 pub(super) fn build(
     storage_directory: &Path,
     run_id: &str,
@@ -978,27 +1011,7 @@ pub(super) fn build(
         )
     })?;
     repository.verify()?;
-    let root = files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
-    // A project discussion's run copies no source (SPEC-014 §4.3): the agent reads the live
-    // repository, and the project's folder identity was verified above.
-    let copies_source = input.manifest.project.is_none();
-    // A capture is described as the complete specification, so a skipped entry fails it.
-    let inventory = if copies_source {
-        files::inventory_with_cancellation(&root, cancellation)?.into_complete()?
-    } else {
-        Vec::new()
-    };
-    let total_bytes = inventory
-        .iter()
-        .try_fold(0_u64, |total, entry| {
-            total.checked_add(entry.metadata.len())
-        })
-        .ok_or_else(|| WorkbenchError::Limit("Specification capture size overflowed.".into()))?;
-    if total_bytes > 200 * 1024 * 1024 {
-        return Err(WorkbenchError::Limit(
-            "A specification capture is limited to 200 MiB.".into(),
-        ));
-    }
+    files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
     let run_root = storage_directory.join("agent-runs").join(run_id);
     fs::create_dir_all(run_root.parent().ok_or_else(|| {
         WorkbenchError::InvalidInput("Agent storage path has no parent.".into())
@@ -1033,88 +1046,58 @@ pub(super) fn build(
             write_captured(&target, &bytes)?;
         }
     }
-    let mut sources = Vec::new();
-    let mut captured_bytes = 0_u64;
-    for entry in inventory {
-        checkpoint()?;
-        let relative = entry.relative;
-        let bytes = files::read_verified_file_with_cancellation(
-            &root,
-            &relative,
-            files::ASSET_LIMIT,
-            cancellation,
-        )?;
-        captured_bytes += bytes.bytes.len() as u64;
-        if captured_bytes > 200 * 1024 * 1024 {
-            return Err(WorkbenchError::Limit(
-                "The specification grew beyond the 200 MiB capture limit.".into(),
-            ));
-        }
-        let target = files::os_path(&directory.join("specification"), &relative);
-        if let Some(parent) = target.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        write_captured(&target, &bytes.bytes)?;
-        sources.push(Source {
-            relative_path: relative.into_string(),
-            digest: files::digest(&bytes.bytes),
-            identity: bytes.identity,
-            size: bytes.bytes.len(),
-        });
-    }
+    // The specification files are the workspace's base, read once by its synchronization
+    // (SPEC-016 DD-02); the agent works in the copy, so the capture holds no copy of its own. A
+    // project discussion's run has no workspace and captures no source (SPEC-014 §4.3).
+    let sources = workspace
+        .as_ref()
+        .map(|workspace| {
+            workspace
+                .base
+                .iter()
+                .map(|entry| Source {
+                    relative_path: entry.relative_path.clone(),
+                    digest: entry.digest.clone(),
+                    identity: entry.identity.clone(),
+                    size: entry.size,
+                })
+                .collect()
+        })
+        .unwrap_or_default();
     #[cfg(test)]
-    AFTER_SOURCE_COPY.with(|hook| {
+    AFTER_SOURCES_FROZEN.with(|hook| {
         if let Some(hook) = hook.borrow_mut().take() {
             hook();
         }
     });
-    // A second complete observation rejects a mixed capture rather than attributing a partial base.
-    files::open_root(Path::new(&input.source_path), Some(&input.source_identity))?;
-    let mut verified_sources = Vec::new();
-    let verified_inventory = if copies_source {
-        files::inventory_with_cancellation(&root, cancellation)?.into_complete()?
-    } else {
-        Vec::new()
-    };
-    for entry in verified_inventory {
-        checkpoint()?;
-        let bytes = files::read_verified_file_with_cancellation(
-            &root,
-            &entry.relative,
-            files::ASSET_LIMIT,
-            cancellation,
-        )?;
-        verified_sources.push(Source {
-            relative_path: entry.relative.into_string(),
-            digest: files::digest(&bytes.bytes),
-            identity: bytes.identity,
-            size: bytes.bytes.len(),
-        });
-    }
-    if sources != verified_sources {
-        return Err(WorkbenchError::Conflict("The specification changed during Ask capture. Retry with a stable complete source inventory.".into()));
-    }
     let selected_refinement = input
         .refinement
         .map(|proposal| -> Result<CapturedRefinement, WorkbenchError> {
             let mut captured = Vec::new();
             for file in proposal.files {
                 checkpoint()?;
-                let before_path = format!("refinement/before/{}", file.relative_path);
-                let after_path = format!("refinement/after/{}", file.relative_path);
-                for (path, digest) in [
-                    (&before_path, &file.before_revision),
-                    (&after_path, &file.after_revision),
-                ] {
-                    let bytes = crate::review::captured_object(storage_directory, digest)?;
-                    let target = directory.join(path);
-                    fs::create_dir_all(target.parent().ok_or_else(|| {
-                        WorkbenchError::InvalidInput("Refinement path has no parent.".into())
-                    })?)?;
-                    write_captured(&target, &bytes)?;
-                }
+                let write = |side: &str, digest: &Option<String>| {
+                    digest
+                        .as_ref()
+                        .map(|digest| -> Result<String, WorkbenchError> {
+                            let path = format!("refinement/{side}/{}", file.relative_path);
+                            let bytes = crate::review::captured_object(storage_directory, digest)?;
+                            let target = directory.join(&path);
+                            fs::create_dir_all(target.parent().ok_or_else(|| {
+                                WorkbenchError::InvalidInput(
+                                    "Refinement path has no parent.".into(),
+                                )
+                            })?)?;
+                            write_captured(&target, &bytes)?;
+                            Ok(path)
+                        })
+                        .transpose()
+                };
+                let before_path = write("before", &file.before_revision)?;
+                let after_path = write("after", &file.after_revision)?;
                 captured.push(RefinementFile {
                     relative_path: file.relative_path,
+                    kind: file.kind,
                     before_path,
                     after_path,
                     before_revision: file.before_revision,
@@ -1246,10 +1229,12 @@ impl Capture {
 
     /// Separates application intent from untrusted, unseen discussion and source grounding.
     /// `means` is how the turn's agent can change its workspace, as the Request edit action
-    /// states it; a turn without a workspace never renders it.
+    /// states it; a turn without a workspace never renders it. `denied_reads` are the context's
+    /// containment policy's denied locations: no repository instruction file inside them is read.
     pub fn additional_context(
         &self,
         means: EditingMeans,
+        denied_reads: &[PathBuf],
     ) -> Result<serde_json::Value, WorkbenchError> {
         let manifest: Manifest =
             serde_json::from_slice(&fs::read(self.directory.join("turn-context.json"))?)?;
@@ -1366,7 +1351,7 @@ impl Capture {
         // The working directory is outside the repository, so its instruction files come as text
         // (SPEC-016 REQ-105.5).
         if self.workspace.is_some() {
-            let instructions = self.repository.instruction_text()?;
+            let instructions = self.repository.instruction_text(denied_reads)?;
             if !instructions.is_empty() {
                 context.insert(
                     "peerspec_repository_instructions".into(),
@@ -1520,7 +1505,7 @@ pub(super) fn write_captured(path: &Path, bytes: &[u8]) -> Result<(), WorkbenchE
 
 #[cfg(test)]
 thread_local! {
-    pub(super) static AFTER_SOURCE_COPY: std::cell::RefCell<Option<Box<dyn FnOnce() + Send>>> = const { std::cell::RefCell::new(None) };
+    pub(super) static AFTER_SOURCES_FROZEN: std::cell::RefCell<Option<Box<dyn FnOnce() + Send>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
@@ -1584,7 +1569,7 @@ mod prompt_tests {
             .write_turn_context(&serde_json::json!([]), false)
             .unwrap();
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, &[])
             .unwrap();
         assert!(
             context["peerspec_action"]["value"]
@@ -1921,6 +1906,7 @@ mod prompt_tests {
             Some(WorkspaceContext {
                 path: workspace,
                 notes: Vec::new(),
+                base: Vec::new(),
             }),
             &Cancellation::new(),
             &|| Ok(()),
@@ -1931,7 +1917,7 @@ mod prompt_tests {
             .unwrap();
         assert!(
             capture
-                .additional_context(EditingMeans::ConfinedCommands)
+                .additional_context(EditingMeans::ConfinedCommands, &[])
                 .unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
@@ -2006,6 +1992,7 @@ mod prompt_tests {
                 workspace.map(|path: &Path| WorkspaceContext {
                     path: path.to_owned(),
                     notes: Vec::new(),
+                    base: Vec::new(),
                 }),
                 &Cancellation::new(),
                 &|| Ok(()),
@@ -2028,7 +2015,7 @@ mod prompt_tests {
         );
         assert_eq!(capture.working_directory(), workspace);
         let action = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, &[])
             .unwrap()["peerspec_action"]["value"]
             .as_str()
             .unwrap()
@@ -2055,7 +2042,7 @@ mod prompt_tests {
         // SCN-309: without commands the agent is told it cannot delete or rename; unconfined
         // commands are named as such.
         let action_with = |means| {
-            capture.additional_context(means).unwrap()["peerspec_action"]["value"]
+            capture.additional_context(means, &[]).unwrap()["peerspec_action"]["value"]
                 .as_str()
                 .unwrap()
                 .to_owned()
@@ -2066,7 +2053,7 @@ mod prompt_tests {
                 .contains("Commands are not sandboxed on this computer")
         );
         assert!(matches!(
-            built(None).additional_context(EditingMeans::ConfinedCommands),
+            built(None).additional_context(EditingMeans::ConfinedCommands, &[]),
             Err(WorkbenchError::RecoveryRequired(_))
         ));
     }
@@ -2143,7 +2130,7 @@ mod prompt_tests {
             format!("Before {} after", selected.body)
         );
         let context = capture
-            .additional_context(EditingMeans::ConfinedCommands)
+            .additional_context(EditingMeans::ConfinedCommands, &[])
             .unwrap();
         let messages: serde_json::Value =
             serde_json::from_str(context["peerspec_discussion"]["value"].as_str().unwrap())
@@ -2163,7 +2150,7 @@ mod prompt_tests {
             .unwrap();
         assert!(
             capture
-                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands)
+                .additional_context(crate::agent::providers::EditingMeans::ConfinedCommands, &[])
                 .unwrap()
                 .get("peerspec_discussion")
                 .is_none()
@@ -2185,58 +2172,5 @@ mod prompt_tests {
             legacy.turn_prompt().unwrap(),
             format!("Answer the following comment.\n\n{}", selected.body)
         );
-    }
-}
-
-#[cfg(test)]
-mod inventory_tests {
-    use super::*;
-    use crate::platform::fixtures;
-    use crate::review::test_support::ProposalFixture;
-
-    /// A capture is the complete specification: an entry the walk must skip fails it closed.
-    #[test]
-    fn an_unreadable_entry_fails_the_capture() {
-        let fixture = ProposalFixture::new();
-        let app = fixture.app();
-        let locked = fixture.root.join("spec/Locked.md");
-        std::fs::write(&locked, "# Locked\n").unwrap();
-        let selected = app
-            .latest_human_message(&fixture.conversation_id)
-            .unwrap()
-            .unwrap();
-        let configuration = AgentConfiguration {
-            executable_path: "/unused".into(),
-            model: crate::agent::ModelRef::codex("fixture"),
-            reasoning_effort: "high".into(),
-            mcp_servers_enabled: true,
-            plugins_enabled: true,
-            skills_enabled: true,
-            debug_diagnostics: false,
-        };
-        let input = freeze(
-            &app.writer().unwrap(),
-            &fixture.conversation_id,
-            1,
-            &configuration,
-            None,
-            (AgentActionIntent::RequestEdit, &selected.id),
-        )
-        .unwrap();
-        let held = fixtures::make_unreadable(&locked);
-        let result = build(
-            &fixture.root.join("state"),
-            &uuid::Uuid::new_v4().to_string(),
-            input,
-            None,
-            &Cancellation::new(),
-            &|| Ok(()),
-        );
-        drop(held);
-        match result {
-            Err(WorkbenchError::Io(message)) => assert!(message.contains("Locked.md"), "{message}"),
-            Err(other) => panic!("unexpected error: {other:?}"),
-            Ok(_) => panic!("a capture that skipped an entry succeeded"),
-        }
     }
 }

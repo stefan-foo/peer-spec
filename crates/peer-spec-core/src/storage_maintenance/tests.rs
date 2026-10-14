@@ -722,6 +722,7 @@ fn maintenance_keeps_running_collected_and_needs_sync_workspaces() {
             carried: false,
             root_identity: "root".into(),
             base: Vec::new(),
+            base_stamps: Default::default(),
             base_revision: "revision".into(),
             proposal_id: None,
             notes: Vec::new(),
