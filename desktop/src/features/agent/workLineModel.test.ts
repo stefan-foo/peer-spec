@@ -83,6 +83,29 @@ describe("provider work line", () => {
   });
 });
 
+describe("interim message of a running turn", () => {
+  it("is the newest row of the stream while the run is active, after every reported step", () => {
+    const model = workLineModel(
+      "Running",
+      [step("Command", { ended_at: null })],
+      Date.parse(start) + 5000,
+      "I’ll inspect the repository instructions.",
+    );
+    expect(model.interim).toBe("I’ll inspect the repository instructions.");
+    expect(model.steps[0]).toMatchObject({ verb: "Ran", live: true });
+  });
+  it("is shown before the first step is reported, and never as blank text", () => {
+    expect(workLineModel("Running", null, Date.parse(start), "Starting.").interim).toBe("Starting.");
+    expect(workLineModel("Running", [], Date.parse(start), "  \n").interim).toBeNull();
+    expect(workLineModel("Running", [], Date.parse(start)).interim).toBeNull();
+  });
+  it("is left to the transcript once the run settles", () => {
+    expect(
+      workLineModel("Completed", [step("Command")], Date.parse(end), "Final answer.").interim,
+    ).toBeNull();
+  });
+});
+
 describe("current activity", () => {
   it("names the latest reported step in the present tense, and nothing without one", () => {
     expect(currentActivity([step("FileRead", { label: "storage.rs" })])).toBe("reading storage.rs");
