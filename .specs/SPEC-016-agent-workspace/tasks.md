@@ -880,6 +880,25 @@ Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core follow_ups`; `pwsh scr
 
 Depends on T7 (Claude contract), T8. Not part of the merge set. (T2 adds nothing for it; the 2026-10-13 amendment of D20 removed its columns.)
 
+Status (T14), 2026-10-14: implemented. Steer now admits a steering row whose message id is the follow-up row's id
+(`SteeringSource::FollowUp`); the row reads **Sending** (`FollowUpState::Sending`) and is posted and removed only on
+evidence (Codex's `turn/steer` acknowledgement, Claude Code's `started` event); Rejected returns it, Uncertain holds
+it (never re-sent). `steer_turn` is decided per session (Claude Code needs `msg_lifecycle_v1`); the reason is the
+run snapshot key `$.steering_unavailable`, reported as `FollowUpList.steer_unavailable`. Claude delivery writes the
+message with its uuid and `priority: "next"`, cancels anything not started at the answer line and at `result` (5 s
+grace). The discussion's turn is `DISCUSSION_TURN` (D22), exposed as `ComposerState.turn_run_id`, which replaced
+`has_active_personal_run`; the desktop routes Enter and Steer now on it. Removed: the SPEC-010 E7 drained-channel
+path in `claude/turn.rs` and the per-provider steering refusal (`ProviderKind::steer_turn`), and the desktop's run-status check for Steer now.
+Codex: cause and fix in `evidence/queued-messages-probe.md`. Also in this task: the progress flow (interim message
+as the newest row of the work line; the provisional box only for a run that is no longer active; separate commit)
+and the full review of a rename showing its unchanged text. Ran on Windows: `pwsh scripts/test-core.ps1 -p
+peer-spec-core --lib -- follow_ups steering claude composer` (70 passed), `… --lib -- codex submission persistence
+wire run_summaries` (126 passed, 6 ignored), the two ignored Codex sandbox tests concurrently (3 of 3), desktop
+`npm run typecheck`, `npm run lint`, `npx vitest run` (744 passed), `pwsh scripts/run-desktop.ps1 -BuildOnly`, e2e
+`steer-now`, `review-added-deleted`, `one-session`, `creation-review` (passed). Not run: the macOS FFI/Swift build
+(`CARGO_BIN="$(command -v cargo)" ./scripts/build-app.sh`; the FFI mapping of `Sending`, `steer_unavailable` and
+`turn_run_id` is best effort), a real provider turn through the app after the change.
+
 ### T15 — Documentation, evidence, GWT (S)
 
 - `docs/features/agent-and-proposals.md`: replace "Agent file access", "Proposal staging and cleanup", "Proposal

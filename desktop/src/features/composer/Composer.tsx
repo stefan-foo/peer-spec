@@ -28,6 +28,7 @@ import { currentPlatform, shortcutLabel } from "../../theme/platform";
 import {
   canSteerNow,
   hasComposerActiveRun,
+  hasDiscussionTurn,
   isModeChangePending,
   modeLabel,
   needsAgentSettings,
@@ -151,7 +152,6 @@ export function Composer({
 
   // The discussion’s own newest run, for the run area and for what a steering message needs.
   const { run, failure: runReadFailure } = useAgentRun(snapshot.latestRunId);
-  const runStatus = activeRunId !== null && run?.run_id === activeRunId ? run.status : null;
   const advice = sendAdvice({ snapshot, discoveringModels: models.discovering });
   const hasText = snapshot.projection.text.trim() !== "";
   const admitting = snapshot.pendingAction?.admitting === true;
@@ -192,7 +192,7 @@ export function Composer({
     null;
 
   const followUps = useFollowUps(conversationId);
-  const steerable = canSteerNow(advice, snapshot, runStatus);
+  const steerable = canSteerNow(advice, snapshot, followUps.steerUnavailable);
   const queues = queuesForNextTurn(snapshot);
 
   const send = () => {
@@ -311,7 +311,8 @@ export function Composer({
       )}
       <FollowUpList
         followUps={followUps.followUps}
-        running={running}
+        running={hasDiscussionTurn(snapshot)}
+        steerUnavailable={followUps.steerUnavailable}
         busy={followUps.busy || busy}
         onEdit={editFollowUp}
         onSendNow={followUps.sendNow}
@@ -405,7 +406,7 @@ export function Composer({
           <Button
             size="small"
             variant="borderless"
-            title={`Send into the running turn now (${steerShortcut})`}
+            title={followUps.steerUnavailable ?? `Send into the running turn now (${steerShortcut})`}
             disabled={!steerable}
             onClick={steer}
           >
