@@ -117,8 +117,21 @@ fn an_inverse_can_be_reverted() {
     let proposal = fixture.propose(&app);
     accept(&fixture, &app, &proposal);
     let inverse = app.revert_proposal(&proposal.summary.proposal_id).unwrap();
+    let reverted_by = |id: &str| app.read_proposal(id).unwrap().summary.reverted_by;
+    assert_eq!(
+        reverted_by(&proposal.summary.proposal_id),
+        Some(inverse.summary.proposal_id.clone())
+    );
+    assert_eq!(reverted_by(&inverse.summary.proposal_id), None);
 
     let again = app.revert_proposal(&inverse.summary.proposal_id).unwrap();
+
+    // Reverting the revert makes the original current again, so it no longer reads as reverted.
+    assert_eq!(reverted_by(&proposal.summary.proposal_id), None);
+    assert_eq!(
+        reverted_by(&inverse.summary.proposal_id),
+        Some(again.summary.proposal_id.clone())
+    );
 
     assert_eq!(read(&fixture, "README.md"), "# Revised\r\nCafé 🚀\r\n");
     assert_eq!(read(&fixture, "rules.yaml"), "enabled: true\n");

@@ -8,6 +8,9 @@
     (reusing the verified build from `sqlite-build env`, otherwise building it), uses the shared
     target directory under %LOCALAPPDATA%, then runs `cargo test --locked` from the repository root.
     Arguments are forwarded to `cargo test`; with none, the whole peer-spec-core package is tested.
+    When the arguments name the peer-spec-desktop package, the shared build environment of run-desktop.ps1
+    (windows-build-environment.ps1: MSVC, the pinned CEF distribution and the reviewed SQLite) is prepared
+    instead, because the desktop crate links CEF; the core-only path below is unchanged.
     Run it alone rather than in parallel with other builds: the target directory is shared.
 
 .EXAMPLE
@@ -17,6 +20,19 @@
 $ErrorActionPreference = 'Stop'
 $Repo = Split-Path -Parent $PSScriptRoot
 Push-Location $Repo
+
+if ($args -contains 'peer-spec-desktop') {
+    $ToolName = 'test-core.ps1'
+    # The shared environment sets the shared target directory; a caller's own directory wins, as below.
+    $callerTarget = $env:CARGO_TARGET_DIR
+    . (Join-Path $PSScriptRoot 'windows-build-environment.ps1')
+    if ($callerTarget) { $env:CARGO_TARGET_DIR = $callerTarget }
+    Initialize-WindowsBuildEnvironment
+    cargo test --locked @args
+    $code = $LASTEXITCODE
+    Pop-Location
+    exit $code
+}
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

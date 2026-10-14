@@ -1,11 +1,13 @@
 import { ChangeFollowingStore } from "../../app/changeFollowingStore";
 import type { EntityCache } from "../../app/entityCache";
 import { withEntry, without } from "../../app/immutableCollections";
+import { ValueStore } from "../../app/valueStore";
 import type {
   ChangeNotice,
   ProposalDetail,
   ProposalPresentation,
   ProposalRow,
+  Revertibility,
 } from "../../generated/bindings";
 import { describeFailure, failureCode } from "../../ipc/host";
 import {
@@ -14,8 +16,11 @@ import {
   latestProposal,
   listProposals,
   proposalPresentation,
+  proposalRevertibility,
   rejectProposal,
+  revertProposal,
 } from "../../ipc/review";
+import { createdPaths } from "./reviewEntries";
 import {
   type Decision,
   type DecisionRequest,
@@ -34,12 +39,16 @@ export interface ReviewApi {
   latest: (conversationId: string) => Promise<ProposalRow | null>;
   presentation: (proposalId: string) => Promise<ProposalPresentation>;
   decide: (request: DecisionRequest) => Promise<ProposalDetail>;
+  revertibility: (proposalId: string) => Promise<Revertibility>;
+  revert: (proposalId: string) => Promise<ProposalDetail>;
 }
 
 const hostApi: ReviewApi = {
   list: listProposals,
   latest: latestProposal,
   presentation: proposalPresentation,
+  revertibility: proposalRevertibility,
+  revert: revertProposal,
   decide: (request) => {
     switch (request.kind) {
       case "acceptAll":
@@ -56,6 +65,12 @@ const hostApi: ReviewApi = {
     }
   },
 };
+
+/** A document an accepted suggestion created, which the window offers to open. */
+export interface CreatedFile {
+  specificationId: string;
+  path: string;
+}
 
 /** What every view of one discussion's suggestions shows. */
 export interface ReviewView {
@@ -106,6 +121,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
     readonly conversationId: string,
     cache: EntityCache,
     private readonly api: ReviewApi = hostApi,
+    private readonly created: (files: readonly CreatedFile[]) => void = () => undefined,
   ) {
     super(cache, emptyView);
   }
@@ -219,7 +235,8 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
         row === undefined ||
         row.is_outstanding ||
         row.status !== summary.status ||
-        row.operation_status !== summary.operation_status;
+        row.operation_status !== summary.operation_status ||
+        (row.reverted_by ?? null) !== (summary.reverted_by ?? null);
       return changed && this.view.deciding !== proposalId;
     });
     for (const proposalId of stale) {
@@ -286,6 +303,7 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
               ...row,
               status: summary.status,
               operation_status: summary.operation_status,
+              reverted_by: summary.reverted_by ?? null,
               diagnostic: summary.diagnostic,
               is_outstanding: !isDecided(presentation),
             }
@@ -337,6 +355,14 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
       try {
         await this.fetchPresentation(proposalId);
         confirmed = true;
+        if (accepting) {
+          const specificationId = displayed.detail.summary.specification_id;
+          this.created(
+            createdPaths(displayed.detail, decision.kind === "acceptBlock" ? decision.blockId : null).map(
+              (path) => ({ specificationId, path }),
+            ),
+          );
+        }
       } catch (error: unknown) {
         // The shown evidence is out of date, so it is not shown; the failure offers another read.
         this.set({
@@ -383,6 +409,33 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
     return confirmed;
   }
 
+  /** Whether the applied suggestion can be reverted now (the core's answer, never cached). */
+  revertibility(proposalId: string): Promise<Revertibility> {
+    return this.api.revertibility(proposalId);
+  }
+
+  /**
+   * Reverts the applied suggestion: the core publishes and accepts its inverse. Afterwards the
+   * suggestion and the history are read again (it now reads "Reverted"). Returns true when the
+   * revert took effect; a refusal shows the core's reason as the suggestion's failure.
+   */
+  async revert(proposalId: string): Promise<boolean> {
+    if (this.view.deciding !== null) return false;
+    this.set({ deciding: proposalId, failure: null });
+    let reverted = false;
+    try {
+      await this.api.revert(proposalId);
+      reverted = true;
+    } catch (error: unknown) {
+      this.set({ failure: { proposalId, message: describeFailure(error) } });
+    } finally {
+      this.set({ deciding: null });
+    }
+    if (reverted) await this.readPresentation(proposalId, true);
+    void this.refresh();
+    return reverted;
+  }
+
   /** Dismisses the shown failure. */
   dismissFailure(): void {
     this.set({ failure: null });
@@ -392,6 +445,8 @@ export class DiscussionReview extends ChangeFollowingStore<ReviewView> {
 /** The reviews of one window, one per discussion, created when first asked for. */
 export class ReviewStore {
   private readonly reviews = new Map<string, DiscussionReview>();
+  /** Documents accepted suggestions created and the window has not offered or dismissed yet. */
+  readonly createdFiles = new ValueStore<readonly CreatedFile[]>([]);
 
   constructor(
     private readonly cache: EntityCache,
@@ -401,7 +456,9 @@ export class ReviewStore {
   of(conversationId: string): DiscussionReview {
     let review = this.reviews.get(conversationId);
     if (review === undefined) {
-      review = new DiscussionReview(conversationId, this.cache, this.api);
+      review = new DiscussionReview(conversationId, this.cache, this.api, (files) => {
+        if (files.length > 0) this.createdFiles.update((current) => [...current, ...files]);
+      });
       this.reviews.set(conversationId, review);
     }
     return review;

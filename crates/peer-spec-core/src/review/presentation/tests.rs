@@ -24,6 +24,7 @@ fn summary(status: ProposalStatus, operation: Option<SourceOperationStatus>) -> 
         operation_status: operation,
         diagnostic: None,
         after_message_id: Some("answer".into()),
+        reverted_by: None,
     }
 }
 
@@ -490,6 +491,39 @@ fn markup_over_the_inline_limit_is_refused_by_utf16_length() {
             block_id: "0".into()
         }
     );
+}
+
+/// An added file has no document yet and a deleted one no passage: the core presents both as
+/// whole-file changes, so interfaces review them as blocks instead of reporting a missing document.
+#[test]
+fn added_and_deleted_files_are_whole_file_changes_not_missing_documents() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let proposal = fixture.propose_workspace(&app, |workspace| {
+        std::fs::write(workspace.join("added.md"), "# Added
+").unwrap();
+        std::fs::remove_file(workspace.join("rules.yaml")).unwrap();
+    });
+
+    let presentation = app
+        .proposal_presentation(&proposal.summary.proposal_id)
+        .unwrap();
+
+    let reasons: Vec<(&str, &InlinePlacement)> = presentation
+        .files
+        .iter()
+        .map(|file| (file.relative_path.as_str(), &file.placement))
+        .collect();
+    assert_eq!(reasons.len(), 2, "{reasons:?}");
+    for (path, placement) in reasons {
+        assert_eq!(
+            *placement,
+            InlinePlacement::Unplaced {
+                reason: InlineUnplacedReason::WholeFileChange
+            },
+            "{path}"
+        );
+    }
 }
 
 #[test]

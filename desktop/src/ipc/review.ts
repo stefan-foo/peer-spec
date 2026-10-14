@@ -6,6 +6,7 @@ import type {
   ProposalDetail,
   ProposalPresentation,
   ProposalRow,
+  Revertibility,
   SpecificationRow,
 } from "../generated/bindings";
 import { call } from "./host";
@@ -63,6 +64,20 @@ export function acceptProposalBlock(
 /** `reject_proposal`: rejects without changing source files; accepted blocks stay. */
 export function rejectProposal(shown: DisplayedProposal): Promise<ProposalDetail> {
   return call("reject_proposal", { ...shown });
+}
+
+/** `proposal_revertibility`: whether the applied suggestion can be reverted now, or why not. */
+export function proposalRevertibility(proposalId: string): Promise<Revertibility> {
+  return call("proposal_revertibility", { proposal_id: proposalId });
+}
+
+/**
+ * `revert_proposal`: composes the inverse of an applied suggestion, publishes it and accepts it;
+ * resolves with the accepted inverse. The core refuses with the revertibility reason when a file
+ * changed after the suggestion was applied.
+ */
+export function revertProposal(proposalId: string): Promise<ProposalDetail> {
+  return call("revert_proposal", { proposal_id: proposalId });
 }
 
 /** `list_creation_proposals`: every creation proposal of the discussion, decided ones included, in creation order. */

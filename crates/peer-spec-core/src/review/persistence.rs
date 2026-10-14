@@ -297,6 +297,7 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
             proposal.summary.after_message_id = answer;
         }
     }
+    proposal.summary.reverted_by = reverted_by(connection, id)?;
     if let Some(operation) = operation(connection, id)? {
         // Applied partial decisions leave the remaining proposal available.
         proposal.summary.operation_status = if operation.status == SourceOperationStatus::Applied
@@ -312,6 +313,23 @@ pub(super) fn load(connection: &Connection, id: &str) -> Result<Proposal, Workbe
         };
     }
     Ok(proposal)
+}
+
+/// The latest accepted `Revert` of a proposal that has not itself been reverted (reverting a
+/// revert makes the original proposal's changes current again).
+fn reverted_by(connection: &Connection, id: &str) -> Result<Option<String>, WorkbenchError> {
+    let accepted = serde_json::to_string(&ProposalStatus::Accepted)?;
+    Ok(connection
+        .query_row(
+            "SELECT inverse.id FROM proposals inverse
+             WHERE inverse.reverted_proposal_id=?1 AND inverse.status=?2
+               AND NOT EXISTS(SELECT 1 FROM proposals again
+                              WHERE again.reverted_proposal_id=inverse.id AND again.status=?2)
+             ORDER BY inverse.ordinal DESC LIMIT 1",
+            params![id, accepted],
+            |row| row.get(0),
+        )
+        .optional()?)
 }
 
 pub(super) fn operation(

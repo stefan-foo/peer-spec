@@ -21,6 +21,7 @@ import { useRunContainment, useRunOutcome } from "./useRunData";
 
 import "./agent.css";
 import { WorkLine } from "./WorkLine";
+import { WorkspaceResult } from "./WorkspaceResult";
 
 /** The tallest the streamed provisional answer grows before it scrolls (`agent.md` §5). */
 const provisionalMaximumHeight = 150;
@@ -98,6 +99,7 @@ export function AgentRunArea({
             </div>
           )}
           <WorkLine run={shown} />
+          <WorkspaceResult run={shown} />
           {shown.provisional_text !== "" && shown.status !== "Completed" && (
             <ProvisionalText text={shown.provisional_text} />
           )}

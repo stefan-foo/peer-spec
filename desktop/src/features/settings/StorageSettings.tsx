@@ -13,6 +13,7 @@ import { SettingsSection } from "./SettingsSection";
 
 const categoryTitles: Readonly<Record<StorageCategory, string>> = {
   AgentRuns: "Agent run files",
+  AgentWorkspaces: "Agent workspaces",
   TemporaryFiles: "Provider temporary files",
   SavedHistory: "Saved source and images",
   Database: "Discussions and history",

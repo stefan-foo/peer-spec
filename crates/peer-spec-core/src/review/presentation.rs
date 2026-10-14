@@ -486,6 +486,13 @@ impl Workbench {
         specification_id: &str,
         file: &ProposalFile,
     ) -> Result<InlinePlacement, WorkbenchError> {
+        // An added file has no document to read yet and a deleted one has no passage to place:
+        // both are reviewed as whole-file blocks, never as an unavailable document.
+        if file.kind != super::EntryKind::Modified {
+            return Ok(InlinePlacement::Unplaced {
+                reason: InlineUnplacedReason::WholeFileChange,
+            });
+        }
         match self.read_document(specification_id, &file.relative_path) {
             Ok(document) => Ok(place_inline(file, &document)),
             Err(
