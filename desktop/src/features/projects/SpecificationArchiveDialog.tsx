@@ -15,7 +15,12 @@ interface SpecificationArchiveDialogProps {
  */
 export function SpecificationArchiveDialog({ archived, onOpen, onClose }: SpecificationArchiveDialogProps) {
   return (
-    <ModalDialog title="Specification archive" onCancel={onClose} className="archive-dialog">
+    <ModalDialog
+      title="Specification archive"
+      onCancel={onClose}
+      dismissOnOutsidePress
+      className="archive-dialog"
+    >
       <p className="dialog-note">
         These specifications are no longer available at their recorded folders. Saved discussions and captured
         history remain on this computer. Source files are not restored automatically.

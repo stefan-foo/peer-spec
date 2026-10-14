@@ -505,6 +505,19 @@ const MESSAGES: &[Message] = &[
         ],
     },
     Message {
+        name: "shortcut",
+        purpose: "A key press with Ctrl or Cmd in the Tauri frame, which the frame does not handle itself (copy and select all stay in the frame), so the shell can run its keyboard shortcut (next file, find, zoom). Keys inside the opaque frame do not reach the shell; the shell owns the keymap. The macOS shim does not post it.",
+        fields: &[
+            GENERATION,
+            Field::new("key", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("code", Kind::String).limited("maximumIdentifierBytes"),
+            Field::new("shift", Kind::Boolean),
+            Field::new("alt", Kind::Boolean),
+            Field::new("control", Kind::Boolean),
+            Field::new("meta", Kind::Boolean),
+        ],
+    },
+    Message {
         name: "sourceSelection",
         purpose: "The reader's source selection changed; null clears it.",
         fields: &[
@@ -1595,7 +1608,7 @@ mod tests {
     }
 
     #[test]
-    fn the_message_names_are_the_sixteen_the_renderer_and_the_tauri_shim_send() {
+    fn the_message_names_are_the_seventeen_the_renderer_and_the_tauri_shim_send() {
         let names: Vec<_> = MESSAGES.iter().map(|message| message.name).collect();
         assert_eq!(
             names,
@@ -1614,6 +1627,7 @@ mod tests {
                 "pointerModeRequest",
                 "repairDiagram",
                 "scrollOverview",
+                "shortcut",
                 "sourceSelection",
                 "startDiscussion",
             ]
@@ -1662,5 +1676,30 @@ mod tests {
             check(json!(false), "2"),
             FrameMessage::Superseded { .. }
         ));
+    }
+
+    #[test]
+    fn a_shortcut_needs_its_key_and_every_modifier() {
+        let check = |payload: Value| {
+            check_frame_message(
+                &json!({ "peerSpecProtocol": 1, "kind": "message", "name": "shortcut", "payload": payload }),
+                "3",
+            )
+        };
+        let press = json!({ "generation": "3", "key": "Tab", "code": "Tab",
+            "shift": false, "alt": false, "control": true, "meta": false });
+        assert!(matches!(
+            check(press.clone()),
+            FrameMessage::RendererMessage { .. }
+        ));
+        let mut without_modifier = press.clone();
+        without_modifier.as_object_mut().unwrap().remove("control");
+        assert!(matches!(
+            check(without_modifier),
+            FrameMessage::Rejected { .. }
+        ));
+        let mut stale = press;
+        stale["generation"] = json!("2");
+        assert!(matches!(check(stale), FrameMessage::Superseded { .. }));
     }
 }

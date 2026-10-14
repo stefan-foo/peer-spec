@@ -91,6 +91,16 @@ describe("InfoButton", () => {
     view.unmount();
   });
 
+  it("closes when the window loses the focus, as a click in a document frame makes it", () => {
+    const view = mount(h(InfoButton, { title: "About editing mode", details }));
+    click(query(view.container, "button"));
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(popover()).toBeNull();
+    view.unmount();
+  });
+
   it("keeps a click-opened popover when the pointer leaves", () => {
     const view = mount(h(InfoButton, { title: "About editing mode", details }));
     const button = query(view.container, "button");

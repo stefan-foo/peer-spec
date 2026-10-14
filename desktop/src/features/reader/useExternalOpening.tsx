@@ -44,7 +44,7 @@ export function useExternalOpening(selected: SelectedEntry | null): ExternalOpen
     open,
     failureDialog:
       failure === null ? null : (
-        <ModalDialog title="Couldn’t open the document externally" onCancel={dismiss}>
+        <ModalDialog title="Couldn’t open the document externally" onCancel={dismiss} dismissOnOutsidePress>
           <InlineNotice>{failure}</InlineNotice>
           <div className="dialog-actions">
             <Button onClick={dismiss}>Close</Button>
