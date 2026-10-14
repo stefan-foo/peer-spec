@@ -294,6 +294,45 @@ and reading-position behavior still need a mounted check. The `review` e2e scena
 repository's scripted fake Codex executable, with no real provider; see
 [the harness prerequisites](../../scripts/e2e/README.md).
 
+### Added, deleted and renamed files in review (desktop)
+
+A suggestion can add, delete or rename files besides changing them (SPEC-016). Every review surface
+names the kind: **New file**, **Deleted file** and **Renamed from {old name}**. An added or deleted
+file is one whole-file block that shows its full text (tinted like added or removed lines), and a
+rename is one block with both names; each is accepted as a block with the block's **Accept**, while
+**Reject** still rejects the whole suggestion. The review bar counts and steps over these blocks
+after the document's passages (`[`, `]`, `J`, `K`, **A**, **R** and **Accept all N changes in M
+files** all include them) and, while one is focused, shows its kind, path and **Review exact
+source** under the position. An added file has no document yet, so it is reviewed in the bar and
+Full review without a tab; accepting it offers **Open {file}** above the reader (also when no
+document is shown). A deleted file's document shows “Deleted file: accepting the pending suggestion
+removes this document”, a renamed one “renames this document to …”, and a document that no longer
+exists is closed once the acceptance is applied. The Activity changes view lists the same kinds. A
+suggestion that started from changes of one that was rejected meanwhile says “May still contain
+changes from the rejected suggestion”.
+
+A run's result lists what its agent copy left out under **Not included in the suggestion**: files the
+core did not collect, with the reason (links, non-text files, files over 2 MiB, never-collected
+folders, unusable names), files discarded before the turn (“Discarded: edits made outside a collected
+turn”), and notices when the copy was recreated or an earlier suggestion's changes could not be
+carried over. A request replaced by a newer one reads **Replaced by a newer request**.
+
+### Revert (desktop)
+
+An accepted suggestion shows **Revert** in the thread's record, in Full review's footer and in
+Activity's changes. The core decides (`proposal_revertibility`): it is enabled while every file still
+holds what the suggestion wrote, and otherwise disabled with the core's reason as its tooltip
+(“Can’t revert: {files} changed after this was applied”, “Can’t revert: the saved copy of the earlier
+text is missing”, “Nothing to revert: no file was changed”, “Only the host can revert”). Reverting
+(`revert_proposal`) publishes the inverse as an accepted suggestion of the same discussion and the
+original reads **Reverted** (`reverted_by` on the proposal summary, set when the summary is loaded);
+reverting the revert makes the original current again. No time or person is shown for the revert.
+
+Focused validation, from `desktop/`: `npx vitest run src/features/review src/features/agent
+src/features/editing src/features/settings`; core: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib
+-- review::revert`; real window: `node scripts/e2e/run.mjs review-added-deleted` (see
+[the harness prerequisites](../../scripts/e2e/README.md)).
+
 ## Quitting the desktop app
 
 The desktop app asks the core what is in flight before it quits, as the native app does (see [the quit warning](#agent-mode-selector-and-quit-warning)): the same warning lines, **Keep working** (the default) and **Stop sessions and quit** or **Quit anyway**. Confirming stops every agent (queues are paused, not cancelled), saves the window's drafts and answers, stops again for a message admitted meanwhile, then releases the data folder within the core's bound and quits. If draft text could not be saved, **Quit without saving** or **Keep working** is offered; if Codex has not confirmed it stopped, the app stays open; if the data folder could not be released, **Quit anyway** (quitting releases it) or **Keep working**. With nothing in flight the app quits at once.

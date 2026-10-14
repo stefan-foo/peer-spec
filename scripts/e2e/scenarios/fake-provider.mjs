@@ -13,7 +13,7 @@ export const invoke = (window, command, args = {}) => window.evaluate(
 );
 
 /** Mirrors the core tests' scripted provider, including a simulated probe (not containment proof). */
-function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null }) {
+function providerScript(finalText, { models, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [] }) {
   const boundary = {
     model: "${/params/model}", reasoningEffort: "high", modelProvider: "fixture",
     approvalPolicy: "never", approvalsReviewer: "user", activePermissionProfile: { id: "${/params/permissions}", extends: null },
@@ -22,13 +22,16 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
       environmentId: "local", cwd: "${/params/cwd}", runtimeWorkspaceRoots: "${/params/runtimeWorkspaceRoots}",
     }] },
   };
-  // The current plan adds denied reads after three successful preconditions. Match its exact
-  // argument count with ascending absent-index rules; do not touch any denied-read fixture.
+  // The current plan (policy 3) starts with the scratch and workspace writes and two reads that
+  // succeed, then refused reads, writes and a connection. Match its exact argument count with
+  // ascending absent-index rules; do not touch any denied-read fixture.
+  const succeeding = 4;
   const probeRules = Array.from({ length: 26 }, (_, index) => {
     const checks = index + 7;
-    const stdout = "peer-spec-probe 2\n" + Array.from({ length: checks }, (_, i) => `${i}\t${i < 3 ? "succeeded" : "refused"}\n`).join("");
+    const stdout = "peer-spec-probe 2\n" + Array.from({ length: checks }, (_, i) => `${i}\t${i < succeeding ? "succeeded" : "refused"}\n`).join("");
     return { method: "command/exec", when: [{ pointer: `/params/command/${1 + checks * 2}`, absent: true }], steps: [
       { write: { path: "${/params/command/2}", contents: "peer-spec-probe" } },
+      { write: { path: "${/params/command/4}", contents: "peer-spec-probe" } },
       { respond: { exitCode: 0, stdout } },
     ] };
   });
@@ -64,6 +67,8 @@ function providerScript(finalText, { models, workSteps = false, releaseFile = nu
         ...(workSteps ? [{ emit: { method: "item/started", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
           item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command"}}}}] : []),
         ...(releaseFile === null ? [] : [{wait_file: releaseFile}]),
+        // Changes to the turn's workspace: the provider's working directory, so paths are relative.
+        ...workspaceSteps,
         ...(workSteps ? [{sleep_ms: 1200}, { emit: { method: "item/completed", params: {threadId: "${/params/threadId}", turnId: "fixture-turn",
           item: {id: "fixture-command", type: "commandExecution", command: "fixture reported command", exitCode: 0}}}}] : []),
         { emit: { method: "item/completed", params: { threadId: "${/params/threadId}", turnId: "fixture-turn",
@@ -84,13 +89,16 @@ const FIXTURE_MODELS = [{ id: "fixture", displayName: "Fixture", efforts: ["high
  * reported command to each turn and `releaseFile` holds each turn until that file exists. `usage`
  * (`{ footprint, window, fiveHourPercent, fiveHourResetsAt, weeklyPercent, weeklyResetsAt }`, resets
  * in Unix seconds) makes each turn report its token usage and answers the account limits read.
+ * `workspaceSteps` are fake-codex steps (`{"write": {"path", "contents"}}`, `{"delete": path}`,
+ * `{"rename": {"from", "to"}}`) each turn runs before its answer; the provider's working directory is
+ * the turn's workspace, so relative paths change the agent's copy of the specification.
  */
-export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null } = {}) {
+export async function installFakeProvider(app, finalText, { models = FIXTURE_MODELS, workSteps = false, releaseFile = null, usage = null, workspaceSteps = [] } = {}) {
   const fake = process.env.PEER_SPEC_E2E_FAKE_CODEX ?? join(process.env.LOCALAPPDATA, "peerspec-target", "debug", "fake-codex.exe");
   if (!existsSync(fake)) throw new Error("Build the repository's fake-codex binary first or set PEER_SPEC_E2E_FAKE_CODEX; this scenario never uses a real provider.");
   const executable = join(app.runDirectory, "provider.exe");
   copyFileSync(fake, executable);
-  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage })));
+  writeFileSync(join(app.runDirectory, "provider.json"), JSON.stringify(providerScript(finalText, { models, workSteps, releaseFile, usage, workspaceSteps })));
   await invoke(app.window, "configure_agent", { configuration: { executable_path: executable,
     model: { provider: "Codex", model_id: models[0].id }, reasoning_effort: models[0].defaultEffort, mcp_servers_enabled: false,
     plugins_enabled: false, skills_enabled: false, debug_diagnostics: false } });

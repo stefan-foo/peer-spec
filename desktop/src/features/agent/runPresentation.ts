@@ -205,6 +205,8 @@ export function propertyLabel(property: ContainmentProperty): string {
       return "Denied reads fail";
     case "ScratchOnlyWrites":
       return "Writes only to the run’s scratch folder";
+    case "WorkspaceOnlyWrites":
+      return "Writes only to the agent’s copy of the specification";
     case "NoNetwork":
       return "No network for commands";
     case "DisabledIntegrations":

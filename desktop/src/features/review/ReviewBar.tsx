@@ -17,6 +17,7 @@ export function ReviewBar({
   source,
   canShowRead,
   file,
+  wholeFile,
   position,
   canPrevious,
   canNext,
@@ -37,8 +38,10 @@ export function ReviewBar({
   busy: boolean;
   source: boolean;
   canShowRead: boolean;
-  /** The document the bar floats over. */
+  /** The document the bar floats over, or the focused whole-file change's path. */
   file: string;
+  /** The focused added, deleted or renamed file (reviewed as one block), or `null`. */
+  wholeFile: { label: string; path: string; onShow: () => void } | null;
   /** The focused change among the traversable ones, or `null` while none is focused. */
   position: { index: number; total: number } | null;
   canPrevious: boolean;
@@ -185,6 +188,18 @@ export function ReviewBar({
           ]}
         />
       </div>
+      {wholeFile !== null && (
+        <div className="reader-review-file">
+          <Icon name="document" size={12} />
+          <span className="reader-review-file-kind">{wholeFile.label}</span>
+          <span className="reader-review-file-path" title={wholeFile.path}>
+            {wholeFile.path}
+          </span>
+          <Button variant="borderless" onClick={wholeFile.onShow}>
+            Review exact source
+          </Button>
+        </div>
+      )}
       {unplaced.length > 0 && (
         <div className="reader-review-unplaced">
           <span>

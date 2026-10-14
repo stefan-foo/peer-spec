@@ -364,6 +364,7 @@ fn publish_inverse(
                 operation_status: None,
                 diagnostic: None,
                 after_message_id: last_message(&transaction, &reverted.conversation_id)?,
+                reverted_by: None,
             },
             root_identity: records.root_identity.clone(),
             inventory: inverse.inventory,

@@ -2,6 +2,7 @@ import { LocateSpecificationButton } from "../projects/LocateSpecificationButton
 import { RecoveryBlockerList } from "../recovery/RecoveryBlockerList";
 import type { SelectedEntry } from "../projects/ProjectSidebar";
 import type { HostState } from "../../ipc/appInfo";
+import { NewFileOffer } from "../review/NewFileOffer";
 import { DocumentReader } from "./DocumentReader";
 
 import "./reader.css";
@@ -28,6 +29,7 @@ export function ReaderPlaceholder({
           layout="bar"
           showsReadFailure
         />
+        <NewFileOffer specificationId={selected.specification.id} onOpen={onOpenDocument} />
         <DocumentReader
           key={selected.specification.id}
           specification={selected.specification}
@@ -69,6 +71,7 @@ export function ReaderPlaceholder({
             </>
           )}
           {selected.specification.available && <p className="empty-state">Select a document to read it</p>}
+          <NewFileOffer specificationId={selected.specification.id} onOpen={onOpenDocument} />
           {host.kind === "ready" && (
             <RecoveryBlockerList
               placement={{ kind: "specification", id: selected.specification.id }}
