@@ -179,10 +179,14 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
         .unwrap()
         .unwrap();
     assert_eq!(containment.provider, ProviderKind::ClaudeCode);
-    assert_eq!(
-        containment.weakest_label(),
-        Some(Enforcement::ProviderEnforced)
-    );
+    // Commands are on by default: Bash is the weakest row, unsandboxed where the platform has no
+    // command sandbox and unverified until the sandbox proof runs where it has one.
+    let commands = if crate::platform::command_sandbox().is_some() {
+        Enforcement::Unverified
+    } else {
+        Enforcement::NotSandboxed
+    };
+    assert_eq!(containment.weakest_label(), Some(commands));
 
     let invocations = claude.invocations();
     assert_eq!(invocations.len(), 1);
@@ -199,7 +203,11 @@ fn a_claude_turn_follows_the_contract_and_the_next_turn_resumes_its_session() {
     assert_eq!(after(&first_argv, "--permission-mode"), Some("dontAsk"));
     assert_eq!(after(&first_argv, "--input-format"), Some("stream-json"));
     assert_eq!(after(&first_argv, "--output-format"), Some("stream-json"));
-    assert_eq!(after(&first_argv, "--tools"), Some("Read,Grep,Glob"));
+    // A specification turn works in its workspace with the commands setting on (the default).
+    assert_eq!(
+        after(&first_argv, "--tools"),
+        Some("Read,Grep,Glob,Edit,Write,Bash")
+    );
     assert_eq!(after(&first_argv, "--model"), Some(MODEL));
     assert_eq!(after(&first_argv, "--effort"), Some("low"));
     assert!(after(&first_argv, "--json-schema").is_some());
