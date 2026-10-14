@@ -46,10 +46,13 @@
 //!   heartbeat after 2 seconds without other control output.
 //! - Objects: [`ObjectRequest`]s are answered per digest with an [`ObjectReply`] and the object's
 //!   chunks from [`SessionAuthority::object`].
-//! - Presence: [`PresenceUpdate`]s (open file and code context, D16) closer than 200 ms per
-//!   member are dropped; every presence worker sends the whole [`PresenceState`] on attach and
-//!   on change, at most every 200 ms. A member's entry exists while its presence path is
-//!   attached.
+//! - Presence: a member's [`PresenceUpdate`]s (open file and code context, D16) are accepted at
+//!   most every 200 ms; one that arrives sooner is kept as the member's pending latest update and
+//!   accepted once the interval allows (protocol §6). Every presence worker sends the whole
+//!   [`PresenceState`] on attach and on change, at most every 200 ms, and compares the presence
+//!   version before it locks or copies the state. A member's entry exists while its presence
+//!   path is attached and is hidden after [`HostTimings::presence_expiry`] without any frame on
+//!   that path (guests send a heartbeat every 2 seconds), until its next frame.
 //!
 //! Ending and resuming (revision 2026-10-10): the share domain persists members and ports;
 //! [`HostSession::restore_member`] restores a member under its earlier ID when a share resumes on
@@ -171,6 +174,9 @@ pub struct HostTimings {
     /// heartbeat every 2 seconds (protocol §6).
     // Provisional until P0 freezes the field tables (SPEC-009 D5).
     pub idle: Duration,
+    /// A member whose presence path received no frame for this long is hidden from presence
+    /// until its next frame (protocol §6: 2 s heartbeat, 6 s expiry).
+    pub presence_expiry: Duration,
 }
 
 impl Default for HostTimings {
@@ -181,6 +187,7 @@ impl Default for HostTimings {
             pairing_lifetime: Duration::from_secs(120),
             attach_window: super::group::GROUP_ATTACH_WINDOW,
             idle: Duration::from_secs(10),
+            presence_expiry: Duration::from_secs(6),
         }
     }
 }
@@ -520,8 +527,8 @@ impl HostSession {
                 events: VecDeque::new(),
                 host_presence: None,
                 host_repository: None,
-                presence_version: 0,
             }),
+            presence_version: AtomicU64::new(0),
             changed: Condvar::new(),
         });
         let configs = Configs {
@@ -822,7 +829,7 @@ impl HostSession {
         let file = presence_file(file);
         if state.host_presence != file {
             state.host_presence = file;
-            state.presence_version += 1;
+            self.shared.presence_changed();
         }
     }
 
@@ -833,13 +840,20 @@ impl HostSession {
         let repository = presence_repository(repository);
         if state.host_repository != repository {
             state.host_repository = repository;
-            state.presence_version += 1;
+            self.shared.presence_changed();
         }
     }
 
-    /// Everyone's presence: the host first, then each member whose presence path is attached.
+    /// Everyone's presence: the host first, then each member whose presence path is attached
+    /// and not expired.
     pub fn presence(&self) -> Vec<PresenceEntry> {
         self.shared.state().presence()
+    }
+
+    /// Increases with every change of [`Self::presence`]; read without a lock, so a caller can
+    /// skip copying an unchanged presence.
+    pub fn presence_version(&self) -> u64 {
+        self.shared.presence_version.load(Ordering::SeqCst)
     }
 
     /// The next host notice, waiting up to `timeout`.
@@ -974,6 +988,9 @@ struct Shared {
     /// Counts commit notifications; control writers pull records when it changes.
     committed: AtomicU64,
     state: Mutex<State>,
+    /// Increases with every presence change, always while `state` is held; presence writers
+    /// compare it before they lock `state` or copy the presence.
+    presence_version: AtomicU64,
     /// Signals events and decisions.
     changed: Condvar,
 }
@@ -981,6 +998,11 @@ struct Shared {
 impl Shared {
     fn notify_committed(&self) {
         self.committed.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Records a presence change; call while holding the state lock.
+    fn presence_changed(&self) {
+        self.presence_version.fetch_add(1, Ordering::SeqCst);
     }
 
     /// The member's identity for one command or request with its current `role`, which is also
@@ -1019,16 +1041,62 @@ impl Shared {
         };
         state.by_pin.remove(&record.pin);
         state.membership_version += 1;
-        if record.presence.is_some() {
-            state.presence_version += 1;
+        if record
+            .presence
+            .as_ref()
+            .is_some_and(MemberPresence::is_visible)
+        {
+            self.presence_changed();
         }
         state.close_member(member);
         self.push_event(&mut state, HostEvent::MemberDisconnected { member });
     }
 
-    /// Records a member's presence update unless it follows the previous accepted one within
-    /// [`PRESENCE_INTERVAL`].
-    fn update_presence(&self, member: WireUuid, update: PresenceUpdate) {
+    /// Accepts a member's presence update, or keeps it as the member's pending latest update
+    /// (replacing an earlier pending one) when it follows the previous accepted one within
+    /// [`PRESENCE_INTERVAL`]. Returns when the pending update is due for
+    /// [`Self::accept_pending_presence`]; `None` when nothing is pending.
+    fn update_presence(&self, member: WireUuid, update: PresenceUpdate) -> Option<Instant> {
+        let mut state = self.state();
+        let presence = state
+            .members
+            .get_mut(&member)
+            .and_then(|record| record.presence.as_mut())?;
+        let now = Instant::now();
+        if let Some(due) = presence.next_accept(now) {
+            presence.pending = Some(update);
+            return Some(due);
+        }
+        presence.pending = None;
+        if presence.accept(update, now) {
+            self.presence_changed();
+        }
+        None
+    }
+
+    /// Accepts the member's pending presence update once [`PRESENCE_INTERVAL`] allows. Returns
+    /// when it is due while it is still early; `None` when nothing is pending any more.
+    fn accept_pending_presence(&self, member: WireUuid) -> Option<Instant> {
+        let mut state = self.state();
+        let presence = state
+            .members
+            .get_mut(&member)
+            .and_then(|record| record.presence.as_mut())?;
+        let now = Instant::now();
+        if presence.pending.is_some()
+            && let Some(due) = presence.next_accept(now)
+        {
+            return Some(due);
+        }
+        let update = presence.pending.take()?;
+        if presence.accept(update, now) {
+            self.presence_changed();
+        }
+        None
+    }
+
+    /// Hides (`expired`) or shows again the member's presence entry (protocol §6 expiry).
+    fn set_presence_expired(&self, member: WireUuid, expired: bool) {
         let mut state = self.state();
         let Some(presence) = state
             .members
@@ -1037,18 +1105,9 @@ impl Shared {
         else {
             return;
         };
-        let now = Instant::now();
-        if presence
-            .accepted
-            .is_some_and(|accepted| now.duration_since(accepted) < PRESENCE_INTERVAL)
-        {
-            return;
-        }
-        presence.accepted = Some(now);
-        if presence.file != update.file || presence.repository != update.repository {
-            presence.file = update.file;
-            presence.repository = update.repository;
-            state.presence_version += 1;
+        if presence.expired != expired {
+            presence.expired = expired;
+            self.presence_changed();
         }
     }
 
@@ -1356,7 +1415,7 @@ impl Shared {
             return;
         };
         if let (Some(member), Some(group)) = (registered.member, registered.group)
-            && state.end_group(member, group)
+            && state.end_group(member, group, &self.presence_version)
         {
             self.push_event(&mut state, HostEvent::MemberDisconnected { member });
         }
@@ -1389,7 +1448,7 @@ impl Shared {
                     .and_then(|record| record.group.as_ref())
                     .map(|group| group.id);
                 if let Some(old) = old {
-                    state.end_group(member, old);
+                    state.end_group(member, old, &self.presence_version);
                 }
                 let mut tag = [0; 32];
                 tag.copy_from_slice(hmac::sign(&self.group_key, &token.0).as_ref());
@@ -1436,8 +1495,10 @@ impl Shared {
                         file: None,
                         repository: None,
                         accepted: None,
+                        pending: None,
+                        expired: false,
                     });
-                    state.presence_version += 1;
+                    self.presence_changed();
                 }
                 (id, None)
             }
@@ -1536,18 +1597,17 @@ struct State {
     host_presence: Option<String>,
     /// The host's own code context (D16).
     host_repository: Option<RepositoryState>,
-    /// Increases with every presence change; presence writers send when it moved.
-    presence_version: u64,
 }
 
 impl State {
-    /// The host first, then members with an attached presence path by ID.
+    /// The host first, then members with an attached presence path that has not expired, by ID.
     fn presence(&self) -> Vec<PresenceEntry> {
         let mut members: Vec<_> = self
             .members
             .iter()
             .filter_map(|(member, record)| {
-                record.presence.as_ref().map(|presence| PresenceEntry {
+                let presence = record.presence.as_ref().filter(|p| p.is_visible())?;
+                Some(PresenceEntry {
                     member: Some(*member),
                     file: presence.file.clone(),
                     repository: presence.repository.clone(),
@@ -1611,8 +1671,9 @@ impl State {
     }
 
     /// Ends `member`'s group `group` if it is still the active one: closes its sockets and
-    /// discards the member's unsent queue. Returns whether it was active.
-    fn end_group(&mut self, member: WireUuid, group: u64) -> bool {
+    /// discards the member's unsent queue; a visible presence entry leaving moves
+    /// `presence_version`. Returns whether it was active.
+    fn end_group(&mut self, member: WireUuid, group: u64, presence_version: &AtomicU64) -> bool {
         let Some(record) = self.members.get_mut(&member) else {
             return false;
         };
@@ -1622,8 +1683,12 @@ impl State {
         record.group = None;
         record.queue.clear();
         record.queued_bytes = 0;
-        if record.presence.take().is_some() {
-            self.presence_version += 1;
+        if record
+            .presence
+            .take()
+            .is_some_and(|presence| presence.is_visible())
+        {
+            presence_version.fetch_add(1, Ordering::SeqCst);
         }
         for registered in self.connections.values() {
             if registered.group == Some(group) {
@@ -1659,8 +1724,33 @@ struct Member {
 struct MemberPresence {
     file: Option<String>,
     repository: Option<RepositoryState>,
-    /// When the last update was accepted; updates within [`PRESENCE_INTERVAL`] are dropped.
+    /// When the last update was accepted; the next is accepted [`PRESENCE_INTERVAL`] later.
     accepted: Option<Instant>,
+    /// The latest update that arrived within [`PRESENCE_INTERVAL`] of the accepted one.
+    pending: Option<PresenceUpdate>,
+    /// No frame arrived on the presence path for [`HostTimings::presence_expiry`].
+    expired: bool,
+}
+
+impl MemberPresence {
+    fn is_visible(&self) -> bool {
+        !self.expired
+    }
+
+    /// When the next update may be accepted, if not yet at `now`.
+    fn next_accept(&self, now: Instant) -> Option<Instant> {
+        let due = self.accepted? + PRESENCE_INTERVAL;
+        (now < due).then_some(due)
+    }
+
+    /// Accepts `update` at `now`; whether the visible presence changed.
+    fn accept(&mut self, update: PresenceUpdate, now: Instant) -> bool {
+        self.accepted = Some(now);
+        let changed = self.file != update.file || self.repository != update.repository;
+        self.file = update.file;
+        self.repository = update.repository;
+        changed && self.is_visible()
+    }
 }
 
 /// A member's active connection group. The token itself is not kept, only its HMAC tag.
@@ -2392,24 +2482,42 @@ impl Worker {
         Ok(())
     }
 
-    /// The presence path: accepts throttled updates and sends the whole state on attach and on
-    /// change, at most every [`PRESENCE_INTERVAL`].
+    /// The presence path: accepts throttled updates (the latest pending one once the interval
+    /// allows), hides the member's entry after [`HostTimings::presence_expiry`] without a frame,
+    /// and sends the whole state on attach and on change, at most every [`PRESENCE_INTERVAL`].
     fn serve_presence(&self, path: &mut PathConnection) -> Result<(), WorkerEnd> {
+        let expiry = self.timings().presence_expiry;
         let mut sent_version = None;
         let mut last_sent: Option<Instant> = None;
+        let mut pending_due: Option<Instant> = None;
+        let mut expired = false;
         loop {
-            let (version, entries) = {
-                let state = self.shared.state();
-                (state.presence_version, state.presence())
-            };
+            if pending_due.is_some_and(|due| Instant::now() >= due) {
+                pending_due = self.shared.accept_pending_presence(path.member);
+            }
+            if !expired && path.last_received.elapsed() >= expiry {
+                self.shared.set_presence_expired(path.member, true);
+                expired = true;
+            }
             let due = last_sent.is_none_or(|sent| sent.elapsed() >= PRESENCE_INTERVAL);
-            if sent_version != Some(version) && due {
+            if due && sent_version != Some(self.shared.presence_version.load(Ordering::SeqCst)) {
+                let (version, entries) = {
+                    let state = self.shared.state();
+                    let version = self.shared.presence_version.load(Ordering::SeqCst);
+                    (version, state.presence())
+                };
                 path.connection
                     .send(&PresenceState { entries }, deadline())?;
                 sent_version = Some(version);
                 last_sent = Some(Instant::now());
             }
-            let Some(frame) = self.next_frame(path, POLL_SLICE)? else {
+            let received = path.last_received;
+            let frame = self.next_frame(path, POLL_SLICE)?;
+            if expired && path.last_received != received {
+                self.shared.set_presence_expired(path.member, false);
+                expired = false;
+            }
+            let Some(frame) = frame else {
                 continue;
             };
             if frame.kind != FrameKind::PresenceUpdate {
@@ -2417,7 +2525,7 @@ impl Worker {
                 return Err(WorkerEnd::Protocol);
             }
             let update: PresenceUpdate = Self::decode(path, &frame)?;
-            self.shared.update_presence(path.member, update);
+            pending_due = self.shared.update_presence(path.member, update);
         }
     }
 }

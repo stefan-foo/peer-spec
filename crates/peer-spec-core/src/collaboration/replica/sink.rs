@@ -34,7 +34,7 @@ use crate::spec_path::SpecPath;
 use crate::{ChangeKind, CoreState, ProjectTrust, WorkbenchError, files};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::de::DeserializeOwned;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The sink of one replica link.
 pub(crate) struct Sink {
@@ -45,6 +45,9 @@ pub(crate) struct Sink {
     pub(super) join: Option<Arc<JoinSlot>>,
     /// Serializes folder materialization between the control and object threads.
     pub(super) materializing: Mutex<()>,
+    /// The replica's specification once read from its binding; a session's binding never
+    /// changes its specification, so announcements read it at most until it is known.
+    pub(super) specification: OnceLock<String>,
 }
 
 /// How a local error answers the link: storage faults retry after reconnecting; anything else
@@ -82,11 +85,15 @@ impl Sink {
 
     /// The replica's specification, once genesis registered it.
     pub(super) fn specification_id(&self) -> Option<String> {
+        if let Some(specification_id) = self.specification.get() {
+            return Some(specification_id.clone());
+        }
         let reads = self.core.reads().ok()?;
-        binding::by_session(&reads, self.session())
+        let specification_id = binding::by_session(&reads, self.session())
             .ok()
-            .flatten()
-            .map(|binding| binding.specification_id)
+            .flatten()?
+            .specification_id;
+        Some(self.specification.get_or_init(|| specification_id).clone())
     }
 
     pub(super) fn announce(&self) {
@@ -712,9 +719,12 @@ impl ReplicaSink for Sink {
         self.announce();
     }
 
+    /// Announces only a change of someone else's presence: the host's echo of this person's own
+    /// update reads nothing and publishes nothing.
     fn presence(&self, entries: Vec<PresenceEntry>) {
-        self.status.set_presence(entries);
-        self.announce();
+        if self.status.set_presence(entries, self.target.member) {
+            self.announce();
+        }
     }
 }
 

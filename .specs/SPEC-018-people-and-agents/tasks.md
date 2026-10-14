@@ -46,6 +46,38 @@ Owner: `collaboration/host.rs`, `guest.rs`, `hosting/runtime.rs`, `replica/sink.
   - Presence expiry at 6 s.
 - Covers REQ-118.1, .2, .4, .5 and .8.
 
+Done 2026-10-15:
+- Host (`host.rs`): an update within 200 ms of the accepted one is kept as the member's pending latest update and
+  accepted when the interval allows. `presence_version` is an `AtomicU64` on `Shared`, bumped under the state lock;
+  the presence worker compares it before it locks or copies. `HostSession::presence_version()` is new.
+- Expiry: `HostTimings::presence_expiry` (6 s). A presence path without any frame for that long hides the member's
+  entry; its next frame (update or heartbeat) shows it again. Disconnect still removes it at once.
+- Guest (`guest.rs`): it already sent the latest value; `presence_version` is now an `AtomicU64` checked before the
+  lock and the copy.
+- Runtime (`hosting/runtime.rs`): the presence diff stays until T2 replaces it, but it compares
+  `presence_version()` and reads nothing, so presence-only changes still reach the UI as `ShareChanged`.
+- `awaits_decision` notice: no change notice is guaranteed for a decision. A rejection changes no file, and its
+  `EditingChanged` and `DiscussionGroupChanged` are deduplicated. So `review::publish_decision`, the funnel of every
+  decision path, raises an in-memory signal on the hosted share (`Shares::proposal_decided`). The runtime runs
+  `review::decided_publications` only after that signal. The signal starts set, so the first tick checks once.
+  A failed disclosure keeps it raised.
+- Guest sink (`replica/sink.rs`): the specification ID is cached per binding (`OnceLock`). A presence state that
+  differs only in the guest's own entry announces nothing and reads nothing.
+- Test seam: `instrumentation` has no statement counter. `CoreState` counts writer sections and read connections
+  under `#[cfg(test)]` (`store_accesses()`). Production builds have no field and no cost.
+- Option 10 (`IoPause` up to 50 ms) skipped. Workers receive with a 20 ms deadline (`POLL_SLICE`), so a longer pause
+  does nothing unless those loops change. That belongs with the Q8 readiness work.
+- Tests:
+  - `host_tests.rs`: `a_presence_update_within_the_interval_is_kept_and_the_latest_wins` (SCN-354) and
+    `a_silent_presence_path_expires_and_its_next_frame_restores_the_entry`.
+  - `hosting/tests.rs`: `an_idle_share_and_its_presence_changes_read_nothing_from_the_store` (SCN-355) and
+    `the_runtime_discloses_a_rejection_after_the_decision_signal`.
+  - `replica/tests.rs`: `the_echo_of_own_presence_reads_and_announces_nothing`.
+- Validation: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib collaboration::` passed (200 passed, 3 ignored),
+  including the five new tests. The macOS and FFI builds were not run (no FFI change).
+- Deferred to T2: `PresenceChanged`, the in-memory `presence_status`, and removing the runtime's presence diff.
+  Until then a guest's own `open_file` in `replica_status` refreshes only with the next other change.
+
 ### T2 — `PresenceChanged` and in-memory `presence_status` (M)
 
 Owner: `change_feed.rs`, `collaboration/hosting.rs`, `replica.rs`, the bindings, `peer-spec-ffi/src/changes.rs`.

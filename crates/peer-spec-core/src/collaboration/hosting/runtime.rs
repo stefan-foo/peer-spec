@@ -6,8 +6,10 @@
 //! discussion and file changes when the feed reports one (a discussion change, a document,
 //! catalog or recovery change of the specification, or a Resync), asks for a fresh read of the
 //! host's code context on such a change, and publishes `ShareChanged` when the session's people,
-//! requests or presence (code context included) changed. Disabling
-//! collaboration or Stop sharing stops the component, which joins the thread.
+//! requests or presence (code context included) changed. An idle tick reads nothing from SQLite:
+//! decisions on peers' agent edits are looked up only after the review decision path signalled
+//! one ([`super::Shares::proposal_decided`]), and presence is compared by its in-memory version.
+//! Disabling collaboration or Stop sharing stops the component, which joins the thread.
 use super::{ActiveShare, GeneralAccess};
 use crate::collaboration::host::{Arrival, HostError, HostEvent};
 use crate::collaboration::lifecycle::{
@@ -75,7 +77,7 @@ fn run(
     stopping: Arc<AtomicBool>,
     mut cursor: u64,
 ) {
-    let mut presence = Vec::new();
+    let mut presence = None;
     while !stopping.load(Ordering::SeqCst) {
         let (Some(core), Some(share)) = (core.upgrade(), share.upgrade()) else {
             return;
@@ -119,14 +121,19 @@ fn run(
         }
         // A decision on an Editor's agent edit is announced even when no notice named it (a
         // rejection changes no file); an unreadable store is retried like a failed disclosure.
-        if !files && share.awaits_decision(&core).unwrap_or(true) {
+        let decided = share.take_decided();
+        if !files && decided && share.awaits_decision(&core).unwrap_or(true) {
             files = true;
         }
-        // A failed disclosure is retried with the next change; the session keeps its view.
+        // A failed disclosure is retried with the next change, and one that may carry a decision
+        // with the next tick; the session keeps its view.
         if (discussions || files) && share.disclose(&core, files).is_err() {
             changed = true;
+            if decided {
+                share.proposal_decided();
+            }
         }
-        let current = share.host.presence();
+        let current = Some(share.host.presence_version());
         if current != presence {
             presence = current;
             changed = true;
