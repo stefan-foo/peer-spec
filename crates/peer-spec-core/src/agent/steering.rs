@@ -181,7 +181,7 @@ impl PreparedSteering {
 /// The result of admitting a steering request inside the caller's transaction.
 pub(super) enum SteeringAdmission {
     /// The request is retained (new `Queued`, or the stored receipt of an equal retry).
-    Admitted(AgentSteering),
+    Admitted,
     /// The target run reached a terminal status; nothing was written.
     Ended,
 }
@@ -223,7 +223,7 @@ pub(super) fn admit(
                 "This steering identity belongs to another message or turn.".into(),
             ));
         }
-        return Ok(SteeringAdmission::Admitted(receipt));
+        return Ok(SteeringAdmission::Admitted);
     }
     let run = persistence::load(db, run_id)?
         .ok_or_else(|| WorkbenchError::Unavailable("Agent run is unavailable.".into()))?;
@@ -307,9 +307,9 @@ pub(super) fn admit(
         "UPDATE discussion_follow_ups SET version=version+1 WHERE id=?1",
         [follow_up_id],
     )?;
-    let result = load(db, request_id)?
+    load(db, request_id)?
         .ok_or_else(|| WorkbenchError::Storage("Steering receipt was not retained.".into()))?;
-    Ok(SteeringAdmission::Admitted(result))
+    Ok(SteeringAdmission::Admitted)
 }
 
 /// The refusal to change or send again a follow-up that is being sent.
@@ -526,10 +526,12 @@ impl Workbench {
              SELECT ?1,conversation_id,?2,'Ask' FROM agent_runs WHERE id=?3",
             params![follow_up_id, body, run_id],
         )?;
-        let receipt = match admit(&db, &prepared, run_id, request_id, &follow_up_id)? {
-            SteeringAdmission::Admitted(receipt) => receipt,
-            SteeringAdmission::Ended => return Err(not_accepting()),
-        };
+        if let SteeringAdmission::Ended = admit(&db, &prepared, run_id, request_id, &follow_up_id)?
+        {
+            return Err(not_accepting());
+        }
+        let receipt = load(&db, request_id)?
+            .ok_or_else(|| WorkbenchError::Storage("Steering receipt was not retained.".into()))?;
         db.commit()?;
         persistence::publish_run(&state, run_id)?;
         drop(state);

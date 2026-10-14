@@ -19,7 +19,7 @@ use peer_spec_core::agent::scheduling::{
 use peer_spec_core::agent::skills::{AgentSkill, SkillCatalog};
 use peer_spec_core::agent::{
     AgentAction, AgentActionIntent, AgentAnswer, AgentConfiguration, AgentQuestionDraft, AgentRun,
-    AgentSetup, AgentSteering, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings,
+    AgentSetup, AgentSwitches, ClaudeCodeCommands, ClaudeCodeSettings,
     CodexSettings, ComposerState, ConversationRunWorkSteps, FollowUpDelivery, FollowUpList,
     FollowUpReceipt, FollowUpRequest, RunWorkStep, RunWorkStepKind, SubmitReceipt, SubmitRequest,
 };
@@ -188,7 +188,6 @@ fn types() -> Types {
         .register::<AgentAction>()
         .register::<AgentQuestionDraft>()
         .register::<AgentAnswer>()
-        .register::<AgentSteering>()
         .register::<ProposalSummary>()
         .register::<OutstandingProposals>()
         .register::<RunContainmentView>()

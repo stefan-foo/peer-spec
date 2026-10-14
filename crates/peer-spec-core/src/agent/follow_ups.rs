@@ -410,7 +410,7 @@ impl Workbench {
                     &request.submission_id,
                     &follow_up_id,
                 )?,
-                SteeringAdmission::Admitted(_)
+                SteeringAdmission::Admitted
             )
             .then(|| target.clone()),
             None => None,
@@ -728,7 +728,7 @@ impl Workbench {
         let mut reason = None;
         if let Some((target, prepared)) = steer {
             match steering::admit(transaction, prepared, target, submission_id, &follow_up.id)? {
-                SteeringAdmission::Admitted(_) => {
+                SteeringAdmission::Admitted => {
                     let action = SubmitAction::Steered {
                         run_id: target.to_owned(),
                     };
