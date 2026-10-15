@@ -228,37 +228,36 @@ export function CodeContextNotice({
   );
 
   const confirmation = flow.confirmation?.specificationId === specificationId ? flow.confirmation : null;
-  if (confirmation !== null) {
-    return (
-      <>
-        <MatchConfirmationNotice confirmation={confirmation} onShowProject={onShowProject} />
-        {running}
-      </>
-    );
-  }
   const text = context === null ? null : divergenceText(context);
-  if (specificationId === null || context === null || text === null || text === dismissed)
-    return running || null;
-  const host = context.people.find((person) => person.is_host && !person.is_self);
-  const offer = host !== undefined && !context.you.is_host && offersMatch(host, context.you);
+  const host = context?.people.find((person) => person.is_host && !person.is_self);
+  const warned = specificationId !== null && context !== null && text !== null && text !== dismissed;
+  const offer = warned && host !== undefined && !context.you.is_host && offersMatch(host, context.you);
+  // The running flow keeps one position, so it is not remounted (and run again) when the warning
+  // appears or goes away while it works: its own switch makes the code match.
   return (
     <>
-      <div className="code-context-notice">
-        <InlineNotice
-          severity="warning"
-          onDismiss={() => {
-            setDismissed(text);
-          }}
-          action={
-            offer ? (
-              <MatchAction specificationId={specificationId} host={host} context={context} />
-            ) : undefined
-          }
-        >
-          <span className="code-context-text">{text}</span>
-          <InfoButton title="About different code" details={codeContextExplanation} />
-        </InlineNotice>
-      </div>
+      {confirmation !== null ? (
+        <MatchConfirmationNotice confirmation={confirmation} onShowProject={onShowProject} />
+      ) : (
+        warned && (
+          <div className="code-context-notice">
+            <InlineNotice
+              severity="warning"
+              onDismiss={() => {
+                setDismissed(text);
+              }}
+              action={
+                offer ? (
+                  <MatchAction specificationId={specificationId} host={host} context={context} />
+                ) : undefined
+              }
+            >
+              <span className="code-context-text">{text}</span>
+              <InfoButton title="About different code" details={codeContextExplanation} />
+            </InlineNotice>
+          </div>
+        )
+      )}
       {running}
     </>
   );

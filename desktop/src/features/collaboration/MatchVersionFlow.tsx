@@ -193,7 +193,15 @@ export function MatchVersionFlow({
         path: string,
         carried: number,
       ): Promise<MatchConfirmation> => {
-        if (guest) await linkReplicaCheckout(specificationId, path);
+        if (guest) {
+          try {
+            await linkReplicaCheckout(specificationId, path);
+          } catch (error) {
+            throw new Stop(
+              `Their version is in a new worktree at ${path}, but your agents could not be pointed at it: ${describeFailure(error)} Choose it in the checkout menu at the bottom of the navigator.`,
+            );
+          }
+        }
         return confirmation(specificationId, matchedText(person, true, carried), {
           back: relink,
           worktreeProjectId: projectId,
@@ -281,21 +289,33 @@ export function MatchVersionFlow({
           // A stopped switch may have changed the checkout partway: the catalog is read again either way.
           changed();
           if (settled(switched) === "cancelled") return "cancelled";
+          const back: MatchBack | null =
+            previous === null || previous === branch
+              ? null
+              : {
+                  kind: "switch",
+                  projectId: ready.project_id,
+                  reference: `refs/heads/${previous}`,
+                  branch: previous,
+                };
           if (step.kind === "switchThenUpdate") {
-            const moved = await moveForward(ready.project_id);
-            if (moved === "cancelled") return "cancelled";
+            // The checkout is on their branch now: a stopped or cancelled update says so and keeps the way back.
+            let unfinished: string | null = null;
+            try {
+              if ((await moveForward(ready.project_id)) === "cancelled")
+                unfinished = "The update was cancelled.";
+            } catch (error) {
+              unfinished = error instanceof Stop ? error.message : describeFailure(error);
+            }
+            if (unfinished !== null) {
+              return confirmation(
+                specificationId,
+                `You switched to ${branch}, but it isn't on their version yet. ${unfinished}`,
+                { back },
+              );
+            }
           }
-          return confirmation(specificationId, matchedText(person, false, carry.carried), {
-            back:
-              previous === null || previous === branch
-                ? null
-                : {
-                    kind: "switch",
-                    projectId: ready.project_id,
-                    reference: `refs/heads/${previous}`,
-                    branch: previous,
-                  },
-          });
+          return confirmation(specificationId, matchedText(person, false, carry.carried), { back });
         }
       }
     };
