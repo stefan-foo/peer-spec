@@ -8,10 +8,16 @@ import type { Sharing } from "../collaboration/useSharing";
  * this only words it.
  */
 
-/** One line: who it is about (key pin) and its text. */
-export interface PeerActivityLine {
-  key: string;
-  text: string;
+/**
+ * One line: who it is about (key pin) and its text, or for an agent turn whose time counts on, the
+ * turn (`counting`) whose text {@link countedText} words at each moment.
+ */
+export type PeerActivityLine = { key: string; text: string } | { key: string; counting: CountingTurn };
+
+/** An agent turn that counts on locally: whose agent, and the turn's age at the reading. */
+export interface CountingTurn {
+  name: string;
+  elapsedMs: number;
 }
 
 /** The name of a person this view cannot name: presence named someone before their admission arrived. */
@@ -48,26 +54,26 @@ function names(discussion: string, conversationId: string): boolean {
 }
 
 /**
- * The lines of `conversationId` from a presence reading taken at `readAt`, at `now`: each other
- * person's agent turn in it (counting on from its age at the reading), then each person typing in
- * it. This device's own person has none: your own agent shows its own working line.
+ * The lines of `conversationId` from a presence reading: each other person's agent turn in it (a
+ * turn the agent works on counts on from its age at the reading), then each person typing in it.
+ * This device's own person has none: your own agent shows its own working line.
  */
 export function peerActivityLines(
   presence: PresenceStatus | null,
   conversationId: string,
   people: ReadonlyMap<string, string>,
-  readAt: number,
-  now: number,
 ): PeerActivityLine[] {
   const others = (presence?.people ?? []).filter((person) => !person.is_self);
   const name = (pin: string) => people.get(pin) ?? unnamed;
   const turns = others.flatMap((person) => {
     const activity = person.activity;
     if (activity === null || !names(activity.discussion, conversationId)) return [];
-    const text = activity.waiting_for_owner
-      ? waitingForOwnerText(name(person.pin))
-      : cookingText(name(person.pin), activity.elapsed_ms + Math.max(0, now - readAt));
-    return [{ key: `agent-${person.pin}`, text }];
+    const key = `agent-${person.pin}`;
+    return [
+      activity.waiting_for_owner
+        ? { key, text: waitingForOwnerText(name(person.pin)) }
+        : { key, counting: { name: name(person.pin), elapsedMs: activity.elapsed_ms } },
+    ];
   });
   const typing = others.flatMap((person) =>
     person.typing !== null && names(person.typing.discussion, conversationId)
@@ -77,13 +83,7 @@ export function peerActivityLines(
   return [...turns, ...typing];
 }
 
-/** Whether any line counts time, so the view ticks once a second only then. */
-export function countsTime(presence: PresenceStatus | null, conversationId: string): boolean {
-  return (presence?.people ?? []).some(
-    (person) =>
-      !person.is_self &&
-      person.activity !== null &&
-      !person.activity.waiting_for_owner &&
-      names(person.activity.discussion, conversationId),
-  );
+/** A counting turn's line at `now`, from a presence reading taken at `readAt`. */
+export function countedText(turn: CountingTurn, readAt: number, now: number): string {
+  return cookingText(turn.name, turn.elapsedMs + Math.max(0, now - readAt));
 }

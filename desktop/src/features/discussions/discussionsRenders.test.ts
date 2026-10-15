@@ -23,6 +23,7 @@ const summary = (id: string, title: string): DiscussionSummary => ({
   project_id: null,
   scope: "Global",
   visibility: "Everyone",
+  may_delete: true,
   title,
   ordinal: 1,
   message_version: 1,
@@ -92,7 +93,6 @@ vi.mock("../editing/useEditing", () => ({ useSpecificationEditing: () => stubs.e
 vi.mock("../collaboration/useSharing", () => ({
   useSharing: () => ({ sharing: null, reload: () => undefined }),
 }));
-vi.mock("./useProjectJoined", () => ({ useProjectJoined: () => false }));
 vi.mock("../composer/useDiscussionDrafts", async () => {
   const { useMemo, useState } = await import("react");
   return {
@@ -142,6 +142,7 @@ const composerState: ComposerState = {
   send_unavailable: null,
   agent_mode_unavailable: null,
   offers_visibility_choice: false,
+  audience: "Solo",
   turn_run_id: null,
 };
 

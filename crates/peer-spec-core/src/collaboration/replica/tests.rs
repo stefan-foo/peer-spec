@@ -684,6 +684,13 @@ fn only_the_host_deletes_a_shared_discussion() {
     replica.joined();
     let (conversation, _) = replica.host_discussion();
     let conversation = conversation.to_string();
+    assert!(
+        !replica
+            .app
+            .read_conversation(&conversation)
+            .unwrap()
+            .may_delete
+    );
     assert!(matches!(
         replica.app.preview_discussion_deletion(&conversation),
         Err(crate::WorkbenchError::Conflict(_))
@@ -719,8 +726,8 @@ fn a_viewer_post_is_rejected_locally_and_never_sent() {
 }
 
 /// SCN-350 and SCN-351 on a guest: an "Only me" discussion of a joined specification is never
-/// sent to the host, its composer offers Ask only, and an Edit submission is refused with the
-/// typed error, posting nothing.
+/// sent to the host, its composer offers Ask only, an Edit submission is refused with the typed
+/// error, posting nothing, and the guest may delete it.
 #[test]
 fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
     use crate::agent::{SubmitMode, SubmitRequest};
@@ -784,6 +791,21 @@ fn a_guests_only_me_discussion_stays_local_and_refuses_edits() {
     assert_eq!(app.read_draft(&reply.id).unwrap().body, "Change the scope");
     assert!(!replica.follow());
     assert!(replica.outbox().is_empty());
+    assert_eq!(
+        app.composer_state(&posted.conversation_id)
+            .unwrap()
+            .audience,
+        crate::conversations::DiscussionAudience::Solo
+    );
+    assert!(
+        app.read_conversation(&posted.conversation_id)
+            .unwrap()
+            .may_delete
+    );
+    assert!(
+        app.preview_discussion_deletion(&posted.conversation_id)
+            .is_ok()
+    );
 }
 
 /// Binds the fixture's specification as an active Editor's replica of a new session.

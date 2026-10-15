@@ -687,6 +687,11 @@ export type ComposerState = {
 	 */
 	offers_visibility_choice: boolean,
 	/**
+	 *  Who reads the discussion besides you ([`Workbench::audience`]): decides the tag a new
+	 *  message starts with, whether a stale tag is flagged and whether typing is reported.
+	 */
+	audience: DiscussionAudience,
+	/**
 	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
 	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
 	 *  the job it queued; `None` when none runs.
@@ -817,6 +822,11 @@ export type Conversation = {
 	resolved: boolean,
 	/**  Global committed message order; absent until the first posted message. */
 	latest_message_ordinal: number | null,
+	/**
+	 *  This person may delete the discussion: every discussion except one visible to everyone
+	 *  of a joined specification or its project, which is the host's.
+	 */
+	may_delete: boolean,
 };
 
 /**
@@ -981,6 +991,22 @@ export type DiscussionAttention =
  */
 "QueuePaused";
 
+/**
+ *  Who reads a discussion's messages besides you: decides the tag a new message starts with
+ *  (SPEC-018 REQ-114.4, REQ-116.2) and whether typing is reported.
+ */
+export type DiscussionAudience = 
+/**
+ *  Only you: a project discussion, a specification that is neither shared now nor joined,
+ *  or a discussion only you can see.
+ */
+"Solo" | 
+/**
+ *  Other people too: a discussion visible to everyone of a specification that is shared now
+ *  or joined.
+ */
+"Shared";
+
 /**  Behavior for the next explicit submission; restoring this value never starts an agent. */
 export type DiscussionComposerMode = "comment" | "ask" | "agent";
 
@@ -1128,6 +1154,8 @@ export type DiscussionSummary = {
 	scope: DiscussionScope,
 	/**  Who can read the discussion: an owner-only one shows a lock (REQ-116.2). */
 	visibility: DiscussionVisibility,
+	/**  This person may delete the discussion ([`super::Conversation::may_delete`]). */
+	may_delete: boolean,
 	title: string,
 	/**  Creation order of the discussion. */
 	ordinal: number,
@@ -2481,6 +2509,10 @@ export type ProposalOrigin =
 export type ProposalOverview = {
 	/**  The first affected file; a rename by its new path. */
 	relative_path: string,
+	/**  How the first affected file changes. */
+	kind: ProposalOverviewKind,
+	/**  The affected files, a rename counted once. */
+	file_count: number,
 	/**
 	 *  The headings above the first change of a modified Markdown file, outermost first. Empty
 	 *  for a change before the first heading, a whole-file change and source text.
@@ -2499,6 +2531,13 @@ export type ProposalOverview = {
 	 */
 	excerpt: ProposalDiffRow[],
 };
+
+/**  How the first file of a change card changes. */
+export type ProposalOverviewKind = "Modified" | "Added" | "Deleted" | 
+/**  Renamed from `from`. */
+{ Renamed: {
+	from: string,
+} };
 
 /**
  *  One proposal as the interface shows it: the retained or current evidence plus every derived

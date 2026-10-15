@@ -1,15 +1,6 @@
 import { type CSSProperties, type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import {
-  Button,
-  Icon,
-  InlineNotice,
-  type MenuAction,
-  MenuButton,
-  useFocusAfterBusy,
-  useMinuteClock,
-} from "../../components";
-import { startOfLocalDay } from "../../components/localTime";
+import { Button, Icon, InlineNotice, type MenuAction, MenuButton, useFocusAfterBusy } from "../../components";
 import { useOpenDocument } from "../../app/OpenDocuments";
 import type { Conversation, DiscussionAnchor, Message } from "../../generated/bindings";
 import { retryMessage } from "../../ipc/collaboration";
@@ -26,6 +17,7 @@ import { openReference } from "../../ipc/references";
 
 import { ContentSurface } from "../reader/ContentSurface";
 import { FindBar, type FindTarget } from "../reader/FindBar";
+import { copyFrameText } from "../reader/frameCopy";
 import { type ReaderControls, useReaderControls } from "../reader/ReaderControls";
 import { transcriptKey } from "../reader/readerState";
 import { readingColumnWidth } from "../reader/readingPresentation";
@@ -220,7 +212,7 @@ export function DiscussionThread({
   }, [title, onTitle]);
 
   // The messages keep their identity across a reading that found no change, so the transcript is
-  // rendered again only when a message did, or when a new day changes what "today" means.
+  // rendered again only when a message did.
   const messages = transcript?.messages;
   const sharing = useSharing(specificationId).sharing;
   const replica = sharing?.replica ?? null;
@@ -238,11 +230,9 @@ export function DiscussionThread({
           },
         },
   );
-  const now = useMinuteClock();
-  const day = startOfLocalDay(now.getTime());
   // People, avatars and person colours appear only in a specification that is shared or joined (REQ-113.6).
   const shared = sharing !== null && isCollaborating(sharing.share, replica);
-  const ownPin = useOwnKeyPin(shared ? specificationId : null);
+  const ownPin = useOwnKeyPin();
   const participants = useMemo(
     () => (!shared || messages === undefined ? [] : transcriptParticipants(messages)),
     [shared, messages],
@@ -256,13 +246,13 @@ export function DiscussionThread({
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, new Date(day), workLines, proposals.messageSpans, shared, {
+            markup: transcriptMarkup(messages, workLines, proposals.messageSpans, shared, {
               waiting: waiting === null ? null : { elapsed: waiting.elapsed },
               reasoning,
               ownPin,
             }),
           },
-    [selectedId, messages, day, workLines, reasoning, waiting, proposals.messageSpans, shared, ownPin],
+    [selectedId, messages, workLines, reasoning, waiting, proposals.messageSpans, shared, ownPin],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -416,18 +406,10 @@ export function DiscussionThread({
 
   const copyDiscussion = () => {
     setActionFailure(null);
-    exportDiscussion(selectedId)
-      .then((markdown) => navigator.clipboard.writeText(markdown))
-      .then(() => {
-        setCopied(true);
-      })
-      .catch((error: unknown) => {
-        setActionFailure(
-          error instanceof Error && error.name === "NotAllowedError"
-            ? "The clipboard could not accept this discussion."
-            : `The discussion could not be copied: ${describeFailure(error)}`,
-        );
-      });
+    void copyFrameText("discussion", exportDiscussion(selectedId)).then((failure) => {
+      if (failure === null) setCopied(true);
+      else setActionFailure(failure);
+    });
   };
 
   const openInWindow = () => {
@@ -486,7 +468,7 @@ export function DiscussionThread({
           },
         ]
       : []),
-    ...(discussions.canDelete
+    ...(conversation?.may_delete === true
       ? [
           {
             label: "Delete…",
@@ -522,11 +504,7 @@ export function DiscussionThread({
         panel={panel}
         participants={
           shared && participants.length > 0 ? (
-            <ThreadParticipants
-              participants={participants}
-              specificationId={specificationId}
-              ownPin={ownPin}
-            />
+            <ThreadParticipants participants={participants} specificationId={specificationId} />
           ) : undefined
         }
         title={

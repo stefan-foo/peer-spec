@@ -166,15 +166,16 @@ pub(super) fn freeze(
     specification_id: &str,
     asking: conversations::DiscussionVisibility,
 ) -> Result<Snapshot, WorkbenchError> {
-    let mut query = connection.prepare(
+    let mut query = connection.prepare(&format!(
         "SELECT c.id FROM conversations c WHERE c.specification_id=?1 AND c.resolved=0
-         AND (?2='only_me' OR c.visibility='everyone')
+         AND (?2 OR {})
          AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
          ORDER BY c.ordinal LIMIT 101",
-    )?;
+        conversations::VISIBLE_TO_EVERYONE
+    ))?;
     let ids = query
         .query_map(
-            rusqlite::params![specification_id, asking.as_str()],
+            rusqlite::params![specification_id, !asking.leaves_device()],
             |row| row.get::<_, String>(0),
         )?
         .collect::<Result<Vec<_>, _>>()?;

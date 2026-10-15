@@ -229,6 +229,10 @@ pub struct ProposalFilePresentation {
 pub struct ProposalOverview {
     /// The first affected file; a rename by its new path.
     pub relative_path: String,
+    /// How the first affected file changes.
+    pub kind: ProposalOverviewKind,
+    /// The affected files, a rename counted once.
+    pub file_count: u64,
     /// The headings above the first change of a modified Markdown file, outermost first. Empty
     /// for a change before the first heading, a whole-file change and source text.
     pub section: Vec<String>,
@@ -240,6 +244,19 @@ pub struct ProposalOverview {
     /// and added rows, the first lines of an added (`Added`), deleted (`Removed`) or renamed
     /// (`Context`) file.
     pub excerpt: Vec<ProposalDiffRow>,
+}
+
+/// How the first file of a change card changes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub enum ProposalOverviewKind {
+    Modified,
+    Added,
+    Deleted,
+    /// Renamed from `from`.
+    Renamed {
+        from: String,
+    },
 }
 
 /// The change card of `files` (in proposal order); `None` without files.
@@ -257,18 +274,30 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
     let first = *shown.first()?;
     let (mut added, mut removed) = (0, 0);
     for file in &shown {
-        for row in file_rows(file) {
-            match row.kind {
-                ProposalDiffRowKind::Added => added += 1,
-                ProposalDiffRowKind::Removed => removed += 1,
-                ProposalDiffRowKind::Context => {}
+        match file.kind {
+            EntryKind::Modified => {
+                for row in file.blocks.iter().flat_map(|block| &block.rows) {
+                    match row.kind {
+                        ProposalDiffRowKind::Added => added += 1,
+                        ProposalDiffRowKind::Removed => removed += 1,
+                        ProposalDiffRowKind::Context => {}
+                    }
+                }
             }
+            // A rename changes no line.
+            EntryKind::Added if file.renamed_from.is_some() => {}
+            EntryKind::Added => added += line_count(file.after_source.as_deref()),
+            EntryKind::Deleted => removed += line_count(file.before_source.as_deref()),
         }
     }
     let excerpt = match first.kind {
-        EntryKind::Modified => file_rows(first)
+        EntryKind::Modified => first
+            .blocks
+            .iter()
+            .flat_map(|block| &block.rows)
             .filter(|row| row.kind != ProposalDiffRowKind::Context)
             .take(MAXIMUM_EXCERPT_ROWS)
+            .cloned()
             .collect(),
         EntryKind::Added | EntryKind::Deleted => {
             whole_file_rows(first).take(MAXIMUM_EXCERPT_ROWS).collect()
@@ -285,8 +314,16 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
         }
         _ => Vec::new(),
     };
+    let kind = match (first.kind, &first.renamed_from) {
+        (EntryKind::Modified, _) => ProposalOverviewKind::Modified,
+        (EntryKind::Added, Some(from)) => ProposalOverviewKind::Renamed { from: from.clone() },
+        (EntryKind::Added, None) => ProposalOverviewKind::Added,
+        (EntryKind::Deleted, _) => ProposalOverviewKind::Deleted,
+    };
     Some(ProposalOverview {
         relative_path: first.relative_path.clone(),
+        kind,
+        file_count: shown.len() as u64,
         section,
         added,
         removed,
@@ -294,14 +331,9 @@ pub fn overview(files: &[ProposalFile]) -> Option<ProposalOverview> {
     })
 }
 
-/// Every row a file contributes to its counts: a modified file's block rows (each block holds all
-/// of its changed rows), every line of an added or deleted file, none of a rename.
-fn file_rows(file: &ProposalFile) -> Box<dyn Iterator<Item = ProposalDiffRow> + '_> {
-    match file.kind {
-        EntryKind::Modified => Box::new(file.blocks.iter().flat_map(|block| block.rows.clone())),
-        EntryKind::Added if file.renamed_from.is_some() => Box::new(std::iter::empty()),
-        EntryKind::Added | EntryKind::Deleted => Box::new(whole_file_rows(file)),
-    }
+/// The lines of a whole added or deleted file, as [`whole_file_rows`] splits them.
+fn line_count(source: Option<&str>) -> u64 {
+    source.unwrap_or_default().split_inclusive('\n').count() as u64
 }
 
 /// The lines of a whole-file change: an added file's after source, a deleted file's before

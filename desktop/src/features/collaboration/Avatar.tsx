@@ -29,7 +29,7 @@ export function Avatar({ entry }: { entry: AvatarEntry }): ReactElement {
       role="img"
       aria-label={tooltip}
       title={tooltip}
-      data-connected={entry.connected || undefined}
+      data-connected={entry.connected ?? undefined}
       data-self={entry.isSelf || undefined}
       style={personStyle(entry.color)}
     >
@@ -79,7 +79,7 @@ function AvatarButton({ entry }: { entry: AvatarEntry }): ReactElement {
         aria-expanded={open}
         aria-label={avatarTooltip(entry)}
         title={open ? undefined : avatarTooltip(entry)}
-        data-connected={entry.connected || undefined}
+        data-connected={entry.connected ?? undefined}
         data-self={entry.isSelf || undefined}
         style={personStyle(entry.color)}
         onClick={() => {

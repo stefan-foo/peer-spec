@@ -12,8 +12,7 @@ import {
 } from "./collaborationModel";
 import { PeopleWithAccess, PendingRequests } from "./ShareSections";
 import { type InviteCopy, type ShareActions, useShareActions } from "./useShareActions";
-import { usePresence } from "./usePresence";
-import { useDisplayName, useOwnKeyPin, useSharing } from "./useSharing";
+import { useDisplayName, useSharing } from "./useSharing";
 
 import "./collaboration.css";
 
@@ -39,7 +38,6 @@ export function ShareDialog({
 }): ReactElement {
   const { sharing, reload } = useSharing(specification.id);
   const displayName = useDisplayName();
-  const ownPin = useOwnKeyPin(specification.id);
   const share = sharing?.share ?? null;
   const stage = shareStage(share);
   const actions = useShareActions(specification.id, reload);
@@ -70,14 +68,7 @@ export function ShareDialog({
           <PausedShare specificationId={specification.id} busy={busy} run={run} onClose={onClose} />
         )}
         {share !== null && stage === "active" && (
-          <ActiveShare
-            specificationId={specification.id}
-            share={share}
-            hostName={displayName.saved ?? "You"}
-            ownPin={ownPin}
-            actions={actions}
-            onClose={onClose}
-          />
+          <ActiveShare specificationId={specification.id} share={share} actions={actions} onClose={onClose} />
         )}
         {failure !== null && <InlineNotice>{failure}</InlineNotice>}
       </div>
@@ -280,21 +271,15 @@ function PausedShare({
 function ActiveShare({
   specificationId,
   share,
-  hostName,
-  ownPin,
   actions,
   onClose,
 }: {
   specificationId: string;
   share: ShareStatus;
-  hostName: string;
-  /** This device's key pin, which colours the owner's avatar. */
-  ownPin: string | null;
   actions: ShareActions;
   onClose: () => void;
 }): ReactElement {
   const { busy, run } = actions;
-  const presence = usePresence(specificationId);
   const [confirmingStop, setConfirmingStop] = useState(false);
   const [copied, setCopied] = useState<InviteCopy | null>(null);
   const copyInvite = () => {
@@ -305,11 +290,9 @@ function ActiveShare({
   return (
     <div className="share-active">
       <PeopleWithAccess
-        hostName={hostName}
-        ownPin={ownPin}
+        specificationId={specificationId}
         hostConnected
         people={share.people}
-        presence={presence}
         busy={busy}
         onRole={actions.changeRole}
         onRemove={actions.remove}

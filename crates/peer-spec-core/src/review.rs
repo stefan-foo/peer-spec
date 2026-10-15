@@ -23,7 +23,7 @@ pub use creation::{
 pub use presentation::{
     DecisionAvailability, DecisionBlocker, InlinePassage, InlinePlacement, InlineUnplacedReason,
     MAXIMUM_EXCERPT_ROWS, MAXIMUM_INLINE_PASSAGES, ProposalDecisions, ProposalFilePresentation,
-    ProposalOverview, ProposalPresentation, ProposalTranscriptPlacement,
+    ProposalOverview, ProposalOverviewKind, ProposalPresentation, ProposalTranscriptPlacement,
 };
 pub use revert::Revertibility;
 use rusqlite::{OptionalExtension, params};

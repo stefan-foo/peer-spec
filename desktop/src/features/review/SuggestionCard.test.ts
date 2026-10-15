@@ -27,6 +27,8 @@ function card(options: { mayDecide: boolean; rows?: ProposalDiffRow[]; section?:
     may_decide: options.mayDecide,
     overview: {
       relative_path: "requirements.md",
+      kind: "Modified" as const,
+      file_count: 1,
       section: options.section ?? [],
       added: rows.filter((row) => row.kind === "Added").length,
       removed: rows.filter((row) => row.kind === "Removed").length,

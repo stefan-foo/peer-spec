@@ -471,14 +471,19 @@ describe("Copy controls", () => {
     rendererWindow.peerSpecPostToHost = post;
     try {
       const instant = new Date(Date.now() - 5 * 60_000).toISOString();
-      await render(
+      const markup =
         '<pre data-ps-source="0"><code>let answer = 42;</code></pre>' +
-          '<section class="discussion-transcript"><article id="message-m1" class="discussion-message is-own">' +
-          '<div class="discussion-bubble"><div class="discussion-message-body"><p>Hi</p></div></div>' +
-          `<div class="discussion-message-actions"><time class="discussion-message-time" datetime="${instant}" title="Full"></time></div>` +
-          "</article></section>",
-      );
-      // The time reads relative to now; the button adds no text to the block it copies.
+        '<section class="discussion-transcript"><article id="message-m1" class="discussion-message is-own">' +
+        '<div class="discussion-bubble"><div class="discussion-message-body"><p>Hi</p></div></div>' +
+        `<div class="discussion-message-actions"><time class="discussion-message-time" datetime="${instant}" title="Full"></time></div>` +
+        "</article></section>";
+      await render(markup);
+      // The time reads relative to now once the message's row shows; the button adds no text to the block it copies.
+      expect(renderedElement("time.discussion-message-time").textContent).toBe("");
+      renderedElement("article").dispatchEvent(new Event("pointerenter"));
+      expect(renderedElement("time.discussion-message-time").textContent).toBe("5 minutes ago");
+      // A render words the message whose row showed last at once, as the pointer may rest on it.
+      await render(markup);
       expect(renderedElement("time.discussion-message-time").textContent).toBe("5 minutes ago");
       expect(renderedElement("pre").textContent).toBe("let answer = 42;");
 

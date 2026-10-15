@@ -10,7 +10,7 @@ import { CollaborationControls } from "./CollaborationControls";
 const hooks = vi.hoisted(() => ({
   collaborationEnabled: vi.fn(),
   codeContext: vi.fn(),
-  displayName: vi.fn(),
+  savedDisplayName: vi.fn(),
   ownKeyPin: vi.fn(),
   sharing: vi.fn(),
   presence: vi.fn(),
@@ -37,7 +37,7 @@ vi.mock("./JoinRequests", () => ({ useJoinRequests: hooks.joinRequests }));
 vi.mock("./useSharing", () => ({
   useCollaborationEnabled: hooks.collaborationEnabled,
   useCodeContext: hooks.codeContext,
-  useDisplayName: hooks.displayName,
+  useSavedDisplayName: hooks.savedDisplayName,
   useOwnKeyPin: hooks.ownKeyPin,
   useSharing: hooks.sharing,
 }));
@@ -108,12 +108,7 @@ beforeEach(() => {
     peopleShown: () => () => undefined,
   });
   hooks.ownKeyPin.mockReturnValue(null);
-  hooks.displayName.mockReturnValue({
-    saved: "Alex",
-    suggestion: "Alex",
-    loaded: true,
-    save: vi.fn(),
-  });
+  hooks.savedDisplayName.mockReturnValue("Alex");
   sharingWith(active);
 });
 

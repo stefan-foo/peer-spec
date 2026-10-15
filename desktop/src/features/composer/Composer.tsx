@@ -27,7 +27,6 @@ import {
   sendAdvice,
   steersTurn,
 } from "./composerAdvice";
-import { isCollaborating } from "../collaboration/collaborationModel";
 import { type Sharing, useSharing } from "../collaboration/useSharing";
 import {
   type Addressed,
@@ -40,9 +39,7 @@ import {
 } from "./agentAddressing";
 import {
   type AgentAction,
-  type ComposerAudience,
   bringsAgentIn,
-  composerAudience,
   editUnavailableWording,
   isTagStale,
   sendLabel,
@@ -140,42 +137,42 @@ export function Composer({
   useEffect(() => {
     if (specificationId === null && snapshot.loaded && snapshot.mode === "comment") session.setMode("ask");
   }, [specificationId, snapshot.loaded, snapshot.mode, session]);
-  // Who reads the discussion decides the tag a new message starts with (REQ-114.4); unknown until read.
+  // Who reads the discussion besides you, from the core (REQ-114.4); only you until it is read.
+  const audience = snapshot.state?.audience ?? "Solo";
+  // A joined specification's replica names the people a message can address.
   const ownSharing = useSharing(sharing === undefined ? specificationId : null).sharing;
   const shown = sharing === undefined ? ownSharing : sharing;
   const sharingRead = shown?.specificationId === specificationId ? shown : null;
-  const audience: ComposerAudience | null =
-    specificationId === null
-      ? "solo"
-      : composerAudience(
-          snapshot.draft.visibility,
-          sharingRead === null ? null : isCollaborating(sharingRead.share, sharingRead.replica),
-        );
   const tag = tagOfMode(snapshot.mode, snapshot.untaggedAction);
   const messages = transcript ?? noMessages;
   const evidence = useMemo(() => transcriptEvidence(messages), [messages]);
-  const stale = isTagStale(tag, audience ?? "solo", evidence, snapshot.tagAcknowledged);
+  const stale = isTagStale(tag, audience, evidence, snapshot.tagAcknowledged);
   const agentTokenPresent = hasAgentToken(snapshot.projection);
   const replica = sharingRead?.replica ?? null;
   const peopleShown = useMemo(
-    () => (audience === "shared" ? addressablePeople(messages, replica) : []),
+    () => (audience === "Shared" ? addressablePeople(messages, replica) : []),
     [audience, messages, replica],
   );
   const { people, failure: peopleFailure } = useAddressablePeople(peopleShown);
   const activeRunId = snapshot.activeRunId;
-  useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "shared");
+  useTypingReport(specificationId, conversationId, snapshot.projection.text, audience === "Shared");
 
   useEffect(() => (onPosted === undefined ? undefined : session.handlePosted(onPosted)), [session, onPosted]);
 
   // The core's answer follows what it depends on: the discussion, the specification’s editing
-  // state, the turn in progress, and the models the provider advertises.
+  // state and sharing, the turn in progress, and the models the provider advertises.
   useEffect(() => {
     session.requestState();
     const refresh = () => {
       session.requestState();
     };
     const unsubscribe = [
-      ...(specificationId === null ? [] : [cache.subscribe(entityKeys.editing(specificationId), refresh)]),
+      ...(specificationId === null
+        ? []
+        : [
+            cache.subscribe(entityKeys.editing(specificationId), refresh),
+            cache.subscribe(entityKeys.sharing(specificationId), refresh),
+          ]),
       ...(conversationId === null ? [] : [cache.subscribe(entityKeys.conversation(conversationId), refresh)]),
       ...(activeRunId === null ? [] : [cache.subscribe(entityKeys.run(activeRunId), refresh)]),
     ];
@@ -250,7 +247,7 @@ export function Composer({
       return;
     }
     session.acknowledgeTag(evidence.newest);
-    void session.submit("default", bringsAgentIn(tag, audience ?? "solo", evidence, agentTokenPresent));
+    void session.submit("default", bringsAgentIn(tag, audience, evidence, agentTokenPresent));
   };
   const steer = () => {
     if (steerable) void session.submit("steer");

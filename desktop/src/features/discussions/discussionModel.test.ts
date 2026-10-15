@@ -48,6 +48,7 @@ const summary = (overrides: Partial<DiscussionSummary>): DiscussionSummary => ({
   project_id: null,
   scope: "Inline",
   visibility: "Everyone",
+  may_delete: true,
   title: "t",
   ordinal: 1,
   message_version: 1,
@@ -186,11 +187,8 @@ describe("transcriptParticipants", () => {
     const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
     expect(
       transcriptParticipants([{ person: jana }, { person: me }, { person: jana }, { person: me }]).map(
-        ({ person, name }) => [person.id, name],
+        (person) => person.id,
       ),
-    ).toEqual([
-      ["p-jana", "Jana"],
-      ["self", "You"],
-    ]);
+    ).toEqual(["p-jana", "self"]);
   });
 });
