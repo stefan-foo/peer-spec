@@ -63,17 +63,13 @@ function sidebarDot(window) {
 const THREAD = PANEL_THREAD;
 
 /**
- * Runs the guest title bar's Reconnect or Leave: a button, or an item of the Sharing actions menu
- * when the bar is narrower than 1000 px (the open Discussions panel narrows it; TitleBar.css).
+ * Runs the guest title bar's Reconnect (the button beside the trigger while the link is paused or
+ * left) or Leave (a button of the guest popover that the trigger opens).
  */
 async function guestAction(window, label) {
-  const inline = await window.evaluate(`(() => {
-    const group = document.querySelector(".shared-actions-inline");
-    return group !== null && getComputedStyle(group).display !== "none";
-  })()`);
-  if (inline) return window.clickByName(label, { role: "button" });
-  await window.clickByName("Sharing actions", { role: "button" });
-  return window.clickByName(label, { role: "menuitem" });
+  if (label === "Reconnect") return window.clickByName(label, { role: "button" });
+  await window.click("[data-guest-trigger]");
+  return window.clickByName(label, { role: "button" });
 }
 
 /** Types `text` into the composer inside `scope` and sends it as a comment, so posting needs no agent. */
@@ -198,10 +194,10 @@ export async function run(app) {
     await choose(host, POPOVER, "Role for Anna", "commenter");
     await host.click(`${POPOVER} .share-request-actions button[data-variant="prominent"]`);
 
-    // Guest: joined, the specification opens with "Shared by Alex" and the avatar row.
+    // Guest: joined, the specification opens with the trigger "Shared by Alex".
     await guest.waitUntil("the guest to be joined and connected", async () => {
       const group = await sharingGroup(guest);
-      return group?.link === "Connected" && group.sharedBy?.includes("Shared by Alex");
+      return group?.link === "Connected" && group.triggerLabel?.includes("Shared by Alex");
     }, { timeout: 60_000 });
     await guest.screenshot("04-guest-joined");
     // A document shown adds the presentation tools: the sharing group must still fit the bar.
@@ -210,7 +206,14 @@ export async function run(app) {
     await guest.screenshot("04b-guest-document");
     await assertTitleBarFits(guest, "in the guest's window with a document");
     const guestGroup = await sharingGroup(guest);
-    if (!guestGroup.buttons.includes("Leave")) throw new StepFailure(`The guest's title bar offers ${JSON.stringify(guestGroup.buttons)}; expected Leave.`);
+    if (!guestGroup.triggerLabel?.includes("Shared by Alex")) throw new StepFailure(`The guest's trigger says ${JSON.stringify(guestGroup.triggerLabel)}; expected Shared by Alex.`);
+    await guest.click("[data-guest-trigger]");
+    await guest.waitForSelector(".guest-popover");
+    await guest.screenshot("04c-guest-popover");
+    const offered = await guest.evaluate(`[...document.querySelectorAll(".guest-popover button")].map((button) => button.textContent)`);
+    if (!offered.includes("Leave")) throw new StepFailure(`The guest popover offers ${JSON.stringify(offered)}; expected Leave.`);
+    await guest.press("Escape");
+    await guest.waitUntil("the guest popover to close", () => guest.evaluate(`document.querySelector(".guest-popover") === null`));
 
     // Host: the badge, the dot and the request leave; Anna is a person with access, connected.
     await host.waitUntil("the Share button to lose its badge", async () => (await shareButton(host))?.badge === null, { timeout: 30_000 });

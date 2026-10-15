@@ -213,8 +213,11 @@ export function inRowOrder<Entry extends Pick<AvatarEntry, "isSelf" | "connected
   return [...entries].sort((first, second) => rank(first) - rank(second));
 }
 
+/** A person of a joined specification: their avatar and the role the core gave them (the host is the Owner). */
+export type GuestPerson = AvatarEntry & { role: ReplicaRole };
+
 /**
- * The avatar row of a joined specification in {@link inRowOrder}: the host first among the people
+ * The people of a joined specification in {@link inRowOrder}: the host first among the people
  * connected (or not), as the core lists them, and the person themselves last. Who is
  * connected and which file they view come from `presence`, which is `null` while the link is not
  * connected, so then nobody shows as connected. The person themselves is named `selfName` and coloured
@@ -225,18 +228,21 @@ export function guestAvatars(
   presence: PresenceStatus | null,
   selfName: string | null,
   ownPin: string | null,
-): AvatarEntry[] {
+): GuestPerson[] {
   return inRowOrder(
     replica.people.map((entry) => {
       const present = presentPerson(presence, { isSelf: entry.person.is_self, pin: entry.pin });
-      return personRefAvatar(
-        entry.person,
-        entry.pin,
-        selfName,
-        ownPin,
-        present !== null,
-        present?.open_file ?? null,
-      );
+      return {
+        ...personRefAvatar(
+          entry.person,
+          entry.pin,
+          selfName,
+          ownPin,
+          present !== null,
+          present?.open_file ?? null,
+        ),
+        role: entry.role,
+      };
     }),
   );
 }
@@ -255,6 +261,24 @@ export function linkLabel(link: ReplicaLinkStatus): string {
       return "Left";
     case "Ended":
       return "Sharing ended";
+  }
+}
+
+/** What a link state means for the person, as the guest popover says it under the host's name. */
+export function linkNote(link: ReplicaLinkStatus): string {
+  if (typeof link === "object")
+    return `Trying to reach the host again (attempt ${String(link.Reconnecting.attempt)}).`;
+  switch (link) {
+    case "Connecting":
+      return "Connecting to the host.";
+    case "Connected":
+      return "Connected to the host.";
+    case "Paused":
+      return "Not connected to the host. Reconnect to resume.";
+    case "Left":
+      return "You left. The copy stays readable.";
+    case "Ended":
+      return "Sharing ended. The copy stays readable.";
   }
 }
 

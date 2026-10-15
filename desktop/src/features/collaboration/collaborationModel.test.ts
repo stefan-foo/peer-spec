@@ -16,6 +16,7 @@ import {
   joinSettled,
   joinView,
   linkLabel,
+  linkNote,
   nameConflictText,
   personAvatar,
   shareStage,
@@ -243,6 +244,35 @@ describe("a joined specification's link", () => {
     expect(canLeave({ Reconnecting: { attempt: 1 } })).toBe(true);
     expect(canLeave("Left")).toBe(false);
     expect(canLeave("Ended")).toBe(false);
+  });
+
+  it("says in plain words what each state means for the person", () => {
+    expect(linkNote("Paused")).toBe("Not connected to the host. Reconnect to resume.");
+    expect(linkNote({ Reconnecting: { attempt: 2 } })).toBe("Trying to reach the host again (attempt 2).");
+    expect(linkNote("Ended")).toBe("Sharing ended. The copy stays readable.");
+  });
+
+  it("gives each guest person the role the core listed, the host as Owner", () => {
+    const replica = {
+      people: [
+        {
+          person: { id: "h", label: "Alex", is_self: false, pin: "h".repeat(64) },
+          pin: "h".repeat(64),
+          role: "Owner",
+          present: true,
+        },
+        {
+          person: { id: "s", label: "", is_self: true, pin: null },
+          pin: null,
+          role: "Viewer",
+          present: true,
+        },
+      ],
+    } as ReplicaStatus;
+    expect(guestAvatars(replica, null, null, null).map((person) => [person.name, person.role])).toEqual([
+      ["Alex", "Owner"],
+      ["You", "Viewer"],
+    ]);
   });
 
   it("hides the composer only from a Viewer of a joined specification", () => {
