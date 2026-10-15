@@ -561,3 +561,39 @@
     border-inline-start: 3px solid CanvasText;
   }
 }
+
+/*
+ * The change card of an outstanding suggestion in the transcript (SPEC-018 REQ-120): file and
+ * count above the first changed lines, decisions below. Colours come from the diff rows.
+ */
+.change-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.change-card-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  align-items: baseline;
+  font-size: var(--font-size-caption);
+}
+
+.change-card-file {
+  font-family: var(--font-family-mono);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.change-card-count {
+  margin-inline-start: auto;
+  font-family: var(--font-family-mono);
+  color: var(--color-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.change-card .proposal-diff {
+  min-height: 0;
+}
