@@ -88,8 +88,24 @@ describe("the avatar row", () => {
       {
         version: 3,
         people: [
-          { pin: "host", is_self: true, is_host: true, open_file: "requirements.md", repository: null },
-          { pin: "p1", is_self: false, is_host: false, open_file: "design.md", repository: null },
+          {
+            pin: "host",
+            is_self: true,
+            is_host: true,
+            open_file: "requirements.md",
+            repository: null,
+            activity: null,
+            typing: null,
+          },
+          {
+            pin: "p1",
+            is_self: false,
+            is_host: false,
+            open_file: "design.md",
+            repository: null,
+            activity: null,
+            typing: null,
+          },
         ],
       },
     );
@@ -124,8 +140,24 @@ describe("the avatar row", () => {
     const present = guestAvatars(replica, {
       version: 1,
       people: [
-        { pin: "h".repeat(64), is_self: false, is_host: true, open_file: "design.md", repository: null },
-        { pin: "s".repeat(64), is_self: true, is_host: false, open_file: null, repository: null },
+        {
+          pin: "h".repeat(64),
+          is_self: false,
+          is_host: true,
+          open_file: "design.md",
+          repository: null,
+          activity: null,
+          typing: null,
+        },
+        {
+          pin: "s".repeat(64),
+          is_self: true,
+          is_host: false,
+          open_file: null,
+          repository: null,
+          activity: null,
+          typing: null,
+        },
       ],
     });
     expect(present.map((entry) => [entry.connected, entry.openFile])).toEqual([

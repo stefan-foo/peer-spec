@@ -8,6 +8,7 @@ use super::binding;
 use super::outbox::Follower;
 use super::runtime::{Live, LiveStatus, PresenceIdentities};
 use super::sink::Sink;
+use crate::collaboration::activity;
 use crate::collaboration::discovery::{Browser, InterfacePolicy, JoinModeHint};
 use crate::collaboration::enrollment::{DenyReason, DisplayName};
 use crate::collaboration::guest::{self, JoinError, JoinRequest, JoinTimings, ReplicaLink};
@@ -396,7 +397,55 @@ pub(super) fn start_live(
     }
     // The first read may have run before the replica was live.
     workbench.core.replicas().refresh_code(session);
+    seed_activity(workbench, session);
     Ok(())
+}
+
+/// Seeds the live replica's agent activity once from the store (SPEC-018 design §6), under the
+/// writer so no run publication interleaves. A failure is logged; the next run commit corrects
+/// the activity.
+fn seed_activity(workbench: &Workbench, session: WireUuid) {
+    let seeded = (|| -> Result<(), WorkbenchError> {
+        let state = workbench.core.writer()?;
+        let connection = &state.store.connection;
+        let mut version = None;
+        for (run_id, conversation_id, waiting_for_owner) in activity::active_turns(connection)? {
+            let turn = match activity::wire_discussion(&conversation_id) {
+                Some(discussion)
+                    if super::shared_replica_discussion(connection, session, &conversation_id)? =>
+                {
+                    Some(activity::Turn {
+                        discussion,
+                        waiting_for_owner,
+                    })
+                }
+                _ => None,
+            };
+            version = workbench
+                .core
+                .replicas()
+                .run_activity(session, &run_id, turn)
+                .or(version);
+        }
+        let specification = workbench
+            .core
+            .replicas()
+            .status(session)
+            .and_then(|status| status.specification.get().cloned());
+        if let (Some(version), Some(specification_id)) = (version, specification) {
+            state.publish(crate::ChangeKind::PresenceChanged {
+                specification_id,
+                version,
+            })?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = seeded {
+        crate::diagnostics_log::warning(
+            "replica",
+            format_args!("The agent activity could not be read: {error}"),
+        );
+    }
 }
 
 /// The join thread: pairing and admission, then the replica link.

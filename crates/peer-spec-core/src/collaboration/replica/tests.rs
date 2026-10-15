@@ -1183,6 +1183,8 @@ fn the_echo_of_own_presence_reads_and_announces_nothing() {
         member,
         file: Some(file.into()),
         repository: None,
+        activity: None,
+        typing: None,
     };
     let core = &replica.app.core;
     let notices = |after: u64| {
@@ -1236,6 +1238,8 @@ fn the_guest_presence_names_everyone_from_memory() {
         member,
         file: Some(file.into()),
         repository: None,
+        activity: None,
+        typing: None,
     };
     let person = |pin: &str, is_self: bool, is_host: bool, file: &str| PresencePerson {
         pin: KeyPin::parse(pin).unwrap(),
@@ -1243,6 +1247,8 @@ fn the_guest_presence_names_everyone_from_memory() {
         is_host,
         open_file: Some(file.into()),
         repository: None,
+        activity: None,
+        typing: None,
     };
     let latest_presence = |after: u64| {
         core.changes()
@@ -1331,4 +1337,45 @@ fn only_an_editor_decides_proposals_of_a_joined_specification() {
             "{role}"
         );
     }
+}
+
+/// SCN-352 on the guest (SPEC-018 T8): another person's agent turn is counted on from the age it
+/// arrived with; the same turn sent again with its newer age is no presence change, and its end
+/// is one.
+#[test]
+fn a_received_agent_turn_counts_on_locally_and_its_newer_age_is_no_change() {
+    let mut replica = Replica::new("editor");
+    replica.joined();
+    replica.sink.link_state(LinkState::Connected);
+    let discussion = uuid();
+    let host = |elapsed_ms: Option<u64>| PresenceEntry {
+        member: None,
+        file: None,
+        repository: None,
+        activity: elapsed_ms.map(|elapsed_ms| crate::collaboration::share::PresenceActivity {
+            discussion,
+            elapsed_ms,
+            waiting_for_owner: false,
+        }),
+        typing: None,
+    };
+    assert!(
+        replica
+            .sink
+            .status
+            .set_presence(vec![host(Some(10_000))])
+            .is_some()
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    let status = replica.sink.status.presence_status().unwrap();
+    let activity = status.people[0].activity.clone().unwrap();
+    assert_eq!(activity.discussion, discussion.to_string());
+    assert!(activity.elapsed_ms >= 10_300, "{activity:?}");
+    assert_eq!(
+        replica.sink.status.set_presence(vec![host(Some(10_350))]),
+        None
+    );
+    assert!(replica.sink.status.set_presence(vec![host(None)]).is_some());
+    let status = replica.sink.status.presence_status().unwrap();
+    assert_eq!(status.people[0].activity, None);
 }

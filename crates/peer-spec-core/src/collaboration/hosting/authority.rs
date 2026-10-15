@@ -183,6 +183,15 @@ impl ShareAuthority {
         lock(&self.access).get(pin).cloned()
     }
 
+    /// Whether the session discloses the discussion `conversation` now (and it is not deleted),
+    /// read from the committed view without copying it.
+    pub(super) fn discloses(&self, conversation: WireUuid) -> bool {
+        lock(&self.view)
+            .conversations
+            .get(&conversation)
+            .is_some_and(|viewed| !viewed.deleted)
+    }
+
     /// A copy of the committed session view.
     pub(super) fn view(&self) -> SessionView {
         lock(&self.view).clone()

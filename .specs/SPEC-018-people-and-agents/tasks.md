@@ -475,6 +475,75 @@ typing report, the cooking and typing lines.
   - Q4 waiting text.
 - Covers REQ-117, REQ-119 and REQ-114.7 (peers).
 
+Done 2026-10-15 (presence parts; the `addressed` wire part is not done, see below):
+
+- Wire: capability `presence-activity` (`hello.rs` `PRESENCE_ACTIVITY`, optional; the golden Hello now lists
+  `["presence","presence-activity"]`). `PresenceUpdate` and `PresenceEntry` gain `activity: { discussion, elapsed_ms,
+  waiting_for_owner }` and `typing: { discussion }`, both optional and omitted when absent (`share.rs`
+  `PresenceActivity`, `PresenceTyping`; `elapsed_ms` at most 2^53−1). Both sides strip them for a peer without the
+  capability (`for_peer`), so an older peer's strict decoder never sees them, and the host ignores them from such a
+  peer.
+- Host (`host.rs`): the host's and each member's turn are kept as `ActivityRecord { discussion, started_at,
+  waiting_for_owner }` on the monotonic clock and sent with their age; a resent age within 1 s is the same turn (no
+  presence change). Typing is a 5 s lease (`TYPING_LEASE`): every report renews it, only a change of discussion is a
+  presence change, and the share runtime's tick calls `HostSession::expire_typing` (an atomic check while no lease is
+  held). Guest (`guest.rs`): `ReplicaLink::set_presence_activity` / `set_presence_typing`; every typing report moves
+  the presence version so the renewal is sent, and an expired local lease is not sent.
+- Activity source (`collaboration/activity.rs`): `agent::persistence::publish_run` calls `activity::run_published`
+  after every run commit. With no live share or replica it returns at once; otherwise it maps a provider turn in
+  progress (`Preparing`, `Running`, `WaitingForAnswers` = waiting for its owner, `Applying`; a queued run is not one)
+  of a discussion turn (`DISCUSSION_TURN`) to its wire discussion, only where the share discloses it
+  (`ShareAuthority::discloses`, the view `disclosed_conversation` reads) or the replica received or submitted it
+  (`replica::shared_replica_discussion`: a `replica_sent` row without refusal). Every other turn is dropped there.
+  Turns are kept per run (`RunActivities`; the latest started one is shown) on the `ActiveShare` and on the replica's
+  `LiveStatus`; both are seeded once from the store under the writer when the share activates or the link starts.
+  The store has no start time for a run, so a seeded turn's age starts at the seed. Nothing is written to SQLite.
+- Typing: `Workbench::set_typing(specification_id, discussion: Option<String>)` (`None` ends typing, used after a
+  send), desktop command `set_typing` (permission `allow-set-typing`), `ipc/collaboration.ts` `setTyping`. Only a
+  disclosed (host) or shared (guest) discussion is reported; otherwise, and for a specification not shared now, it
+  reports nothing. The composer (`useTypingReport`, `typingReport.ts`) reports the first keystroke at once, then at
+  most every 3 s per discussion, and ends typing when the text empties or the composer leaves; never text.
+- Read model (binding change): `PresencePerson` gains `activity: PersonActivity { discussion, elapsed_ms,
+  waiting_for_owner } | null` and `typing: PersonTyping { discussion } | null`; `discussion` is the wire form
+  (lowercase) and `elapsed_ms` the age at the read (the guest adds the time since the state arrived). The FFI exposes
+  no presence, so nothing changed there.
+- UI: `PeerActivityLines` under the transcript (reads presence itself through `usePresenceReading`; ticks once a
+  second only while a turn counts): "‹Name›'s agent is cooking… 12 s", Q4 "‹Name›'s agent is waiting for ‹Name›",
+  "‹Name› is typing…", grey caption text, no icon. Names come from the share's or the replica's people by pin
+  ("Another person" for a pin not listed yet). `transcriptMarkup` labels every person's message to an agent by the
+  agent's owner ("Asked agent" / "Edit by agent" for your own, "Asked ‹Name›'s agent" / "Edit by ‹Name›'s agent"
+  otherwise) from `Message.addressed`.
+- Key pin on `PresenceEntry` (altitude suggestion): not done. Hosts without the capability still send entries
+  without pins, so the guest's member-to-pin bookkeeping (`PresenceIdentities`) would stay as a fallback: a second
+  path, not one fewer.
+- Not done, needs a decision: `addressed` on the shared message record. `MessagePosted` is a durable, hash-chained
+  event (`events.rs`: a record's identity is its exact bytes) decoded with `deny_unknown_fields`, so the host cannot
+  strip a field per peer, and an older replica would refuse such a record (`ReplicaFailure::Invalid`), against
+  REQ-122.2. Options: (a) a non-durable control message `{ message, action, owner pin }` sent only to capable peers
+  with the batches that hold the message, plus an optional field on the guest's `PostMessage` / `CreateDiscussion`
+  inputs (commands are not chained) sent only when the host negotiated the capability; (b) accept that older builds
+  cannot replay such logs (contradicts REQ-122.2); (c) a new event kind, on which an older replica pauses. Until then
+  others' labels render only where `Message.addressed` is set locally.
+- Tests: `presence_tests.rs` (a maximum state with activity and typing fits 8 KiB; exact bytes; stripping for an
+  older peer; an age beyond 2^53 refused), `hello_tests.rs` (the capability is used only when both offer it,
+  SCN-358), `host_tests.rs` (`agent_activity_travels_both_ways_and_leaves_with_the_member`, SCN-353;
+  `a_member_without_the_capability_gets_presence_without_activity`, SCN-358, with a peer sending an older Hello
+  through the test-only `guest::open_group_with_hello`; `the_host_clears_a_typing_lease_five_seconds_after_the_last_refresh`,
+  SCN-357), `guest_tests.rs` (`agent_activity_is_relayed_both_ways_and_ends_with_the_connection`), `hosting/tests.rs`
+  (`the_hosts_agent_turn_is_activity_only_in_a_disclosed_discussion`: a private turn is never shown, Q4, end, seed;
+  `the_host_types_only_in_a_disclosed_discussion`), `replica/tests.rs`
+  (`a_received_agent_turn_counts_on_locally_and_its_newer_age_is_no_change`), `activity_tests.rs`; vitest
+  `peerActivityModel.test.ts` (SCN-352 elapsed, Q4, typing, nothing without presence), `typingReport.test.ts`
+  (SCN-357: 20 s of typing gives 7 reports), `transcriptMarkup.test.ts` (SCN-346 for peers).
+- Validation run on Windows: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- collaboration:: agent::persistence`
+  (224 passed, 3 ignored) and, before formatting, `--lib -- agent:: wire:: presence` (429 passed); bindings
+  regenerated with `PEER_SPEC_UPDATE_DESKTOP_BINDINGS=1 pwsh scripts/test-core.ps1 -p peer-spec-desktop bindings`,
+  then `-p peer-spec-desktop --lib` (47 passed) and `-p peer-spec-ffi --lib` (4 passed); from `desktop/`,
+  `npm run typecheck`, `npx vitest run src/features/composer src/features/discussions src/features/collaboration src/app`
+  (55 files, 347 tests passed), eslint and prettier on the changed files. Not run: e2e and screenshots (the lines
+  need two apps and a running agent turn), a visual check in the rebuilt app, macOS suites
+  (`./scripts/build-app.sh`).
+
 ### T9 — Talking to another person's agent and steering (L)
 
 Owner: the core `discussions` read model (introduced agents), the policy (agent settings and the per-person

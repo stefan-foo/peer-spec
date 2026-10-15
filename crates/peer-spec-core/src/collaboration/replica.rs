@@ -100,6 +100,29 @@ pub(crate) fn owns_discussion(
     )?)
 }
 
+/// The session of the replica of `specification_id`, if it is joined (live or not).
+pub(crate) fn live_session_of(
+    connection: &Connection,
+    specification_id: &str,
+) -> Result<Option<WireUuid>, WorkbenchError> {
+    binding::session_of(connection, specification_id)
+}
+
+/// Whether the discussion `conversation_id` is shared in `session`: received from the host, or
+/// submitted to it and not refused. Any other discussion of a replica stays on this device, so
+/// its agent activity and typing are never sent (REQ-117.4).
+pub(crate) fn shared_replica_discussion(
+    connection: &Connection,
+    session: WireUuid,
+    conversation_id: &str,
+) -> Result<bool, WorkbenchError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM replica_sent WHERE session=?1 AND local_key=?2 AND refusal IS NULL)",
+        rusqlite::params![session.to_string(), binding::key::conversation(conversation_id)],
+        |row| row.get(0),
+    )?)
+}
+
 /// After a restart no replica is connected: every joining or active binding becomes `paused`
 /// until the person reconnects it ([`Workbench::reconnect_share`]). Runs when the store opens.
 pub(crate) fn pause_after_restart(connection: &Connection) -> Result<(), WorkbenchError> {

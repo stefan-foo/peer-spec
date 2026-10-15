@@ -133,6 +133,8 @@ describe("the people popover (REQ-111.2, .3, REQ-112.4)", () => {
       is_host: false,
       open_file: "design.md",
       repository: null,
+      activity: null,
+      typing: null,
     };
     const presence = { version: 1, people: [present] };
     expect(personMeta(jana, presence)).toBe("Editor · design.md");
@@ -147,7 +149,15 @@ describe("the people popover (REQ-111.2, .3, REQ-112.4)", () => {
 
 describe("readings that keep their object when nothing changed (SPEC-018 §7.7)", () => {
   it("compares presence by version and people", () => {
-    const person = { pin: "p", is_self: false, is_host: false, open_file: "a.md", repository: null };
+    const person = {
+      pin: "p",
+      is_self: false,
+      is_host: false,
+      open_file: "a.md",
+      repository: null,
+      activity: null,
+      typing: null,
+    };
     const presence = { version: 2, people: [person] };
     expect(samePresence(presence, structuredClone(presence))).toBe(true);
     expect(samePresence(presence, { ...presence, version: 3 })).toBe(false);

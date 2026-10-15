@@ -1,42 +1,54 @@
 // Project discussions (SPEC-014 D11, T5, SPEC-015 D6): Home's start composer with its project menu
-// and no mode control, the project's page (name, folder, a composer with the project fixed, its
+// and no agent tag, the project's page (name, folder, a composer with the project fixed, its
 // discussions) and a project discussion's thread on that page.
 
 import { StepFailure } from "../window.mjs";
 import { installFakeProvider } from "./fake-provider.mjs";
-import { FIXTURE_PROJECT_NAME } from "./fixture-project.mjs";
+import { FIXTURE_PROJECT_NAME, sendButton } from "./fixture-project.mjs";
 
 export const name = "project-discussions";
 export const description =
-  "check Send waits for a project on Home, add the project through the composer's Open project…, offer no mode control, post a message to the agent, find it on the project page, open it from the list, and keep an unsent draft across a restart";
+  "check Send waits for a project on Home, add the project through the composer's Open project…, offer no agent tag controls, post a message to the agent, find it on the project page, open it from the list, and keep an unsent draft across a restart";
 
 const HOME_ROW = "button.sidebar-home-row";
 const PROJECT_BUTTON = ".home-project-button";
 const START = ".home-start-composer";
-const SEND = `${START} button[aria-label^="Send"]`;
+const UNBOUND_SEND = `${START} button[aria-label="Send"]`;
+const AGENT_TAG_CONTROLS = '[aria-label="Agent action"], .composer-tag';
 const THREAD = "section.home-project-thread";
 const PROJECT_ROW = `[role=treeitem][aria-label^=${JSON.stringify(FIXTURE_PROJECT_NAME)}]`;
 const FIRST_COMMENT = "Which specification should come first?";
 const UNSENT = "An unsent thought about exports";
 
-/** Whether the start composer's Send is disabled, and what it says about why. */
-const sendState = (window) =>
-  window.evaluate(`(() => {
-    const send = document.querySelector(${JSON.stringify(SEND)});
+/**
+ * Whether the start composer's Send is disabled, and what it says about why. With no project chosen
+ * Send is the icon button naming its reason; with one it is the text button "Start with agent".
+ */
+const sendState = async (window) => {
+  const bound = await sendButton(window, START);
+  if (bound !== null) return { disabled: bound.disabled, label: bound.label, reason: null };
+  return window.evaluate(`(() => {
+    const send = document.querySelector(${JSON.stringify(UNBOUND_SEND)});
     if (send === null) return null;
     const reason = send.getAttribute("aria-describedby");
     return {
       disabled: send.disabled || send.getAttribute("aria-disabled") === "true",
+      label: send.getAttribute("aria-label"),
       reason: reason === null ? null : document.getElementById(reason)?.textContent ?? null,
     };
   })()`);
+};
 
 /** The start composer's field text. */
 const startText = (window) => window.evaluate(`document.querySelector(${JSON.stringify(`${START} textarea`)})?.value ?? null`);
 
-/** How many Message mode controls the start composer draws. */
-const modeControls = (window) =>
-  window.evaluate(`document.querySelectorAll(${JSON.stringify(`${START} [aria-label="Message mode"]`)}).length`);
+/** How many agent tag controls (chip, "@ Agent", Ask / Edit) the start composer draws. */
+const tagControls = (window) =>
+  window.evaluate(`(() => {
+    const root = document.querySelector(${JSON.stringify(START)});
+    return root.querySelectorAll(${JSON.stringify(AGENT_TAG_CONTROLS)}).length
+      + [...root.querySelectorAll("button")].filter((button) => button.textContent.trim() === "@ Agent").length;
+  })()`);
 
 /** The title of the Home or project page. */
 const pageTitle = (window) => window.evaluate(`document.querySelector("main.home .home-title")?.textContent ?? null`);
@@ -94,11 +106,13 @@ export async function run(app) {
   await window.waitUntil("the written text to move into the project's composer", async () =>
     (await startText(window))?.includes(FIRST_COMMENT) === true,
   );
-  // Everything typed on Home and on a project page goes to the agent (SPEC-015 D6): no mode control,
-  // and Send needs an agent.
-  if ((await modeControls(window)) !== 0) throw new StepFailure("The start composer offers a message mode.");
+  // Everything typed on Home and on a project page goes to the agent (SPEC-015 D6): no agent tag
+  // controls (the button reads "Start with agent"), and Send needs an agent.
+  if ((await tagControls(window)) !== 0) throw new StepFailure("The start composer offers agent tag controls.");
   await installFakeProvider(app, JSON.stringify({ answer: "I can answer from the project." }));
   await window.waitUntil("Send to be available", async () => (await sendState(window))?.disabled === false);
+  const startLabel = (await sendState(window)).label;
+  if (startLabel !== "Start with agent") throw new StepFailure(`The start composer's Send reads ${JSON.stringify(startLabel)}; expected "Start with agent".`);
   await window.screenshot("02-project-page-text-moved");
 
   // On Home the composer keeps the project; its menu lists it checked, then Open project…, and
@@ -139,9 +153,11 @@ export async function run(app) {
   const projectSelected = await window.evaluate(`document.querySelector(${JSON.stringify(PROJECT_ROW)})?.getAttribute("aria-selected") === "true"`);
   if (!projectSelected) throw new StepFailure("The project's row is not selected while its discussion is shown.");
   const threadModes = await window.evaluate(
-    `[...document.querySelectorAll(${JSON.stringify(`${THREAD} [role="radiogroup"][aria-label="Message mode"] [role="radio"]`)})].map((radio) => radio.textContent)`,
+    `[...document.querySelectorAll(${JSON.stringify(`${THREAD} [role="radiogroup"][aria-label="Agent action"] [role="radio"]`)})].map((radio) => radio.textContent)`,
   );
   if (!threadModes.includes("Edit")) throw new StepFailure("The project discussion's thread composer does not offer Edit.");
+  const threadTag = await window.evaluate(`document.querySelector(${JSON.stringify(`${THREAD} .composer-tag`)}) !== null && document.querySelector(${JSON.stringify(`${THREAD} button[aria-label="Remove agent tag"]`)}) === null`);
+  if (!threadTag) throw new StepFailure("A project discussion's composer should show the agent tag with no ✕ (it always addresses your agent).");
   await window.screenshot("04-project-thread");
 
   // Back to the project's page: the discussion is listed there, from the project's inbox.

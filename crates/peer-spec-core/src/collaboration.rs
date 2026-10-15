@@ -31,6 +31,7 @@
 //! on `mdns-sd`; the other modules on `protocol`, `storage` (the user key file), `rustls`, `ring`
 //! and `rcgen`; `host` and `guest` on the modules above except `discovery`. The future session
 //! runtime, storage and interface bindings will depend on this module, never the reverse.
+pub(crate) mod activity;
 pub mod code_context;
 pub mod discovery;
 pub mod enrollment;

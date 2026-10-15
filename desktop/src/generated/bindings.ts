@@ -2146,6 +2146,22 @@ export type PendingJoinCount = {
 	pending: number,
 };
 
+/**  A present person's agent turn as interfaces read it. */
+export type PersonActivity = {
+	/**
+	 *  The shared discussion's identity in wire form (lowercase); compare it with a local
+	 *  discussion identity without regard to letter case.
+	 */
+	discussion: string,
+	/**
+	 *  How long the turn has run at this read; interfaces count on locally from here
+	 *  (REQ-117.5).
+	 */
+	elapsed_ms: number,
+	/**  The agent waits for its owner's answer (Q4). */
+	waiting_for_owner: boolean,
+};
+
 /**  One person's code context in a shared specification. */
 export type PersonContext = {
 	/**
@@ -2186,6 +2202,12 @@ export type PersonRef = {
 	pin: string | null,
 };
 
+/**  The shared discussion a present person is typing in. */
+export type PersonTyping = {
+	/**  The discussion's identity in wire form, as in [`PersonActivity::discussion`]. */
+	discussion: string,
+};
+
 /**  One present person. */
 export type PresencePerson = {
 	/**
@@ -2199,6 +2221,13 @@ export type PresencePerson = {
 	open_file: string | null,
 	/**  Their code context (D16); `None` without one. */
 	repository: PresenceRepository | null,
+	/**
+	 *  Their agent's turn in a shared discussion (SPEC-018 REQ-117); `None` without one, and
+	 *  always `None` from a peer without the `presence-activity` capability.
+	 */
+	activity: PersonActivity | null,
+	/**  The shared discussion they are typing in (REQ-119.3). */
+	typing: PersonTyping | null,
 };
 
 /**
