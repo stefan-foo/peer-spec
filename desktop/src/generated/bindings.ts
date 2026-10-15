@@ -693,6 +693,13 @@ export type ComposerPreferences = {
 	model: InlineChatDefaults | null,
 	/**  None follows app settings; an explicit choice survives changes to those defaults. */
 	automatically_apply_edits?: boolean | null,
+	/**
+	 *  The action of a request for another person's agent that the draft holds (SPEC-018
+	 *  REQ-115.2). Such a draft is stored as a plain message (`mode` `Comment`), so the choice
+	 *  has no other place to survive a restart. `None` is Ask, the default action; only an
+	 *  explicit Edit is stored. Stored JSON without the field reads as `None`.
+	 */
+	request_action?: AddressedAction | null,
 };
 
 /**

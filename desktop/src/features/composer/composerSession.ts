@@ -253,6 +253,7 @@ function preferencesKey(preferences: ComposerPreferences): string {
     preferences.model?.model.model_id ?? null,
     preferences.model?.reasoning_effort ?? null,
     preferences.automatically_apply_edits,
+    preferences.request_action ?? null,
   ]);
 }
 
@@ -382,15 +383,21 @@ export class ComposerSession {
     const typed = this.current.projection.text !== body;
     const projection = typed ? this.current.projection : projectBody(body, located, peers, references);
     const taggedAgent = agentTokenOwner(projection);
+    const restoresRequest =
+      taggedAgent !== null && taggedAgent !== "own" && this.current.requestOwner === null;
     this.patch({
       loaded: true,
       failure,
       // Text typed before the mentions were located stays as it is.
       ...(typed ? {} : { projection }),
       // A saved draft that tags another person's agent keeps the tag (the text holds its token).
-      ...(taggedAgent === null || taggedAgent === "own" || this.current.requestOwner !== null
-        ? {}
-        : { requestOwner: taggedAgent }),
+      // and the Edit or Ask it was saved with.
+      ...(restoresRequest
+        ? {
+            requestOwner: taggedAgent,
+            untaggedAction: this.savedPreferences.request_action === "edit" ? "edit" : "ask",
+          }
+        : {}),
     });
     this.requestState();
   }
@@ -482,6 +489,8 @@ export class ComposerSession {
     if (tag.action !== this.current.untaggedAction) this.patch({ untaggedAction: tag.action });
     const requestOwner = tag.tagged ? (tag.owner ?? null) : null;
     if (requestOwner?.id !== this.current.requestOwner?.id) this.patch({ requestOwner });
+    // The action of a request for another person's agent is a saved choice.
+    this.scheduleSave();
     this.setMode(modeOfTag(tag));
   }
 
@@ -574,6 +583,9 @@ export class ComposerSession {
       mode: this.current.mode,
       model: this.current.model,
       ...(approval === undefined ? {} : { automatically_apply_edits: approval }),
+      // A request for another person's agent is stored as a plain message, so Edit is kept beside the mode.
+      request_action:
+        this.current.requestOwner !== null && this.current.untaggedAction === "edit" ? "edit" : null,
     };
   }
 

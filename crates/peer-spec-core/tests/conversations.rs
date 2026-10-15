@@ -1474,6 +1474,7 @@ fn composer_choices_follow_drafts_and_posted_discussions_across_restart() {
     let choices = ComposerPreferences {
         mode: DiscussionComposerMode::Agent,
         automatically_apply_edits: Some(true),
+        request_action: Some(peer_spec_core::conversations::AddressedAction::Edit),
         model: Some(InlineChatDefaults {
             model: peer_spec_core::agent::ModelRef::codex("retained-model"),
             reasoning_effort: "high".into(),
