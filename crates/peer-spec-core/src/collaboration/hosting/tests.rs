@@ -11,7 +11,7 @@ use crate::collaboration::protocol::hello::ProtocolVersion;
 use crate::collaboration::protocol::scalar::{Sequence, Sha256Digest};
 use crate::collaboration::share::{MemberIdentity, SessionAuthority};
 use crate::collaboration::test_fixture::record_digest;
-use crate::conversations::DiscussionOwner;
+use crate::conversations::{DiscussionComposerMode, DiscussionOwner, DiscussionVisibility};
 use serde_json::json;
 use std::path::PathBuf;
 
@@ -53,6 +53,25 @@ impl Fixture {
                 &DiscussionOwner::specification(&self.specification_id),
                 &uuid::Uuid::new_v4().to_string(),
             )
+            .unwrap();
+        let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
+        app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
+            .unwrap()
+            .conversation_id
+    }
+
+    /// Posts a new owner-only specification discussion ("Only me") as the host; returns its
+    /// identity. The specification must be shared.
+    fn post_private_discussion(&self, body: &str) -> String {
+        let app = self.app();
+        let draft = app
+            .start_chat_draft(
+                &DiscussionOwner::specification(&self.specification_id),
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .unwrap();
+        let draft = app
+            .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
             .unwrap();
         let draft = app.save_draft(&draft.id, draft.revision, "", body).unwrap();
         app.submit_message(&draft.id, draft.revision, &uuid::Uuid::new_v4().to_string())
@@ -230,6 +249,166 @@ fn existing_discussions_stay_private_unless_included() {
             KnownEventKind::DiscussionCreated,
             KnownEventKind::MessagePosted
         ]
+    );
+}
+
+/// SCN-350: an owner-only discussion, its messages and its agent's answer reach no peer: no
+/// record names it and the session's records do not grow, so no count of it can be derived
+/// either. A discussion visible to everyone started next is disclosed as before.
+#[test]
+fn an_only_me_discussion_and_its_answer_never_reach_the_session() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let share = fixture.active();
+    let private = fixture.post_private_discussion("Only for me: is the scope right?");
+    let answer = new_id();
+    {
+        let state = fixture.app().writer().unwrap();
+        let transaction = state.store.connection.unchecked_transaction().unwrap();
+        crate::conversations::append_agent_message(
+            &transaction,
+            &private,
+            &answer,
+            "Private answer",
+            "codex:fixture",
+        )
+        .unwrap();
+        transaction.commit().unwrap();
+        crate::conversations::publish_changed(&state, &private).unwrap();
+    }
+    share.disclose(&fixture.app().core, true).unwrap();
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records),
+        [
+            KnownEventKind::Genesis,
+            KnownEventKind::SourceRevisionPublished
+        ]
+    );
+    let wire = serde_json::to_string(&records).unwrap();
+    for hidden in [
+        private.to_lowercase().as_str(),
+        answer.as_str(),
+        "Only for me",
+        "Private answer",
+    ] {
+        assert!(!wire.contains(hidden), "{hidden} reached the session");
+    }
+    // The owner still sees it, marked as owner-only.
+    let listed = fixture
+        .app()
+        .list_conversations(&fixture.specification_id, 0)
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].visibility, DiscussionVisibility::OnlyMe);
+
+    let shared = fixture.post_discussion("For everyone");
+    share.disclose(&fixture.app().core, false).unwrap();
+    let records = fixture.records();
+    assert_eq!(
+        kinds(&records)[2..],
+        [
+            KnownEventKind::DiscussionCreated,
+            KnownEventKind::MessagePosted
+        ]
+    );
+    assert_eq!(records[2].body["conversation"], shared.to_lowercase());
+}
+
+/// REQ-116.1, .2, .6: the choice is offered only for a new discussion of a shared specification,
+/// "Only me" starts with your agent tagged (Ask) and "Everyone" plain, and a posted discussion
+/// keeps its visibility.
+#[test]
+fn only_a_new_discussion_of_a_shared_specification_chooses_its_visibility() {
+    let fixture = Fixture::new();
+    let app = fixture.app();
+    let owner = DiscussionOwner::specification(&fixture.specification_id);
+    let solo = app.start_chat_draft(&owner, &new_id()).unwrap();
+    assert!(
+        !app.composer_state_for_draft(&solo.id)
+            .unwrap()
+            .offers_visibility_choice
+    );
+    assert!(matches!(
+        app.set_draft_visibility(&solo.id, DiscussionVisibility::OnlyMe),
+        Err(WorkbenchError::InvalidInput(_))
+    ));
+
+    fixture.share(false);
+    let draft = app.start_chat_draft(&owner, &new_id()).unwrap();
+    assert_eq!(draft.visibility, DiscussionVisibility::Everyone);
+    assert_eq!(
+        draft.composer_preferences.mode,
+        DiscussionComposerMode::Comment
+    );
+    assert!(
+        app.composer_state_for_draft(&draft.id)
+            .unwrap()
+            .offers_visibility_choice
+    );
+    let private = app
+        .set_draft_visibility(&draft.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    assert_eq!(
+        private.composer_preferences.mode,
+        DiscussionComposerMode::Ask
+    );
+    // The choice survives the first save, which makes the draft durable.
+    let saved = app
+        .save_draft(&private.id, private.revision, "", "Just me")
+        .unwrap();
+    assert_eq!(saved.visibility, DiscussionVisibility::OnlyMe);
+    let back = app
+        .set_draft_visibility(&saved.id, DiscussionVisibility::Everyone)
+        .unwrap();
+    assert_eq!(
+        back.composer_preferences.mode,
+        DiscussionComposerMode::Comment
+    );
+    let again = app
+        .set_draft_visibility(&back.id, DiscussionVisibility::OnlyMe)
+        .unwrap();
+    assert_eq!(
+        app.read_draft(&again.id).unwrap().visibility,
+        DiscussionVisibility::OnlyMe
+    );
+    let posted = app
+        .submit_message(&again.id, again.revision, &new_id())
+        .unwrap();
+    let state = app.composer_state(&posted.conversation_id).unwrap();
+    // The host may Ask and Edit in its own owner-only discussion (D11).
+    assert_eq!(state.agent_mode_unavailable, None);
+    assert!(!state.offers_visibility_choice);
+    assert!(matches!(
+        app.set_draft_visibility(&again.id, DiscussionVisibility::Everyone),
+        Err(WorkbenchError::Conflict(_))
+    ));
+}
+
+/// REQ-116.6: sharing again keeps an owner-only discussion private even when the share includes
+/// existing discussions; the others are included as chosen.
+#[test]
+fn sharing_with_existing_discussions_keeps_only_me_discussions_private() {
+    let fixture = Fixture::new();
+    fixture.share(false);
+    let private = fixture.post_private_discussion("Kept to myself");
+    let everyone = fixture.post_discussion("For the next session");
+    fixture
+        .app()
+        .stop_sharing(&fixture.specification_id)
+        .unwrap();
+    fixture.share(true);
+    let records = fixture.records();
+    let created: Vec<_> = records
+        .iter()
+        .filter(|record| record.kind == EventKind::Known(KnownEventKind::DiscussionCreated))
+        .map(|record| record.body["conversation"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(created, [everyone.to_lowercase()]);
+    assert!(
+        !serde_json::to_string(&records)
+            .unwrap()
+            .contains(&private.to_lowercase())
     );
 }
 

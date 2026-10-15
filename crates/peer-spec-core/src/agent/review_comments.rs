@@ -158,17 +158,25 @@ impl Lookup {
 }
 
 /// Caller holds the admission transaction. The snapshot includes complete threads or an explicit limit.
+/// A turn of a discussion visible to everyone (`asking`) leaves owner-only discussions out, so
+/// its answer cannot carry them to others (SPEC-009 REQ-044.2); an owner-only discussion's turn
+/// reads them all.
 pub(super) fn freeze(
     connection: &Connection,
     specification_id: &str,
+    asking: conversations::DiscussionVisibility,
 ) -> Result<Snapshot, WorkbenchError> {
     let mut query = connection.prepare(
         "SELECT c.id FROM conversations c WHERE c.specification_id=?1 AND c.resolved=0
+         AND (?2='only_me' OR c.visibility='everyone')
          AND NOT EXISTS(SELECT 1 FROM discussion_deletions d WHERE d.conversation_id=c.id)
          ORDER BY c.ordinal LIMIT 101",
     )?;
     let ids = query
-        .query_map([specification_id], |row| row.get::<_, String>(0))?
+        .query_map(
+            rusqlite::params![specification_id, asking.as_str()],
+            |row| row.get::<_, String>(0),
+        )?
         .collect::<Result<Vec<_>, _>>()?;
     if ids.len() > DISCUSSION_LIMIT {
         return Ok(Snapshot::limit(specification_id));

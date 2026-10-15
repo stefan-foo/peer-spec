@@ -277,3 +277,6 @@ export function transcriptParticipants(messages: ReadonlyArray<{ person: PersonR
   }
   return participants;
 }
+
+/** The words of the lock on a discussion only you can see (SPEC-018 REQ-116.2), its tooltip and spoken name. */
+export const onlyYouCanSee = "Only you can see this discussion";

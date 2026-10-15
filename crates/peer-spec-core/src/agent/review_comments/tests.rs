@@ -28,7 +28,61 @@ fn post(app: &Workbench, specification: &str, body: &str) -> String {
 }
 
 fn snapshot(app: &Workbench, specification: &str) -> Snapshot {
-    freeze(&app.writer().unwrap().store.connection, specification).unwrap()
+    freeze_for(
+        app,
+        specification,
+        conversations::DiscussionVisibility::Everyone,
+    )
+}
+
+fn freeze_for(
+    app: &Workbench,
+    specification: &str,
+    asking: conversations::DiscussionVisibility,
+) -> Snapshot {
+    freeze(
+        &app.writer().unwrap().store.connection,
+        specification,
+        asking,
+    )
+    .unwrap()
+}
+
+fn frozen_ids(snapshot: &Snapshot) -> Vec<String> {
+    match snapshot {
+        Snapshot::Available { discussions, .. } => discussions
+            .iter()
+            .map(|discussion| discussion.conversation_id.clone())
+            .collect(),
+        Snapshot::Unavailable { reason, .. } => panic!("unavailable: {reason}"),
+    }
+}
+
+/// SPEC-009 REQ-044.2: a turn of a discussion visible to everyone does not read owner-only
+/// discussions, so its answer cannot carry them to others; an owner-only discussion's turn does.
+#[test]
+fn a_shared_turn_leaves_only_me_discussions_out_of_its_lookup() {
+    let fixture = ProposalFixture::new();
+    let app = fixture.app();
+    let shared = post(&app, &fixture.specification_id, "Shared note");
+    let private = post(&app, &fixture.specification_id, "PRIVATE_SECRET");
+    app.writer()
+        .unwrap()
+        .store
+        .connection
+        .execute(
+            "UPDATE conversations SET visibility='only_me' WHERE id=?1",
+            [&private],
+        )
+        .unwrap();
+    let everyone = frozen_ids(&snapshot(&app, &fixture.specification_id));
+    assert!(everyone.contains(&shared) && !everyone.contains(&private));
+    let only_me = frozen_ids(&freeze_for(
+        &app,
+        &fixture.specification_id,
+        conversations::DiscussionVisibility::OnlyMe,
+    ));
+    assert!(only_me.contains(&shared) && only_me.contains(&private));
 }
 
 fn configuration() -> AgentConfiguration {

@@ -118,6 +118,19 @@
   min-width: 0;
 }
 
+.composer-visibility {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.composer-visibility-caption {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-caption);
+  white-space: nowrap;
+}
+
 .composer-controls .ps-button[data-variant="prominent"][data-icon-only="true"] {
   flex: none;
   width: var(--size-toolbar-item);

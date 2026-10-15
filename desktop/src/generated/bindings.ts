@@ -103,6 +103,14 @@ export type AgentIntegrations = {
 	skills_enabled: boolean,
 };
 
+/**  Why the composer does not offer agent edits. */
+export type AgentModeUnavailableReason = 
+/**
+ *  An owner-only discussion of a joined specification: its edits would reach the host with
+ *  the discussion behind them (REQ-116.5). Ask stays available.
+ */
+"SharedDiscussionRequired";
+
 /**
  *  One supported model of one provider and its exact advertised reasoning choices. Models of
  *  every registered provider share one selector (SCN-235).
@@ -666,11 +674,18 @@ export type ComposerState = {
 	selection: ComposerSelection | null,
 	send_unavailable: SendUnavailableReason | null,
 	/**
-	 *  The composer offers Agent mode. Every discussion offers it: a specification's proposes
-	 *  edits, a project's proposes a new specification (SPEC-014 T8). Kept so interfaces read the
-	 *  offer from the core rather than assume it.
+	 *  Why the composer does not offer Agent mode (Edit), or `None` when it does. A
+	 *  specification's discussion proposes edits and a project's proposes a new specification
+	 *  (SPEC-014 T8); a guest's owner-only discussion offers Ask only (SPEC-018 REQ-116.5).
+	 *  Interfaces read the offer from the core rather than assume it.
 	 */
-	agent_mode_available: boolean,
+	agent_mode_unavailable: AgentModeUnavailableReason | null,
+	/**
+	 *  Starting this discussion offers "Visible to: Everyone / Only me": an unposted discussion
+	 *  of a specification that is shared now or joined (SPEC-018 REQ-116.1, .6). The draft holds
+	 *  the choice ([`Workbench::set_draft_visibility`]).
+	 */
+	offers_visibility_choice: boolean,
 	/**
 	 *  The discussion's turn in progress that a sent Ask or Agent message waits for as a
 	 *  follow-up and Steer now reaches (SPEC-016 D22): its own run, or the Single worker's run of
@@ -788,6 +803,8 @@ export type ContextUsage = {
 /**  Stable conversation identity and independent message/resolution concurrency tokens. */
 export type Conversation = {
 	scope: DiscussionScope,
+	/**  Who can read the discussion; fixed when it was posted. */
+	visibility: DiscussionVisibility,
 	read_message_version: number,
 	id: string,
 	/**  Exactly one of `specification_id` and `project_id` is set ([`Conversation::owner`]). */
@@ -1109,6 +1126,8 @@ export type DiscussionSummary = {
 	specification_id: string | null,
 	project_id: string | null,
 	scope: DiscussionScope,
+	/**  Who can read the discussion: an owner-only one shows a lock (REQ-116.2). */
+	visibility: DiscussionVisibility,
 	title: string,
 	/**  Creation order of the discussion. */
 	ordinal: number,
@@ -1140,6 +1159,13 @@ export type DiscussionSummary = {
 	/**  The same exclusive group used by the cross-specification inbox; absent when resolved. */
 	group: DiscussionGroup | null,
 };
+
+/**  Who can read a discussion. */
+export type DiscussionVisibility = 
+/**  Everyone who shares the specification (and only this person while it is not shared). */
+"Everyone" | 
+/**  Only the person who started it: it never leaves this device. */
+"OnlyMe";
 
 /**  A regular file in the bounded specification inventory. */
 export type DocumentEntry = {
@@ -1194,6 +1220,8 @@ export type DocumentSnapshot = {
 export type Draft = {
 	composer_preferences: ComposerPreferences,
 	scope: DiscussionScope,
+	/**  Who can read the discussion: chosen while unposted, then the posted discussion's own. */
+	visibility: DiscussionVisibility,
 	id: string,
 	/**  Exactly one of `specification_id` and `project_id` is set ([`Draft::owner`]). */
 	specification_id: string | null,

@@ -127,6 +127,12 @@ const UPGRADES: &[Upgrade] = &[
         apply: crate::conversations::upgrade_to_29,
         rebuilds_tables: false,
     },
+    // Who can read a discussion (SPEC-018 T7): `visibility` columns of `conversations` and
+    // `drafts`, every existing row visible to everyone; added columns need no rebuild.
+    Upgrade {
+        apply: crate::conversations::upgrade_to_30,
+        rebuilds_tables: false,
+    },
 ];
 /// The schema this build writes. A store above it is refused as newer, unmodified.
 pub(crate) const SCHEMA_VERSION: i64 = BASELINE_VERSION + UPGRADES.len() as i64;

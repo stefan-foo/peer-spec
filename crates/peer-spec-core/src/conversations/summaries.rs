@@ -263,6 +263,8 @@ pub struct DiscussionSummary {
     pub specification_id: Option<String>,
     pub project_id: Option<String>,
     pub scope: DiscussionScope,
+    /// Who can read the discussion: an owner-only one shows a lock (REQ-116.2).
+    pub visibility: super::DiscussionVisibility,
     pub title: String,
     /// Creation order of the discussion.
     pub ordinal: i64,
@@ -529,7 +531,8 @@ pub(super) static SUMMARY_ROWS: std::sync::LazyLock<String> = std::sync::LazyLoc
                 hp.id AS preview_person_id,hp.label AS preview_person_label,
                 hp.is_self AS preview_person_is_self,hp.pin AS preview_person_pin,
                 sp.id AS starter_person_id,sp.label AS starter_person_label,
-                sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin
+                sp.is_self AS starter_person_is_self,sp.pin AS starter_person_pin,
+                c.visibility AS visibility
          FROM conversations c LEFT JOIN specifications s ON s.id=c.specification_id
          LEFT JOIN projects p ON p.id=COALESCE(c.project_id,s.project_id)
          LEFT JOIN messages m ON m.ordinal=(SELECT MAX(ordinal) FROM messages WHERE conversation_id=c.id)
@@ -684,6 +687,7 @@ fn summary(
         specification_id: conversation.specification_id,
         project_id: conversation.project_id,
         scope: conversation.scope,
+        visibility: conversation.visibility,
         title: conversation.title,
         ordinal: conversation.ordinal,
         message_version: conversation.message_version,

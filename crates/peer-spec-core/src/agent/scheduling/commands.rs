@@ -269,6 +269,10 @@ impl Workbench {
         }
         let conversation = crate::conversations::required_conversation(tx, conversation_id)?;
         crate::conversations::deletion::require_live(tx, conversation_id)?;
+        // A guest's owner-only discussion takes no edit (SPEC-018 REQ-116.5).
+        if intent == AgentActionIntent::RequestEdit {
+            crate::conversations::require_edit_allowed(tx, conversation_id)?;
+        }
         // A project discussion has no editing queue (SPEC-014 REQ-080.9).
         let id = &conversation.require_specification()?.to_owned();
         // An untrusted project accepts no editing job (D39); dispatch checks again on admission.

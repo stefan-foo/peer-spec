@@ -822,7 +822,13 @@ pub(super) fn freeze_prepared(
             Some(specification_id) => (
                 crate::review::capture_proposal_summaries(&state.store, conversation_id)?,
                 (conversation.scope == crate::conversations::DiscussionScope::Global)
-                    .then(|| review_comments::freeze(&state.store.connection, specification_id))
+                    .then(|| {
+                        review_comments::freeze(
+                            &state.store.connection,
+                            specification_id,
+                            conversation.visibility,
+                        )
+                    })
                     .transpose()?,
                 super::scheduling::origin_job_receipts(&state.store, conversation_id)?,
             ),
