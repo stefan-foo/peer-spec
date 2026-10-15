@@ -59,10 +59,16 @@ export function displayName(name: string): string {
   return `$${name}`;
 }
 
-/** The tooltip of a reference chip: what it points at. */
-export function referenceTitle(kind: SpecReferenceKind, label: string): string {
+/** The tooltip of a reference chip: what it points at, and for a passage its whole quoted text. */
+export function referenceTitle(
+  kind: SpecReferenceKind,
+  label: string,
+  passage: string | null = null,
+): string {
   const name = label.startsWith("#") ? label.slice(1) : label;
   switch (kind) {
+    case "passage":
+      return passage ?? name;
     case "requirement":
       return `Requirement ${name}`;
     case "heading":
@@ -110,7 +116,7 @@ export function projectBody(
       start: reference.start_utf16,
       end: reference.end_utf16,
       shown: reference.label,
-      path: referenceTitle(reference.kind, reference.label),
+      path: referenceTitle(reference.kind, reference.label, reference.passage),
       reference: reference.kind,
     })),
   ].sort((a, b) => a.start - b.start);
@@ -346,7 +352,11 @@ export function insertionForReference(candidate: ReferenceCandidate): Insertion 
         start: 0,
         end: candidate.label.length,
         source: candidate.source,
-        path: referenceTitle(candidate.kind, candidate.label),
+        path: referenceTitle(
+          candidate.kind,
+          candidate.label,
+          candidate.kind === "passage" ? candidate.title : null,
+        ),
         reference: candidate.kind,
       },
     ],

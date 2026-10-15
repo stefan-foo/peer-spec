@@ -14,6 +14,8 @@ mod relocation;
 #[cfg(test)]
 mod relocation_tests;
 
+pub(crate) use relocation::locate_quote;
+
 /// Maximum bytes retained on either side of an anchored selection.
 pub const SOURCE_ANCHOR_CONTEXT_BYTES: usize = 256;
 /// Maximum selected source retained in one anchor.

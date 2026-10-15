@@ -79,10 +79,10 @@ pub(crate) fn render_message(source: &str) -> String {
 /// label for this reader; a token that names the reader as a person also has the class
 /// `is-reader`. Each specification reference (`spec_references`) becomes a chip holding its words:
 /// `<a class="peer-ref" data-ps-doc="<path>" data-ps-doc-fragment="md-<slug>">` (the fragment only
-/// for a requirement or heading) when its target exists, which opens like a document link,
-/// `<span class="peer-ref is-missing">` when it is gone (REQ-121.2) and
-/// `<span class="peer-ref is-unreadable">` when the specification could not be read, each with a
-/// tooltip that says so.
+/// for a requirement or heading, and for a passage the heading that holds it) when its target
+/// exists, which opens like a document link, `<span class="peer-ref is-missing">` when it is gone
+/// (REQ-121.2) and `<span class="peer-ref is-unreadable">` when the specification could not be
+/// read, each with a tooltip that says so. A passage's tooltip is its quoted text (D19).
 pub(crate) fn render_discussion_message(
     source: &str,
     tokens: &PeerTokenReader,
@@ -217,25 +217,35 @@ fn reference_element(
     link: &str,
 ) -> (String, &'static str) {
     let words = escape(link_words(link));
+    let passage = match target {
+        SpecReferenceTarget::Passage { quote, .. } => Some(quote.as_str()),
+        _ => None,
+    };
     match references.resolve(target) {
         Resolution::Found { path, anchor, .. } => {
+            let title =
+                escape(&passage.map_or_else(|| format!("Open {}", path.as_str()), str::to_owned));
             let path = escape(path.as_str());
             let fragment = anchor
                 .map(|anchor| format!(" {DOCUMENT_FRAGMENT_ATTRIBUTE}=\"{}\"", escape(&anchor)))
                 .unwrap_or_default();
             (
                 format!(
-                    "<a class=\"peer-ref\" {DOCUMENT_ATTRIBUTE}=\"{path}\"{fragment} title=\"Open {path}\">{words}"
+                    "<a class=\"peer-ref\" {DOCUMENT_ATTRIBUTE}=\"{path}\"{fragment} title=\"{title}\">{words}"
                 ),
                 "</a>",
             )
         }
-        Resolution::Missing => (
-            format!(
-                "<span class=\"peer-ref is-missing\" title=\"This is no longer in the specification\">{words}"
-            ),
-            "</span>",
-        ),
+        Resolution::Missing => {
+            let title = escape(&passage.map_or_else(
+                || "This is no longer in the specification".to_owned(),
+                |quote| format!("This passage is no longer in the specification: {quote}"),
+            ));
+            (
+                format!("<span class=\"peer-ref is-missing\" title=\"{title}\">{words}"),
+                "</span>",
+            )
+        }
         Resolution::Unreadable(reason) => (
             format!(
                 "<span class=\"peer-ref is-unreadable\" title=\"{}\">{words}",

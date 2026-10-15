@@ -123,6 +123,8 @@ function referenceDescription(reference: ReferenceCandidate): string {
       return "Section";
     case "file":
       return "File";
+    case "passage":
+      return "Passage";
   }
 }
 

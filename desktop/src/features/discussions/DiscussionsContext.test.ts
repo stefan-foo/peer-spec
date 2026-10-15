@@ -45,13 +45,16 @@ const stubs = vi.hoisted(() => {
       add: () => undefined,
       remove: vi.fn(),
       posted: () => undefined,
-      replyDraft: () => Promise.reject(new Error("not used")),
+      replyDraft: vi.fn((conversationId: string): Promise<unknown> =>
+        Promise.resolve({ id: `reply-${conversationId}`, conversation_id: conversationId }),
+      ),
     },
     // Composer states by draft, as `ComposerRegistry.peek` reads them.
     composers: new Map<string, unknown>(),
     registry: {
       peek: (draftId: string): unknown => stubs.composers.get(draftId),
       observePosted: () => () => undefined,
+      session: vi.fn(),
     },
     passThrough: ({ children }: { children: ReactNode }) => children,
   };
@@ -204,6 +207,41 @@ describe("the panel's selection of the shown specification", () => {
     expect(current().selectedId).toBeNull();
     view.rerender(projectPage("p2"));
     expect(current().selectedId).toBeNull();
+    view.unmount();
+  });
+
+  it("adds a passage reference at the end of the open discussion's composer, and refuses without one", async () => {
+    let projection = { text: "Look at", mentions: [] as unknown[] };
+    const session = {
+      getProjection: () => projection,
+      setProjection: vi.fn((next: typeof projection) => {
+        projection = next;
+        return true;
+      }),
+    };
+    stubs.registry.session.mockReturnValue(session);
+    const insertion = {
+      text: "#retries stop… ",
+      mentions: [
+        {
+          start: 0,
+          end: 14,
+          source: "[#retries stop…](peer-ref:passage/x?text=y&before=&after=)",
+          path: "retries stop on a hard failure",
+          reference: "passage" as const,
+        },
+      ],
+    };
+    const view = mount(provider("s1"));
+    await expect(current().insertInOpenComposer(insertion)).rejects.toThrow("No discussion is open.");
+    run((discussions) => {
+      discussions.openDiscussion("b1");
+    });
+    await act(() => current().insertInOpenComposer(insertion));
+    expect(stubs.drafts.replyDraft).toHaveBeenCalledWith("b1");
+    expect(stubs.registry.session).toHaveBeenCalledWith({ id: "reply-b1", conversation_id: "b1" });
+    expect(projection.text).toBe("Look at #retries stop… ");
+    expect(projection.mentions).toEqual([{ ...insertion.mentions[0], start: 8, end: 22 }]);
     view.unmount();
   });
 });

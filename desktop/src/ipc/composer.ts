@@ -213,6 +213,24 @@ export function rankReferences(
   return call("rank_references", { candidates, query });
 }
 
+/**
+ * `passage_reference`: the `#` reference to a resolved selection of a document as the reader shows
+ * it at `expectedRevision` (SPEC-018 D19), for "Reference in message".
+ */
+export function passageReference(
+  specificationId: string,
+  relativePath: string,
+  expectedRevision: string,
+  selection: DocumentSelection,
+): Promise<ReferenceCandidate> {
+  return call("passage_reference", {
+    specification_id: specificationId,
+    relative_path: relativePath,
+    expected_revision: expectedRevision,
+    selection,
+  });
+}
+
 /** `locate_references`: the `#` references of a body, in UTF-8 and UTF-16 offsets. */
 export function locateReferences(body: string): Promise<LocatedSpecReference[]> {
   return call("locate_references", { body });

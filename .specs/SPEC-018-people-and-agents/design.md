@@ -294,6 +294,24 @@ existing capture limits.
 
 **Missing targets.** The renderer shows a chip. A target that is gone shows as missing, resolved by the core.
 
+**D19 — Passage references (2026-10-15, user decision).** Discuss on a document selection stays as it is (it starts an
+inline discussion). A separate **Reference in message** item beside Comment, Ask and Edit in the selection bar puts a
+passage chip in the composer of the discussion the panel shows. Without an open discussion the item is unavailable
+(looks disabled, stays hoverable) and its tooltip says to open one; it does not open a composer of its own.
+- *Storage:* a self-contained link, no schema change:
+  `[#retries stop on a hard…](peer-ref:passage/<path>?text=<quote>&before=<context>&after=<context>)`. The parts
+  are percent-encoded with `encode_path`. The quote is the exact selected source, at most 4 KiB; a longer selection is
+  refused with a message. The context is at most 64 bytes on each side. An older build shows the words.
+- *Label:* `#` and the passage's first five words, with `…` when there are more. Hovering the chip shows the whole
+  passage, in the composer and in the transcript.
+- *Resolution:* `anchors::locate_quote` (in `anchors/relocation.rs`, next to the anchor relocation) finds the quote
+  in the reader's saved copy of the document. It takes the one occurrence whose context still matches, or else the
+  first occurrence. The reference stays valid while the text exists and is `Missing` once it is gone; nothing is
+  re-pointed to other text. A found passage opens its document at the innermost heading that holds it.
+- *Agent context:* the capture sends the quoted text under the same limits as other references.
+- *Command:* `passage_reference(specification_id, relative_path, expected_revision, selection)` builds the link
+  from the selection after `resolve_rendered_selection`. It refuses a document that changed since it was shown.
+
 ## 11. Documentation and validation
 
 - `docs/features/collaboration.md`: join requests, the split button, cooking, private discussions, requests and
