@@ -314,9 +314,7 @@ impl Workbench {
         let present =
             |member: Option<WireUuid>| presence.iter().any(|entry| entry.member == member);
         let mut people = Vec::new();
-        let host_pin = super::identity::KeyPin::parse(&binding.target.host_pin).map_err(|_| {
-            WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
-        })?;
+        let host_pin = parse_host_pin(&binding.target.host_pin)?;
         if let Some(host) = crate::people::by_pin(&reads, &host_pin)? {
             people.push(ReplicaPerson {
                 person: crate::people::person(&reads, &host)?,
@@ -413,9 +411,7 @@ impl Workbench {
             return Ok(None);
         }
         let own = binding.target.member;
-        let host_pin = super::identity::KeyPin::parse(&binding.target.host_pin).map_err(|_| {
-            WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
-        })?;
+        let host_pin = parse_host_pin(&binding.target.host_pin)?;
         let mut people = Vec::new();
         for entry in live.presence() {
             let ((label, pin), repository) = match entry.member {
@@ -662,6 +658,13 @@ fn member_pins(
             Ok((member, parse_person_pin(&pin)?))
         })
         .collect()
+}
+
+/// A replica binding's host key pin; an unreadable one needs recovery.
+pub(super) fn parse_host_pin(pin: &str) -> Result<super::identity::KeyPin, WorkbenchError> {
+    super::identity::KeyPin::parse(pin).map_err(|_| {
+        WorkbenchError::RecoveryRequired("A replica binding names an invalid host.".into())
+    })
 }
 
 /// A recorded person's device key pin; an unreadable one needs recovery.

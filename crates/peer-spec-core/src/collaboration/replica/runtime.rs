@@ -128,7 +128,6 @@ impl LiveStatus {
         let others = |list: &[PresenceEntry]| {
             list.iter()
                 .filter(|entry| entry.member != Some(own))
-                .cloned()
                 .collect::<Vec<_>>()
         };
         let changed = others(&current) != others(&entries);

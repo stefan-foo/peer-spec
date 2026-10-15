@@ -597,3 +597,9 @@
 .change-card .proposal-diff {
   min-height: 0;
 }
+
+.change-card-links {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
