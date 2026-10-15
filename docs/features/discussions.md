@@ -128,7 +128,7 @@ level, for example "Opus 5.5 · High"; another person's answers show the model. 
 hovered or focused, a small row below it (under your bubble at the right, under others' at the
 left) shows how long ago it was written ("5 minutes ago", the full date in its tooltip) and
 **Copy**, which copies the message's text as its author wrote it, with tags as their names. The
-row overlays the space below the message, so the transcript stays compact. Every code block, in
+row sits in the space between messages and never covers another message. Every code block, in
 messages and documents, shows **Copy** in its upper right while it is hovered or focused; a
 button says **Copied** once the clipboard holds the text.
 

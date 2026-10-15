@@ -38,7 +38,7 @@ body {
    The bottom padding holds the hover row of the last message, which overlays the space below its message. */
 #document:has(> .discussion-transcript) {
   min-height: 0;
-  padding: 8px 2px 22px;
+  padding: 12px 2px 22px;
 }
 .discussion-transcript:not(.native-message-body) { display: flex; flex-direction: column; }
 .discussion-message {
@@ -49,10 +49,10 @@ body {
   max-width: 100%;
   padding: 0;
 }
-/* 14 px between messages, 20 px around agent answers, 4 px within a run of one author. */
-.discussion-message + .discussion-message, .discussion-message + .discussion-waiting { margin-top: 14px; }
-.discussion-message + .discussion-message.is-agent, .discussion-message.is-agent + .discussion-message { margin-top: 20px; }
-.discussion-message + .discussion-message.is-continued { margin-top: 4px; }
+/* The design's spacing: 20 px between messages, within a run of one author too, and 28 px around agent answers.
+   The hover row (18 px and its 2 px offset) fits in that gap, so it never covers the next message. */
+.discussion-message + .discussion-message, .discussion-message + .discussion-waiting { margin-top: 20px; }
+.discussion-message + .discussion-message.is-agent, .discussion-message.is-agent + .discussion-message { margin-top: 28px; }
 .discussion-message:focus { outline: none; }
 .discussion-message:focus-visible { outline: 2px solid LinkText; outline-offset: 3px; border-radius: 8px; }
 .discussion-message.is-own:not(.is-agent), .discussion-message.is-person { max-width: 86%; }
@@ -109,8 +109,8 @@ body {
 .peer-token.is-reader { background: color-mix(in srgb, LinkText 16%, transparent); border-radius: 3px; padding: 0 2px; }
 .discussion-waiting { margin: 0; font-size: 11.5px; color: color-mix(in srgb, CanvasText 60%, Canvas); }
 /* The hover row under a message, as in Claude: its time ("5 minutes ago", the full date in the tooltip) and Copy,
-   under your own bubble at the right and under the others' at the left edge of their text. It overlays the space
-   below the message instead of reserving any, and shows while the message is hovered or holds focus. */
+   under your own bubble at the right and under the others' at the left edge of their text. It sits in the gap below
+   the message instead of adding space, and shows while the message is hovered or holds focus. */
 .discussion-message-actions {
   position: absolute;
   top: 100%;
