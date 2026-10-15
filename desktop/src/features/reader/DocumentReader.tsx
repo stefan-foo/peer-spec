@@ -99,7 +99,17 @@ export function DocumentReader({
   const path = document.relative_path;
   const composers = useComposerRegistry();
   const controls = useReaderControls();
-  const { mode, zoom, positions, find, closeFind, pointerMode, setPointerMode } = controls;
+  const {
+    mode,
+    zoom,
+    positions,
+    find,
+    closeFind,
+    pointerMode,
+    setPointerMode,
+    headingReveal,
+    takeHeadingReveal,
+  } = controls;
   // The outcome for `path`; one for another path is stale and not shown.
   const [opened, setOpened] = useState<{ path: string; result: Opened } | null>(null);
   const [linkFailure, setLinkFailure] = useState<string | null>(null);
@@ -208,6 +218,19 @@ export function DocumentReader({
   const revealed = useCallback((serial: number) => {
     setReveal((current) => (current?.serial === serial ? null : current));
   }, []);
+  // A heading another view asked for (a `#` reference chip, SPEC-018 REQ-121.3) is shown like an
+  // in-document link once this reader shows its document; the request is then taken.
+  useEffect(() => {
+    if (
+      headingReveal === null ||
+      headingReveal.document.specificationId !== specification.id ||
+      headingReveal.document.path !== path
+    ) {
+      return;
+    }
+    takeHeadingReveal(headingReveal.serial);
+    setReveal({ path, anchor: headingReveal.anchor, serial: ++revealSerial.current });
+  }, [headingReveal, specification.id, path, takeHeadingReveal]);
 
   const key = useMemo(() => ({ specificationId: specification.id, path }), [specification.id, path]);
   // Showing a document makes it the specification’s last one (Continue on Home, reopening it).

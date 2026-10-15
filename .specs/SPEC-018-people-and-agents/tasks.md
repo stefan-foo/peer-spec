@@ -757,9 +757,13 @@ Done 2026-10-15 (no schema, wire-capability or renderer-protocol change):
   requirement title or "Section"/"File"), and `useCompletion` generalised from the skill catalog to
   catalogs per trigger (`$`, `#`). A reference is a non-editable chip (`isChip`) drawn with the accent
   tint without padding in the highlight layer; drafts, pastes and Copy keep the canonical link.
+- Opening a chip reveals its target: `DiscussionThread.openLink` keeps the link's fragment and, after
+  opening the document, asks the reader through `ReaderControls.revealHeading`; the `DocumentReader`
+  showing that document takes the request and scrolls as for an in-document link (reading positions
+  elsewhere unchanged). Test: `DocumentReader.test.ts` "reader heading requests".
 - Not done: passage references (REQ-121.1, second sentence; Discuss still creates an inline discussion,
-  whose passage the agent already receives), revealing the heading when a chip opens its document (the
-  thread's link handler opens the document only), `#` in the macOS composer, e2e.
+  whose passage the agent already receives), held for a decision on how Discuss and the passage format
+  should work; `#` in the macOS composer; e2e.
 - Validated: `pwsh scripts/test-core.ps1 -p peer-spec-core --lib -- spec_references peer_tokens reader::
   conversations:: agent:: discussions skill_mentions storage::` (536 passed), `--test conversations
   --test workbench_flows --test discussion_rules --test agent_runs --test references` (55 passed),

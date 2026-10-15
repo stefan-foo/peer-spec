@@ -8,6 +8,7 @@ import { mount } from "../../components/mountForTest";
 import type { DocumentSnapshot, Draft, SpecificationRow } from "../../generated/bindings";
 import type { ContentDiscussions } from "./ContentSurface";
 import { DocumentReader } from "./DocumentReader";
+import type { HeadingReveal } from "./ReaderControls";
 import { ReadingPositions } from "./readerState";
 
 const mocks = vi.hoisted(() => ({
@@ -27,6 +28,8 @@ const mocks = vi.hoisted(() => ({
   peek: vi.fn(),
   canComment: false,
   reattach: null,
+  headingReveal: null as HeadingReveal | null,
+  takeHeadingReveal: vi.fn(),
 }));
 vi.mock("../../ipc/agentSettings", () => ({ effectiveDiagramRepairDefaults: mocks.defaults }));
 vi.mock("../../ipc/composer", async (importOriginal) => ({
@@ -69,6 +72,8 @@ vi.mock("./ReaderControls", () => ({
     find: { open: false },
     closeFind: vi.fn(),
     setPointerMode: mocks.mode,
+    headingReveal: mocks.headingReveal,
+    takeHeadingReveal: mocks.takeHeadingReveal,
   }),
 }));
 vi.mock("./useDocumentDiscussions", () => ({
@@ -147,6 +152,50 @@ describe("reader change feed", () => {
       { specification_id: "s1", relative_path: "tasks.md", revision: "r2" },
     ]);
     view.unmount();
+  });
+});
+
+describe("reader heading requests", () => {
+  it("scrolls to a heading a # reference chip asked for once its document is shown, and takes the request", async () => {
+    mocks.read.mockResolvedValue(snapshot("r1"));
+    mocks.takeHeadingReveal.mockClear();
+    const element = (path: string) =>
+      h(
+        OpenDocumentsProvider,
+        null,
+        h(DocumentReader, {
+          specification,
+          document: { relative_path: path, title: path, kind: "Markdown", size: 10 },
+          onOpenDocument: vi.fn(),
+        }),
+      );
+    // A request for another document of the specification waits for that document.
+    mocks.headingReveal = {
+      document: { specificationId: "s1", path: "design.md" },
+      anchor: "md-retries",
+      serial: 4,
+    };
+    const other = mount(element("tasks.md"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.takeHeadingReveal).not.toHaveBeenCalled();
+    expect(mocks.surface).toHaveBeenLastCalledWith(expect.objectContaining({ reveal: null }));
+    other.unmount();
+    mocks.headingReveal = {
+      document: { specificationId: "s1", path: "tasks.md" },
+      anchor: "md-req-012",
+      serial: 5,
+    };
+    const view = mount(element("tasks.md"));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(mocks.takeHeadingReveal).toHaveBeenCalledWith(5);
+    const shown = mocks.surface.mock.lastCall?.[0] as { reveal: { path: string; anchor: string } | null };
+    expect(shown.reveal).toMatchObject({ path: "tasks.md", anchor: "md-req-012" });
+    view.unmount();
+    mocks.headingReveal = null;
   });
 });
 
