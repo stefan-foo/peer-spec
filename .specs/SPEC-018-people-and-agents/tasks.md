@@ -177,6 +177,32 @@ the new `personColor.ts`.
   - e2e screenshots in the side panel and the popped-out window.
 - Covers REQ-113.
 
+Done 2026-10-15 (desktop UI and renderer CSS; no Rust or generated bindings changed):
+
+- `personColor.ts` (FNV-1a of the pin, index 0 to 7), eight `--person-*` tokens plus `--person-on` in `tokens.css` and,
+  because the renderer iframe cannot read the app's tokens, repeated in `renderer/hosts/tauri.html`. `authorLabel` now
+  gives "Agent" / "‹Name›'s agent". `transcriptMarkup.ts` emits `is-own` / `is-person` / `is-agent`, a `person-N` class
+  (the renderer drops `style` and `data-*`, so the colour is a class that `reader.css` maps to `--person`), the avatar,
+  `is-continued` (same author within 5 minutes), a separate hover/focus time element and the "Worked for" line. Nothing
+  shared-only is emitted when the specification is not shared (`sharedPins` is `null`). Layout B is in `reader.css`
+  with token overrides in `tauri.html`; `ThreadParticipants` fills the thread bar's participants slot (T3 adds presence
+  there).
+- Reasoning finding: no reasoning *level* reaches the transcript. `AgentRun` holds `requested_reasoning_effort` and
+  `effective_reasoning_effort`, but the transcript reads `ConversationRunWorkSteps` (`run_id`, `status`, `steps`) and
+  `Message.author` holds provider and model only, so the metadata shows the model alone ("Opus 5.5"). The reasoning
+  *summary* is persisted: `ReasoningSummary` steps carry it in `detail`, and the own-agent disclosure shows those with
+  the commands. A core lane must add the level (for example `reasoning_effort` on `ConversationRunWorkSteps`, then the
+  optional message field of design §3 for peers' answers).
+- Other gaps for a core lane: (1) a peer's answer has no duration source (no run, no wire field), so another person's
+  "Worked for ‹d›" renders only when a work model exists for the message and is absent today; (2) `PersonRef` carries no
+  pin and `SharePerson` no person id, so the host cannot map a message's person to a pin and this device's own person has
+  no readable pin: colours fall back to the person identifier there and can differ from what peers show (REQ-113.2).
+- Validated: `npx vitest run` for `src/features/discussions` and `src/features/collaboration` (markup tests for
+  SCN-340 to SCN-342, colour, grouping, participants), `npm run typecheck`, `npx eslint` and `npx prettier --check` on the
+  changed files. A static preview of the markup with the real stylesheets was checked in dark appearance only.
+  Not run: e2e screenshots in the side panel and the popped-out window (left to the integrator, with `ThreadParticipants`
+  and the hover time), macOS suites.
+
 ### T6 — One message box, autocomplete and markers (L)
 
 Owner:
@@ -195,6 +221,51 @@ Owner:
   - A label and waiting-line render test (SCN-346, SCN-370; own messages; others' labels arrive in T8).
   - e2e on a solo spec and a shared spec.
 - Covers REQ-114.
+
+Done 2026-10-15 (desktop UI and renderer CSS only; no Rust or generated bindings changed):
+
+- Step 0: the core records each run's trigger and intent in its immutable capture manifest
+  (`AgentAction { intent, trigger_message_id, trigger_message_version }`, `agent/types.rs`, `agent/capture.rs`), but
+  no interface DTO carries it: `AgentRun` has `captured_message_version` only, `ConversationRunWorkSteps` has `run_id`,
+  `status` and `steps`, and `AgentAction` is exported to `bindings.ts` without being used by any command result. Own
+  markers are therefore not derivable today. Skill mentions are a core codec (`skill_mentions.rs`: encode, decode,
+  `locate` over IPC); the composer projects them as compact names that serialize back to the canonical link
+  (`mentionProjection.ts`). Agent and person tokens follow the same pattern.
+- Composer (`features/composer/`): `agentTag.ts` holds the `AgentTag { tagged, action }` model, its mapping to the
+  persisted `DiscussionComposerMode` (plain ↔ `comment`, Ask ↔ `ask`, Edit ↔ `agent`) and from there to `SubmitMode`
+  (Post / Ask / Agent), the defaults, the send labels, the derived dimming and the first-entry rule, all from the loaded
+  transcript. `agentAddressing.ts` is the single mapping from typed `@agent`, `/ask`, `/edit`, the `@` / `/` choices,
+  the chip, its ✕ and Alt+1–3 to the tag, keeping token and chip in sync (at most one agent token; deleting it turns
+  the tag off; ✕ removes it; the chip and shortcuts add none). `AgentTagBar.tsx` replaces the Comment / Ask / Edit
+  control (chip with ✕ or an "@ Agent" button, Ask / Edit greyed with a tooltip when untagged, dashed and dimmed with
+  "Still asking your agent"). Send is a text button ("Ask agent", "Edit with agent", "Start with agent", "Send",
+  "Start"). `peerTokens.ts` is the TS side of the token codec (`[@agent](peer-agent:<person id>)`,
+  `[@Jana](peer-person:<person id>)`) with per-reader labels; tokens are non-editable mentions in the projection
+  (an edit that touches one removes it whole) and show as a link-coloured underline in the highlight layer, because
+  the text area draws the words. The `$` completion is generalised into one list (`completion.ts`, `skillToken.ts`
+  `findCompletionToken`, `useCompletion`, `SkillPopup`) with `@` (your agent, then people) and `/` (`/ask`, `/edit`)
+  sources; `#` (T11) adds a trigger and an item kind. Per D18 (350b59b) other people's agents are not listed; the
+  token codec and labels already handle `peer-agent:<another person id>`, and the tag can gain a target field in T9.
+- Transcript: `transcriptMarkup.ts` renders the own "Asked agent" / "Edit by agent" label as the first line of the
+  bubble from an optional `addressed` map (empty until the core reports it) and the waiting line "The agent is
+  working… ‹clock›" from the turn in progress that has no answer yet (`useTranscriptWork` `waiting`, existing run
+  state). Others' labels remain T8.
+- Core work still needed: (1) the codec beside `skill_mentions.rs` (encode, decode, locate) so the desktop stops
+  decoding links itself; (2) person ids are device-local (`self` here, a UUID per remote person), so replication must
+  translate token identities (local id ↔ key pin) or the format must carry pins, otherwise a peer reads Alex's
+  `peer-agent:self` as their own agent; (3) `render_message` turns every non-citation link into a `<span>` and drops
+  the target, so the transcript cannot draw tokens per reader or open the person card: it needs a token element with
+  a renderer-protocol attribute; (4) `addressed: ask | edit` per message (from the run's `AgentAction`, or a nullable
+  column for local messages, design §4.4) for the own labels; (5) drafts start with the core's `comment` default, so
+  only new unposted drafts get the solo default from the composer; a posted discussion keeps its stored mode; the core
+  should create drafts with the audience default; (6) `SharePerson` has no person id, so on the host the `@` list
+  offers only people who already wrote (guests use `ReplicaStatus.people`). Not done: opening the person card from a
+  token (no token element in the transcript yet), the "highlighted for her" style.
+- Validated: `npx vitest run src/features/composer src/features/discussions src/features/collaboration
+  src/features/settings` (289 passed; new: `agentTag.test.ts`, `agentAddressing.test.ts`, `peerTokens.test.ts`, the
+  tag block in `composerSession.test.ts`, markers in `transcriptMarkup.test.ts`), `npm run typecheck`, `npx eslint` and
+  `npx prettier --check` on the changed desktop files. Not run: e2e on a solo and a shared spec with screenshots, the
+  rebuilt app, macOS suites.
 
 ### T7 — Private discussions (M)
 
@@ -254,6 +325,31 @@ Owner: `transcriptMarkup.ts`, the proposal summary DTO (a bounded excerpt, if mi
   - SCN-360 Commenter sees no decision buttons.
   - The excerpt is bounded.
 - Covers REQ-120.
+
+Done 2026-10-15 (desktop; no Rust, generated bindings or `renderer/protocol.json` changed):
+
+- The renderer sanitizer forbids `button` and the protocol has no generic action message, so the card is not
+  `transcriptMarkup.ts` markup. It is a host control in the existing inline suggestion slot after the answer
+  (`useTranscriptSuggestions` -> `SuggestionCard`), so Accept and Reject need no renderer message. An outstanding
+  proposal now renders `ChangeCard` (`features/review/ChangeCard.tsx`) in place of the one-line record: first file,
+  "+n −m", the first changed lines (`ProposalDiffBlock`), Accept, Reject, Show in document and Open in review (the
+  exact-source review, formerly "Review exact source"). Decided suggestions keep the record and Revert.
+- `changeCardModel.ts` picks and trims the core's `ProposalBlock.rows` (removed and added rows of the first file, at
+  most 6); no diff is computed. Accept is `review.decide(acceptAll)`, Reject `review.decide(reject)`, enabled as the
+  core's `ProposalDecisions` say; the core still revalidates.
+- Permission: `canDecideSuggestions(replica)` beside `canComment` (host and Editor decide; Viewer and Commenter see
+  the card without Accept and Reject). There is no per-proposal permission flag from the core, so this follows the
+  existing role precedent. Styles are in `features/review/review.css` (host controls are not in the renderer frame).
+- Missing core pieces: (1) `section` on the proposal summary or presentation (heading path of the first change), so
+  the card can say "file · section"; the card shows the file only. (2) `added` / `removed` line counts per
+  proposal: the card sums the preview rows, which are "presentation authority only" and may be bounded. (3) a core
+  permission flag for deciding a proposal (`ProposalDecisions` for the person's role) so TypeScript need not map roles.
+  (4) `rows` are empty for added, deleted and renamed files: the card shows the kind only; a bounded `excerpt` for
+  whole-file changes would fill it.
+- Validated: `npx vitest run src/features/review src/features/collaboration src/features/discussions` (174 passed;
+  new: `changeCardModel.test.ts`, the change card block in `SuggestionCard.test.ts`, `canDecideSuggestions`),
+  `npm run typecheck`, `npx eslint` and `npx prettier --check` on the changed files. Not run: e2e and a visual check
+  of the card in light and dark in the rebuilt app, macOS suites.
 
 ### T11 — `#` references (L)
 

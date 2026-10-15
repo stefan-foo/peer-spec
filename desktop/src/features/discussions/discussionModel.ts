@@ -247,12 +247,33 @@ export function isOwnMessage(author: Actor, person: PersonRef): boolean {
 export const agentLabel = "Agent";
 
 /**
- * Who a message is from, as the transcript names it (SPEC-009 revision 2026-10-10, "Names", with
- * SPEC-015 D8): the person's own message is "You"; another person's is their name; an agent of this
- * person is "Agent"; another person's agent is "Agent · ‹Name›'s agent". The provider is named only
- * in Settings.
+ * Who a message is from, as the transcript names it (SPEC-018 REQ-113.3, with SPEC-015 D8): the
+ * person's own message is "You"; another person's is their name; an agent of this person is "Agent";
+ * another person's agent is "‹Name›'s agent". The provider is named only in Settings.
  */
 export function authorLabel(author: Actor, person: PersonRef): string {
   if (author === "LocalHuman") return person.is_self ? "You" : person.label;
-  return person.is_self ? agentLabel : `${agentLabel} · ${person.label}'s agent`;
+  return person.is_self ? agentLabel : `${person.label}'s agent`;
+}
+
+/** A person who has written in a discussion, or whose agent has. */
+export interface Participant {
+  person: PersonRef;
+  /** "You" for this device's person, else their name. */
+  name: string;
+}
+
+/**
+ * The distinct people of a loaded transcript in order of first appearance (REQ-113.5): a person and
+ * their agent count once.
+ */
+export function transcriptParticipants(messages: ReadonlyArray<{ person: PersonRef }>): Participant[] {
+  const seen = new Set<string>();
+  const participants: Participant[] = [];
+  for (const { person } of messages) {
+    if (seen.has(person.id)) continue;
+    seen.add(person.id);
+    participants.push({ person, name: person.is_self ? "You" : person.label });
+  }
+  return participants;
 }

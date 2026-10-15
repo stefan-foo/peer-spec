@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { Message } from "../../generated/bindings";
 import { workLineModel } from "../agent/workLineModel";
+import { personColor } from "../collaboration/personColor";
 import { messageTimes, syncText, transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 
 const message = (overrides: Partial<Message>): Message => ({
@@ -32,11 +33,11 @@ describe("transcriptMarkup", () => {
       }),
     ]);
     expect(markup.startsWith('<section class="discussion-transcript">')).toBe(true);
-    expect(markup.match(/<article class="discussion-message">/g)).toHaveLength(2);
+    expect(markup.match(/<article class="discussion-message /g)).toHaveLength(2);
     expect(markup.indexOf("<p>Hello</p>")).toBeLessThan(markup.indexOf("<p>An answer</p>"));
     expect(markup).toContain("<strong>You</strong>");
     expect(markup).toContain("<strong>Agent</strong>");
-    expect(markup).toContain(">gpt · <");
+    expect(markup).toContain('<span class="discussion-message-meta">gpt</span>');
   });
 
   it("names another person and another person's agent, and the own agent by itself", () => {
@@ -51,13 +52,11 @@ describe("transcriptMarkup", () => {
       message({ actor: "claude:sonnet", author: { Provider: { provider: "claude", model: "sonnet" } } }),
     ]);
     expect(markup).toContain("<strong>Anna</strong>");
-    expect(markup).toContain("<strong>Agent · Anna's agent</strong>");
+    expect(markup).toContain("<strong>Anna's agent</strong>");
     expect(markup).not.toContain("Claude Code");
-    expect(markup).toContain("for Anna");
-    expect(markup).toContain("for you");
-    // No avatar circle: the who-line is the name and the time, with the model and owner on hover.
-    expect(markup).not.toContain("discussion-avatar");
-    expect(markup).toContain('title="Agent · sonnet · for you"');
+    expect(markup).not.toContain("codex");
+    // The model is in the grey metadata and the header's tooltip.
+    expect(markup).toContain('title="Agent · sonnet"');
   });
 
   it("says Sending… while the host has not confirmed a message and Not sent when it refused it", () => {
@@ -138,6 +137,139 @@ describe("transcriptMarkup", () => {
   });
 });
 
+describe("transcriptMarkup in a shared specification", () => {
+  const jana = { id: "p-jana", label: "Jana", is_self: false };
+  const pin = "ab".repeat(32);
+  const pins = new Map([["p-jana", pin]]);
+  const provider = { Provider: { provider: "codex", model: "gpt" } };
+  const articles = (markup: string): string[] => markup.match(/<article [\s\S]*?<\/article>/g) ?? [];
+  const render = (messages: Message[], work = new Map<string, ReturnType<typeof workLineModel>>()) =>
+    transcriptMarkup(messages, new Date("2026-10-05T12:00:00.000Z"), work, new Map(), pins);
+
+  it("lays people out as bubbles and agent answers as unboxed text with square avatars, SCN-340", () => {
+    const [mine, hers, myAgent, herAgent] = articles(
+      render([
+        message({ id: "mine", recorded_at: "2026-10-05T10:00:00.000Z" }),
+        message({ id: "hers", person: jana, recorded_at: "2026-10-05T10:20:00.000Z" }),
+        message({ id: "my-agent", author: provider, recorded_at: "2026-10-05T10:40:00.000Z" }),
+        message({ id: "her-agent", person: jana, author: provider, recorded_at: "2026-10-05T11:00:00.000Z" }),
+      ]),
+    ) as [string, string, string, string];
+    const colour = `person-${String(personColor(pin))}`;
+    expect(mine).toMatch(/^<article class="discussion-message is-own person-\d"/);
+    expect(mine).not.toContain("discussion-avatar");
+    expect(hers).toContain(`class="discussion-message is-person ${colour}"`);
+    expect(hers).toContain(
+      '<span class="discussion-avatar" aria-hidden="true">J</span><div class="discussion-bubble">',
+    );
+    expect(hers).toContain("<strong>Jana</strong>");
+    expect(myAgent).toContain('class="discussion-message is-agent is-own ');
+    expect(myAgent).toContain("<strong>Agent</strong>");
+    expect(herAgent).toContain(`class="discussion-message is-agent ${colour}"`);
+    expect(herAgent).toContain(
+      '<span class="discussion-avatar" aria-hidden="true">›_</span><strong>Jana\'s agent</strong>',
+    );
+    expect(herAgent).toContain('<span class="discussion-message-meta">gpt</span>');
+    // The time is its own element after the message, which the renderer shows only on hover or focus.
+    for (const article of [mine, hers, myAgent, herAgent]) {
+      expect(article).toMatch(
+        /<\/div><span class="discussion-message-time" title="[^"]+">[^<]+<\/span><\/article>$/,
+      );
+      expect(article).toContain('tabindex="0"');
+    }
+  });
+
+  it("colours a person from their key pin: always the same, within the palette of eight", () => {
+    expect(personColor(pin)).toBe(personColor(pin));
+    const indexes = new Set(
+      Array.from({ length: 64 }, (_, n) => personColor(n.toString(16).padStart(64, "0"))),
+    );
+    expect([...indexes].every((index) => Number.isInteger(index) && index >= 0 && index < 8)).toBe(true);
+    expect(indexes.size).toBeGreaterThan(4);
+  });
+
+  it("groups consecutive messages of one author within a few minutes", () => {
+    const at = (minutes: number) => new Date(Date.UTC(2026, 9, 5, 10, minutes)).toISOString();
+    const grouped = articles(
+      render([
+        message({ id: "a", person: jana, recorded_at: at(0) }),
+        message({ id: "b", person: jana, recorded_at: at(2) }),
+        message({ id: "c", person: jana, recorded_at: at(30) }),
+        message({ id: "d", person: jana, author: provider, recorded_at: at(31) }),
+        message({ id: "e", recorded_at: at(32) }),
+      ]),
+    ).map((article) => article.includes("is-continued"));
+    expect(grouped).toEqual([false, true, false, false, false]);
+  });
+
+  it("opens your own agent's work to its reasoning and gives another agent's as a duration, SCN-341", () => {
+    const steps = [
+      {
+        kind: "ReasoningSummary" as const,
+        label: "Thought",
+        detail: "Found the list in REQ-012",
+        started_at: "2026-10-05T10:00:00.000Z",
+        ended_at: "2026-10-05T10:00:03.000Z",
+      },
+      {
+        kind: "Command" as const,
+        label: "cat a.md",
+        detail: null,
+        started_at: "2026-10-05T10:00:03.000Z",
+        ended_at: "2026-10-05T10:00:06.000Z",
+      },
+      {
+        kind: "Command" as const,
+        label: "cat b.md",
+        detail: null,
+        started_at: "2026-10-05T10:00:06.000Z",
+        ended_at: "2026-10-05T10:00:09.000Z",
+      },
+    ];
+    const model = workLineModel("Completed", steps, Date.now());
+    const [own, other] = articles(
+      render(
+        [message({ id: "own", author: provider }), message({ id: "other", person: jana, author: provider })],
+        new Map([
+          ["own", model],
+          ["other", model],
+        ]),
+      ),
+    ) as [string, string];
+    expect(own).toContain("Worked for 9 s · 2 commands");
+    expect(own).toContain('<details class="discussion-work-line"');
+    expect(own).toContain("Found the list in REQ-012");
+    expect(other).toContain('<p class="discussion-worked">Worked for 9 s</p>');
+    expect(other).not.toContain("commands");
+    expect(other).not.toContain("<details");
+    expect(other).not.toContain("Found the list in REQ-012");
+    expect(other).not.toContain("cat a.md");
+  });
+
+  it("keeps a message the host has not confirmed marked next to its author", () => {
+    const [pending] = articles(render([message({ sync: "Pending" })]));
+    expect(pending).toContain('<span class="discussion-message-sync"');
+    expect(pending).toContain("Sending…");
+  });
+});
+
+describe("transcriptMarkup in a specification that is not shared", () => {
+  it("shows your messages and the agent's without avatars, colours or grouping, SCN-342", () => {
+    const provider = { Provider: { provider: "codex", model: "gpt" } };
+    const markup = transcriptMarkup([
+      message({ id: "a", recorded_at: "2026-10-05T10:00:00.000Z" }),
+      message({ id: "b", recorded_at: "2026-10-05T10:01:00.000Z" }),
+      message({ id: "c", author: provider, recorded_at: "2026-10-05T10:02:00.000Z" }),
+    ]);
+    expect(markup).toContain("<strong>Agent</strong>");
+    expect(markup).toContain('class="discussion-message is-own"');
+    expect(markup).toContain('class="discussion-message is-agent is-own"');
+    expect(markup).not.toContain("discussion-avatar");
+    expect(markup).not.toMatch(/person-\d/);
+    expect(markup).not.toContain("is-continued");
+  });
+});
+
 describe("messageTimes", () => {
   // Local times, so the calendar days do not depend on the machine's time zone.
   const now = new Date(2026, 9, 6, 15, 30);
@@ -163,5 +295,50 @@ describe("messageTimes", () => {
   it("keeps the full timestamp for the tooltip and shows nothing for an unreadable instant", () => {
     expect(messageTimes(at(2026, 9, 6, 9, 5), now).full).toMatch(/2026/);
     expect(messageTimes("not a date", now)).toEqual({ short: "", full: "" });
+  });
+});
+
+describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
+  const jana = { id: "p-jana", label: "Jana", is_self: false };
+  const now = new Date("2026-10-05T12:00:00.000Z");
+
+  it("starts your own message to your agent with its label, and a plain message with none (SCN-346)", () => {
+    const markup = transcriptMarkup(
+      [message({}), message({ id: "m2", ordinal: 2 }), message({ id: "m3", ordinal: 3, person: jana })],
+      now,
+      new Map(),
+      new Map(),
+      null,
+      {
+        addressed: new Map([
+          ["m1", "ask"],
+          ["m2", "edit"],
+          // Others' labels need the intent on the wire (T8); none shows yet.
+          ["m3", "ask"],
+        ]),
+        waiting: null,
+      },
+    );
+    expect(markup).toContain(
+      '<div class="discussion-bubble"><p class="discussion-addressed">Asked agent</p><header',
+    );
+    expect(markup).toContain('<p class="discussion-addressed">Edit by agent</p>');
+    expect(markup.match(/discussion-addressed/g)).toHaveLength(2);
+    expect(transcriptMarkup([message({})], now)).not.toContain("discussion-addressed");
+  });
+
+  it("shows the waiting line where the answer will appear while your agent works (SCN-370)", () => {
+    const markup = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
+      addressed: new Map(),
+      waiting: { elapsed: "0:12" },
+    });
+    expect(
+      markup.endsWith('<p class="discussion-waiting" role="status">The agent is working… 0:12</p></section>'),
+    ).toBe(true);
+    const unreported = transcriptMarkup([message({})], now, new Map(), new Map(), null, {
+      addressed: new Map(),
+      waiting: { elapsed: null },
+    });
+    expect(unreported).toContain(">The agent is working…</p>");
   });
 });

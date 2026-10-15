@@ -34,16 +34,27 @@ import { CreationProposals } from "../review/CreationProposals";
 import { useTranscriptSuggestions } from "../review/ProposalSuggestions";
 import { DeleteDiscussionDialog } from "./DeleteDiscussionDialog";
 import { useDiscussions } from "./DiscussionsContext";
-import { type Attachment, attachmentOf, displayTitle, rowLocation } from "./discussionModel";
+import { canDecideSuggestions, isCollaborating, replicaPins } from "../collaboration/collaborationModel";
+import { useSharing } from "../collaboration/useSharing";
+import {
+  type Attachment,
+  attachmentOf,
+  displayTitle,
+  rowLocation,
+  transcriptParticipants,
+} from "./discussionModel";
 import { useTetheredQuote } from "./tetherEnds";
 import { EditMessageDialog } from "./EditMessageDialog";
 import { ThreadBar, type ThreadPanelControls } from "./ThreadBar";
 import { ThreadComposer } from "./ThreadComposer";
+import { ThreadParticipants } from "./ThreadParticipants";
 import { transcriptMarkup, unsentMessages } from "./transcriptMarkup";
 import { useReadAcknowledgement } from "./useReadAcknowledgement";
 import { useTranscript } from "./useTranscript";
+import type { AddressedMessages } from "../composer/agentTag";
 import { useTranscriptWork } from "./useTranscriptWork";
 
+const noAddressedMessages: AddressedMessages = new Map();
 /** The part of an original revision digest the native app shows. */
 const shownRevisionCharacters = 8;
 
@@ -210,6 +221,8 @@ export function DiscussionThread({
   // The messages keep their identity across a reading that found no change, so the transcript is
   // rendered again only when a message did, or when a new day changes what "today" means.
   const messages = transcript?.messages;
+  const sharing = useSharing(specificationId).sharing;
+  const replica = sharing?.replica ?? null;
   const proposals = useTranscriptSuggestions(
     selectedId,
     messages ?? noMessages,
@@ -223,18 +236,34 @@ export function DiscussionThread({
             toggleResolved(conversation);
           },
         },
+    canDecideSuggestions(replica),
   );
   const now = useMinuteClock();
   const day = startOfLocalDay(now.getTime());
+  // People, avatars and person colours appear only in a specification that is shared or joined (REQ-113.6).
+  const sharedPins = useMemo(
+    () => (sharing !== null && isCollaborating(sharing.share, replica) ? replicaPins(replica) : null),
+    [sharing, replica],
+  );
+  const participants = useMemo(
+    () => (sharedPins === null || messages === undefined ? [] : transcriptParticipants(messages)),
+    [sharedPins, messages],
+  );
+  const workLines = work?.work;
+  const waiting = work?.waiting ?? null;
   const content = useMemo(
     () =>
       selectedId === null || messages === undefined || messages.length === 0
         ? null
         : {
             document: transcriptKey(selectedId),
-            markup: transcriptMarkup(messages, new Date(day), work?.work, proposals.messageSpans),
+            markup: transcriptMarkup(messages, new Date(day), workLines, proposals.messageSpans, sharedPins, {
+              // The core does not report which messages went to an agent yet (SPEC-018 §4.4).
+              addressed: noAddressedMessages,
+              waiting: waiting === null ? null : { elapsed: waiting.elapsed },
+            }),
           },
-    [selectedId, messages, day, work?.work, proposals.messageSpans],
+    [selectedId, messages, day, workLines, waiting, proposals.messageSpans, sharedPins],
   );
   // The person's own messages the host refused, each offered again under the transcript.
   const unsent = useMemo(() => (messages === undefined ? [] : unsentMessages(messages)), [messages]);
@@ -482,6 +511,11 @@ export function DiscussionThread({
     >
       <ThreadBar
         panel={panel}
+        participants={
+          sharedPins !== null && participants.length > 0 ? (
+            <ThreadParticipants participants={participants} pins={sharedPins} />
+          ) : undefined
+        }
         title={
           renaming !== null ? (
             <form
@@ -667,7 +701,12 @@ export function DiscussionThread({
       )}
       <CreationProposals conversationId={selectedId} presentation={presentation} />
       {proposals.footer}
-      <ThreadComposer conversationId={selectedId} presentation={presentation} onPosted={state.reload} />
+      <ThreadComposer
+        conversationId={selectedId}
+        presentation={presentation}
+        onPosted={state.reload}
+        transcript={messages}
+      />
       {editing && editable !== undefined && (
         <EditMessageDialog
           message={editable}
