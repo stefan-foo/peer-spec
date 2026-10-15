@@ -110,14 +110,13 @@
  * The control row: the project (Home) or the mode at the start, then the One session destination,
  * the model chip and Send at the end. Send and Stop are 28 px squares of radius 6 with the accent
  * fill; a disabled Send keeps its shape and fades its fill, so "cannot send yet" reads at a glance.
+ * In a narrow panel the end group (`.composer-controls-end`) wraps to a second line, aligned to the end.
  */
-/* In a narrow panel the controls that no longer fit wrap to a second line, aligned to the end. */
 .composer-controls {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-2-5);
   align-items: center;
-  justify-content: flex-end;
   min-width: 0;
 }
 
