@@ -54,7 +54,7 @@ export async function inviteLink(window) {
 
 /** Sets the pop-up (native select) named `label` inside `scope` to `value`. */
 export async function choose(window, scope, label, value) {
-  // The composer's mode is a segmented control, not a native select.
+  // The composer's mode is its agent tag (chip, "@ Agent", Ask / Edit), not a native select.
   if (label === "Message mode") return setMessageMode(window, scope, value);
   const done = await window.evaluate(`(() => {
     const select = document.querySelector(${JSON.stringify(`${scope} select[aria-label=${JSON.stringify(label)}]`)});
