@@ -14,26 +14,36 @@ import type {
   EncodedPeerToken,
   LocatedPeerToken,
   LocatedSkillMention,
+  LocatedSpecReference,
   PersonRef,
+  ReferenceCandidate,
+  SpecReferenceKind,
 } from "../../generated/bindings";
 import { type PeerToken, isOwnAgentToken, mayHoldPeerToken, peerTokenTitle } from "./peerTokens";
 
 /**
- * One mention in the displayed text: where `$name` (or an agent or person token, SPEC-018 §4.1) is,
- * and the canonical link it stands for.
+ * One mention in the displayed text: where `$name` (or an agent or person token, SPEC-018 §4.1, or
+ * a `#` reference, §10) is, and the canonical link it stands for.
  */
 export interface ProjectedMention {
   start: number;
   end: number;
   /** The canonical Markdown link. */
   source: string;
-  /** The tooltip: the skill's `SKILL.md` path, or whom a token names. */
+  /** The tooltip: the skill's `SKILL.md` path, whom a token names, or what a reference points at. */
   path: string;
   /**
    * What an agent or person token names; absent for a skill. A token is not editable: an edit that
    * touches it removes all of it (see {@link editProjectionAt}).
    */
   peer?: PeerToken;
+  /** What a `#` reference points at; absent otherwise. A reference is not editable either. */
+  reference?: SpecReferenceKind;
+}
+
+/** Whether a mention is a chip that an edit removes whole: a token or a reference. */
+export function isChip(mention: ProjectedMention): boolean {
+  return mention.peer !== undefined || mention.reference !== undefined;
 }
 
 /** The text a person sees and edits, with the mentions in it. */
@@ -49,23 +59,45 @@ export function displayName(name: string): string {
   return `$${name}`;
 }
 
+/** The tooltip of a reference chip: what it points at. */
+export function referenceTitle(kind: SpecReferenceKind, label: string): string {
+  const name = label.startsWith("#") ? label.slice(1) : label;
+  switch (kind) {
+    case "requirement":
+      return `Requirement ${name}`;
+    case "heading":
+      return `Section ${name}`;
+    case "file":
+      return `File ${name}`;
+  }
+}
+
+interface Found {
+  start: number;
+  end: number;
+  shown: string;
+  path: string;
+  peer?: PeerToken;
+  reference?: SpecReferenceKind;
+}
+
 /**
- * Shows `body` (canonical text) with every skill mention the core located as its compact name and
- * every agent or person token the core located (`peers`) as its label for this reader. Both lists
- * are in source order, as the core returns them.
+ * Shows `body` (canonical text) with every skill mention the core located as its compact name,
+ * every agent or person token the core located (`peers`) as its label for this reader and every
+ * `#` reference (`references`) as its words. The lists are in source order, as the core returns them.
  */
 export function projectBody(
   body: string,
   located: readonly LocatedSkillMention[],
   peers: readonly LocatedPeerToken[] = [],
+  references: readonly LocatedSpecReference[] = [],
 ): Projection {
-  const found = [
+  const found: Found[] = [
     ...located.map((mention) => ({
       start: mention.start_utf16,
       end: mention.end_utf16,
       shown: displayName(mention.name),
       path: mention.path,
-      peer: undefined as PeerToken | undefined,
     })),
     ...peers.map((token) => ({
       start: token.start_utf16,
@@ -74,12 +106,19 @@ export function projectBody(
       path: peerTokenTitle(token.label, isOwnAgentToken(token)),
       peer: { kind: token.kind, pin: token.pin, person: token.person },
     })),
+    ...references.map((reference) => ({
+      start: reference.start_utf16,
+      end: reference.end_utf16,
+      shown: reference.label,
+      path: referenceTitle(reference.kind, reference.label),
+      reference: reference.kind,
+    })),
   ].sort((a, b) => a.start - b.start);
   let text = "";
   let cursor = 0;
   const mentions: ProjectedMention[] = [];
   for (const mention of found) {
-    const { start, end, shown, peer } = mention;
+    const { start, end, shown, peer, reference } = mention;
     if (start < cursor || end > body.length) continue;
     text += body.slice(cursor, start);
     mentions.push({
@@ -88,6 +127,7 @@ export function projectBody(
       source: body.slice(start, end),
       path: mention.path,
       ...(peer === undefined ? {} : { peer }),
+      ...(reference === undefined ? {} : { reference }),
     });
     text += shown;
     cursor = end;
@@ -95,24 +135,34 @@ export function projectBody(
   return { text: text + body.slice(cursor), mentions };
 }
 
-/** Where the skill mentions and the agent and person tokens of a text come from: the core's codecs. */
-export interface MentionLocators {
-  skills: (text: string) => Promise<LocatedSkillMention[]>;
-  peers: (text: string) => Promise<LocatedPeerToken[]>;
+/** Whether `text` may hold a `#` reference, so the core is asked to locate them only then. */
+export function mayHoldReference(text: string): boolean {
+  return text.includes("](peer-ref:");
 }
 
 /**
- * `body` as {@link projectBody} shows it, with the mentions and tokens `locate` finds in it. Blank
- * text needs no lookup, and only text that may hold a token is asked for tokens. Rejects when a
- * lookup fails.
+ * Where the skill mentions, the agent and person tokens and the `#` references of a text come
+ * from: the core's codecs.
+ */
+export interface MentionLocators {
+  skills: (text: string) => Promise<LocatedSkillMention[]>;
+  peers: (text: string) => Promise<LocatedPeerToken[]>;
+  references: (text: string) => Promise<LocatedSpecReference[]>;
+}
+
+/**
+ * `body` as {@link projectBody} shows it, with the mentions, tokens and references `locate` finds
+ * in it. Blank text needs no lookup, and only text that may hold a token or a reference is asked
+ * for them. Rejects when a lookup fails.
  */
 export async function locateProjection(body: string, locate: MentionLocators): Promise<Projection> {
   if (body.trim() === "") return projectBody(body, []);
-  const [skills, peers] = await Promise.all([
+  const [skills, peers, references] = await Promise.all([
     locate.skills(body),
     mayHoldPeerToken(body) ? locate.peers(body) : [],
+    mayHoldReference(body) ? locate.references(body) : [],
   ]);
-  return projectBody(body, skills, peers);
+  return projectBody(body, skills, peers, references);
 }
 
 /** `first`, then `separator`, then `second`, with every mention of both kept at its new place. */
@@ -168,8 +218,8 @@ export function editProjection(projection: Projection, next: string, caret?: num
 }
 
 /**
- * {@link editProjection}, with tokens kept whole: an edit that touches an agent or person token
- * removes what is left of it, as Backspace removes a chip. Returns the caret in the resulting text
+ * {@link editProjection}, with chips kept whole: an edit that touches an agent or person token or a
+ * `#` reference removes what is left of it, as Backspace removes a chip. Returns the caret in the resulting text
  * (`caret` moved by what was removed before it; the end of the change when no caret was given).
  */
 export function editProjectionAt(
@@ -205,7 +255,7 @@ export function editProjectionAt(
       kept.push(mention);
     } else if (mention.start >= removedEnd) {
       kept.push({ ...mention, start: mention.start + delta, end: mention.end + delta });
-    } else if (mention.peer !== undefined) {
+    } else if (isChip(mention)) {
       if (mention.start < prefix) remnants.push({ start: mention.start, end: prefix });
       if (mention.end > removedEnd) remnants.push({ start: removedEnd + delta, end: mention.end + delta });
     }
@@ -282,6 +332,22 @@ export function insertionForPeer(token: EncodedPeerToken, ownAgent: boolean, per
         source: token.source,
         path: peerTokenTitle(token.label, ownAgent),
         peer: { kind: token.kind, pin: token.pin, ...(person === undefined ? {} : { person }) },
+      },
+    ],
+  };
+}
+
+/** A `#` reference chosen from the list as it is inserted: its label and a space, standing for its canonical link. */
+export function insertionForReference(candidate: ReferenceCandidate): Insertion {
+  return {
+    text: `${candidate.label} `,
+    mentions: [
+      {
+        start: 0,
+        end: candidate.label.length,
+        source: candidate.source,
+        path: referenceTitle(candidate.kind, candidate.label),
+        reference: candidate.kind,
       },
     ],
   };

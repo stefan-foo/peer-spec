@@ -9,6 +9,7 @@ use crate::renderer_protocol::{
     PEER_TOKEN_PIN_ATTRIBUTE,
 };
 use crate::spec_path::SpecPath;
+use crate::spec_references::{MessageReferences, Resolution, SpecReferenceTarget};
 use crate::{Cancellation, domain::*, files};
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 use std::collections::HashSet;
@@ -22,7 +23,7 @@ pub(crate) const MESSAGE_MARKDOWN: Options = Options::ENABLE_TABLES
     .union(Options::ENABLE_TASKLISTS);
 
 /// The Markdown extensions of specification documents.
-const DOCUMENT_MARKDOWN: Options = MESSAGE_MARKDOWN.union(Options::ENABLE_FOOTNOTES);
+pub(crate) const DOCUMENT_MARKDOWN: Options = MESSAGE_MARKDOWN.union(Options::ENABLE_FOOTNOTES);
 
 /// The titles of the headings whose sections contain the UTF-8 `offset` of a Markdown document,
 /// outermost first, as the reader's outline names them; empty before the first heading. A heading
@@ -76,34 +77,49 @@ pub(crate) fn render_message(source: &str) -> String {
 /// (`peer_tokens`) outside code and quotes becomes
 /// `<span class="peer-token" data-ps-peer="agent|person" data-ps-peer-pin="<pin>">` holding its
 /// label for this reader; a token that names the reader as a person also has the class
-/// `is-reader`.
-pub(crate) fn render_discussion_message(source: &str, tokens: &PeerTokenReader) -> String {
-    render(source, Some(tokens))
+/// `is-reader`. Each specification reference (`spec_references`) becomes a chip holding its words:
+/// `<a class="peer-ref" data-ps-doc="<path>" data-ps-doc-fragment="md-<slug>">` (the fragment only
+/// for a requirement or heading) when its target exists, which opens like a document link,
+/// `<span class="peer-ref is-missing">` when it is gone (REQ-121.2) and
+/// `<span class="peer-ref is-unreadable">` when the specification could not be read, each with a
+/// tooltip that says so.
+pub(crate) fn render_discussion_message(
+    source: &str,
+    tokens: &PeerTokenReader,
+    references: &MessageReferences,
+) -> String {
+    render(source, Some((tokens, references)))
 }
 
-fn render(source: &str, tokens: Option<&PeerTokenReader>) -> String {
+fn render(source: &str, readers: Option<(&PeerTokenReader, &MessageReferences)>) -> String {
     let mut literal_depth = 0;
     let mut quoted = 0usize;
     let mut wrappers = Vec::new();
-    // Inside a token: its words are replaced by the reader's label.
-    let mut in_token = false;
+    // Inside a token or reference: its words are replaced by its label, then its element closes.
+    let mut replaced: Option<&'static str> = None;
     let parser = Parser::new_ext(source, MESSAGE_MARKDOWN).into_offset_iter();
     let events = parser.map(|(event, range)| {
-        if in_token {
+        if let Some(closing) = replaced {
             if matches!(event, Event::End(TagEnd::Link)) {
-                in_token = false;
-                return Event::Html("</span>".into());
+                replaced = None;
+                return Event::Html(closing.into());
             }
             return Event::Html(CowStr::Borrowed(""));
         }
         if let Event::Start(Tag::Link { dest_url, .. }) = &event
             && literal_depth == 0
             && quoted == 0
-            && let Some(tokens) = tokens
-            && let Some((kind, pin)) = crate::peer_tokens::target(dest_url)
+            && let Some((tokens, references)) = readers
         {
-            in_token = true;
-            return Event::Html(token_element(tokens, kind, &pin, &source[range]).into());
+            if let Some((kind, pin)) = crate::peer_tokens::target(dest_url) {
+                replaced = Some("</span>");
+                return Event::Html(token_element(tokens, kind, &pin, &source[range]).into());
+            }
+            if let Some(target) = crate::spec_references::target(dest_url) {
+                let (element, closing) = reference_element(references, &target, &source[range]);
+                replaced = Some(closing);
+                return Event::Html(element.into());
+            }
         }
         match event {
             Event::Html(raw) | Event::InlineHtml(raw) => Event::Text(raw),
@@ -178,12 +194,7 @@ fn token_element(
     pin: &KeyPin,
     link: &str,
 ) -> String {
-    // The words of an inline link `[words](destination)`; another link form has none.
-    let words = link
-        .strip_prefix('[')
-        .and_then(|rest| rest.rfind("](").map(|end| &rest[..end]))
-        .unwrap_or("");
-    let shown = tokens.presentation(kind, pin, words);
+    let shown = tokens.presentation(kind, pin, link_words(link));
     let class = if shown.names_reader {
         "peer-token is-reader"
     } else {
@@ -197,6 +208,49 @@ fn token_element(
         "<span class=\"{class}\" {PEER_TOKEN_ATTRIBUTE}=\"{kind}\" {PEER_TOKEN_PIN_ATTRIBUTE}=\"{pin}\">{}",
         escape(&shown.label)
     )
+}
+
+/// The opening element of a reference chip and its closing tag; `link` is the reference's source.
+fn reference_element(
+    references: &MessageReferences,
+    target: &SpecReferenceTarget,
+    link: &str,
+) -> (String, &'static str) {
+    let words = escape(link_words(link));
+    match references.resolve(target) {
+        Resolution::Found { path, anchor, .. } => {
+            let path = escape(path.as_str());
+            let fragment = anchor
+                .map(|anchor| format!(" {DOCUMENT_FRAGMENT_ATTRIBUTE}=\"{}\"", escape(&anchor)))
+                .unwrap_or_default();
+            (
+                format!(
+                    "<a class=\"peer-ref\" {DOCUMENT_ATTRIBUTE}=\"{path}\"{fragment} title=\"Open {path}\">{words}"
+                ),
+                "</a>",
+            )
+        }
+        Resolution::Missing => (
+            format!(
+                "<span class=\"peer-ref is-missing\" title=\"This is no longer in the specification\">{words}"
+            ),
+            "</span>",
+        ),
+        Resolution::Unreadable(reason) => (
+            format!(
+                "<span class=\"peer-ref is-unreadable\" title=\"{}\">{words}",
+                escape(&format!("Couldn’t check this reference: {reason}"))
+            ),
+            "</span>",
+        ),
+    }
+}
+
+/// The words of an inline link `[words](destination)`; another link form has none.
+fn link_words(link: &str) -> &str {
+    link.strip_prefix('[')
+        .and_then(|rest| rest.rfind("](").map(|end| &rest[..end]))
+        .unwrap_or("")
 }
 
 /// The scheme-neutral attributes of a citation: its raw path and first line.

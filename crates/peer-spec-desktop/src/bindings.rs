@@ -49,6 +49,9 @@ use peer_spec_core::review::{
     SourceRecoveryAction,
 };
 use peer_spec_core::skill_mentions::LocatedSkillMention;
+use peer_spec_core::spec_references::{
+    LocatedSpecReference, ReferenceCandidate, SpecReferenceKind,
+};
 use peer_spec_core::storage_maintenance::{
     StorageCategory, StorageCleanupResult, StorageUsage, StorageUsageRow,
 };
@@ -184,6 +187,9 @@ fn types() -> Types {
         .register::<LocatedPeerToken>()
         .register::<EncodedPeerToken>()
         .register::<PeerTokenKind>()
+        .register::<LocatedSpecReference>()
+        .register::<ReferenceCandidate>()
+        .register::<SpecReferenceKind>()
         .register::<AgentPromptTemplates>()
         .register::<AgentPromptSettings>()
         .register::<PromptRefinementSettings>()

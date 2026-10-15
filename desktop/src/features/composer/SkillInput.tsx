@@ -12,15 +12,18 @@ import {
 
 import type { AgentSkill } from "../../generated/bindings";
 import { describeFailure } from "../../ipc/host";
-import { locatePeerTokens, locateSkillMentions } from "../../ipc/composer";
+import { locatePeerTokens, locateReferences, locateSkillMentions } from "../../ipc/composer";
 import { type CompletionItem, type LocalCompletionSource, itemPresentation } from "./completion";
 import { composerHeight } from "./composerHeight";
 import { ImeGuard } from "./imeGuard";
 import {
   type Projection,
   editProjectionAt,
+  insertionForReference,
   insertionForSkill,
+  isChip,
   locateProjection,
+  mayHoldReference,
   mentionAt,
   replaceRange,
   sourceOfRange,
@@ -28,7 +31,7 @@ import {
 import { SkillPopup } from "./SkillPopup";
 import { type PopupFrame, listHeight, placePopup } from "./skillPopupLayout";
 import { mayHoldPeerToken } from "./peerTokens";
-import { type SkillCatalogSource, useCompletion } from "./useSkillCompletion";
+import { type CatalogCompletionSource, type SkillCatalogSource, useCompletion } from "./useSkillCompletion";
 
 import "./composer.css";
 
@@ -39,7 +42,7 @@ interface Segment {
   text: string;
   /** Where the segment starts in the displayed text. */
   start: number;
-  mention: { path: string; token: boolean } | null;
+  mention: { path: string; kind: "skill" | "token" | "reference" } | null;
 }
 
 /** The displayed text cut into plain text and mentions, for the highlight layer. */
@@ -53,7 +56,10 @@ function segmentsOf(projection: Projection): Segment[] {
     segments.push({
       text: projection.text.slice(mention.start, mention.end),
       start: mention.start,
-      mention: { path: mention.path, token: mention.peer !== undefined },
+      mention: {
+        path: mention.path,
+        kind: mention.reference !== undefined ? "reference" : isChip(mention) ? "token" : "skill",
+      },
     });
     cursor = mention.end;
   }
@@ -74,7 +80,13 @@ function layerParts(
       return [
         <mark
           key={`mention-${String(index)}`}
-          className={segment.mention.token ? "composer-token" : undefined}
+          className={
+            segment.mention.kind === "token"
+              ? "composer-token"
+              : segment.mention.kind === "reference"
+                ? "composer-reference"
+                : undefined
+          }
           title={segment.mention.path}
         >
           {segment.text}
@@ -116,8 +128,9 @@ export interface ProjectionEditor {
  * are highlighted by a layer behind the text, so the input stays one native text field (selection,
  * spelling, IME and accessibility are the browser's); copy and paste carry the canonical Markdown.
  * The suggestions open in the nearest modal dialog, so a dialog's top layer does not hide them.
- * A composer adds its own `sources` (`@`, `/`, SPEC-018 §4.2) to the same list; agent and person
- * tokens are not editable, so an edit that touches one removes it whole.
+ * A composer adds its own `sources` (`@`, `/`, SPEC-018 §4.2) and `catalogs` (`#` references,
+ * §10) to the same list; agent and person tokens and references are not editable, so an edit that
+ * touches one removes it whole.
  */
 export function SkillInput({
   editor,
@@ -135,6 +148,7 @@ export function SkillInput({
   onEscape,
   onFailure,
   sources,
+  catalogs,
   onChooseItem,
 }: {
   editor: ProjectionEditor;
@@ -163,6 +177,8 @@ export function SkillInput({
   onFailure: (message: string) => void;
   /** The composer's own suggestions beside the skills (`@`, `/`). */
   sources?: ReadonlyArray<LocalCompletionSource>;
+  /** Catalogs the core discovers and ranks beside the skills (`#` references). */
+  catalogs?: ReadonlyArray<CatalogCompletionSource>;
   /**
    * A suggestion of `sources` was chosen for the typed `start..end`; returns where the caret goes,
    * or `null` when the text did not change.
@@ -173,7 +189,7 @@ export function SkillInput({
   const layer = useRef<HTMLDivElement>(null);
   const [anchor, setAnchor] = useState<HTMLSpanElement | null>(null);
   const [ime] = useState(() => new ImeGuard());
-  const completion = useCompletion(catalog, sources);
+  const completion = useCompletion(catalog, sources, catalogs);
   const popupId = useId();
   const [frame, setFrame] = useState<PopupFrame | null>(null);
   // Where the suggestions are attached: the modal dialog around the input, if any, else the window.
@@ -281,7 +297,10 @@ export function SkillInput({
     if (itemPresentation(item).unavailable !== null) return;
     const { start, end } = completion.token;
     if (item.kind === "skill") chooseSkill(item.skill, start, end);
-    else {
+    else if (item.kind === "reference") {
+      const insertion = insertionForReference(item.reference);
+      apply(replaceRange(editor.getProjection(), start, end, insertion), start + insertion.text.length);
+    } else {
       const caret = onChooseItem?.(item, start, end) ?? null;
       if (caret !== null) pendingCaret.current = caret;
     }
@@ -380,7 +399,7 @@ export function SkillInput({
     const text = event.clipboardData.getData("text/plain");
     const element = field.current;
     if (element === null || disabled || readOnly) return;
-    if (!text.includes(mentionMarker) && !mayHoldPeerToken(text)) {
+    if (!text.includes(mentionMarker) && !mayHoldPeerToken(text) && !mayHoldReference(text)) {
       // Plain text pastes as the browser does; the edit is picked up by the change event.
       return;
     }
@@ -390,7 +409,11 @@ export function SkillInput({
     // The offsets belong to this text; the core answers later, and an edit meanwhile would make
     // them point somewhere else.
     const pastedInto = editor.getProjection();
-    locateProjection(text, { skills: locateSkillMentions, peers: locatePeerTokens }).then(
+    locateProjection(text, {
+      skills: locateSkillMentions,
+      peers: locatePeerTokens,
+      references: locateReferences,
+    }).then(
       (insertion) => {
         const current = editor.getProjection();
         if (current !== pastedInto) {

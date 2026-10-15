@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { AgentSkill, SkillCatalog } from "../../generated/bindings";
+import type { SkillCatalog } from "../../generated/bindings";
 import { rankSkills } from "../../ipc/composer";
 import { describeFailure, failureCode } from "../../ipc/host";
 import { cancelOperation, newOperationId } from "../../ipc/projects";
@@ -14,12 +14,12 @@ import { type CompletionToken, type CompletionTrigger, findCompletionToken } fro
 export interface Completion {
   /** The token at the caret the suggestions are for; `null` while there is none (or it was dismissed). */
   token: CompletionToken | null;
-  /** The rows for the token, best first (for skills, the core's ranking). */
+  /** The rows for the token, best first (for a catalog, the core's ranking). */
   matches: ReadonlyArray<CompletionItem>;
   selectedIndex: number;
-  /** The skill catalog is being discovered. */
+  /** The token's catalog is being discovered. */
   loading: boolean;
-  /** Skills that could not be read, or why discovery failed. */
+  /** Entries of the token's catalog that could not be read, or why its discovery failed. */
   diagnostic: string | null;
   /** Follows the caret: finds the token at `caret` in `text`, unless `blocked` (an IME composes, or the caret is in a mention). */
   track: (text: string, caret: number, blocked: boolean) => void;
@@ -42,99 +42,149 @@ const sameToken = (a: CompletionToken | null, b: CompletionToken | null): boolea
 /** Discovers the selectable skills as a cancellable operation under `operationId`. */
 export type SkillCatalogSource = (operationId: string) => Promise<SkillCatalog>;
 
+/** The triggers whose rows come from a catalog the core discovers and ranks. */
+export type CatalogTrigger = Extract<CompletionTrigger, "$" | "#">;
+
+function isCatalogTrigger(trigger: CompletionTrigger): trigger is CatalogTrigger {
+  return trigger === "$" || trigger === "#";
+}
+
+/** A discovered catalog: the core ranks it for each query; `diagnostic` names entries it could not read. */
+export interface RankedCatalog {
+  rank: (query: string) => Promise<ReadonlyArray<CompletionItem>>;
+  diagnostic: string | null;
+}
+
+/** A catalog source beside the skills: `#` references (SPEC-018 §10). */
+export interface CatalogCompletionSource {
+  trigger: CatalogTrigger;
+  /** Discovers the catalog; `operationId` identifies a cancellable discovery. */
+  discover: (operationId: string) => Promise<RankedCatalog>;
+}
+
 const noSources: ReadonlyArray<LocalCompletionSource> = [];
+const noCatalogs: ReadonlyArray<CatalogCompletionSource> = [];
 
 /**
- * The suggestions of one text input (a composer, or the refiner's instructions). `$` lists skills:
- * the catalog is discovered once from `source`, when the first `$` token is typed (discovery starts
- * the provider's metadata discovery, so it never happens because a view rendered), and again after
- * a failed discovery when the next token starts. Ranking is the core's (`rank_skills`); the matches
- * shown stay until the answer for the newest query arrives, and a superseded answer is dropped.
- * `local` adds the box's own sources (`@`, `/`), whose rows follow the query at once.
+ * The suggestions of one text input (a composer, or the refiner's instructions). `$` lists skills
+ * and `#` the `catalogs` given for it: a catalog is discovered from its source when a token of its
+ * trigger is typed (skill discovery starts the provider's metadata discovery, so it never happens
+ * because a view rendered), and again after a failed discovery when the next token starts. Ranking
+ * is the core's; the matches shown stay until the answer for the newest query arrives, and a
+ * superseded answer is dropped. `local` adds the box's own sources (`@`, `/`), whose rows follow
+ * the query at once.
  */
 export function useCompletion(
   source: SkillCatalogSource,
   local: ReadonlyArray<LocalCompletionSource> = noSources,
+  catalogs: ReadonlyArray<CatalogCompletionSource> = noCatalogs,
 ): Completion {
   const sourceRef = useRef(source);
+  const catalogsRef = useRef(catalogs);
   useEffect(() => {
     sourceRef.current = source;
-  }, [source]);
-  const triggers = useMemo<CompletionTrigger[]>(() => ["$", ...local.map((entry) => entry.trigger)], [local]);
+    catalogsRef.current = catalogs;
+  }, [source, catalogs]);
+  const triggers = useMemo<CompletionTrigger[]>(
+    () => ["$", ...catalogs.map((entry) => entry.trigger), ...local.map((entry) => entry.trigger)],
+    [catalogs, local],
+  );
   const [token, setToken] = useState<CompletionToken | null>(null);
-  const [catalog, setCatalog] = useState<ReadonlyArray<AgentSkill> | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [diagnostic, setDiagnostic] = useState<string | null>(null);
-  const [skills, setSkills] = useState<ReadonlyArray<AgentSkill>>([]);
+  const [discovered, setDiscovered] = useState<Partial<Record<CatalogTrigger, RankedCatalog>>>({});
+  const [loading, setLoading] = useState<Partial<Record<CatalogTrigger, boolean>>>({});
+  const [diagnostics, setDiagnostics] = useState<Partial<Record<CatalogTrigger, string | null>>>({});
+  const [ranked, setRanked] = useState<ReadonlyArray<CompletionItem>>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const dismissed = useRef<CompletionToken | null>(null);
   const shown = useRef<CompletionToken | null>(null);
-  const discovery = useRef<string | null>(null);
-  const failed = useRef(false);
+  const discovery = useRef(new Map<CatalogTrigger, string>());
+  const failed = useRef<Set<CatalogTrigger>>(new Set());
   const ranking = useRef(0);
 
   // Closing the composer cancels a discovery still running, which ends the provider child with it.
   useEffect(
     () => () => {
-      if (discovery.current !== null) void cancelOperation(discovery.current).catch(() => undefined);
+      for (const operation of discovery.current.values()) {
+        void cancelOperation(operation).catch(() => undefined);
+      }
     },
     [],
   );
 
-  const discover = useCallback(() => {
-    if (discovery.current !== null || failed.current) return;
+  const discover = useCallback((trigger: CatalogTrigger) => {
+    if (discovery.current.has(trigger) || failed.current.has(trigger)) return;
+    const discoverCatalog =
+      trigger === "$"
+        ? (operation: string) =>
+            sourceRef.current(operation).then((result): RankedCatalog => ({
+              rank: (query) =>
+                rankSkills(result.skills, query).then((skills) =>
+                  skills.map((skill) => ({ kind: "skill", skill }) as const),
+                ),
+              diagnostic: result.diagnostics.length === 0 ? null : result.diagnostics.join("\n"),
+            }))
+        : catalogsRef.current.find((entry) => entry.trigger === trigger)?.discover;
+    if (discoverCatalog === undefined) return;
     const operation = newOperationId();
-    discovery.current = operation;
-    setLoading(true);
-    setDiagnostic(null);
-    sourceRef.current(operation).then(
-      (result) => {
-        discovery.current = null;
-        setLoading(false);
-        setCatalog(result.skills);
-        setDiagnostic(result.diagnostics.length === 0 ? null : result.diagnostics.join("\n"));
+    discovery.current.set(trigger, operation);
+    setLoading((current) => ({ ...current, [trigger]: true }));
+    setDiagnostics((current) => ({ ...current, [trigger]: null }));
+    discoverCatalog(operation).then(
+      (catalog) => {
+        discovery.current.delete(trigger);
+        setLoading((current) => ({ ...current, [trigger]: false }));
+        setDiscovered((current) => ({ ...current, [trigger]: catalog }));
+        setDiagnostics((current) => ({ ...current, [trigger]: catalog.diagnostic }));
       },
       (error: unknown) => {
-        discovery.current = null;
-        setLoading(false);
+        discovery.current.delete(trigger);
+        setLoading((current) => ({ ...current, [trigger]: false }));
         if (failureCode(error) === "cancelled") return;
-        failed.current = true;
-        setDiagnostic(describeFailure(error));
+        failed.current.add(trigger);
+        setDiagnostics((current) => ({ ...current, [trigger]: describeFailure(error) }));
       },
     );
   }, []);
 
-  const skillQuery = token?.trigger === "$" ? token.query : null;
+  const catalogTrigger = token !== null && isCatalogTrigger(token.trigger) ? token.trigger : null;
+  const catalogQuery = catalogTrigger === null || token === null ? null : token.query;
+  const catalog = catalogTrigger === null ? undefined : discovered[catalogTrigger];
   useEffect(() => {
-    if (skillQuery === null || catalog === null) return;
+    if (catalogTrigger === null || catalogQuery === null || catalog === undefined) return;
     const generation = ++ranking.current;
-    rankSkills(catalog, skillQuery).then(
-      (ranked) => {
+    catalog.rank(catalogQuery).then(
+      (items) => {
         if (ranking.current !== generation) return;
-        setSkills(ranked);
+        setRanked(items);
         setSelectedIndex(0);
       },
       (error: unknown) => {
         if (ranking.current !== generation) return;
-        setDiagnostic(describeFailure(error));
-        setSkills([]);
+        setDiagnostics((current) => ({ ...current, [catalogTrigger]: describeFailure(error) }));
+        setRanked([]);
       },
     );
-  }, [skillQuery, catalog]);
+  }, [catalogTrigger, catalogQuery, catalog]);
 
   const localSource = token === null ? undefined : local.find((entry) => entry.trigger === token.trigger);
   const localQuery = localSource === undefined || token === null ? null : token.query;
+  // The rows shown belong to the token's own catalog: another catalog's last ranking is not shown.
+  const [rankedFor, setRankedFor] = useState<CatalogTrigger | null>(null);
+  if (catalogTrigger !== null && rankedFor !== catalogTrigger) {
+    setRankedFor(catalogTrigger);
+    setRanked([]);
+  }
   const matches = useMemo<ReadonlyArray<CompletionItem>>(() => {
     if (localSource !== undefined && localQuery !== null) return localSource.items(localQuery);
-    return skills.map((skill) => ({ kind: "skill", skill }) as const);
-  }, [localSource, localQuery, skills]);
+    return ranked;
+  }, [localSource, localQuery, ranked]);
   const track = useCallback(
     (text: string, caret: number, blocked: boolean) => {
       const found = blocked ? null : findCompletionToken(text, caret, triggers);
       if (found === null) {
         // The next token starts afresh: Escape no longer applies, and a failed discovery may be retried.
         dismissed.current = null;
-        failed.current = false;
+        failed.current.clear();
         ranking.current += 1;
         shown.current = null;
         setToken(null);
@@ -145,8 +195,8 @@ export function useCompletion(
       if (sameToken(shown.current, found)) return;
       shown.current = found;
       setToken(found);
-      // A local list starts on its first row whenever what was typed changes it; skills when ranked.
-      if (found.trigger === "$") discover();
+      // A local list starts on its first row whenever what was typed changes it; a catalog when ranked.
+      if (isCatalogTrigger(found.trigger)) discover(found.trigger);
       else setSelectedIndex(0);
     },
     [discover, triggers],
@@ -166,13 +216,12 @@ export function useCompletion(
     [matches.length],
   );
 
-  const skillToken = token?.trigger === "$";
   return {
     token,
     matches,
     selectedIndex,
-    loading: skillToken && loading,
-    diagnostic: skillToken ? diagnostic : null,
+    loading: catalogTrigger !== null && loading[catalogTrigger] === true,
+    diagnostic: catalogTrigger === null ? null : (diagnostics[catalogTrigger] ?? null),
     track,
     dismiss,
     move,

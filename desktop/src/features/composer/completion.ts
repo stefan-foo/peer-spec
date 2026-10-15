@@ -1,11 +1,11 @@
 /**
  * What the message box's one completion list offers (SPEC-018 design §4.2): skills for `$`, who to
- * address for `@` and the agent commands for `/`. Skills come from the provider's catalog, ranked
- * by the core (`useCompletion`); the other sources are the box's own short lists, filtered by what
- * was typed. A further source (`#` references, T11) adds a trigger in `skillToken.ts`, an item kind
- * here and its rows; the list, its keyboard and its placement stay the same.
+ * address for `@`, the agent commands for `/` and the specification's requirements, headings and
+ * files for `#` (§10). Skills and references come from catalogs the core discovers and ranks
+ * (`useCompletion`); the other sources are the box's own short lists, filtered by what was typed.
+ * The list, its keyboard and its placement are the same for every source.
  */
-import type { AgentSkill, EncodedPeerToken, PersonRef } from "../../generated/bindings";
+import type { AgentSkill, EncodedPeerToken, PersonRef, ReferenceCandidate } from "../../generated/bindings";
 import { type AgentAction, agentOf } from "./agentTag";
 import { agentCommands } from "./agentAddressing";
 import type { CompletionTrigger } from "./skillToken";
@@ -22,11 +22,13 @@ export type CompletionItem =
   | { kind: "otherAgent"; person: PersonRef; token: EncodedPeerToken; offline: boolean }
   /** A person with their token as the core encoded it. */
   | { kind: "person"; person: PersonRef; token: EncodedPeerToken }
-  | { kind: "command"; command: AgentAction; name: string; description: string };
+  | { kind: "command"; command: AgentAction; name: string; description: string }
+  /** A requirement, heading or file of the specification, with its reference as the core encoded it. */
+  | { kind: "reference"; reference: ReferenceCandidate };
 
 /** A source of rows the box lists without a provider: `@` and `/`. */
 export interface LocalCompletionSource {
-  trigger: Exclude<CompletionTrigger, "$">;
+  trigger: Exclude<CompletionTrigger, "$" | "#">;
   /** The rows for what was typed after the trigger, in the order shown. */
   items: (query: string) => ReadonlyArray<CompletionItem>;
 }
@@ -44,6 +46,8 @@ export function itemKey(item: CompletionItem): string {
       return `person:${item.person.id}`;
     case "command":
       return `command:${item.command}`;
+    case "reference":
+      return `reference:${item.reference.source}`;
   }
 }
 
@@ -99,6 +103,26 @@ export function itemPresentation(item: CompletionItem): {
         title: item.description,
         unavailable: null,
       };
+    case "reference":
+      return {
+        name: item.reference.name,
+        note: item.reference.path,
+        description: referenceDescription(item.reference),
+        title: item.reference.path,
+        unavailable: null,
+      };
+  }
+}
+
+/** The description line of a reference row: a requirement's title, else what kind of target it is. */
+function referenceDescription(reference: ReferenceCandidate): string {
+  switch (reference.kind) {
+    case "requirement":
+      return reference.title === "" ? "Requirement" : reference.title;
+    case "heading":
+      return "Section";
+    case "file":
+      return "File";
   }
 }
 
@@ -169,5 +193,6 @@ export const commandSource: LocalCompletionSource = {
 /** What the empty list says for a trigger. */
 export function emptyListText(trigger: CompletionTrigger, loading: boolean): string {
   if (trigger === "$") return loading ? "Loading skills…" : "No matching skills";
+  if (trigger === "#") return loading ? "Loading references…" : "No matching references";
   return trigger === "@" ? "No one matches" : "No matching command";
 }

@@ -107,6 +107,21 @@ body {
    a token that names the reader is highlighted for them. */
 .peer-token { color: LinkText; font-weight: 500; }
 .peer-token.is-reader { background: color-mix(in srgb, LinkText 16%, transparent); border-radius: 3px; padding: 0 2px; }
+/* SPEC-018 §10: a `#` reference is an accent chip that opens its target; one whose target is gone (or could not be
+   checked) is struck through and greyed, and opens nothing. */
+.peer-ref {
+  display: inline-block; padding: 0 6px; border-radius: 5px; font-size: 11.5px; font-weight: 600; line-height: 1.4;
+  vertical-align: baseline; color: var(--accent, LinkText); background: color-mix(in srgb, var(--accent, LinkText) 12%, transparent);
+  text-decoration: none;
+}
+.peer-ref.is-missing, .peer-ref.is-unreadable {
+  color: color-mix(in srgb, CanvasText 52%, Canvas); background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+.peer-ref.is-missing { text-decoration: line-through; }
+@media (forced-colors: active) {
+  .peer-ref { border: 1px solid LinkText; }
+  .peer-ref.is-missing, .peer-ref.is-unreadable { border-color: GrayText; color: GrayText; }
+}
 .discussion-waiting { margin: 0; font-size: 11.5px; color: color-mix(in srgb, CanvasText 60%, Canvas); }
 /* The hover row under a message, as in Claude: its time ("5 minutes ago", the full date in the tooltip) and Copy,
    under your own bubble at the right and under the others' at the left edge of their text. It sits in the gap below

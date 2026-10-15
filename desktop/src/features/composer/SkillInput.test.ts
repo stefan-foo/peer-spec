@@ -44,6 +44,7 @@ function offlineSession(): ComposerSession {
         stopAgent: never,
         locateSkillMentions: never,
         locatePeerTokens: never,
+        locateReferences: never,
         encodePeerToken: never,
         validateSkillMentions: never,
         refinePrompt: never,

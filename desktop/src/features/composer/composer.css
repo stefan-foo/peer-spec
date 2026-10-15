@@ -390,6 +390,15 @@
   text-underline-offset: 3px;
 }
 
+/*
+ * `#` references (SPEC-018 §10): the accent-soft chip of the transcript, without its padding,
+ * because the text area draws the words and the layer must keep their width.
+ */
+.composer-highlight-text mark.composer-reference {
+  background: var(--color-accent-soft);
+  box-shadow: none;
+}
+
 /* The agent tag in the control row (SPEC-018 §4.1): a pill with the agent's square avatar and ✕. */
 .composer-tag {
   display: inline-flex;
