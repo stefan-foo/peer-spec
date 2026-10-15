@@ -181,8 +181,8 @@ describe("who a message is from", () => {
 
 describe("transcriptParticipants", () => {
   it("lists each person once in order of first appearance, counting a person and their agent together", () => {
-    const me = { id: "self", label: "", is_self: true };
-    const jana = { id: "p-jana", label: "Jana", is_self: false };
+    const me = { id: "self", label: "", is_self: true, pin: null };
+    const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
     expect(
       transcriptParticipants([{ person: jana }, { person: me }, { person: jana }, { person: me }]).map(
         ({ person, name }) => [person.id, name],

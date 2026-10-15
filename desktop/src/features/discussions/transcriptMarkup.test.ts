@@ -138,7 +138,7 @@ describe("transcriptMarkup", () => {
 });
 
 describe("transcriptMarkup in a shared specification", () => {
-  const jana = { id: "p-jana", label: "Jana", is_self: false };
+  const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
   const pin = "ab".repeat(32);
   const pins = new Map([["p-jana", pin]]);
   const provider = { Provider: { provider: "codex", model: "gpt" } };
@@ -299,7 +299,7 @@ describe("messageTimes", () => {
 });
 
 describe("markers of messages to an agent (SPEC-018 §4.4)", () => {
-  const jana = { id: "p-jana", label: "Jana", is_self: false };
+  const jana = { id: "p-jana", label: "Jana", is_self: false, pin: "pin-p-jana" };
   const now = new Date("2026-10-05T12:00:00.000Z");
 
   it("starts your own message to your agent with its label, and a plain message with none (SCN-346)", () => {
