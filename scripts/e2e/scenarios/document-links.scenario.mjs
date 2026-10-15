@@ -135,33 +135,46 @@ async function rightClickLink(window, selector) {
   await window.rightClickAt(x, y);
 }
 
-/** Wraps the page's Tauri invoke: the commands that start another application are recorded, not run. */
+/** Tauri's isolation frame: every invoke passes through it as plain text before it is encrypted. */
+const ISOLATION_FRAME = "iframe#__tauri_isolation__";
+const EXTERNAL_COMMANDS = ["open_external_link", "open_document_externally"];
+
+/**
+ * Keeps the commands that start another application from running and records what they were sent.
+ * Tauri's invoke cannot be replaced (it is a read-only property), so the page's `fetch` answers
+ * their IPC requests with null, and the isolation frame, which receives each invoke before it
+ * encrypts it, records the command and its arguments.
+ */
 async function stubExternalCommands(window) {
+  const commands = JSON.stringify(EXTERNAL_COMMANDS);
   const stubbed = await window.evaluate(`(() => {
-    const internals = window.__TAURI_INTERNALS__;
-    if (internals === undefined || typeof internals.invoke !== "function") return false;
-    const original = internals.invoke;
-    window.__e2eInvocations = [];
-    const wrapper = function (command, args, options) {
-      if (command === "open_external_link" || command === "open_document_externally") {
-        window.__e2eInvocations.push({ command, args });
-        return Promise.resolve(null);
+    const original = window.fetch;
+    const wrapper = function (input, init) {
+      const url = String(input instanceof Request ? input.url : input);
+      if (${commands}.some((command) => url === "http://ipc.localhost/" + command)) {
+        return Promise.resolve(new Response("null", { status: 200, headers: { "Content-Type": "application/json", "Tauri-Response": "ok" } }));
       }
-      return original.call(this, command, args, options);
+      return original.apply(this, arguments);
     };
-    try {
-      internals.invoke = wrapper;
-    } catch {
-      return false;
-    }
-    return internals.invoke === wrapper;
+    window.fetch = wrapper;
+    return window.fetch === wrapper;
   })()`);
-  if (!stubbed) {
-    throw new StepFailure("The page's Tauri invoke cannot be wrapped, so the external commands cannot be observed without launching them.");
+  const recording = await window.evaluateInFrame(ISOLATION_FRAME, `(() => {
+    window.__e2eInvocations = [];
+    window.addEventListener("message", (event) => {
+      const message = event.data;
+      if (message !== null && typeof message === "object" && ${commands}.includes(message.cmd)) {
+        window.__e2eInvocations.push({ command: message.cmd, args: message.payload });
+      }
+    });
+    return true;
+  })()`);
+  if (!stubbed || !recording) {
+    throw new StepFailure("The external commands cannot be stubbed and observed, so they would launch another application.");
   }
 }
 
-const invocations = (window) => window.evaluate("window.__e2eInvocations");
+const invocations = (window) => window.evaluateInFrame(ISOLATION_FRAME, "window.__e2eInvocations");
 
 export async function run(app) {
   const { window } = app;
@@ -266,4 +279,22 @@ export async function run(app) {
   await expectMenu(window, ["Open", "Open in external app"], "a document link in Dark");
   await window.screenshot("08-document-link-menu-dark");
   await closeMenu(window, "a document link in Dark");
+
+  // 7. The frame's sanitizer (a real engine, unlike the unit tests' DOM) keeps a web or mail
+  // reference only on a link and only in the form the core emits. Rendered last: it replaces the document.
+  const kept = await window.evaluateInFrame(READER_FRAME, `(async () => {
+    await window.peerSpecRender(
+      '<p><a data-ps-external="https://example.com/a?b=1">web</a> <a data-ps-external="mailto:team@example.com">mail</a> ' +
+      '<a data-ps-external="javascript:alert(1)">script</a> <a data-ps-external="https://trusted.example@evil.example/">user</a> ' +
+      '<a data-ps-external="file:///C:/Windows/notepad.exe">file</a> <a data-ps-external="https://exa mple.com">space</a> ' +
+      '<span data-ps-external="https://example.com">span</span></p>', "e2e-sanitizer", {});
+    return {
+      links: [...document.querySelectorAll("#document a")].map((link) => [link.getAttribute("data-ps-external"), link.hasAttribute("href")]),
+      span: document.querySelector("#document span[data-ps-external]") !== null,
+    };
+  })()`);
+  const expectedLinks = [["https://example.com/a?b=1", true], ["mailto:team@example.com", true], [null, false], [null, false], [null, false], [null, false]];
+  if (JSON.stringify(kept.links) !== JSON.stringify(expectedLinks) || kept.span) {
+    throw new StepFailure(`The reader frame kept the external references ${JSON.stringify(kept)}; expected ${JSON.stringify(expectedLinks)} and no span reference.`);
+  }
 }
